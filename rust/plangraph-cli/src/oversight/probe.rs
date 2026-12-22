@@ -52,8 +52,17 @@ pub(super) trait Probe: Send + Sync {
     fn stat(&self, path: &Path) -> Result<Option<Metadata>, String>;
     /// List the entries of a signal directory.
     fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, String>;
+    /// Capture a read-only observation command that must end within `limit`.
+    fn run_within(
+        &self,
+        program: &str,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<CommandOutput, String>;
     /// Capture a bounded read-only observation command.
-    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String>;
+    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
+        self.run_within(program, args, COMMAND_TIMEOUT)
+    }
     /// Read line-oriented command output without enforcing the small capture budget.
     fn lines(
         &self,
@@ -76,9 +85,7 @@ pub(super) trait Probe: Send + Sync {
     fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String>;
 
     /// Read an authenticated keeper view that must answer within `limit`.
-    fn keeper_view(&self, path: &str, _limit: Duration) -> Result<Vec<u8>, String> {
-        self.http_get(path, true)
-    }
+    fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String>;
 
     /// Read a complete signal file within the probe limit.
     fn read_file(&self, path: &Path) -> Result<Option<Vec<u8>>, String> {
@@ -174,15 +181,19 @@ impl Probe for SystemProbe {
             .collect()
     }
 
-    /// Capture a bounded read-only observation command.
-    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
+    fn run_within(
+        &self,
+        program: &str,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<CommandOutput, String> {
         let mut command = Command::new(program);
         command
             .args(args)
             .envs(&self.env)
             .env("LC_ALL", "C")
             .env("TZ", "UTC");
-        let out = capture(&mut command, COMMAND_TIMEOUT).map_err(|e| format!("{program}: {e}"))?;
+        let out = capture(&mut command, limit).map_err(|e| format!("{program}: {e}"))?;
         let stdout =
             String::from_utf8(out.stdout).map_err(|_| format!("{program} returned non-UTF8"))?;
         Ok(CommandOutput {
@@ -228,9 +239,7 @@ impl Probe for SystemProbe {
     /// Read a bounded keeper response.
     fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String> {
         if authenticated {
-            let client = crate::keeper_events::Client::new(&self.env)?;
-            let value: serde_json::Value = client.get(path)?;
-            return serde_json::to_vec(&value).map_err(|e| e.to_string());
+            return self.keeper_view(path, crate::keeper_events::CLIENT_LIMIT);
         }
         let url = self.env.get("PG_URL").ok_or("PG_URL required")?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -270,3 +279,7 @@ fn statvfs(path: &Path) -> Result<Disk, String> {
 fn statvfs(_: &Path) -> Result<Disk, String> {
     Err("statvfs requires Unix".into())
 }
+
+#[cfg(all(test, unix))]
+#[path = "probe_tests.rs"]
+mod tests;

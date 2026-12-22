@@ -325,18 +325,27 @@ fn a_missing_checkout_fails_a_unit_that_an_installed_package_would_satisfy() {
         let configured = home.join(".config/plangraph").join(config);
         std::fs::create_dir_all(configured.parent().unwrap()).unwrap();
         std::fs::write(configured, "{}").unwrap();
-        assert!(!installed_package_runs(unit, home), "{unit}");
+        assert_eq!(start(unit, home), Start::Failed, "{unit}");
         let source = home.join(source);
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(source, "").unwrap();
-        assert!(installed_package_runs(unit, home), "{unit}");
+        assert_eq!(start(unit, home), Start::Ran, "{unit}");
     }
 }
 
-/// Apply the unit's condition and checks as systemd does, then start a stand-in for the
-/// installed package in place of `ExecStart`; report whether it ran.
+/// How systemd would leave a unit: skipped by a condition, failed, or its program started.
 #[cfg(target_os = "linux")]
-fn installed_package_runs(unit: &str, home: &std::path::Path) -> bool {
+#[derive(Debug, PartialEq)]
+enum Start {
+    Skipped,
+    Failed,
+    Ran,
+}
+
+/// Apply the unit's condition and checks as systemd does, then start a stand-in for the
+/// installed package in place of `ExecStart`.
+#[cfg(target_os = "linux")]
+fn start(unit: &str, home: &std::path::Path) -> Start {
     let text = std::fs::read_to_string(repo().join("deploy/systemd").join(unit)).unwrap();
     let lines = |name: &'static str| {
         let home = home.to_str().unwrap();
@@ -350,14 +359,17 @@ fn installed_package_runs(unit: &str, home: &std::path::Path) -> bool {
         let mut process = std::process::Command::new(words.next().unwrap());
         process.args(words).status().unwrap().success()
     };
-    let started = home.join("installed-package-ran");
-    let _ = std::fs::remove_file(&started);
-    if conditions
+    if !conditions
         .iter()
         .all(|path| std::path::Path::new(path).exists())
-        && lines("ExecStartPre=").all(|check| run(&check))
     {
-        assert!(run(&format!("/usr/bin/touch {}", started.display())));
+        return Start::Skipped;
     }
-    started.exists()
+    if !lines("ExecStartPre=").all(|check| run(&check)) {
+        return Start::Failed;
+    }
+    let started = home.join("installed-package-ran");
+    let _ = std::fs::remove_file(&started);
+    assert!(run(&format!("/usr/bin/touch {}", started.display())));
+    Start::Ran
 }

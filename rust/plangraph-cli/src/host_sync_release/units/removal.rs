@@ -11,14 +11,18 @@ pub(super) fn remove_retired(sys: &dyn Sys, paths: &[PathBuf]) -> io::Result<()>
             .ok_or_else(|| io::Error::other("invalid retired unit path"))?;
         if name.ends_with(".timer") {
             systemctl(sys, &["disable", "--now", name])?;
-        } else if query(sys, &["is-active", name])?.0 {
+        } else if matches!(
+            query(sys, &["is-active", name])?.1.trim(),
+            "active" | "activating" | "reloading" | "deactivating"
+        ) {
             systemctl(sys, &["stop", name])?;
         }
         // Cleared while the file exists, so that a run after a failure here finds the unit again.
         // Only a stated unit state allows the removal: a manager that says nothing keeps it.
         match query(sys, &["is-failed", name])?.1.trim() {
             "failed" => systemctl(sys, &["reset-failed", name])?,
-            "active" | "inactive" | "unknown" => {}
+            "active" | "reloading" | "inactive" | "activating" | "deactivating" | "maintenance"
+            | "unknown" => {}
             _ => {
                 return Err(io::Error::other(format!(
                     "systemctl --user is-failed {name} gave no unit state"

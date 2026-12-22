@@ -47,7 +47,9 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         (views, open, judged)
     });
     let [alarm_view, watermark, burn_view] = views;
-    let (mut signals, mut failed) = judged;
+    // Alarms and overdue questions go first: the inbox takes only so many new findings a run.
+    let (found, unjudged) = judged;
+    let (mut signals, mut failed) = (Vec::new(), Vec::new());
     let mut take = |name: &str, found: Result<Vec<Signal>, String>| match found {
         Ok(found) => signals.extend(found),
         Err(error) => failed.push(format!("{name}: {error}")),
@@ -64,6 +66,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         "metrics",
         burn_view.and_then(|view| Ok(burn(list(&view, "rows")?, &day.to_string()))),
     );
+    signals.extend(found);
+    failed.extend(unjudged);
     let blind = (!failed.is_empty()).then(|| failed.join("; "));
     Ok(Observation {
         signals,

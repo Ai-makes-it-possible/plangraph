@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 
 const PREFIX: &str = "refs/remotes/origin/lane/";
 const IDLE_LANE: i64 = 24 * 3600;
-/// No git command starts after this much of the scan.
-const BUDGET: Duration = Duration::from_secs(8);
+/// No git command starts after this much of the scan, and none outlasts it.
+const BUDGET: Duration = Duration::from_secs(12);
+/// One git command takes this long at most, so that a slow lane leaves time for the next.
+const CALL_LIMIT: Duration = Duration::from_secs(3);
 
 /// A lane ref with commits of its own and no commit for a day.
 pub(super) struct Lane {
@@ -17,12 +19,15 @@ pub(super) struct Lane {
     commits: u64,
 }
 
-/// Run one read-only git command in the oversight checkout.
-fn git(probe: &dyn Probe, repo: &Path, args: &[&str]) -> Result<String, String> {
+/// Run one read-only git command in the oversight checkout within what is left of the scan.
+fn git(probe: &dyn Probe, repo: &Path, args: &[&str], started: Instant) -> Result<String, String> {
     let repo = repo.to_string_lossy();
     let mut command = vec!["-C", repo.as_ref()];
     command.extend(args);
-    let output = probe.run("git", &command)?;
+    let left = BUDGET
+        .checked_sub(started.elapsed())
+        .ok_or("lane scan ran out of time")?;
+    let output = probe.run_within("git", &command, left.min(CALL_LIMIT))?;
     if output.code != Some(0) {
         return Err(format!("git {} did not succeed", args[0]));
     }
@@ -38,9 +43,9 @@ pub(super) fn ahead(
 ) -> Result<(Vec<Lane>, Option<String>), String> {
     let started = Instant::now();
     let format = "--format=%(refname) %(committerdate:unix)";
-    let listing = git(probe, repo, &["for-each-ref", format, PREFIX])?;
+    let listing = git(probe, repo, &["for-each-ref", format, PREFIX], started)?;
     let mut lanes = Vec::new();
-    let mut skipped = None;
+    let mut skipped = Vec::new();
     for line in listing.lines() {
         let Some((reference, stamp)) = line.split_once(' ') else {
             continue;
@@ -54,12 +59,13 @@ pub(super) fn ahead(
         if !quiet {
             continue;
         }
-        if started.elapsed() > BUDGET {
-            skipped = Some("lane scan ran out of time".into());
+        if started.elapsed() >= BUDGET {
+            skipped.push("lane scan ran out of time".to_owned());
             break;
         }
         let range = format!("origin/main..origin/lane/{name}");
-        let count = git(probe, repo, &["rev-list", "--count", &range]).and_then(|count| {
+        let args = ["rev-list", "--count", &range];
+        let count = git(probe, repo, &args, started).and_then(|count| {
             count
                 .trim()
                 .parse::<u64>()
@@ -71,9 +77,10 @@ pub(super) fn ahead(
                 name: name.into(),
                 commits,
             }),
-            Err(error) => skipped = Some(format!("{name}: {error}")),
+            Err(error) => skipped.push(format!("{name} not checked ({error})")),
         }
     }
+    let skipped = (!skipped.is_empty()).then(|| skipped.join("; "));
     Ok((lanes, skipped))
 }
 

@@ -43,13 +43,15 @@ pub(super) fn judge(
     };
     let asked = open.as_deref().unwrap_or_default();
     let mut latest = items::latest_events(&rows, &activity, asked);
-    let first = idle_keys(&items::signals(&rows, &latest, ctx.now), &rows);
+    // Without the questions a finished item's quiet lane cannot be confirmed either.
+    let unasked = open.is_err();
+    let first = idle_keys(&items::signals(&rows, &latest, ctx.now), &rows, unasked);
     // Lane claims are confirmed beside the others, so that a slow scan delays only them.
     let (views, quiet, skipped, second) = std::thread::scope(|scope| {
         let steps = scope.spawn(|| fetch(ctx, open, &first, began));
         let (quiet, skipped) = lanes().unwrap_or_else(|error| (Vec::new(), Some(error)));
         let claims = lanes::signals(&quiet, &rows, &latest, ctx.now);
-        let mut second = idle_keys(&claims, &rows);
+        let mut second = idle_keys(&claims, &rows, unasked);
         second.retain(|key| !first.contains(key));
         let mut views = fetch(ctx, open, &second, began);
         views.extend(steps.join().unwrap_or_default());
@@ -63,7 +65,7 @@ pub(super) fn judge(
     let mut found = items::signals(&rows, &latest, ctx.now);
     found.extend(lanes::signals(&quiet, &rows, &latest, ctx.now));
     found.retain(|signal| {
-        idle_item(signal, &rows).is_none_or(|key| matches!(views.get(key), Some(Ok(_))))
+        idle_item(signal, &rows, unasked).is_none_or(|key| matches!(views.get(key), Some(Ok(_))))
     });
     let mut failed: Vec<String> = skipped
         .map(|error| format!("lanes: {error}"))
@@ -83,24 +85,26 @@ pub(super) fn judge(
     (found, failed)
 }
 
-/// The open item a signal calls idle; a finished one gets no further run or reconfirmation.
-fn idle_item<'a>(signal: &'a Signal, rows: &[Value]) -> Option<&'a str> {
+/// The item a signal calls idle and that needs its view: an open one, as a finished one gets no
+/// further run or reconfirmation; with `finished`, a finished one too.
+fn idle_item<'a>(signal: &'a Signal, rows: &[Value], finished: bool) -> Option<&'a str> {
     let kind = signal.evidence["kind"].as_str()?;
     let key = signal.evidence["key"]
         .as_str()
         .filter(|_| IDLE_RULES.contains(&kind))?;
     rows.iter()
         .any(|item| {
-            item["key"] == key && !matches!(item["state"].as_str(), Some("done" | "cancelled"))
+            let over = matches!(item["state"].as_str(), Some("done" | "cancelled"));
+            item["key"] == key && (finished || !over)
         })
         .then_some(key)
 }
 
 /// The keys these signals call idle, each once.
-fn idle_keys(signals: &[Signal], rows: &[Value]) -> Vec<String> {
+fn idle_keys(signals: &[Signal], rows: &[Value], finished: bool) -> Vec<String> {
     let keys: BTreeSet<&str> = signals
         .iter()
-        .filter_map(|signal| idle_item(signal, rows))
+        .filter_map(|signal| idle_item(signal, rows, finished))
         .collect();
     keys.into_iter().map(str::to_owned).collect()
 }

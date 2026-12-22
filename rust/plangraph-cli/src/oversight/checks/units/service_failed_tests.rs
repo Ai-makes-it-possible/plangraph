@@ -2,6 +2,7 @@ use super::*;
 use crate::oversight::config::{self, Check};
 use crate::oversight::probe_fake::FakeProbe;
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 /// Run the check on a keeper host with the given reminder state.
 fn run(probe: &FakeProbe, prior: Value, now: i64) -> Observation {
@@ -93,7 +94,7 @@ fn an_unread_cause_does_not_use_up_the_reminder() {
             .collect::<Vec<_>>()
     };
     let first = run(&unread, Value::Null, 1000);
-    let summary = "pg-merge-close.service failed: journal not read";
+    let summary = "pg-merge-close.service failed: cause not read";
     assert_eq!(merge_close(&first), [(summary.to_owned(), true)]);
     let second = run(&probe(), first.data, 1300);
     let summary = "pg-merge-close.service failed: merge-close: keeper request timed out";
@@ -122,18 +123,74 @@ fn a_delivered_cause_keeps_its_daily_rhythm() {
     assert!(!merge_close(&read_again));
 }
 
-/// Time the inventory reads took is not taken from the journal reads.
+/// Slow inventories run beside each other, and a journal that hangs is ended at its own limit
+/// without costing another unit's cause: one after another these reads would outlast the runner.
 #[test]
-fn a_slow_inventory_leaves_the_journal_its_own_limit() {
+fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
     let mut slow = probe();
-    slow.slow.insert(
+    slow.commands.insert(
         "systemctl --user --failed --plain --no-legend --no-pager".into(),
-        std::time::Duration::from_secs(9),
+        (0, "pg-merge-close.service loaded failed failed x\npg-oversight.service loaded failed failed y\n".into()),
     );
+    slow.commands.insert(
+        "systemctl --user show pg-oversight.service --property=InvocationID --value".into(),
+        (0, format!("{}\n", "0".repeat(32))),
+    );
+    for query in [
+        "systemctl --user --failed --plain --no-legend --no-pager",
+        "systemctl --system --failed --plain --no-legend --no-pager",
+        "systemctl --user list-units --all --plain --no-legend --no-pager",
+    ] {
+        slow.slow.insert(query.into(), Duration::from_secs(6));
+    }
+    slow.slow.insert(
+        "systemctl --user show pg-merge-close.service --property=InvocationID --value".into(),
+        Duration::from_secs(60),
+    );
+    let began = Instant::now();
     let observation = run(&slow, Value::Null, 1000);
-    let read = "pg-merge-close.service failed: merge-close: keeper request timed out";
-    let mut signals = observation.signals.iter();
-    assert!(signals.any(|signal| signal.summary == read));
+    assert!(began.elapsed() < Duration::from_secs(20));
+    let summaries: BTreeSet<_> = observation
+        .signals
+        .iter()
+        .map(|signal| signal.summary.as_str())
+        .collect();
+    assert_eq!(
+        summaries,
+        BTreeSet::from([
+            "pg-merge-close.service failed: cause not read",
+            "pg-oversight.service failed: no invocation recorded",
+            "pganchor.socket failed: no invocation recorded",
+        ])
+    );
+}
+
+/// The reminder time of a unit lasts as long as its finding: three readings without it.
+#[test]
+fn a_reminder_is_forgotten_only_when_the_finding_closes() {
+    let mut gone = probe();
+    gone.commands.insert(
+        "systemctl --user --failed --plain --no-legend --no-pager".into(),
+        (0, String::new()),
+    );
+    let remind = |observation: &Observation| {
+        let mut signals = observation.signals.iter();
+        let signal = signals.find(|signal| signal.summary.starts_with("pg-merge-close"));
+        signal.unwrap().remind
+    };
+    let mut state = run(&probe(), Value::Null, 1000).data;
+    for absent in [1, 2] {
+        for pass in 0..absent {
+            state = run(&gone, state, 1300 + pass).data;
+        }
+        let back = run(&probe(), state, 1900);
+        assert!(!remind(&back), "{absent}");
+        state = back.data;
+    }
+    for pass in 0..3 {
+        state = run(&gone, state, 2200 + pass).data;
+    }
+    assert!(remind(&run(&probe(), state, 3100)));
 }
 
 /// The alarm reaches every owner the manifest names.

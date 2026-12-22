@@ -61,9 +61,11 @@ every owner must be a recipient of this check.
 The check also covers failed sockets. The last error line is read from the
 failed invocation's journal; a unit without an invocation is reported as
 `no invocation recorded`. When systemd or the journal does not answer in time,
-the line says `journal not read` and the error follows once it can be read. The
-journal reads of each manager have their own time limit, and an error that has
-gone out keeps its daily rhythm when a later journal read fails.
+the line says `cause not read` and the error follows once it can be read. The
+inventories of the two managers run beside each other, as do the journal reads,
+each unit with its own limit of 8 seconds. An error that has gone out keeps its
+daily rhythm when a later journal read fails, and a unit's reminder time is
+forgotten only with its finding, after three readings without the unit.
 
 On the keeper host `keeper.waiting` reports:
 
@@ -78,9 +80,11 @@ On the keeper host `keeper.waiting` reports:
 - a projector watermark that is missing or older than 30 minutes;
 - a Claude burn index above 1.0 for the day.
 
-Cancelled items are ignored. Each read has its own limit of 8 seconds and runs
-beside the others; a read that fails leaves the findings of the other reads in
-the inbox. An open step, gate or goal item or lane item is called idle only when
+Cancelled items are ignored. Each keeper read has its own limit of 8 seconds and
+runs beside the others; a read that fails leaves the findings of the other reads
+in the inbox. Each git command of the lane scan has a limit of 3 seconds inside a
+scan of 12; a lane that runs into it is named as `not checked` and the scan goes
+on. Alarms and overdue questions enter the inbox before item and lane findings. An open step, gate or goal item or lane item is called idle only when
 the Keeper's view of the item shows no event in that time. An item whose view is
 not read, or carries no readable `last_activity`, and every such item while the
 open questions cannot be read, is named as `not checked`. A stored

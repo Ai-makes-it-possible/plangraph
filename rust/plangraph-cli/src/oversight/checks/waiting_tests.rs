@@ -1,11 +1,8 @@
 use super::*;
 use crate::oversight::config::{self, Check};
-use crate::oversight::probe::{CommandOutput, Disk, FileRead, Metadata, Probe};
+use crate::oversight::probe::Probe;
 use crate::oversight::probe_fake::FakeProbe;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex};
-use std::time::Duration;
 
 const NOW: i64 = 1_800_000_000;
 
@@ -128,6 +125,18 @@ fn waiting_work_is_reported_and_proven_steps_are_quiet() {
             "operator_step_no_guard:p:STEP",
             "operator_step_stale:p:STEP",
         ])
+    );
+    let first: Vec<_> = observation.signals[..3]
+        .iter()
+        .map(|signal| signal.subject.as_str())
+        .collect();
+    assert_eq!(
+        first,
+        [
+            "stall_no_event:p:A",
+            "question_overdue:p:Q:1",
+            "question_overdue:p:Q:2"
+        ]
     );
 }
 
@@ -310,22 +319,6 @@ fn a_stored_watermark_alarm_is_dropped_only_by_a_fresh_reading() {
     assert_eq!(subjects(&probe), ["watermark_stale:global"]);
 }
 
-/// The item view is asked while an unrelated read and the lane scan still run.
-#[test]
-fn a_slow_source_does_not_delay_the_item_views() {
-    let mut inner = FakeProbe::default();
-    quiet(&mut inner);
-    inner.http.insert(SNAPSHOT.into(), idle_gate());
-    show(&mut inner, "p:GATE", 90_000);
-    let probe = Held {
-        inner,
-        asked: (Mutex::new(false), Condvar::new()),
-    };
-    let observation = run(&probe);
-    assert!(observation.complete, "{:?}", observation.blind);
-    assert_eq!(observation.signals[0].subject, "critical_idle:p:GATE");
-}
-
 /// One idle gate with nothing to wait for.
 fn idle_gate() -> Vec<u8> {
     let items = json!([{"key":"p:GATE","kind":"gate","state":"open","updated_at":ago(90_000)}]);
@@ -338,57 +331,5 @@ fn view(key: &str) -> String {
     format!("v1/show?key={key}&fmt=json")
 }
 
-/// Answers the metrics read and the lane listing only once an item view was asked.
-struct Held {
-    inner: FakeProbe,
-    asked: (Mutex<bool>, Condvar),
-}
-
-impl Held {
-    fn wait(&self) -> Result<(), String> {
-        let asked = self.asked.0.lock().unwrap();
-        let limit = Duration::from_secs(5);
-        let (asked, _) = self
-            .asked
-            .1
-            .wait_timeout_while(asked, limit, |asked| !*asked)
-            .unwrap();
-        asked
-            .then_some(())
-            .ok_or_else(|| "held back the item view".into())
-    }
-}
-
-impl Probe for Held {
-    fn file_chunk(
-        &self,
-        path: &Path,
-        expected: Option<(u64, u64)>,
-        offset: u64,
-    ) -> Result<Option<FileRead>, String> {
-        self.inner.file_chunk(path, expected, offset)
-    }
-    fn stat(&self, path: &Path) -> Result<Option<Metadata>, String> {
-        self.inner.stat(path)
-    }
-    fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, String> {
-        self.inner.list_dir(path)
-    }
-    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
-        self.wait()?;
-        self.inner.run(program, args)
-    }
-    fn statvfs(&self, path: &Path) -> Result<Disk, String> {
-        self.inner.statvfs(path)
-    }
-    fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String> {
-        if path.starts_with("v1/metrics") {
-            self.wait()?;
-        }
-        if path.starts_with("v1/show") {
-            *self.asked.0.lock().unwrap() = true;
-            self.asked.1.notify_all();
-        }
-        self.inner.http_get(path, authenticated)
-    }
-}
+#[path = "waiting_limit_tests.rs"]
+mod limits;

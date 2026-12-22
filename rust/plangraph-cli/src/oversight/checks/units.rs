@@ -1,5 +1,5 @@
 use super::{Context, Observation};
-use crate::deploy_manifest::{self, Manifest, Scope};
+use crate::deploy_manifest::Scope;
 use crate::oversight::config::Check;
 use crate::oversight::finding::{Severity, Signal};
 use crate::oversight::probe::Probe;
@@ -7,12 +7,14 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod inventory;
 pub(super) mod keeper_runner;
 mod manager;
 mod oversight;
 pub(super) mod service_failed;
+use inventory::monitored;
 pub(in crate::oversight) use manager::{failed_in_scope, failed_units};
-use manager::{installed_units, scope_label, systemctl};
+use manager::{scope_label, systemctl};
 pub(super) use oversight::oversight_health;
 
 pub(super) const MANIFEST: &str = include_str!("../../../../../deploy/manifest.toml");
@@ -112,69 +114,6 @@ pub(super) fn evaluate_units(
         data: json!(counters),
         complete: problems.is_empty(),
     })
-}
-
-/// Resolve the manifest units of the wanted kinds and installed template instances.
-fn monitored(ctx: &Context<'_>, kinds: &[&str]) -> Result<(Vec<Unit>, Vec<String>), String> {
-    let manifest = Manifest::parse(MANIFEST)?;
-    let periods = ctx.config.timer_periods();
-    let mut units = Vec::new();
-    let mut instances = BTreeMap::new();
-    for family in manifest.unit.iter().filter(|family| {
-        family.not_deployed.is_none() && deploy_manifest::on_roles(&family.hosts, ctx.roles)
-    }) {
-        let names = family
-            .installer
-            .as_ref()
-            .map_or(&family.files, |installer| &installer.renders);
-        for name in names
-            .iter()
-            .filter(|name| kinds.iter().any(|kind| name.ends_with(kind)))
-        {
-            let period = periods.get(name.as_str()).copied();
-            let names = if name.contains("@.") {
-                let key = scope_label(family.scope);
-                let Ok(installed) = instances
-                    .entry(key)
-                    .or_insert_with(|| installed_units(ctx.probe, family.scope))
-                else {
-                    continue;
-                };
-                let (prefix, suffix) = name.split_once("@.").expect("checked template name");
-                installed
-                    .iter()
-                    .filter(|unit| {
-                        unit.starts_with(&format!("{prefix}@"))
-                            && unit.ends_with(&format!(".{suffix}"))
-                            && unit.as_str() != name
-                    })
-                    .cloned()
-                    .collect()
-            } else {
-                vec![name.clone()]
-            };
-            for installed in names {
-                units.push(Unit {
-                    expected: family
-                        .installed_enable_unit()
-                        .is_ok_and(|enable| enable == name)
-                        || (name.contains("@.") && name.ends_with(".timer")),
-                    name: installed,
-                    scope: family.scope,
-                    period,
-                });
-            }
-        }
-    }
-    let problems = instances
-        .into_iter()
-        .filter_map(|(scope, sample)| {
-            sample
-                .err()
-                .map(|error| format!("{scope} template inventory: {error}"))
-        })
-        .collect();
-    Ok((units, problems))
 }
 
 /// Parse systemctl's property-block output.

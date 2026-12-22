@@ -1,6 +1,8 @@
 use super::probe::{CommandOutput, Disk, FileRead, Metadata, Probe};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct FakeProbe {
@@ -10,10 +12,16 @@ pub(super) struct FakeProbe {
     pub disk: Option<Disk>,
     pub http: BTreeMap<String, Vec<u8>>,
     /// Commands that answer only after this long.
-    pub slow: BTreeMap<String, std::time::Duration>,
+    pub slow: BTreeMap<String, Duration>,
+    /// Each command and keeper view asked for, with the time limit it was given.
+    pub limits: Mutex<Vec<(String, Duration)>>,
 }
 
 impl FakeProbe {
+    fn limit(&self, asked: &str, limit: Duration) {
+        self.limits.lock().unwrap().push((asked.into(), limit));
+    }
+
     pub fn file(&mut self, path: impl Into<PathBuf>, inode: u64, at: i64, data: impl AsRef<[u8]>) {
         let bytes = data.as_ref().to_vec();
         let meta = Metadata {
@@ -63,10 +71,19 @@ impl Probe for FakeProbe {
             .collect())
     }
 
-    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
+    fn run_within(
+        &self,
+        program: &str,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<CommandOutput, String> {
         let query = format!("{program} {}", args.join(" "));
+        self.limit(&query, limit);
         if let Some(delay) = self.slow.get(&query) {
-            std::thread::sleep(*delay);
+            std::thread::sleep((*delay).min(limit));
+            if *delay > limit {
+                return Err(format!("{program}: timed out"));
+            }
         }
         let (code, stdout) = self.commands.get(&query).ok_or("command has no fixture")?;
         Ok(CommandOutput {
@@ -77,6 +94,11 @@ impl Probe for FakeProbe {
 
     fn statvfs(&self, _: &Path) -> Result<Disk, String> {
         self.disk.ok_or_else(|| "disk has no fixture".into())
+    }
+
+    fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String> {
+        self.limit(path, limit);
+        self.http_get(path, true)
     }
 
     fn http_get(&self, path: &str, _: bool) -> Result<Vec<u8>, String> {

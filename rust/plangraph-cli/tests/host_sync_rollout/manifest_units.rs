@@ -97,10 +97,15 @@ case "$*" in
     case "$2" in
       is-failed)
         if [ -e "$HOME/state-broken" ]; then exit 1; fi
+        if [ -e "$HOME/retired-state" ]; then /usr/bin/cat "$HOME/retired-state"; exit 1; fi
         if /usr/bin/grep -q "^$3 " "$HOME/failed-units" 2>/dev/null; then printf 'failed\n'; else printf 'inactive\n'; exit 1; fi
         exit 0 ;;
       is-enabled) if [ -e "$HOME/retired-enabled" ]; then printf 'enabled\n'; else printf 'disabled\n'; exit 1; fi ;;
-      is-active) if [ -e "$HOME/retired-active" ]; then printf 'active\n'; else printf 'inactive\n'; exit 3; fi ;;
+      is-active)
+        if [ ! -e "$HOME/retired-active" ]; then printf 'inactive\n'; exit 3; fi
+        state=$(/usr/bin/cat "$HOME/retired-active")
+        printf '%s\n' "${state:-active}"
+        case "$state" in ''|reloading) ;; *) exit 3 ;; esac ;;
       disable) /usr/bin/rm -f "$HOME/retired-enabled" "$HOME/retired-active" ;;
       stop) /usr/bin/rm -f "$HOME/retired-active" ;;
     esac

@@ -64,3 +64,33 @@ fn release_fails_while_a_removed_unit_may_stay_failed() {
         assert_eq!(retired.exists(), broken != "listing-broken", "{broken}");
     }
 }
+
+/// A retired service on its way up or down is stopped like an active one, and every state
+/// systemd documents allows the removal; an answer outside them keeps the file.
+#[test]
+fn release_removes_a_retired_service_in_every_documented_state() {
+    for (active, stated, removed) in [
+        ("activating", "activating", true),
+        ("reloading", "reloading", true),
+        ("deactivating", "deactivating", true),
+        ("maintenance", "maintenance", true),
+        ("active", "gibberish", false),
+    ] {
+        let fixture = with_units();
+        let dir = fixture.home.join(".config/systemd/user");
+        fs::create_dir_all(&dir).unwrap();
+        let retired = dir.join("pg-land-train-tick.service");
+        fs::write(&retired, "retired").unwrap();
+        fs::write(fixture.home.join("retired-active"), active).unwrap();
+        fs::write(fixture.home.join("retired-state"), format!("{stated}\n")).unwrap();
+        let output = fixture.run();
+        assert_eq!(output.status.success(), removed, "{active}: {output:?}");
+        assert_eq!(retired.exists(), !removed, "{active} {stated}");
+        let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
+        assert_eq!(
+            commands.contains("stop pg-land-train-tick.service\n"),
+            active != "maintenance",
+            "{active}: {commands}"
+        );
+    }
+}
