@@ -1,0 +1,2 @@
+- Instructions and skills name Claude Sonnet 5.6 at high effort as the writer and GPT as the reviewer (D-7465, D-7466).
+- Gate authority index: add D-7467 (owner words on TypeScript, Svelte and React files under ui/), OPERATOR.
