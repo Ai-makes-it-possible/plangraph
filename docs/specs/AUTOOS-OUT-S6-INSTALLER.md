@@ -179,7 +179,7 @@ The probe is `pg-host-readiness --project CHECKOUT --profile FILE`, without `--j
 
 `plan` and `check` run only the probe. It writes no record, its own scratch folder is removed, and the detail says only whether the host passes now.
 
-`apply` publishes. A record is accepted for 120 seconds (`rust/worker-core/src/host_readiness.rs::Record::refusal`), so `apply` counts the step done only when `Record::read` of `~/.local/state/plangraph` for HOST passes `refusal` at that moment and carries no `profile_drift`. An absent, stale or failed record makes it run the probe with `--registry ~/.config/plangraph/hosts.json --state ~/.local/state/plangraph`, which saves a new one. The tool saves it also when the probe fails on drive drift, so slice A makes `Record::refusal` refuse a record that carries `profile_drift`: every record with drift, old, new, local or copied, keeps the host closed. The needs gate of `open` uses the probe alone.
+`apply` publishes. A record is accepted for 120 seconds (`rust/worker-core/src/host_readiness.rs::Record::refusal`), so `apply` counts the step done only when `Record::read` of `~/.local/state/plangraph` for HOST passes `refusal` at that moment and carries no `profile_drift`. An absent, stale or failed record makes it run the probe with `--registry ~/.config/plangraph/hosts.json --state ~/.local/state/plangraph`, which saves a new one. The tool saves it also when the probe fails on drive drift, so slice A makes `Record::refusal` refuse a record that carries `profile_drift`: every record with drift, old, new, local or copied, keeps the host closed. A copy of an earlier success that a placing host still holds ends with the same 120 seconds, the bound that every readiness fact has today: after a probe found drift, that host can be chosen for at most 120 seconds more. This item does not shorten the bound. The needs gate of `open` uses the probe alone.
 
 ### Saving and moving a checkout
 
@@ -337,7 +337,7 @@ Native Windows fleet work, minting tokens, changing the controller's registry, o
 | B20 | E4 | Missing binaries and the Python environment are built niced once. | X25 |
 | B21 | E7 | An accepted readiness record is refused once it carries drive drift; a record without drift is judged as before. | X26 |
 | B12 | E4 | card prints the host card and a registry entry with remote_placement false and no secret. | X14 |
-| B13 | E4 | Release, units, guard, spawnd, hooks and readiness run in order; check publishes no readiness record, apply publishes one when none is fresh; a readiness miss fails the run and leaves no record that placement accepts. | X15 |
+| B13 | E4 | Release, units, guard, spawnd, hooks and readiness run in order; check publishes no readiness record, apply publishes one when none is fresh; a readiness miss fails the run and leaves no record that placement accepts on this host; a copy on another host ends by its age, at most 120 seconds later. | X15 |
 | B14 | E5 | The user is created once without a password, wsl.conf names that user, the run exits 10 and the next run skips. | X16 |
 | B15 | E5 | A start without root changes nothing; root builds niced from its own checkout, runs only its own binaries and hands all flags on; both script files together have at most 400 lines. | X17 X18 |
 | B16 | E6 | Check and plan change nothing without elevation; at most one profile-free elevation; a changed file or a foreign folder is refused; values are validated; no secret is an argument. | X19 X20 |
