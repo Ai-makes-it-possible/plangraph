@@ -143,6 +143,8 @@ pub struct Record {
     pub profile_drift: Vec<String>,
     #[serde(flatten)]
     pub sandbox_status: SandboxStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub postgres_test_fixture: Option<crate::test_postgres::Status>,
 }
 
 impl Record {
@@ -159,7 +161,8 @@ impl Record {
         )
     }
 
-    pub fn refusal(&self, host: &str, sandbox: &str, now: u64) -> Option<String> {
+    /// Check the host, sandbox and age shared by all readiness observations.
+    pub fn identity_refusal(&self, host: &str, sandbox: &str, now: u64) -> Option<&'static str> {
         let reason = if self.host != host {
             "readiness host mismatch"
         } else if self.sandbox != sandbox {
@@ -168,14 +171,18 @@ impl Record {
             "future readiness"
         } else if now - self.checked_at > MAX_AGE_SECS {
             "stale readiness"
-        } else if let Some(reason) = self.sandbox_status.refusal() {
-            return Some(reason);
-        } else if !self.errors.is_empty() {
-            "readiness check failed"
         } else {
             return None;
         };
-        Some(reason.into())
+        Some(reason)
+    }
+
+    /// Refuse stale readiness or an unsuccessful normal writer preflight.
+    pub fn refusal(&self, host: &str, sandbox: &str, now: u64) -> Option<String> {
+        self.identity_refusal(host, sandbox, now)
+            .map(str::to_owned)
+            .or_else(|| self.sandbox_status.refusal())
+            .or_else(|| (!self.errors.is_empty()).then(|| "readiness check failed".into()))
     }
 }
 
@@ -207,6 +214,8 @@ pub struct Report {
     pub cargo_build: Option<crate::cargo_build_target::Placement>,
     #[serde(flatten)]
     pub sandbox_status: SandboxStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub postgres_test_fixture: Option<crate::test_postgres::Status>,
 }
 
 /// Check admission using disposable checkout metadata and the requested sandbox profile.
@@ -253,6 +262,7 @@ pub fn check(config: &Config, scratch: &Path, runner: &mut impl Runner) -> Repor
     Report {
         errors,
         sandbox_status,
+        postgres_test_fixture: None,
         cargo_build: None,
         profile_drift: Vec::new(),
     }

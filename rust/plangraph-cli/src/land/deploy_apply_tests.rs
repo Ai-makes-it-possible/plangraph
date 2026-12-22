@@ -242,6 +242,18 @@ fn a_host_install_copies_the_family_enables_and_restarts_only_on_a_landed_checko
         ]
         .repeat(2)
     );
+    let manifest = repo.path().join("deploy/manifest.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text.replace("disk-hygiene", "writer-test-postgres"),
+    )
+    .unwrap();
+    step.install("pg-x.service").unwrap();
+    assert!(sys.calls.borrow().contains(&format!(
+        "host-sync --install-env writer-test-postgres --project {}",
+        repo.path().display()
+    )));
     let stale = FakeSys {
         home: home.path().into(),
         calls: RefCell::default(),

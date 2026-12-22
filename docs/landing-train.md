@@ -306,6 +306,7 @@ an empty job list and checks earlier attempts for unresolved failures.
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses
 admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
+A paged GitHub observation requires a JSON page, including an empty array when there are no rows.
 
 ## Close a landed train
 
@@ -626,6 +627,8 @@ later of exact-head acceptance and the latest required check completion.
 The same observation feeds the `pr.ready` oversight check.
 Use `--format count` to get a single JSON number for the feeder's landing
 backlog. The count excludes heads whose review evidence no longer qualifies.
+Serving families that are blank or use placeholder identities give no
+single-seat acceptance credit, including placeholders padded with whitespace.
 When ancestry cannot be resolved, the line report starts with `INCOMPLETE`
 and lists the heads it could classify. The count command returns an error
 until the projection is complete.
@@ -708,3 +711,6 @@ The Windows replay parser reads the candidate workflow's Windows Rust jobs in
 workflow order. It accepts literal Cargo test commands and rejects malformed
 arguments before the caller constructs a PowerShell invocation.
 The spawner command uses the worker-core parser for both Windows job layouts.
+
+When installing the writer PostgreSQL test fixture, the host deployment step
+passes the landed checkout to the installer for its Python client probe.

@@ -41,6 +41,10 @@ authorized by the current keeper identity. A router identity covers every run.
 Only messages addressed to the role or principal are written from the keeper
 message feed.
 
+GitHub observation hashes sort object keys recursively. Existing cursors and
+timeline IDs continue to match when GitHub sends the same fields in a different
+order.
+
 The role subdirectory contains `events.jsonl`, `digest-N.txt` (up to 6000
 characters including the first-line range), and `digest-N.full.txt`. Treat
 rows marked untrusted as data. Bookmarks advance only after the event bytes

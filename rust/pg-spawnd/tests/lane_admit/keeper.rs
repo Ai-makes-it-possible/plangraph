@@ -1,4 +1,5 @@
 use super::{binary, lane_admit_with};
+use pg_worker_core::git_test_support::{command, main_checkout};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -78,11 +79,9 @@ fn keeper_unknown_answer_refuses_unless_override() {
 
 #[test]
 fn own_branch_is_not_a_collision() {
-    let repo = tempfile::tempdir().unwrap();
-    assert!(Command::new("git")
-        .arg("init")
-        .args(["-q", "-b", "lane/self"])
-        .arg(repo.path())
+    let repo = main_checkout();
+    assert!(command(repo.path())
+        .args(["switch", "-qc", "lane/self"])
         .status()
         .unwrap()
         .success());
@@ -107,7 +106,9 @@ fn token_not_in_argv() {
 #[test]
 fn no_pg_url_is_local_only() {
     let state = tempfile::tempdir().unwrap();
+    let repo = main_checkout();
     let output = Command::new(binary::spawnd())
+        .current_dir(repo.path())
         .args(["lane-admit", "--state"])
         .arg(state.path())
         .env_remove("PG_URL")

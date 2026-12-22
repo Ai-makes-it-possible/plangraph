@@ -316,7 +316,11 @@ impl Step<'_> {
         }
         let entry = self.entry(&self.manifest()?, unit)?;
         if let Some(family) = &entry.env_family {
-            let (ok, detail) = self.sys.run(&["host-sync", "--install-env", family])?;
+            let mut argv = vec!["host-sync", "--install-env", family];
+            if family == "writer-test-postgres" {
+                argv.extend(["--project", &repo]);
+            }
+            let (ok, detail) = self.sys.run(&argv)?;
             if !ok {
                 return Err(format!("host-sync --install-env {family} failed: {detail}"));
             }

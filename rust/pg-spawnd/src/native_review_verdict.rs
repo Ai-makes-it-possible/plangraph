@@ -1,6 +1,6 @@
 //! Validate and bind the native review verdict to its reviewed head.
 use pg_worker_core::{
-    review_split::{unquoted_lines, SeatVerdict},
+    review_split::{key_tail, normalize_head_tail, unquoted_lines, SeatVerdict},
     review_text::{classify_answer, last_verdict_line, AnswerDecision},
 };
 use serde_json::{json, Value};
@@ -22,9 +22,10 @@ pub(crate) fn review_record_answer(
 ) -> Value {
     let weak = |reason: &str| json!({"verdict":"no_verdict","status":"no_verdict","reason":reason,"head":head,"text":text});
     let other_head = unquoted_lines(text).any(|line| {
-        line.trim()
-            .strip_prefix("HEAD: ")
-            .is_some_and(|sha| sha.len() == 40 && sha != head)
+        key_tail(line, "HEAD").is_some_and(|sha| {
+            let sha = normalize_head_tail(sha);
+            sha.len() == 40 && sha != head
+        })
     });
     if other_head {
         return weak("review names another head");
@@ -35,6 +36,11 @@ pub(crate) fn review_record_answer(
     let decision = classify_answer(record, text);
     let verdict = match (line, decision) {
         ("VERDICT: ACCEPT", Some(AnswerDecision::Review(SeatVerdict::Pass))) => "ACCEPT",
+        ("VERDICT: PASS", Some(AnswerDecision::Review(SeatVerdict::Pass)))
+            if crate::checked_run_result::requires_checked(record) =>
+        {
+            "ACCEPT"
+        }
         (
             "VERDICT: REQUEST_CHANGES" | "VERDICT: REJECT",
             Some(AnswerDecision::Review(SeatVerdict::RequestChanges)),
