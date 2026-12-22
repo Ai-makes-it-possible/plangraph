@@ -70,12 +70,17 @@ Proof: `wsl -l -v` lists exactly `Ubuntu-24.04` with version 2.
 ## W4 tailscale (on Windows, operator signs in)
 
 ```powershell
+& {
 $ts = "$env:ProgramFiles\Tailscale\tailscale.exe"
-if (-not (Test-Path $ts)) { winget install --id Tailscale.Tailscale --exact --source winget --accept-source-agreements --accept-package-agreements }
+if (-not (Test-Path $ts)) {
+  winget install --id Tailscale.Tailscale --exact --source winget --accept-source-agreements --accept-package-agreements
+  if ($LASTEXITCODE -ne 0) { throw "winget failed with exit code $LASTEXITCODE" }
+}
 if (-not (Test-Path $ts)) { throw "tailscale is not installed: read the winget output" }
 & $ts up
 & $ts ip -4
 & $ts status
+}
 ```
 
 Proof: the status output shows the controller. Record this host's address for register.md.
@@ -131,19 +136,22 @@ $ErrorActionPreference = "Stop"
 $key = "<controller-public-key>"
 if ($key -notmatch '^(ssh-|ecdsa-)') { throw "put the controller's public key line into `$key" }
 $user = $env:USERNAME.ToLower()
+if (-not (Get-NetAdapter -Name "Tailscale" -ErrorAction SilentlyContinue)) { throw "no network adapter named Tailscale: do W4 first" }
 Get-WindowsCapability -Online -Name OpenSSH.Server* | Add-WindowsCapability -Online | Out-Null
 
 $rule = "OpenSSH-Server-In-TCP"
-if (-not (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue)) {
-  New-NetFirewallRule -Name $rule -DisplayName "OpenSSH Server" -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow | Out-Null
+if (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue) {
+  Set-NetFirewallRule -Name $rule -InterfaceAlias "Tailscale" -Profile Any
+} else {
+  New-NetFirewallRule -Name $rule -DisplayName "OpenSSH Server" -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -InterfaceAlias "Tailscale" -Profile Any | Out-Null
 }
-Set-NetFirewallRule -Name $rule -InterfaceAlias "Tailscale" -Profile Any
 
 $bin = "$env:SystemRoot\System32\OpenSSH"
 $dir = "$env:ProgramData\ssh"
 if (-not (Test-Path $dir)) {
   New-Item -ItemType Directory $dir | Out-Null
   icacls $dir /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-11:(OI)(CI)RX" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "icacls failed on $dir : sshd was not started" }
 }
 $conf = "$dir\sshd_config"
 if (-not (Test-Path $conf)) { Copy-Item "$bin\sshd_config_default" $conf }
@@ -155,8 +163,10 @@ Set-Content -Encoding ascii -NoNewline $conf ($new + $old)
 $file = "$dir\administrators_authorized_keys"
 if (-not (Test-Path $file) -or -not (Select-String -SimpleMatch -Quiet $key $file)) { Add-Content -Encoding ascii $file $key }
 icacls $file /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls failed on the key file: sshd was not started" }
 
 & "$bin\ssh-keygen.exe" -A
+if ($LASTEXITCODE -ne 0) { throw "ssh-keygen failed: sshd was not started" }
 & "$bin\sshd.exe" -t
 if ($LASTEXITCODE -ne 0) { throw "sshd_config is invalid: sshd was not started" }
 Set-Service sshd -StartupType Automatic
@@ -165,12 +175,14 @@ Restart-Service sshd
 }
 ```
 
-The last line prints this host's key fingerprint. The controller session records the host key
-under the exact address it will use, after comparing the fingerprint, because every later
-connection runs with `BatchMode=yes`:
+The last line prints this host's key fingerprint. Every account and machine that connects
+records the host key itself, under the exact address it will use and after comparing the
+fingerprint, because every later connection runs with `BatchMode=yes`: the controller session,
+and also the router's account where it sends tokens (register.md R2) from another account or
+machine. For that account, run the block above again with its public key as `$key`.
 
 ```sh
-f=$(mktemp); ssh-keyscan -t ed25519 <address> > "$f"; ssh-keygen -lf "$f"   # compare with the host's line
+f=$(mktemp); ssh-keyscan -t ed25519 '<address>' > "$f"; ssh-keygen -lf "$f"   # compare with the host's line
 cat "$f" >> ~/.ssh/known_hosts; rm -f "$f"                                  # only when they match
 ```
 
