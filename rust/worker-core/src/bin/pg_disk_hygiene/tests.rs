@@ -887,7 +887,16 @@ fn finished_run_sweep_preserves_worktree_referenced_by_unit_alias() {
     };
     assert!(listed(&idle), "{preview:?}");
     assert!(!listed(&fresh) && !listed(&tree), "{preview:?}");
-    let report = run_pass();
+    let mut report = run_pass();
+    // The removal policy gives Git two seconds to name the owner. On a loaded host the sweep then
+    // keeps the checkout for its next pass: up to two more passes for this one reason.
+    let undecided = format!("{}: command timed out", idle.display());
+    for _ in 0..2 {
+        if !report.summary.skipped.contains(&undecided) {
+            break;
+        }
+        report = run_pass();
+    }
     assert!(
         tree.exists() && fresh.exists() && !idle.exists(),
         "{report:?}"
