@@ -106,9 +106,9 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
         // Python inside a Rust string: a stand-in for an old installed binary that the code under
         // test only finds on PATH (its subprocess calls are patched out).
         "pg-spawnd/tests/named_host_overflow.rs" => line.trim() == "installed.chmod(0o700)",
-        "plangraph-cli/src/keeper_outbox/mod.rs" | "worker-core/src/writer_blob.rs" => {
-            line.trim() == "builder.mode(0o700);"
-        }
+        "pg-page-check/src/lib.rs"
+        | "plangraph-cli/src/keeper_outbox/mod.rs"
+        | "worker-core/src/writer_blob.rs" => line.trim() == "builder.mode(0o700);",
         "worker-core/src/run/record_io.rs" => matches!(
             line.trim(),
             "builder.mode(0o700);" | "directory.permissions(fs::Permissions::from_mode(0o700));"

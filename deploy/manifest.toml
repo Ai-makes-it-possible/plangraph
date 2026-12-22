@@ -541,6 +541,11 @@ hosts = ["all"]
 first_run = "pg-mainff prints its usage"
 
 [[binary]]
+package = "pg-page-check"
+bin = "pg-page-check"
+not_deployed = "checkout-only check of a rendered page, with no unit or host command invoking it"
+
+[[binary]]
 package = "pg-policy"
 bin = "pg-policy"
 hosts = ["all"]

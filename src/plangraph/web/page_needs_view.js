@@ -89,14 +89,7 @@
 
   function refresh() { showAll = false; commit(); }
   function commit() {
-    var q = NP.encode ? NP.encode(f, sort, rowId) : "";
-    try {
-      var parts = [q].concat(String(global.location.search || "").slice(1).split("&")
-        .filter(function (p) { return p && p.indexOf("n_") !== 0; })).filter(Boolean);
-      var url = global.location.pathname + (parts.length ? "?" + parts.join("&") : "") +
-        (global.location.hash || "");
-      global.history.replaceState(null, "", url);
-    } catch (e) { /* file:// may throw */ }
+    if (PlanUI.PageURL) PlanUI.PageURL.set("n", NP.encode(f, sort, rowId));
     render(vm);
   }
 
@@ -131,8 +124,19 @@
       r.type.charAt(0).toUpperCase() + r.type.slice(1)));
 
     var a = el("a", "ny-id", r.id);
-    a.href = (global.location ? global.location.pathname : "") + "?" +
-      (NP.encode ? NP.encode(f, sort, r.id) : "") + "#pg=needs";
+    var encoded = NP.encode(f, sort, r.id);
+    a.href = PlanUI.PageURL ? PlanUI.PageURL.needsLink(encoded, r.key) : "#pg=needs&" + encoded;
+    a.addEventListener("click", function (event) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      var ui = PlanUI.app && PlanUI.app.ui;
+      var select = ui && r.key && r.key !== ui.get("sel") && global.PlanPage;
+      var prior = rowId;
+      rowId = r.id; flashed = false;
+      if (PlanUI.PageURL) PlanUI.PageURL.set("n", encoded, select ? "defer" : (prior === rowId ? null : "push"));
+      if (select) global.PlanPage.selectNode(r.key);
+      flash();
+    });
     if (r.type !== "task" && PlanUI.Preview && PlanUI.Preview.attach) {
       try {
         PlanUI.Preview.attach(a, r.type === "decision"
@@ -197,17 +201,18 @@
     setTimeout(function () { tr.classList.remove("flash"); }, 1600);
   }
 
+  /** Reload Needs filters and row focus from the shared address. */
+  function restore(raw) {
+    var saved = NP.decode(raw);
+    f = saved.f; sort = saved.sort; rowId = saved.row;
+    flashed = false; showAll = false; init = true;
+  }
+
   function render(m) {
     vm = m || vm;
     var host = document.getElementById("sb-panel-needs");
     if (!host || !vm) return;
-    if (!init) {
-      init = true;
-      var d = NP.decode ? NP.decode(global.location ? global.location.search : "") : null;
-      if (d && d.f) f = d.f;
-      if (d && d.sort) sort = d.sort;
-      rowId = (d && d.row) || "";
-    }
+    if (!init) restore(PlanUI.PageURL ? PlanUI.PageURL.get("n") : "");
     var now = Date.now(), seen = new Map(), all = [], rows = NP.rows(vm, now), real = new Map();
     // D-2458/5: defensive copy of the server's one precedence rule (_needs_you
     // already drops a flag whose key has a genuine row): a flag row loses to
@@ -251,4 +256,5 @@
   }
 
   NP.render = render;
+  NP.restore = restore;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1,0 +1,129 @@
+@import "tailwindcss" source("./");
+
+:root {
+  color-scheme: light dark;
+  --background: oklch(0.985 0.002 250);
+  --foreground: oklch(0.18 0.01 260);
+  --card: oklch(1 0 0);
+  --muted: oklch(0.945 0.006 255);
+  --muted-foreground: oklch(0.5 0.02 260);
+  --primary: oklch(0.22 0.02 260);
+  --primary-foreground: oklch(0.985 0 0);
+  --border: oklch(0.9 0.008 255);
+  --ring: oklch(0.6 0.12 255);
+  --destructive: oklch(0.57 0.22 27);
+  --state-open: oklch(0.6 0.15 250);
+  --state-claimed: oklch(0.72 0.16 68);
+  --state-review: oklch(0.6 0.19 300);
+  --state-done: oklch(0.64 0.15 150);
+  --edge: oklch(0.62 0.035 260);
+  --edge-active: oklch(0.55 0.19 260);
+  --warn: oklch(0.55 0.14 65);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.16 0.012 260);
+    --foreground: oklch(0.95 0.005 255);
+    --card: oklch(0.215 0.014 260);
+    --muted: oklch(0.29 0.015 260);
+    --muted-foreground: oklch(0.72 0.02 258);
+    --primary: oklch(0.92 0.005 255);
+    --primary-foreground: oklch(0.2 0.01 260);
+    --border: oklch(0.33 0.015 260);
+    --ring: oklch(0.65 0.12 255);
+    --destructive: oklch(0.7 0.19 22);
+    --state-open: oklch(0.7 0.13 250);
+    --state-claimed: oklch(0.8 0.15 75);
+    --state-review: oklch(0.72 0.15 300);
+    --state-done: oklch(0.73 0.15 152);
+    --edge: oklch(0.64 0.035 260);
+    --edge-active: oklch(0.75 0.14 255);
+    --warn: oklch(0.8 0.15 80);
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--muted);
+  --color-secondary-foreground: var(--foreground);
+  --color-accent: var(--muted);
+  --color-accent-foreground: var(--foreground);
+  --color-border: var(--border);
+  --color-input: var(--border);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-warn: var(--warn);
+  --color-state-open: var(--state-open);
+  --color-state-claimed: var(--state-claimed);
+  --color-state-review: var(--state-review);
+  --color-state-done: var(--state-done);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
+
+/* Group colours by the group's order. A colour never stands alone: every area names its group. */
+[data-hue] { --hue: oklch(0.62 0.01 260); }
+[data-hue="0"] { --hue: oklch(0.6 0.16 252); }
+[data-hue="1"] { --hue: oklch(0.63 0.17 40); }
+[data-hue="2"] { --hue: oklch(0.62 0.14 155); }
+[data-hue="3"] { --hue: oklch(0.6 0.18 305); }
+[data-hue="4"] { --hue: oklch(0.7 0.14 80); }
+[data-hue="5"] { --hue: oklch(0.65 0.11 205); }
+[data-hue="6"] { --hue: oklch(0.62 0.18 355); }
+[data-hue="7"] { --hue: oklch(0.66 0.14 120); }
+[data-hue="8"] { --hue: oklch(0.56 0.18 282); }
+[data-hue="9"] { --hue: oklch(0.6 0.12 20); }
+
+.hue-card {
+  background: color-mix(in oklab, var(--hue) 13%, var(--card));
+  border: 2px solid color-mix(in oklab, var(--hue) 55%, var(--card));
+}
+.hue-card:hover { border-color: var(--hue); }
+.hue-area {
+  background: color-mix(in oklab, var(--hue) 11%, var(--background));
+  border: 2px solid color-mix(in oklab, var(--hue) 45%, var(--background));
+}
+.hue-head { background: color-mix(in oklab, var(--hue) 17%, var(--card)); }
+.hue-phase {
+  border: 1px solid color-mix(in oklab, var(--hue) 35%, var(--card));
+  border-left: 5px solid var(--hue);
+}
+.hue-phase:hover { border-color: var(--hue); }
+
+/* The group of the unsorted is quieter than the real ones. */
+[data-unsorted].hue-card, [data-unsorted].hue-area, [data-unsorted].hue-head {
+  background: var(--background);
+  border-style: dashed;
+}
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-attribution-background-color: transparent;
+}
+.react-flow__node { pointer-events: all !important; }
+/* The graph library's credit is a link like any other: high enough to touch, its text where it was. */
+.react-flow__attribution a { display: inline-flex; align-items: flex-end; justify-content: flex-end; min-height: 40px; }
+.box { transition: opacity 150ms; }
+.box-dim { opacity: 0.35; }
+
+/* New boxes and lines fade in; none for readers who ask for less motion. Boxes never glide: they would lie on one another. */
+@media (prefers-reduced-motion: no-preference) {
+  .box, .flow-edge { animation: appear 220ms ease-out; }
+}
+@keyframes appear {
+  from { opacity: 0; }
+}
