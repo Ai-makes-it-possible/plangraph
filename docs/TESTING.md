@@ -376,6 +376,14 @@ a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
 
 The live-page gate, export, alert, and setup fixtures run under `cargo test -p plangraph-cli --lib live_page` and `cargo test -p plangraph-cli --lib setup_render` from `rust/`.
 
+## Plan page viewport check
+
+Use `pg-page-check --page FILE [--browser PATH] [--width N --height N] [--no-sandbox] [--timeout-s N]` to check a rendered plan page using the vendored graph libraries built into the checker. The checker accepts both the public CDN addresses and the publisher’s versioned local script addresses. The command defaults to 1600×1000 and reports one line per fault. It uses a private loopback address and waits 60 seconds plus 15 seconds per project, unless `--timeout-s` supplies a different wall-clock limit. A timeout reports the last step reached. Use `--no-sandbox` on a host where Chromium cannot start with its sandbox enabled. Set `PLANGRAPH_BROWSER` or install the Playwright Chromium headless shell to select a browser.
+
+From `rust/`, run `cargo test -p pg-page-check -- --include-ignored` to render the generated snapshot and check 1600×1000, 1024×768, and 390×844. Set `PLANGRAPH_BROWSER_NO_SANDBOX=1` on a host that requires `--no-sandbox`. The check sends clicks and keys through Chromium's DevTools pipe. It exercises compact addresses, table and Activity controls, Back and Forward, visible dependency arrows, and a readable selection after reload.
+
+The checker embeds Cytoscape from `vendor/cytoscape.min.js` and elkjs from `tests/browser/assets/elk.bundled.js`.
+
 ## Opt-in bash_guard test placement
 
 The host-local marker `$XDG_CONFIG_HOME/plangraph/pgtest-required` (default
@@ -500,11 +508,3 @@ runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
 fixture uses it before searching the Cargo build directory.
 Fast-check fixtures copy the production commit gate from the test build's
 source so synthetic checkouts use the same `GATE_PATHS` table.
-
-## Plan page viewport check
-
-Use `pg-page-check --page FILE [--browser PATH] [--width N --height N] [--no-sandbox] [--timeout-s N]` to check a rendered plan page using the vendored graph libraries built into the checker. The checker accepts both the public CDN addresses and the publisher’s versioned local script addresses. The command defaults to 1600×1000 and reports one line per fault. It uses a private loopback address and waits 60 seconds plus 15 seconds per project, unless `--timeout-s` supplies a different wall-clock limit. A timeout reports the last step reached. Use `--no-sandbox` on a host where Chromium cannot start with its sandbox enabled. Set `PLANGRAPH_BROWSER` or install the Playwright Chromium headless shell to select a browser.
-
-From `rust/`, run `cargo test -p pg-page-check -- --include-ignored` to render the generated snapshot and check 1600×1000, 1024×768, and 390×844. Set `PLANGRAPH_BROWSER_NO_SANDBOX=1` on a host that requires `--no-sandbox`. The check sends clicks and keys through Chromium's DevTools pipe. It exercises compact addresses, table and Activity controls, Back and Forward, visible dependency arrows, and a readable selection after reload.
-
-The checker embeds Cytoscape from `vendor/cytoscape.min.js` and elkjs from `tests/browser/assets/elk.bundled.js`.
