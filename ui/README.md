@@ -1,7 +1,9 @@
 # Web interface
 
-The plan interface served at `/next/`, beside the old page. TypeScript, React 19, Vite, Tailwind 4
-and shadcn/ui components. It is a static page: any static server can serve `dist/`, from any folder.
+The main page of plangraph: `plangraph live-page publish` builds it into the folder the web server
+serves (see `../deploy/README.md`). TypeScript, React 19, Vite, Tailwind 4 and shadcn/ui components.
+It is a static page with its data files beside `index.html`, served at whatever path the folder is
+served.
 
 ## Build
 
@@ -33,6 +35,10 @@ skipped and counted.
 Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`,
 `#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`. The
 groups stand in the order they were opened; an empty `phase=` is the box of the unsorted items.
+
+Links of the old page still work: `#sel=<item key>`, `?sel=<item key>` and its other `#` fields open
+the item, else the project they name, else the page of the old tab, and the address takes its new
+form without a history entry.
 
 ## Tests
 

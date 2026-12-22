@@ -1,1 +1,2 @@
 - **WEB-SERVE-FOLDER:** Links to the old page open the matching new view: the item, else the project, else Now (agents, hosts), Pull requests or Projects. The address is replaced by its new form.
+- **WEB-SERVE-FOLDER:** Old links with `?sel=<key>` in the query open their item too, and the nginx example keeps the query across its redirect.

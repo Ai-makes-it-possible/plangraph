@@ -10,10 +10,10 @@
 # (e.g. auth_request to the SSO endpoint) if there is one, but never remove the requirement.
 
 # The pages load their files by relative address, so the address ends in a slash. A browser keeps the
-# part after # across this redirect, so old links still open.
+# part after # across this redirect and the query is passed on, so old links still open.
 location = /plan {
     absolute_redirect off;
-    return 301 /plan/;
+    return 301 /plan/$is_args$args;
 }
 
 # index.html and the data files: always ask whether they changed.

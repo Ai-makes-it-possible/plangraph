@@ -306,4 +306,6 @@ fn the_nginx_example_serves_the_release_folder() {
         assert!(served.contains("auth_basic_user_file "));
     }
     assert!(!config.contains("plan-cdn.html;"));
+    // Old links may carry their item in the query.
+    assert!(config.contains("return 301 /plan/$is_args$args;"));
 }

@@ -147,8 +147,18 @@ export function replaceOld(hash: string) {
   if (route.page !== "item") redirect(route)
 }
 
+/** The old page also read `sel` and its other fields from the query; there the `#` part wins. */
+export function moveOldQuery() {
+  const query = location.search.slice(1)
+  if (location.hash.startsWith("#/") || !new URLSearchParams(query).has("sel")) return
+  const fields = [query, location.hash.slice(1)].filter(Boolean).join("&")
+  history.replaceState(history.state, "", `${location.pathname}#${fields}`)
+  dispatchEvent(new HashChangeEvent("hashchange"))
+}
+
 export function useHash(): string {
   const hash = useSyncExternalStore(subscribe, () => location.hash)
+  useEffect(moveOldQuery, [])
   useEffect(() => replaceOld(hash), [hash])
   return hash
 }

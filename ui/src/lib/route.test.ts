@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { hrefOf, parseHash, replaceOld, type Route } from "./route"
+import { hrefOf, moveOldQuery, parseHash, replaceOld, type Route } from "./route"
 
 const project = (over: Partial<Extract<Route, { page: "project" }>> = {}): Route => ({
   page: "project",
@@ -115,5 +115,27 @@ describe("addresses of the old page", () => {
     vi.stubGlobal("history", { state: null, replaceState })
     for (const hash of ["", "#", "#/", "#/now", "#/project/alpha?item=X-1", "#sel=alpha%3AX-1"]) replaceOld(hash)
     expect(replaceState).not.toHaveBeenCalled()
+  })
+
+  const at = (search: string, hash: string) => {
+    const replaceState = vi.fn()
+    vi.stubGlobal("location", { pathname: "/pages/", search, hash })
+    vi.stubGlobal("history", { state: null, replaceState })
+    vi.stubGlobal("dispatchEvent", vi.fn())
+    vi.stubGlobal("HashChangeEvent", class {})
+    moveOldQuery()
+    return replaceState.mock.calls.map((call) => call[2])
+  }
+
+  test("the fields of an old query address move behind the #, where the old hash wins", () => {
+    expect(at("?sel=alpha%3AX-1", "")).toEqual(["/pages/#sel=alpha%3AX-1"])
+    expect(at("?sel=alpha:X-1&pg=hosts", "#sel=alpha:X-2")).toEqual(["/pages/#sel=alpha:X-1&pg=hosts&sel=alpha:X-2"])
+    expect(parseHash("#sel=alpha:X-1&pg=hosts&sel=alpha:X-2")).toEqual({ page: "item", key: "alpha:X-2" })
+  })
+
+  test("a query without sel, or beside a new address, is left alone", () => {
+    expect(at("", "")).toEqual([])
+    expect(at("?v=3&utm=x", "")).toEqual([])
+    expect(at("?sel=alpha:X-1", "#/now")).toEqual([])
   })
 })

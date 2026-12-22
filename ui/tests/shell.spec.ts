@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { plan } from "./support/fixtures.ts"
+import { harbourGroups, harbourItems, plan } from "./support/fixtures.ts"
 import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
 
 test("UI-FLOW-TESTS: frame with page names, search, path, build stamp and data age", async ({ app, page }) => {
@@ -24,6 +24,30 @@ test("UI-FLOW-TESTS: frame with page names, search, path, build stamp and data a
 
   await noSidewaysOverflow(page)
   await touchTargets(page)
+})
+
+const opened = /#\/project\/harbour\?open=interface&phase=SCREENS&item=SCREEN-1$/
+
+test("WEB-SERVE-FOLDER: an old #sel= or ?sel= link opens the item and takes its new form", async ({ app, page }) => {
+  app.files = { "plan.json": plan(harbourItems()), "groups.json": harbourGroups }
+  for (const old of ["#sel=harbour%3ASCREEN-1", "?sel=harbour%3ASCREEN-1"]) {
+    await page.goto("about:blank")
+    await app.open(old)
+    await expect(page).toHaveURL(opened)
+    expect(new URL(page.url()).search).toBe("")
+    await expect(page.getByTestId("details")).toContainText("harbour:SCREEN-1")
+    // The old address left no entry of its own, so one step back leaves the page.
+    await page.goBack()
+    await expect(page).toHaveURL("about:blank")
+  }
+})
+
+test("WEB-SERVE-FOLDER: an address of an old tab opens its page without a history entry", async ({ app, page }) => {
+  await app.open("#gc=3&pg=hosts")
+  await expect(page).toHaveURL(`${app.base}#/now`)
+  await expect(page.getByTestId("path")).toHaveText("Now")
+  await page.goBack()
+  await expect(page).toHaveURL("about:blank")
 })
 
 test("data older than 15 minutes is marked", async ({ app, page }) => {
