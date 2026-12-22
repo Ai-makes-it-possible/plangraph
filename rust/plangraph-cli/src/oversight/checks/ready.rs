@@ -121,8 +121,32 @@ pub(super) fn observe_in_repository(
 ) -> Result<(Vec<Waiting>, Option<String>), String> {
     let mut gh = Gh { repo: slug.into() };
     let pulls = gh.pages("pulls?state=open&per_page=100", None)?;
-    let mut receipts = receipts(&home.join(".local/state/plangraph/runs"), slug, &pulls)?;
-    for pull in &pulls {
+    let (receipts, uncounted) = accepted_receipts(home, slug, &pulls, accept_dir, single)?;
+    let frozen = crate::land::delivery::heads(repo)?;
+    project(
+        repo,
+        slug,
+        &mut gh,
+        pulls,
+        Projection {
+            receipts,
+            uncounted: &uncounted,
+            frozen: &frozen,
+        },
+        now,
+    )
+}
+
+/// Exact-head ACCEPT receipts, and those among their heads that the accept gate no longer counts.
+fn accepted_receipts(
+    home: &Path,
+    slug: &str,
+    pulls: &[Value],
+    accept_dir: Option<&Path>,
+    single: Option<&str>,
+) -> Result<(BTreeMap<String, Receipt>, BTreeSet<String>), String> {
+    let mut receipts = receipts(&home.join(".local/state/plangraph/runs"), slug, pulls)?;
+    for pull in pulls {
         if train_pr(pull, slug) {
             let head = pull_head(pull)?;
             if let Some(at) = crate::land::delta::accepted_at(home, head)? {
@@ -142,19 +166,22 @@ pub(super) fn observe_in_repository(
         })
         .transpose()?
         .unwrap_or_default();
-    let frozen = crate::land::delivery::heads(repo)?;
-    project(
-        repo,
-        slug,
-        &mut gh,
-        pulls,
-        Projection {
-            receipts,
-            uncounted: &uncounted,
-            frozen: &frozen,
-        },
-        now,
-    )
+    Ok((receipts, uncounted))
+}
+
+/// The heads whose review is accepted and still counts.
+pub(crate) fn accepted_heads(
+    home: &Path,
+    slug: &str,
+    pulls: &[Value],
+    accept_dir: Option<&Path>,
+    single: Option<&str>,
+) -> Result<BTreeSet<String>, String> {
+    let (receipts, uncounted) = accepted_receipts(home, slug, pulls, accept_dir, single)?;
+    Ok(receipts
+        .into_keys()
+        .filter(|head| !uncounted.contains(head))
+        .collect())
 }
 
 /// Ask Git for just the conflict paths of the two observed commits, without touching the checkout.
