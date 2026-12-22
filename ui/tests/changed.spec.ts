@@ -104,6 +104,31 @@ test("a change of the description alone opens the full description until the nex
   await expect(full(page)).not.toHaveAttribute("open")
 })
 
+test("a removed description is said to be removed, also after a reload", async ({ app, page }) => {
+  await open(app, page)
+  await words(page).fill("a dark one")
+  colour(service.items).description = ""
+  await button(page, "Save answer").click()
+  await expect(status(page)).toHaveText(SENTENCE)
+  await expect(full(page)).toHaveAttribute("open")
+  await expect(full(page)).toContainText("The description was removed.")
+  await page.reload()
+  await expect(full(page)).toContainText("The description was removed.")
+})
+
+test("a description that never had text of its own is not said to be removed", async ({ app, page }) => {
+  const item = colour(service.items)
+  item.description = "Decision parts:\nLive: no"
+  app.files["plan.json"] = plan(structuredClone(service.items), extra)
+  await open(app, page)
+  await words(page).fill("a dark one")
+  item.description = "Decision parts:\nRef: D-12\nLive: no"
+  await button(page, "Save answer").click()
+  await expect(status(page)).toHaveText(SENTENCE)
+  await expect(page.getByText("The description was removed.")).toHaveCount(0)
+  await expect(full(page)).toHaveCount(0)
+})
+
 test("options that may no longer be chosen together are all taken back", async ({ app, page }) => {
   await app.open("#/questions/harbour:Q-DAYS")
   await page.getByRole("checkbox", { name: /^Monday/ }).click()

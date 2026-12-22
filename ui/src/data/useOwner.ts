@@ -23,6 +23,8 @@ export interface Owner {
   failure: Unread | null
   /** A first read has come back. */
   known: boolean
+  /** When the latest read that worked was started; null before one. */
+  readAt: number | null
   canWrite: boolean
   /** Reads anew; the state then held, or null when the read failed. */
   read: () => Promise<OwnerState | null>
@@ -38,12 +40,12 @@ export interface Owner {
 /** The state of the service, read at the start, every 60 seconds and when the window gets the focus. */
 export function useOwner(): Owner {
   const held = useRef<OwnerState | null>(null)
-  const [view, setView] = useState<Pick<Owner, "state" | "failure" | "known">>({ state: null, failure: null, known: false })
+  const [view, setView] = useState<Pick<Owner, "state" | "failure" | "known" | "readAt">>({ state: null, failure: null, known: false, readAt: null })
   const started = useRef(0)
   const applied = useRef(0)
   const paused = useRef(false)
   const writable = useRef(false)
-  // Kept in the browser, so that an undo without a known outcome is the same one after a reload.
+  // Kept in the tab, so that an undo without a known outcome is the same one after a reload.
   const [pendingUndo, setUndo] = useState(readUndo)
   const setPendingUndo = useCallback((request: UndoRequest | null) => {
     if (request) writeStored(UNDO, JSON.stringify(request))
@@ -53,13 +55,14 @@ export function useOwner(): Owner {
 
   const read = useCallback(async () => {
     const mine = ++started.current
+    const at = Date.now()
     const result = await loadOwnerState()
     // A read that started before the one already shown says nothing new.
     if (mine < applied.current) return result.ok ? held.current : null
     applied.current = mine
     if (result.ok) held.current = merge(held.current, result.data)
     writable.current = result.ok && result.data.canWrite
-    setView({ state: held.current, failure: result.ok ? null : result.reason, known: true })
+    setView((old) => ({ state: held.current, failure: result.ok ? null : result.reason, known: true, readAt: result.ok ? at : old.readAt }))
     return result.ok ? held.current : null
   }, [])
   const hold = useCallback((on: boolean) => {
