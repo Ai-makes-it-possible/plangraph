@@ -8,7 +8,7 @@
 
 ## Objective
 
-One Rust service lets the owner save answers and the project order from the web page. Every write is a durable keeper message under his login name. Everyone else can only read.
+One Rust service lets the owner save answers and the project order from the web page. Every write is a durable keeper message under his login name. On the page another login can write nothing and reads nothing of the owner's: its state has `can_write: false`, empty `answers`, an empty `order` with `seq` 0 and `can_undo: false`.
 
 ## Decision sources
 

@@ -1,8 +1,8 @@
 # The owner's write path of the web page
 
 `plangraph owner serve` lets the owner save answers and the project order from the page (D-7480, D-7481).
-Every write is a durable keeper message of the principal `owner-web` under the owner's login name; everyone
-else only reads. Spec: `docs/specs/PG-ANSWER-UI.md`. Code: `rust/plangraph-cli/src/owner_web/`.
+Every write is a durable keeper message of the principal `owner-web` under the owner's login name. Another
+login gets the state with `can_write: false` and no answers, order, names or times. Spec: `docs/specs/PG-ANSWER-UI.md`. Code: `rust/plangraph-cli/src/owner_web/`.
 
 Way of a request: browser, login proxy (login and second factor), mutual TLS sidecar
 (`deploy/keeper-proxy/`), unix socket, `plangraph owner serve`, keeper HTTP API.

@@ -497,7 +497,16 @@ impl Session<'_> {
             .collect())
     }
 
+    /// Another login than the owner's gets the same fields, all empty.
     fn state(&self) -> Result<Reply, Reply> {
+        if self.login != self.config.owner_login {
+            let order = json!({"order": [], "login": null, "at": null, "seq": 0});
+            return Ok(Reply(
+                200,
+                json!({"can_write": false, "login": self.login, "answers": {}, "order": order,
+                    "can_undo": false}),
+            ));
+        }
         let answers = in_effect::<AnswerBody>(self.keeper, None, Some(self.deadline))?;
         let items = if answers.is_empty() {
             BTreeMap::new()
@@ -525,7 +534,7 @@ impl Session<'_> {
         );
         Ok(Reply(
             200,
-            json!({"can_write": self.login == self.config.owner_login, "login": self.login,
+            json!({"can_write": true, "login": self.login,
                 "answers": answers, "order": order, "can_undo": can_undo}),
         ))
     }

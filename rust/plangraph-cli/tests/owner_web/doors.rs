@@ -145,6 +145,17 @@ fn writes_need_the_owner_through_the_proxy() {
     let (status, body) = send(&own, &save().add("Sec-Fetch-Site", "same-origin")).unwrap();
     assert_eq!((status, &body["saved"]), (200, &json!(true)), "{body}");
     assert_eq!(web.keeper().posts, 1);
+
+    // With an answer and an order stored, the owner reads them and another login reads none.
+    let order = json!({"request_id": uuid(3), "order": ["tools", "demo"], "replaces": 0});
+    assert_eq!(web.send(&Request::post("/next/api/order", &order)).0, 200);
+    let mine = web.state();
+    assert_eq!(mine["answers"]["demo:ASK"]["login"], "owner", "{mine}");
+    assert_eq!(mine["order"]["order"], order["order"], "{mine}");
+    let guest = web.send(&Request::get("/next/api/state").with("Remote-User", "guest"));
+    let nothing = json!({"can_write": false, "login": "guest", "answers": {},
+        "order": {"order": [], "login": null, "at": null, "seq": 0}, "can_undo": false});
+    assert_eq!(guest, (200, nothing));
 }
 
 /// Start the built binary with `proxy_uid` in its configuration.
