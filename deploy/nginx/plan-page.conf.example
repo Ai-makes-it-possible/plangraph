@@ -2,8 +2,7 @@
 # Drop-in fragment — include it from the server block that terminates the public listener, e.g.
 #   include /etc/nginx/conf.d/plan-page.conf;
 # Only the container-side path below is fixed: plan-cdn.html is bind-mounted as a single file, so the
-# render unit must overwrite it in place (`cat "$T" > file`, see deploy/systemd/plangraph-render.service),
-# never `mv` — a rename swaps the inode and this mount keeps exposing the old file.
+# publisher overwrites that file in place so the mount keeps serving the current page.
 #
 # The page embeds the keeper snapshot, which docs/PUBLIC.md classifies as private: /plan is never served
 # anonymously. Authentication is mandatory below; replace the auth_basic pair by the site's own policy
@@ -26,4 +25,14 @@ location = /plan {
 
     # No directory listing, no fallback: /plan is the only path this block owns.
     access_log off;
+}
+
+# Mount the published lib directory to enable PLANGRAPH_LOCAL_LIBS=1.
+location ^~ /lib/ {
+    satisfy all;
+    auth_basic "plangraph";
+    auth_basic_user_file /etc/nginx/plan-page.htpasswd;
+    alias /srv/plan/lib/;
+    autoindex off;
+    add_header Cache-Control "private, max-age=86400" always;
 }

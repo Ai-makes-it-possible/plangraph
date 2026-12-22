@@ -10,15 +10,25 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const LIBRARIES: [(&str, &str); 2] = [
-    (
-        "https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.34.0/cytoscape.min.js",
-        "vendor/cytoscape.min.js",
-    ),
-    (
-        "https://cdn.jsdelivr.net/npm/elkjs@0.9.3/lib/elk.bundled.js",
-        "tests/browser/assets/elk.bundled.js",
-    ),
+/// An exact CDN coordinate and the corresponding vendored files.
+pub struct GraphLibrary {
+    pub url: &'static str,
+    pub file: &'static str,
+    pub licence: &'static str,
+}
+
+/// Graph libraries referenced by the renderer and published as local assets.
+pub const GRAPH_LIBRARIES: [GraphLibrary; 2] = [
+    GraphLibrary {
+        url: "https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.34.0/cytoscape.min.js",
+        file: "cytoscape.min.js",
+        licence: "LICENSE.cytoscape",
+    },
+    GraphLibrary {
+        url: "https://cdn.jsdelivr.net/npm/elkjs@0.9.3/lib/elk.bundled.js",
+        file: "elk.bundled.js",
+        licence: "LICENSE.elkjs",
+    },
 ];
 const RESULT_START: &str = r#"<script id="pg-page-check-result" type="application/json">"#;
 
@@ -36,7 +46,13 @@ impl Scratch {
             std::process::id(),
             now.as_nanos()
         ));
-        fs::create_dir(&dir)?;
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&dir)?;
         Ok(Self(dir))
     }
 
@@ -95,13 +111,27 @@ pub fn check(page: &Path, browser: &Path, width: u32, height: u32) -> io::Result
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let scratch = Scratch::new()?;
     let mut html = fs::read_to_string(page)?;
-    for (url, asset) in LIBRARIES {
-        if !html.contains(url) {
-            return Err(Error::other(format!("page does not reference {url}")));
+    let cwd_vendor = env::current_dir()?.join("vendor");
+    let vendor = if cwd_vendor.is_dir() {
+        cwd_vendor
+    } else {
+        root.join("vendor")
+    };
+    for library in GRAPH_LIBRARIES {
+        let asset = vendor.join(library.file);
+        if html.contains(library.url) {
+            fs::copy(asset, scratch.path().join(library.file))?;
+            html = html.replace(library.url, library.file);
+        } else if html.contains(&format!(r#"src="lib/{}?v="#, library.file)) {
+            let local = scratch.path().join("lib");
+            fs::create_dir_all(&local)?;
+            fs::copy(asset, local.join(library.file))?;
+        } else {
+            return Err(Error::other(format!(
+                "page does not reference {}",
+                library.url
+            )));
         }
-        let name = Path::new(asset).file_name().expect("library name");
-        fs::copy(root.join(asset), scratch.path().join(name))?;
-        html = html.replace(url, &name.to_string_lossy());
     }
     html = html.replacen(
         "<head>",
@@ -118,7 +148,6 @@ pub fn check(page: &Path, browser: &Path, width: u32, height: u32) -> io::Result
         .args([
             "--headless",
             "--disable-gpu",
-            "--allow-file-access-from-files",
             "--run-all-compositor-stages-before-draw",
             "--virtual-time-budget=15000",
             "--dump-dom",

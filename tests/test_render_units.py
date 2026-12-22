@@ -88,16 +88,6 @@ def test_service_shape():
         "ExecStopPost must start with '-' so a stamp check failure cannot taint the unit"
 
 
-def test_execstart_publishes_in_place():
-    start = parse(SERVICE).get("Service", "ExecStart")
-    assert 'grep -q "</html>"' in start, "a truncated render must not replace a good page"
-    assert 'cat "$T" >' in start, "publish with cat > so the destination inode survives the bind mount"
-    assert "mv " not in start, "mv would swap the inode the web server bind-mounted"
-    assert not any("mv " in line for line in read(SERVICE).splitlines()
-                   if line.startswith("ExecStart") and not line.startswith("ExecStart=")), \
-        "only ExecStart publishes the page; no other ExecStart-family line may mv"
-
-
 def test_timer_schedule():
     tim = parse(TIMER)
     assert tim.get("Timer", "OnBootSec", fallback="") == "2min", "first pass two minutes after boot"

@@ -432,3 +432,6 @@ documentation = "deploy/README.md#live-page"
 
 ["plangraph live-page alert"]
 documentation = "docs/fleet-sync.md#production-checkout-guard-and-audit"
+
+["plangraph live-page publish --page"]
+documentation = "deploy/README.md#local-graph-libraries"

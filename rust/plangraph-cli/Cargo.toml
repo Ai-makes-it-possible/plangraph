@@ -12,6 +12,7 @@ og-memory = { path = "../og-memory" }
 pg-session-resume = { path = "../pg-session-resume" }
 pg-ctx = { path = "../pg-ctx" }
 pg-hook = { path = "../pg-hook" }
+pg-page-check = { path = "../pg-page-check" }
 pg-worker-core = { path = "../worker-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

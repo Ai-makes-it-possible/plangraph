@@ -4,6 +4,8 @@
 mod config;
 #[path = "live_page/export.rs"]
 mod export;
+#[path = "live_page/publish.rs"]
+mod publish;
 #[path = "live_page/state.rs"]
 mod state;
 
@@ -110,9 +112,10 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     let command = match args {
+        [command, flag, _] if command == "publish" && flag == "--page" => command.as_str(),
         [command] if matches!(command.as_str(), "follow" | "check" | "export") => command.as_str(),
         _ => {
-            eprintln!("plangraph live-page follow|check|export");
+            eprintln!("plangraph live-page follow|check|export|publish --page FILE");
             return 2;
         }
     };
@@ -126,6 +129,25 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
+    if command == "publish" {
+        return match publish::publish(
+            &cfg,
+            std::path::Path::new(&args[2]),
+            env.get("PLANGRAPH_LOCAL_LIBS")
+                .is_some_and(|value| value == "1"),
+        ) {
+            Ok(warning) => {
+                if let Some(warning) = warning {
+                    eprintln!("live-page: warning: {warning}");
+                }
+                0
+            }
+            Err(error) => {
+                eprintln!("live-page: publish failed: {error}");
+                1
+            }
+        };
+    }
     let runner = Process {
         cfg: &cfg,
         env: &env,

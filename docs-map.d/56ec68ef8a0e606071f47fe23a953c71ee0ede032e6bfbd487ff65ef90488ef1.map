@@ -1,3 +1,0 @@
-rust/plangraph-cli/src/live_page.rs -> deploy/README.md
-rust/plangraph-cli/src/live_page/** -> deploy/README.md
-rust/plangraph-cli/src/setup_render.rs -> deploy/README.md

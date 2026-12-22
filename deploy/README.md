@@ -9,7 +9,7 @@ see `systemd/README.md` for the unit inventory and the gated install procedure.
 The `plangraph-render.timer` republishes the static plan page every five minutes. The service uses the `plangraph` executable installed by host-sync at `%h/.local/bin/plangraph`.
 
 1. `plangraph live-page follow` fetches `origin/main` and scans up to 20 first-parent commits for the newest green head. A completed, successful run must attest its exact SHA and repository on `main` for a push or under `gh-readonly-queue/main/` for a merge group. The workflow path defaults to `.github/workflows/tests.yml` and can be pinned with `PLANGRAPH_CI_WORKFLOW_PATH`. A single GitHub request per commit checks these attestations, including when a newer push run is pending.
-2. `plangraph live-page export` verifies that the live checkout is at the recorded green SHA and exports a Git archive into `render-tree` beside its state file. It prints the ten-character SHA for `PLANGRAPH_BUILD_SHA`. The service renders into a temporary file with `PYTHONPATH` pointing at the exported source. Once the file is nonempty and contains `</html>`, it copies the bytes into `plan-cdn.html` with `cat`, preserving the inode used by the web container's bind mount.
+2. `plangraph live-page export` verifies that the live checkout is at the recorded green SHA and exports a Git archive into `render-tree` beside its state file. It prints the ten-character SHA for `PLANGRAPH_BUILD_SHA`. The service renders into a temporary file with `PYTHONPATH` pointing at the exported source. The service then calls `plangraph live-page publish --page TEMPFILE`, which requires a nonempty file containing `</html>` and overwrites `plan-cdn.html` in place. The bind mount keeps serving that inode.
 3. `plangraph live-page check` compares the served build stamp to the followed head after every attempt. If it is stale past `PLANGRAPH_ALERT_GRACE_S` (1800 seconds by default), it sends an alert once per head and rearms when the page catches up.
 
 When the followed head has remained green for more than 24 hours with commits ahead of it, `follow` records an incident on `plangraph:LE-LIVE-FOLLOW-GREEN-HEAD-STUCK` and runs `PLANGRAPH_ALERT_CMD` if configured. Failed deliveries retry on the next run. Provide `PG_TOKEN_FILE` for the Keeper client. The optional alert command receives the alert line as its last argument.
@@ -17,6 +17,10 @@ When the followed head has remained green for more than 24 hours with commits ah
 Keep `PLANGRAPH_STATE` outside `PLANGRAPH_OUT`. It defaults to `$XDG_STATE_HOME/plangraph/live-follow.json` or `$HOME/.local/state/plangraph/live-follow.json`. Store the read-only GitHub token in the file named by `PLANGRAPH_GH_TOKEN_FILE`, using `GH_TOKEN=…`. The installed gate passes that value only to `gh` in its environment. The `/plan` nginx location requires authentication because the page embeds the private Keeper snapshot.
 
 On the render host, edit `~/.config/plangraph/render.env` using `systemd/render.env.example`, then run `plangraph setup apply --component plangraph-render`. Setup backs up replaced unit files, keeps service drop-ins such as `kg.conf`, and starts the timer. Use `plangraph setup check --component plangraph-render` to verify the installation.
+
+### Local graph libraries
+
+Publishing copies Cytoscape and elkjs with their licences from the verified export into `$PLANGRAPH_OUT/lib/`. The page uses the CDN by default. After the web container can serve that directory with the same login rule as `/plan`, set `PLANGRAPH_LOCAL_LIBS=1` in `render.env`. The publisher replaces each pinned CDN URL with `lib/FILE?v=HASH`, using the first 12 hexadecimal digits of the library's SHA-256. If either address is missing or repeated, publication keeps the original HTML and logs a warning. The nginx example includes the authenticated library location.
 
 ## Host Bootstrap & Spawner Setup
 

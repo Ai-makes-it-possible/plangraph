@@ -281,7 +281,5 @@ fn service_uses_installed_gate_and_preserves_page_inode() {
     assert!(script.find("live-page export").unwrap() < script.find("mktemp").unwrap());
     assert!(script.contains(r#"PYTHONPATH="$R/src" PLANGRAPH_BUILD_SHA="$S""#));
     assert!(script.contains(r#"dirname "${PLANGRAPH_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/plangraph/live-follow.json}""#));
-    assert!(script.contains(
-        r#"[ -s "$T" ] && grep -q "</html>" "$T" && cat "$T" > "$PLANGRAPH_OUT"/plan-cdn.html"#
-    ));
+    assert!(script.contains(r#""$1" live-page publish --page "$T""#));
 }
