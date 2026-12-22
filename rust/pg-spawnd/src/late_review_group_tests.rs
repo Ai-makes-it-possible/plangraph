@@ -1,5 +1,24 @@
 use super::*;
 
+/// A pin invalidated after binding keeps the pending evidence during the finisher read.
+#[test]
+fn finisher_keeps_receipt_when_its_bound_pin_changes_before_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let pending = dir.path().join("late.pending.json");
+    let saved = json!({"run_id":"run-fixture","expected_end":now()+10.0,"group":{}});
+    save_pending(&pending, &saved).unwrap();
+    let pin = fixture_pin(dir.path());
+    let mut bound = saved.clone();
+    bound["review_python"] = json!(pin);
+    fs::remove_file(&pin.program).unwrap();
+    let error = finish_bound(dir.path(), &pending, &saved, &bound).unwrap_err();
+    assert!(
+        error.starts_with("review_interpreter_unavailable:"),
+        "{error}"
+    );
+    assert_eq!(read_pending(&pending).unwrap(), Some(saved));
+}
+
 /// Recover using the same admitted interpreter type as the production writer.
 fn fixture_pin(root: &Path) -> ReviewPython {
     let source = crate::test_python::command();

@@ -1,8 +1,6 @@
 //! Writer fast checks preserve the tested head while database or build capacity is busy.
-use super::{
-    infra_cause, stage, wait, Driver, FAST_CHECKS_BUSY, FAST_CHECK_BUSY_TRIES, HOST_BUSY,
-    INFRA_RERUNS, STOPPED,
-};
+use super::{stage, wait, Driver, STOPPED};
+use pg_worker_core::fast_check_stamp::refusal::Refusal;
 use serde_json::{json, Value};
 
 /// Run the exact-head affected checks after review and retain the full failure output for repairs.
@@ -76,9 +74,6 @@ fn fast_checks_through_infra(
         }
     }
     let mut placement = record["fast_check_placements"][head].clone();
-    let mut attempt = 0;
-    let mut busy_runs = 0_u32;
-    let mut repeats = 0;
     loop {
         let waiting = if record["capacity_wait"]["phase"] == "fast-checks" {
             // Keep the wait history for a failed retry while reporting active checks as occupied.
@@ -104,127 +99,57 @@ fn fast_checks_through_infra(
         if failure == STOPPED {
             return Err((10, STOPPED.into()));
         }
-        if repeats >= wait::MAX_CAPACITY_REPEATS && wait::check_capacity(&failure) {
-            return capacity_exhausted(driver, record, head, "capacity_wait_exhausted", failure);
-        }
-        repeats += 1;
-        if failure.starts_with("host_busy:") || failure.starts_with("fast_checks_busy: host_busy:")
-        {
+        let Some(reason) = Refusal::classify(&failure) else {
+            wait::clear(driver, record).map_err(wait::driver_error)?;
+            return Ok(Err(failure));
+        };
+        if reason == Refusal::HostBusy {
             if let Some(busy_host) = placement["host"]
                 .as_str()
                 .filter(|_| placement["host_busy_retry_from"].is_null())
             {
-                let busy_host = busy_host.to_owned();
-                if let Some(mut replacement) = alternate_host(driver, record, &busy_host, &failure)?
+                if let Some(mut replacement) = alternate_host(driver, record, busy_host, &failure)?
                 {
                     replacement["host_busy_retry_from"] = json!(busy_host);
                     placement = replacement;
                     record["fast_check_placements"][head] = placement.clone();
-                    driver.save(record).map_err(|error| (6, error))?;
+                    driver.save(record).map_err(|e| (6, e))?;
                     continue;
                 }
             }
-            let failure = if wait::exhausted(record, "fast-checks") {
-                format!(
-                    "{HOST_BUSY}: no eligible replacement after {} waits: {failure}",
-                    wait::MAX_CAPACITY_REPEATS
-                )
-            } else {
-                failure
-            };
-            wait::clear(driver, record).map_err(wait::driver_error)?;
-            record["fast_checks"] =
-                json!({"head":head, "status":"unavailable", "cause":HOST_BUSY, "output":failure});
-            return Err((4, failure));
+            return unavailable(driver, record, head, reason, failure);
         }
-        let wait_reason = if failure.starts_with(&format!("{FAST_CHECKS_BUSY}:")) {
-            // An unavailable slot can fall back to the writer if it was not excluded.
-            let no_slot = failure.contains("none is reserved for checks; nothing to wait for");
-            let waited = failure.contains(&format!("nothing checked; no receipt for {head}"));
-            let writer = record["host"].as_str().unwrap_or("local");
-            if let Some(remote) = placement["remote"]
-                .as_str()
-                .filter(|_| (no_slot || waited) && placement["host_busy_retry_from"].is_null())
-            {
+        let writer = record["host"].as_str().unwrap_or("local");
+        if matches!(
+            reason,
+            Refusal::NoCheckSlot | Refusal::SlotTimeout | Refusal::PrepareTimeout
+        ) && placement["host_busy_retry_from"] != writer
+        {
+            if let Some(remote) = placement["remote"].as_str() {
                 placement = json!({
-                    "host": writer,
-                    "remote": null,
-                    "reason": if no_slot {
-                        "remote pool has no dedicated check slot"
-                    } else {
-                        "remote check slot wait expired"
-                    },
-                    "fallback_from": remote,
-                    "host_busy_retry_from": placement["host_busy_retry_from"],
+                    "host":writer, "remote":null, "fallback_from":remote,
+                    "reason":reason.marker(), "host_busy_retry_from":placement["host_busy_retry_from"],
                 });
                 record["fast_check_placements"][head] = placement.clone();
-                driver.save(record).map_err(|error| (6, error))?;
+                driver.save(record).map_err(|e| (6, e))?;
                 continue;
             }
-            busy_runs = busy_runs.saturating_add(1);
-            record["fast_checks"] = json!({"head":head, "status":"busy", "output":failure});
-            if wait::park(driver, record, "fast-checks", &failure).map_err(wait::driver_error)? {
-                continue;
-            }
-            if driver.supports_capacity_wait() {
-                return capacity_exhausted(driver, record, head, FAST_CHECKS_BUSY, failure);
-            }
-            if busy_runs >= FAST_CHECK_BUSY_TRIES {
-                if record["capacity_wait"].is_object() {
-                    wait::clear(driver, record).map_err(wait::driver_error)?;
-                } else {
-                    driver.save(record).map_err(|e| (6, e))?;
-                }
-                return Err((7, failure));
-            }
-            Some(failure.as_str())
-        } else {
-            if wait::check_capacity(&failure) && driver.supports_capacity_wait() {
-                if wait::park(driver, record, "fast-checks", &failure)
-                    .map_err(wait::driver_error)?
-                {
-                    continue;
-                }
-                return capacity_exhausted(
-                    driver,
-                    record,
-                    head,
-                    "capacity_wait_exhausted",
-                    failure,
-                );
-            }
-            let Some(cause) = infra_cause(&failure) else {
-                wait::clear(driver, record).map_err(wait::driver_error)?;
-                return Ok(Err(failure));
-            };
-            if attempt >= INFRA_RERUNS {
-                record["fast_checks"] =
-                    json!({"head":head, "status":"unavailable", "cause":cause, "output":failure});
-                return Err((
-                    4,
-                    format!(
-                        "gate_unavailable: {cause} on {head} after {attempt} reruns: {failure}"
-                    ),
-                ));
-            }
-            (cause != "disk_low").then_some(cause)
-        };
-        attempt += 1;
-        record["fast_check_infra_reruns"] =
-            json!(record["fast_check_infra_reruns"].as_u64().unwrap_or(0) + 1);
-        if let Some(reason) = wait_reason {
-            record["capacity_wait"] = json!({
-                "phase":"fast-checks", "reason":reason, "host":placement["host"],
-                "since":pg_worker_core::run::finalize::now(), "attempt":attempt,
-            });
-            stage::writer_place(record);
-            driver.save(record).map_err(|e| (6, e))?;
         }
-        driver.infra_wait(attempt);
+        if reason == Refusal::NoCheckSlot {
+            return unavailable(driver, record, head, reason, failure);
+        }
+        record["fast_checks"] = json!({"head":head, "status":"busy", "output":failure});
+        record["fast_check_infra_reruns"] = json!(record["fast_check_infra_reruns"]
+            .as_u64()
+            .unwrap_or(0)
+            .saturating_add(1));
+        if !wait::park(driver, record, "fast-checks", &failure).map_err(wait::driver_error)? {
+            return unavailable(driver, record, head, reason, failure);
+        }
     }
 }
 
-/// Re-probe eligible hosts after each bounded wait and never retry the excluded host.
+/// Re-probe eligible hosts after each capacity poll and never retry the excluded host.
 fn alternate_host(
     driver: &mut impl Driver,
     record: &mut Value,
@@ -245,21 +170,15 @@ fn alternate_host(
 }
 
 /// Preserve a capacity refusal as a terminal result without giving the writer a fix turn.
-fn capacity_exhausted(
+fn unavailable(
     driver: &mut impl Driver,
     record: &mut Value,
     head: &str,
-    cause: &str,
+    reason: Refusal,
     failure: String,
 ) -> Result<Result<(), String>, (i32, String)> {
     wait::clear(driver, record).map_err(wait::driver_error)?;
     record["fast_checks"] =
-        json!({"head":head, "status":"unavailable", "cause":cause, "output":failure});
-    Err((
-        4,
-        format!(
-            "gate_unavailable: {cause} on {head} after {} repeats: {failure}",
-            wait::MAX_CAPACITY_REPEATS
-        ),
-    ))
+        json!({"head":head, "status":"unavailable", "cause":reason.marker(), "output":failure});
+    Err((4, format!("gate_unavailable: {failure}")))
 }

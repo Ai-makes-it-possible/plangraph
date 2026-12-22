@@ -153,11 +153,12 @@ pub fn classify(outcome: &Outcome) -> Verdict {
     if outcome.code == 0 {
         return Verdict::Pass;
     }
-    if matches!(
+    if pg_worker_core::fast_check_stamp::refusal::Refusal::from_process(
         outcome.code,
-        pg_worker_core::fast_check_stamp::BUSY_EXIT
-            | pg_worker_core::fast_check_stamp::HOST_BUSY_EXIT
-    ) {
+        &outcome.output,
+    )
+    .is_some()
+    {
         return Verdict::HostBusy;
     }
     let busy = outcome.output.lines().any(|line| {

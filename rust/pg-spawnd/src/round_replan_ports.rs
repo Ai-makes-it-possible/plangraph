@@ -7,7 +7,7 @@
 use crate::adapter::{run_command, Adapter};
 use crate::errors::ToolError;
 use crate::placement::parameter;
-use crate::round_replan::{self as replan, FileChange, Leg, PlanInput, Ports, Slice};
+use crate::round_replan::{self as replan, Attempt, FileChange, Leg, PlanInput, Ports, Slice};
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -65,13 +65,19 @@ impl Exec for SystemExec<'_> {
         };
         let (code, stdout, stderr) = match tool {
             Tool::Spawner => {
-                let timeout = if args.first().is_some_and(|verb| verb == "spawn") {
-                    Duration::from_secs(
-                        planner::WAIT_SECONDS
-                            + crate::placement::SPAWN_ADMISSION_TIMEOUT_SECS as u64,
-                    )
-                } else {
-                    COMMAND_TIMEOUT
+                let timeout = match args.first().map(String::as_str) {
+                    Some("spawn") => {
+                        Duration::from_secs_f64(crate::placement::SPAWN_ADMISSION_TIMEOUT_SECS)
+                    }
+                    Some("wait") => {
+                        let seconds = args
+                            .last()
+                            .and_then(|arg| arg.parse().ok())
+                            .unwrap_or(planner::WAIT_SECONDS)
+                            .min(planner::WAIT_SECONDS);
+                        Duration::from_secs(seconds + 30)
+                    }
+                    _ => COMMAND_TIMEOUT,
                 };
                 Adapter(self.0).run(args, timeout)?
             }
@@ -95,7 +101,10 @@ impl Exec for SystemExec<'_> {
             Tool::Bus => run_command(module("plangraph.fleet_bus.client"), COMMAND_TIMEOUT)?,
         };
         let receipt = tool == Tool::Spawner
-            && matches!(args.first().map(String::as_str), Some("spawn" | "cancel"))
+            && matches!(
+                args.first().map(String::as_str),
+                Some("spawn" | "wait" | "result" | "cancel")
+            )
             && serde_json::from_slice::<Value>(&stdout).is_ok_and(|row| {
                 row["status"].is_string()
                     && row["run_id"]
@@ -205,8 +214,13 @@ impl Ports for CommandPorts<'_> {
     }
 
     /// Start the selected planner and translate its answer into the job's slice paths.
-    fn plan(&self, leg: &Leg, input: &PlanInput) -> Result<Vec<Vec<String>>, ToolError> {
-        planner::run(self, leg, input)
+    fn plan(
+        &self,
+        leg: &Leg,
+        input: &PlanInput,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Vec<Vec<String>>, ToolError> {
+        planner::run(self, leg, input, attempt)
     }
 
     /// Define the Keeper slice with the explicit write set consumed by feeder launch cards.

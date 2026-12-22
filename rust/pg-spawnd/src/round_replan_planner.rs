@@ -1,5 +1,6 @@
 //! Run the selected planning leg with the saved failure evidence.
-use super::{parameter, parse, strings, CommandPorts, Leg, PlanInput, Tool, ToolError};
+use super::{parameter, parse, strings, Attempt, CommandPorts, Leg, PlanInput, Tool, ToolError};
+use pg_worker_core::run::{finalize::now, record::valid_run_id};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -32,12 +33,8 @@ fn check_failures(ports: &CommandPorts<'_>, input: &PlanInput) -> Result<Vec<Val
         .collect())
 }
 
-/// Pass untrusted evidence as data and accept a plan only from the pinned leg.
-pub(super) fn run(
-    ports: &CommandPorts<'_>,
-    leg: &Leg,
-    input: &PlanInput<'_>,
-) -> Result<Vec<Vec<String>>, ToolError> {
+/// Submit the evidence without waiting, so the run id can be saved before polling.
+fn submit(ports: &CommandPorts<'_>, leg: &Leg, input: &PlanInput<'_>) -> Result<Value, ToolError> {
     let recent_reviews = if input.reason == crate::round_progress::HIGH_FILE_CHURN {
         super::findings::recent_review_findings(ports.state, input.ledger, Some(input.pr), 3)?
     } else {
@@ -86,28 +83,79 @@ pub(super) fn run(
             "--override-reason",
             "selected by fix-round replanning",
             "--wait",
-            &WAIT_SECONDS.to_string(),
+            "0",
             "--prompt-file",
             path,
         ]),
     )?;
-    let run = parse(&out, "planner")?;
-    if matches!(run["status"].as_str(), Some("running" | "queued")) {
-        if let Some(id) = run["run_id"]
-            .as_str()
-            .filter(|id| pg_worker_core::run::record::valid_run_id(id))
-        {
-            let stopped = ports.exec.run(Tool::Spawner, &strings(&["cancel", id]))?;
-            let receipt = parse(&stopped, "planner_cancel")?;
-            if receipt["run_id"] != id
-                || !matches!(receipt["status"].as_str(), Some("cancelled" | "completed"))
-            {
-                return Err(parameter(
-                    "replan_planner_invalid: could not confirm planner cancellation",
-                ));
-            }
+    parse(&out, "planner")
+}
+
+/// A queued or refused request has no launch evidence. An observed child or completed run does.
+fn observe(run: &Value, id: &str, attempt: &mut Attempt<'_>) -> Result<(), ToolError> {
+    if run["run_id"] != id {
+        return Err(parameter("replan_planner_invalid: run id changed"));
+    }
+    if run["status"] == "completed" || run["pid"].as_u64().is_some_and(|pid| pid > 0) {
+        attempt.started()?;
+    }
+    Ok(())
+}
+
+/// A timed-out wait has no JSON receipt. Read the settled or live record before cancellation.
+fn poll(ports: &CommandPorts<'_>, id: &str, deadline: f64) -> Result<Value, ToolError> {
+    let seconds = (deadline - now()).max(0.0).ceil() as u64;
+    if seconds > 0 {
+        match ports.exec.run(
+            Tool::Spawner,
+            &strings(&["wait", id, "--timeout", &seconds.to_string()]),
+        ) {
+            Ok(out) => return parse(&out, "planner_wait"),
+            Err(error) if now() < deadline => return Err(error),
+            Err(_) => {}
         }
     }
+    let out = ports.exec.run(Tool::Spawner, &strings(&["result", id]))?;
+    parse(&out, "planner_result")
+}
+
+/// Pass untrusted evidence as data and accept a plan only from the pinned leg.
+pub(super) fn run(
+    ports: &CommandPorts<'_>,
+    leg: &Leg,
+    input: &PlanInput<'_>,
+    attempt: &mut Attempt<'_>,
+) -> Result<Vec<Vec<String>>, ToolError> {
+    let (id, deadline, initial) = if let Some((id, _, deadline)) = attempt.submitted() {
+        (id.to_owned(), deadline, None)
+    } else {
+        let run = submit(ports, leg, input)?;
+        let id = run["run_id"]
+            .as_str()
+            .filter(|id| valid_run_id(id))
+            .ok_or_else(|| parameter("replan_planner_unavailable: no submitted run"))?;
+        let deadline = now() + WAIT_SECONDS as f64;
+        attempt.bind(id, &leg.name, deadline)?;
+        observe(&run, id, attempt)?;
+        (id.to_owned(), deadline, Some(run))
+    };
+    let live = |run: &Value| matches!(run["status"].as_str(), Some("running" | "queued"));
+    let mut run = match initial {
+        Some(run) if !live(&run) => run,
+        _ => poll(ports, &id, deadline)?,
+    };
+    observe(&run, &id, attempt)?;
+    if live(&run) {
+        let stopped = ports.exec.run(Tool::Spawner, &strings(&["cancel", &id]))?;
+        run = parse(&stopped, "planner_cancel")?;
+        observe(&run, &id, attempt)?;
+        if !matches!(run["status"].as_str(), Some("cancelled" | "completed")) {
+            return Err(parameter(
+                "replan_planner_invalid: could not confirm planner cancellation",
+            ));
+        }
+    }
+    attempt.settled();
     if run["status"] != "completed" || run["chosen_leg"]["id"] != leg.name {
         return Err(parameter(
             "replan_planner_invalid: selected leg did not complete",

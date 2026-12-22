@@ -290,7 +290,15 @@ fn a_plan_that_drops_a_file_is_refused_and_nothing_is_closed() {
         fn open_findings(&self, i: &str, p: &str) -> Result<Vec<String>, ToolError> {
             self.0.open_findings(i, p)
         }
-        fn plan(&self, _l: &Leg, _i: &PlanInput) -> Result<Vec<Vec<String>>, ToolError> {
+        fn plan(
+            &self,
+            leg: &Leg,
+            _i: &PlanInput,
+            attempt: &mut Attempt<'_>,
+        ) -> Result<Vec<Vec<String>>, ToolError> {
+            attempt.bind("run-fixture", &leg.name, 1.0)?;
+            attempt.started()?;
+            attempt.settled();
             self.1.set(self.1.get() + 1);
             Ok(vec![vec!["a/one.rs".into()]])
         }

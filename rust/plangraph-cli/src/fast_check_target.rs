@@ -12,11 +12,12 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-pub(super) const POOL_BUSY: &str = "cargo pool busy";
 #[path = "fast_check_queue.rs"]
 mod queue;
 #[cfg(test)]
-use queue::{acquire_slot_with_wait, refuse_without_check_slot, resolve_with_cap, slot_wait};
+pub(super) use queue::refuse_without_check_slot;
+#[cfg(test)]
+use queue::{acquire_slot_with_wait, resolve_with_cap, slot_wait};
 pub(super) use queue::{configured_slot_wait, resolve_cargo_target};
 
 #[cfg(all(test, target_os = "linux"))]
@@ -35,10 +36,10 @@ fn build_target_refusal_precedes_slot_acquisition() {
             root.join("missing").display()
         );
         let head = pg_worker_core::git::git(&root, &["rev-parse", "HEAD"]).unwrap();
-        assert_eq!(
-            super::owned::run_at(&root, &[], &head, None, None).unwrap_err(),
-            expected
-        );
+        let error = super::owned::run_at(&root, &[], &head, None, None).unwrap_err();
+        assert_eq!(error, expected);
+        let reason = pg_worker_core::fast_check_stamp::refusal::Refusal::DiskLow;
+        assert_eq!(super::exit_code(&Err(error)), reason.exit_code());
         assert!(!root.join("cache").exists() && !root.join("missing").exists());
         assert!(!pg_worker_core::worktree::fast_check_state_dir(&root)
             .unwrap()
@@ -573,7 +574,10 @@ fn resolve_cargo_target_uses_shared_pool_instead_of_worktree_target() {
     assert_eq!(paths.len(), own.len(), "every pool slot is leased once");
     let busy =
         resolve_cargo_target(&worktree, &primary, "check-full", Duration::ZERO, &None).unwrap_err();
-    assert!(busy.starts_with(POOL_BUSY), "{busy}");
+    assert_eq!(
+        pg_worker_core::fast_check_stamp::refusal::Refusal::classify(&busy),
+        Some(pg_worker_core::fast_check_stamp::refusal::Refusal::SlotTimeout)
+    );
     assert!(!worktree.join("rust/target").exists());
     assert!(!primary.exists());
     assert_eq!(

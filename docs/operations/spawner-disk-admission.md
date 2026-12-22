@@ -367,5 +367,19 @@ running and cancellable during the wait, retaining its item claims. Parking
 sets `writer_place_released`, so the feeder excludes the run from writer-place
 occupancy until the wait clears. A successful admission records the finished
 wait. A cooperative writer stop interrupts the next retry boundary.
+
+- CI pending keeps the same head until CI settles or the writer is stopped.
+- Review pending retains the review's own deadline. Polling seat capacity
+  has no repeat cap and remains cancellable.
+- A full Cargo pool, held target or lease, and low disk keep the head and
+  wait for capacity. Each check attempt has its own slot queue and preparation
+  budgets. There is no repeat cap on these waits.
+- A pool with no dedicated slot uses the writer once if the writer is an
+  eligible fallback. Without that fallback the head ends as unavailable,
+  since waiting cannot change the pool configuration.
+- After a host-busy result, placement polls for a different eligible host
+  until one qualifies or the writer is stopped. A host-busy result on the
+  replacement ends that host retry.
+
 [Writer-place record](../../rust/pg-spawnd/src/native_writer_stage.rs#L51-L55)
 and [feeder occupancy](../../rust/plangraph-cli/src/feeder/sources.rs#L256-L262).

@@ -175,7 +175,8 @@ pub(super) fn prepare(
 fn preparation_timeout(label: &str) -> (Value, String) {
     (
         json!({"reason": "host_busy", "stage": "cargo_prepare", "tests_started": 0, "step": label}),
-        format!("{}: preparation timed out for {label}", super::POOL_BUSY),
+        pg_worker_core::fast_check_stamp::refusal::Refusal::PrepareTimeout
+            .diagnostic(format_args!("preparation timed out for {label}")),
     )
 }
 

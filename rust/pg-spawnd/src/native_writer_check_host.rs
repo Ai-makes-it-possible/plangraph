@@ -1,7 +1,6 @@
 //! Dispatch the writer's shared checks and transport their exact-head receipt.
 use super::{output, Host, Path, Value, PIN_ENV};
-use crate::native_writer::FAST_CHECKS_BUSY;
-use pg_worker_core::fast_check_stamp::{BUSY_EXIT, HOST_BUSY, HOST_BUSY_EXIT};
+use pg_worker_core::fast_check_stamp::refusal::Refusal;
 use serde_json::json;
 use std::{
     process::{Command, ExitStatus, Output},
@@ -9,7 +8,7 @@ use std::{
 };
 
 /// Interpret the check exit code reported by host-run when it wraps a remote failure.
-pub(super) fn shared_check_error(
+pub(crate) fn shared_check_error(
     status: &ExitStatus,
     remote_stdout: Option<&str>,
     output: &str,
@@ -18,19 +17,26 @@ pub(super) fn shared_check_error(
         return None;
     }
     let remote_code = remote_stdout
-        .and_then(|stdout| {
-            stdout
-                .lines()
-                .filter_map(|line| line.strip_prefix("== rc="))
-                .next_back()
-        })
-        .and_then(|code| code.parse().ok());
-    Some(match (status.code(), remote_code) {
-        (Some(HOST_BUSY_EXIT), _) => format!("{HOST_BUSY}: {output}"),
-        (_, Some(HOST_BUSY_EXIT)) => format!("{HOST_BUSY}: {output}"),
-        (Some(BUSY_EXIT), _) | (_, Some(BUSY_EXIT)) => format!("{FAST_CHECKS_BUSY}: {output}"),
-        _ => format!("plangraph fast-checks failed ({status}):\n{output}"),
-    })
+        .filter(|_| status.code() == Some(1))
+        .and_then(host_run_code);
+    let refusal = remote_code
+        .or(status.code())
+        .and_then(|code| Refusal::from_process(code, output));
+    Some(refusal.map_or_else(
+        || format!("plangraph fast-checks failed ({status}):\n{output}"),
+        |reason| reason.diagnostic(output),
+    ))
+}
+
+/// A completed single-command host-run appends its exit code and completion summary.
+fn host_run_code(stdout: &str) -> Option<i32> {
+    let mut lines = stdout.trim_end().lines().rev();
+    lines
+        .next()?
+        .strip_prefix("host-run done commands=1 failed=")?
+        .parse::<u32>()
+        .ok()?;
+    lines.find_map(|line| line.strip_prefix("== rc=")?.parse().ok())
 }
 
 /// Run the writer check in a bounded process group while keeping its Cargo environment.
@@ -44,10 +50,10 @@ pub(super) fn run_local_check(
     command.env("PG_FAST_CHECK_SLOT_WAIT_S", "60");
     pg_worker_core::host_command::capture_task(command, budget).map_err(|error| {
         let failure = if error.kind() == std::io::ErrorKind::TimedOut {
-            format!(
-                "{HOST_BUSY}: local fast checks exceeded their {}s budget: {error}",
+            Refusal::HostBusy.diagnostic(format_args!(
+                "local fast checks exceeded their {}s budget: {error}",
                 budget.as_secs()
-            )
+            ))
         } else {
             format!("local fast checks: {error}")
         };
@@ -302,13 +308,18 @@ mod tests {
         );
         let wrapper = ExitStatus::from_raw(1 << 8);
         assert_eq!(
-            shared_check_error(&wrapper, Some("== rc=76"), "fixture stderr").as_deref(),
+            shared_check_error(
+                &wrapper,
+                Some("== rc=76\nhost-run done commands=1 failed=1"),
+                "fixture stderr"
+            )
+            .as_deref(),
             Some("host_busy: fixture stderr")
         );
         assert_eq!(
             shared_check_error(
                 &wrapper,
-                Some("fast-checks: host_busy: affected tests timed out\n== rc=76"),
+                Some("fast-checks: host_busy: affected tests timed out\n== rc=76\nhost-run done commands=1 failed=1"),
                 "fixture stderr",
             )
             .as_deref(),
@@ -320,6 +331,11 @@ mod tests {
             "{failed}"
         );
         assert!(failed.ends_with("fixture stderr"), "{failed}");
+        let incomplete = shared_check_error(&wrapper, Some("== rc=76"), "fixture stderr").unwrap();
+        assert!(
+            incomplete.starts_with("plangraph fast-checks failed"),
+            "{incomplete}"
+        );
         assert_eq!(error(0), None);
     }
 
@@ -337,7 +353,7 @@ mod tests {
         pg_worker_core::executable_test_support::write_script(
             directory.path(),
             "plangraph",
-            "#!/bin/sh\nprintf '== rc=76\\n'\nexit 1\n",
+            "#!/bin/sh\nprintf '== rc=76\\nhost-run done commands=1 failed=1\\n'\nexit 1\n",
         );
         host.tool_path = std::env::join_paths(
             std::iter::once(directory.path().to_path_buf())

@@ -772,18 +772,21 @@ with an idle warm Cargo slot or an isolated temporary target. Remote checks run 
 and the writer imports the validated green receipt for the exact head before
 publication. A Cargo preparation timeout reports `host_busy` with
 `stage: cargo_prepare` and `tests_started: 0` regardless of load. It exits
-`BUSY` (75), which the native writer treats as `fast_checks_busy`. When the
-remote check returns that no checks ran and no receipt exists, the writer
-retries the same head on its own host and records the remote in `fallback_from`.
+`BUSY` (75), which the native writer recognizes as a preparation timeout.
+When a remote slot wait or preparation times out, or the remote pool has no
+dedicated check slot, the writer can retry the same head on its own eligible
+host and record the remote in `fallback_from`.
 
 An affected-tests timeout at the load limit exits `HOST_BUSY` (76). The writer
 handles a wrapped remote exit 76 and an expired local check budget as host-busy
 results. It retries the same head once on a different eligible host and records
 the original host in `host_busy_retry_from`. If no replacement qualifies, the
-supervisor waits and probes again up to eight times. An exhausted wait or a busy
-replacement ends the checks as unavailable. A local check reserves up to 60
-seconds of its 1200-second budget for the slot queue. An expired budget leaves
-the captured output tails and the timeout reason in the check log.
+supervisor waits and re-probes until one qualifies or the writer is stopped.
+A busy replacement ends the checks as unavailable. Within the local check's
+1200-second overall deadline, `PG_FAST_CHECK_SLOT_WAIT_S` bounds the queue
+wait at 60 seconds. The child has its own 900-second preparation budget after
+slot acquisition. An expired overall deadline leaves scrubbed output tails
+and the timeout reason in the check log.
 [Host-busy retry](../rust/pg-spawnd/src/native_writer_checks.rs)
 and [native wait support](../rust/pg-spawnd/src/native_writer_host_driver.rs#L89).
 

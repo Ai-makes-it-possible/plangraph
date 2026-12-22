@@ -25,7 +25,10 @@ fn busy_pool_message_names_each_holder() {
     let error =
         acquire_slot_with_wait(&primary, 1, "waiting-run", Duration::from_millis(25), &None)
             .unwrap_err();
-    assert!(error.starts_with(POOL_BUSY), "{error}");
+    assert_eq!(
+        pg_worker_core::fast_check_stamp::refusal::Refusal::classify(&error),
+        Some(pg_worker_core::fast_check_stamp::refusal::Refusal::SlotTimeout)
+    );
     assert!(error.contains("held by holder-run pid="), "{error}");
 }
 
@@ -84,7 +87,10 @@ fn resolve_cargo_target_waits_when_all_pool_slots_are_busy() {
 fn a_pool_of_one_slot_is_refused_busy_at_once() {
     let start = Instant::now();
     let error = refuse_without_check_slot(1).unwrap_err();
-    assert!(error.starts_with(POOL_BUSY), "{error}");
+    assert_eq!(
+        pg_worker_core::fast_check_stamp::refusal::Refusal::classify(&error),
+        Some(pg_worker_core::fast_check_stamp::refusal::Refusal::NoCheckSlot)
+    );
     assert!(start.elapsed() < Duration::from_secs(1));
     assert!(refuse_without_check_slot(2).is_ok());
 }

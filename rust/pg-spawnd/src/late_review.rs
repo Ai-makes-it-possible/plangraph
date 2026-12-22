@@ -297,6 +297,16 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     if request["group"].is_object() {
         bind_finisher_interpreter(state, &mut request)?;
     }
+    finish_bound(state, pending, &saved, &request)
+}
+
+/// Poll the receipt using the interpreter already validated by the finisher.
+fn finish_bound(
+    state: &Path,
+    pending: &Path,
+    saved: &Value,
+    request: &Value,
+) -> Result<(), String> {
     if !request["run_id"].as_str().is_some_and(valid_run_id) {
         return Err("invalid late review run id".into());
     }
@@ -308,20 +318,20 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     loop {
         {
             let _lock = receipt_lock(pending, None)?;
-            if read_pending(pending)?.as_ref() != Some(&saved) {
+            if read_pending(pending)?.as_ref() != Some(saved) {
                 return Ok(());
             }
-            let record = match read_run(state, &request, deadline) {
+            let record = match read_run(state, request, deadline) {
                 Ok(record) => record,
                 Err(error) if recoverable_read(&error) => return Err(error),
                 Err(error) => {
-                    discard(state, pending, &request)?;
+                    discard(state, pending, request)?;
                     return Err(error);
                 }
             };
             if !response_live(&record) {
                 let ready = pending.with_extension("ready.json");
-                return finish_pending(state, pending, &request, &record, Some(&ready)).map(|_| ());
+                return finish_pending(state, pending, request, &record, Some(&ready)).map(|_| ());
             }
             // Allow the run record to settle after the card deadline.
             if now() >= deadline {

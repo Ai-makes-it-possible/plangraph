@@ -1,8 +1,7 @@
 //! Persist capacity waits on the writer run, with neither a terminal result nor a writer place.
 use super::Driver;
+use pg_worker_core::fast_check_stamp::refusal::Refusal;
 use serde_json::{json, Value};
-
-pub(super) const MAX_CAPACITY_REPEATS: u64 = 8;
 
 /// A positive result means a production supervisor parked and can retry the same operation.
 pub(crate) fn park(
@@ -11,7 +10,7 @@ pub(crate) fn park(
     phase: &str,
     reason: &str,
 ) -> Result<bool, String> {
-    if !driver.supports_capacity_wait() || exhausted(record, phase) {
+    if !driver.supports_capacity_wait() {
         return Ok(false);
     }
     let prior = &record["capacity_wait"];
@@ -27,18 +26,21 @@ pub(crate) fn park(
     };
     // The owner process is still live and cancellable while its writer place is free.
     record["status"] = json!("running");
-    record["capacity_wait"] = json!({"phase":phase, "reason":pg_worker_core::redact::redacted_tail(reason, 4, 4096), "since":since, "attempt":attempt});
+    let tail = pg_worker_core::redact::redacted_tail(reason, 4, 4000);
+    let diagnostic = if let Some(kind) =
+        Refusal::classify(reason).filter(|kind| Refusal::classify(&tail) != Some(*kind))
+    {
+        kind.diagnostic(tail)
+    } else {
+        tail
+    };
+    record["capacity_wait"] =
+        json!({"phase":phase, "reason":diagnostic, "since":since, "attempt":attempt});
     super::stage::writer_place(record);
     driver.end_cargo_target(false);
     driver.save(record)?;
     driver.capacity_wait(attempt.min(u64::from(u32::MAX)) as u32)?;
     Ok(true)
-}
-
-/// A stage can park only a fixed number of times for the same operation.
-pub(super) fn exhausted(record: &Value, phase: &str) -> bool {
-    record["capacity_wait"]["phase"] == phase
-        && record["capacity_wait"]["attempt"].as_u64().unwrap_or(0) >= MAX_CAPACITY_REPEATS
 }
 
 /// End a capacity wait as soon as that operation gets a definitive response.
@@ -58,18 +60,15 @@ pub(crate) fn clear(driver: &mut impl Driver, record: &mut Value) -> Result<(), 
 
 /// A check result with these markers never reached the affected tests.
 pub(crate) fn check_capacity(error: &str) -> bool {
-    error.starts_with("fast_checks_busy:")
-        || error.starts_with(&format!("{}:", super::HOST_BUSY))
-        || (!super::check_change_failure(error)
-            && (super::infra_cause(error).is_some() || cargo_capacity(error)))
+    Refusal::classify(error).is_some_and(|reason| reason != Refusal::NoCheckSlot)
 }
 
 /// A target held by an older process is a wait. Other target errors are permanent.
 pub(crate) fn cargo_capacity(error: &str) -> bool {
-    error.starts_with("the run's cargo target is held by another process")
-        || error == "cargo_lease_timeout"
-        || error.starts_with("cargo_lease_timeout:")
-        || error.starts_with("disk_low: need ")
+    matches!(
+        Refusal::classify(error),
+        Some(Refusal::TargetHeld | Refusal::LeaseBusy | Refusal::DiskLow)
+    )
 }
 
 /// Only the seat selection and admission failures can be retried without a review round.
@@ -130,15 +129,8 @@ pub(crate) fn retry<D: Driver, T>(
         if parked {
             continue;
         }
-        let exhausted = exhausted(record, phase);
         clear(driver, record)?;
-        return result.map_err(|reason| {
-            if exhausted && queued(&reason) {
-                format!("capacity_wait_exhausted: {phase}: {reason}")
-            } else {
-                reason
-            }
-        });
+        return result;
     }
 }
 

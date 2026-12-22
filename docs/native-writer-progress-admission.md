@@ -128,10 +128,12 @@ the item text, counted files, confirmed findings and recorded failing-check
 counts. The planner groups files by failing area and puts shared test selection,
 execution or setup changes in their own slices. The job rejects a plan with
 missing or duplicated files or a shared test path mixed into another
-slice. Lockfiles and generated files are excluded. An invalid response leaves
-the job pending. A planner still running or queued at the wait limit is
-cancelled before the next attempt. Saved steps let retries skip completed work.
-The report uses one delivery ID per job and reaches `sent` only after a
+slice. Lockfiles and generated files are excluded. The job saves the submitted
+run ID before waiting and charges one of its three attempts only when the
+planner started. A failure before launch is retried on the next pass and
+reported to routing once. A planner still running or queued at the wait limit
+is cancelled before the next submission.
+The final report uses one delivery ID per job and reaches `sent` only after a
 receiver receipt of the form `sent <id> seq=<n>`.
 
 ## Returns without a PR

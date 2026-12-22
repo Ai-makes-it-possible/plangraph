@@ -46,11 +46,8 @@ pub(crate) fn check_items(prompt: &str, assigned: &[String]) -> Result<(), Refus
             ) {
                 continue;
             }
-            let singular = matches!(
-                label.as_str(),
-                "item" | "item key" | "plan item" | "plan-item" | "key"
-            );
-            for token in rest.split(|c: char| c.is_whitespace() || [',', ';', '|'].contains(&c)) {
+            let claims = rest.split_once('|').map_or(rest, |(claims, _)| claims);
+            for token in claims.split(|c: char| c.is_whitespace() || [',', ';'].contains(&c)) {
                 let token = token.strip_suffix('.').unwrap_or(token);
                 let key = token
                     .trim_matches(['\'', '"', '`', '*', '(', ')'])
@@ -59,9 +56,6 @@ pub(crate) fn check_items(prompt: &str, assigned: &[String]) -> Result<(), Refus
                     let key = normalize_item_key(key);
                     if !assigned.contains(&key) {
                         missing.insert(key);
-                    }
-                    if singular {
-                        break;
                     }
                 }
             }
@@ -196,7 +190,14 @@ mod tests {
     fn statement_title_is_outside_the_assigned_item_scope() {
         let assigned = ["demo:A".into()];
         assert!(check_items("Plan item: demo:A | depends on demo:B", &assigned).is_ok());
-        assert!(check_items("Items: demo:A, demo:B", &assigned).is_err());
+        for line in [
+            "Plan item: demo:A demo:B",
+            "Item: demo:A, demo:B",
+            "Items: demo:A, demo:B",
+        ] {
+            let refusal = check_items(line, &assigned).unwrap_err();
+            assert!(refusal.message.contains("demo:B"), "{line}");
+        }
     }
 
     /// Directory ownership releases on exit and excludes another supervisor in the same state.

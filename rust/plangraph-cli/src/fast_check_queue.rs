@@ -1,6 +1,7 @@
 //! Admission to warm and temporary Cargo targets for fast checks.
-use super::{state_dir, MountGuard, Result, POOL_BUSY};
+use super::{state_dir, MountGuard, Result};
 use pg_worker_core::cargo_pool;
+use pg_worker_core::fast_check_stamp::refusal::Refusal;
 use std::{
     io,
     path::Path,
@@ -113,10 +114,9 @@ pub(in crate::fast_checks) fn resolve_with_cap(
 /// waiting would only run out the whole timeout.
 pub(in crate::fast_checks) fn refuse_without_check_slot(count: usize) -> Result<()> {
     if count < 2 {
-        return Err(format!(
-            "{POOL_BUSY}: the cargo pool has {count} slot and none is reserved for checks; \
-             nothing to wait for"
-        ));
+        return Err(Refusal::NoCheckSlot.diagnostic(format_args!(
+            "the cargo pool has {count} slot and none is reserved for checks; nothing to wait for"
+        )));
     }
     Ok(())
 }
@@ -188,11 +188,11 @@ pub(super) fn acquire_slot_with_wait(
         announced = true;
         let remaining = timeout.saturating_sub(started.elapsed());
         if remaining.is_zero() {
-            break Err(format!(
-                "{POOL_BUSY}: {busy}; timed out after {}s waiting for a slot\n{}",
+            break Err(Refusal::SlotTimeout.diagnostic(format_args!(
+                "{busy}; timed out after {}s waiting for a slot\n{}",
                 timeout.as_secs_f64(),
                 holder_lines(primary, count)
-            ));
+            )));
         }
         std::thread::sleep(remaining.min(SLOT_RETRY_INTERVAL));
     };

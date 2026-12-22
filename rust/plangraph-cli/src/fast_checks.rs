@@ -41,7 +41,6 @@ mod snapshot;
 mod target;
 use target::{
     jail_binary, resolve_cargo_target, resolve_placement, run_step, Held, LEASED_SLOT_ENV,
-    POOL_BUSY,
 };
 
 #[cfg(test)]
@@ -156,14 +155,7 @@ pub fn run(args: &[String]) -> i32 {
     let result = execute(args);
     let code = exit_code(&result);
     if let Err(error) = result {
-        // Keep the busy summary last, after the timeout snapshot of the holders.
-        if let Some((summary, holders)) =
-            error.split_once('\n').filter(|_| code == stamp::BUSY_EXIT)
-        {
-            eprintln!("{holders}\nfast-checks: {summary}");
-        } else {
-            eprintln!("fast-checks: {error}");
-        }
+        eprintln!("{}", stamp::refusal::Refusal::cli_report(&error));
     }
     code
 }
@@ -171,9 +163,9 @@ pub fn run(args: &[String]) -> i32 {
 fn exit_code(result: &Result<()>) -> i32 {
     match result {
         Ok(()) => 0,
-        Err(error) if error.starts_with(POOL_BUSY) => stamp::BUSY_EXIT,
-        Err(error) if error.starts_with(stamp::HOST_BUSY) => stamp::HOST_BUSY_EXIT,
-        Err(_) => 1,
+        Err(error) => {
+            stamp::refusal::Refusal::classify(error).map_or(1, |reason| reason.exit_code())
+        }
     }
 }
 
@@ -436,10 +428,6 @@ fn execute(args: &[String]) -> Result<()> {
             .ok()
             .and_then(|value| value.parse().ok())
             .map(Duration::from_millis);
-        let deadline = lease_started
-            + inherited
-                .or(wait)
-                .unwrap_or(readiness::DEFAULT_PREPARE_BUDGET);
         let report_lease = std::env::var_os(LEASED_SLOT_ENV).is_none();
         if report_lease {
             readiness::phase(
@@ -473,6 +461,7 @@ fn execute(args: &[String]) -> Result<()> {
         }
         // Every step, the Python ones too, finds cargo on a host whose PATH lacks rustup's bin.
         let cargo_path = pg_worker_core::cargo_bin::child_path();
+        let deadline = Instant::now() + inherited.unwrap_or(readiness::DEFAULT_PREPARE_BUDGET);
         Some((pin, encoded, mount, target, cargo_path, deadline))
     } else {
         None

@@ -32,9 +32,37 @@ fn one_build_slot_admits_the_next_native_writer_after_release() {
     let pin = Placement::legacy(pool.path().join("target"));
     let held = first.claim_build_slot(&pin, 1).unwrap();
     let busy = next.claim_build_slot(&pin, 1).unwrap_err();
-    assert!(busy.starts_with(super::super::native_writer::FAST_CHECKS_BUSY));
+    use pg_worker_core::fast_check_stamp::refusal::Refusal;
+    assert_eq!(Refusal::classify(&busy), Some(Refusal::PoolBusy));
+    let labeled = run_pre_review_lints("rust/fixture/clippy: cargo clippy -p fixture", |_, _| {
+        Err(busy.clone())
+    })
+    .unwrap_err();
+    assert!(labeled.contains("rust/fixture/clippy"));
+    assert!(
+        super::super::native_writer::wait::check_capacity(&labeled),
+        "{labeled}"
+    );
     drop(held);
     assert!(next.claim_build_slot(&pin, 1).is_ok());
+}
+
+/// A held private target remains a capacity wait after the real lint label wrapper.
+#[test]
+fn pre_review_lint_preserves_a_held_target_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    let _held = cargo_run_target::acquire_run_target(&target, "run-fixture", 0).unwrap();
+    let error = run_pre_review_lints("rust/fixture/fmt: cargo fmt -p fixture", |_, _| {
+        cargo_run_target::acquire_run_target(&target, "run-fixture", 0)
+            .map(drop)
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_err();
+    assert!(
+        super::super::native_writer::wait::check_capacity(&error),
+        "{error}"
+    );
 }
 
 #[test]

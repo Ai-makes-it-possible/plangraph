@@ -134,9 +134,12 @@ impl Host {
             prepare_directory(&checkout, pin, &primary)
         };
         prepare_primary().map_err(|error| {
-            format!(
-                "cannot prepare primary Cargo target {}: {error}",
-                pin.primary.display()
+            pg_worker_core::fast_check_stamp::refusal::Refusal::label(
+                &format!(
+                    "cannot prepare primary Cargo target {}",
+                    pin.primary.display()
+                ),
+                &error.to_string(),
             )
         })?;
         // The pool trim below must find this run's target freshly used, not idle since its last turn.
@@ -257,9 +260,12 @@ impl Host {
         )
         .map_err(|error| {
             if error.kind() == io::ErrorKind::WouldBlock {
-                format!("{}: {error}", super::native_writer::FAST_CHECKS_BUSY)
+                pg_worker_core::fast_check_stamp::refusal::Refusal::PoolBusy.diagnostic(error)
             } else {
-                format!("Cargo build admission: {error}")
+                pg_worker_core::fast_check_stamp::refusal::Refusal::label(
+                    "Cargo build admission",
+                    &error.to_string(),
+                )
             }
         })
     }
@@ -394,7 +400,9 @@ fn run_pre_review_lints(
         ))
     }) {
         for command in pre_review_lint_commands(args) {
-            run(&command, budget).map_err(|error| format!("{label}: {error}"))?;
+            run(&command, budget).map_err(|error| {
+                pg_worker_core::fast_check_stamp::refusal::Refusal::label(label, &error)
+            })?;
         }
     }
     Ok(())

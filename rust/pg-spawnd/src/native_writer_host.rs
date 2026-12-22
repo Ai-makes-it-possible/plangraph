@@ -782,7 +782,7 @@ mod review_progress_tests;
 mod slices;
 
 #[path = "native_writer_check_host.rs"]
-mod check_host;
+pub(crate) mod check_host;
 
 #[path = "native_writer_worktree.rs"]
 pub(crate) mod worktree;

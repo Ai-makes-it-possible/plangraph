@@ -1,5 +1,6 @@
 //! Fast-check failures caused only by the build infrastructure rerun the gate on the same head.
 use super::*;
+use pg_worker_core::fast_check_stamp::refusal::Refusal;
 use serde_json::json;
 
 /// Writer turns up to `commit_turns` each commit `head-<turn>`; fast checks answer from
@@ -8,7 +9,7 @@ struct Fake {
     turns: usize,
     commit_turns: usize,
     prompts: Vec<String>,
-    checks: Vec<&'static str>,
+    checks: Vec<String>,
     checked: Vec<String>,
     stamped: Vec<String>,
     waits: Vec<u32>,
@@ -19,13 +20,14 @@ struct Fake {
     selected_hosts: Vec<String>,
     reclaims: Vec<bool>,
     no_replacement: bool,
+    stop_wait_after: Option<usize>,
     shared_build: Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>,
     shared_review: Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>,
     review_busy: usize,
     pre_review_failure: Option<&'static str>,
     park_checks_until: usize,
 }
-fn fake(checks: Vec<&'static str>) -> Fake {
+fn fake(checks: Vec<String>) -> Fake {
     Fake {
         turns: 0,
         commit_turns: usize::MAX,
@@ -41,6 +43,7 @@ fn fake(checks: Vec<&'static str>) -> Fake {
         selected_hosts: vec![],
         reclaims: vec![],
         no_replacement: false,
+        stop_wait_after: None,
         shared_build: None,
         shared_review: None,
         review_busy: 0,
@@ -86,7 +89,7 @@ impl Driver for Fake {
     fn fast_checks(&mut self, head: &str) -> Result<(), String> {
         self.checked.push(head.into());
         if !self.checks.is_empty() {
-            return Err(self.checks.remove(0).into());
+            return Err(self.checks.remove(0));
         }
         if let Some((slot, id)) = &self.shared_build {
             if slot
@@ -98,15 +101,18 @@ impl Driver for Fake {
                 )
                 .is_err()
             {
-                return Err(BUSY.into());
+                return Err(wrapped(
+                    &Refusal::PoolBusy.diagnostic("fixture slot is occupied"),
+                ));
             }
         }
         self.stamped.push(head.into());
         Ok(())
     }
-    fn place_fast_checks(&mut self, _: &Value) -> Option<Value> {
+    fn place_fast_checks(&mut self, record: &Value) -> Option<Value> {
         self.placements += 1;
-        Some(json!({"host":"idle","remote":"idle","reason":"spare capacity"}))
+        let remote = (record["host"] != "idle").then_some("idle");
+        Some(json!({"host":"idle","remote":remote,"reason":"spare capacity"}))
     }
     fn replace_fast_check_host(&mut self, _: &Value, busy_host: &str) -> Option<Value> {
         assert_eq!(busy_host, "idle");
@@ -160,6 +166,9 @@ impl Driver for Fake {
         use std::time::{Duration, Instant};
 
         self.infra_wait(attempt);
+        if self.stop_wait_after == Some(self.waits.len()) {
+            return Err(STOPPED.into());
+        }
         let shared = match self.last_saved["capacity_wait"]["phase"].as_str() {
             Some("review") if self.review_busy == 0 => self.shared_review.as_ref(),
             Some("fast-checks") if self.checks.is_empty() => self.shared_build.as_ref(),
@@ -205,8 +214,6 @@ fn terminal_failure_reclaims_the_writer_target() {
     assert_eq!(driver.reclaims, [true]);
 }
 
-const SLOT: &str = "fast checks: all 2 cargo pool slots are busy; timed out after 30s";
-
 /// A pre-review timeout leaves the current commit available for a gate-only recheck.
 #[test]
 fn a_pre_review_timeout_blocks_without_asking_for_a_commit() {
@@ -240,219 +247,198 @@ fn a_pre_review_timeout_blocks_without_asking_for_a_commit() {
     }
 }
 
-#[test]
-fn a_slot_timeout_reruns_the_gate_on_the_same_head_without_a_writer_turn() {
-    let mut driver = fake(vec![SLOT]);
-    let record = run(&mut driver, json!({}), "brief");
-    assert_eq!(record["exit_code"], 0, "{record}");
-    assert_eq!(driver.turns, 1, "no follow-up turn: {:?}", driver.prompts);
-    assert_eq!(driver.checked, vec!["head-1", "head-1"]);
-    assert_eq!(driver.waits, vec![1]);
-    assert_eq!(driver.placements, 1);
-    assert_eq!(driver.selected_hosts, ["idle", "idle"]);
-    assert_eq!(
-        record["fast_check_placements"]["head-1"]["reason"],
-        "spare capacity"
+/// Feed the check transport the producer's status and diagnostic.
+fn wrapped(error: &str) -> String {
+    let code = Refusal::classify(error).map_or(1, Refusal::exit_code);
+    wrapped_output(code, &Refusal::cli_report(error))
+}
+
+/// Reproduce the local check wrapper using the reported process disposition.
+fn wrapped_output(code: i32, output: &str) -> String {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+    use std::process::ExitStatus;
+    #[cfg(unix)]
+    let status = ExitStatus::from_raw(code << 8);
+    #[cfg(windows)]
+    let status = ExitStatus::from_raw(code as u32);
+    crate::native_writer_host::check_host::shared_check_error(&status, None, output).unwrap()
+}
+
+/// Use a real Cargo pool contention error rather than an invented runner summary.
+fn full_pool() -> String {
+    let temp = tempfile::tempdir().unwrap();
+    let target = temp.path().join("target");
+    let _held =
+        pg_worker_core::cargo_pool::acquire_slot(&target, 1, "fixture-owner", None).unwrap();
+    let error =
+        pg_worker_core::cargo_pool::acquire_slot(&target, 1, "fixture-next", None).unwrap_err();
+    wrapped(&Refusal::PoolBusy.diagnostic(error))
+}
+
+/// Build placement reports low disk before tests, even with the shared-output wrapper.
+fn missing_build_mount() -> String {
+    let temp = tempfile::tempdir().unwrap();
+    let mount = temp.path().join("missing");
+    let result = pg_worker_core::cargo_build_target::resolve_requested_mounts(
+        mount.to_str().unwrap(),
+        |_| None,
     );
-    assert_eq!(record["fast_check_infra_reruns"], 1);
-    assert_eq!(record["final_head"], "head-1");
+    let error = match result {
+        Ok(_) => panic!("unavailable build mount admitted"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        Refusal::classify(&error.to_string()),
+        Some(Refusal::DiskLow)
+    );
+    wrapped(&error.to_string())
 }
 
+/// Full pools, disk pressure and held targets keep the exact accepted head beyond eight polls.
 #[test]
-fn a_test_failure_still_sends_the_writer_a_follow_up() {
-    let mut driver = fake(vec!["test result: FAILED. 1 passed; 1 failed"]);
-    let record = run(&mut driver, json!({}), "brief");
-    assert_eq!(record["exit_code"], 0, "{record}");
-    assert_eq!(driver.turns, 2);
-    assert!(driver.prompts[1].contains("The fast checks failed on your head head-1"));
-    assert!(driver.waits.is_empty());
+fn transient_check_capacity_preserves_the_head_beyond_eight_polls() {
+    let target = tempfile::tempdir().unwrap();
+    let primary = target.path().join("primary");
+    let _held =
+        pg_worker_core::cargo_run_target::acquire_run_target(&primary, "run-fixture", 0).unwrap();
+    let held = pg_worker_core::cargo_run_target::acquire_run_target(&primary, "run-fixture", 0)
+        .unwrap_err();
+    for refusal in [
+        full_pool(),
+        missing_build_mount(),
+        wrapped(&held.to_string()),
+    ] {
+        let mut driver = Fake {
+            park_checks_until: usize::MAX,
+            ..fake(vec![refusal; 10])
+        };
+        let record = run(&mut driver, json!({}), "brief");
+        assert_eq!(record["exit_code"], 0, "{record}");
+        assert_eq!(record["last_capacity_wait"]["attempt"], 10);
+        assert_eq!(driver.checked, vec!["head-1"; 11]);
+        assert_eq!(driver.turns, 1);
+    }
 }
 
+/// Review and exact-head CI waits remain cancellable and can outlast a normal backoff window.
 #[test]
-fn a_slot_that_stays_busy_ends_gate_unavailable_never_no_commit_and_resume_checks_again() {
+fn review_and_ci_pending_outlast_eight_polls() {
     let mut driver = Fake {
-        commit_turns: 1,
-        ..fake(vec![SLOT; INFRA_RERUNS as usize + 1])
+        review_busy: 10,
+        park_checks_until: usize::MAX,
+        ..fake(vec![])
     };
     let record = run(&mut driver, json!({}), "brief");
-    let reason = record["reason"].as_str().unwrap();
-    assert!(
-        reason.starts_with("gate_unavailable: cargo pool slots are busy on head-1"),
-        "{reason}"
-    );
-    assert_eq!(record["result"], "BLOCKED");
-    assert_eq!(record["fast_checks"]["status"], "unavailable");
-    assert_eq!(driver.turns, 1);
-    // A resume whose turn leaves the head unchanged reruns the gate on it instead of
-    // answering no_commit.
-    let record = run_resume(&mut driver, record, "session", "resume");
     assert_eq!(record["exit_code"], 0, "{record}");
-    assert_eq!(driver.turns, 2);
-    assert_eq!(driver.stamped, vec!["head-1"]);
+    assert_eq!(record["last_capacity_wait"]["phase"], "review");
+    assert_eq!(record["last_capacity_wait"]["attempt"], 10);
+    let mut record = json!({});
+    let mut remaining = 10;
+    wait::retry(
+        &mut driver,
+        &mut record,
+        "ci",
+        |reason| reason.starts_with("ci_pending:"),
+        |_| {
+            if remaining == 0 {
+                return Ok(());
+            }
+            remaining -= 1;
+            Err("ci_pending: fixture".into())
+        },
+    )
+    .unwrap();
+    assert_eq!(record["last_capacity_wait"]["attempt"], 10);
 }
 
+/// Genuine failures keep their exit disposition regardless of the text printed by a test.
 #[test]
-fn infra_cause_names_only_infrastructure_refusals() {
-    assert_eq!(infra_cause(SLOT), Some("cargo pool slots are busy"));
-    assert_eq!(
-        infra_cause("cargo lease unavailable: CargoLeaseTimeout"),
-        Some("cargo lease unavailable")
-    );
-    assert_eq!(
-        infra_cause(&format!("{SLOT}\nerror[E0308]: mismatched types")),
-        None
-    );
-    assert_eq!(infra_cause("check_file_size.py: too large"), None);
+fn affected_test_failures_with_capacity_text_get_the_writer_fix_turn() {
+    const MARKER: &str = "PG_SPAWND_FIXTURE_CAPACITY_TEXT";
+    if let Ok(marker) = std::env::var(MARKER) {
+        println!("{marker}");
+        panic!("fixture test failed");
+    }
+    let test = std::thread::current();
+    for marker in [
+        "cargo_lease_timeout",
+        "the run's cargo target is held by another process",
+        "fast-checks: disk_low: fixture",
+    ] {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test.name().unwrap()])
+            .env(MARKER, marker)
+            .output()
+            .unwrap();
+        assert!(!child.status.success());
+        let diagnostic = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        assert!(diagnostic.lines().any(|line| line == marker));
+        let failure = crate::native_writer_host::check_host::shared_check_error(
+            &child.status,
+            None,
+            &diagnostic,
+        )
+        .unwrap();
+        let mut driver = Fake {
+            park_checks_until: usize::MAX,
+            ..fake(vec![failure.clone()])
+        };
+        let record = run(&mut driver, json!({}), "brief");
+        assert_eq!(record["exit_code"], 0, "{record}");
+        assert_eq!(driver.checked, ["head-1", "head-2"]);
+        assert!(driver.prompts[1].contains(&failure));
+        assert!(driver.parked.is_empty());
+    }
 }
 
-// The host's exit-code marker takes precedence over text in a holder label.
-const BUSY: &str = "fast_checks_busy: slot held by FAILED-fixture";
-
-/// The busy budget still applies when the host stops supporting capacity waits.
+/// A busy host is replaced once, excluding it from later fallback.
 #[test]
-fn alpha_regression_busy_budget_survives_parking() {
-    let mut driver = Fake {
-        park_checks_until: FAST_CHECK_BUSY_TRIES as usize,
-        ..fake(vec![BUSY; FAST_CHECK_BUSY_TRIES as usize + 1])
-    };
-    let record = run(&mut driver, json!({}), "brief");
-    assert_eq!(record["exit_code"], 7, "{record}");
-    assert_eq!(driver.checked.len(), FAST_CHECK_BUSY_TRIES as usize + 1);
-}
-
-#[test]
-fn busy_fast_checks_rerun_without_a_writer_turn() {
-    let mut driver = fake(vec![BUSY]);
-    let record = run(&mut driver, json!({}), "brief");
-    assert_eq!(record["exit_code"], 0, "{record}");
-    assert_eq!(driver.turns, 1);
-    assert_eq!(driver.checked, ["head-1", "head-1"]);
-    assert_eq!(record["review"]["verdict"], "ACCEPT");
-    assert!(record["review_wait_started"].is_null());
-    assert_eq!(driver.parked[0]["writer_place_released"], true);
-    let waiting = &driver.parked[0]["capacity_wait"];
-    assert_eq!(waiting["phase"], "fast-checks");
-    assert_eq!(waiting["host"], "idle");
-    assert_eq!(waiting["reason"], BUSY);
-    assert!(waiting["since"].is_number());
-    assert!(record["capacity_wait"].is_null());
-    assert_ne!(record["writer_place_released"], true);
-    assert_eq!(
-        driver.saved_busy,
-        [json!({"head":"head-1", "status":"busy", "output":BUSY})]
-    );
-}
-
-#[test]
-fn busy_fast_checks_end_the_run_after_three_tries_and_can_resume() {
-    let mut driver = Fake {
-        commit_turns: 1,
-        ..fake(vec![BUSY; 3])
-    };
-    let record = run(&mut driver, json!({}), "brief");
-    assert_eq!(record["exit_code"], 7, "{record}");
-    assert_eq!(record["reason"], BUSY);
-    assert_eq!(record["result"], "BLOCKED");
-    assert_eq!(record["fast_checks"]["status"], "busy");
-    assert_eq!(record["review"]["verdict"], "ACCEPT");
-    assert_eq!(record["review"]["head"], "head-1");
-    assert!(record["status_line"].is_null(), "{record}");
-    assert_eq!(driver.turns, 1);
-    assert_eq!(driver.checked, ["head-1"; 3]);
-    assert_eq!(driver.saved_busy.len(), 3);
-
-    let resumed = run_resume(&mut driver, record, "session", "resume");
-    assert_eq!(resumed["exit_code"], 0, "{resumed}");
-    assert_eq!(resumed["review_rounds"], 1);
-    assert_eq!(driver.turns, 2);
-    assert_eq!(driver.stamped, ["head-1"]);
-}
-
-#[test]
-fn a_remote_pool_without_check_slots_retries_the_same_head_on_the_writer() {
-    let refusal = "fast_checks_busy: the cargo pool has 1 slot and none is reserved for checks; nothing to wait for";
-    let mut driver = fake(vec![refusal]);
-    let record = run(&mut driver, json!({"host":"writer"}), "brief");
-    assert_eq!(record["exit_code"], 0, "{record}");
-    assert_eq!(driver.turns, 1);
-    assert_eq!(driver.checked, ["head-1", "head-1"]);
-    assert_eq!(driver.selected_hosts, ["idle", "writer"]);
-    assert!(driver.waits.is_empty());
-    let placement = &record["fast_check_placements"]["head-1"];
-    assert_eq!(placement["host"], "writer");
-    assert!(placement["remote"].is_null());
-    assert_eq!(placement["fallback_from"], "idle");
-}
-
-#[test]
-fn remote_check_exhausting_its_slot_wait_uses_the_writers_lease() {
-    let timed_out = "fast_checks_busy: cargo pool busy: nothing checked; no receipt for head-1\nfast-checks: slot 1 held by another-run pid=42 for 900 s";
-    let mut driver = fake(vec![timed_out]);
-    // The local check has a private lease and succeeds on the same head.
+fn host_busy_and_fixed_slot_configuration_preserve_writer_eligibility() {
+    let busy = wrapped(&Refusal::HostBusy.diagnostic("fixture timeout"));
+    let no_slot =
+        wrapped(&Refusal::NoCheckSlot.diagnostic("fixture pool has only the writer slot"));
+    let mut driver = fake(vec![busy.clone(), no_slot.clone()]);
     let result = run(&mut driver, json!({"host":"writer"}), "brief");
     assert_eq!(result["exit_code"], 0, "{result}");
-    assert_eq!(driver.selected_hosts, ["idle", "writer"]);
-    assert_eq!(driver.stamped, ["head-1"]);
-    assert!(driver.waits.is_empty());
-}
-
-/// A wrapped loaded-host result still requests a different eligible host.
-#[test]
-fn remote_check_timing_out_under_load_retries_on_an_eligible_host() {
-    let mut driver = fake(vec![
-        "fast_checks_busy: host_busy: affected-tests timed out",
-    ]);
-    let result = run(&mut driver, json!({"host":"writer"}), "brief");
-    assert_eq!(result["exit_code"], 0, "{result}");
-    assert_eq!(driver.selected_hosts, ["idle", "alternate"]);
-    assert_eq!(driver.checked, ["head-1", "head-1"]);
-    assert_eq!(driver.stamped, ["head-1"]);
-    assert!(driver.waits.is_empty());
-}
-
-/// A host that became busy after placement gives the same head one attempt elsewhere.
-#[test]
-fn host_busy_retries_the_same_head_on_one_other_eligible_host() {
-    let busy = "host_busy: affected-tests step exceeded its 240 second bound";
-    let mut driver = fake(vec![busy]);
-    let record = run(&mut driver, json!({"host":"writer"}), "brief");
-    assert_eq!(record["exit_code"], 0, "{record}");
-    assert_eq!(driver.turns, 1);
-    assert_eq!(driver.checked, ["head-1", "head-1"]);
-    assert_eq!(driver.selected_hosts, ["idle", "alternate"]);
-    assert!(driver.waits.is_empty());
-    assert_eq!(
-        record["fast_check_placements"]["head-1"]["host_busy_retry_from"],
-        "idle"
-    );
-
-    let mut driver = fake(vec![busy, busy]);
-    let record = run(&mut driver, json!({"host":"writer"}), "brief");
-    assert_eq!(record["result"], "BLOCKED", "{record}");
-    assert_eq!(driver.turns, 1);
-    assert_eq!(driver.selected_hosts, ["idle", "alternate"]);
-    assert!(record["reason"].as_str().unwrap().starts_with("host_busy:"));
+    assert_eq!(driver.selected_hosts, ["idle", "alternate", "writer"]);
 
     let mut driver = Fake {
+        park_checks_until: usize::MAX,
+        ..fake(vec![busy.clone(), no_slot])
+    };
+    let result = run(&mut driver, json!({"host":"idle"}), "brief");
+    assert_eq!(result["exit_code"], 4, "{result}");
+    assert_eq!(driver.selected_hosts, ["idle", "alternate"]);
+    assert!(driver.waits.is_empty());
+
+    let mut driver = fake(vec![busy.clone(), busy]);
+    let result = run(&mut driver, json!({"host":"writer"}), "brief");
+    assert_eq!(result["exit_code"], 4, "{result}");
+    assert_eq!(driver.selected_hosts, ["idle", "alternate"]);
+}
+
+/// While replacement probes find no eligible host, a stop can end the wait without rerunning it.
+#[test]
+fn unavailable_replacement_never_runs_the_excluded_host_again() {
+    let mut driver = Fake {
+        park_checks_until: usize::MAX,
         no_replacement: true,
-        ..fake(vec![busy])
+        stop_wait_after: Some(11),
+        ..fake(vec![wrapped(
+            &Refusal::HostBusy.diagnostic("fixture timeout"),
+        )])
     };
-    let record = run(&mut driver, json!({"host":"writer"}), "brief");
-    assert_eq!(record["result"], "BLOCKED", "{record}");
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(record["exit_code"], 10, "{record}");
+    assert_eq!(driver.waits.len(), 11);
     assert_eq!(driver.selected_hosts, ["idle"]);
 }
 
 include!("native_writer_capacity_tests.rs");
-
-/// After a host-busy replacement, slot retries stay on the eligible host.
-#[test]
-fn host_replacement_waiting_for_its_slot_keeps_the_eligible_host() {
-    let mut driver = fake(vec![
-        "host_busy: affected-tests exceeded its bound",
-        "fast_checks_busy: none is reserved for checks; nothing to wait for",
-    ]);
-    let result = run(&mut driver, json!({"host":"writer"}), "brief");
-    assert_eq!(result["exit_code"], 0, "{result}");
-    assert_eq!(driver.selected_hosts, ["idle", "alternate", "alternate"]);
-    assert_eq!(driver.waits, [1]);
-}

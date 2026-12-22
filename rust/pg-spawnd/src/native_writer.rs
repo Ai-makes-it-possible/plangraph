@@ -241,52 +241,6 @@ const FAST_CHECK_FIXES: usize = 2;
 const PUSH_FIXES: usize = 2;
 /// Resumes after turns that left no commit beyond the base before the run fails.
 const NO_COMMIT_RESUMES: usize = 2;
-/// Fast-check reruns on the same head after infrastructure refusals before the run ends
-/// BLOCKED `gate_unavailable` (resumable; never `no_commit`).
-const INFRA_RERUNS: u32 = 4;
-pub(crate) const FAST_CHECKS_BUSY: &str = "fast_checks_busy";
-pub(crate) use pg_worker_core::fast_check_stamp::HOST_BUSY;
-const FAST_CHECK_BUSY_TRIES: u32 = 3;
-/// Refusals of the build infrastructure, not of the change: a cargo pool slot or the cargo
-/// lease stayed busy, or the disk is below its floor.
-const INFRA_MARKERS: &[&str] = &[
-    "cargo pool slots are busy",
-    "cargo lease unavailable",
-    "CargoLeaseTimeout",
-    "cache lease held",
-    "disk_low",
-];
-/// Failures of the change itself; a fast-check output carrying one goes to the writer.
-const CHANGE_MARKERS: &[&str] = &[
-    "error[",
-    "FAILED",
-    "panicked at",
-    "could not compile",
-    "Diff in ",
-];
-/// The infrastructure cause of a fast-check failure whose only errors are infrastructure refusals.
-pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
-    if check_change_failure(failure) {
-        return None;
-    }
-    let first = failure.lines().next()?;
-    if first.strip_prefix("fast checks: all ").is_some_and(|tail| {
-        tail.split_once(" cargo pool slots are busy")
-            .is_some_and(|(count, _)| count.parse::<u64>().is_ok())
-    }) {
-        return Some("cargo pool slots are busy");
-    }
-    INFRA_MARKERS
-        .iter()
-        .copied()
-        .find(|marker| first.starts_with(marker))
-}
-
-/// Recognize affected test and compile failures before interpreting legacy capacity diagnostics.
-fn check_change_failure(failure: &str) -> bool {
-    failure.starts_with("plangraph fast-checks failed (")
-        || CHANGE_MARKERS.iter().any(|m| failure.contains(m))
-}
 /// Stop rule after a REQUEST_CHANGES round, given the confirmed HIGH+MED count of every
 /// round so far: the round progress rule of `round_progress`, applied to the round just
 /// finished. The one seam a later stop rule replaces.
@@ -507,10 +461,7 @@ fn finish(
         });
     }
     if matches!(exit, 4 | 9 | REVIEW_UNSEATED_EXIT)
-        || (exit == 7
-            && reason
-                .as_deref()
-                .is_some_and(|why| why.starts_with(FAST_CHECKS_BUSY)))
+        || (exit == 7 && reason.as_deref().is_some_and(wait::check_capacity))
     {
         record["result"] = json!("BLOCKED");
     }

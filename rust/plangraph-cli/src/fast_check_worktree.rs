@@ -1,5 +1,6 @@
 pub(super) use super::snapshot::verify_checkout;
-use super::{output, Result, POOL_BUSY};
+use super::{output, Result};
+use pg_worker_core::fast_check_stamp::refusal::Refusal;
 use pg_worker_core::{
     cargo_build_target::PIN_ENV,
     cargo_pool, fast_check_stamp as receipt,
@@ -16,7 +17,7 @@ use std::{
 
 /// The child writes one `check` line per executed step into the file this variable names.
 pub(super) const RESULTS_ENV: &str = "PG_FAST_CHECK_RESULTS";
-/// Remaining shared lease and compiler-admission budget, handed to the owned child.
+/// Compiler-admission budget handed to the owned child after the lease was acquired.
 pub(super) const PREPARE_MILLIS: &str = "PG_FAST_CHECK_PREPARE_MILLIS";
 
 /// The nested check inherits the results file from its owning check process.
@@ -166,8 +167,12 @@ pub(super) fn run_at(
             lease_slot(root, pin, head, wait)
                 .map_err(|error| match error.split_once('\n') {
                     // Keep the holders with the busy outcome of the owned check.
-                    Some((summary, holders)) if summary.starts_with(POOL_BUSY) => {
-                        format!("{POOL_BUSY}: nothing checked; no receipt for {head}\n{holders}")
+                    Some((summary, holders))
+                        if Refusal::classify(summary) == Some(Refusal::SlotTimeout) =>
+                    {
+                        Refusal::SlotTimeout.diagnostic(format_args!(
+                            "nothing checked; no receipt for {head}\n{holders}"
+                        ))
                     }
                     _ => error,
                 })
@@ -237,13 +242,7 @@ pub(super) fn run_at(
             return Err("FC-REFUSED: check shares the source worktree identity".into());
         }
         verify_checkout(&local_env, &checkout, &identity, checkout_head, &tree)?;
-        check.env(
-            PREPARE_MILLIS,
-            wait.unwrap_or(super::readiness::DEFAULT_PREPARE_BUDGET)
-                .saturating_sub(lease_started.elapsed())
-                .as_millis()
-                .to_string(),
-        );
+        set_preparation_budget(&mut check);
         let status = pin
             .as_ref()
             .map_or(Ok(()), |pin| pin.revalidate())
@@ -270,6 +269,33 @@ pub(super) fn run_at(
     settle_at(root, head, &tree, &results, status, candidate, lane_base)
 }
 
+/// Pass the compile budget to the child independently of slot wait and checkout time.
+fn set_preparation_budget(check: &mut Command) {
+    check.env(
+        PREPARE_MILLIS,
+        super::readiness::DEFAULT_PREPARE_BUDGET
+            .as_millis()
+            .to_string(),
+    );
+}
+
+/// The actual check child receives the full compiler budget with a short queue setting.
+#[cfg(unix)]
+#[test]
+fn owned_child_gets_full_preparation_budget_after_a_short_slot_wait() {
+    let mut child = Command::new("sh");
+    child
+        .args([
+            "-c",
+            "printf '%s/%s' \"$PG_FAST_CHECK_SLOT_WAIT_S\" \"$PG_FAST_CHECK_PREPARE_MILLIS\"",
+        ])
+        .env("PG_FAST_CHECK_SLOT_WAIT_S", "60");
+    set_preparation_budget(&mut child);
+    let output = child.output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"60/900000");
+}
+
 /// Publish the check result under the scope and inputs used by the child.
 pub(super) fn settle_at(
     root: &Path,
@@ -280,7 +306,11 @@ pub(super) fn settle_at(
     candidate: Option<Candidate>,
     lane_base: Option<&str>,
 ) -> Result<()> {
-    if status.code() != Some(receipt::BUSY_EXIT) {
+    if status
+        .code()
+        .and_then(|code| Refusal::from_process(code, ""))
+        .is_none_or(|reason| reason == Refusal::HostBusy)
+    {
         if let Some(candidate) = candidate {
             let (mut checks, budget) = read_checks(results)?;
             record_failed_exit(&mut checks, status);
@@ -306,10 +336,18 @@ pub(super) fn settle(
     status: ExitStatus,
 ) -> Result<()> {
     let (mut checks, budget) = read_checks(results)?;
-    if status.code() == Some(receipt::BUSY_EXIT) && checks.is_empty() {
-        return Err(format!(
-            "{POOL_BUSY}: nothing checked; no receipt for {head}"
-        ));
+    if let Some(reason) = status
+        .code()
+        .and_then(|code| Refusal::from_process(code, ""))
+    {
+        if reason != Refusal::HostBusy && checks.is_empty() {
+            let reason = if reason == Refusal::PoolBusy {
+                Refusal::PrepareTimeout
+            } else {
+                reason
+            };
+            return Err(reason.diagnostic(format_args!("nothing checked; no receipt for {head}")));
+        }
     }
     record_failed_exit(&mut checks, status);
     // Publish the outcome of completed or failed checks so push and review can read it.
@@ -341,11 +379,14 @@ pub(super) fn check_status(
 ) -> Result<()> {
     match status.code() {
         Some(0) => Ok(()),
-        Some(receipt::HOST_BUSY_EXIT) => Err(format!(
-            "{}: affected tests timed out for {head}",
-            receipt::HOST_BUSY
-        )),
-        _ => Err(failure()),
+        code => Err(
+            match code.and_then(|code| Refusal::from_process(code, "")) {
+                Some(Refusal::HostBusy) => Refusal::HostBusy
+                    .diagnostic(format_args!("affected tests timed out for {head}")),
+                Some(reason) => reason.diagnostic(failure()),
+                None => failure(),
+            },
+        ),
     }
 }
 

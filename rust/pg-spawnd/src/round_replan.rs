@@ -15,6 +15,7 @@ mod plan;
 #[cfg(test)]
 use plan::group_files;
 pub(super) use plan::shared_test_runner;
+pub(crate) use plan::Attempt;
 pub(crate) use plan::{counted, strongest_leg};
 
 #[path = "round_replan_report.rs"]
@@ -86,7 +87,12 @@ pub(crate) trait Ports {
     fn pr_files(&self, pr: &str) -> Result<Vec<FileChange>, ToolError>;
     fn item_text(&self, item: &str) -> Result<String, ToolError>;
     fn open_findings(&self, item: &str, pr: &str) -> Result<Vec<String>, ToolError>;
-    fn plan(&self, leg: &Leg, input: &PlanInput) -> Result<Vec<Vec<String>>, ToolError>;
+    fn plan(
+        &self,
+        leg: &Leg,
+        input: &PlanInput,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Vec<Vec<String>>, ToolError>;
     fn define_slice(&self, slice: &Slice) -> Result<(), ToolError>;
     fn close_pr_unmerged(&self, pr: &str) -> Result<(), ToolError>;
     /// Settle only the given epoch. An already absent or replaced claim is settled.
@@ -191,27 +197,38 @@ pub(crate) fn enqueue_stall(
 }
 
 /// Save a planning leg's partition only after it accounts for the complete counted diff.
-fn plan_step(job: &mut Value, ports: &dyn Ports) -> Result<(), ToolError> {
+fn plan_step(attempt: &mut Attempt<'_>, ports: &dyn Ports) -> Result<(), ToolError> {
+    let job = &attempt.job;
     let (item, pr) = (
         job["item"].as_str().unwrap_or("").to_string(),
         job["pr"].as_str().unwrap_or("").to_string(),
     );
-    let legs = ports.legs()?;
-    let leg = strongest_leg(&legs)
-        .ok_or_else(|| parameter("replan_no_planning_leg: no available planning leg"))?;
+    let leg = if let Some((_, name, _)) = attempt.submitted() {
+        Leg {
+            name: name.to_owned(),
+            intelligence: 0.0,
+            planning: true,
+            available: true,
+        }
+    } else {
+        strongest_leg(&ports.legs()?)
+            .cloned()
+            .ok_or_else(|| parameter("replan_no_planning_leg: no available planning leg"))?
+    };
     let files = counted(&ports.pr_files(&pr)?);
-    let ledger = job["batch_key"].as_str().unwrap_or(&item);
-    let findings = ports.open_findings(ledger, &pr)?;
+    let ledger = job["batch_key"].as_str().unwrap_or(&item).to_owned();
+    let reason = job["reason"].as_str().unwrap_or("").to_owned();
+    let findings = ports.open_findings(&ledger, &pr)?;
     let text = ports.item_text(&item)?;
     #[cfg(test)]
     let proposal = group_files(&files, SLICE_TARGET_LINES);
     let groups = ports.plan(
-        leg,
+        &leg,
         &PlanInput {
             item: &item,
-            ledger,
+            ledger: &ledger,
             pr: &pr,
-            reason: job["reason"].as_str().unwrap_or(""),
+            reason: &reason,
             item_text: &text,
             files: &files,
             findings: &findings,
@@ -219,6 +236,7 @@ fn plan_step(job: &mut Value, ports: &dyn Ports) -> Result<(), ToolError> {
             #[cfg(test)]
             proposal: &proposal,
         },
+        attempt,
     )?;
     let mut seen: Vec<&String> = groups.iter().flatten().collect();
     seen.sort();
@@ -243,7 +261,7 @@ fn plan_step(job: &mut Value, ports: &dyn Ports) -> Result<(), ToolError> {
                 "lines":group.iter().map(lines).sum::<u64>(), "findings":findings})
         })
         .collect();
-    job["plan"] = json!({"leg":leg.name, "slices":slices});
+    attempt.job["plan"] = json!({"leg":leg.name, "slices":slices});
     Ok(())
 }
 
@@ -343,6 +361,7 @@ fn run_job(state: &Path, path: &Path, ports: &dyn Ports) -> String {
         Ok(job) => job,
         Err(e) => return message(e),
     };
+    report::try_prelaunch_notice(path, &mut job, ports);
     if job["report"] == "sent" && (job["kind"] != "return" || job["release_verified"] == true) {
         return "done".into();
     }

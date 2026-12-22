@@ -55,7 +55,8 @@ running the fast-check integration tests.
 The fast-check plan tests verify the selected steps and whether affected pytest
 already includes the bare-Python subprocess guard.
 For an owned checkout with a CI selector, a refused build mount leaves no check
-state or slot lease.
+state or slot lease. The child gets a 900-second preparation budget after
+acquiring a slot. `PG_FAST_CHECK_SLOT_WAIT_S` controls the queue separately.
 
 The hermetic landing fixture uses `plangraph ci executable --spawnd` to find the
 dispatcher staged beside its fixture CLI, so the test can keep its stub-only `PATH`.

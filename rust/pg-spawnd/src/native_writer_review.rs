@@ -257,7 +257,15 @@ impl Host {
                     super::cargo::configure_build(command, &build, &build.primary)?;
                     let lease =
                         pg_worker_core::cargo_cache::build_writer_lease(&build, &build.primary)
-                            .map_err(|e| format!("check_new_code_lang.py: {e}"))?;
+                            .map_err(|error| {
+                                use pg_worker_core::fast_check_stamp::refusal::Refusal;
+                                if error.kind() == std::io::ErrorKind::WouldBlock {
+                                    Refusal::LeaseBusy
+                                        .diagnostic(format_args!("check_new_code_lang.py: {error}"))
+                                } else {
+                                    Refusal::label("check_new_code_lang.py", &error.to_string())
+                                }
+                            })?;
                     return Ok(Some(Box::new(lease)));
                 }
                 let _ = command;

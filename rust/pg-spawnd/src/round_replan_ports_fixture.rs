@@ -4,6 +4,79 @@ use std::cell::RefCell;
 /// Name returned by the fake GitHub diff. The runner is classified by path without opening it.
 pub(super) const SHARED_RUNNER: &str = concat!("tools/", "affected_tests", ".py");
 
+/// A refused submission retries past the paid-attempt limit and tells routing once.
+#[test]
+fn failed_planner_submissions_retry_without_charging_and_report_once() {
+    let dir = tempfile::tempdir().unwrap();
+    replan::tests::refused_run(dir.path());
+    let exec = Recorder::default();
+    *exec.planner_unavailable.borrow_mut() = true;
+    for _ in 0..5 {
+        let result = pass(dir.path(), &exec);
+        assert!(
+            result[0].1.contains("fixture planner launch unavailable"),
+            "{result:?}"
+        );
+    }
+    assert_eq!(exec.count("Spawner spawn --role orchestrate"), 5);
+    assert_eq!(exec.count("Bus send"), 1);
+    *exec.planner_unavailable.borrow_mut() = false;
+    assert_eq!(pass(dir.path(), &exec)[0].1, "done");
+    assert_eq!(exec.count("Bus send"), 2);
+}
+
+/// A restart reattaches to the submitted run, including after the wait deadline.
+#[test]
+fn planner_wait_transport_failure_reattaches_to_the_saved_run() {
+    for expired in [false, true] {
+        assert_planner_reattaches(expired);
+    }
+}
+
+fn assert_planner_reattaches(expired: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    replan::tests::refused_run(dir.path());
+    let queued = Recorder {
+        planner_wait_status: Some("queued"),
+        planner_wait_unavailable: true,
+        ..Recorder::default()
+    };
+    let outcome = pass(dir.path(), &queued);
+    assert!(outcome[0]
+        .1
+        .contains("fixture planner wait transport unavailable"));
+    let path = dir.path().join("replans").join(&outcome[0].0);
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(read()["plan_attempts"].is_null());
+    assert_eq!(read()["plan_run"]["id"], "run-planner");
+    if expired {
+        let mut saved = read();
+        saved["plan_run"]["deadline"] = json!(1.0);
+        std::fs::write(&path, saved.to_string()).unwrap();
+    }
+
+    let restarted = Recorder {
+        planner_wait_status: Some("running"),
+        planner_wait_unavailable: expired,
+        ..Recorder::default()
+    };
+    assert!(pass(dir.path(), &restarted)[0]
+        .1
+        .contains("selected leg did not complete"));
+    assert_eq!(restarted.count("Spawner spawn"), 0);
+    assert_eq!(
+        restarted.count("Spawner wait run-planner"),
+        usize::from(!expired)
+    );
+    assert_eq!(
+        restarted.count("Spawner result run-planner"),
+        usize::from(expired)
+    );
+    assert_eq!(restarted.count("Spawner cancel run-planner"), 1);
+    assert_eq!(read()["plan_attempts"], 1);
+    assert!(read()["plan_run"].is_null());
+}
+
 /// Answers every command like the real tools and records `<tool> <args>`.
 #[derive(Default)]
 pub(crate) struct Recorder {
@@ -18,6 +91,8 @@ pub(crate) struct Recorder {
     pub(crate) incomplete_plan: RefCell<bool>,
     pub(crate) group_runner_with_source: bool,
     pub(crate) planner_wait_status: Option<&'static str>,
+    pub(crate) planner_unavailable: RefCell<bool>,
+    pub(crate) planner_wait_unavailable: bool,
 }
 impl Recorder {
     pub(crate) fn count(&self, prefix: &str) -> usize {
@@ -45,6 +120,9 @@ impl Exec for Recorder {
                 "leg_scores":{"first-listed":10.0, "strongest":46.8, "a-just-below":46.0,
                     "unscored":null, "review-only":99.0}})
             .to_string()),
+            (Tool::Spawner, "spawn", _) if *self.planner_unavailable.borrow() => {
+                Err(parameter("fixture planner launch unavailable"))
+            }
             (Tool::Spawner, "spawn", _) => {
                 let option = |name| &args[args.iter().position(|arg| arg == name).unwrap() + 1];
                 assert_eq!(option("--role"), "orchestrate");
@@ -62,7 +140,9 @@ impl Exec for Recorder {
                     assert!(prompt.contains(SHARED_RUNNER));
                 }
                 if let Some(status) = self.planner_wait_status {
-                    return Ok(json!({"status":status,"run_id":"run-planner"}).to_string());
+                    return Ok(json!({"status":status,"run_id":"run-planner",
+                        "pid": (status == "running").then_some(123)})
+                    .to_string());
                 }
                 let slices = if *self.incomplete_plan.borrow() {
                     json!([["a/one.rs"], [SHARED_RUNNER]])
@@ -85,6 +165,15 @@ impl Exec for Recorder {
                     }))})
                     .to_string(),
                 )
+            }
+            (Tool::Spawner, "wait", "run-planner") if self.planner_wait_unavailable => {
+                Err(parameter("fixture planner wait transport unavailable"))
+            }
+            (Tool::Spawner, "wait" | "result", "run-planner") => {
+                let status = self.planner_wait_status.expect("initial live planner");
+                Ok(json!({"status":status,"run_id":"run-planner",
+                    "pid": (status == "running").then_some(123)})
+                .to_string())
             }
             (Tool::Spawner, "cancel", "run-planner") => {
                 Ok(json!({"status":"cancelled","run_id":"run-planner","exit_code":1}).to_string())

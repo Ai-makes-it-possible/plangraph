@@ -10,21 +10,75 @@ use std::{
 pub(super) const MAX_ATTEMPTS: u64 = 3;
 pub(super) const EXHAUSTED: &str = "replan_plan_exhausted";
 
-/// Persist an attempt before calling the planner, including attempts interrupted by a restart.
+/// Durable progress of one submission, charged only on evidence of a started planner.
+pub(crate) struct Attempt<'a> {
+    path: &'a Path,
+    pub(super) job: &'a mut Value,
+}
+
+impl Attempt<'_> {
+    /// Reattach to the same run and leg after a transport failure or supervisor restart.
+    pub(crate) fn submitted(&self) -> Option<(&str, &str, f64)> {
+        let run = &self.job["plan_run"];
+        Some((
+            run["id"].as_str()?,
+            run["leg"].as_str()?,
+            run["deadline"].as_f64()?,
+        ))
+    }
+
+    /// Save the submission before waiting for its launch or completion.
+    pub(crate) fn bind(&mut self, id: &str, leg: &str, deadline: f64) -> Result<(), ToolError> {
+        self.job["plan_run"] = json!({"id":id,"leg":leg,"deadline":deadline,"counted":false});
+        super::save(self.path, self.job)
+    }
+
+    /// Charge a started planner once, even if several receipts arrive for the run.
+    pub(crate) fn started(&mut self) -> Result<(), ToolError> {
+        if self.job["plan_run"]["counted"] != true {
+            self.job["plan_attempts"] = json!(count(self.job) + 1);
+            self.job["plan_run"]["counted"] = json!(true);
+            super::save(self.path, self.job)?;
+        }
+        Ok(())
+    }
+
+    /// A settled run can no longer deliver a plan on a subsequent poll.
+    pub(crate) fn settled(&mut self) {
+        self.job["plan_run"] = Value::Null;
+    }
+}
+
+/// Read the charged count, including jobs created before it was added.
+fn count(job: &Value) -> u64 {
+    job["plan_attempts"].as_u64().unwrap_or(0)
+}
+
+/// Retry an unstarted planner on the next pass and stop after three actual starts.
 pub(super) fn attempt(
     path: &Path,
     job: &mut Value,
     ports: &dyn super::Ports,
 ) -> Result<(), ToolError> {
-    let attempts = job["plan_attempts"].as_u64().unwrap_or(0);
-    let error = if attempts >= MAX_ATTEMPTS {
+    let attempts = count(job);
+    if job["plan_run"].is_object() && (Attempt { path, job }).submitted().is_none() {
+        return Err(parameter(
+            "replan_state_invalid: invalid saved planner submission",
+        ));
+    }
+    let error = if attempts >= MAX_ATTEMPTS && job["plan_run"].is_null() {
         parameter("the last planning attempt ended without a saved plan")
     } else {
-        job["plan_attempts"] = json!(attempts + 1);
-        super::save(path, job)?;
-        match super::plan_step(job, ports) {
+        match super::plan_step(&mut Attempt { path, job }, ports) {
             Ok(()) => return super::save(path, job),
-            Err(error) if attempts + 1 < MAX_ATTEMPTS => return Err(error),
+            Err(error) if job["plan_run"].is_object() => return Err(error),
+            Err(error) if count(job) < MAX_ATTEMPTS => {
+                if count(job) == attempts && job["plan_notice"].is_null() {
+                    super::report::save_prelaunch_notice(path, job, &error)?;
+                    super::report::try_prelaunch_notice(path, job, ports);
+                }
+                return Err(error);
+            }
             Err(error) => error,
         }
     };
