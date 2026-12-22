@@ -190,6 +190,7 @@ fn readback_surfaces_the_live_windows_probe_and_principal_without_writes() {
         r#"
 case "$*" in
   *ready*) printf '{"items":[{"key":"plangraph:AAA-1","state":"open"}]}' ;;
+  *snapshot*) printf '{"items":[{"key":"plangraph:AAA-1","state":"open"}]}' ;;
   *attempts*) printf '[]' ;;
   *whoami*) printf '{"name":"fixture","role":"%s"}' "$FIXTURE_ROLE" ;;
   *) printf 'unexpected keeper request' >> "$HOME/unexpected"; exit 1 ;;

@@ -106,6 +106,45 @@ pub(super) fn collect(
     Ok(reports)
 }
 
+/// Display missing or stale feeder comparisons even when a remote runner has no finding.
+pub(super) fn feeder_coverage(config: &Path, reports: &[RemoteInbox], now: i64) -> Vec<String> {
+    let Ok(registry) = HostRegistry::load(&config.join("hosts.json")) else {
+        return vec!["FEEDER-SHADOW coverage unavailable: host inventory unreadable".into()];
+    };
+    registry
+        .hosts
+        .iter()
+        .filter(|host| {
+            host.id != registry.self_host
+                && !host.inventory_only()
+                && host.roles.contains(&pg_worker_core::hosts::Role::Implement)
+        })
+        .map(|host| {
+            let evidence = reports
+                .iter()
+                .find(|row| {
+                    row.line.split_whitespace().nth(2) == Some(host.id.as_str())
+                        && row.line.starts_with("RUNNER OK")
+                })
+                .and_then(|row| {
+                    row.findings
+                        .iter()
+                        .find(|finding| finding.check == "feeder.shadow")
+                })
+                .map(|finding| &finding.evidence);
+            if let Some(evidence) = evidence.filter(|data| {
+                data["latest_at"].as_i64().is_some_and(|at| {
+                    (now.saturating_sub(crate::feeder::shadow::WINDOW_SECONDS)..=now).contains(&at)
+                })
+            }) {
+                format!("FEEDER-SHADOW {} {evidence}", host.id)
+            } else {
+                format!("FEEDER-SHADOW {} missing or stale comparison", host.id)
+            }
+        })
+        .collect()
+}
+
 /// Apply the reachable or stale condition for a remote runner.
 fn observe_stale(inbox: &mut super::inbox::Inbox, host: &str, now: i64, reason: Option<&str>) {
     let signal = reason.map(|reason| {

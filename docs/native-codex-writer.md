@@ -217,6 +217,9 @@ slice path, the slice file uses the status path with a `.slices.json` extension.
 Review prompts quote both files as writer evidence and mark absent artifacts as
 missing.
 
+A feeder-owned writer can [report a structured block](feeder-decision-evidence.md#parked-work)
+from a clean admitted head. The supervisor ends the turn without retrying it.
+
 When a writer turn reports DONE for its exact HEAD, the native host calls
 `plangraph slices define` with the status artifact, head and keys previously
 created by this run. The command validates the file before opening the keeper.

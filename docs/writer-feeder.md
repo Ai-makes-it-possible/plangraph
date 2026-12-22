@@ -301,11 +301,11 @@ and
 `install -Dm644 deploy/systemd/pg-feeder.timer ~/.config/systemd/user/pg-feeder.timer`,
 then run `systemctl --user daemon-reload`. After a healthy readback and rollout
 approval, run `systemctl --user enable --now pg-feeder.timer`.
-After installing the units and before enabling the timer or removing
-`feeder.off`, run `plangraph feed --once --live-facts --readback`. Readback
+After installing the units and before enabling the timer, run
+`plangraph feed --once --live-facts --readback`. Readback
 ignores that switch, makes no claims, checks the Keeper principal for role
 `l1` or `worker`, and reports live Windows RAM probe failures even when cached
-RAM is usable. A healthy eligible tick prints `would_spawn`.
+RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for parking, placement and coverage.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer
@@ -367,7 +367,7 @@ slots. Run the check on each feeder host. The report covers the local spawner's
 recorded placements and names a coverage gap when recent shadow samples are absent
 or some native run records are unreadable.
 
-See [Switching a feeder from shadow to live](../deploy/systemd/README.md#switching-a-feeder-from-shadow-to-live) for the service drop-in.
+The public CLI enforces the production dry-only hold. Live rollout requires a separate operator-approved release.
 
 ## Windows task samples
 

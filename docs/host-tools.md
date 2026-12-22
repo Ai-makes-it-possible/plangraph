@@ -1,5 +1,8 @@
 # Rust host tools: disk hygiene
 
+See [feeder decision evidence](feeder-decision-evidence.md) for the feeder's
+all-host placement readback and the attended shadow comparison.
+
 `host-sync --check-protoc` compiles a probe that imports
 `google/protobuf/field_mask.proto` and prints its include status. It uses
 `PROTOC` and `PROTOC_INCLUDE` when configured.

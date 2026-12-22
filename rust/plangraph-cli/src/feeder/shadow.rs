@@ -15,6 +15,60 @@ pub(crate) struct Shadow {
     pub idle_slots: u64,
     pub reason: String,
     pub refusals: Value,
+    #[serde(default)]
+    pub outcome: Outcome,
+    #[serde(default)]
+    pub reason_code: String,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub placement: Value,
+}
+
+/// Old samples can be displayed but cannot attest to successful evaluation.
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Outcome {
+    #[default]
+    Legacy,
+    Proposed,
+    Refused,
+    Excluded,
+    Unavailable,
+}
+
+/// Give scheduled failures stable codes independent of adapter error details.
+fn classification(decision: &Value, reason: &str) -> (Outcome, String) {
+    let (class, code) = if decision["error"] == true {
+        (
+            Outcome::Unavailable,
+            match reason {
+                "invalid policy" => "policy_invalid",
+                "policy unreadable" => "policy_unreadable",
+                "invalid tick_budget_seconds" => "policy_invalid",
+                "tick_deadline" => "tick_deadline",
+                _ => "source_unavailable",
+            },
+        )
+    } else if decision["refusals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|reason| {
+            matches!(reason, "attempts_unavailable" | "stale_facts")
+                || reason.starts_with("keeper_principal_unavailable:")
+                || reason.starts_with("windows_ram_live_probe:")
+        })
+    {
+        (Outcome::Unavailable, "source_unavailable")
+    } else {
+        match decision["decision"].as_str() {
+            Some("would_spawn") => (Outcome::Proposed, "eligible"),
+            Some("excluded") => (Outcome::Excluded, "host_excluded"),
+            Some("idle") => (Outcome::Refused, "idle"),
+            _ => (Outcome::Refused, "admission_refused"),
+        }
+    };
+    (class, code.into())
 }
 
 /// Decode a feeder decision or spawn card's keys in a stable order.
@@ -53,6 +107,7 @@ pub(super) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
         .as_str()
         .or_else(|| decision["reason"].as_str())
         .unwrap_or("unknown");
+    let (outcome, reason_code) = classification(decision, reason);
     samples.push(Shadow {
         at,
         host: decision["host"].as_str().unwrap_or("unknown").into(),
@@ -62,6 +117,9 @@ pub(super) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
             .saturating_sub(batches.len() as u64),
         batches,
         reason: pg_worker_core::redact::redact(reason),
+        outcome,
+        reason_code,
+        placement: decision["placement"].clone(),
         refusals: serde_json::to_value(
             decision["refusals"]
                 .as_array()

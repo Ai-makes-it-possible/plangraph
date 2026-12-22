@@ -1,0 +1,1 @@
+Record shared spawner placement ranks and resource readings on feeder starts and dry ticks, and report recent starts by actual host. Deploy the updated CLI and verify fresh writer readings on the approved feeder hosts.

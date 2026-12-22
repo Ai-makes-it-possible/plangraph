@@ -1,0 +1,81 @@
+use super::{fs, oversight_command};
+use serde_json::{json, Value};
+
+/// Compare a healthy and failed tick to real runs, including a missing fleet member.
+#[test]
+fn feeder_shadow_exports_failed_ticks_and_missing_host_coverage() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join(".local/state/plangraph");
+    let feeder = state.join("feeder");
+    let writer = state.join("runs/run-fixture");
+    let config = home.path().join(".config/plangraph");
+    for dir in [&feeder, &writer, &config] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let mut registry: Value = serde_json::from_str(include_str!(
+        "../../../../docs/schemas/examples/hosts.example.json"
+    ))
+    .unwrap();
+    registry["hosts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["id"] == "code" || row["id"] == "compact");
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    fs::write(
+        feeder.join("shadow.json"),
+        json!([
+            {"at":now-3,"host":"fixture-local","batches":[["demo:A"]],"idle_slots":1,
+                "reason":"ram","refusals":["ram"],"outcome":"proposed","reason_code":"eligible"},
+            {"at":now-1,"host":"fixture-local","batches":[],"idle_slots":0,
+                "reason":"invalid policy","refusals":["invalid policy"],"outcome":"unavailable",
+                "reason_code":"policy_invalid"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        writer.join("record.json"),
+        json!({
+            "run_id":"run-fixture","started":now-2,"role":"implement","host":"fixture-other",
+        "status":"running","item_key":"demo:A","push_ref":"refs/heads/lane/feeder-a",
+        "writer_status_path":"/fixture/status-a/status.txt"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let output = oversight_command(home.path())
+        .env("PLANGRAPH_HOST_NAME", "fixture-local")
+        .args(["run", "--check", "feeder.shadow"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let shadow: Value = serde_json::from_str(
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("FEEDER-SHADOW "))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(shadow["failed_ticks"][0]["reason_code"], "policy_invalid");
+    assert_eq!(shadow["shadow_only"][0]["host"], "fixture-local");
+    assert_eq!(shadow["placed_only"][0]["host"], "fixture-other");
+    assert_eq!(shadow["idle"][0]["slots"], 1);
+    assert_eq!(shadow["live_feeder_runs"][0]["run_id"], "run-fixture");
+    let output = oversight_command(home.path())
+        .env("PATH", home.path())
+        .args(["inbox", "--role", "overseer", "--hosts", "all"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let inbox = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        inbox.contains("FEEDER-SHADOW compact missing or stale comparison"),
+        "{inbox}"
+    );
+    assert!(
+        inbox.contains("live feeder placement during the dry-only hold"),
+        "{inbox}"
+    );
+}

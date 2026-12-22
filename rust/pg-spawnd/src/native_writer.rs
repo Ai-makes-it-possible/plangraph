@@ -2,6 +2,8 @@
 use crate::writer_control::STOPPED;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+#[path = "native_writer_blocked.rs"]
+mod blocked;
 #[path = "native_writer_flow.rs"]
 mod flow;
 use flow::writer_attempt;
@@ -52,6 +54,14 @@ pub(crate) trait Driver {
     /// Report staged or unstaged tracked changes in the writer worktree.
     fn tracked_changes(&mut self) -> Result<bool, String> {
         Ok(false)
+    }
+    /// Verify clean tracked and untracked source state for a no-diff reply.
+    fn clean_source(&mut self, record: &Value) -> Result<bool, String> {
+        blocked::clean_source(record)
+    }
+    /// Locate the private review artifact root for this writer run.
+    fn blocked_artifact_root<'a>(&'a self, record: &'a Value) -> Option<&'a std::path::Path> {
+        record["review_dir"].as_str().map(std::path::Path::new)
     }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String>;
     /// Preserve a terminal writer head and hand it to alpha intake.
@@ -346,6 +356,10 @@ fn finish(
     };
     // Even a failed writer may have committed; retain the last observable head.
     if let Ok(head) = driver.head() {
+        if record["terminal_outcome"] == "blocked_no_diff" && record["base_sha"] != head {
+            record.as_object_mut().unwrap().remove("terminal_outcome");
+            record.as_object_mut().unwrap().remove("blocked_inputs");
+        }
         if exit == 0 && record["final_head"] != head {
             exit = 7;
             reason = Some("HEAD changed after review".into());

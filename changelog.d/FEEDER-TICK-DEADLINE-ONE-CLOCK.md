@@ -1,1 +1,2 @@
 - Re-pick a feeder batch after a member drops and apply the tick budget between attempts. The admitted launch and cleanup remain bounded by the feeder service window. Deploy the updated feeder binary and policy together.
+- Keep startup read timeouts distinct from the between-attempt cutoff. Deploy the updated feeder binary on the approved dry-run hosts.

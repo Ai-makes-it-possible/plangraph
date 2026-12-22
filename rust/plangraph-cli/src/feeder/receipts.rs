@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::{fmt, fs, io};
 
+mod blocked;
+
 /// A complete refusal authorizes release of the attempt's claims.
 #[derive(Debug)]
 pub(super) struct DefinitiveRefusal;
@@ -72,6 +74,15 @@ pub(super) fn write_admission(
 /// Decide whether a terminal run's association can be pruned. A failed Keeper request
 /// leaves that claim in the receipt for the next tick.
 fn terminal_settled(path: &Path, receipt: &Value, run: &Value, keeper: &impl Transport) -> bool {
+    if run["terminal_outcome"] == "blocked_no_diff" {
+        return match blocked::settle(path, receipt, run, keeper) {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("feeder park pending: {error}");
+                false
+            }
+        };
+    }
     let Some(epochs) = receipt.get("claim_epochs") else {
         // Legacy receipts identify the run but do not authorize any epoch release.
         return true;
@@ -157,6 +168,12 @@ pub(super) fn associations(
         if let Some(run) = terminal {
             if !read_only && terminal_settled(&path, &receipt, run, keeper) {
                 let _ = fs::remove_file(&path);
+            } else if run["terminal_outcome"] == "blocked_no_diff" {
+                let mut pending = receipt;
+                pending["status"] = json!("waiting");
+                pending["writer_place_released"] = json!(true);
+                pending["park_pending"] = json!(true);
+                found.push(pending);
             }
         } else {
             found.push(receipt);

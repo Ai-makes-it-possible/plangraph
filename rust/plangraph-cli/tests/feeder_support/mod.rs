@@ -44,6 +44,8 @@ pub struct Host {
     pub registry: Arc<Mutex<Registry>>,
     pub files: BTreeMap<String, Vec<String>>,
     pub time_left_after: Option<usize>,
+    pub expire_after_first_claim: bool,
+    pub park_after_claim: Option<String>,
     pub fail_start: bool,
     pub start_uncertain: bool,
     pub fail_start_after: Option<usize>,
@@ -70,6 +72,8 @@ impl Host {
             registry: registry.clone(),
             files,
             time_left_after: None,
+            expire_after_first_claim: false,
+            park_after_claim: None,
             fail_start: false,
             start_uncertain: false,
             fail_start_after: None,
@@ -83,8 +87,21 @@ impl Host {
 }
 impl Launch for Host {
     fn time_left(&self) -> bool {
-        self.time_left_after
-            .is_none_or(|n| self.registry.lock().unwrap().started.len() < n)
+        let registry = self.registry.lock().unwrap();
+        (!self.expire_after_first_claim || registry.epochs.is_empty())
+            && self
+                .time_left_after
+                .is_none_or(|n| registry.started.len() < n)
+    }
+
+    fn parked(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        Ok(self
+            .park_after_claim
+            .as_ref()
+            .filter(|key| claims.contains_key(*key))
+            .map(|key| json!({"item_key":key,"owner":"fixture-owner","input_id":"decision"}))
+            .into_iter()
+            .collect())
     }
 
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError> {

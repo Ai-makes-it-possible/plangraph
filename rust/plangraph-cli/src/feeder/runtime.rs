@@ -1,6 +1,6 @@
 //! Thin I/O adapter. No selection logic belongs here; these calls can become activities.
 use super::adapters::{Adapters, Env, Keeper, Transport};
-use super::deadline::{check_work, Deadlines};
+use super::deadline::{check_source, Deadlines};
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
 use state::{append_event, exit_code, lock, raise_no_progress};
@@ -8,6 +8,9 @@ use std::fs;
 
 mod capacity_line;
 use capacity_line::capacity_line;
+mod command;
+pub use command::{run, run_mechanical_tick};
+mod placement_record;
 mod state;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -118,9 +121,10 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
         }
     }
     let keeper = Keeper { env };
-    let ready = super::form::ready(&keeper)?;
+    let mut ready = super::form::ready(&keeper)?;
     validate_ready(&ready)?;
-    let running = sources::runs(env, &o.repo, &ready, state, home, o.dry || off)?;
+    let (running, snapshot) = sources::runs(env, &o.repo, &ready, state, home, o.dry || off)?;
+    let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
     let (admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
     let mut row = decide(
         home,
@@ -138,6 +142,11 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
         let mut skipped = row["skipped"].as_array().cloned().unwrap_or_default();
         skipped.extend(no_spec);
         row["skipped"] = json!(skipped);
+    }
+    if !parked.is_empty() {
+        let mut all = row["parked"].as_array().cloned().unwrap_or_default();
+        all.extend(parked);
+        row["parked"] = json!(all);
     }
     Ok(row)
 }
@@ -187,13 +196,16 @@ fn decide(
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
+    if let Some(canonical) = policy.host_aliases.get(&facts.host.to_ascii_lowercase()) {
+        facts.host.clone_from(canonical);
+    }
     let kill_switch_ignored = o.dry && facts.kill_switch;
     if o.dry {
         facts.kill_switch = false;
     }
     if let Some(keeper) = keeper {
         facts.fleet = attempts::read(keeper, &facts.host, &policy, now);
-        check_work()?;
+        check_source()?;
     }
     let mut filtered = ready.clone();
     let family_skips = attempts::skip_barren(&mut filtered, &facts.fleet);
@@ -244,12 +256,21 @@ fn decide(
             }
         }
     }
-    check_work()?;
+    check_source()?;
     let backlog = (o.landing_backlog)(&o.repo, env, policy.landing_backlog_max);
     if let Some(reason) = &backlog.refusal {
         reasons.push(reason.clone());
     }
+    let placement = placement_record::read(home, env, now, Some(running), &policy);
+    match placement["winner"].as_str() {
+        Some(winner) if !same_host(winner, &facts.host, &policy) => {
+            reasons.push("another_host_ranked_first".into());
+        }
+        None if placement["evaluated"] == true => reasons.push("shared_placement_refused".into()),
+        _ => (),
+    }
     let decorate = |mut row: Value| {
+        placement_record::attach(&mut row, &placement);
         if kill_switch_ignored {
             row["kill_switch_ignored"] = json!(true);
         }
@@ -312,94 +333,6 @@ fn decide(
         },
     );
     Ok(decorate(row))
-}
-
-pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
-    if let [verb, path] = args {
-        if verb == "windows-ram-sample" {
-            return match super::windows_ram::publish_sample(Path::new(path)) {
-                Ok(()) => 0,
-                Err(error) => {
-                    eprintln!("windows-ram-sample: {error}");
-                    2
-                }
-            };
-        }
-    }
-    let start = Instant::now();
-    let mut o = match options(home, args) {
-        Ok(o) => o,
-        Err(e) => {
-            eprintln!("{e}");
-            return 2;
-        }
-    };
-    o.started = Some(start);
-    let state = home.join(".local/state/plangraph/feeder");
-    let mut held_lock = None;
-    let result = (|| {
-        if !o.dry {
-            fs::create_dir_all(&state).map_err(|_| "cannot create feeder state")?;
-            held_lock = Some(lock(&state)?);
-        }
-        decision(home, env, &o, &state)
-    })();
-    let held_on_error = result.is_err() && feeder_off(home);
-    let (mut row, code) = match result {
-        Ok(row) => {
-            let code = exit_code(&row);
-            (row, code)
-        }
-        Err(e) if !o.dry && held_on_error => super::kill_switch::refusal(e),
-        Err(e) => {
-            let code = if o.dry && !o.record_shadow && held_on_error {
-                0
-            } else {
-                2
-            };
-            (
-                json!({"decision":"refused","reason":e,"error":true,"refusals":[e]}),
-                code,
-            )
-        }
-    };
-    raise_no_progress(&mut row);
-    if row["host"]
-        .as_str()
-        .is_none_or(|host| host.trim().is_empty())
-    {
-        // Registry lookup is best-effort here so it cannot replace the tick's original error.
-        let host = sources::host_override(env).map(str::to_owned).or_else(|| {
-            sources::registry_policy(home, &mut Policy::default())
-                .ok()
-                .flatten()
-        });
-        row["host"] = json!(host.as_deref().unwrap_or("unknown"));
-    }
-    row["at"] = json!(chrono::Utc::now().to_rfc3339());
-    row["dry_run"] = json!(o.dry);
-    if o.dry && held_on_error {
-        row["kill_switch_ignored"] = json!(true);
-    }
-    if o.record_shadow {
-        let result = fs::create_dir_all(&state)
-            .and_then(|()| shadow::record(&state.join("shadow.json"), (o.clock)(), &row));
-        if result.is_err() {
-            eprintln!("cannot record feeder shadow");
-            println!("{row}");
-            return 2;
-        }
-    }
-    if !o.dry {
-        let log = append_event(&state, &row);
-        if log.is_err() {
-            eprintln!("cannot append feeder event");
-            println!("{row}");
-            return 2;
-        }
-    }
-    println!("{row}");
-    code
 }
 
 #[cfg(all(test, unix))]

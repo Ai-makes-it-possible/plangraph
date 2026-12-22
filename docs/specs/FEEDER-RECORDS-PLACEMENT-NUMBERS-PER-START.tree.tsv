@@ -1,0 +1,16 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/admission/decide.rs	write	-	Expose admitted rank from the existing placement order	changed
+rust/plangraph-cli/src/feeder/runtime.rs	write	-	Attach the placement record and route placement reporting	changed
+rust/plangraph-cli/src/feeder/runtime/placement_record.rs	write	-	Read the spawner snapshot and report start counts	new
+rust/plangraph-cli/src/feeder/runtime/placement_record/tests.rs	write	-	Exercise candidate evidence, start decoration and time-window reporting	new
+rust/plangraph-cli/src/feeder/shadow.rs	write	-	Retain structured numbers for scheduled dry decisions	changed
+capabilities.toml	write	-	Register the command	changed
+docs/writer-feeder.md	write	-	Document evidence source and read command	changed
+changelog.d/FEEDER-RECORDS-PLACEMENT-NUMBERS-PER-START.md	write	-	Binary deploy note	new
+rust/plangraph-cli/src/feeder/runtime/command.rs	write	-	Route placement report and record terminal outcomes	new
+docs/feeder-decision-evidence.md	write	-	Document shared placement evidence and report	new
+rust/worker-core/src/admission/ledger.rs	write	-	Preserve replay with no fresh placement ranking	changed
+rust/plangraph-cli/tests/feeder_safety.rs	write	-	Drive the installed placement-report CLI against the event journal	changed
+docs-map.d/8cb66f04d6e55fd1edac364b5804ebd2cdf22a18d10cf0b000b273b6d3d82113.map	write	-	Map the source to feeder decision evidence	new
+docs-map.d/cf3f7c5e38b9f11fde11f01635dccd5d5d7b4222ad36171f8d0b7c8abf1d5c72.map	write	-	Map the source to feeder decision evidence	new
+docs-map.d/3c53102b349e54736a26c311b29793b5dfbeb489ebc865a66f38f1b5b1a43f98.map	write	-	Map the source to feeder decision evidence	new

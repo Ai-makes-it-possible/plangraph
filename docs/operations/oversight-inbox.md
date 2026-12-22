@@ -36,6 +36,10 @@ persists or recovers. After recovery, use
 `plangraph oversight ack ID --fix SHA` to record the fix commit.
 
 To inspect one signal, run `plangraph oversight run --check ID`.
+On each attended pass, read `plangraph oversight run --check feeder.shadow`
+and `plangraph oversight inbox --hosts all`. The comparison reports recent
+failed evaluations, missing hosts, idle places, and attributable live feeder
+runs during the dry-only hold.
 Urgent transitions notify the configured recipient roles through
 `fleet-msg`. Delivery failures appear in the runner journal and the
 finding remains readable from the inbox.

@@ -163,6 +163,14 @@ fn command(
             for report in &remote {
                 println!("{}", report.line);
             }
+            if role.get("--hosts") == Some(&"all")
+                && !role.contains_key("--json")
+                && target == "overseer"
+            {
+                for line in collect::feeder_coverage(&config_dir, &remote, clock.now()) {
+                    println!("{line}");
+                }
+            }
             let inbox = store.read()?;
             let rows = inbox
                 .list(target, clock.now())

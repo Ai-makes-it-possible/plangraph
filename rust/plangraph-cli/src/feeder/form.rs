@@ -32,9 +32,11 @@ fn propose(
     policy: &Policy,
 ) -> Result<Value, String> {
     let state = home.join(".local/state/plangraph/feeder");
-    let ready = ready(&Keeper { env })?;
+    let keeper = Keeper { env };
+    let mut ready = ready(&keeper)?;
     super::validate_ready(&ready)?;
-    let runs = sources::runs(env, repo, &ready, &state, home, true)?;
+    let (runs, snapshot) = sources::runs(env, repo, &ready, &state, home, true)?;
+    let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
     let (mut ready, mut skipped) = super::prepare_ready(&ready)?;
     ready["items"]
         .as_array_mut()
@@ -51,7 +53,9 @@ fn propose(
             }
             true
         });
-    build_proposals(&ready, &runs, repo, reviews, policy, skipped)
+    let mut report = build_proposals(&ready, &runs, repo, reviews, policy, skipped)?;
+    report["parked"] = json!(parked);
+    Ok(report)
 }
 
 /// Render spawn cards using the selected feeder policy and the current inventory.

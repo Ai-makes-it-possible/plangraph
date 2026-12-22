@@ -77,7 +77,16 @@ body=$(
 case "$verb" in
     ready\?*) /bin/cat "$HOME/ready.json" ;;
     attempts\?*) printf '[]' ;;
-    snapshot\?*) printf '{"items":[]}' ;;
+    snapshot\?*)
+        printf '{"items":['
+        comma=
+        for epoch in 11 22; do
+            if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
+            key=${epoch%?}
+            printf '%s{"key":"plangraph:AAA-%s","state":"%s","epoch":%s}' "$comma" "$key" "$state" "$epoch"
+            comma=,
+        done
+        printf ']}' ;;
     whoami\?*) printf '{"name":"fixture","role":"worker"}' ;;
     claim\?*)
         printf '%s\n' "$data" >> "$HOME/claims"
@@ -162,7 +171,12 @@ esac
     }
 
     pub fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        self.command_for(env!("CARGO_BIN_EXE_plangraph").as_ref())
+    }
+
+    /// Start a child with fixture-owned state and no inherited runtime configuration.
+    fn command_for(&self, program: &std::ffi::OsStr) -> Command {
+        let mut command = Command::new(program);
         command
             .current_dir(self.home.path())
             .env_clear()
@@ -191,16 +205,38 @@ esac
     }
 
     pub fn feed(&self, receipt: &str, options: &[&str]) -> (i32, Value) {
-        let out = self
-            .feed_command()
-            .env("FIXTURE_RECEIPT", receipt)
-            .args(options)
-            .output()
-            .unwrap();
+        let mut command = if options
+            .iter()
+            .any(|arg| matches!(*arg, "--dry-run" | "--readback"))
+        {
+            let mut command = self.feed_command();
+            command.args(options);
+            command
+        } else {
+            self.mechanical_command(options)
+        };
+        let out = command.env("FIXTURE_RECEIPT", receipt).output().unwrap();
         assert!(!self.at("unexpected").exists());
-        let row: Value = serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+        let row = tick_row(&out);
         (out.status.code().unwrap(), row)
+    }
+
+    /// Bypass the production dry gate only inside this integration test executable.
+    pub fn mechanical_command(&self, options: &[&str]) -> Command {
+        let args = [
+            &[
+                "--once",
+                "--policy",
+                "policy.toml",
+                "--house-rules",
+                "rules.md",
+            ][..],
+            options,
+        ]
+        .concat();
+        let mut command = self.command_for(std::env::current_exe().unwrap().as_os_str());
+        mechanical_args(&mut command, &args);
+        command
     }
 
     pub fn rows(&self, name: &str) -> Vec<Value> {
@@ -210,4 +246,44 @@ esac
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
+}
+
+/// Configure a test subprocess to execute one live-mechanics fixture.
+pub fn mechanical_args(command: &mut Command, args: &[&str]) {
+    command
+        .args([
+            "--exact",
+            "feeder_safety_support::mechanical_entry",
+            "--nocapture",
+        ])
+        .env(
+            "TEST_FEEDER_MECHANICAL_ARGS",
+            serde_json::to_string(args).unwrap(),
+        );
+}
+
+/// Decode the result row after any libtest framing.
+pub fn tick_row(output: &std::process::Output) -> Value {
+    let line = String::from_utf8_lossy(&output.stdout);
+    let line = line
+        .lines()
+        .find(|line| line.starts_with('{'))
+        .unwrap_or_else(|| panic!("{output:?}"));
+    serde_json::from_str(line).unwrap()
+}
+
+#[test]
+fn mechanical_entry() {
+    let Ok(args) = std::env::var("TEST_FEEDER_MECHANICAL_ARGS") else {
+        return;
+    };
+    let args: Vec<String> = serde_json::from_str(&args).unwrap();
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let env_file = std::env::var_os("PLANGRAPH_ENV_FILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config/plangraph/plangraph.env"));
+    let env = plangraph_cli::env::load(&env_file, std::env::vars()).unwrap();
+    std::process::exit(plangraph_cli::feeder::run_mechanical_tick(
+        &home, &env, &args,
+    ));
 }

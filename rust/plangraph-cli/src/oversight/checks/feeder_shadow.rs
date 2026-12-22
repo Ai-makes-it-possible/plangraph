@@ -1,6 +1,7 @@
 //! Compare the local feeder's last 30 minutes of shadow batches with real writer runs.
 use super::{Context, Observation};
-use crate::feeder::shadow::{item_keys, Shadow, WINDOW_SECONDS};
+use crate::feeder::shadow::{item_keys, Outcome, Shadow, WINDOW_SECONDS};
+use crate::oversight::finding::{Severity, Signal};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -20,20 +21,86 @@ pub(super) fn read(probe: &dyn super::Probe, home: &Path) -> Result<Option<Vec<S
 
 /// Read shadow history and the native records used by the writer health checks.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let Some(samples) = read(ctx.probe, ctx.home)? else {
-        return Err("feeder shadow history missing".into());
+    let (samples, sample_error) = match read(ctx.probe, ctx.home) {
+        Ok(Some(rows)) => (rows, None),
+        Ok(None) => (Vec::new(), Some("feeder shadow history missing".into())),
+        Err(error) => (Vec::new(), Some(error)),
     };
-    let (runs, coverage) = super::operational::sources::runs(ctx)?;
-    let data = comparison(&samples, &runs, ctx.host, ctx.now);
-    let missing = data["samples"] == 0;
+    let (runs, run_error) = match super::operational::sources::runs(ctx) {
+        Ok((runs, coverage)) => (runs, coverage),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let mut data = comparison(&samples, &runs, ctx.host, ctx.now);
+    let has_rows = |field: &str| data[field].as_array().is_some_and(|rows| !rows.is_empty());
+    let blind = sample_error
+        .or(run_error)
+        .or_else(|| {
+            (data["evaluated"] == 0)
+                .then(|| "no evaluated feeder shadow tick in the last 30 minutes".into())
+        })
+        .or_else(|| has_rows("failed_ticks").then(|| "scheduled feeder shadow failed".into()))
+        .or_else(|| has_rows("unattributed_runs").then(|| "writer origin is unattributed".into()));
+    let (severity, summary) = if has_rows("live_feeder_runs") {
+        (
+            Severity::Urgent,
+            "live feeder placement during the dry-only hold",
+        )
+    } else if blind.is_some() {
+        (
+            Severity::Warn,
+            "feeder shadow comparison has incomplete coverage",
+        )
+    } else if has_rows("shadow_only") || has_rows("placed_only") {
+        (
+            Severity::Warn,
+            "feeder shadow differs from actual placements",
+        )
+    } else {
+        (
+            Severity::Info,
+            "feeder shadow comparison has current coverage",
+        )
+    };
+    data["coverage_gap"] = json!(blind);
+    let mut signal = Signal::new("", severity, summary);
+    signal.evidence = data.clone();
     Ok(Observation {
-        signals: Vec::new(),
+        signals: vec![signal],
         data,
-        complete: !missing && coverage.is_none(),
-        blind: missing
-            .then(|| "no feeder shadow tick in the last 30 minutes".into())
-            .or(coverage),
+        complete: blind.is_none(),
+        blind,
     })
+}
+
+/// Count real placements once, independently of whether their origin is attributable.
+fn placed_in_window(row: &Value, window: &std::ops::RangeInclusive<i64>) -> bool {
+    row["started"]
+        .as_f64()
+        .is_some_and(|at| window.contains(&(at as i64)))
+        && row["role"] == "implement"
+        && row["dry_run"] != true
+        && !matches!(
+            row["status"].as_str(),
+            Some("dry_run" | "refused" | "queued" | "skipped")
+        )
+        && row["overflow_remote"] != true
+        && row["origin_receipt"] != true
+}
+
+/// The feeder's reserved review artifact and lane together identify its launches.
+fn feeder_origin(row: &Value) -> Option<bool> {
+    let lane = row["push_ref"]
+        .as_str()
+        .or_else(|| row["card"]["push_ref"].as_str())
+        .or_else(|| row["pushed"].as_str())?;
+    if !lane.starts_with("refs/heads/lane/feeder-") {
+        return Some(false);
+    }
+    let status = row["card"]["writer_status_path"]
+        .as_str()
+        .or_else(|| row["writer_status_path"].as_str())?;
+    let dir = Path::new(status).parent()?.file_name()?.to_str()?;
+    dir.starts_with("status-").then_some(true)
 }
 
 /// Compare distinct batch placements by host and retain idle slots and stop reasons.
@@ -51,22 +118,9 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
                 .map(|keys| (row.host.as_str(), keys.clone()))
         })
         .collect();
-    let placed: BTreeSet<_> = runs
-        .iter()
+    let real = || runs.iter().filter(|row| placed_in_window(row, &window));
+    let placed: BTreeSet<_> = real()
         .filter_map(|row| {
-            let at = row["started"].as_f64()?;
-            if row["role"] != "implement"
-                || row["dry_run"] == true
-                || matches!(
-                    row["status"].as_str(),
-                    Some("dry_run" | "refused" | "queued" | "skipped")
-                )
-                || row["overflow_remote"] == true
-                || row["origin_receipt"] == true
-                || !window.contains(&(at as i64))
-            {
-                return None;
-            }
             let mut keys = item_keys(row);
             if keys.is_empty() {
                 keys = item_keys(&row["card"]);
@@ -95,6 +149,20 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
     json!({
         "window_seconds": WINDOW_SECONDS,
         "samples": recent.len(),
+        "latest_at": recent.iter().map(|row| row.at).max(),
+        "evaluated": recent.iter().filter(|row| !matches!(row.outcome, Outcome::Unavailable | Outcome::Legacy)).count(),
+        "failed_ticks": recent.iter().filter(|row| row.outcome == Outcome::Unavailable)
+            .map(|row| json!({"host":row.host,"at":row.at,"reason_code":row.reason_code,"reason":row.reason}))
+            .collect::<Vec<_>>(),
+        "live_feeder_runs": real().filter(|row| feeder_origin(row) == Some(true))
+            .map(|row| {
+                let mut items = item_keys(row);
+                if items.is_empty() { items = item_keys(&row["card"]); }
+                json!({"run_id":row["run_id"],"items":items,"host":row["host"]})
+            })
+            .collect::<Vec<_>>(),
+        "unattributed_runs": real().filter(|row| feeder_origin(row).is_none())
+            .map(|row| row["run_id"].clone()).collect::<Vec<_>>(),
         "matched": shadow.intersection(&placed).count(),
         "shadow_only": placements(shadow.difference(&placed).collect()),
         "placed_only": placements(placed.difference(&shadow).collect()),

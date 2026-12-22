@@ -9,15 +9,43 @@ use std::sync::{Arc, Barrier, Mutex};
 #[test]
 fn spawn_batch_admission_checks_size_and_fix_round_reason() {
     use std::{
-        io::Write,
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
         process::{Command, Stdio},
     };
     let config = tempfile::NamedTempFile::new().unwrap();
+    let mut credential = tempfile::NamedTempFile::new().unwrap();
+    credential.write_all(b"fixture").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let keeper = std::thread::spawn(move || {
+        let rows: Vec<_> = (0..5)
+            .map(|n| json!({"key":format!("demo:BATCH-{n}")}))
+            .collect();
+        let body = json!({"items":rows}).to_string();
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("GET /v1/snapshot?fmt=json "));
+            while !line.trim().is_empty() {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+            }
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
     let check = |count, reason: Option<&str>| {
         let keys: Vec<_> = (0..count).map(|i| format!("demo:BATCH-{i}")).collect();
         let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .args(["batch", "admit"])
             .env("PLANGRAPH_ENV_FILE", config.path())
+            .env("PG_URL", &url)
+            .env("PG_TOKEN_FILE", credential.path())
+            .env("NO_PROXY", "127.0.0.1")
             .stdin(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -51,6 +79,7 @@ fn spawn_batch_admission_checks_size_and_fix_round_reason() {
             .status
             .success()
     );
+    keeper.join().unwrap();
 }
 
 #[test]

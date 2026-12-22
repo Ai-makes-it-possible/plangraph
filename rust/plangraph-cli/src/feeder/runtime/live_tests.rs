@@ -312,6 +312,8 @@ mod proc_fixture {
                 r#"for arg do
   case "$arg" in 'http://fixture.invalid/v1/ready?fmt=json&all=1&agent=1&project=plangraph')
     printf started > ready-started; printf '{"items":[]}\n200'; exit 0 ;;
+  'http://fixture.invalid/v1/snapshot?fmt=json')
+    printf '{"items":[]}\n200'; exit 0 ;;
   esac
 done
 printf unexpected > forbidden; exit 1"#,
@@ -371,9 +373,9 @@ esac"
             {
                 let now = Instant::now();
                 let _guard = Deadlines {
-                    work: now + Duration::from_secs(5),
+                    work: now,
                     launch: now,
-                    hard: now,
+                    hard: now + Duration::from_secs(5),
                 }
                 .install();
                 assert_eq!(

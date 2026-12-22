@@ -1,0 +1,44 @@
+# Feeder decision evidence
+
+The public `plangraph feed --once` command requires dry-run or readback mode
+while the production hold is in force. With `--record-shadow` it publishes an
+atomic 30-minute observation, including a reason code for a failed evaluation.
+Readback makes no Keeper writes and publishes no scheduled observation.
+
+## Placement report
+
+Run `plangraph feed placement-report --hours 24` on a feeder host to read its
+event journal. Each host's count includes admitted runs in the chosen window.
+Each run includes the observed placement candidates, including refusal, rank,
+load per core, free memory in MiB, free bytes on the build mount, and occupied
+writer places. A legacy start can lack placement evidence.
+
+The feeder consumes the writer request from the spawner state's
+`placement-shadow/implement.json` and evaluates it with the same native
+chooser as `pg-spawnd place`. The record preserves the sampling time and the
+winner's reason. Missing readings remain visible. When the comparison has
+a winner, only the winning host can propose or launch a batch. The spawner
+still revalidates local admission before registering a run.
+
+## Parked work
+
+A tick lists blocked prerequisites under `parked` with the Keeper item key,
+owner, and missing input identifier. A dependency with missing authority
+uses a null owner. The readiness check acquires no claim for these items.
+For owner-data decisions, Keeper must publish the reviewed prerequisite
+contract in ready and snapshot responses at the same item revision.
+
+A feeder writer with a clean worktree at its admitted base can put one JSON
+object in its bound status file. Use `schema_version: 1`, `result: "BLOCKED"`,
+the current `run_id`, matching `base_sha` and `head_sha`, and `items` with
+unique `item_key`, `owner`, and `input_id` strings. The feeder confirms the
+owner and input against Keeper and parks the subset only under the admitted
+claim epochs and worker execution identity. Unverified outcomes keep their
+association. Keeper's router-owned requeue resumes work after resolution.
+
+## Tick deadline
+
+The tick budget is read at the start of each batch attempt. A source read is
+bounded by the service safety window. A begun batch proceeds through the
+independent request and launch caps. Losing a batch member causes a fresh
+pick after the feeder releases its remaining claims.

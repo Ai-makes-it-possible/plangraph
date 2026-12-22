@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FEEDER-RECORDS-PLACEMENT-NUMBERS-PER-START": {
+      "outcome": "Record the shared spawner placement observation on feeder decisions and starts and read starts by host for a chosen time window.",
+      "read_set": [
+        "rust/pg-spawnd/src/place.rs",
+        "rust/worker-core/src/admission/reading.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/feeder/run.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/admission/decide.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/plangraph-cli/src/feeder/runtime/placement_record.rs",
+        "rust/plangraph-cli/src/feeder/runtime/placement_record/tests.rs",
+        "rust/plangraph-cli/src/feeder/shadow.rs",
+        "capabilities.toml",
+        "docs/writer-feeder.md",
+        "changelog.d/FEEDER-RECORDS-PLACEMENT-NUMBERS-PER-START.md",
+        "rust/plangraph-cli/src/feeder/runtime/command.rs",
+        "docs/feeder-decision-evidence.md",
+        "rust/worker-core/src/admission/ledger.rs",
+        "rust/plangraph-cli/tests/feeder_safety.rs",
+        "docs-map.d/8cb66f04d6e55fd1edac364b5804ebd2cdf22a18d10cf0b000b273b6d3d82113.map",
+        "docs-map.d/cf3f7c5e38b9f11fde11f01635dccd5d5d7b4222ad36171f8d0b7c8abf1d5c72.map",
+        "docs-map.d/3c53102b349e54736a26c311b29793b5dfbeb489ebc865a66f38f1b5b1a43f98.map"
+      ],
+      "exports": [
+        "plangraph feed placement-report --hours 24"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "deploy/systemd/",
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder_placement_records_rank_refusals_and_counts && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_safety placement_report_reads_the_existing_feeder_journal",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 10000
+    }
+  }
+}

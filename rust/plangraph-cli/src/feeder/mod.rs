@@ -29,7 +29,7 @@ pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
 pub use quota::run_status as quota_status;
 pub use run::Run;
-pub use runtime::run;
+pub use runtime::{run, run_mechanical_tick};
 pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -335,6 +335,10 @@ pub trait Launch {
     /// Share the compensation window with the other outstanding original claims.
     fn release_pending(&mut self, key: &str, epoch: u64, _pending: u32) -> Result<(), String> {
         self.release(key, epoch)
+    }
+    /// Recheck claimed members against committed prerequisites before launch.
+    fn parked(&mut self, _claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        Ok(Vec::new())
     }
     /// After `key` is claimed: the key of another claimed item (outside `batch`) whose files
     /// overlap `files`. The claimant yields to any such claim, so two hosts claiming at once
