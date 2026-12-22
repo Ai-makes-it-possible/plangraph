@@ -18,6 +18,10 @@
 
   /* §3 `ui`: everything components may read besides `vm`. Persisting it
    * (localStorage / location.hash) is page_boot's job (T2), not the Store's. */
+  function sidebarStartsOpen() {
+    return !global.matchMedia || !global.matchMedia("(max-width: 1199px)").matches;
+  }
+
   function freshDefaults() {
     return {
       view: "graph",                     // "graph" | "table"
@@ -36,7 +40,7 @@
       group: "project>phase",            // "project>phase" | "none"
       tableSel: new Set(),
       prioPending: new Map(),            // key -> int, T3 batch panel
-      sidebar: { open: true, tab: "needs" },
+      sidebar: { open: sidebarStartsOpen(), tab: "needs" },
       settings: { textSize: "M", theme: "auto", workMode: "batch", showCritical: true,
                   showCross: true, autoCollapseDone: false, animate: true },
       focusProject: null                 // phone: one project in view (A11)
@@ -96,7 +100,7 @@
       if (st.query) p.push("q=" + hEnc(st.query));
       var sb = st.sidebar || {};
       if (sb.tab && sb.tab !== "needs") p.push("sb=" + hEnc(sb.tab));
-      if (sb.open === false) p.push("so=0");
+      if (typeof sb.open === "boolean" && sb.open !== sidebarStartsOpen()) p.push("so=" + (sb.open ? "1" : "0"));
       var cp = hEncList(st.collapsedPhases);
       if (cp || st.graphStateVersion) p.push("cph=" + cp);
       var cr = hEncList(st.collapsedProjects);

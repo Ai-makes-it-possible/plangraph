@@ -152,7 +152,6 @@ def console_page(browser, site, vendor_assets):
         context.close()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-NARROW-LAYOUT")
 @pytest.mark.parametrize("size", [TABLET], ids=["tablet"], indirect=["size"])
 def test_r1_scrim_and_sidebar_at_1024(page, site):
     """R1 (UI-NARROW-LAYOUT): at 1024x768 no scrim, sidebar starts closed, and the
@@ -170,7 +169,7 @@ def test_r1_scrim_and_sidebar_at_1024(page, site):
     rect = probes.canvas_rect(page)
     centre = page.evaluate(    # what actually receives a click on the canvas centre
         "(a) => { const el = document.elementFromPoint(a.x, a.y);"
-        " return el ? (el.id || el.tagName.toLowerCase()) : null; }",
+        " return el ? (el.closest('#cy') ? 'cy' : el.id || el.tagName.toLowerCase()) : null; }",
         {"x": rect["x"] + rect["width"] / 2, "y": rect["y"] + rect["height"] / 2})
     before = graph_state(page)
     click_point(page, header_point(page, "pc:lighthouse"))

@@ -82,7 +82,14 @@
     var sb = ui.get("sidebar");
     body.setAttribute("data-sbopen", sb.open ? "1" : "0");
     var scrim = $("sb-scrim");
-    if (scrim) scrim.hidden = !(sb.open && drawer());
+    if (scrim) scrim.hidden = !(sb.open && (drawer() || is("menu")));
+    var toggle = $("sb-toggle");
+    if (toggle) toggle.setAttribute("aria-expanded", String(sb.open));
+  }
+
+  /** Change drawer state without dropping the active sidebar tab. */
+  function setSidebarOpen(open) {
+    ui.set("sidebar", { open: open, tab: ui.get("sidebar").tab });
   }
 
   function setScreen(name) {
@@ -93,6 +100,7 @@
       if (on) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
     });
+    syncSB(ui);
     return want;
   }
 
@@ -110,17 +118,23 @@
   }
 
   /* cy must be resized whenever a column docks/undocks or the rail collapses. */
-  var lastW = -1;
-  function resizeGraph() {
+  function resizeGraph(reveal) {
     var run = function () {
       var st = PP.state;
       if (!st.cy) return;
       var c = $("cy");
       st.cy.resize();
-      var w = c ? c.clientWidth : 0;
-      if (w !== lastW) {
-        lastW = w;
-        if (PlanUI.GraphView && typeof PlanUI.GraphView.refreshInitialViewport === "function") PlanUI.GraphView.refreshInitialViewport();
+      if (PlanUI.GraphView && PlanUI.GraphView.refreshInitialViewport) PlanUI.GraphView.refreshInitialViewport();
+      if (!reveal || !drawer() || !c || !st.selected || !$("details") || $("details").hidden) return;
+      var n = st.cy.getElementById("t:" + st.selected);
+      if (!n.length) return;
+      var b = n.renderedBoundingBox(), pan = st.cy.pan();
+      var dx = Math.max(24 - b.x1, Math.min(0, c.clientWidth - 24 - b.x2));
+      var dy = Math.max(24 - b.y1, Math.min(0, c.clientHeight - 24 - b.y2));
+      if (dx || dy) {
+        var to = { x: pan.x + dx, y: pan.y + dy };
+        if (ui.get("settings").animate && !global.matchMedia("(prefers-reduced-motion: reduce)").matches) st.cy.animate({ pan: to }, { duration: 200 });
+        else st.cy.pan(to);
       }
     };
     if (global.requestAnimationFrame) global.requestAnimationFrame(run);
@@ -181,7 +195,7 @@
 
   function clearAll() {
     if (body.getAttribute("data-search") === "1") body.removeAttribute("data-search");
-    if (ui.get("sidebar").open && drawer()) ui.set("sidebar", { open: false, tab: ui.get("sidebar").tab });
+    if (ui.get("sidebar").open && drawer()) setSidebarOpen(false);
     PP.selectNode(null);
     var s = $("search");
     if (s && s.value) { s.value = ""; ui.set("query", ""); }
@@ -228,6 +242,7 @@
   }
 
   function closeOverlay() {              // one exit path: #sb-close, Esc, Jump
+    if (is("menu")) setSidebarOpen(false);
     ui.set("view", "graph"); setScreen("graph"); focusAfter();
   }
 
@@ -255,22 +270,36 @@
       else { body.setAttribute("data-search", "1"); focusSearch(); }
       st.setAttribute("aria-expanded", on ? "false" : "true");
     });
-    var sbt = $("sb-toggle");
-    if (sbt) sbt.addEventListener("click", function () {
-      var cur = ui.get("sidebar");
-      ui.set("sidebar", { open: !cur.open, tab: cur.tab });
-    });
+    var header = document.querySelector(".top");
+    if (header) {
+      var toggle = document.createElement("button");
+      toggle.id = "sb-toggle"; toggle.type = "button"; toggle.className = "icon-btn desktop-only";
+      toggle.textContent = "Projects"; toggle.setAttribute("aria-controls", "sidebar");
+      toggle.addEventListener("click", function () { setSidebarOpen(!ui.get("sidebar").open); });
+      header.insertBefore(toggle, header.firstChild);
+    }
     var scrim = $("sb-scrim");
     if (scrim) scrim.addEventListener("click", function () {
-      var cur = ui.get("sidebar");
-      ui.set("sidebar", { open: false, tab: cur.tab });
+      if (is("menu")) closeOverlay(); else setSidebarOpen(false);
     });
+    var legend = $("legend");
+    if (legend && legend.parentNode) {
+      var legendToggle = document.createElement("button");
+      legendToggle.id = "legend-toggle"; legendToggle.type = "button"; legendToggle.className = "phone-only";
+      legendToggle.textContent = "Colour legend"; legendToggle.setAttribute("aria-controls", "legend");
+      legendToggle.setAttribute("aria-expanded", "false");
+      legendToggle.addEventListener("click", function () {
+        legendToggle.setAttribute("aria-expanded", legendToggle.getAttribute("aria-expanded") === "false" ? "true" : "false");
+      });
+      legend.parentNode.insertBefore(legendToggle, legend);
+    }
     var sbc = $("sb-close");               // phone overlay → back to Graph (§10)
     if (sbc) sbc.addEventListener("click", closeOverlay);
     Array.prototype.forEach.call(document.querySelectorAll("#tabbar .tab-btn"), function (b) {
       b.addEventListener("click", function () {
         var target = b.getAttribute("data-screen");
-        if (target === "menu") { setScreen("menu"); return; }
+        if (target === "menu") { setScreen("menu"); setSidebarOpen(true); return; }
+        if (is("menu")) setSidebarOpen(false);
         if (PlanUI.Pages) PlanUI.Pages.show(target);
         setScreen(target);
       });
@@ -297,7 +326,7 @@
     if (h.filters) patch.filters = h.filters;
     if (h.matchMode) patch.matchMode = h.matchMode;
     patch.sidebar = {
-      open: h.open === false ? false : true,
+      open: h.open === undefined ? ui.get("sidebar").open : h.open,
       tab: TABS.indexOf(h.tab) >= 0 ? h.tab : "needs"
     };
     ui.patch(patch);
@@ -321,6 +350,7 @@
     try { console.log("[plan] shell paint " + t0 + " ms"); } catch (e) { /* noop */ }
 
     bindControls();
+    syncSB(ui);
 
     ui.subscribe(function (keys) {
       if (keys.indexOf("settings") >= 0) {
@@ -336,7 +366,7 @@
         syncView();
       }
       if (keys.indexOf("sidebar") >= 0) { syncSB(ui); resizeGraph(); }
-      if (keys.indexOf("sel") >= 0) resizeGraph();
+      if (keys.indexOf("sel") >= 0) resizeGraph(true);
       if (keys.indexOf("query") >= 0) {
         var s = $("search");
         if (s && s.value !== ui.get("query")) s.value = ui.get("query");
@@ -357,8 +387,7 @@
       if (m) setScreen(first);
     }
     if (PP.state.selected) PP.selectNode(PP.state.selected);
-    var c = $("cy");
-    lastW = c ? c.clientWidth : 0;
+    if (ui.get("sidebar").open && global.matchMedia && global.matchMedia("(max-width: 700px)").matches) setScreen("menu");
     resizeGraph();
   }
 
