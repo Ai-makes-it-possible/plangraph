@@ -22,13 +22,16 @@ would then act on the wrong account.
 Check: `wsl --status` succeeds and `wsl -l -v` lists a version 2 distribution. Then skip to W2.
 
 ```powershell
-dism.exe /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart
-dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart
+& {
+foreach ($f in 'Microsoft-Windows-Subsystem-Linux', 'VirtualMachinePlatform') {
+  dism.exe /online /enable-feature "/featurename:$f" /all /norestart
+  if ($LASTEXITCODE -notin 0, 3010) { throw "dism failed for $f ($LASTEXITCODE)" }
+}
 wsl --install --no-distribution
+}
 ```
 
-Exit code 3010 from `dism` means "restart needed", not an error; any other code than 0 stops. The restart is its own step.
-Before it: `quser` lists no other signed-in user, or they agreed (no clear answer: ask the owner); and the way back in does
+Exit code 3010 from `dism` means "restart needed". The restart is its own step. Before it: `quser` lists no other signed-in user, or they agreed (no clear answer: ask the owner); and the way back in does
 not depend on Tailscale on Windows, which connects only after sign-in unless unattended mode is on. Then `Restart-Computer`.
 
 Fails: error `0x80370102` means virtualization is off in the firmware (operator).
@@ -70,9 +73,8 @@ wsl --shutdown
 }
 ```
 
-Read back, after WSL has started again (`wsl -d Ubuntu-24.04 --exec true`):
-`Get-Content $env:USERPROFILE\.wslconfig` shows `memory=<mem>GB` and `processors=<cpu>`;
-`wsl -d Ubuntu-24.04 --exec nproc` prints `<cpu>`; `wsl -d Ubuntu-24.04 --exec free -g` shows a
+Read back, after WSL has started again (`wsl -d Ubuntu-24.04 --exec true`): `.wslconfig` shows `memory=<mem>GB` and
+`processors=<cpu>`; `wsl -d Ubuntu-24.04 --exec nproc` prints `<cpu>`; `wsl -d Ubuntu-24.04 --exec free -g` shows a
 `Mem:` total of `<mem>` or one less (kernel overhead).
 
 A machine with under 16 GB RAM is not worth registering as a writer host.
@@ -107,9 +109,9 @@ one first with `wsl -d Ubuntu-24.04 --exec true`, and keep-alive W5 holds it). T
 The distribution goes on the drive that `Get-WorkDrive` picks: an SSD with at least 100 GB free,
 the one with the most free space; a hard disk only when no SSD has that much. A drive the owner
 names wins. The folder `<d>:\wsl` is created for the owner, SYSTEM and Administrators only; if it
-exists already, check `icacls <d>:\wsl` and stop when it is another user's. The function maps
-each volume to its physical disk (`Get-PhysicalDisk`, `MediaType` is `SSD` or `HDD`). It is used
-again in W3b; define it again in a new session.
+exists already, check `icacls <d>:\wsl` and stop when it is another user's. `Get-WorkDrive` maps
+each volume to its physical disk (`Get-PhysicalDisk`, `MediaType` is `SSD` or `HDD`). W3b uses
+both functions; define them again in a new session.
 
 ```powershell
 function Get-WorkDrive([switch]$NotC, [switch]$All) {
@@ -121,18 +123,22 @@ function Get-WorkDrive([switch]$NotC, [switch]$All) {
   $ssd = $v | Where-Object { $_.Media -eq 'SSD' -and $_.FreeGB -ge 100 } | Sort-Object FreeGB -Descending | Select-Object -First 1
   if ($ssd) { $ssd } else { $v | Sort-Object FreeGB -Descending | Select-Object -First 1 }
 }
+function New-WslRoot($d) {   # <d>:\wsl, made only when missing
+  $root = "${d}:\wsl"
+  if (-not (Test-Path $root)) {
+    New-Item -ItemType Directory $root | Out-Null
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    icacls $root /inheritance:r /grant "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+    if ($LASTEXITCODE -ne 0) { Remove-Item $root; throw "icacls failed on $root" }
+  }
+  $root
+}
 & {
 $have = (wsl -l -q) -replace "`0","" | ForEach-Object { $_.Trim() }
-if ($have -contains "Ubuntu-24.04") { wsl -l -v; wsl --set-default Ubuntu-24.04; return }   # there: create nothing
+if ($have -contains "Ubuntu-24.04") { wsl -l -v; wsl --set-default Ubuntu-24.04; return }   # there: install nothing
 $d = (Get-WorkDrive).Letter    # shared machine: (Get-WorkDrive -NotC).Letter
 if (-not $d) { throw "no drive found, nothing created" }
-$root = "${d}:\wsl"
-if (-not (Test-Path $root)) {
-  New-Item -ItemType Directory $root | Out-Null
-  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-  icacls $root /inheritance:r /grant "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
-  if ($LASTEXITCODE -ne 0) { Remove-Item $root; throw "icacls failed on $root" }
-}
+$root = New-WslRoot $d
 $dir = "$root\Ubuntu-24.04"
 New-Item -ItemType Directory -Force $dir | Out-Null
 wsl --install -d Ubuntu-24.04 --location $dir --no-launch
@@ -155,18 +161,10 @@ Builds and worktrees need their own ext4 file system (linux.md L4). On Windows i
 `Get-WorkDrive` picks (W3), mounted into WSL under the name `pgwork`, so the work root is `/mnt/wsl/pgwork`. Never format a
 drive or partition; a drive that holds a file system is formatted only after the owner types a yes in the session.
 
-Inside Ubuntu, `df` of a disk file shows only the file's size limit. The free space that counts is that of the Windows drive
-that holds it (`df /mnt/<letter>`), for the distribution and every image. Freed space returns to Windows only from a sparse
-disk file mounted with `discard`: WSL mounts the distribution so and W2 asks for a sparse one (`sparseVhd`), and the L4
+Inside Ubuntu, `df` of a disk file shows only the file's size limit; the free space that counts is that of the Windows
+drive that holds it (register.md R1). Freed space returns to Windows only from a sparse disk file mounted with `discard`: WSL mounts the distribution so and W2 asks for a sparse one (`sparseVhd`), and the L4
 image in it has `discard`. A W3b image is `expandable`, not sparse: not tested whether it shrinks. Where WSL refuses a
 sparse disk (it asks for `--allow-unsafe`), do not force it; report that the space stays with the file.
-
-List the drives (admin not needed; the function is in W3). Read back: one row per fixed drive,
-most free first, with `Media` `SSD` or `HDD`.
-
-```powershell
-Get-WorkDrive -All | Format-Table Letter, Media, FreeGB -AutoSize
-```
 
 Create the image (admin; Ubuntu from W3 exists). It is sparse (`expandable`) and takes 80 percent
 of the free space. The block stops below 40 GB and makes nothing when an image exists. The L4 image
@@ -181,9 +179,9 @@ $gb = [math]::Floor($v.FreeGB * 0.8)
 $max = 0   # shared machine: 400 (Shared machine, below)
 if ($max -gt 0) { $gb = [math]::Min($gb, $max) }
 if ($gb -lt 40) { throw "only $gb GB usable on $($v.Letter):, 40 needed" }
-$img = "$($v.Letter):\wsl\pgwork.vhdx"
-if (-not (Test-Path (Split-Path $img))) { throw "first create $(Split-Path $img) with the rights of W3" }
-$dp = Join-Path $env:TEMP "pgwork.dsp"
+$root = New-WslRoot $v.Letter
+$img = "$root\pgwork.vhdx"
+$dp = [IO.Path]::GetTempFileName()
 "create vdisk file=`"$img`" maximum=$($gb * 1024) type=expandable" | Set-Content -Encoding ascii $dp
 diskpart /s $dp
 $made = $LASTEXITCODE
@@ -199,30 +197,32 @@ on which `sudo wipefs -n` exits 0 and prints nothing; on any other answer stop. 
 image is never formatted: when the block below finds no ext4 in it, it is incomplete, so report it and leave it.
 
 Then mount it and register the mount task (admin). The block looks at what is mounted before it trusts the task, and
-mounts the image itself. With a disk on `/mnt/wsl/pgwork` that the task does not explain, or one without `discard`, it
-stops: unmount that one (`wsl --unmount <its image>`) when no work runs, and repeat. Not tested.
+mounts the image itself, then keeps the UUID of its file system in `<img>.uuid`. A disk on `/mnt/wsl/pgwork` with another
+UUID, without the task or without `discard` makes it stop: unmount that one (`wsl --unmount <its image>`) when no work runs, and repeat. Not tested.
 
 ```powershell
 & {
 $ErrorActionPreference = "Stop"
 $img = '<drive>:\wsl\pgwork.vhdx'
 $arg = "--mount --vhd $img --name pgwork --options discard"
-$fs = { "$(wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE,OPTIONS --mountpoint /mnt/wsl/pgwork)" }
+$fs = { "$(wsl -d Ubuntu-24.04 -u root --exec findmnt -n -o FSTYPE,UUID,OPTIONS --mountpoint /mnt/wsl/pgwork)" }
 $key = { ("$args".Replace('"', '').Trim() -split ' +(?=--)' | Sort-Object) -join ' ' }   # options in any order
 $task = Get-ScheduledTask -TaskName plangraph-work-disk -ErrorAction SilentlyContinue
 $same = (& $key $task.Actions.Arguments) -eq (& $key $arg)
 $live = & $fs
 if ($live) {
-  if ($same -and $live -match '^ext4 .*\bdiscard\b') { "mounted, and the task mounts $img"; return }
+  $known = (Test-Path "$img.uuid") -and (-split $live)[1] -eq (Get-Content "$img.uuid")   # it is this image
+  if ($same -and $known -and $live -match '^ext4 +[0-9a-f-]{36} .*\bdiscard\b') { "mounted from $img, as the task does"; return }
   throw "a disk is on /mnt/wsl/pgwork: unmount it when no work runs, then repeat"
 }
 wsl --mount --vhd $img --name pgwork --options discard
-if ($LASTEXITCODE -ne 0 -or (& $fs) -notmatch '^ext4 .*\bdiscard\b') { throw "$img did not mount as ext4 with discard" }
+if ($LASTEXITCODE -ne 0 -or (& $fs) -notmatch '^ext4 +[0-9a-f-]{36} .*\bdiscard\b') { throw "$img is not mounted as ext4 with discard" }
+(-split (& $fs))[1] | Set-Content -Encoding ascii "$img.uuid"
 if ($same) { "mounted again, task kept"; return }
 $a = New-ScheduledTaskAction -Execute "wsl.exe" -Argument $arg
 $t = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -RunLevel Highest
-Register-ScheduledTask -TaskName "plangraph-work-disk" -Action $a -Trigger $t -Principal $p -Force
+Register-ScheduledTask -TaskName "plangraph-work-disk" -Action $a -Trigger $t -Principal $p -Force -ErrorAction Stop
 Start-ScheduledTask -TaskName "plangraph-work-disk"
 }
 ```
@@ -277,11 +277,9 @@ wsl -d Ubuntu-24.04 -u root --exec sh -c $fix
 if ($LASTEXITCODE -ne 0) { throw "set systemd=true under [boot] in /etc/wsl.conf by hand (hard link or full disk)" }
 wsl -d Ubuntu-24.04 --exec cat /etc/wsl.conf
 wsl --shutdown
-wsl -d Ubuntu-24.04 -- systemctl is-system-running
+wsl -d Ubuntu-24.04 -- systemctl is-system-running   # running or degraded passes
 }
 ```
-
-`running` or `degraded` passes.
 
 The keep-alive task is its own step, also when systemd already runs. Check: the three read-backs below print `S4U`,
 `MSFT_TaskBootTrigger` and `Running`. A task that only runs can be the old logon-only form: register it again.
@@ -323,7 +321,8 @@ skip W4 and W6 and take the way in over Ubuntu (Shared machine, rule 7).
 its `*.pub` file. It is a public key, not a secret; the private key never leaves the controller.
 
 Check (skip when all pass): the proof at the end passes from the controller; in the admin PowerShell
-`& "$env:SystemRoot\System32\OpenSSH\sshd.exe" -T` prints `passwordauthentication no`;
+`& "$env:SystemRoot\System32\OpenSSH\sshd.exe" -T -C "user=<windows-user in lower case>,host=fleet,addr=<controller-address>"`
+(with `Match` blocks applied) prints `passwordauthentication no` and `authenticationmethods publickey`;
 `(Get-NetFirewallRule -Name OpenSSH-Server-In-TCP).Enabled` prints `True` and that rule, piped to
 `Get-NetFirewallInterfaceFilter`, has `InterfaceAlias` `Tailscale`. Not tested.
 
@@ -333,17 +332,17 @@ firewall rule is limited to the tailnet and login is key-only before the first s
 ```powershell
 & {
 $ErrorActionPreference = "Stop"
-$key = "<controller-public-key>"
-if ($key -notmatch '^(ssh-|ecdsa-)') { throw "put the controller's public key line into `$key" }
+$key = "<controller-public-key>"; $from = "<controller-address>"
+if ($key -notmatch '^(ssh-|ecdsa-)' -or $from -notmatch '\d') { throw "put the controller's public key line and address into `$key and `$from" }
 $user = $env:USERNAME.ToLower()
 if (-not (Get-NetAdapter -Name "Tailscale" -ErrorAction SilentlyContinue)) { throw "no network adapter named Tailscale: do W4 first" }
 Get-WindowsCapability -Online -Name OpenSSH.Server* | Add-WindowsCapability -Online | Out-Null
 
 $rule = "OpenSSH-Server-In-TCP"
 if (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue) {
-  Set-NetFirewallRule -Name $rule -InterfaceAlias "Tailscale" -Profile Any -Enabled True -Action Allow
+  Set-NetFirewallRule -Name $rule -InterfaceAlias "Tailscale" -Profile Any -Enabled True -Action Allow -Direction Inbound -Protocol TCP -LocalPort 22 -ErrorAction Stop
 } else {
-  New-NetFirewallRule -Name $rule -DisplayName "OpenSSH Server" -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -InterfaceAlias "Tailscale" -Profile Any | Out-Null
+  New-NetFirewallRule -Name $rule -DisplayName "OpenSSH Server" -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -InterfaceAlias "Tailscale" -Profile Any -ErrorAction Stop | Out-Null
 }
 
 $bin = "$env:SystemRoot\System32\OpenSSH"
@@ -370,16 +369,18 @@ if ($LASTEXITCODE -ne 0) { throw "icacls failed on the key file: sshd was not st
 if ($LASTEXITCODE -ne 0) { throw "ssh-keygen failed: sshd was not started" }
 & "$bin\sshd.exe" -t
 if ($LASTEXITCODE -ne 0) { throw "sshd_config is invalid: sshd was not started" }
+$eff = & "$bin\sshd.exe" -T -C "user=$user,host=fleet,addr=$from"   # Match blocks applied
+if (@($eff -match '^(passwordauthentication no|authenticationmethods publickey)$').Count -ne 2) {
+  throw "a Match block allows other logins: fix it, sshd was not (re)started" }
 Set-Service sshd -StartupType Automatic
 Restart-Service sshd
 & "$bin\ssh-keygen.exe" -lf "$dir\ssh_host_ed25519_key.pub"
 }
 ```
 
-The last line prints this host's key fingerprint. Every account and machine that connects records the host key itself,
-under the exact address it will use and after comparing the fingerprint, because every later connection runs with
-`BatchMode=yes`: the controller session, and also the router's account where it sends tokens (register.md R2) from
-another account or machine. For that account, run the block above again with its public key as `$key`.
+The last line prints this host's key fingerprint. Every account and machine that connects (the controller session, and the
+router's account where it sends tokens, register.md R2) records the host key itself, under the exact address it will use,
+after comparing the fingerprint. For the router's account, run the block above again with its public key as `$key`.
 
 ```sh
 f=$(mktemp); ssh-keyscan -t ed25519 '<address>' > "$f"; ssh-keygen -lf "$f"   # compare with the host's line
@@ -431,7 +432,8 @@ powercfg /setactive SCHEME_CURRENT
 
 ## W8 scanner exclusions for build folders (admin, only with the owner's yes)
 
-Ask for exactly this; without a yes skip it and report it as skipped. Done only when the last line lists the folder.
+Ask for exactly this; without a yes skip it and report it as skipped. Done only when the lists show the folder and both
+processes.
 Not tested. Builds run inside the WSL disk. Exclude the distribution's virtual disk folder and the WSL processes, not
 the user's profile.
 
@@ -441,9 +443,9 @@ $found = @(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss |
   ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object DistributionName -eq 'Ubuntu-24.04')
 if ($found.Count -ne 1 -or -not $found[0].BasePath) { throw "distribution folder unknown, nothing excluded" }
 $base = $found[0].BasePath -replace '^\\\\\?\\', ''
-Add-MpPreference -ExclusionPath $base
-Add-MpPreference -ExclusionProcess "vmmemWSL","wslhost.exe"
-(Get-MpPreference).ExclusionPath
+Add-MpPreference -ExclusionPath $base -ErrorAction Stop
+Add-MpPreference -ExclusionProcess "vmmemWSL","wslhost.exe" -ErrorAction Stop
+Get-MpPreference | Format-List ExclusionPath, ExclusionProcess
 }
 ```
 
@@ -456,10 +458,8 @@ to the steps above; where it differs, it wins.
    print `RESTART NEEDED: <step>` and stop. The owner restarts. After it, W1 passes its check (`wsl --status` succeeds).
 2. **Memory is a third.** In W2 set `$class = 'restricted'` and `$div = 3`: memory is the memory in GB divided by 3, rounded
    down (128 GB give `memory=42GB`), unless the owner names another figure. Processors stay all, at priority `Idle` (W2b).
-3. **Work image at most 400 GB.** In W3b set `$max = 400`, also when more is free. Read back:
-   `(Get-Item "<drive>:\wsl\pgwork.vhdx").Length / 1GB` prints a size well under 400 (the file
-   is sparse), and `wsl -d Ubuntu-24.04 --exec df -BG /mnt/wsl/pgwork` shows at most `400G`.
-   With the image block of linux.md L4 instead, keep `gb` at 400 or less.
+3. **Work image at most 400 GB.** In W3b set `$max = 400`, also when more is free; with the image block of linux.md L4
+   keep `gb` at 400 or less. Read back: `wsl -d Ubuntu-24.04 --exec df -BG /mnt/wsl/pgwork` shows at most `400G`.
 4. **The distribution is not on C:.** In W3 use `(Get-WorkDrive -NotC).Letter`. A distribution already on C: moves with
    `wsl --manage Ubuntu-24.04 --move <dir>` (`wsl --manage` needs WSL 2.5 or newer, check `wsl --version`), `<dir>`
    inside a `<d>:\wsl` with the rights of W3. Read back: the `BasePath` of W3 starts with `\\?\<d>:\wsl`, not `C:`.
@@ -476,25 +476,24 @@ to the steps above; where it differs, it wins.
 7. **The way in is over Ubuntu.** Windows SSH (W6) is only the second choice. Run Tailscale and the SSH server inside
    the distribution, with systemd on (W5): linux.md L1b, then W6b when Windows runs Tailscale too (tailscale sign-in
    and the key wait for rule 6). The host is then registered like a native Linux host (register.md R1 to R3):
-   `ssh_target` is `<fleet-user>@<tailnet address of the distribution>`, no `wsl_distro`, host roles `worker wsl`. sshd
-   takes key login only and listens on the tailnet address only. Read back: the L1b check passes inside Ubuntu, and
+   `ssh_target` is `<fleet-user>@<tailnet address of the distribution>`, no `wsl_distro`, host roles `worker wsl`. Read back: the L1b check passes inside Ubuntu, and
    from the controller `ssh -o BatchMode=yes <fleet-user>@<tailnet address> true` exits 0. W4 and W6 are then skipped.
 8. **Tailscale on Windows serves every account** of the computer. Where it is installed, offer the owner two outbound
    block rules for the other accounts (admin, only with a yes; services stay exempt, so Tailscale and DNS keep working;
-   local admins can remove the rules). `<owner-sid>` is the SID that `whoami /user` prints, the two ranges are the ones
-   in the Tailscale documentation (IP address pool). A rule that is there stays as it is: to change it, remove it
-   (`Remove-NetFirewallRule -Name`) and run again. Not tested from another account.
+   local admins can remove the rules). The two ranges are the ones in the Tailscale documentation (IP address pool).
+   The block replaces both rules, so no old user filter stays. Done when both show `Enabled`, `Block`, `Outbound` and the
+   user filter names the SID that `whoami /user` prints. Not tested from another account.
 
 ```powershell
 & {
 $ErrorActionPreference = "Stop"
-$who = "D:(D;;CC;;;<owner-sid>)(D;;CC;;;SY)(D;;CC;;;LS)(D;;CC;;;NS)(D;;CC;;;SU)(A;;CC;;;BU)(A;;CC;;;AU)"
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value   # the owner's account (top of this file)
+$who = "D:(D;;CC;;;$sid)(D;;CC;;;SY)(D;;CC;;;LS)(D;;CC;;;NS)(D;;CC;;;SU)(A;;CC;;;BU)(A;;CC;;;AU)"
 $common = @{ Group = 'Tailscale owner only'; Direction = 'Outbound'; Action = 'Block'; Profile = 'Any'; LocalUser = $who }
-$has = { Get-NetFirewallRule -Name $args[0] -ErrorAction SilentlyContinue }
-if (-not (& $has 'TailscaleOwnerOnly-Adapter')) {
-  New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Adapter' -DisplayName 'Tailscale: block other users (adapter)' -InterfaceAlias 'Tailscale' }
-if (-not (& $has 'TailscaleOwnerOnly-Address')) {
-  New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Address' -DisplayName 'Tailscale: block other users (addresses)' -RemoteAddress '<tailnet IPv4 range>','<tailnet IPv6 range>' }
-Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Format-Table Name, Enabled   # two rows, both True
+Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop
+New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Adapter' -DisplayName 'Tailscale: block other users (adapter)' -InterfaceAlias 'Tailscale' -ErrorAction Stop
+New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Address' -DisplayName 'Tailscale: block other users (addresses)' -RemoteAddress '<tailnet IPv4 range>','<tailnet IPv6 range>' -ErrorAction Stop
+Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Format-Table Name, Enabled, Action, Direction   # two rows
+Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Get-NetFirewallSecurityFilter | Format-List LocalUser
 }
 ```

@@ -30,7 +30,9 @@ none. Put what you read into the host profile `[traits]` (keys `arch`, `cpus`, `
 
 Under WSL send two free figures for the work disk, never one for the other: that of the work file system inside Ubuntu
 (the first `df` above: room below the disk file's size limit) and that of the Windows drive that holds that file, which
-is the space that counts (`df -BG --output=avail,target /mnt/<letter>`, windows.md W3b). A full file system on a free drive and a full drive under a file system that still
+is the space that counts (`df -BG --output=avail,source,target /mnt/<letter>`; it counts only when the source is
+`<LETTER>:\` and the target `/mnt/<letter>`, else the drive is not mounted and the folder shows Ubuntu's own space). A full
+file system on a free drive and a full drive under a file system that still
 shows room both stop work. A figure you cannot read is `unknown`, never a number.
 
 Send to the controller: id, class, OS, cores, memory, drives with free space, GPU, laptop or not,
