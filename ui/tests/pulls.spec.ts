@@ -1,13 +1,11 @@
-import { item, plan, pullRow, pullsFile } from "./support/fixtures.ts"
+import { item, plan, pullRow, pullsFile, stamp } from "./support/fixtures.ts"
 import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
-
-const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString()
 
 const items = [item("alpha", "BUILD-1", "in_review", "BUILD", [], { title: "Build the frame" })]
 
 const rows = () => [
-  pullRow(11, { items: ["alpha:BUILD-1", "alpha:GONE"], opened_at: ago(3 * 86400), waits_for: "in_queue", detail: "1", queue_position: 1 }),
-  pullRow(12, { title: `A very long title ${"word-".repeat(60)}`, opened_at: ago(7200), waits_for: "check_failed", detail: "unit tests" }),
+  pullRow(11, { items: ["alpha:BUILD-1", "alpha:GONE"], opened_at: stamp(3 * 86400), waits_for: "in_queue", detail: "1", queue_position: 1 }),
+  pullRow(12, { title: `A very long title ${"word-".repeat(60)}`, opened_at: stamp(7200), waits_for: "check_failed", detail: "unit tests" }),
   pullRow(13, { title: "No address", url: null, opened_at: null }),
 ]
 const pulls = (over: Record<string, unknown> = {}) => pullsFile(rows(), over)

@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test"
-import { plan } from "./support/fixtures.ts"
+import { plan, stamp } from "./support/fixtures.ts"
 import { Stub } from "./support/owner.ts"
-import { ago, extra, items, MARKUP } from "./support/questions.ts"
+import { extra, items, MARKUP } from "./support/questions.ts"
 import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
 
 const COLOUR = "harbour:Q-COLOUR"
@@ -351,8 +351,8 @@ test("where the path does not answer it says so; without a clipboard the text st
 
 test("the mark for waiting items links to the question", async ({ app, page }) => {
   app.files["agents.json"] = {
-    generated_at: ago(60_000),
-    hosts: [{ host: "host-one", readable: true, collected_at: ago(60_000), agents: [{ host: "host-one", name: "w1", item: "harbour:T-KEY", state: "working" }] }],
+    generated_at: stamp(60),
+    hosts: [{ host: "host-one", readable: true, collected_at: stamp(60), agents: [{ host: "host-one", name: "w1", item: "harbour:T-KEY", state: "working" }] }],
   }
   await app.open("#/now")
   await page.getByRole("link", { name: "waits for the owner" }).click()

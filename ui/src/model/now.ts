@@ -61,20 +61,20 @@ export const meters = (r: Resources, load: HostCard["load"] = { cpu: null, ram: 
   meter("Places", "places", r.places, false),
 ]
 
-/** Every reason that `pg-spawnd agents-view` writes for a computer or for one of its sources. */
+/** Every reason `pg-spawnd agents-view` writes; each sentence says only what holds wherever its word is written. */
 const REASONS: Record<string, string> = {
   not_collected: "Its agents have not been collected.",
-  source_unreadable: "Its sources could not be read.",
-  unreadable: "Its state could not be read.",
-  invalid_response: "This computer sent an answer that cannot be used.",
+  source_unreadable: "No list of its agents was read.",
+  unreadable: "Not all of it could be read.",
+  invalid_response: "No usable answer from this computer was read.",
   no_route: "No way to reach this computer is set up.",
-  ssh_failed: "This computer did not answer.",
-  timeout: "This computer did not answer in time.",
-  config_unreadable: "The list of computers could not be read.",
-  missing: "It was not found.",
-  denied: "Reading it is not allowed.",
-  invalid: "What it holds is not valid.",
-  scrub_words_unavailable: "The list of words to hold back was missing, so nothing of it is published.",
+  ssh_failed: "Asking this computer for its agents failed.",
+  timeout: "No answer from this computer was read in time.",
+  config_unreadable: "The configuration holds no usable list of computers.",
+  missing: "A file or folder of it was not found.",
+  denied: "Reading a file or folder of it is not allowed.",
+  invalid: "Something in it is not valid.",
+  scrub_words_unavailable: "The list of words to hold back could not be used, so nothing of it is published.",
 }
 const RUNTIMES: Record<string, string> = { claude: "Claude session", opencode: "OpenCode", "spawner-run": "Spawned run" }
 
