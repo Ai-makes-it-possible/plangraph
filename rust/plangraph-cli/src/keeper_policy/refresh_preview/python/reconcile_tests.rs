@@ -22,7 +22,9 @@ pub(in super::super) fn exercise_watched_report(py: &Python) -> Result<()> {
     let patch = mocks
         .attr("patch")?
         .method("object", &[&timing, &py.text("_output")?, &output])?;
-    py.with(&patch, |_| exercise_routes(py, &timing, &output))
+    py.with(&patch, |_| exercise_routes(py, &timing, &output))?;
+    super::super::scope::tests::delivery::exercise_watched_landings(py);
+    Ok(())
 }
 
 fn exercise_routes<'py>(py: &'py Python, timing: &Object<'py>, output: &Object<'py>) -> Result<()> {

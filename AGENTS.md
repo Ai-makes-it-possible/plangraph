@@ -50,10 +50,12 @@ run in parallel and merge automatically when the queue's required checks are gre
   shared integration branch. Land the existing work on `alpha` through the D-7266 tranche
   pull requests, using the ledger of keys and paths per tranche. Keep PR #1449 open as
   the reference until the last tranche lands.
-- Review each pull request, including the integration of its changes. Require two reviewer
-  families outside the writer families until T2 is enforced. Once enforced, require one
-  non-writer family per normal part and two distinct non-writer families per strict part,
-  with tiers set by protected-base policy. Require a delta vote for a strict fix tail.
+- Review each pull request, including the integration of its changes. Require one reviewer
+  family outside the writer families (owner, D-7449). Claude Sonnet high seats come from the
+  review route; Sonnet high alone is enough when Muse or Helium is out. Writers stay GPT
+  (Sol/Codex); no Claude writer. Require a delta vote for a strict fix tail.
+- Keep at most 2 code pull requests in the merge queue at once, 3 once #1622 is on main
+  (D-7449). Never cancel or partly rerun a merge-group run.
 - Re-review only the diff from the last reviewed head to the new head. A stored pass still
   counts for unchanged reviewed blobs. A merge of `main` alone or a `.docs-map` union
   requires no re-review of unchanged code.

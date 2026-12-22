@@ -1,7 +1,9 @@
 //! Attribute changed paths to the authored commits of one immutable landing.
 use super::plain::PlainLanding;
-use crate::keeper_policy::deploy_snapshot::{objects::Objects, topology::Topology, History};
-use crate::keeper_policy::refresh_preview::claim_landings::is_spec_path;
+use crate::keeper_policy::{
+    deploy_snapshot::{objects::Objects, topology::Topology, History},
+    refresh_preview::claim_landings::{names_item, Observation},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,21 +13,14 @@ use std::{
 
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct Delivery {
-    names: BTreeSet<String>,
     code: BTreeSet<String>,
-    untagged_code: bool,
     pub(super) plain: Option<PlainLanding>,
 }
 
 impl Delivery {
-    /// Accept an item's own code and the existing untagged single-item case.
-    pub(super) fn delivers(&self, key: &str) -> bool {
-        let Some(bare) = crate::keeper_policy::refresh_observations::item_id(key) else {
-            return false;
-        };
-        let matches = |name: &String| name == key || name == bare;
-        self.code.iter().any(matches)
-            || (self.untagged_code && !self.names.is_empty() && self.names.iter().all(matches))
+    /// Require the contributing commit's own trailer and qualifying diff.
+    pub(super) fn delivers(&self, key: &str, local: bool) -> bool {
+        names_item(self.code.iter(), key, local)
     }
 }
 
@@ -48,22 +43,18 @@ pub(super) fn classify<'a>(
         .filter_map(|sha| {
             let mut delivery = Delivery::default();
             let names = objects.raw_plan_items(sha).ok()?;
-            delivery.names.extend(names.iter().cloned());
             if plain_main && !names.is_empty() {
                 delivery.plain = PlainLanding::from_commit(history.get(sha)?, &names);
             }
             for commit in topology.landing_commits(sha).ok()? {
-                let names = objects.raw_plan_items(commit).ok()?;
-                delivery.names.extend(names.iter().cloned());
-                let code = objects
-                    .first_parent_diff(commit)
-                    .ok()?
-                    .iter()
-                    .any(|(_, path)| !is_spec_path(path));
-                if code {
-                    delivery.untagged_code |= names.is_empty();
-                    delivery.code.extend(names.iter().cloned());
+                // The pinned index retains ancestry but removes cancelled work receipts.
+                if history.get(commit)?.1.is_none() {
+                    continue;
                 }
+                let observation = Observation::read(&mut objects, commit).ok()?;
+                delivery
+                    .code
+                    .extend(observation.delivery_names().iter().cloned());
             }
             Some((sha.as_str(), delivery))
         })

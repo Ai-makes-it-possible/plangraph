@@ -91,7 +91,7 @@ In every mode:
 
 - Every writer commit that fixes or implements keeper items carries one `Plan-Item`
   trailer per fixed item key, including subitems of a larger item (R-batch-14).
-  A parent trailer or legacy `Closes:` token is insufficient.
+  A parent trailer or legacy `Closes:` token is insufficient. Use `Plan-Item-Part` to cite an item in preparatory or adjacent work.
 - Before plan-order sends DONE, run `pg close-merged KEY GO-D-ID`
   without `--apply` for each item it would report DONE (R-batch-15). Report
   the proposed transition or the exact refusal reason.

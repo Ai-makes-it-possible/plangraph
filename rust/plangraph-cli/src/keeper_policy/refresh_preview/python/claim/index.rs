@@ -1,6 +1,6 @@
 //! Prepare a shadow delivery index without modifying the raw evidence index.
 use super::{cache, get, lookup, put, HINT};
-use crate::keeper_policy::refresh_preview::claim_landings::{sha, spec_hint, Candidates};
+use crate::keeper_policy::refresh_preview::claim_landings::{sha, Candidates};
 use chrono::{DateTime, FixedOffset};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -68,9 +68,10 @@ pub(super) unsafe extern "C" fn delivery(original: Raw, args: Raw) -> Raw {
         }
         let result =
             original.call_preserving_error(&[&store, &overlay, &key, &home, &book], || Ok(()))?;
-        if let (Some(work), Some(hint)) = (&result, best.and_then(|(_, commit)| spec_hint(&commit)))
-        {
-            put(py, work, HINT, &py.text(&hint)?)?;
+        if let (Some(work), Some((_, commit))) = (&result, best) {
+            if !lookup(py, work, "commits")?.truth()? {
+                put(py, work, HINT, &py.json(&commit)?)?;
+            }
         }
         Ok(result)
     })

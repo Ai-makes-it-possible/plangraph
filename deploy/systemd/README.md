@@ -218,7 +218,10 @@ and activation untouched, including template timers. The receipt retains
 explicit copy requests withheld by a mask. `merge-close.off` under
 `~/.config/plangraph` holds both merge-close timers, even if the marker is a
 dangling link. Host sync suspends persistent and runtime enablement in their
-original scopes and restores it when the marker is lifted. The receipt reports
+original scopes and restores it when the marker is lifted. An authorized named
+Keeper pass can run under the hold with a recorded decision that covers each
+requested key. See [named merge-close pass](../../docs/keeper-operations.md#named-merge-close-pass).
+The receipt reports
 a restored companion timer when a service is the activation target. Install and
 readback reject unknown enablement states for companion timers. An owner hold
 suppresses activation of the associated service. An invalid hold record withholds
