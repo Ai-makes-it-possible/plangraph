@@ -409,3 +409,6 @@ continue through normal batch selection.
 
 Cards are read as YAML, including the JSON subset. Repeated project prefixes
 in Keeper keys resolve to the same trusted card as the canonical key.
+
+The Rust CLI readback fixtures use a real Git executable on their isolated
+PATH and commit the candidate cards to their pinned `origin/main` tree.

@@ -1,5 +1,8 @@
 //! Existing Python boundary compatibility, driven by Rust tests and fake input;
 //! no network, keeper mutation, spawner process or new Python source file.
+#[cfg(target_os = "linux")]
+#[path = "feeder_safety_support/checkout.rs"]
+mod checkout;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
@@ -165,23 +168,16 @@ fn unit_timeout_leaves_room_after_the_tick_deadline() {
 fn readback_surfaces_the_live_windows_probe_and_principal_without_writes() {
     use pg_worker_core::executable_test_support::write_private_executable;
     use std::{fs, process::Command};
-    let d = tempfile::tempdir().unwrap();
+    let d = checkout::checkout_with_cards(&[("AAA-1", "src/a.rs")]);
     let at = |name: &str| d.path().join(name);
     let state = at(".local/state/plangraph/feeder");
-    for dir in ["bin", "docs/specs", ".config/plangraph"] {
-        fs::create_dir_all(at(dir)).unwrap();
-    }
+    fs::create_dir_all(at(".config/plangraph")).unwrap();
     fs::create_dir_all(&state).unwrap();
     fs::write(at(".config/plangraph/feeder.off"), "").unwrap();
     fs::write(at("token"), "fixture-token").unwrap();
     fs::write(at("rules.md"), "fixture rules").unwrap();
     fs::write(at("policy.toml"),
         "ram_per_run_bytes = 1\nram_floor_bytes = 0\nwindows_ram_floor_bytes = 0\ndisk_floor_bytes = 1\ncpu_pressure_max_percent = 100").unwrap();
-    fs::write(
-        at("docs/specs/AAA-1.card.yaml"),
-        r#"{"cards":{"AAA-1":{"write_set":["src/a.rs"]}}}"#,
-    )
-    .unwrap();
     let script = |name: &str, body: &str| {
         write_private_executable(at(&format!("bin/{name}")), format!("#!/bin/sh\n{body}"));
     };
@@ -275,7 +271,8 @@ esac
                 "would_spawn"
             } else {
                 "refused"
-            }
+            },
+            "{row}"
         );
         let reasons = row["refusals"].as_array().unwrap();
         assert_eq!(

@@ -728,7 +728,6 @@
   "rust/plangraph-cli/tests/feeder.rs",
   "rust/plangraph-cli/tests/feeder_alarm.rs",
   "rust/plangraph-cli/tests/feeder_safety.rs",
-  "rust/plangraph-cli/tests/feeder_transport.rs",
   "rust/plangraph-cli/tests/flow_snapshot.rs",
   "rust/plangraph-cli/tests/full_host_stamp.rs",
   "rust/plangraph-cli/tests/handoff_form_skill.rs",

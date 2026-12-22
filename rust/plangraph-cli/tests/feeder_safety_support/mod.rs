@@ -1,5 +1,6 @@
 //! Local CLI transport doubles for feeder integration tests.
 
+mod checkout;
 use pg_worker_core::executable_test_support::write_private_executable;
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf, process::Command};
@@ -20,19 +21,16 @@ pub struct Feeder {
 impl Feeder {
     pub fn new(host: &'static str) -> Self {
         let f = Self {
-            home: pg_worker_core::git_test_support::main_checkout(),
+            home: checkout::checkout_with_cards(&[
+                ("AAA-1", "src/one.rs"),
+                ("AAA-2", "src/two.rs"),
+            ]),
             now: chrono::Utc::now().timestamp(),
             host,
         };
-        for dir in ["bin", "docs/specs", CONFIG, STATE] {
+        for dir in [CONFIG, STATE] {
             fs::create_dir_all(f.at(dir)).unwrap();
         }
-        let path = std::env::var_os("PATH").unwrap();
-        let git = std::env::split_paths(&path)
-            .map(|dir| dir.join("git"))
-            .find(|candidate| candidate.is_absolute() && candidate.is_file())
-            .expect("Git is required by feeder tests");
-        std::os::unix::fs::symlink(git, f.at("bin/git")).unwrap();
         f.write("token", "fixture-token");
         f.write("fixture.env", "");
         f.write("rules.md", "fixture rules");
@@ -49,11 +47,6 @@ impl Feeder {
                 "free_disk_bytes":24000000000u64})
             .to_string(),
         );
-        for (number, path) in [(1, "src/one.rs"), (2, "src/two.rs")] {
-            let key = format!("AAA-{number}");
-            let card = json!({"cards":{&key:{"write_set":[path]}}});
-            f.write(&format!("docs/specs/{key}.card.yaml"), card.to_string());
-        }
         f.write("runs.json", r#"{"runs":[]}"#);
         f.write(
             "ready.json",
