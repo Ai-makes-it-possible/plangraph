@@ -56,7 +56,7 @@ pub(super) fn interface(
     npm: &Npm,
 ) -> io::Result<(Option<Files>, Option<Fault>)> {
     fs::create_dir_all(cache)?;
-    folder::sweep(cache)?;
+    folder::sweep(&npm.bwrap, cache)?;
     let mut tree = Files::new();
     web_source::tree(source, "", &UNBUILT[..2], "ui", &mut tree)?;
     let fault = if tree.contains_key("package-lock.json") {
@@ -159,11 +159,11 @@ fn remember(cache: &Path, hash: &str) -> io::Result<()> {
 }
 
 /// A build folder, removed when it goes, whatever rights the build left on it.
-struct Scratch(tempfile::TempDir);
+struct Scratch<'a>(tempfile::TempDir, &'a Path);
 
-impl Drop for Scratch {
+impl Drop for Scratch<'_> {
     fn drop(&mut self) {
-        folder::discard_or_report(self.0.path());
+        folder::discard_or_report(self.1, self.0.path());
     }
 }
 
@@ -182,12 +182,12 @@ fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Fai
     let scratch = tempfile::Builder::new()
         .prefix(web_release::TEMPORARY)
         .tempdir_in(cache)
-        .map(Scratch)
+        .map(|folder| Scratch(folder, &npm.bwrap))
         .map_err(|error| fail("no build folder", error))?;
     let work = scratch.0.path().join("ui");
     fs::create_dir(&work).map_err(|error| fail("no build folder", error))?;
     web_release::write(&work, tree).map_err(|error| fail("cannot copy ui", error))?;
-    let (home, packages) = own_folders(cache)?;
+    let (home, packages) = own_folders(&npm.bwrap, cache)?;
     let jail = Jail {
         bwrap: &npm.bwrap,
         tool: &tool,
@@ -230,7 +230,7 @@ fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Fai
 
 /// npm's home, empty for every build, and its package cache, both beside the state file.
 /// Neither may be a link: the jail would open what it points at.
-fn own_folders(cache: &Path) -> Result<(PathBuf, PathBuf), Failure> {
+fn own_folders(bwrap: &Path, cache: &Path) -> Result<(PathBuf, PathBuf), Failure> {
     let home = cache.with_file_name("npm-home");
     let packages = cache.with_file_name("npm-cache");
     // SAFETY: geteuid cannot fail.
@@ -238,7 +238,7 @@ fn own_folders(cache: &Path) -> Result<(PathBuf, PathBuf), Failure> {
     folder::refuse_foreign(&home, account)?;
     folder::refuse_foreign(&packages, account)?;
     let made = || -> io::Result<()> {
-        match folder::discard(&home) {
+        match folder::discard(bwrap, &home) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }

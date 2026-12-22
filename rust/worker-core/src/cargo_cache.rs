@@ -1,6 +1,6 @@
 //! Shared cache paths and the host_ready.py cargo_lease contract.
-#[cfg(unix)]
 use crate::user_database::user_home;
+#[cfg(unix)]
 use std::fs::OpenOptions;
 use std::{
     env,

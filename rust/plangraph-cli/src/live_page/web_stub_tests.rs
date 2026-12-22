@@ -28,6 +28,7 @@ if test -f seal && test "$1" = run; then
     done
 fi
 test -f broken && exit 1
+test -f shut && { chmod 000 .; exit 1; }
 test -f slow && { setsid sh -c 'echo > "$1/started"; sleep 3; echo > "$1/survived"' sh "$out" &
     sleep 30; }
 test "$1" = run || exit 0

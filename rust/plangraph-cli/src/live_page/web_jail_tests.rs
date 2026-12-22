@@ -123,26 +123,87 @@ fn a_bwrap_that_cannot_start_gives_its_reason_when_there_is_no_build() {
     assert!(alert.contains("not switched"), "{alert}");
 }
 
+/// A stand-in for bwrap that notes the arguments of every start, then does as `script` says.
+fn recording_bwrap(site: &Fixture, script: &str) -> Web {
+    pg_worker_core::executable_test_support::write_executable(
+        site.path("noting-bwrap"),
+        format!("#!/bin/sh\necho \"$*\" >> \"$0.calls\"\n{script}"),
+    );
+    with_bwrap(site, "noting-bwrap")
+}
+
+/// The arguments of each start of the stand-in.
+fn starts(site: &Fixture) -> Vec<String> {
+    let noted = fs::read_to_string(site.path("noting-bwrap.calls")).unwrap();
+    noted.lines().map(str::to_owned).collect()
+}
+
+/// How many writable folders these arguments bind.
+fn writable(start: &str) -> usize {
+    start.split(' ').filter(|word| *word == "--bind").count()
+}
+
 #[test]
 fn a_bwrap_that_breaks_while_npm_runs_is_a_fault_of_the_host() {
     let site = Fixture::new();
     // The first start works, as the probe before the build; every later one fails.
-    pg_worker_core::executable_test_support::write_executable(
-        site.path("breaking-bwrap"),
-        "#!/bin/sh\necho x >> \"$0.calls\"\ntest -e \"$0.used\" || { : > \"$0.used\"; exit 0; }\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
+    let web = recording_bwrap(
+        &site,
+        "test -e \"$0.used\" || { : > \"$0.used\"; exit 0; }\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
     );
-    assert_eq!(
-        site.publish_with(&with_bwrap(&site, "breaking-bwrap"), "one"),
-        1
-    );
-    let calls = fs::read_to_string(site.path("breaking-bwrap.calls")).unwrap();
-    assert_eq!(calls.lines().count(), 3, "probe, npm ci, probe");
+    assert_eq!(site.publish_with(&web, "one"), 1);
     assert!(!site.path("private/web-builds/failed").exists());
+    let alert = &site.alerts()[0];
+    assert!(alert.contains("setting up uid map"), "{alert}");
+    let starts = starts(&site);
+    let writes: Vec<_> = starts.iter().map(|start| writable(start)).collect();
+    assert_eq!(writes, [0, 3, 0, 1], "probe, npm ci, probe, rights");
+    for probe in [&starts[0], &starts[2]] {
+        assert!(probe.ends_with("--chdir / -- node --version"), "{probe}");
+    }
+}
+
+/// The repair of rights never walks the folder on the host, where a link could lead anywhere.
+#[test]
+fn rights_are_given_back_only_inside_the_jail() {
+    let site = Fixture::new();
+    site.seed();
+    site.write("private/web-builds/.tmp-stopped/ui/sealed/file", "");
+    let left = fs::canonicalize(site.path("private/web-builds/.tmp-stopped")).unwrap();
+    let sealed = left.join("ui/sealed");
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).unwrap();
+    let web = recording_bwrap(&site, "exit 1\n");
+    assert_eq!(site.publish_with(&web, "one"), 0);
+    assert_eq!(site.served("plan.json").unwrap(), plan("one"));
+    let kept = mode(&sealed);
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(kept, 0, "without the jail nothing is given back");
+    let rights = &starts(&site)[0];
+    let folder = left.display();
+    assert!(rights.contains("--unshare-net"), "{rights}");
+    assert_eq!(writable(rights), 1, "{rights}");
     assert!(
-        site.alerts()[0].contains("setting up uid map"),
-        "{:?}",
-        site.alerts()
+        rights.contains(&format!("--bind {folder} {folder} ")),
+        "{rights}"
     );
+    assert!(
+        rights.ends_with(&format!("-- /bin/chmod -R u+rwX {folder}")),
+        "{rights}"
+    );
+}
+
+#[test]
+fn a_build_that_shuts_its_own_folder_is_still_a_failed_build() {
+    if !jail_starts() {
+        return;
+    }
+    let site = Fixture::new();
+    site.ui("shut", "");
+    assert_eq!(site.publish("one"), 1);
+    assert!(site.path("private/web-builds/failed").exists());
+    let alert = &site.alerts()[0];
+    assert!(alert.contains("npm ci --ignore-scripts failed"), "{alert}");
+    assert_eq!(site.scratch_left(), 0);
 }
 
 #[test]
@@ -196,14 +257,16 @@ fn a_node_that_does_not_start_in_the_jail_is_a_fault_of_the_host() {
 
 #[test]
 fn a_leftover_without_its_owners_rights_is_removed() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
-    site.seed();
     let target = outside(&site);
     site.write("private/web-builds/.tmp-stopped/ui/sealed/file", "");
     let sealed = site.path("private/web-builds/.tmp-stopped/ui/sealed");
     symlink(&target, sealed.join("link")).unwrap();
     fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).unwrap();
-    assert_eq!(site.publish_with(&with_bwrap(&site, "no-bwrap"), "one"), 0);
+    assert_eq!(site.publish("one"), 0);
     assert_eq!(site.served("plan.json").unwrap(), plan("one"));
     assert_eq!(site.scratch_left(), 0);
     assert_eq!(mode(&target), 0o500, "no right is given through a link");

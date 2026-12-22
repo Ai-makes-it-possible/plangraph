@@ -95,51 +95,93 @@ pub(super) struct Jail<'a> {
     pub sha: &'a str,
 }
 
+/// The start of every jail: nothing of the host is there but the system, read-only, and what
+/// the caller binds.
+fn argv(network: bool, install: Option<&Path>, writable: &[&Path]) -> Vec<OsString> {
+    let mut argv = Vec::new();
+    let mut add = |words: &[&dyn AsRef<OsStr>]| {
+        argv.extend(words.iter().map(|word| word.as_ref().to_owned()));
+    };
+    add(&[&"--unshare-user", &"--unshare-pid", &"--unshare-ipc"]);
+    add(&[&"--die-with-parent", &"--new-session", &"--clearenv"]);
+    if !network {
+        add(&[&"--unshare-net"]);
+    }
+    for path in ["/usr", "/bin", "/lib"] {
+        add(&[&"--ro-bind", &path, &path]);
+    }
+    for path in [
+        "/lib64",
+        "/etc/hosts",
+        "/etc/nsswitch.conf",
+        "/etc/ssl",
+        "/etc/ca-certificates",
+        "/etc/passwd",
+    ] {
+        add(&[&"--ro-bind-try", &path, &path]);
+    }
+    // Often a link into /run, so the file it names is bound under the usual name.
+    if let Ok(resolver) = fs::canonicalize("/etc/resolv.conf") {
+        add(&[&"--ro-bind", &resolver, &"/etc/resolv.conf"]);
+    }
+    add(&[&"--proc", &"/proc", &"--dev", &"/dev"]);
+    // Before the binds: a bound folder may lie below one of these.
+    for path in ["/tmp", "/home", "/root", "/run"] {
+        add(&[&"--tmpfs", &path]);
+    }
+    if let Some(install) = install {
+        add(&[&"--ro-bind", &install, &install]);
+    }
+    for folder in writable {
+        add(&[&"--bind", folder, folder]);
+    }
+    argv
+}
+
+/// bwrap with these arguments; it gets no environment itself.
+fn bare(bwrap: &Path, argv: Vec<OsString>) -> Command {
+    let mut command = Command::new(bwrap);
+    command.args(argv).env_clear().stdin(Stdio::null());
+    command
+}
+
+/// The command that gives the owner his rights on `folder` back. Only that folder is there to
+/// write, so that a link put into it leads nowhere.
+pub(super) fn give_back(bwrap: &Path, folder: &Path) -> Command {
+    let mut argv = argv(false, None, &[folder]);
+    argv.extend(["--chdir", "/", "--", "/bin/chmod", "-R", "u+rwX"].map(OsString::from));
+    argv.push(folder.into());
+    bare(bwrap, argv)
+}
+
 impl Jail<'_> {
-    /// The arguments of bwrap that run `program` in the jail. Nothing of the host is there
-    /// but what is bound here.
-    fn argv(&self, network: bool, program: &Path, args: &[&str]) -> Vec<OsString> {
-        let mut argv = Vec::new();
+    /// The command of one npm step: the build's folders are writable and npm starts in the
+    /// sources.
+    pub(super) fn command(&self, network: bool, program: &Path, args: &[&str]) -> Command {
+        let folders = [&*self.work, &*self.home, &*self.packages];
+        self.start(network, &folders, &self.work, program, args)
+    }
+
+    /// Run `program` in `folder` of the jail with what npm gets from the service.
+    fn start(
+        &self,
+        network: bool,
+        writable: &[&Path],
+        folder: &Path,
+        program: &Path,
+        args: &[&str],
+    ) -> Command {
+        let install = self.tool.install.as_deref();
+        let mut argv = argv(network, install, writable);
         let mut add = |words: &[&dyn AsRef<OsStr>]| {
             argv.extend(words.iter().map(|word| word.as_ref().to_owned()));
         };
-        add(&[&"--unshare-user", &"--unshare-pid", &"--unshare-ipc"]);
-        add(&[&"--die-with-parent", &"--new-session", &"--clearenv"]);
-        if !network {
-            add(&[&"--unshare-net"]);
-        }
-        for path in ["/usr", "/bin", "/lib"] {
-            add(&[&"--ro-bind", &path, &path]);
-        }
-        for path in [
-            "/lib64",
-            "/etc/hosts",
-            "/etc/nsswitch.conf",
-            "/etc/ssl",
-            "/etc/ca-certificates",
-            "/etc/passwd",
-        ] {
-            add(&[&"--ro-bind-try", &path, &path]);
-        }
-        // Often a link into /run, so the file it names is bound under the usual name.
-        if let Ok(resolver) = fs::canonicalize("/etc/resolv.conf") {
-            add(&[&"--ro-bind", &resolver, &"/etc/resolv.conf"]);
-        }
-        add(&[&"--proc", &"/proc", &"--dev", &"/dev"]);
-        // Before the binds: a bound folder may lie below one of these.
-        for path in ["/tmp", "/home", "/root", "/run"] {
-            add(&[&"--tmpfs", &path]);
-        }
         let mut path = OsString::new();
-        if let Some(install) = &self.tool.install {
-            add(&[&"--ro-bind", install, install]);
+        if let Some(install) = install {
             path.push(install.join("bin"));
             path.push(":");
         }
         path.push(self.path);
-        for folder in [&self.work, &self.home, &self.packages] {
-            add(&[&"--bind", folder, folder]);
-        }
         // Files that are not there: no user or machine setting reaches the build. npm
         // refuses one path for both.
         let user = self.home.join("no-user-npmrc");
@@ -156,27 +198,18 @@ impl Jail<'_> {
         for (name, value) in env {
             add(&[&"--setenv", &name, &value]);
         }
-        add(&[&"--chdir", &self.work, &"--", &program]);
+        add(&[&"--chdir", &folder, &"--", &program]);
         for arg in args {
             add(&[arg]);
         }
-        argv
-    }
-
-    /// The command that runs `program` in the jail; bwrap itself gets no environment.
-    pub(super) fn command(&self, network: bool, program: &Path, args: &[&str]) -> Command {
-        let mut command = Command::new(self.bwrap);
-        command
-            .args(self.argv(network, program, args))
-            .env_clear()
-            .stdin(Stdio::null());
-        command
+        bare(self.bwrap, argv)
     }
 
     /// Start `node --version` in the jail, so that a fault of the jail or of its node is never
-    /// taken for a fault of the source.
+    /// taken for a fault of the source. It binds and enters nothing a build can change.
     pub(super) fn probe(&self, limit: Duration) -> Result<(), Failure> {
-        let mut command = self.command(false, Path::new("node"), &["--version"]);
+        let root = Path::new("/");
+        let mut command = self.start(false, &[], root, Path::new("node"), &["--version"]);
         let reason = match host_command::capture_task(&mut command, limit) {
             Ok(output) if output.status.success() => return Ok(()),
             Ok(output) => {

@@ -1,12 +1,9 @@
 //! The folders a build writes: whose they must be, and how they are removed again.
 
-use super::jail::Failure;
+use super::jail::{self, Failure};
 use crate::live_page::web_release::TEMPORARY;
-use std::{
-    fs, io,
-    os::unix::fs::{MetadataExt, PermissionsExt},
-    path::Path,
-};
+use pg_worker_core::host_command;
+use std::{fs, io, os::unix::fs::MetadataExt, path::Path, time::Duration};
 
 /// Refuse what stands where npm may write unless it is a real folder of `account`. Nothing
 /// there is accepted: the folder is made next.
@@ -25,31 +22,25 @@ pub(super) fn refuse_foreign(path: &Path, account: u32) -> Result<(), Failure> {
     }
 }
 
+/// One repair of rights may take this long.
+const GIVE_BACK_LIMIT: Duration = Duration::from_secs(60);
+
 /// Remove a folder a build wrote. The build may have taken the owner's rights away, so they are
-/// given back first, to real folders only and never through a link.
-pub(super) fn discard(path: &Path) -> io::Result<()> {
+/// given back first, in the jail: a walk on the host could follow a link that a process of the
+/// build, still ending, puts in the place of a folder.
+pub(super) fn discard(bwrap: &Path, path: &Path) -> io::Result<()> {
     if !fs::symlink_metadata(path)?.is_dir() {
         return fs::remove_file(path);
     }
-    let mut folders = vec![path.to_owned()];
-    while let Some(folder) = folders.pop() {
-        // What fails here shows when the folder is removed.
-        if let Ok(found) = fs::symlink_metadata(&folder) {
-            let mode = found.permissions().mode();
-            let _ = fs::set_permissions(&folder, fs::Permissions::from_mode(mode | 0o700));
-        }
-        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                folders.push(entry.path());
-            }
-        }
-    }
-    fs::remove_dir_all(path)
+    let folder = fs::canonicalize(path)?;
+    // Without a jail nothing is given back; what then stays is for the caller to report.
+    let _ = host_command::capture_task(&mut jail::give_back(bwrap, &folder), GIVE_BACK_LIMIT);
+    fs::remove_dir_all(folder)
 }
 
 /// Discard, and only say so when something stays: a leftover must not stop a publication.
-pub(super) fn discard_or_report(path: &Path) {
-    match discard(path) {
+pub(super) fn discard_or_report(bwrap: &Path, path: &Path) {
+    match discard(bwrap, path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             eprintln!(
@@ -62,11 +53,11 @@ pub(super) fn discard_or_report(path: &Path) {
 }
 
 /// Remove what stopped runs and builds left in the cache.
-pub(super) fn sweep(cache: &Path) -> io::Result<()> {
+pub(super) fn sweep(bwrap: &Path, cache: &Path) -> io::Result<()> {
     for entry in fs::read_dir(cache)? {
         let entry = entry?;
         if entry.file_name().to_string_lossy().starts_with(TEMPORARY) {
-            discard_or_report(&entry.path());
+            discard_or_report(bwrap, &entry.path());
         }
     }
     Ok(())
