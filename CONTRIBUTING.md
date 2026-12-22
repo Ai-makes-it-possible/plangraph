@@ -390,6 +390,8 @@ Completed Rust ports remove only their own Python waiver from
 `tools/new_code_decisions_index.txt` lists the OPERATOR decision ids a `Python-Edit` or allowlist
 line may cite; a new id takes effect only after its own index change has merged.
 D-7358 lets one pull request change up to ten Python lines when that is the only way to unblock a merge.
+D-7467 allows new TypeScript, Svelte and React files under `ui/` only. D-7473 allows added lines in the existing files
+`src/plangraph/web/*.js` for repairs of the present page; each still needs its allowlist line.
 Merge in-flight test entries additively so each active lane retains its own coverage.
 SPAWNER-RUST-PORT slice 2 also removes the stale doctor-source waiver retired by
 slice 1; its changelog fragment accounts for all four named Python waivers.
