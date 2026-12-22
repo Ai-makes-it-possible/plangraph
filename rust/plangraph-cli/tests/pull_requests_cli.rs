@@ -1,0 +1,109 @@
+//! The real command: which credential reaches `gh`, and what a broken token file leaves behind.
+#![cfg(unix)]
+use pg_worker_core::executable_test_support::write_ready_script;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+const FROM_FILE: &str = "credential-of-the-file";
+const FROM_ENVIRONMENT: &str = "credential-of-the-environment";
+/// Logs its arguments and credential variables, then answers both queries with empty pages.
+const GH: &str = r#"#!/bin/sh
+if [ -z "$GH_LOG" ]; then exit 0; fi
+printf '%s\n' "$*" >> "$GH_LOG/arguments"
+printf '%s|%s|%s|%s\n' "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_ENTERPRISE_TOKEN" "$GITHUB_ENTERPRISE_TOKEN" >> "$GH_LOG/credentials"
+empty='{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}'
+case "$*" in
+  *mergeQueue*) printf '{"data":{"repository":{"mergeQueue":{"entries":%s}}}}\n' "$empty" ;;
+  *) printf '{"data":{"repository":{"pullRequests":%s}}}\n' "$empty" ;;
+esac
+"#;
+
+fn run(home: &Path, token_file: Option<&Path>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    command
+        .args(["pull-requests", "--json", "--out", "out.json"])
+        .current_dir(home)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
+        .env("GH_LOG", home)
+        .env("PLANGRAPH_REPO", "owner/name");
+    for name in [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+    ] {
+        command.env(name, FROM_ENVIRONMENT);
+    }
+    if let Some(file) = token_file {
+        command.env("PLANGRAPH_GH_TOKEN_FILE", file);
+    }
+    command.output().unwrap()
+}
+
+fn home() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join(".local/state/plangraph/runs")).unwrap();
+    write_ready_script(home.path(), "gh", GH);
+    home
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+#[test]
+fn a_configured_token_file_is_the_only_credential_and_is_never_shown() {
+    let home = home();
+    let file = home.path().join("token.env");
+    fs::write(&file, format!("GH_TOKEN={FROM_FILE}\n")).unwrap();
+    let output = run(home.path(), Some(&file));
+    assert!(output.status.success(), "{output:?}");
+    let credentials = read(&home.path().join("credentials"));
+    assert!(!credentials.is_empty());
+    for line in credentials.lines() {
+        assert_eq!(line, format!("{FROM_FILE}||{FROM_FILE}|"));
+    }
+    for shown in [
+        read(&home.path().join("arguments")),
+        read(&home.path().join("out.json")),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    ] {
+        assert!(!shown.contains(FROM_FILE), "{shown}");
+    }
+}
+
+#[test]
+fn an_unreadable_token_file_is_an_error_that_keeps_the_last_good_content() {
+    let home = home();
+    let empty = home.path().join("empty.env");
+    fs::write(&empty, "# no token\n").unwrap();
+    let good = json!({"schema":1,"last_good_at":"2026-12-01T00:00:00Z",
+        "pull_requests":[{"number":7}]});
+    for file in [home.path().join("absent.env"), empty] {
+        fs::write(home.path().join("out.json"), good.to_string()).unwrap();
+        let output = run(home.path(), Some(&file));
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let written: Value = serde_json::from_str(&read(&home.path().join("out.json"))).unwrap();
+        assert_eq!(written["error"], "token file unreadable");
+        assert_eq!(written["pull_requests"], good["pull_requests"]);
+        assert_eq!(written["last_good_at"], good["last_good_at"]);
+    }
+    // No credential was borrowed to read the list anyway.
+    assert!(!home.path().join("arguments").exists());
+}
+
+#[test]
+fn without_a_token_file_the_environment_credential_is_used() {
+    let home = home();
+    let output = run(home.path(), None);
+    assert!(output.status.success(), "{output:?}");
+    let credentials = read(&home.path().join("credentials"));
+    assert!(credentials.starts_with(FROM_ENVIRONMENT), "{credentials}");
+}

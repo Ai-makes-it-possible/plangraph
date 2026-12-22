@@ -1,0 +1,145 @@
+use super::*;
+
+fn head(number: u64) -> String {
+    format!("{number:040x}")
+}
+
+#[test]
+fn checks_of_another_commit_than_the_listed_head_are_not_used() {
+    let mut world = World::new();
+    world.accept(HEAD);
+    world.github.pulls[0]["head"]["nodes"][0]["commit"]["oid"] = json!(BASE);
+    expect(&world, "unknown", json!("check runs"));
+}
+
+#[test]
+fn the_newest_report_counts_whatever_its_kind() {
+    let mut world = World::new();
+    world.accept(HEAD);
+    let check = |conclusion: &str, at: &str| {
+        json!({"__typename":"CheckRun","databaseId":900,"name":"ci-gate","status":"COMPLETED",
+            "conclusion":conclusion,"startedAt":at,"completedAt":at})
+    };
+    let status = |state: &str, at: &str| json!({"__typename":"StatusContext","context":"ci-gate","state":state,"createdAt":at});
+    let (early, late) = ("2026-12-02T01:00:00Z", "2026-12-02T02:00:00Z");
+    world.checks(json!([check("FAILURE", early), status("SUCCESS", late)]));
+    expect(&world, "decision_missing", Value::Null);
+    world.checks(json!([check("SUCCESS", early), status("FAILURE", late)]));
+    expect(&world, "check_failed", json!("ci-gate"));
+    world.checks(json!([status("FAILURE", early), check("SUCCESS", late)]));
+    expect(&world, "decision_missing", Value::Null);
+}
+
+#[test]
+fn sixty_open_pull_requests_need_at_most_ten_requests() {
+    let mut world = World::new();
+    world.github.pulls.clear();
+    for number in 1..=60 {
+        world.open(number, &head(number));
+        let index = number as usize - 1;
+        // Every head has more than one page of checks.
+        world.rollup(index, contexts(json!([passed(1, "first")]), Some("100")));
+        world.github.further.insert(
+            (head(number), "100".into()),
+            contexts(json!([failed(101, "last")]), None),
+        );
+    }
+    world.github.queue = (101..=250)
+        .map(|number| json!({"position":number - 100,"pullRequest":{"number":number}}))
+        .collect();
+    world.github.queue[149]["pullRequest"]["number"] = json!(60);
+    let rows = world.rows();
+    let requests = world.github.requests.lock().unwrap().len();
+    assert!(requests <= 10, "{requests} requests");
+    assert_eq!(rows.len(), 60);
+    assert_eq!(rows[0]["detail"], "last");
+    assert_eq!(rows[58]["waits_for"], "check_failed");
+    assert_eq!(rows[59]["waits_for"], "in_queue");
+    assert_eq!(rows[59]["queue_position"], 150);
+}
+
+#[test]
+fn checks_are_read_to_the_last_page() {
+    let mut world = World::new();
+    world.accept(HEAD);
+    world.rollup(0, contexts(json!([passed(1, "a")]), Some("100")));
+    for (after, next, report) in [
+        ("100", Some("200"), passed(2, "b")),
+        ("200", None, failed(3, "c")),
+    ] {
+        world
+            .github
+            .further
+            .insert((HEAD.into(), after.into()), contexts(json!([report]), next));
+    }
+    expect(&world, "check_failed", json!("c"));
+}
+
+#[test]
+fn a_merge_queue_answer_without_the_expected_form_is_an_error() {
+    for answer in [
+        json!({"data":{"repository":{"mergeQueue":null}}}),
+        json!({"data":{"repository":{"mergeQueue":{}}}}),
+        json!({"data":{"repository":{"mergeQueue":{"entries":{"nodes":[]}}}}}),
+        json!({"data":{"repository":{"mergeQueue":{"entries":{
+            "nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":null}}}}}}),
+        json!({"errors":[{"message":"x"}],"data":{"repository":{"mergeQueue":{"entries":{
+            "nodes":[],"pageInfo":{"hasNextPage":false}}}}}}),
+    ] {
+        let mut github = Recorded {
+            queue_answer: Some(answer.clone()),
+            ..Recorded::default()
+        };
+        assert!(merge_queue(&mut github, SLUG).is_err(), "{answer}");
+        let mut world = World::new();
+        world.github.queue_answer = Some(answer);
+        expect(&world, "unknown", json!("merge queue"));
+    }
+}
+
+#[test]
+fn a_list_node_without_the_expected_form_fails_the_list() {
+    for (field, value) in [
+        ("headRefOid", json!("short")),
+        ("isDraft", Value::Null),
+        ("mergeable", json!("MAYBE")),
+    ] {
+        let mut world = World::new();
+        world.set(field, value);
+        assert!(open_pulls(&mut world.github, SLUG).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn a_broken_record_only_concerns_the_pull_request_it_names() {
+    let (second, third, fourth) = (head(2), head(3), head(4));
+    let mut world = World::new();
+    world.open(2, &second);
+    world.open(3, &third);
+    world.open(4, &fourth);
+    world.accept(HEAD);
+    world.accept(&fourth);
+    // Cut off while naming the second head, and another run of the accepted fourth one.
+    world.raw_record("run-cut", &format!("{{\"head_sha\":\"{second}\",\"revi"));
+    world.raw_record("run-cut-accepted", &format!("{{\"head_sha\":\"{fourth}\""));
+    world.record(
+        "run-undated",
+        json!({"repo":SLUG,"reviews":[{"head":third,"verdict":"ACCEPT","head_acceptance":
+            {"head":third,"seat_runs":["run-seat"]}}]}),
+    );
+    world.raw_record("run-noise", "not json");
+    world.raw_record("run-array", "[]");
+    let listing = world.listing();
+    let waits: Vec<_> = listing
+        .rows
+        .iter()
+        .map(|row| (row["waits_for"].clone(), row["detail"].clone()))
+        .collect();
+    let decision = (json!("decision_missing"), Value::Null);
+    let unknown = (json!("unknown"), json!("review records"));
+    assert_eq!(
+        waits,
+        [decision.clone(), unknown.clone(), unknown, decision]
+    );
+    assert_eq!(listing.skipped, 5);
+}

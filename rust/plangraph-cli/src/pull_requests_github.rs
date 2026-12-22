@@ -1,0 +1,272 @@
+//! The open pull requests and the merge queue, read by paged GraphQL queries: one list query
+//! carries everything about a head, so no field of a row can come from another head.
+use crate::{ci_watch::github::Github, wait_ci::rollup::FAILED};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+/// Pull requests per list page, and commits per follow-up request for further checks.
+const PAGE: usize = 25;
+
+macro_rules! contexts {
+    () => {
+        "pageInfo{hasNextPage endCursor} nodes{__typename \
+         ... on CheckRun{name status conclusion startedAt completedAt databaseId} \
+         ... on StatusContext{context state createdAt}}"
+    };
+}
+const LIST: &str = concat!(
+    "query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){",
+    "pullRequests(states:OPEN,first:25,after:$after,orderBy:{field:CREATED_AT,direction:DESC}){",
+    "pageInfo{hasNextPage endCursor} nodes{",
+    "number title url body isDraft mergeable reviewDecision createdAt updatedAt ",
+    "author{__typename login} labels(first:100){nodes{name}} ",
+    "baseRefName baseRefOid headRefName headRefOid headRepository{nameWithOwner} ",
+    "history:commits(last:100){nodes{commit{message}}} ",
+    "head:commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){",
+    contexts!(),
+    "}}}}}",
+    "}}}}"
+);
+const QUEUE: &str = concat!(
+    "query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){",
+    "mergeQueue(branch:\"main\"){entries(first:100,after:$after){",
+    "pageInfo{hasNextPage endCursor} nodes{position pullRequest{number}}}}}}"
+);
+
+/// Per check name the newest report: when it was made, and whether it failed (`None`: running).
+pub(super) type Reports = BTreeMap<String, ((String, u64), Option<bool>)>;
+
+/// One open pull request as GitHub reported it in one answer.
+pub(super) struct Pull {
+    /// The fields the stored review rules read, in the shape of the REST pull request list.
+    pub rest: Value,
+    /// `None` while GitHub has not computed it.
+    pub mergeable: Option<bool>,
+    pub labels: Vec<String>,
+    pub review_decision: Value,
+    pub messages: Vec<String>,
+    /// The reports of exactly this head; `None` when they cannot be read.
+    pub checks: Option<Reports>,
+    /// The cursor of the checks still to read.
+    more: Option<String>,
+}
+
+/// The cursor of the following page; `None` when the page information has not the expected form.
+fn next(page: &Value) -> Option<Option<String>> {
+    if page["pageInfo"]["hasNextPage"].as_bool()? {
+        page["pageInfo"]["endCursor"]
+            .as_str()
+            .map(|cursor| Some(cursor.to_owned()))
+    } else {
+        Some(None)
+    }
+}
+
+/// Every node of the connection at `path` below `repository`; a page without the expected form
+/// is an error, never an empty page.
+fn connection(
+    gh: &mut dyn Github,
+    query: &str,
+    slug: &str,
+    path: &[&str],
+) -> Result<Vec<Value>, String> {
+    let (owner, name) = slug.split_once('/').ok_or("invalid repository")?;
+    let invalid = || "unexpected GraphQL answer".to_owned();
+    let mut nodes = Vec::new();
+    let mut after = None::<String>;
+    loop {
+        let mut variables = vec![("owner", owner), ("name", name)];
+        if let Some(after) = &after {
+            variables.push(("after", after));
+        }
+        let reply = gh.graphql(query, &variables)?;
+        if !reply["errors"].is_null() {
+            return Err(invalid());
+        }
+        let page = path
+            .iter()
+            .fold(&reply["data"]["repository"], |value, key| &value[*key]);
+        nodes.extend(
+            page["nodes"]
+                .as_array()
+                .ok_or_else(invalid)?
+                .iter()
+                .cloned(),
+        );
+        match next(page).ok_or_else(invalid)? {
+            Some(cursor) => after = Some(cursor),
+            None => return Ok(nodes),
+        }
+    }
+}
+
+/// Keep the newest report per name, whether it is a check run or a commit status.
+fn add(reports: &mut Reports, contexts: &Value) -> Option<Option<String>> {
+    for node in contexts["nodes"].as_array()? {
+        let text = |key: &str| node[key].as_str();
+        let (name, made, id, failed) = match text("__typename")? {
+            "CheckRun" => {
+                let failed = (text("status")? == "COMPLETED").then(|| {
+                    text("conclusion").is_some_and(|conclusion| {
+                        FAILED
+                            .iter()
+                            .any(|word| word.eq_ignore_ascii_case(conclusion))
+                    })
+                });
+                // A run that has not started yet is newer than every dated report.
+                let made = text("completedAt").or(text("startedAt")).unwrap_or("~");
+                let id = node["databaseId"].as_u64().unwrap_or_default();
+                (text("name")?, made, id, failed)
+            }
+            "StatusContext" => {
+                let failed = match text("state")? {
+                    "SUCCESS" => Some(false),
+                    "FAILURE" | "ERROR" => Some(true),
+                    _ => None,
+                };
+                (text("context")?, text("createdAt")?, 0, failed)
+            }
+            _ => return None,
+        };
+        let made = (made.to_owned(), id);
+        if reports.get(name).is_none_or(|(seen, _)| *seen <= made) {
+            reports.insert(name.to_owned(), (made, failed));
+        }
+    }
+    next(contexts)
+}
+
+/// The text at `pointer` of every node of a connection.
+fn strings(connection: &Value, pointer: &str) -> Vec<String> {
+    connection["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|node| node.pointer(pointer)?.as_str())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// One node of the list query; `None` when it has not the expected form.
+fn pull(node: &Value) -> Option<Pull> {
+    let number = node["number"].as_u64()?;
+    let head = node["headRefOid"]
+        .as_str()
+        .filter(|oid| oid.len() == 40 && oid.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
+    let mergeable = match node["mergeable"].as_str()? {
+        "MERGEABLE" => Some(true),
+        "CONFLICTING" => Some(false),
+        "UNKNOWN" => None,
+        _ => return None,
+    };
+    // The REST list names a bot `name[bot]`.
+    let author = node["author"]["login"].as_str().map(|login| {
+        let bot = node["author"]["__typename"] == "Bot";
+        format!("{login}{}", if bot { "[bot]" } else { "" })
+    });
+    let rest = json!({"number":number,"title":node["title"],"html_url":node["url"],
+        "user":{"login":author},"draft":node["isDraft"].as_bool()?,"body":node["body"],
+        "head":{"sha":head,"ref":node["headRefName"],
+            "repo":{"full_name":node["headRepository"]["nameWithOwner"]}},
+        "base":{"ref":node["baseRefName"],"sha":node["baseRefOid"]},
+        "created_at":node["createdAt"],"updated_at":node["updatedAt"]});
+    let commit = &node["head"]["nodes"][0]["commit"];
+    let (mut checks, mut more) = (None, None);
+    if commit["oid"] == head {
+        match commit.get("statusCheckRollup") {
+            Some(Value::Null) => checks = Some(Reports::new()),
+            Some(rollup) => {
+                let mut reports = Reports::new();
+                if let Some(cursor) = add(&mut reports, &rollup["contexts"]) {
+                    (checks, more) = (Some(reports), cursor);
+                }
+            }
+            None => {}
+        }
+    }
+    Some(Pull {
+        rest,
+        mergeable,
+        labels: strings(&node["labels"], "/name"),
+        review_decision: node["reviewDecision"].clone(),
+        messages: strings(&node["history"], "/commit/message"),
+        checks,
+        more,
+    })
+}
+
+/// Read the checks past the first page, for many heads in one request. A failed request leaves
+/// only the heads it asked about without checks.
+fn further_checks(gh: &mut dyn Github, slug: &str, pulls: &mut [Pull]) {
+    let Some((owner, name)) = slug.split_once('/') else {
+        return;
+    };
+    let mut open: Vec<usize> = (0..pulls.len())
+        .filter(|&index| pulls[index].more.is_some())
+        .collect();
+    while !open.is_empty() {
+        let batch: Vec<usize> = open.drain(..open.len().min(PAGE)).collect();
+        let mut query =
+            "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){".to_owned();
+        for (alias, &index) in batch.iter().enumerate() {
+            let oid = json!(pulls[index].rest["head"]["sha"]);
+            let after = json!(pulls[index].more);
+            query += &format!(
+                "c{alias}:object(oid:{oid}){{... on Commit{{statusCheckRollup{{\
+                 contexts(first:100,after:{after}){{"
+            );
+            query += contexts!();
+            query += "}}}}";
+        }
+        query += "}}";
+        let reply = gh
+            .graphql(&query, &[("owner", owner), ("name", name)])
+            .ok()
+            .filter(|reply| reply["errors"].is_null());
+        for (alias, &index) in batch.iter().enumerate() {
+            let pull = &mut pulls[index];
+            let cursor = reply.as_ref().and_then(|reply| {
+                let commit = &reply["data"]["repository"][format!("c{alias}")];
+                add(
+                    pull.checks.as_mut()?,
+                    &commit["statusCheckRollup"]["contexts"],
+                )
+            });
+            match cursor {
+                Some(cursor) => {
+                    if cursor.is_some() {
+                        open.push(index);
+                    }
+                    pull.more = cursor;
+                }
+                None => (pull.checks, pull.more) = (None, None),
+            }
+        }
+    }
+}
+
+/// All open pull requests with their heads' checks, or why the list cannot be read.
+pub(super) fn open_pulls(gh: &mut dyn Github, slug: &str) -> Result<Vec<Pull>, String> {
+    let unavailable = || "pull request list unavailable".to_owned();
+    let nodes = connection(gh, LIST, slug, &["pullRequests"]).map_err(|_| unavailable())?;
+    let mut pulls = nodes
+        .iter()
+        .map(pull)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(unavailable)?;
+    further_checks(gh, slug, &mut pulls);
+    Ok(pulls)
+}
+
+/// The merge queue of main: pull request number to its place.
+pub(super) fn merge_queue(gh: &mut dyn Github, slug: &str) -> Result<BTreeMap<u64, u64>, String> {
+    connection(gh, QUEUE, slug, &["mergeQueue", "entries"])?
+        .iter()
+        .map(|node| {
+            node["pullRequest"]["number"]
+                .as_u64()
+                .zip(node["position"].as_u64())
+                .ok_or_else(|| "invalid merge queue entry".into())
+        })
+        .collect()
+}

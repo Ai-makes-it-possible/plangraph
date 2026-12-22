@@ -14,17 +14,20 @@ The published data lists every open pull request with the one reason it waits fo
 
 The batch brief. Decisions taken by the writer:
 
-- Order: `in_queue`, `draft`, `conflict`, `check_failed`, `finding_open`, `review_missing`, `checks_running`, `decision_missing`. `unknown` names the query whose failure leaves the order open. A failed commit listing only falls back to the body for `items`.
+- Order: `in_queue`, `draft`, `conflict`, `check_failed`, `finding_open`, `review_missing`, `checks_running`, `decision_missing`. `unknown` names the query whose failure leaves the order open.
+- All open pull requests are read by one paged GraphQL query (25 per page) with the head, `mergeable`, draft, labels, review decision, the newest 100 commit messages (for `items`) and the status rollup of exactly that head; checks past 100 are read for up to 25 heads per request. 60 open pull requests need at most 10 requests.
+- Each row also carries `mergeable` (boolean or null), `labels` and `review_decision`.
 - A review is complete by the two existing rules: an exact-head ACCEPT receipt that the accept gate still counts (`ready.rs`), or a passing stored approval of the head or an ancestor (`review_gate.rs`) with one reviewer family outside the writers (D-7449) and at most 300 changed lines after it.
 - `finding_open` needs a REQUEST_CHANGES of exactly this head and no exact-head acceptance. Its count is the distinct HIGH and MED lines of the seat answers, or null when no answer is stored.
-- The queue place is read by GraphQL through the existing `gh` client; REST does not report it.
-- Checks are all check runs and commit statuses of the head, the newest report per name.
-- `mergeable` still being computed gives `unknown` (`mergeability`), never `decision_missing`.
+- The queue place is read by GraphQL through the existing `gh` client, every page of it; an answer without the expected form is an error, never an empty queue (a branch without a merge queue included).
+- Checks are all check runs and commit statuses of the head; per name the newest report by its time counts, whatever its kind.
+- While `mergeable` is still being computed the reason is decided from the rest and the row says `mergeable: null`.
+- A run record that cannot be used is charged only to the heads it names (`unknown`, `review records`, unless that head has an exact-head acceptance); every such record is counted in the file's `warnings` (`{"code":"unreadable_run_records","count":n}`).
 - `detail` is a string or null. `head` is the commit, `base` the branch name.
 
 ## State and ownership
 
-The command writes only `--out`, by a temporary file in the same folder and a rename, mode 0644. `GH_TOKEN` comes from `PLANGRAPH_GH_TOKEN_FILE` and is never stored. All GitHub calls share a 60 second limit. When the list cannot be read the previous rows and `last_good_at` are kept, `error` is set and the exit code is 1.
+The command writes only `--out`, by a temporary file in the same folder and a rename, mode 0644. When `PLANGRAPH_GH_TOKEN_FILE` is set, `gh` gets only the token of that file, never one of the environment or its stored login; an unreadable file or one without `GH_TOKEN=` is an error like an unreadable list. The token is never stored, printed or passed as an argument. All GitHub calls share a 60 second limit. When the list cannot be read the previous rows and `last_good_at` are kept, `error` is set and the exit code is 1.
 
 ## Call paths
 
@@ -32,11 +35,11 @@ E1. `rust/plangraph-cli/src/main.rs` verb `pull-requests` into `pull_requests::r
 
 ## Reuse
 
-`rust/plangraph-cli/src/ci_watch/github.rs::Gh`; `oversight/checks/ready.rs` receipts; `review_gate.rs` check; `review_part_report.rs` findings; `wait_ci_rollup.rs` failed conclusions; `rust/worker-core/src/review_text.rs::completed_seat_verdict`; `atomic::stage_replacement`.
+`rust/plangraph-cli/src/ci_watch/github.rs::Gh`; `oversight/checks/ready.rs` receipts; `review_gate.rs` check; `review_part_report.rs` findings; `wait_ci_rollup.rs` failed conclusions; `rust/worker-core/src/review_text.rs::completed_seat_verdict`; `atomic::stage_replacement`. The queries are in `pull_requests_github.rs`, the stored reviews in `pull_requests_reviews.rs`.
 
 ## Tests
 
-`cargo test -p plangraph-cli --lib pull_requests`: one test per waits_for code through `collect` with recorded answers and real stored records, two order tests inside the in_queue, draft and conflict cases, `one_failed_query_leaves_only_its_pull_request_unknown`, `an_unreadable_list_keeps_the_last_good_one_and_its_time`, `an_interrupted_write_leaves_the_old_file`.
+`cargo test -p plangraph-cli --lib pull_requests`: one test per waits_for code through `collect` with recorded answers and real stored records, two order tests inside the in_queue, draft and conflict cases, `one_failed_query_leaves_only_its_pull_request_unknown`, `an_unreadable_list_keeps_the_last_good_one_and_its_time`, `an_interrupted_write_leaves_the_old_file`, and `pull_requests::tests::repairs`. `--test pull_requests_cli` drives the built command for the token file.
 
 ## Non-goals
 

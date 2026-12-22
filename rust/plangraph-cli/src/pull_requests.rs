@@ -2,15 +2,10 @@
 use crate::{
     atomic,
     ci_watch::github::{self, Gh, Github},
-    oversight::checks::ready,
-    review::{gate, part_report},
-    wait_ci::rollup::FAILED,
 };
 use chrono::{SecondsFormat, Utc};
 use pg_worker_core::{
     redact::redact,
-    review_split::SeatVerdict,
-    review_text,
     run::record::{normalize_item_key, valid_item_key},
 };
 use serde_json::{json, Value};
@@ -19,136 +14,21 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Mutex,
-    },
     time::{Duration, Instant},
 };
+
+#[path = "pull_requests_github.rs"]
+mod listing;
+#[path = "pull_requests_reviews.rs"]
+mod reviews;
+use listing::Pull;
+use reviews::{Reviews, Store};
 
 const USAGE: &str = "usage: plangraph pull-requests [--json] [--out PATH]";
 /// All GitHub calls of one collection share this limit.
 const TIME_LIMIT: Duration = Duration::from_secs(60);
-const WORKERS: usize = 8;
-const QUEUE: &str = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){\
-mergeQueue(branch:\"main\"){entries(first:100){nodes{position pullRequest{number}}}}}}";
 
 type Env = BTreeMap<String, String>;
-type Client<'a> = dyn Fn() -> Box<dyn Github> + Sync + 'a;
-
-/// What the stored reviews say about the heads of the listed pull requests.
-#[derive(Default)]
-struct Reviews {
-    /// Heads accepted on exactly that commit.
-    accepted: BTreeSet<String>,
-    /// Heads a stored approval of an ancestor still covers.
-    covered: BTreeSet<String>,
-    /// Heads a review asked to change, with the number of open HIGH and MED when it is known.
-    changes: BTreeMap<String, Option<usize>>,
-}
-
-/// Where the stored reviews live and which accept gate counts them.
-struct Store<'a> {
-    home: &'a Path,
-    repo: &'a Path,
-    env: &'a Env,
-}
-
-impl Store<'_> {
-    fn read(&self, slug: &str, pulls: &[Value]) -> Result<Reviews, String> {
-        let accept_dir = self.env.get("PG_LAND_ACCEPT_DIR").map(Path::new);
-        let single = self.env.get("PG_LAND_SINGLE_SEAT").map(String::as_str);
-        let mut reviews = Reviews {
-            accepted: ready::accepted_heads(self.home, slug, pulls, accept_dir, single)?,
-            ..Reviews::default()
-        };
-        let mut heads = BTreeSet::new();
-        for pull in pulls {
-            let Some(head) = pull["head"]["sha"].as_str() else {
-                continue;
-            };
-            heads.insert(head);
-            let base = pull["base"]["sha"].as_str().unwrap_or_default();
-            match gate::approved(self.repo, head, base) {
-                Some(reviewed) if reviewed == head => reviews.accepted.insert(reviewed),
-                Some(_) => reviews.covered.insert(head.to_owned()),
-                None => false,
-            };
-        }
-        self.changes(&heads, &mut reviews.changes)?;
-        Ok(reviews)
-    }
-
-    /// REQUEST_CHANGES answers of review seats, and the rounds a native writer recorded.
-    fn changes(
-        &self,
-        heads: &BTreeSet<&str>,
-        changes: &mut BTreeMap<String, Option<usize>>,
-    ) -> Result<(), String> {
-        let root = self.home.join(".local/state/plangraph/runs");
-        let runs = fs::read_dir(root).map_err(|_| "run records unavailable")?;
-        let mut findings = BTreeMap::<String, BTreeSet<String>>::new();
-        for run in runs.flatten() {
-            let Some(record) = read_json(&run.path().join("record.json")) else {
-                continue;
-            };
-            for round in record["reviews"].as_array().into_iter().flatten() {
-                let head = round["head"].as_str().unwrap_or_default();
-                if round["verdict"] == "REQUEST_CHANGES" && heads.contains(head) {
-                    changes.entry(head.to_owned()).or_default();
-                }
-            }
-            let head = record["head_sha"].as_str().unwrap_or_default();
-            if record["role"] != "review" || !heads.contains(head) {
-                continue;
-            }
-            let answer = review_text::record_answer(&record).unwrap_or_default();
-            let verdict =
-                review_text::completed_seat_verdict(&record, &answer).map(|d| d.verdict());
-            if verdict != Some(SeatVerdict::RequestChanges) {
-                continue;
-            }
-            changes.entry(head.to_owned()).or_default();
-            findings.entry(head.to_owned()).or_default().extend(
-                part_report::findings(&record)
-                    .into_iter()
-                    .filter(|(level, _)| level != "LOW")
-                    .map(|(_, line)| line),
-            );
-        }
-        for (head, lines) in findings {
-            if !lines.is_empty() {
-                changes.insert(head, Some(lines.len()));
-            }
-        }
-        Ok(())
-    }
-}
-
-fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
-}
-
-/// The merge queue of main: pull request number to its place.
-fn merge_queue(gh: &mut dyn Github, slug: &str) -> Result<BTreeMap<u64, u64>, String> {
-    let (owner, name) = slug.split_once('/').ok_or("invalid repository")?;
-    let reply = gh.graphql(QUEUE, &[("owner", owner), ("name", name)])?;
-    let repository = &reply["data"]["repository"];
-    if !reply["errors"].is_null() || !repository.is_object() {
-        return Err("merge queue unavailable".into());
-    }
-    repository["mergeQueue"]["entries"]["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|node| {
-            node["pullRequest"]["number"]
-                .as_u64()
-                .zip(node["position"].as_u64())
-                .ok_or_else(|| "invalid merge queue entry".into())
-        })
-        .collect()
-}
 
 #[derive(Debug, PartialEq, Eq)]
 struct Wait {
@@ -163,58 +43,9 @@ fn wait(code: &'static str, detail: impl Into<Option<String>>) -> Wait {
     }
 }
 
-/// The checks of one head: the failed names, how many are done and how many there are.
-fn checks(gh: &mut dyn Github, head: &str) -> Result<(Vec<String>, usize, usize), &'static str> {
-    let runs = gh
-        .pages(
-            &format!("commits/{head}/check-runs?filter=latest&per_page=100"),
-            Some("check_runs"),
-        )
-        .map_err(|_| "check runs")?;
-    let statuses = gh
-        .pages(&format!("commits/{head}/statuses?per_page=100"), None)
-        .map_err(|_| "commit statuses")?;
-    // Per name: the newest report decides. `None` is still running.
-    let mut newest = BTreeMap::<&str, (u64, Option<bool>)>::new();
-    for run in &runs {
-        let name = run["name"].as_str().unwrap_or("?");
-        let id = run["id"].as_u64().unwrap_or_default();
-        let failed = (run["status"] == "completed").then(|| {
-            run["conclusion"]
-                .as_str()
-                .is_some_and(|conclusion| FAILED.contains(&conclusion))
-        });
-        if newest.get(name).is_none_or(|(seen, _)| *seen <= id) {
-            newest.insert(name, (id, failed));
-        }
-    }
-    // The status list is newest first.
-    for status in &statuses {
-        let failed = match status["state"].as_str() {
-            Some("success") => Some(false),
-            Some("failure" | "error") => Some(true),
-            _ => None,
-        };
-        newest
-            .entry(status["context"].as_str().unwrap_or("?"))
-            .or_insert((0, failed));
-    }
-    let failed = newest
-        .iter()
-        .filter(|(_, (_, failed))| *failed == Some(true))
-        .map(|(name, _)| (*name).to_owned())
-        .collect();
-    let done = newest
-        .values()
-        .filter(|(_, failed)| failed.is_some())
-        .count();
-    Ok((failed, done, newest.len()))
-}
-
 /// The first reason that holds; `Err` names the query whose failure leaves it open.
 fn reason(
-    gh: &mut dyn Github,
-    pull: &Value,
+    pull: &Pull,
     number: u64,
     queue: &Result<BTreeMap<u64, u64>, String>,
     reviews: &Result<Reviews, String>,
@@ -224,26 +55,33 @@ fn reason(
             return Ok(wait("in_queue", place.to_string()));
         }
     }
-    if pull["draft"] == true {
+    if pull.rest["draft"] == true {
         return Ok(wait("draft", None));
     }
     if queue.is_err() {
         return Err("merge queue");
     }
-    let detail = gh
-        .value(&format!("pulls/{number}"))
-        .map_err(|_| "pull request")?;
-    if detail["mergeable"] == false {
+    if pull.mergeable == Some(false) {
         return Ok(wait("conflict", None));
     }
-    let head = pull["head"]["sha"].as_str().ok_or("pull request head")?;
-    let (failed, done, total) = checks(gh, head)?;
+    let checks = pull.checks.as_ref().ok_or("check runs")?;
+    let failed: Vec<_> = checks
+        .iter()
+        .filter(|(_, (_, failed))| *failed == Some(true))
+        .map(|(name, _)| name.as_str())
+        .take(5)
+        .collect();
     if !failed.is_empty() {
-        let names: Vec<_> = failed.into_iter().take(5).collect();
-        return Ok(wait("check_failed", names.join(", ")));
+        return Ok(wait("check_failed", failed.join(", ")));
     }
+    let head = pull.rest["head"]["sha"]
+        .as_str()
+        .ok_or("pull request head")?;
     let reviews = reviews.as_ref().map_err(|_| "review records")?;
     if !reviews.accepted.contains(head) {
+        if reviews.unreadable.contains(head) {
+            return Err("review records");
+        }
         if let Some(open) = reviews.changes.get(head) {
             return Ok(wait("finding_open", open.map(|count| count.to_string())));
         }
@@ -251,17 +89,19 @@ fn reason(
             return Ok(wait("review_missing", None));
         }
     }
-    if total == 0 || done < total {
+    let done = checks
+        .values()
+        .filter(|(_, failed)| failed.is_some())
+        .count();
+    if checks.is_empty() || done < checks.len() {
+        let total = checks.len();
         return Ok(wait("checks_running", format!("{done} of {total}")));
-    }
-    if detail["mergeable"] != true {
-        return Err("mergeability");
     }
     Ok(wait("decision_missing", None))
 }
 
 /// Keys of `Plan-Item:` lines, else the keys the body mentions.
-fn items(messages: &[Value], body: &str) -> Vec<String> {
+fn items(messages: &[String], body: &str) -> Vec<String> {
     fn trailers(text: &str, keys: &mut BTreeSet<String>) {
         for line in text.lines() {
             let Some(value) = line.strip_prefix("Plan-Item:") else {
@@ -275,11 +115,8 @@ fn items(messages: &[Value], body: &str) -> Vec<String> {
         valid_item_key(&key).then_some(key)
     }
     let mut keys = BTreeSet::new();
-    for commit in messages {
-        trailers(
-            commit["commit"]["message"].as_str().unwrap_or_default(),
-            &mut keys,
-        );
+    for message in messages {
+        trailers(message, &mut keys);
     }
     if keys.is_empty() {
         trailers(body, &mut keys);
@@ -312,90 +149,103 @@ fn public(text: &str, home: &Path) -> String {
     }
 }
 
+/// The published row of one pull request.
 fn row(
-    gh: &mut dyn Github,
-    pull: &Value,
+    pull: &Pull,
     home: &Path,
     queue: &Result<BTreeMap<u64, u64>, String>,
     reviews: &Result<Reviews, String>,
 ) -> Value {
-    let number = pull["number"].as_u64().unwrap_or_default();
-    let commits = gh.pages(&format!("pulls/{number}/commits?per_page=100"), None);
-    let found = items(
-        commits.as_deref().unwrap_or(&[]),
-        pull["body"].as_str().unwrap_or_default(),
-    );
-    let Wait { code, detail } = reason(gh, pull, number, queue, reviews)
+    let rest = &pull.rest;
+    let number = rest["number"].as_u64().unwrap_or_default();
+    let found = items(&pull.messages, rest["body"].as_str().unwrap_or_default());
+    let Wait { code, detail } = reason(pull, number, queue, reviews)
         .unwrap_or_else(|query| wait("unknown", query.to_owned()));
+    let labels: Vec<_> = pull
+        .labels
+        .iter()
+        .map(|label| public(label, home))
+        .collect();
     json!({
         "number": number,
-        "title": public(pull["title"].as_str().unwrap_or_default(), home),
-        "url": pull["html_url"],
-        "author": pull["user"]["login"],
+        "title": public(rest["title"].as_str().unwrap_or_default(), home),
+        "url": rest["html_url"],
+        "author": rest["user"]["login"],
         "items": found,
-        "head": pull["head"]["sha"],
-        "base": pull["base"]["ref"],
-        "opened_at": pull["created_at"],
-        "updated_at": pull["updated_at"],
+        "head": rest["head"]["sha"],
+        "base": rest["base"]["ref"],
+        "opened_at": rest["created_at"],
+        "updated_at": rest["updated_at"],
+        "mergeable": pull.mergeable,
+        "labels": labels,
+        "review_decision": pull.review_decision,
         "waits_for": code,
         "detail": detail.map(|detail| public(&detail, home)),
         "queue_position": queue.as_ref().ok().and_then(|queue| queue.get(&number)),
     })
 }
 
+/// The rows of one collection and how many run records it had to leave out.
+struct Listing {
+    rows: Vec<Value>,
+    skipped: usize,
+}
+
 /// All open pull requests, or why the list itself cannot be read.
 fn collect(
-    client: &Client<'_>,
+    gh: &mut dyn Github,
     slug: &str,
     home: &Path,
     reviews: impl FnOnce(&[Value]) -> Result<Reviews, String>,
-) -> Result<Vec<Value>, String> {
-    let mut gh = client();
-    let pulls = gh
-        .pages("pulls?state=open&per_page=100", None)
-        .map_err(|_| "pull request list unavailable")?;
-    let queue = merge_queue(gh.as_mut(), slug);
-    let reviews = reviews(&pulls);
-    let next = AtomicUsize::new(0);
-    let rows = Mutex::new(vec![Value::Null; pulls.len()]);
-    std::thread::scope(|scope| {
-        for _ in 0..WORKERS.min(pulls.len()) {
-            scope.spawn(|| {
-                let mut gh = client();
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(pull) = pulls.get(index) else {
-                        break;
-                    };
-                    let row = row(gh.as_mut(), pull, home, &queue, &reviews);
-                    rows.lock().unwrap_or_else(|e| e.into_inner())[index] = row;
-                }
-            });
-        }
-    });
-    Ok(rows.into_inner().unwrap_or_else(|e| e.into_inner()))
+) -> Result<Listing, String> {
+    let pulls = listing::open_pulls(gh, slug)?;
+    let queue = listing::merge_queue(gh, slug);
+    let rest: Vec<_> = pulls.iter().map(|pull| pull.rest.clone()).collect();
+    let reviews = reviews(&rest);
+    Ok(Listing {
+        rows: pulls
+            .iter()
+            .map(|pull| row(pull, home, &queue, &reviews))
+            .collect(),
+        skipped: reviews.map_or(0, |reviews| reviews.skipped.len()),
+    })
+}
+
+/// The previously written output, when it is readable.
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
 /// A failed list keeps the last good one and says since when it was good.
 fn document(
-    listing: Result<Vec<Value>, String>,
+    listing: Result<Listing, String>,
     previous: Option<Value>,
     repository: &str,
     now: &str,
 ) -> Value {
     let previous = previous.unwrap_or(Value::Null);
-    let (rows, last_good, error) = match listing {
-        Ok(rows) => (json!(rows), json!(now), Value::Null),
+    let kept = |field: &str| {
+        previous[field]
+            .as_array()
+            .map_or_else(|| json!([]), |list| json!(list))
+    };
+    let (rows, warnings, last_good, error) = match listing {
+        Ok(Listing { rows, skipped }) => {
+            let warnings = match skipped {
+                0 => json!([]),
+                count => json!([{"code":"unreadable_run_records","count":count}]),
+            };
+            (json!(rows), warnings, json!(now), Value::Null)
+        }
         Err(error) => (
-            previous["pull_requests"]
-                .as_array()
-                .map_or_else(|| json!([]), |rows| json!(rows)),
+            kept("pull_requests"),
+            kept("warnings"),
             previous["last_good_at"].clone(),
             json!(error),
         ),
     };
     json!({"schema":1,"generated_at":now,"repository":repository,"last_good_at":last_good,
-        "error":error,"pull_requests":rows})
+        "error":error,"warnings":warnings,"pull_requests":rows})
 }
 
 /// Replace `path` by a complete file the web server may read, or leave it as it was.
@@ -412,21 +262,33 @@ fn replace(path: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> i
     })
 }
 
-/// The token file of `render.env` provides `GH_TOKEN` to `gh`; it is never printed or stored.
-fn load_token(env: &Env) {
-    if env.contains_key("GH_TOKEN") {
-        return;
-    }
-    let token = env
+/// The token of `PLANGRAPH_GH_TOKEN_FILE`, when that is set. No error names the file's content.
+fn token(env: &Env) -> Result<Option<String>, String> {
+    let Some(file) = env
         .get("PLANGRAPH_GH_TOKEN_FILE")
-        .and_then(|file| fs::read_to_string(file).ok())
+        .filter(|file| !file.is_empty())
+    else {
+        return Ok(None);
+    };
+    fs::read_to_string(file)
+        .ok()
         .and_then(|text| {
             text.lines()
-                .find_map(|line| line.strip_prefix("GH_TOKEN=").map(str::to_owned))
-        });
-    if let Some(token) = token {
-        std::env::set_var("GH_TOKEN", token);
-    }
+                .find_map(|line| line.trim().strip_prefix("GH_TOKEN="))
+                .map(|token| token.trim_matches(['"', '\'']).to_owned())
+        })
+        .filter(|token| !token.is_empty())
+        .map(Some)
+        .ok_or_else(|| "token file unreadable".into())
+}
+
+/// Leave `gh` no other credential: with these set it reads neither another variable nor its
+/// stored login, whichever host it addresses.
+fn use_only(token: &str) {
+    std::env::remove_var("GITHUB_TOKEN");
+    std::env::remove_var("GITHUB_ENTERPRISE_TOKEN");
+    std::env::set_var("GH_TOKEN", token);
+    std::env::set_var("GH_ENTERPRISE_TOKEN", token);
 }
 
 fn repository(env: &Env, repo: &Path) -> Result<String, String> {
@@ -455,21 +317,19 @@ fn execute(args: &[String]) -> Result<i32, String> {
     let home = PathBuf::from(env.get("HOME").ok_or("missing home")?);
     let repo = Path::new(".");
     let slug = repository(&env, repo)?;
-    load_token(&env);
-    let deadline = Instant::now() + TIME_LIMIT;
-    let client = {
-        let slug = slug.clone();
-        move || -> Box<dyn Github> {
-            github::set_deadline(deadline);
-            Box::new(Gh { repo: slug.clone() })
-        }
-    };
     let store = Store {
         home: &home,
         repo,
         env: &env,
     };
-    let listing = collect(&client, &slug, &home, |pulls| store.read(&slug, pulls));
+    let listing = token(&env).and_then(|token| {
+        if let Some(token) = token {
+            use_only(&token);
+        }
+        github::set_deadline(Instant::now() + TIME_LIMIT);
+        let mut gh = Gh { repo: slug.clone() };
+        collect(&mut gh, &slug, &home, |pulls| store.read(&slug, pulls))
+    });
     let code = i32::from(listing.is_err());
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
     // A bare file name has an empty parent, which the staging directory treats as `.`.
