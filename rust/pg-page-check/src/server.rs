@@ -1,0 +1,226 @@
+//! Serve only the probe's artifacts and collect progress from the browser.
+
+use serde_json::Value;
+use std::{
+    fs,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    path::Path,
+    process::Child,
+    time::{Duration, Instant},
+};
+
+const MAX_HEADER: u64 = 8192;
+const MAX_REPORT: usize = 1024 * 1024;
+
+pub(super) struct Server {
+    listener: TcpListener,
+    prefix: String,
+    last: String,
+    projects: u32,
+    result: Option<Vec<String>>,
+}
+
+impl Server {
+    /// Bind the loopback port and generate a fresh URL capability for this probe.
+    pub(super) fn bind() -> io::Result<Self> {
+        let mut random = [0_u8; 16];
+        fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+        let prefix = random.iter().fold(String::from("/"), |mut prefix, byte| {
+            use std::fmt::Write;
+            write!(prefix, "{byte:02x}").expect("append to String");
+            prefix
+        });
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
+        Ok(Self {
+            listener,
+            prefix,
+            last: "browser startup".into(),
+            projects: 0,
+            result: None,
+        })
+    }
+
+    /// Use a private path on the ephemeral loopback port.
+    pub(super) fn url(&self) -> io::Result<String> {
+        Ok(format!(
+            "http://{}{}/index.html",
+            self.listener.local_addr()?,
+            self.prefix
+        ))
+    }
+
+    /// Wait for the result or report the last probe step seen before failure.
+    pub(super) fn collect(
+        &mut self,
+        root: &Path,
+        browser: &mut Child,
+        limit: Option<Duration>,
+    ) -> io::Result<Vec<String>> {
+        let started = Instant::now();
+        loop {
+            let budget =
+                limit.unwrap_or_else(|| Duration::from_secs(60 + 15 * u64::from(self.projects)));
+            let remaining = budget.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "browser probe timed out after {} s at {}",
+                        budget.as_secs(),
+                        self.last
+                    ),
+                ));
+            }
+            match self.listener.accept() {
+                Ok((mut connection, _)) => {
+                    // Dropped/preconnected sockets are common in Chromium.
+                    let _ = self.request(
+                        root,
+                        &mut connection,
+                        Instant::now() + remaining.min(Duration::from_millis(500)),
+                    );
+                    if let Some(result) = self.result.take() {
+                        return Ok(result);
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if let Some(status) = browser.try_wait()? {
+                        return Err(io::Error::other(format!(
+                            "browser exited ({status}) at {}",
+                            self.last
+                        )));
+                    }
+                    std::thread::sleep(remaining.min(Duration::from_millis(10)));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// Dispatch exact relative paths and reject oversized or ambiguous requests.
+    fn request(&mut self, root: &Path, connection: &mut TcpStream, end: Instant) -> io::Result<()> {
+        let mut input = BufReader::new(Request {
+            stream: connection,
+            end,
+        });
+        let mut headers = Vec::new();
+        loop {
+            let n = input
+                .by_ref()
+                .take(MAX_HEADER.saturating_sub(headers.len() as u64))
+                .read_until(b'\n', &mut headers)?;
+            if n == 0 || headers.len() as u64 >= MAX_HEADER {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid probe request headers",
+                ));
+            }
+            if headers.ends_with(b"\r\n\r\n") {
+                break;
+            }
+        }
+        let mut lines = std::str::from_utf8(&headers)
+            .unwrap_or_default()
+            .split("\r\n");
+        let mut request = lines.next().unwrap_or_default().split_whitespace();
+        let method = request.next().unwrap_or_default();
+        let path = request
+            .next()
+            .and_then(|path| path.strip_prefix(&self.prefix))
+            .and_then(|path| path.strip_prefix('/'));
+        let reply = match (method, path) {
+            ("GET", Some("index.html")) => Some((
+                "text/html; charset=utf-8",
+                fs::read(root.join("index.html"))?,
+            )),
+            ("GET", Some("kg-export.json")) => {
+                Some(("application/json", fs::read(root.join("kg-export.json"))?))
+            }
+            ("GET", Some(path))
+                if matches!(
+                    path.split('?').next(),
+                    Some(
+                        "cytoscape.min.js"
+                            | "elk.bundled.js"
+                            | "lib/cytoscape.min.js"
+                            | "lib/elk.bundled.js"
+                    )
+                ) =>
+            {
+                let asset = path.split('?').next().expect("asset path");
+                Some(("text/javascript", fs::read(root.join(asset))?))
+            }
+            ("POST", Some(kind @ ("progress" | "result"))) => {
+                let length = lines
+                    .find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .filter(|length| *length <= MAX_REPORT)
+                    .ok_or(io::ErrorKind::InvalidData)?;
+                let mut body = vec![0; length];
+                input.read_exact(&mut body)?;
+                if kind == "result" {
+                    self.result = Some(serde_json::from_slice(&body)?);
+                } else {
+                    let value: Value = serde_json::from_slice(&body)?;
+                    self.last = value["label"]
+                        .as_str()
+                        .unwrap_or("unknown step")
+                        .chars()
+                        .filter(|ch| !ch.is_control())
+                        .take(200)
+                        .collect();
+                    if let Some(count) = value["projects"]
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                    {
+                        self.projects = count;
+                    }
+                }
+                Some(("text/plain", Vec::new()))
+            }
+            _ => None,
+        };
+        let (status, mime, body) = match reply {
+            Some((mime, body)) => ("200 OK", mime, body),
+            None => ("404 Not Found", "text/plain", Vec::new()),
+        };
+        let connection = input.into_inner();
+        connection.stream.set_write_timeout(Some(
+            end.saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1)),
+        ))?;
+        write!(
+            connection.stream,
+            "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )?;
+        connection.stream.write_all(&body)
+    }
+}
+
+struct Request<'a> {
+    stream: &'a mut TcpStream,
+    end: Instant,
+}
+
+impl Read for Request<'_> {
+    /// Apply one deadline across all reads, even for a client sending partial requests.
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.end.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(remaining))?;
+        self.stream.read(bytes)
+    }
+}
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;

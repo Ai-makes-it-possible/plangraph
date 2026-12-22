@@ -49,7 +49,7 @@ runs it at 1440x900, 1024x768 and 390x844 unless the line names a size.
 - Purpose: see the structure (projects, phases, tasks, dependencies) and find what blocks what.
 - Shows: projects as boxes, phases inside them, tasks inside phases; edges for dependencies; cross-project dependencies as stubs that
   name the target; state colour; badges for operator-waiting, claimed and in-review. Without a saved view, it opens and fits the project with the most unfinished items, with ties resolved by project name.
-  Its phases start closed unless it has a single phase.
+  Its phases start closed unless it has a single phase. A shared selection opens and fits its own project. Items with an empty phase name appear under “No phase”.
 - Does: select (click a task), expand or collapse (click a project or phase header), pan, zoom, focus (from search, tree, Needs you,
   Activity or a details link), and deselect (Escape or a click on empty canvas).
 - Viewport rules (these define "no layout jumps"):

@@ -118,7 +118,7 @@
         var pKeys = ph.keys || [];
         var phMatch = !filtering || pKeys.some(function (k) { return matches(vm.items.get(k)); });
         if (matchMode === "hide" && filtering && !phMatch) return;
-        var phLabel = ph.name + " ▾ " + ph.total + " task" + (ph.total === 1 ? "" : "s") + " · " + ph.done + " done";
+        var phLabel = (ph.name || "No phase") + " ▾ " + ph.total + " task" + (ph.total === 1 ? "" : "s") + " · " + ph.done + " done";
 
         if (isPhCol) {
           putNode({

@@ -15,7 +15,6 @@
   var projectSignatures = {}, projectLayouts = {}, syncTimer = null, syncPromise = null, syncResolve = null;
   var initialViewportDone = false, positionsApplied = false;
   var closing = null, laidOutState = null;
-
   var ctx = {
     get cy() { return cy; }, set cy(v) { cy = v; }, vm: function () { return currentVM; }, ui: function () { return currentUI; },
     sync: function (immediate) { return sync(immediate); }, selectNode: function (key) { return selectNode(key); }, isPhone: function () { return isPhone(); }, get container() { return typeof document !== "undefined" && document.getElementById ? document.getElementById("cy") : null; }, set container(v) {}
@@ -124,7 +123,7 @@
     return syncPromise;
   }
 
-  function runSync(focus) {
+  function runSync(jump) {
     syncTimer = null;
     if (!cy || !currentVM || !currentUI) {
       if (syncResolve) { syncResolve(); syncResolve = null; syncPromise = null; }
@@ -133,12 +132,12 @@
     var epoch = PlanUI.LayoutService.bumpEpoch(), uiState = currentUI.get();
     var effectiveUI = uiState;
     if (isPhone()) {
-      var focus = uiState.focusProject, cProjs = new Set(uiState.collapsedProjects || []);
-      if (focus === "all") {
+      var focusProject = uiState.focusProject, cProjs = new Set(uiState.collapsedProjects || []);
+      if (focusProject === "all") {
         (currentVM.projects || []).forEach(function (p) { cProjs.add(p.name); });
         effectiveUI = Object.assign({}, uiState, { collapsedProjects: cProjs });
-      } else if (focus) {
-        (currentVM.projects || []).forEach(function (p) { if (p.name !== focus) cProjs.add(p.name); });
+      } else if (focusProject) {
+        (currentVM.projects || []).forEach(function (p) { if (p.name !== focusProject) cProjs.add(p.name); });
         effectiveUI = Object.assign({}, uiState, { collapsedProjects: cProjs });
       }
     }
@@ -191,7 +190,7 @@
       var dur = (initialViewportDone && uiState.settings && uiState.settings.animate !== false && !reducedMotion) ? 250 : 0;
       var opened = PlanUI.openingBox(laidOutState, effectiveUI, stacked);
       laidOutState = effectiveUI;
-      var moveDuration = opened || closing || focus ? 0 : dur;
+      var moveDuration = opened || closing || jump ? 0 : dur;
       cy.batch(function () {
         cy.nodes().forEach(function (n) {
           if (!n.isParent() && stacked[n.id()]) {
@@ -204,7 +203,7 @@
       });
       positionsApplied = true;
       if (!initialViewportDone) setInitialViewport();
-      else if (opened && !focus) fitOpened(opened, dur);
+      else if (opened && !jump) fitOpened(opened, dur);
       else if (closing && closing.point && stacked[closing.id]) {
         cy.stop(true);
         var stub = cy.getElementById(closing.id).renderedPosition();
@@ -260,7 +259,8 @@
         if (isPhone() && (!inset || !inset.bottom)) inset = { top: 0, bottom: 120, left: 0, right: 0 };
         if (b) {
           var v = PlanUI.panZoomFor(b, PlanUI.freshCanvasSize(cy), z, inset);
-          cy.stop(true).animate({ pan: v.pan, zoom: v.zoom }, { duration: 250 });
+          if (typeof cy.stop === "function") cy.stop(true);
+          cy.animate({ pan: v.pan, zoom: v.zoom }, { duration: 250 });
         } else {
           var node = cy.getElementById("t:" + key);
           if (!node.length) node = cy.getElementById(key);
@@ -292,7 +292,7 @@
       if (currentVM && currentUI && currentVM.items.get(k)) currentUI.set("focusProject", currentVM.items.get(k).project);
     });
     on("tap", "node.phase-compound, node.phase-collapsed", function (evt) {
-      var d = evt.target.data(); if (!d || !d.project || !d.phase || !currentUI || !inHeader(evt)) return;
+      var d = evt.target.data(); if (!d || !d.project || d.phase == null || !currentUI || !inHeader(evt)) return;
       var k = d.project + "|" + d.phase, c = new Set(currentUI.get("collapsedPhases") || []);
       if (c.has(k)) c.delete(k);
       else { closing = { id: "phc:" + k, point: evt.renderedPosition }; c.add(k); }

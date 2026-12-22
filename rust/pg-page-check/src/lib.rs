@@ -1,13 +1,14 @@
 //! Check the viewport of a rendered plan page in headless Chromium.
 
 mod probe;
+mod server;
 
 use std::{
     env, fs,
     io::{self, Error},
     path::{Path, PathBuf},
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    process::{Command, Stdio},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// An exact CDN coordinate and the corresponding vendored files.
@@ -30,7 +31,10 @@ pub const GRAPH_LIBRARIES: [GraphLibrary; 2] = [
         licence: "LICENSE.elkjs",
     },
 ];
-const RESULT_START: &str = r#"<script id="pg-page-check-result" type="application/json">"#;
+const ASSETS: [&[u8]; 2] = [
+    include_bytes!("../../../vendor/cytoscape.min.js"),
+    include_bytes!("../../../vendor/elk.bundled.js"),
+];
 
 /// A temporary directory removed even when a check fails.
 pub struct Scratch(PathBuf);
@@ -106,26 +110,36 @@ pub fn browser(explicit: Option<PathBuf>) -> io::Result<PathBuf> {
         })
 }
 
+/// Browser launch options shared by the standalone CLI and the renderer test.
+#[derive(Default)]
+pub struct Options {
+    pub no_sandbox: bool,
+    pub timeout: Option<Duration>,
+}
+
 /// Run the page probe at the requested viewport and return one string per fault.
 pub fn check(page: &Path, browser: &Path, width: u32, height: u32) -> io::Result<Vec<String>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    check_with_options(page, browser, width, height, &Options::default())
+}
+
+/// Serve the fixture while Chromium checks it in real time.
+pub fn check_with_options(
+    page: &Path,
+    browser: &Path,
+    width: u32,
+    height: u32,
+    options: &Options,
+) -> io::Result<Vec<String>> {
     let scratch = Scratch::new()?;
     let mut html = fs::read_to_string(page)?;
-    let cwd_vendor = env::current_dir()?.join("vendor");
-    let vendor = if cwd_vendor.is_dir() {
-        cwd_vendor
-    } else {
-        root.join("vendor")
-    };
-    for library in GRAPH_LIBRARIES {
-        let asset = vendor.join(library.file);
+    for (library, asset) in GRAPH_LIBRARIES.iter().zip(ASSETS) {
         if html.contains(library.url) {
-            fs::copy(asset, scratch.path().join(library.file))?;
+            fs::write(scratch.path().join(library.file), asset)?;
             html = html.replace(library.url, library.file);
         } else if html.contains(&format!(r#"src="lib/{}?v="#, library.file)) {
             let local = scratch.path().join("lib");
             fs::create_dir_all(&local)?;
-            fs::copy(asset, local.join(library.file))?;
+            fs::write(local.join(library.file), asset)?;
         } else {
             return Err(Error::other(format!(
                 "page does not reference {}",
@@ -133,44 +147,44 @@ pub fn check(page: &Path, browser: &Path, width: u32, height: u32) -> io::Result
             )));
         }
     }
-    html = html.replacen(
-        "<head>",
-        &format!("<head><script>{}</script>", probe::SCRIPT),
-        1,
+    if !html.contains("<head>") {
+        return Err(Error::other("page is missing its head element"));
+    }
+    let script = format!(
+        "<head><script>const probeSize = [{width},{height}];{}</script>",
+        probe::SCRIPT
     );
-    let page = scratch.path().join("index.html");
-    fs::write(&page, html)?;
+    html = html.replacen("<head>", &script, 1);
+    fs::write(scratch.path().join("index.html"), html)?;
     fs::write(
         scratch.path().join("kg-export.json"),
         r#"{"enabled":false}"#,
     )?;
-    let output = Command::new(browser)
-        .args([
-            "--headless",
-            "--disable-gpu",
-            "--run-all-compositor-stages-before-draw",
-            "--virtual-time-budget=15000",
-            "--dump-dom",
-        ])
+
+    let mut server = server::Server::bind()?;
+    let mut command = Command::new(browser);
+    command.args([
+        "--headless",
+        "--disable-gpu",
+        "--disable-background-networking",
+    ]);
+    if options.no_sandbox {
+        command.arg("--no-sandbox");
+    }
+    let mut child = command
         .arg(format!("--window-size={width},{height}"))
         .arg(format!(
             "--user-data-dir={}",
             scratch.path().join("profile").display()
         ))
-        .arg(format!("file://{}", page.display()))
-        .output()
+        .arg(server.url()?)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
         .map_err(|error| Error::other(format!("run Chromium {}: {error}", browser.display())))?;
-    let dom = String::from_utf8_lossy(&output.stdout);
-    let json = dom
-        .split_once(RESULT_START)
-        .and_then(|(_, rest)| rest.split_once("</script>"))
-        .map(|(json, _)| json)
-        .ok_or_else(|| {
-            Error::other(format!(
-                "browser probe did not finish ({}): {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ))
-        })?;
-    serde_json::from_str(json).map_err(Error::other)
+    let result = server.collect(scratch.path(), &mut child, options.timeout);
+    let _ = child.kill();
+    child.wait()?;
+    result
 }

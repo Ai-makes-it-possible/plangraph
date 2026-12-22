@@ -170,7 +170,7 @@
   function collapsePhase() {
     var V = PlanUI.app.vm, k = PP.state.selected;
     var rec = k && V.items.get(k);
-    if (!rec || !rec.phase) return;
+    if (!rec || rec.phase == null) return;
     var next = new Set(ui.get("collapsedPhases"));
     next.add(rec.project + "|" + rec.phase);
     ui.set("collapsedPhases", next);

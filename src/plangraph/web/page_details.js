@@ -136,7 +136,7 @@
       return;
     }
     body.appendChild(PP.el("p", "dp-crumb",
-      [rec.project, rec.phase, rec.title || key].filter(Boolean).join(" › ")));
+      [rec.project, rec.phase || "No phase", rec.title || key].filter(Boolean).join(" › ")));
 
     var head = PP.el("div", "details-head");
     head.appendChild(PP.el("h2", null, key));

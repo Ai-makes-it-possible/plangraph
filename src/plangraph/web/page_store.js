@@ -207,7 +207,13 @@
     if (PAGE_NAMES.indexOf(page) < 0) page = state.view || def.view;
     if (!state.page && !state.view && extras.n) page = "needs";
     else if (!state.page && !state.view && extras.t) page = "table";
-    return Object.assign(PlanUI.startingClusters(vm, state), {
+    var clusters = PlanUI.startingClusters(vm, state);
+    var selected = vm.items.get(state.sel);
+    var reveal = selected && PlanUI.revealPatch(vm, clusters, selected.key);
+    if (selected && state.focusProject && state.focusProject !== selected.project) {
+      state.focusProject = selected.project;
+    }
+    return Object.assign(clusters, reveal, {
       page: page, view: page === "graph" || page === "table" ? page : (state.view || def.view),
       sel: state.sel || null,
       query: state.query || (extras.t && PlanUI.tableUrlDecode ? PlanUI.tableUrlDecode(extras.t).search : ""), expanded: state.expanded || def.expanded,
