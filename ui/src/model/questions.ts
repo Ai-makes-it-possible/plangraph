@@ -87,6 +87,25 @@ export function questionsOf(items: Item[], now: number): Question[] {
     .sort((a, b) => b.blocked.length - a.blocked.length || top(b) - top(a) || asked(a) - asked(b) || a.item.key.localeCompare(b.item.key))
 }
 
+/** A day is over once it has passed in UTC. */
+export const isOver = (deadline: string, now: number) => deadline < new Date(now).toISOString().slice(0, 10)
+
+/**
+ * What happens when the owner does not answer, as a sentence and shorter for the list; null when the
+ * question does not say. `known`: the saved answers have been read and hold none for it.
+ */
+export function unanswered({ item, parts }: Question, known: boolean, now: number): { sentence: string; short: string } | null {
+  const { choices } = item
+  const taken = choices?.options.find((option) => option.id === choices.default)?.label
+  if (!taken) return parts.noDefault ? { sentence: `Without your answer this waits: ${parts.noDefault}`, short: "No answer: it waits" } : null
+  const by = choices!.deadline
+  if (!by) return { sentence: `Without your answer: ${taken}.`, short: `No answer: ${taken}` }
+  if (known && isOver(by, now)) {
+    return { sentence: `No answer came by ${by}, so this was taken: ${taken}. You can still change it.`, short: `Taken after ${by}: ${taken}` }
+  }
+  return { sentence: `Without your answer by ${by}: ${taken}.`, short: `No answer by ${by}: ${taken}` }
+}
+
 /** The three parts of the page. Only what `waiting` holds is counted in the menu. */
 export function sections(questions: Question[], answers: ReadonlyMap<string, unknown> | undefined) {
   const open = questions.filter((q) => !answers?.has(q.item.key))

@@ -5,7 +5,7 @@ import type { GroupsFile } from "@/data/groups"
 import type { Owner } from "@/data/useOwner"
 import { plural } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
-import { projectOf, sections, type Question } from "@/model/questions"
+import { projectOf, sections, unanswered, type Question } from "@/model/questions"
 import { age, Deadline } from "./questionWords"
 
 interface Props {
@@ -27,9 +27,11 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
 
   const list = (label: string, found: Question[], line?: (q: Question) => React.ReactNode) => (
     <ul aria-label={label} className="flex flex-col gap-2">
-      {found.map((question) => (
-        <Row key={question.item.key} question={question} groups={groups} now={now} line={line?.(question)} />
-      ))}
+      {found.map((question) => {
+        const answer = owner.state?.answers.get(question.item.key)
+        const otherwise = answer && !answer.itemChanged ? null : unanswered(question, owner.state !== null && !answer, now)
+        return <Row key={question.item.key} question={question} groups={groups} now={now} otherwise={otherwise?.short} line={line?.(question)} />
+      })}
     </ul>
   )
 
@@ -69,7 +71,15 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
   )
 }
 
-function Row({ question, groups, now, line }: { question: Question; groups: GroupsFile; now: number; line?: React.ReactNode }) {
+interface RowProps {
+  question: Question
+  groups: GroupsFile
+  now: number
+  otherwise?: string
+  line?: React.ReactNode
+}
+
+function Row({ question, groups, now, otherwise, line }: RowProps) {
   const { item, blocked } = question
   return (
     <li data-testid="question" data-key={item.key}>
@@ -86,6 +96,11 @@ function Row({ question, groups, now, line }: { question: Question; groups: Grou
           <Deadline day={item.choices?.deadline ?? null} now={now} />
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
         </span>
+        {otherwise && (
+          <span data-testid="otherwise" className="text-sm [overflow-wrap:anywhere]">
+            {otherwise}
+          </span>
+        )}
         {line && <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{line}</span>}
       </a>
     </li>

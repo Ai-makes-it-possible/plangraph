@@ -79,7 +79,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
         {item.choices?.blocks && <p className="text-sm [overflow-wrap:anywhere]">It holds up: {item.choices.blocks}</p>}
       </section>
 
-      <AnswerForm question={question} owner={owner} answers={answers} />
+      <AnswerForm question={question} owner={owner} answers={answers} now={now} />
 
       <References question={question} index={index} plan={plan} groups={groups} />
 
