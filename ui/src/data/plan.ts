@@ -121,7 +121,7 @@ function readChoices(value: unknown): Choices | null {
     deadline: deadline && isDay(deadline) ? deadline : null,
     blocks: text(value.blocks),
     refs: Array.isArray(value.refs) ? strings(value.refs) : null,
-    multiple: typeof value.multiple === "boolean" ? value.multiple : null,
+    multiple: value.multiple === undefined || value.multiple === null ? null : value.multiple === true,
   }
 }
 

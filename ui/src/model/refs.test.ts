@@ -7,7 +7,7 @@ describe("the lines under Decision parts:", () => {
   const parts = (...lines: string[]) => decisionParts(["The question.", "", "Decision parts:", ...lines].join("\n"))
 
   test("each form is read and the block is not part of the text", () => {
-    expect(parts("Ref: item:alpha:A", "Ref: #3", "", "No default: it is a matter of taste.", "Several answers: yes", "Live: read 2030-01-02T10:00:00.5+01:00 the gate log")).toEqual({
+    expect(parts("Ref: item:alpha:A", "Ref: #3", "No default: it is a matter of taste.", "Several answers: yes", "Live: read 2030-01-02T10:00:00.5+01:00 the gate log")).toEqual({
       body: "The question.",
       refs: ["item:alpha:A", "#3"],
       noDefault: "it is a matter of taste.",
@@ -27,9 +27,32 @@ describe("the lines under Decision parts:", () => {
     }
   })
 
-  test("without the heading all is text; the last heading starts the block", () => {
+  test("without the heading all is text", () => {
     expect(decisionParts("Ref: #3\nLive: no")).toEqual({ body: "Ref: #3\nLive: no", refs: [], noDefault: null, several: false, live: null })
-    expect(decisionParts("Decision parts:\nare named below.\nDecision parts:\nLive: no")).toMatchObject({ body: "Decision parts:\nare named below.", live: { read: false } })
+  })
+
+  test("the block ends at the first blank line, and what follows is text", () => {
+    expect(parts("Live: no", "  ", "Ref: #3", "Several answers: yes")).toEqual({
+      body: "The question.\n\nRef: #3\nSeveral answers: yes",
+      refs: [],
+      noDefault: null,
+      several: false,
+      live: { read: false },
+    })
+  })
+
+  test("a second heading makes all lines count as missing", () => {
+    expect(parts("Ref: #3", "Live: no", "", "More text.", "", "Decision parts:", "No default: a")).toEqual({
+      body: "The question.\n\nMore text.",
+      refs: [],
+      noDefault: null,
+      several: false,
+      live: null,
+    })
+  })
+
+  test("the same reference twice counts once", () => {
+    expect(parts("Ref: #3", "Ref: #3", "Live: no")).toMatchObject({ refs: ["#3"], live: { read: false } })
   })
 })
 

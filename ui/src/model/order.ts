@@ -9,8 +9,8 @@ export function fullOrder(items: Item[], groups: GroupsFile, order: Order | null
   const saved = order !== null && order.seq > 0
   const listed = saved ? order.order : orderRows(all, null, groups).map((r) => r.name)
   const known = new Set(listed)
-  // What a saved order lacks follows by name; what only the start value names is kept at the end.
-  const rest = saved ? all.map((r) => r.name).sort((a, b) => a.localeCompare(b)) : (order?.order ?? [])
+  // What a saved order lacks follows by the name shown; what only the start value names is kept at the end.
+  const rest = saved ? [...all].sort((a, b) => a.label.localeCompare(b.label)).map((r) => r.name) : (order?.order ?? [])
   return [...listed, ...rest.filter((name) => !known.has(name))]
 }
 

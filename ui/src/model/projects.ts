@@ -33,14 +33,14 @@ export function projectRows(items: Item[], groups: GroupsFile, withHidden = fals
   return [...rows.values()]
 }
 
-/** A saved order first and the rest by name; without one, the order of groups.json, then most open items, then name. */
+/** A saved order first and the rest by the name shown; without one, the order of groups.json, then most open items, then name. */
 export function orderRows(rows: ProjectRow[], saved: string[] | null, groups: GroupsFile): ProjectRow[] {
   const place = new Map(saved?.map((name, i) => [name, i]))
   const rank = (name: string) => place.get(name) ?? place.size
   const given = (name: string) => groups.projects.get(name)?.order ?? Number.MAX_SAFE_INTEGER
   return [...rows].sort((a, b) =>
     saved
-      ? rank(a.name) - rank(b.name) || a.name.localeCompare(b.name)
+      ? rank(a.name) - rank(b.name) || a.label.localeCompare(b.label)
       : given(a.name) - given(b.name) || b.open - a.open || a.label.localeCompare(b.label),
   )
 }

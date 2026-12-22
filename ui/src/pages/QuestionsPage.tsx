@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState, type RefObject } from "react"
 import { Button } from "@/components/ui/button"
 import type { GroupsFile } from "@/data/groups"
 import type { Owner } from "@/data/useOwner"
@@ -13,11 +13,17 @@ interface Props {
   groups: GroupsFile
   owner: Owner
   now: number
+  /** The question whose page was open last. */
+  cameFrom: RefObject<string | null>
 }
 
-export function QuestionsPage({ questions, groups, owner, now }: Props) {
-  const [unfolded, setUnfolded] = useState(false)
+export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props) {
   const { waiting, answered, notReady } = sections(questions, owner.state?.answers)
+  const [unfolded, setUnfolded] = useState(() => notReady.some((q) => q.item.key === cameFrom.current))
+  useEffect(() => {
+    if (cameFrom.current === null) return
+    document.querySelector<HTMLElement>(`[data-testid="question"][data-key="${CSS.escape(cameFrom.current)}"] a`)?.focus()
+  }, [cameFrom])
 
   const list = (label: string, found: Question[], line?: (q: Question) => React.ReactNode) => (
     <ul aria-label={label} className="flex flex-col gap-2">
@@ -31,11 +37,12 @@ export function QuestionsPage({ questions, groups, owner, now }: Props) {
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 py-4 sm:px-6 sm:py-8">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Questions</h1>
-        <p data-testid="waiting-count" className="mt-1 text-sm text-muted-foreground">
-          {plural(waiting.length, "question waits", "questions wait")} for your answer
-        </p>
-        {owner.failure && !owner.state && (
-          <p className="mt-1 text-sm text-muted-foreground">Saved answers could not be read, so an answered question may stand here as open.</p>
+        {owner.state ? (
+          <p data-testid="waiting-count" className="mt-1 text-sm text-muted-foreground">
+            {plural(waiting.length, "question waits", "questions wait")} for your answer
+          </p>
+        ) : (
+          <p className="mt-1 text-sm text-muted-foreground">It is not known which questions are answered.</p>
         )}
       </header>
       {list("Waiting for your answer", waiting)}

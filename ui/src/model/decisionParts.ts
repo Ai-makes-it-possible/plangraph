@@ -3,9 +3,9 @@ import { isDay } from "@/data/plan"
 /** Whether the question was read from the running system, and when. */
 export type Live = { read: false } | { read: true; at: string; source: string }
 
-/** The lines at the end of a description under "Decision parts:". */
+/** The lines of a description under "Decision parts:". */
 export interface DecisionParts {
-  /** The description without the block. */
+  /** The description without the lines of the block. */
   body: string
   refs: string[]
   /** Why there is no default. */
@@ -28,8 +28,18 @@ function readLive(line: string): Live | null {
 /** A doubled, unknown or broken line counts as missing. */
 export function decisionParts(description: string): DecisionParts {
   const lines = description.split(/\r?\n/)
-  const at = lines.map((line) => line.trim()).lastIndexOf(HEADING)
-  const block = at < 0 ? [] : lines.slice(at + 1).map((line) => line.trim())
+  const trimmed = lines.map((line) => line.trim())
+  const headings = trimmed.flatMap((line, at) => (line === HEADING ? [at] : []))
+  /** A block runs from its heading to the first blank line, which it takes along. */
+  const taken = new Set<number>()
+  for (const heading of headings) {
+    for (let at = heading; at < lines.length; at++) {
+      taken.add(at)
+      if (!trimmed[at]) break
+    }
+  }
+  // With a second heading no line counts.
+  const block = headings.length === 1 ? trimmed.filter((line, at) => line && at > headings[0]! && taken.has(at)) : []
   /** The one line that starts so; null when there is none or more than one. */
   const only = (start: string) => {
     const found = block.filter((line) => line.startsWith(start))
@@ -37,7 +47,7 @@ export function decisionParts(description: string): DecisionParts {
   }
   const live = only("Live:")
   return {
-    body: (at < 0 ? description : lines.slice(0, at).join("\n")).trim(),
+    body: lines.filter((_, at) => !taken.has(at)).join("\n").trim(),
     refs: [...new Set(block.flatMap((line) => /^Ref:\s*(\S.*)$/.exec(line)?.[1] ?? []))],
     noDefault: /^No default:\s*(\S.*)$/.exec(only("No default:") ?? "")?.[1] ?? null,
     several: only("Several answers:") === "Several answers: yes",

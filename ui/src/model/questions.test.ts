@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest"
 import type { Answer } from "@/data/owner"
-import { noGroups, readGroups } from "@/data/groups"
 import { readPlan } from "@/data/plan"
 import { answerable, questionsOf, sections } from "./questions"
 
@@ -25,7 +24,7 @@ const item = (id: string, state: string, extra: Record<string, unknown> = {}, de
 })
 
 const read = (items: object[]) => readPlan({ items }).items
-const list = (items: object[], groups = noGroups()) => questionsOf(read(items), groups, NOW)
+const list = (items: object[]) => questionsOf(read(items), NOW)
 const keys = (items: object[]) => list(items).map((q) => q.item.id)
 
 describe("T1: the questions", () => {
@@ -42,18 +41,13 @@ describe("T1: the questions", () => {
     expect(listed.sort()).toEqual(["LANE", "Q", "TASK"])
   })
 
-  test("a hidden project asks nothing", () => {
-    const groups = readGroups({ schema: 1, groups: [], projects: [{ project: "secret", hidden: true }] })
-    expect(list([item("Q", "open", ready, [], "secret")], groups)).toEqual([])
-  })
-
   test("blocked items count once, through gates and goals and around a circle, never past a closed one", () => {
     const [q] = list([
       item("Q", "open", ready, ["C"]),
       item("A", "open", { priority: 2 }, ["Q"]),
       item("GATE", "open", { kind: "gate" }, ["Q"]),
       item("GOAL", "open", { kind: "goal" }, ["GATE"]),
-      item("B", "claimed", { priority: 9 }, ["GOAL", "A"]),
+      item("B", "claimed", { priority: 9 }, ["GOAL"]),
       item("C", "open", { priority: 2 }, ["B"]),
       item("OFF", "cancelled", {}, ["Q"]),
       item("BEHIND-OFF", "open", {}, ["OFF"]),
@@ -147,6 +141,7 @@ describe("what a question lacks to be ready", () => {
       "pr #4",
       "pr pr:sheds#9",
     ])
+    expect(refs({ description: "As in item:OTHER and item:beta:B-1." })).toEqual(["item item:OTHER", "item item:beta:B-1"])
     expect(missing({ description: parts("Ref: https://elsewhere.invalid/x", "Live: no") })).toEqual(["no reference"])
     expect(missing({ choices: { ...choices, refs: [] } })).toEqual(["no reference"])
   })
@@ -157,5 +152,8 @@ describe("what a question lacks to be ready", () => {
     expect(multiple({ description: parts("Several answers: yes") })).toBe(true)
     expect(multiple({ choices: { ...choices, multiple: false }, description: parts("Several answers: yes") })).toBe(false)
     expect(multiple({ choices: { ...choices, multiple: true } })).toBe(true)
+    // Any other value of the field is not a yes, and the line does not stand in for it.
+    expect(multiple({ choices: { ...choices, multiple: "yes" }, description: parts("Several answers: yes") })).toBe(false)
+    expect(multiple({ choices: { ...choices, multiple: null }, description: parts("Several answers: yes") })).toBe(true)
   })
 })

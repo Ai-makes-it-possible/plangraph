@@ -19,6 +19,7 @@ D-7464 (new interface in React), D-7480 (saving through his login). The write pa
 - A question is an item of the plan file with `waits_on_operator` true, a state other than `done` and `cancelled`, and a kind other than `decision`. In the plan file of 2026-12-22 these are 89 lanes, 56 operator tasks and 39 questions; 109 decision records are not listed, because they wait for nobody.
 - `choices` (options with id, label and consequence, default, deadline, blocks, and later refs) comes from the plan file as `src/plangraph/keeper/item_fields.py::parse_choices` stores it.
 - Answers come from `GET /next/api/state`, never from the browser's storage. Only what is not confirmed yet is kept in the browser, per item: chosen options, text, and once "Save" was pressed the whole request with its `request_id`. It is deleted after `saved: true`. After a reload an unconfirmed request is repeated unchanged.
+- The time of a reading from the running system (the line `Live: read <time> <source>` of a description) may be up to two minutes in the future, because clocks differ.
 - `ui/src/data/owner.ts` comes from `PG-PROJECT-PRIORITY`, which is built first. This item does not change it.
 
 ## Call paths

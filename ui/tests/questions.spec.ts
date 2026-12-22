@@ -344,7 +344,7 @@ test("where the path does not answer it says so; without a clipboard the text st
   await radio(page, "Green").click()
   await button(page, "Copy answer").click()
   await expect(page.getByLabel("Copy this text")).toHaveValue(`${COLOUR}\nOptions: green\n`)
-  await expect(count(page)).toHaveText("2")
+  await expect(count(page)).toHaveCount(0)
   await noSidewaysOverflow(page)
   await touchTargets(page)
 })

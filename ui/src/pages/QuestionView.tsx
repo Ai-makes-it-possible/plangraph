@@ -1,4 +1,5 @@
 import { ArrowLeft } from "lucide-react"
+import { useEffect, useRef } from "react"
 import type { GroupsFile } from "@/data/groups"
 import type { PlanFile } from "@/data/plan"
 import type { Answers } from "@/data/useAnswers"
@@ -28,6 +29,8 @@ interface Props {
 export function QuestionView({ question, index, plan, groups, owner, answers, now }: Props) {
   const { item, parts, blocked, missing } = question
   const here = { page: "questions", key: item.key } as const
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => heading.current?.focus(), [])
   return (
     <article data-testid="question-view" className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-3 py-4 sm:px-6 sm:py-8">
       <a href={hrefOf({ page: "questions", key: null })} className={`${LINK} flex min-h-10 items-center gap-1.5 self-start text-sm text-muted-foreground hover:underline`}>
@@ -40,7 +43,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
           <Deadline day={item.choices?.deadline ?? null} now={now} />
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
         </p>
-        <h1 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{item.title || item.id}</h1>
+        <h1 ref={heading} tabIndex={-1} className={`${LINK} text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl`}>{item.title || item.id}</h1>
         {parts.live?.read && (
           <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
             Checked {day(parts.live.at)} UTC, {parts.live.source}

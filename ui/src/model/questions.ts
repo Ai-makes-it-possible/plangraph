@@ -76,13 +76,13 @@ export function describeQuestion(item: Item, index: ItemIndex, now: number): Que
   }
 }
 
-/** What waits for the owner: the most blocking first, then the highest priority behind it, the older, the key. */
-export function questionsOf(items: Item[], groups: GroupsFile, now: number): Question[] {
+/** What waits for the owner, also in hidden projects: the most blocking first, then the highest priority behind it, the older, the key. */
+export function questionsOf(items: Item[], now: number): Question[] {
   const index = indexItems(items)
   const top = (q: Question) => q.blocked[0]?.priority ?? 0
   const asked = (q: Question) => instant(q.item.createdAt) || Number.MAX_SAFE_INTEGER
   return items
-    .filter((item) => waitsForOwner(item) && !groups.projects.get(item.project)?.hidden)
+    .filter(waitsForOwner)
     .map((item) => describeQuestion(item, index, now))
     .sort((a, b) => b.blocked.length - a.blocked.length || top(b) - top(a) || asked(a) - asked(b) || a.item.key.localeCompare(b.item.key))
 }

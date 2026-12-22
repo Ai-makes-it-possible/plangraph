@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react"
+import { useEffect, useMemo, useRef, type RefObject } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
@@ -91,10 +91,16 @@ export function App() {
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
   const now = useNow(60_000)
   const { items: asked, learn } = useNewerQuestions(plan?.items ?? NO_ITEMS)
-  const questions = useMemo(() => (plan && data.groups ? questionsOf(asked, groups, now) : null), [plan, asked, data.groups, groups, now])
+  const questions = useMemo(() => (plan && data.groups ? questionsOf(asked, now) : null), [plan, asked, data.groups, now])
   const answers = useAnswers(owner, learn)
-  // Before the saved answers are read, the number would count answered questions too.
-  const waiting = questions && owner.known ? sections(questions, owner.state?.answers).waiting.length : null
+  // Until the saved answers have been read once, the number would count answered questions too.
+  const waiting = questions && owner.state ? sections(questions, owner.state?.answers).waiting.length : null
+  /** The question that was open last, while the pages of the questions are. */
+  const cameFrom = useRef<string | null>(null)
+  useEffect(() => {
+    if (route.page !== "questions") cameFrom.current = null
+    else if (route.key !== null) cameFrom.current = route.key
+  }, [route])
   // The old page's address becomes the address of the item in its project.
   const oldKey = route.page === "item" ? route.key : null
   useEffect(() => {
@@ -120,7 +126,7 @@ export function App() {
       }
     >
       <div className="flex h-full flex-col">
-        <Page {...{ route, data, plan, asked, groups, owner, answers, questions, now }} />
+        <Page {...{ route, data, plan, asked, groups, owner, answers, questions, now, cameFrom }} />
       </div>
     </Shell>
   )
@@ -138,9 +144,10 @@ interface PageProps {
   answers: Answers
   questions: Question[] | null
   now: number
+  cameFrom: RefObject<string | null>
 }
 
-function Page({ route, data, plan, asked, groups, owner, answers, questions, now }: PageProps) {
+function Page({ route, data, plan, asked, groups, owner, answers, questions, now, cameFrom }: PageProps) {
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
@@ -171,7 +178,7 @@ function Page({ route, data, plan, asked, groups, owner, answers, questions, now
           <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} />
         ) : route.page === "questions" ? (
           route.key === null ? (
-            <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} />
+            <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} cameFrom={cameFrom} />
           ) : (
             <OneQuestion itemKey={route.key} questions={questions!} {...{ plan, asked, groups, owner, answers, now }} />
           )

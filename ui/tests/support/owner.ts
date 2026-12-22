@@ -21,6 +21,18 @@ export function digestOf(item: Record<string, unknown>) {
   return createHash("sha256").update(parts.join("\u001f"), "utf8").digest("hex")
 }
 
+/** `choices.multiple` decides; without it, the one line of the block. */
+function severalAllowed(item: Record<string, unknown>) {
+  const multiple = (item.choices as { multiple?: unknown } | undefined)?.multiple
+  if (multiple !== undefined && multiple !== null) return multiple === true
+  const lines = String(item.description ?? "").split(/\r?\n/).map((line) => line.trim())
+  const at = lines.indexOf("Decision parts:")
+  if (at < 0 || at !== lines.lastIndexOf("Decision parts:")) return false
+  const end = lines.indexOf("", at)
+  const found = lines.slice(at + 1, end < 0 ? undefined : end).filter((line) => line.startsWith("Several answers:"))
+  return found.length === 1 && found[0] === "Several answers: yes"
+}
+
 export interface StoredAnswer {
   options: string[]
   text: string
@@ -122,6 +134,7 @@ export class Stub {
         const question = { title: item.title, description: item.description, choices: item.choices }
         return [409, { saved: false, changed: true, question }]
       }
+      if ((body.options as string[]).length > 1 && !severalAllowed(item)) return [400, { saved: false, reason: "only one option can be chosen" }]
     }
     const current = path === "answer" ? (this.answers[key] ?? { seq: 0 }) : this.order
     if (body.replaces !== current.seq) return [409, { saved: false, reason: "replaced meanwhile", ...this.inEffect(path, key) }]

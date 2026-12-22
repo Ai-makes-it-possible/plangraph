@@ -46,17 +46,19 @@ service's own answer ends "Not confirmed yet". The browser keeps no order of its
 ## Questions
 
 `#/questions` lists the items that wait for the owner (not done, not cancelled, no decision), the one
-that blocks the most first; `#/questions/<key>` shows one. The menu counts the questions that are
-ready and have no saved answer. A question is ready when it has 2 to 4 options with a consequence
-each, a default or a reason for none, `choices.blocks`, a reference, and says whether it was read
-from the running system (a reading older than 24 hours no longer counts). The others stand folded
+that blocks the most first, those of hidden projects included; `#/questions/<key>` shows one. Once
+the saved answers have been read, the menu counts the questions that are ready and have none. A
+question is ready when it has 2 to 4 options with a consequence each, a default or a reason for none,
+`choices.blocks`, a reference, and says whether it was read from the running system (a reading older
+than 24 hours no longer counts). The others stand folded
 under "Not ready to answer" with what they lack, and can still be answered.
 
 An answer carries a digest of the question it was given to. When the question has changed in the
 keeper meanwhile, nothing is stored and the page shows the present one until `plan.json` has it.
 
 What the plan's `choices` cannot say stands at the end of the description, read only by
-`src/model/decisionParts.ts`:
+`src/model/decisionParts.ts`. The block ends at the first blank line, and with a second heading
+none of its lines counts:
 
 ```
 Decision parts:
