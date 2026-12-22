@@ -1,6 +1,6 @@
 //! File-backed findings and timed host checks.
 
-mod checks;
+pub(crate) mod checks;
 mod clock;
 mod collect;
 mod config;

@@ -320,6 +320,13 @@ env_files = ["watchdog.env"]
 first_run = "systemctl --user start plangraph-review-probe.service exits 0 and every review leg has a probe result"
 
 [[unit]]
+name = "plangraph-pull-requests"
+files = ["plangraph-pull-requests.service", "plangraph-pull-requests.timer"]
+hosts = ["keeper"]
+env_files = ["render.env"]
+first_run = "systemctl --user start plangraph-pull-requests.service exits 0 and pull-requests.json in PLANGRAPH_OUT has error null"
+
+[[unit]]
 name = "plangraph-render"
 files = ["plangraph-render.service", "plangraph-render.timer"]
 hosts = ["keeper"]
