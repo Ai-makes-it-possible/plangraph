@@ -1,15 +1,18 @@
 //! `pg-spawnd shim`: bridge stdin/stdout to the local MCP server socket.
 //!
-//! Bytes are copied verbatim in both directions; the bridge exits 0 when either
-//! side closes. Stdio is bridged through blocking reads/writes on the blocking
-//! pool so the two copies can proceed concurrently.
+//! Ordinary traffic is forwarded to the local daemon. A shim launched with a
+//! private result broker resolves scoped review calls on that channel.
 
 use std::collections::VecDeque;
 use std::future::Future;
 use std::io::{Read, Write};
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+
+#[cfg(unix)]
+#[path = "shim_checked_result.rs"]
+mod checked_result;
 
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -44,6 +47,60 @@ mod tests {
         .expect("pending connect must complete within one timeout");
         assert_eq!(result.unwrap_err(), "timed out connecting to pg-spawnd");
         assert!(start.elapsed() >= Duration::from_secs(2));
+    }
+
+    /// Long daemon replies stream without a size limit and private replies stay between lines.
+    #[tokio::test]
+    async fn checked_shim_streams_large_daemon_replies() {
+        use super::*;
+        let (mut daemon, mut socket) = tokio::io::duplex(8192);
+        let (mut stdout, mut client) = tokio::io::duplex(8192);
+        let (send, mut replies) = tokio::sync::mpsc::channel(1);
+        let relay = tokio::spawn(async move {
+            copy_replies(&mut socket, &mut stdout, &mut replies)
+                .await
+                .unwrap();
+        });
+        daemon.write_all(b"x").await.unwrap();
+        let mut first = [0];
+        client.read_exact(&mut first).await.unwrap();
+        assert_eq!(first, [b'x']);
+        send.send(b"private\n".to_vec()).await.unwrap();
+        // Wait for the relay to take the reply while the daemon line is still open.
+        drop(send.reserve().await.unwrap());
+        drop(send);
+        let size = 17 * 1024 * 1024;
+        let producer = tokio::spawn(async move {
+            daemon.write_all(&vec![b'x'; size]).await.unwrap();
+            daemon.write_all(b"\ntrailing daemon line\n").await.unwrap();
+        });
+        let mut bytes = Vec::new();
+        client.read_to_end(&mut bytes).await.unwrap();
+        producer.await.unwrap();
+        relay.await.unwrap();
+        assert!(bytes[..size].iter().all(|byte| *byte == b'x'));
+        assert_eq!(&bytes[size..], b"\nprivate\ntrailing daemon line\n");
+    }
+
+    /// A truncated daemon line cannot silently swallow a completed checked reply.
+    #[tokio::test]
+    async fn checked_shim_rejects_truncated_daemon_reply_with_pending_result() {
+        use super::*;
+        let (mut daemon, mut socket) = tokio::io::duplex(64);
+        let (mut stdout, mut client) = tokio::io::duplex(64);
+        let (send, mut replies) = tokio::sync::mpsc::channel(1);
+        let relay =
+            tokio::spawn(async move { copy_replies(&mut socket, &mut stdout, &mut replies).await });
+        daemon.write_all(b"x").await.unwrap();
+        let mut first = [0];
+        client.read_exact(&mut first).await.unwrap();
+        send.send(b"private\n".to_vec()).await.unwrap();
+        drop(send.reserve().await.unwrap());
+        drop(daemon);
+        assert_eq!(
+            relay.await.unwrap().unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
     }
 }
 
@@ -90,7 +147,7 @@ pub(crate) fn run(socket: Option<String>) -> Result<(), String> {
     let runtime = runtime()?;
     let result = runtime.block_on(async {
         let stream = connect_with_deadline(crate::transport_unix::connect(&path)).await?;
-        bridge(stream).await
+        bridge(stream, pg_worker_core::review_split::has_result_handle()).await
     });
     // A stalled stdout writer must not extend the bounded EOF drain forever.
     runtime.shutdown_timeout(std::time::Duration::ZERO);
@@ -105,36 +162,107 @@ pub(crate) fn run(socket: Option<String>) -> Result<(), String> {
     let runtime = runtime()?;
     let result = runtime.block_on(async {
         let stream = connect_with_deadline(crate::transport_windows::connect()).await?;
-        bridge(stream).await
+        bridge(stream, false).await
     });
     runtime.shutdown_timeout(std::time::Duration::ZERO);
     result
 }
 
-/// Copy bytes both ways until either direction hits EOF.
-async fn bridge<S>(stream: S) -> Result<(), String>
+/// Copy both ways and drain output for a bounded interval after stdin closes.
+async fn bridge<S>(stream: S, checked: bool) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let flush_deadline = flush_deadline();
     let (mut socket_read, mut socket_write) = tokio::io::split(stream);
-    let mut stdin = BlockingStdin::default();
-    let mut stdout = BlockingStdout::default();
-    tokio::select! {
-        result = tokio::io::copy(&mut stdin, &mut socket_write) => {
-            result.map_err(|e| format!("stdin copy failed: {e}"))?;
-            socket_write.shutdown().await.map_err(|e| e.to_string())?;
-            // Complete any write started by the cancelled copy before reusing stdout.
-            let _ = tokio::time::timeout(flush_deadline, async {
-                stdout.flush().await?;
-                tokio::io::copy(&mut socket_read, &mut stdout).await?;
-                stdout.flush().await
-            }).await;
-            Ok(())
+    let (sender, mut replies) = tokio::sync::mpsc::channel(1);
+    let input = async {
+        let mut stdin = BlockingStdin::default();
+        #[cfg(unix)]
+        let result = if checked {
+            checked_result::requests(stdin, &mut socket_write, sender).await
+        } else {
+            tokio::io::copy(&mut stdin, &mut socket_write)
+                .await
+                .map(|_| ())
+        };
+        #[cfg(not(unix))]
+        let result = {
+            drop(sender);
+            tokio::io::copy(&mut stdin, &mut socket_write)
+                .await
+                .map(|_| ())
+        };
+        result.map_err(|e| format!("stdin copy failed: {e}"))?;
+        socket_write.shutdown().await.map_err(|e| e.to_string())
+    };
+    let output = async {
+        let mut stdout = BlockingStdout::default();
+        if checked {
+            copy_replies(&mut socket_read, &mut stdout, &mut replies).await
+        } else {
+            tokio::io::copy(&mut socket_read, &mut stdout)
+                .await
+                .map(|_| ())
         }
-        result = tokio::io::copy(&mut socket_read, &mut stdout) => {
-            result.map_err(|e| format!("socket copy failed: {e}"))?;
-            stdout.flush().await.map_err(|e| e.to_string())
+        .map_err(|e| format!("socket copy failed: {e}"))?;
+        stdout.flush().await.map_err(|e| e.to_string())
+    };
+    tokio::pin!(output);
+    tokio::select! {
+        result = input => {
+            result?;
+            tokio::time::timeout(flush_deadline(), &mut output).await.unwrap_or(Ok(()))
+        }
+        result = &mut output => result
+    }
+}
+
+/// Stream daemon replies of any size and inject private replies only between messages.
+async fn copy_replies(
+    socket: &mut (impl AsyncRead + Unpin),
+    stdout: &mut (impl AsyncWrite + Unpin),
+    replies: &mut tokio::sync::mpsc::Receiver<Vec<u8>>,
+) -> std::io::Result<()> {
+    let mut buffer = [0; 8192];
+    let mut boundary = true;
+    let mut pending: Option<Vec<u8>> = None;
+    let mut receiving = true;
+    loop {
+        tokio::select! {
+            count = socket.read(&mut buffer) => {
+                let count = count?;
+                if count == 0 {
+                    // A queued reply can arrive concurrently with an ordinary daemon close.
+                    if !boundary {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "daemon closed during an MCP reply",
+                        ));
+                    }
+                    while let Ok(reply) = replies.try_recv() {
+                        stdout.write_all(&reply).await?;
+                    }
+                    return Ok(());
+                }
+                let chunk = &buffer[..count];
+                if let Some(offset) = pending.as_ref().and_then(|_| chunk.iter().position(|byte| *byte == b'\n')) {
+                    stdout.write_all(&chunk[..=offset]).await?;
+                    if let Some(reply) = pending.take() {
+                        stdout.write_all(&reply).await?;
+                    }
+                    stdout.write_all(&chunk[offset + 1..]).await?;
+                } else {
+                    stdout.write_all(chunk).await?;
+                }
+                boundary = chunk.last() == Some(&b'\n');
+            }
+            reply = replies.recv(), if receiving && pending.is_none() => {
+                match reply {
+                    Some(bytes) if boundary => stdout.write_all(&bytes).await?,
+                    Some(bytes) => pending = Some(bytes),
+                    None => receiving = false,
+                }
+            }
         }
     }
 }

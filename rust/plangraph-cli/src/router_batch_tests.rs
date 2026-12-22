@@ -422,3 +422,17 @@ fn subq_and_deepseek_can_cover_the_part_without_muse() {
     no_muse.seats[1].reviewer_family = "deepseek".into();
     assert!(go_row_ok(&go(vec![no_muse])).is_ok());
 }
+
+/// A public text reader cannot turn a run-shaped file name into checked evidence.
+#[test]
+fn run_reference_needs_a_verified_reader_even_with_a_valid_pass_answer() {
+    let mut input = go(vec![part("alpha", H, "claude", "deepseek")]);
+    input.parts[0].seats[0].review_file = "run:run-alpha@demo:ONE".into();
+    let error = go_row(&input, &|_| {
+        Ok(format!(
+            "HEAD: {H}\nFILES READ: src/lib.rs\nVERDICT: PASS\n"
+        ))
+    })
+    .expect_err("unverified run reference must refuse");
+    assert!(error.contains("checked review references require verified evidence"));
+}

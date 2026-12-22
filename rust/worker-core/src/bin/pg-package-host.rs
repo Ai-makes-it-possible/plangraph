@@ -3,12 +3,34 @@ use pg_worker_core::{
     hosts::HostRegistry,
     package_placement::{self, Policy},
     run::{record::new_run_id, record_io},
+    test_postgres::{request_bit, request_keys, request_repo, Requirements},
 };
 use std::{
     env, fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+/// Resolve trusted fixture requirements before ranking any candidates.
+fn postgres_required(request: &serde_json::Value) -> io::Result<bool> {
+    let keys = request_keys(request).map_err(io::Error::other)?;
+    let card = &request["card"];
+    let repo = request_repo(card)
+        .map_err(io::Error::other)?
+        .unwrap_or(Path::new("."));
+    let declared = request_bit(request)
+        .and_then(|bit| Ok(request_bit(card)? || bit))
+        .map_err(io::Error::other)?;
+    let pinned = if keys.is_empty() {
+        false
+    } else {
+        Requirements::new(repo)
+            .and_then(|specs| specs.batch(&keys))
+            .map_err(io::Error::other)?
+    };
+    Ok(declared || pinned)
+}
+
+/// Choose a writer host or try admitted hosts in rank order for a spawn request.
 fn run() -> io::Result<u8> {
     let home = env::var_os("HOME")
         .map(PathBuf::from)
@@ -68,6 +90,9 @@ fn run() -> io::Result<u8> {
             .unwrap_or_else(|| "implement".into()),
     )
     .map_err(io::Error::other)?;
+    if let Some(request) = &spawn_request {
+        policy.requires_postgres_test_fixture = postgres_required(request)?;
+    }
     policy.apply_registry(&registry, role);
     policy.worker_host_state = Some(state.clone());
     let mut hosts = package_placement::load_for_role(&registry, &state, now, role);
@@ -86,6 +111,9 @@ fn run() -> io::Result<u8> {
     }
     if let Some(mut request) = spawn_request {
         request["wait_seconds"] = 0.into();
+        if policy.requires_postgres_test_fixture {
+            request["card"]["requires_postgres_test_fixture"] = true.into();
+        }
         let outcome = host_overflow::spawn(&hosts, &policy, now, |host| {
             host_launch::launch_with_state(&registry, host, &request, &state)
         });
