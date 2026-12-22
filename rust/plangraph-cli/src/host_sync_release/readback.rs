@@ -201,7 +201,7 @@ pub(super) fn current_readback(
 ) -> io::Result<serde_json::Value> {
     let head = git(repo, &["rev-parse", "HEAD"])?;
     readback(repo, &head, home, keeper, scope).or_else(|error| {
-        if keeper {
+        if keeper || error.kind() == io::ErrorKind::TimedOut {
             Err(error)
         } else {
             readback(repo, &head, home, true, scope)

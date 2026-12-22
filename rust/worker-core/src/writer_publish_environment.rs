@@ -2,7 +2,7 @@
 use super::publication_git;
 use crate::host_command;
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -13,38 +13,44 @@ use std::{
 pub fn python_interpreter(repository: &Path, path: Option<&OsStr>) -> Result<PathBuf, String> {
     for name in [".venv/bin/python", ".venv/Scripts/python.exe"] {
         let candidate = repository.join(name);
-        if candidate.is_file() {
+        if executable_file(&candidate) {
             return Ok(candidate);
         }
     }
-    if let Some(value) = std::env::var_os("PREFLIGHT_PYTHON") {
-        let candidate = Path::new(&value);
-        let candidate = match candidate.strip_prefix("~") {
-            Ok(suffix) => std::env::home_dir()
-                .ok_or("cannot resolve Python home")?
-                .join(suffix),
-            Err(_) => repository.join(candidate),
-        };
-        return candidate
-            .is_file()
+    if let Some(value) = std::env::var_os("PREFLIGHT_PYTHON").filter(|value| !value.is_empty()) {
+        let candidate = crate::cargo_cache::expand_path_home(Path::new(&value), || {
+            std::env::home_dir().ok_or_else(|| io::Error::other("cannot resolve Python home"))
+        })
+        .map_err(|_| "cannot resolve Python home")?;
+        let candidate = repository.join(candidate);
+        return executable_file(&candidate)
             .then_some(candidate)
             .ok_or("configured gate Python is unavailable".into());
     }
     let paths = path
         .map(OsStr::to_owned)
-        .or_else(|| std::env::var_os("PATH"));
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_else(|| {
+            if cfg!(windows) {
+                OsString::new()
+            } else {
+                OsString::from("/usr/bin:/bin")
+            }
+        });
     let python = if cfg!(windows) {
         "python.exe"
     } else {
         "python3"
     };
-    paths
-        .as_deref()
-        .into_iter()
-        .flat_map(std::env::split_paths)
+    std::env::split_paths(&paths)
         .map(|entry| repository.join(entry).join(python))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| executable_file(candidate))
         .ok_or("gate Python is unavailable".into())
+}
+
+/// Ignore regular files that cannot be run when searching PATH.
+fn executable_file(path: &Path) -> bool {
+    path.is_file() && crate::env_check::is_executable(path)
 }
 
 /// Disable Python ambient imports and Git replacement objects in protected subprocesses.
@@ -101,10 +107,12 @@ pub(super) fn scrub_words(
         Some(path) => (repository.join(path), true),
         None if private => return Ok((None, false)),
         None => {
-            let Some(home) = std::env::home_dir() else {
-                return Ok((None, false));
-            };
-            (home.join(".config/plangraph/scrub-words.txt"), false)
+            let config = std::env::var_os("XDG_CONFIG_HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
+                .ok_or("public scrub: cannot resolve the default private word list")?;
+            (config.join("plangraph/scrub-words.txt"), false)
         }
     };
     let metadata = match fs::metadata(&path) {

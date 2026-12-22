@@ -46,6 +46,8 @@ pub(in crate::host_sync::release) struct Snapshot {
     restore_profile: bool,
     #[serde(default)]
     completion: Completion,
+    #[serde(skip)]
+    progress_unknown: bool,
 }
 
 impl Snapshot {
@@ -69,11 +71,43 @@ impl Snapshot {
     }
 
     /// Refresh rollback state from the journal after the staged CLI's return.
-    pub(in crate::host_sync::release) fn reload(&mut self) -> io::Result<()> {
-        *self = Self::load(&self.path)
-            .map_err(io::Error::other)?
-            .ok_or_else(|| io::Error::other("candidate activation lost its restore journal"))?;
-        Ok(())
+    pub(in crate::host_sync::release) fn after_candidate<T>(
+        &mut self,
+        activation: io::Result<T>,
+    ) -> io::Result<T> {
+        match Self::load(&self.path).and_then(|journal| self.match_progress(journal)) {
+            Ok(progress) => {
+                *self = progress;
+                activation
+            }
+            Err(error) => {
+                let mirror = Self::load_from(&self.path, &self.directory().join("progress.json"))
+                    .and_then(|journal| self.match_progress(journal));
+                let error = match mirror {
+                    Ok(progress) => {
+                        *self = progress;
+                        error
+                    }
+                    Err(mirror) => {
+                        self.progress_unknown = true;
+                        format!("{error}; recovery journal: {mirror}")
+                    }
+                };
+                Err(io::Error::other(match activation {
+                    Ok(_) => format!("candidate restore journal: {error}"),
+                    Err(activation) => format!("{activation}; candidate restore journal: {error}"),
+                }))
+            }
+        }
+    }
+
+    /// Keep recovery progress bound to the transaction started by the parent.
+    fn match_progress(&self, journal: Option<Self>) -> Result<Self, String> {
+        journal
+            .filter(|saved| {
+                saved.repo == self.repo && saved.sha == self.sha && saved.base == self.base
+            })
+            .ok_or_else(|| "candidate activation lost its restore journal".into())
     }
 
     /// Record the checkout and all files that can change before advancing main.
@@ -126,6 +160,7 @@ impl Snapshot {
             restore_profile: false,
             completion,
             restore_process_reader,
+            progress_unknown: false,
         };
         let dir = snapshot.directory();
         if dir.exists() {
@@ -143,8 +178,13 @@ impl Snapshot {
 
     /// Read the interrupted transaction, binding it to this private journal path.
     pub(in crate::host_sync::release) fn load(path: &Path) -> Result<Option<Self>, String> {
-        atomic::regular(path).map_err(|e| e.to_string())?;
-        let file = match File::open(path) {
+        Self::load_from(path, path)
+    }
+
+    /// Read a journal copy while checking its original transaction path.
+    fn load_from(path: &Path, source: &Path) -> Result<Option<Self>, String> {
+        atomic::regular(source).map_err(|e| e.to_string())?;
+        let file = match File::open(source) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.to_string()),
@@ -322,6 +362,11 @@ impl Snapshot {
 
     /// Remove the journal before removing the copies it references.
     pub(in crate::host_sync::release) fn finish(&self) -> Result<(), String> {
+        if self.progress_unknown {
+            return Err(
+                "retained rollout backups because candidate progress could not be verified".into(),
+            );
+        }
         remove(&self.path)?;
         match fs::remove_dir_all(self.directory()) {
             Ok(()) => Ok(()),
@@ -355,6 +400,7 @@ impl Snapshot {
     /// Persist the complete restore record before replacing its target files.
     fn save(&self) -> Result<(), String> {
         let json = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        atomic::write(&self.directory().join("progress.json"), &json).map_err(|e| e.to_string())?;
         atomic::write(&self.path, &json).map_err(|e| e.to_string())
     }
 }
@@ -429,4 +475,42 @@ fn profile_rollback_restores_generated_files_before_restarting_units() {
         })
         .unwrap();
     assert!(checked.get());
+}
+
+#[test]
+/// A damaged primary journal keeps the activation error and restores the child's recorded writes.
+fn candidate_failure_restores_progress_from_the_recovery_journal() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path();
+    let run = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    run(&["init", "-q"]);
+    run(&["commit", "--allow-empty", "-qm", "old release"]);
+    let base = git(repo, &["rev-parse", "HEAD"]).unwrap();
+    run(&["commit", "--allow-empty", "-qm", "candidate release"]);
+    let candidate = git(repo, &["rev-parse", "HEAD"]).unwrap();
+    run(&["reset", "--keep", &base]);
+    let journal = repo.join("journal.json");
+    let mut parent =
+        Snapshot::start_release(&journal, repo, repo, false, &base, &candidate, None).unwrap();
+    let mut child = Snapshot::load(&journal).unwrap().unwrap();
+    let binary = repo.join("installed");
+    fs::write(&binary, "old executable").unwrap();
+    child.capture_paths(std::slice::from_ref(&binary)).unwrap();
+    run(&["merge", "--ff-only", &candidate]);
+    fs::write(&binary, "candidate executable").unwrap();
+    fs::write(&journal, "{ corrupt").unwrap();
+    let failure = parent
+        .after_candidate::<()>(Err(io::Error::other("activation refused")))
+        .unwrap_err();
+    assert!(failure.to_string().contains("activation refused"));
+    assert!(failure.to_string().contains("candidate restore journal"));
+    parent.restore_release(repo, repo).unwrap();
+    assert_eq!(git(repo, &["rev-parse", "HEAD"]).unwrap(), base);
+    assert_eq!(fs::read_to_string(binary).unwrap(), "old executable");
 }

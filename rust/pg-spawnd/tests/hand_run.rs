@@ -130,7 +130,8 @@ fn writer_provenance_hand_run_binds_registered_identity() {
     let state = fixture.root.path().join("spawner");
     let writer = fixture.executable(
         "codex",
-        r#"printf '%s %s\n' "${PG_WRITER_MODEL-}" "${PG_WRITER_RUN_ID-}" > "$HOME/writer-identity""#,
+        r#"printf '%s %s\n' "${PG_WRITER_MODEL-}" "${PG_WRITER_RUN_ID-}" > "$HOME/writer-identity"
+test "${1-}" != fail"#,
     );
     let identity = fixture.root.path().join("writer-identity");
     let command = || {
@@ -174,7 +175,29 @@ fn writer_provenance_hand_run_binds_registered_identity() {
         assert_eq!(record["model"], model);
     }
     run(&["--review"]);
-    assert_eq!(fs::read_to_string(identity).unwrap(), " \n");
+    assert_eq!(fs::read_to_string(&identity).unwrap(), " \n");
+    let outcome = command()
+        .args(["--writer-model", "fixture-model", "--"])
+        .arg(&writer)
+        .arg("fail")
+        .output()
+        .unwrap();
+    assert!(!outcome.status.success(), "{outcome:?}");
+    let row = fs::read_to_string(&identity).unwrap();
+    let (model, id) = row.trim_end().split_once(' ').unwrap();
+    let record: Value =
+        serde_json::from_slice(&fs::read(state.join("runs").join(id).join("record.json")).unwrap())
+            .unwrap();
+    assert_eq!(record["run_id"], id);
+    assert_eq!(record["model"], model);
+    assert_eq!(record["status"], "failed");
+    let refusal = command()
+        .args(["--writer-model", "claude-Sonnet-4", "--"])
+        .arg(&writer)
+        .output()
+        .unwrap();
+    assert!(!refusal.status.success(), "{refusal:?}");
+    assert_eq!(fs::read_to_string(identity).unwrap(), row);
 }
 
 #[test]

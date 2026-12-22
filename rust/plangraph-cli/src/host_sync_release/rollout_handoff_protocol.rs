@@ -1,9 +1,8 @@
 //! Versioned subprocess boundary for candidate-owned activation and verification.
 use super::super::rollout::{restore::Snapshot, unit_owner, UnitBaseline};
 use super::super::{
-    claude_hooks, executable, git, install_with, plan, readback, release_inputs_clean, state_path,
-    unit_plan, units, verify_installed, BuildRelease, InstallHost, Readback, ReleaseReceipt,
-    ReleaseStamp,
+    claude_hooks, executable, readback, state_path, unit_plan, verify_installed, BuildRelease,
+    InstallHost, Readback, ReleaseReceipt, ReleaseStamp,
 };
 use crate::deploy_manifest::stamp::{sha256_bytes, sha256_file};
 use crate::host_sync::host_profile;
@@ -79,7 +78,7 @@ impl Request {
         Ok(Self {
             schema: SCHEMA,
             repo: repo.canonicalize()?,
-            home: home.canonicalize()?,
+            home: home.to_owned(),
             head: release.head.clone(),
             release_digest: release.digest.clone(),
             executable_digest: executable_digest.into(),
@@ -110,7 +109,7 @@ pub(super) fn invoke(executable: &Path, request: Request) -> io::Result<Value> {
             .stdin(Stdio::null()),
         match request.operation {
             Operation::Activate { .. } => Duration::from_secs(540),
-            _ => Duration::from_secs(30),
+            _ => Duration::from_secs(120),
         },
     )?;
     if !result.status.success() {
@@ -183,7 +182,7 @@ fn respond(input: &Path, output: &Path) -> io::Result<()> {
             profile,
         } => {
             let state = state_path(&request.home);
-            if *snapshot != state.join("rollout-restore.json")
+            if snapshot.canonicalize()? != state.join("rollout-restore.json").canonicalize()?
                 || crate::atomic::lock_available(&state.join("host-rollout"))?
             {
                 return Err(io::Error::other(
@@ -271,28 +270,15 @@ fn activate(
 ) -> io::Result<Activation> {
     let repo = &request.repo;
     let home = &request.home;
-    if !release_inputs_clean(repo)? {
-        return Err(io::Error::other(
-            "candidate activation requires clean release inputs",
-        ));
-    }
-    claude_hooks::install(repo, &request.head, home, Some(source), |paths| {
-        snapshot.capture_paths(paths).map_err(io::Error::other)
-    })?;
-    git(repo, &["merge", "--ff-only", &request.head])?;
-    if git(repo, &["rev-parse", "HEAD"])? != request.head {
-        return Err(io::Error::other("checkout HEAD differs from the candidate"));
-    }
-    let (binaries, baseline) = install_with(
+    let (binaries, baseline) = super::publish_release(
         repo,
+        &request.head,
         &InstallHost::local(home, host),
         request.keeper,
-        plan::plan,
         Some(source),
-        units::Changes {
-            explicit,
-            snapshot: Some(snapshot),
-        },
+        explicit,
+        snapshot,
+        |_| {},
         || {
             carryover
                 .map(|carryover| UnitBaseline::capture(repo, carryover).map_err(io::Error::other))

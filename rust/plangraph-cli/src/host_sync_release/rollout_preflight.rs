@@ -206,21 +206,22 @@ impl Cycle<'_> {
                 super::super::Readback::Receipted {
                     preview: self.dry_run,
                 },
-            )
-            .map_err(|error| error.to_string())
-            {
+            ) {
                 Ok(release) => {
                     let tree = release["rust_tree"].as_str().unwrap_or_default();
                     self.trace("OK readback", format!("verified local release {tree}"));
                     self.observe_profile();
                     return self.finish_cycle(&release);
                 }
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                    return Err(error.to_string())
+                }
                 Err(error) => self.trace(
                     "PLAN invalidate-receipt",
                     format!(
                         "{}: {}",
                         local_receipt.display(),
-                        super::redact::redact(&error)
+                        super::redact::redact(&error.to_string())
                     ),
                 ),
             }
@@ -295,27 +296,32 @@ impl Cycle<'_> {
         )?;
         let installed = if let Some(candidate) = &candidate {
             self.step = "candidate-activation";
-            let activation = candidate
-                .activate(
-                    repo,
-                    self.home,
-                    config.with_keeper_backup,
-                    &config.units,
-                    &pending,
-                    &base,
-                    &config.host,
-                    Some(carryover.clone()),
-                    false,
-                )
-                .map_err(|error| error.to_string());
-            snapshot.reload().map_err(|error| error.to_string())?;
-            activation.and_then(|activation| {
-                let baseline = activation
-                    .baseline
-                    .ok_or("candidate did not return the unit baseline")?;
-                self.activation_health(&bin, &activation.binaries, &activation.receipt, baseline)?;
-                Ok(activation.receipt)
-            })
+            let activation = candidate.activate(
+                repo,
+                self.home,
+                config.with_keeper_backup,
+                &config.units,
+                &pending,
+                &base,
+                &config.host,
+                Some(carryover.clone()),
+                false,
+            );
+            snapshot
+                .after_candidate(activation)
+                .map_err(|error| error.to_string())
+                .and_then(|activation| {
+                    let baseline = activation
+                        .baseline
+                        .ok_or("candidate did not return the unit baseline")?;
+                    self.activation_health(
+                        &bin,
+                        &activation.binaries,
+                        &activation.receipt,
+                        baseline,
+                    )?;
+                    Ok(activation.receipt)
+                })
         } else {
             self.activate(&mut snapshot, &bin, source, &carryover)
         };

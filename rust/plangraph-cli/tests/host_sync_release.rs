@@ -329,8 +329,32 @@ done
         fs::write(home.join(".config/systemd/user/fixture.service"), "drift\n").unwrap();
         assert!(!run_mode("--check-release", &[&head]).status.success());
         assert!(artifacts().status.success());
+        let installed = fs::read(bin.join("plangraph")).unwrap();
         fs::write(bin.join("plangraph"), "altered").unwrap();
         assert!(!artifacts().status.success());
+        fs::write(bin.join("plangraph"), installed).unwrap();
+        fs::write(
+            home.join(".config/systemd/user/fixture.service"),
+            "[Unit]\nDescription=Candidate fixture\n",
+        )
+        .unwrap();
+        fs::write(repo.join("readme.md"), "Documentation-only update\n").unwrap();
+        git(&["add", "readme.md"]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "docs only",
+        ]);
+        let new_head = git(&["rev-parse", "HEAD"]);
+        let readback = run_mode("--check-release", &["--current"]);
+        assert!(readback.status.success(), "{readback:?}");
+        let receipt: serde_json::Value = serde_json::from_slice(&readback.stdout).unwrap();
+        assert_eq!(receipt["head"], new_head);
+        assert_eq!(receipt["activated_head"], head);
         return;
     }
     stale();

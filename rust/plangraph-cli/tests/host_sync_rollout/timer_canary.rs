@@ -42,6 +42,33 @@ fn timer_installs_future_manifest_with_staged_candidate() {
         fs::read_to_string(fixture.home.join("candidate-builds")).unwrap(),
         "build\n"
     );
+    let state = fixture.home.join(".local/state/plangraph");
+    let journal = state.join("rollout-restore.json");
+    fs::copy(
+        &fixture.config,
+        fixture.home.join(".config/plangraph/host-sync.json"),
+    )
+    .unwrap();
+    fs::write(
+        &journal,
+        json!({
+            "path":journal,"repo":fixture.repo,"base":fixture.base,"sha":fixture.tip,
+            "files":[],"reload":false
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let direct = fixture.command(&[
+        "host-sync",
+        "--install-release",
+        fixture.repo.to_str().unwrap(),
+    ]);
+    assert!(direct.status.success(), "{direct:?}");
+    assert!(!journal.exists());
+    assert_eq!(
+        Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
+        fixture.tip
+    );
 }
 
 /// A manual refresh uses the same staged CLI before advancing main.
@@ -49,6 +76,9 @@ fn timer_installs_future_manifest_with_staged_candidate() {
 fn refresh_uses_staged_candidate_to_plan_units() {
     let mut fixture = Fixture::new();
     candidate_cli(&mut fixture);
+    let home = fixture.temp.path().join("linked-home");
+    std::os::unix::fs::symlink(&fixture.home, &home).unwrap();
+    fixture.home = home;
     let refreshed = fixture.command(&[
         "host-sync",
         "--refresh-main",
@@ -56,6 +86,7 @@ fn refresh_uses_staged_candidate_to_plan_units() {
     ]);
     assert!(refreshed.status.success(), "{refreshed:?}");
     assert!(String::from_utf8_lossy(&refreshed.stdout).contains("RELEASE HANDOFF v1"));
+    assert!(fixture.home.join(super::hooks::PATH).is_file());
     assert!(fixture
         .home
         .join(".config/systemd/user/handoff-fixture.service")
@@ -64,6 +95,76 @@ fn refresh_uses_staged_candidate_to_plan_units() {
         Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
         fixture.tip
     );
+}
+
+/// A staged successor supplied by the producer uses its own manifest parser on the consumer.
+#[test]
+fn timer_stages_future_manifest_from_build_host() {
+    let mut fixture = Fixture::new();
+    candidate_cli(&mut fixture);
+    super::hooks::use_build_host(&fixture);
+    write_executable(
+        fixture.tools.join("cargo"),
+        "#!/bin/sh\nprintf 'unexpected local cargo\n' >&2\nexit 19\n",
+    );
+    let output = fixture.run();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("RELEASE HANDOFF v1"));
+    assert!(fixture.home.join(super::hooks::PATH).is_file());
+    assert_eq!(
+        fs::read_to_string(fixture.home.join("candidate-builds")).unwrap(),
+        "build\n"
+    );
+}
+
+/// Both entry points reject a staged but invalid unit plan before replacing the existing release.
+#[test]
+fn staged_candidate_refuses_bad_plan_before_activation() {
+    let mut fixture = Fixture::new();
+    candidate_cli(&mut fixture);
+    Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
+    let manifest = fixture.repo.join("deploy/manifest.toml");
+    let bad = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("[\"handoff-fixture.service\"]", "[\"absent.service\"]");
+    fs::write(&manifest, bad).unwrap();
+    Fixture::git_at(&fixture.repo, &["add", "deploy"]);
+    Fixture::git_at(
+        &fixture.repo,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "invalid candidate unit",
+        ],
+    );
+    fixture.tip = Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]);
+    Fixture::git_at(&fixture.repo, &["push", "-q", "origin", "main"]);
+    Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.base]);
+    fixture.checks(Some("success"));
+    for output in [
+        fixture.run(),
+        fixture.command(&[
+            "host-sync",
+            "--refresh-main",
+            fixture.repo.to_str().unwrap(),
+        ]),
+    ] {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("absent.service"),
+            "{output:?}"
+        );
+    }
+    assert_eq!(
+        Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
+        fixture.base
+    );
+    assert!(!fixture.home.join(super::hooks::PATH).exists());
+    assert!(!fixture.home.join(".local/bin/plangraph").exists());
 }
 
 /// Offer a minimal future release with a real candidate CLI and a manifest extension.
@@ -86,13 +187,20 @@ first_run = "fixture starts"
         &["handoff-fixture.service"],
     );
     Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
+    fs::create_dir_all(fixture.repo.join(".claude")).unwrap();
+    fs::write(fixture.repo.join(".claude/settings.json"), json!({"hooks": {"PreToolUse": [{"hooks":[
+        {"type":"command", "command":format!(r#"sh -c 'exec "$1" example' _ "$HOME/{}""#, super::hooks::PATH)}
+    ]}]}}).to_string()).unwrap();
+    let manifest = fixture.repo.join("deploy/manifest.toml");
+    let contents = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, format!("{contents}\n[[binary]]\npackage = \"plangraph-cli\"\nbin = \"plangraph\"\nhosts = [\"all\"]\nfirst_run = \"fixture starts\"\ninstall_paths = [{{ path = \"~/{}\", hosts = [\"all\"] }}]\n", super::hooks::PATH)).unwrap();
     fs::create_dir(fixture.repo.join("rust/plangraph-cli")).unwrap();
     fs::write(
         fixture.repo.join("rust/plangraph-cli/Cargo.toml"),
         "# candidate schema fixture\n",
     )
     .unwrap();
-    Fixture::git_at(&fixture.repo, &["add", "rust"]);
+    Fixture::git_at(&fixture.repo, &["add", "rust", "deploy", ".claude"]);
     Fixture::git_at(
         &fixture.repo,
         &[

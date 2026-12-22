@@ -9,7 +9,11 @@ use crate::{
     oversight::{self, ReprobeObservation},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::Path,
+};
 
 #[derive(Default, Deserialize, Serialize)]
 struct Evidence {
@@ -66,6 +70,15 @@ impl Evidence {
         atomic::write(&state_path(home).join("rollout-unit-evidence.json"), &bytes)
             .map_err(|_| "cannot write rollout unit evidence".into())
     }
+
+    /// Consume only the failure state for this candidate, prior release and live generation.
+    fn matching_pending(self, candidate: &str, prior: &str, generation: &str) -> Option<Pending> {
+        self.pending.filter(|pending| {
+            pending.candidate == candidate
+                && pending.prior == prior
+                && pending.generation == generation
+        })
+    }
 }
 
 impl Cycle<'_> {
@@ -83,11 +96,8 @@ impl Cycle<'_> {
             let Some(generation) = markers::pending_generation(shared, &self.sha)? else {
                 return Ok(None);
             };
-            let pending = Evidence::load(self.home)?.pending.filter(|pending| {
-                pending.candidate == self.sha
-                    && pending.prior == prior
-                    && pending.generation == generation
-            });
+            let pending =
+                Evidence::load(self.home)?.matching_pending(&self.sha, prior, &generation);
             Ok::<_, String>(pending)
         })();
         match result {
@@ -142,27 +152,44 @@ impl Cycle<'_> {
         if unresolved.is_empty() {
             return;
         }
-        let observations: Vec<_> = unresolved
-            .iter()
-            .map(|(boundary, cause)| {
+        let mut observations = Vec::new();
+        let loaded = Evidence::load(self.home).inspect_err(|_| {
+            observations.extend(unresolved.iter().map(|(boundary, cause)| {
                 ReprobeObservation::unverified(&self.sha, &boundary.unit, cause)
-            })
-            .collect();
-        let save = Evidence::load(self.home).and_then(|mut evidence| {
-            for (boundary, _) in &unresolved {
-                evidence.probes.retain(|probe| {
-                    probe.candidate != self.sha || probe.boundary.unit != boundary.unit
-                });
+            }));
+        });
+        let save = loaded.and_then(|mut evidence| {
+            for (boundary, cause) in &unresolved {
+                let same = |probe: &Probe| {
+                    probe.candidate == self.sha && probe.boundary.unit == boundary.unit
+                };
+                let waiting_delivery = evidence
+                    .probes
+                    .iter()
+                    .any(|probe| same(probe) && probe.delivery.is_some());
+                evidence
+                    .probes
+                    .retain(|probe| !same(probe) || probe.delivery.is_some());
                 evidence.probes.push(Probe {
                     candidate: self.sha.clone(),
                     boundary: boundary.clone(),
                     delivery: None,
                 });
+                if !waiting_delivery {
+                    observations.push(ReprobeObservation::unverified(
+                        &self.sha,
+                        &boundary.unit,
+                        cause,
+                    ));
+                }
             }
             evidence.save(self.home)
         });
         if let Err(error) = save {
             eprintln!("WARN host-sync unit evidence: {error}");
+        }
+        if observations.is_empty() {
+            return;
         }
         if let Err(error) = oversight::release_reprobe(self.home, &self.config.host, &observations)
         {
@@ -185,10 +212,21 @@ impl Cycle<'_> {
                 super::super::Readback::Artifacts,
             )
             .is_ok();
+        let delivering: BTreeSet<_> = evidence
+            .probes
+            .iter()
+            .filter(|probe| probe.delivery.is_some())
+            .map(|probe| (probe.candidate.clone(), probe.boundary.unit.clone()))
+            .collect();
         let boundaries = evidence
             .probes
             .iter()
-            .filter(|probe| verified && probe.candidate == active && probe.delivery.is_none())
+            .filter(|probe| {
+                verified
+                    && probe.candidate == active
+                    && probe.delivery.is_none()
+                    && !delivering.contains(&(probe.candidate.clone(), probe.boundary.unit.clone()))
+            })
             .map(|probe| probe.boundary.clone())
             .collect();
         let results: BTreeMap<_, _> = unit_retry::reprobe(&self.config.repo, boundaries)
@@ -200,6 +238,10 @@ impl Cycle<'_> {
             let unit = &probe.boundary.unit;
             let candidate = &probe.candidate;
             if probe.delivery.is_none() {
+                if delivering.contains(&(candidate.clone(), unit.clone())) {
+                    // Deliver the proven observation before revisiting a later rerun of this unit.
+                    continue;
+                }
                 probe.delivery = if candidate != active {
                     Some(Delivery::Superseded)
                 } else {
@@ -233,4 +275,64 @@ impl Cycle<'_> {
         evidence.probes.retain(|probe| probe.delivery.is_none());
         evidence.save(self.home)
     }
+}
+
+#[cfg(test)]
+#[test]
+/// A clear or replacement leaves the older local failure record ineligible for reuse.
+fn pending_failure_reuse_requires_the_live_generation() {
+    let shared = tempfile::tempdir().unwrap();
+    let path = shared.path().join("candidate.pending");
+    let first = markers::record_failure(
+        shared.path(),
+        "candidate",
+        "unit-health: fixture.service",
+        Some("base"),
+    )
+    .unwrap()
+    .1
+    .unwrap();
+    let evidence = || Evidence {
+        pending: Some(Pending {
+            candidate: "candidate".into(),
+            prior: "base".into(),
+            generation: first.clone(),
+            failures: BTreeMap::from([("fixture.service".into(), "original-invocation".into())]),
+        }),
+        probes: Vec::new(),
+    };
+    let eligible = || {
+        markers::pending_generation(shared.path(), "candidate")
+            .unwrap()
+            .and_then(|id| evidence().matching_pending("candidate", "base", &id))
+    };
+    assert!(eligible().is_some());
+    assert!(evidence()
+        .matching_pending("another-candidate", "base", &first)
+        .is_none());
+    assert!(evidence()
+        .matching_pending("candidate", "alternate-base", &first)
+        .is_none());
+    markers::clear_pending(shared.path(), "candidate").unwrap();
+    assert!(eligible().is_none());
+    for row in [
+        "legacy health marker",
+        "pending generation: malformed",
+        "pending generation: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ] {
+        fs::write(&path, row).unwrap();
+        assert!(eligible().is_none());
+    }
+    markers::clear_pending(shared.path(), "candidate").unwrap();
+    let second = markers::record_failure(
+        shared.path(),
+        "candidate",
+        "unit-health: fixture.service",
+        Some("base"),
+    )
+    .unwrap()
+    .1
+    .unwrap();
+    assert_ne!(first, second);
+    assert!(eligible().is_none());
 }

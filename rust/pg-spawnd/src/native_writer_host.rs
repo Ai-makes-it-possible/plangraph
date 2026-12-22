@@ -8,6 +8,10 @@ mod merge;
 mod publication;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
 use pg_worker_core::run::lifecycle;
+#[cfg(test)]
+pub(crate) use publication::{
+    install_publication_fixture as publication_fixture, isolate_publication_fixture,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::{
@@ -521,9 +525,21 @@ pub(super) mod test_seam {
         static REVIEW: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) {
-        TURN.with(|slot| *slot.borrow_mut() = turn);
-        REVIEW.with(|slot| *slot.borrow_mut() = review);
+    pub(crate) struct StandIns(Option<Vec<String>>, Option<Vec<String>>);
+
+    impl Drop for StandIns {
+        fn drop(&mut self) {
+            TURN.with(|slot| *slot.borrow_mut() = self.0.take());
+            REVIEW.with(|slot| *slot.borrow_mut() = self.1.take());
+        }
+    }
+
+    /// Scope each thread-local stand-in to the fixture that owns it.
+    pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) -> StandIns {
+        StandIns(
+            TURN.with(|slot| slot.replace(turn)),
+            REVIEW.with(|slot| slot.replace(review)),
+        )
     }
 
     pub(super) fn turn() -> Option<Vec<String>> {

@@ -80,8 +80,8 @@ pub fn parse_args(args: &[OsString]) -> Result<Options, String> {
     Ok(options)
 }
 
-/// Identify read-only rollout invocations before the outer command logger runs.
-pub fn is_rollout_preview(args: &[OsString]) -> bool {
+/// Keep previews and candidate subprocesses out of the outer command journal.
+pub fn bypass_rollout_command_log(args: &[OsString]) -> bool {
     matches!(args, [verb, rest @ ..] if verb == "run" && rest.iter().any(|arg| arg == "--dry-run"))
         || args
             .first()

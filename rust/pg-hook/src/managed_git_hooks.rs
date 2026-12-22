@@ -33,11 +33,28 @@ pub(super) fn install(root: &Path) -> Result<i32> {
     let stock = root.join("tools/hooks");
     let legacy = stock.join("pre-push").canonicalize()?;
     let executable = std::env::current_exe()?;
+    let binary = fs::read(&executable)?;
+    let gate = fs::read(root.join("tools/ci_commit_gate.py"))?;
+    if old_managed
+        && effective.parent() == Some(git_dir.as_path())
+        && writer_publish::verify_managed_hooks(&root).is_ok()
+        && same_file(&effective.join("commit-msg"), &binary)
+        && same_file(&effective.join(super::GATE_SNAPSHOT), &gate)
+        && reusable_pre_commit(&effective.join("pre-commit"), &binary)?
+    {
+        println!("Git managed hooks installed: {}", effective.display());
+        return Ok(0);
+    }
     let temp = tempfile::Builder::new()
         .prefix("pg-managed-hooks-")
         .tempdir_in(&git_dir)?;
     let hooks = temp.path();
-    for path in fs::read_dir(&effective).into_iter().flatten() {
+    let existing = match fs::read_dir(&effective) {
+        Ok(entries) => Some(entries),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    for path in existing.into_iter().flatten() {
         let path = path?.path();
         let Some(name) = path.file_name().and_then(OsStr::to_str) else {
             continue;
@@ -46,10 +63,16 @@ pub(super) fn install(root: &Path) -> Result<i32> {
             continue;
         }
         let alias = match name {
-            "commit-msg" if old_managed || effective == stock => continue,
+            "commit-msg"
+                if old_managed
+                    || (effective == stock && super::should_install_pre_commit(&path)?) =>
+            {
+                continue
+            }
             "pre-push" if old_managed || path.canonicalize().ok().as_ref() == Some(&legacy) => {
                 continue
             }
+            "pre-commit" if managed_pre_commit(&path, old_managed)? => continue,
             "commit-msg" => CUSTOM_COMMIT,
             "pre-push" => CUSTOM_PUSH,
             _ => name,
@@ -59,7 +82,7 @@ pub(super) fn install(root: &Path) -> Result<i32> {
         }
     }
     let commit = hooks.join("commit-msg");
-    pg_worker_core::run::record_io::atomic_write_private(&commit, &fs::read(&executable)?)?;
+    pg_worker_core::run::record_io::atomic_write_private(&commit, &binary)?;
     fs::set_permissions(&commit, fs::metadata(&executable)?.permissions())?;
     for name in ["pre-push", "pre-commit"] {
         let path = hooks.join(name);
@@ -67,10 +90,7 @@ pub(super) fn install(root: &Path) -> Result<i32> {
             fs::hard_link(&commit, path)?;
         }
     }
-    pg_worker_core::run::record_io::atomic_write_private(
-        &hooks.join(super::GATE_SNAPSHOT),
-        &fs::read(root.join("tools/ci_commit_gate.py"))?,
-    )?;
+    pg_worker_core::run::record_io::atomic_write_private(&hooks.join(super::GATE_SNAPSHOT), &gate)?;
     pg_worker_core::run::record_io::atomic_write_private(
         &hooks.join(".managed-version"),
         writer_publish::MANAGED_HOOK_VERSION.as_bytes(),
@@ -98,6 +118,30 @@ pub(super) fn install(root: &Path) -> Result<i32> {
     }
     println!("Git managed hooks installed: {}", temp.keep().display());
     Ok(0)
+}
+
+/// Compare an installed file without changing it.
+fn same_file(path: &Path, expected: &[u8]) -> bool {
+    fs::read(path).is_ok_and(|bytes| bytes == expected)
+}
+
+/// Recognize managed copies and older symlinks that point to a managed copy.
+fn managed_pre_commit(path: &Path, managed_directory: bool) -> std::io::Result<bool> {
+    if managed_directory && path.is_symlink() {
+        return path
+            .canonicalize()
+            .and_then(|target| super::should_install_pre_commit(&target));
+    }
+    super::should_install_pre_commit(path)
+}
+
+/// Reuse a generation if its pre-commit hook is current or owned by the user.
+fn reusable_pre_commit(path: &Path, binary: &[u8]) -> std::io::Result<bool> {
+    Ok(if managed_pre_commit(path, true)? {
+        !path.is_symlink() && same_file(path, binary)
+    } else {
+        path.is_file()
+    })
 }
 
 /// Resolve worktree Git paths with an absolute result even when hooksPath is relative.
@@ -163,7 +207,7 @@ pub(super) fn push() -> Result<i32> {
         let [_, head, destination, _] = fields.as_slice() else {
             return Err("invalid pre-push ref record".into());
         };
-        if destination.starts_with("refs/heads/") && !head.bytes().all(|byte| byte == b'0') {
+        if pre_push::managed_destination(destination) && !head.bytes().all(|byte| byte == b'0') {
             updates.push((*destination, *head));
         }
     }
@@ -176,7 +220,7 @@ pub(super) fn push() -> Result<i32> {
         }
         if managed {
             let version = pg_worker_core::host_command::capture_with_environment(
-                Command::new("plangraph")
+                launcher_command("plangraph")?
                     .args(["pre-push-open-pr", "--managed-policy-version"])
                     .stdin(Stdio::null()),
                 Duration::from_secs(10),
@@ -191,7 +235,7 @@ pub(super) fn push() -> Result<i32> {
             prepared = Some(writer_publish::prepare_publication(
                 &repo,
                 &base,
-                Command::new("cargo"),
+                launcher_command("cargo")?,
             )?);
         }
     }
@@ -220,16 +264,36 @@ pub(super) fn push() -> Result<i32> {
     replay(&mut legacy, &input)
 }
 
+/// Match the legacy hook's Cargo bin lookup for non-login shells.
+fn launcher_command(program: &str) -> Result<Command> {
+    let mut command = Command::new(program);
+    if let Some(bin) = std::env::home_dir()
+        .map(|home| home.join(".cargo/bin"))
+        .filter(|bin| bin.is_dir())
+    {
+        let existing = std::env::var_os("PATH").unwrap_or_else(|| {
+            if cfg!(unix) {
+                "/usr/bin:/bin".into()
+            } else {
+                Default::default()
+            }
+        });
+        let paths = std::env::split_paths(&existing)
+            .filter(|path| !path.as_os_str().is_empty() && path != &bin)
+            .chain(std::iter::once(bin.clone()));
+        command.env("PATH", std::env::join_paths(paths)?);
+    }
+    Ok(command)
+}
+
 /// Feed each hook the unmodified ref records with no pipe-writer race.
 fn replay(command: &mut Command, bytes: &[u8]) -> Result<i32> {
     let mut input = tempfile::tempfile()?;
     input.write_all(bytes)?;
     input.rewind()?;
-    let output = pg_worker_core::host_command::capture_with_stdin(
+    let status = pg_worker_core::host_command::stream_until(
         command.stdin(Stdio::from(input)),
         std::time::Instant::now() + Duration::from_secs(540),
     )?;
-    std::io::stdout().write_all(&output.stdout)?;
-    std::io::stderr().write_all(&output.stderr)?;
-    Ok(output.status.code().unwrap_or(1))
+    Ok(status.code().unwrap_or(1))
 }

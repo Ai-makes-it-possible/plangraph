@@ -1,6 +1,68 @@
 //! Provision the managed Git hooks and enforce protected native publishing.
 use super::*;
 
+#[cfg(test)]
+/// Run a publication fixture with its own home, Cargo and Git inputs.
+pub(crate) fn isolate_publication_fixture() -> bool {
+    const CHILD: &str = "PG_PUBLICATION_FIXTURE_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return false;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    pg_worker_core::git_test_support::configure(&mut command, home.path());
+    let output = command
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env(CHILD, "1")
+        .env("PLANGRAPH_CARGO_TARGET_DIR", home.path().join("cargo"))
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
+        .env_remove("PG_TEST_BUILD_MOUNT")
+        .env_remove("PLANGRAPH_HOST_NAME")
+        .env_remove("PLANGRAPH_SCRUB_RULES")
+        .env_remove("PLANGRAPH_SCRUB_WORDS")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+    true
+}
+
+#[cfg(test)]
+/// Supply a protected trailer checker and disposable fake policy executable for publisher tests.
+pub(crate) fn install_publication_fixture(repo: &Path, tools: &Path) {
+    use pg_worker_core::executable_test_support::write_ready_executable;
+    std::fs::create_dir_all(tools).unwrap();
+    for (name, bytes) in [
+        (
+            "tools/ci_commit_gate.py",
+            include_bytes!("../../../tools/ci_commit_gate.py").as_slice(),
+        ),
+        ("tools/ci_commit_exempt.txt", &[][..]),
+        ("tools/check_new_code_lang.py", &[][..]),
+        ("tools/split/scrub_check.py", &[][..]),
+        ("tools/split/manifest.toml", &[][..]),
+        ("tools/split/scrub_ci.toml", &[][..]),
+        ("tools/hooks/pre-push", &[][..]),
+        ("rust/pg-spawnd/Cargo.toml", &[][..]),
+        ("rust/pg-policy/Cargo.toml", &[][..]),
+    ] {
+        let path = repo.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let policy = tools.join("policy");
+    write_ready_executable(&policy, b"#!/bin/sh\nexit 0\n");
+    let artifact = serde_json::json!({
+        "reason":"compiler-artifact","target":{"name":"pg-policy","kind":["bin"]},"executable":policy,
+    });
+    write_ready_executable(
+        tools.join("cargo"),
+        format!("#!/bin/sh\nprintf '%s\\n' '{artifact}'\n"),
+    );
+}
+
 impl Host {
     /// Push `head` to `target` with its receipt in one push (a lane gets its designated receipt
     /// ref, any other branch is pushed alone). The caller holds the mutation guard.
@@ -53,8 +115,7 @@ impl Host {
             return Ok(());
         }
         let mut cargo = self.command("cargo");
-        self.apply_cargo_build(&mut cargo)?;
-        let target = self.prepare_turn_target(&self.cargo_build()?)?;
+        let target = self.prepare_cargo_build(&mut cargo)?;
         cargo.current_dir(&self.repo).args([
             "build",
             "--locked",

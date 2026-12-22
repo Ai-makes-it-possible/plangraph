@@ -36,21 +36,7 @@ pub(super) enum ResultOfRerun {
 
 /// Recognize exact unit names, disallowing option-like or wildcard unit selectors.
 fn valid_unit(name: &str) -> bool {
-    !name.starts_with('-')
-        && name.len() <= 255
-        && name.split('\\').enumerate().all(|(index, token)| {
-            let tail = if index == 0 {
-                token
-            } else if token.as_bytes().get(..3).is_some_and(|escape| {
-                escape[0] == b'x' && escape[1..].iter().all(u8::is_ascii_hexdigit)
-            }) {
-                &token[3..]
-            } else {
-                return false;
-            };
-            tail.bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"_@.-:".contains(&byte))
-        })
+    super::super::restart_plan::valid_unit(name)
         && crate::deploy_manifest::scan::UNIT_EXTENSIONS
             .iter()
             .any(|extension| name.ends_with(extension))
@@ -112,14 +98,23 @@ fn invocation(value: &str) -> Option<String> {
 }
 
 /// Obtain the failed invocation that is still visible before another activation.
-pub(super) fn residual(repo: &Path, unit: &str) -> Option<String> {
+pub(super) fn residual(repo: &Path, unit: &str) -> Result<Option<String>, &'static str> {
     if !valid_unit(unit) {
-        return None;
+        return Err("invalid manager unit name");
     }
-    let properties = show(repo, Instant::now() + Duration::from_secs(2), unit).ok()?;
-    (properties.get("ActiveState")?.as_str() == "failed")
-        .then(|| properties.get("InvocationID").and_then(|id| invocation(id)))
-        .flatten()
+    let properties = show(repo, Instant::now() + Duration::from_secs(2), unit)?;
+    let state = properties
+        .get("ActiveState")
+        .ok_or("manager omitted unit state")?;
+    if state != "failed" {
+        return Ok(None);
+    }
+    Ok(Some(
+        properties
+            .get("InvocationID")
+            .and_then(|id| invocation(id))
+            .ok_or("manager omitted the failed invocation identity")?,
+    ))
 }
 
 /// Capture before-dispatch state, submit exactly one manager request, and observe its results.
@@ -203,15 +198,18 @@ fn observe_batch(
     let mut settled = Vec::new();
     while !pending.is_empty() && Instant::now() < deadline {
         pending.retain_mut(|(boundary, healthy, cause)| {
-            if boundary.since_us == 0
-                || boot.is_empty()
-                || boundary.boot != boot
-                || !valid_unit(&boundary.unit)
-            {
+            if boot.is_empty() || boundary.boot != boot || !valid_unit(&boundary.unit) {
                 settled.push((
                     boundary.clone(),
                     ResultOfRerun::Unknown("manager boundary is unavailable for this boot"),
                 ));
+                return false;
+            }
+            if boundary.since_us == 0 {
+                let cause = show(repo, deadline, &boundary.unit)
+                    .err()
+                    .unwrap_or("no dispatch boundary ties manager results to this rerun");
+                settled.push((boundary.clone(), ResultOfRerun::Unknown(cause)));
                 return false;
             }
             match observe_one(repo, deadline, boundary, healthy) {
@@ -343,7 +341,12 @@ if [ "$2" = --no-block ]; then
     printf '%s\n' "$*" >> "$PG_UNIT_RERUN_DEADLINE_FIXTURE/starts"
 else
     for unit do :; done
-    printf 'Id=%s\nType=oneshot\nActiveState=activating\nResult=success\nInvocationID=11111111111111111111111111111111\n' "$unit"
+    if [ "$unit" = second.service ] && [ -e "$PG_UNIT_RERUN_DEADLINE_FIXTURE/starts" ]; then
+        printf 'Id=%s\nType=notify\nActiveState=active\nSubState=running\nResult=success\nInvocationID=22222222222222222222222222222222\n' "$unit"
+        printf 'healthy\n' >> "$PG_UNIT_RERUN_DEADLINE_FIXTURE/long-samples"
+    else
+        printf 'Id=%s\nType=oneshot\nActiveState=activating\nResult=success\nInvocationID=11111111111111111111111111111111\n' "$unit"
+    fi
 fi
 "#,
         );
@@ -376,6 +379,9 @@ fi
     assert!(observed
         .iter()
         .all(|(_, status)| matches!(status, ResultOfRerun::Unknown(_))));
+    assert!(std::fs::read_to_string(fixture.join("long-samples"))
+        .unwrap()
+        .contains("healthy"));
     assert_eq!(
         std::fs::read_to_string(fixture.join("starts")).unwrap(),
         "first.service second.service\n"

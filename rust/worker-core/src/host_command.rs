@@ -173,6 +173,22 @@ pub fn capture_with_stdin(command: &mut Command, deadline: Instant) -> io::Resul
     capture_with_environment_until(command, deadline)
 }
 
+/// Preserve caller stdin and stream both output channels until the command ends.
+pub fn stream_until(
+    command: &mut Command,
+    deadline: Instant,
+) -> io::Result<std::process::ExitStatus> {
+    command.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    run_bounded(
+        command,
+        None,
+        Some((deadline, deadline)),
+        &mut false,
+        false,
+        Ok,
+    )
+}
+
 /// Preserve caller environment and stdin, with one deadline for process start and exit.
 pub fn capture_with_environment_until(
     command: &mut Command,

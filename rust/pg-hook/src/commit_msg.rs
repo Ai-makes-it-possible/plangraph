@@ -95,12 +95,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     if managed_hooks::invoked_as("pre-push") {
         return managed_hooks::push();
     }
-    if std::env::args_os()
-        .next()
-        .as_deref()
-        .and_then(|path| Path::new(path).file_name())
-        == Some(std::ffi::OsStr::new("pre-commit"))
-    {
+    if managed_hooks::invoked_as("pre-commit") {
         if std::env::var_os(writer_commit::ITEMS).is_some() {
             writer_commit::staged_whitespace()?;
         }
@@ -153,13 +148,20 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
             .ok_or("cannot locate installed validator")?
             .join("ci_commit_gate.py")
     };
-    // Git removes editor comments after this hook runs. Validate that same
-    // message, honoring core.commentChar, without rewriting the user's file.
+    // Validate Git's effective message before publishing any managed edit.
     let raw = std::fs::read(&message)?;
     let mut cleaned = clean_message(&raw)?;
     let (mut block, mut violations) = validate_message(&gate_script, &cleaned.bytes)?;
     let mut proposed = None;
     if let Some(writer) = writer {
+        let (_, identity_violations) = validate_message(&gate_script, writer.as_bytes())?;
+        if !identity_violations.is_empty() {
+            return Err(format!(
+                "invalid managed writer attribution: {}",
+                identity_violations.join(", ")
+            )
+            .into());
+        }
         violations.retain(|error| error != "missing Writer trailer");
         if violations.is_empty() {
             let rewritten = add_writer(
@@ -225,14 +227,20 @@ fn writer_identity() -> Result<Option<String>, Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
+    let pre_push = managed_hooks::invoked_as("pre-push");
     match run() {
         Ok(0) => ExitCode::SUCCESS,
-        Ok(code) if managed_hooks::invoked_as("pre-push") => {
-            ExitCode::from(u8::try_from(code).unwrap_or(1))
-        }
+        Ok(code) if pre_push => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Ok(_) => ExitCode::FAILURE,
         Err(error) => {
-            eprintln!("commit-msg: {error}");
+            let hook = if pre_push {
+                "pre-push"
+            } else if managed_hooks::invoked_as("pre-commit") {
+                "pre-commit"
+            } else {
+                "commit-msg"
+            };
+            eprintln!("{hook}: {error}");
             ExitCode::FAILURE
         }
     }

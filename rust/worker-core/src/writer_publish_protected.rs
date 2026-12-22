@@ -120,6 +120,21 @@ pub fn prepare_publication(
         require_file(&root.join(path))
             .map_err(|_| format!("writer publication: missing protected {path}"))?;
     }
+    // The legacy hook refreshes tracking refs from its own checkout. The private
+    // clone's default origin is the source worktree, which might be detached.
+    if let Ok(origin) = git_text(repository, &["remote", "get-url", "origin"]) {
+        let url = if Path::new(&origin).is_relative() && !origin.contains(':') {
+            repository.join(&origin)
+        } else {
+            PathBuf::from(&origin)
+        };
+        run_git(
+            publication_git(root)
+                .args(["remote", "set-url", "origin"])
+                .arg(url),
+        )
+        .map_err(|_| "writer publication: cannot configure protected hook origin")?;
+    }
     run_git(publication_git(root).args(["update-ref", MAIN, base]))
         .map_err(|_| "writer publication: cannot set the protected hook checkout pin")?;
     let lease = policy_lease(root, &mut cargo).map_err(|error| {

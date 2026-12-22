@@ -52,7 +52,7 @@ fn writer_provenance_head_gate_preserves_shared_check_receipts() {
     write_ready_executable(
         &cargo,
         format!(
-            "#!/bin/sh\nprintf 'build\\n' >> \"$FIXTURE/builds\"\nprintf '%s\\n' '{artifact}'\n"
+            "#!/bin/sh\nset -eu\n[ \"$FIXTURE_LEASE\" = \"$FIXTURE/lease\" ]\nprintf 'build\\n' >> \"$FIXTURE/builds\"\nprintf '%s\\n' '{artifact}'\n"
         )
         .as_bytes(),
     );
@@ -61,9 +61,11 @@ fn writer_provenance_head_gate_preserves_shared_check_receipts() {
         &runner,
         br#"#!/bin/sh
 set -eu
+basename "$1" >> "$FIXTURE/order"
 case "$1" in
     */check_changelog_docs.py|*/check_new_code_lang.py)
         [ -x "$PG_POLICY_BIN" ]
+        [ "$FIXTURE_LEASE" = "$FIXTURE/lease" ]
         printf '%s\n' "$PG_POLICY_BIN" >> "$FIXTURE/policy-paths" ;;
 esac
 if [ "${1##*/}" != check_file_size.py ]; then
@@ -75,7 +77,7 @@ fi
 "#,
     );
     for (with_words, fail) in [(false, false), (true, false), (true, true)] {
-        for name in ["dropped", "builds", "policy-paths"] {
+        for name in ["dropped", "builds", "policy-paths", "order"] {
             let _ = fs::remove_file(root.join(name));
         }
         let result = run_with(
@@ -96,10 +98,26 @@ fi
                     .env("FAIL_TRAILERS", fail.to_string());
                 command
             },
-            |_| Ok(Some(Box::new(Held(root.join("dropped"))))),
+            |child| {
+                child.env("FIXTURE_LEASE", root.join("lease"));
+                Ok(Some(Box::new(Held(root.join("dropped")))))
+            },
         );
         assert!(root.join("dropped").is_file());
         assert_eq!(fs::read_to_string(root.join("builds")).unwrap(), "build\n");
+        let mut executed = vec![
+            "check_file_size.py",
+            "check_changelog_docs.py",
+            "ci_commit_gate.py",
+        ];
+        if !fail {
+            if with_words {
+                executed.push("preflight_private_scrub.py");
+            }
+            executed.push("check_new_code_lang.py");
+        }
+        let order = fs::read_to_string(root.join("order")).unwrap();
+        assert_eq!(order.lines().collect::<Vec<_>>(), executed);
         if fail {
             assert!(result.unwrap_err().contains("ci_commit_gate.py"));
             continue;

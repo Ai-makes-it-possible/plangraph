@@ -1,6 +1,4 @@
-use super::{
-    claude_hooks, git, install_with, plan, readback, rollout, state_path, Env, InstallHost,
-};
+use super::{git, readback, rollout, state_path, Env, InstallHost};
 use rollout::restore::Snapshot;
 use std::{ffi::OsString, fs, io, path::Path};
 
@@ -84,19 +82,7 @@ fn refresh(
     fs::create_dir_all(&state)?;
     let _lock = crate::atomic::try_lock(&state.join("host-rollout"))?;
     let pending = state.join("rollout-restore.json");
-    if let Some(prior) = Snapshot::load(&pending).map_err(io::Error::other)? {
-        if !prior
-            .published(repo, |sha| {
-                rollout::legacy_receipt(repo, home, xdg_config, sha)
-            })
-            .map_err(io::Error::other)?
-        {
-            prior
-                .restore_release(repo, home)
-                .map_err(io::Error::other)?;
-        }
-        prior.finish().map_err(io::Error::other)?;
-    }
+    recover_manual(repo, home, xdg_config, &pending)?;
     let expected = fetch_main(repo)?;
     let base = git(repo, &["rev-parse", "HEAD"])?;
     git(repo, &["merge-base", "--is-ancestor", &base, &expected])?;
@@ -134,6 +120,29 @@ fn refresh(
     }
 }
 
+/// Retire a published journal or restore an interrupted manual activation under the rollout lock.
+pub(super) fn recover_manual(
+    repo: &Path,
+    home: &Path,
+    xdg_config: Option<&Path>,
+    pending: &Path,
+) -> io::Result<()> {
+    if let Some(prior) = Snapshot::load(pending).map_err(io::Error::other)? {
+        if !prior
+            .published(repo, |sha| {
+                rollout::legacy_receipt(repo, home, xdg_config, sha)
+            })
+            .map_err(io::Error::other)?
+        {
+            prior
+                .restore_release(repo, home)
+                .map_err(io::Error::other)?;
+        }
+        prior.finish().map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
 /// Capture each destination before the corresponding stage can publish its artifacts.
 fn activate(
     repo: &Path,
@@ -142,25 +151,17 @@ fn activate(
     expected: &str,
     snapshot: &mut Snapshot,
 ) -> io::Result<String> {
-    claude_hooks::install(repo, expected, home, None, |paths| {
-        snapshot.capture_paths(paths).map_err(io::Error::other)
-    })?;
-    git(repo, &["merge", "--ff-only", expected])?;
-    if git(repo, &["rev-parse", "HEAD"])? != expected {
-        return Err(io::Error::other("checkout main differs from origin/main"));
-    }
     let env = Env::from_process();
     let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
-    install_with(
+    super::rollout_handoff::publish_release(
         repo,
+        expected,
         &host,
         keeper,
-        plan::plan,
         None,
-        super::units::Changes {
-            explicit: &[],
-            snapshot: Some(snapshot),
-        },
+        &[],
+        snapshot,
+        |_| {},
         || Ok(()),
     )?;
     super::super::host_profile::observe_local_release(repo, home, |paths| {

@@ -64,8 +64,23 @@ pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) 
 /// Fresh and resumed turns carry the model sent to Codex and the owner run ID.
 fn writer_provenance_native_launch_binds_run_identity() {
     use pg_worker_core::writer_publish::{WRITER_MODEL as MODEL_ENV, WRITER_RUN_ID as RUN_ENV};
+    const CHILD: &str = "PG_NATIVE_IDENTITY_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, "1")
+            .env(MODEL_ENV, "wrong-model")
+            .env(RUN_ENV, "run-wrong")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{result:?}"
+        );
+        return;
+    }
     let directory = tempfile::tempdir().unwrap();
-    let (host, repo, _) = fixture_host(&directory);
+    let (mut host, repo, worktree) = fixture_host(&directory);
     for session in [None, Some("session-fixture")] {
         let command = host
             .writer_command("codex", session, directory.path())
@@ -82,11 +97,45 @@ fn writer_provenance_native_launch_binds_run_identity() {
             Some(&Some(host.run_id.as_ref()))
         );
     }
+    if cfg!(target_os = "linux") {
+        let jail = directory.path().join("fixture-jail");
+        fs::write(&jail, []).unwrap();
+        host.lab.enabled = true;
+        host.lab.jail_bin = Some(jail);
+        let command = host
+            .writer_command("/bin/true", Some("session-fixture"), directory.path())
+            .unwrap();
+        let args: Vec<_> = command.get_args().collect();
+        let start = args
+            .windows(2)
+            .position(|pair| pair == ["/usr/bin/env", "-i"])
+            .unwrap();
+        let forwarded = &args[start + 2..];
+        assert!(forwarded.contains(&std::ffi::OsStr::new(&format!(
+            "{MODEL_ENV}={WRITER_MODEL}"
+        ))));
+        assert!(forwarded.contains(&std::ffi::OsStr::new(&format!("{RUN_ENV}={}", host.run_id))));
+        assert!(!forwarded.contains(&std::ffi::OsStr::new("PG_WRITER_MODEL=wrong-model")));
+        host.lab.enabled = false;
+    }
     for path in ["tools/hooks/pre-push", "rust/pg-spawnd/Cargo.toml"] {
         let path = repo.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, []).unwrap();
     }
+    let refusal = host
+        .writer_command("codex", None, directory.path())
+        .unwrap_err();
+    assert!(refusal.contains("--install-managed"), "{refusal}");
+    let hooks = directory.path().join("stale-hooks");
+    fs::create_dir(&hooks).unwrap();
+    fs::write(hooks.join(".managed-version"), "old fixture protocol").unwrap();
+    assert!(pg_worker_core::git_test_support::command(&worktree)
+        .args(["config", "core.hooksPath"])
+        .arg(&hooks)
+        .status()
+        .unwrap()
+        .success());
     let refusal = host
         .writer_command("codex", None, directory.path())
         .unwrap_err();

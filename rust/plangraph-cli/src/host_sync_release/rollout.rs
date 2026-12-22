@@ -1,8 +1,7 @@
 //! Gate and activate the exact landed release on one host.
 use super::units;
 use super::{
-    binary_dir, git, install_with, plan, readback, rollout_artifacts::BuildRelease, stamp_path,
-    state_path, InstallHost,
+    binary_dir, git, readback, rollout_artifacts::BuildRelease, stamp_path, state_path, InstallHost,
 };
 use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
@@ -103,27 +102,15 @@ impl Cycle<'_> {
     ) -> Result<serde_json::Value, String> {
         let config = self.config;
         let repo = &config.repo;
-        self.step = "install-hooks";
-        super::claude_hooks::install(repo, &self.sha, self.home, source.as_ref(), |paths| {
-            snapshot.capture_paths(paths).map_err(io::Error::other)
-        })
-        .map_err(|e| e.to_string())?;
-        self.step = "advance";
-        git(repo, &["merge", "--ff-only", &self.sha]).map_err(|e| e.to_string())?;
-        if git(repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())? != self.sha {
-            return Err("checkout HEAD differs from the release".into());
-        }
-        self.step = "install";
-        let (names, failed_before) = install_with(
+        let (names, failed_before) = super::rollout_handoff::publish_release(
             repo,
+            &self.sha,
             &InstallHost::local(self.home, &config.host),
             config.with_keeper_backup,
-            plan::plan,
             source.as_ref(),
-            units::Changes {
-                explicit: &config.units,
-                snapshot: Some(snapshot),
-            },
+            &config.units,
+            snapshot,
+            |stage| self.step = stage,
             || UnitBaseline::capture(repo, carryover).map_err(io::Error::other),
         )
         .map_err(|e| e.to_string())?;

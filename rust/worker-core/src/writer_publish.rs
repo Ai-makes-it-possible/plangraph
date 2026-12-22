@@ -20,7 +20,18 @@ pub const MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/1";
 
 /// A declared model is a single launcher-selected token.
 pub fn valid_writer_model(model: &str) -> bool {
-    !model.is_empty()
+    let lower = model.to_ascii_lowercase();
+    let claude = ["claude", "anthropic", "sonnet", "opus", "haiku", "fable"]
+        .iter()
+        .any(|marker| lower.contains(marker));
+    (!claude
+        || model.strip_prefix("claude-").is_some_and(|name| {
+            !name.is_empty()
+                && name.bytes().all(|byte| {
+                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-".contains(&byte)
+                })
+        }))
+        && !model.is_empty()
         && model
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b".-_".contains(&byte))

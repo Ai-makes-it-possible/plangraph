@@ -316,15 +316,39 @@ fn rollout_reverts_the_unit_change_instead_of_the_candidate_tip() {
         fixture.tools.join("systemctl"),
         r#"#!/bin/sh
 case "$3" in
-    --state=active) printf 'fixture.service loaded active running Previous release\n' ;;
+    --state=active) printf 'fixture.service loaded active running Previous release\nrecovered.service loaded active running Peer\nunresolved.service loaded active running Peer\n' ;;
     --state=failed)
         if [ -x "$HOME/.local/bin/fixture-bin" ] || [ -e "$HOME/reruns" ]; then
             printf 'fixture.service loaded failed failed Candidate release\n'
+        fi
+        if [ -x "$HOME/.local/bin/fixture-bin" ]; then
+            printf 'recovered.service loaded failed failed Peer\nunresolved.service loaded failed failed Peer\n'
         fi ;;
 esac
 "#,
     );
     super::unit_health::persistent_manager(&fixture);
+    let manager = fixture.tools.join("systemctl");
+    let script = fs::read_to_string(&manager).unwrap().replace(
+        "    printf 'Id=%s",
+        "    if [ \"$unit\" = recovered.service ] && [ \"$count\" -gt 0 ]; then\n        printf 'Id=recovered.service\\nType=oneshot\\nActiveState=inactive\\nResult=success\\nInvocationID=%032d\\n' \"$((count + 1))\"\n        exit 0\n    fi\n    if [ \"$unit\" = unresolved.service ]; then\n        printf 'Id=unresolved.service\\nType=oneshot\\nActiveState=activating\\nInvocationID=%032d\\n' \"$((count + 1))\"\n        exit 0\n    fi\n    printf 'Id=%s",
+    );
+    write_executable(manager, script);
+    let journal = fixture.tools.join("journalctl");
+    let script = fs::read_to_string(&journal).unwrap().replace(
+        "  *\" --since=@\"*) exit 0 ;;",
+        r#"  *" --since=@"*)
+    case " $* " in
+      *" USER_UNIT=recovered.service "*)
+        count=$(/usr/bin/grep -xcF recovered.service "$HOME/reruns" || :)
+        now=$(/usr/bin/date +%s%6N)
+        printf '{"USER_UNIT":"recovered.service","INVOCATION_ID":"%032d","__REALTIME_TIMESTAMP":"%s","MESSAGE_ID":"7ad2d189f7e94e70a38c781354912448"}\n' "$((count + 1))" "$now" ;;
+      *" USER_UNIT=unresolved.service "*)
+        printf '{"USER_UNIT":"unresolved.service","INVOCATION_ID":"%032d","__REALTIME_TIMESTAMP":"1","MESSAGE_ID":"7ad2d189f7e94e70a38c781354912448"}\n' 2 ;;
+    esac
+    exit 0 ;;"#,
+    );
+    write_executable(journal, script);
     let gh = fixture.tools.join("gh");
     let script = fs::read_to_string(&gh).unwrap().replace(
         "    printf 'revert\\n' >> \"$HOME/requests\"",
@@ -359,6 +383,22 @@ esac
             String::from_utf8_lossy(&output.stderr).contains("units newly failed: fixture.service"),
             "{output:?}"
         );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            stderr
+                .matches("WARN host-sync unit recovered: recovered.service")
+                .count(),
+            1,
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("units newly failed: fixture.service, recovered.service"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("NOT VERIFIED unresolved.service"),
+            "{stderr}"
+        );
         runs.push(output);
         if cycle == 0 {
             let marker =
@@ -369,14 +409,78 @@ esac
                 .collect();
             assert_eq!(generations.len(), 1);
             assert_eq!(generations[0].len(), 32);
-            assert!(generations[0].bytes().all(|byte| byte.is_ascii_hexdigit()));
+            assert!(generations[0]
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
         }
     }
     assert_eq!(
         fs::read_to_string(fixture.home.join("reruns")).unwrap(),
-        "fixture.service\nfixture.service\n"
+        "fixture.service\nrecovered.service\nunresolved.service\nfixture.service\nrecovered.service\nunresolved.service\n"
     );
+    assert!(!super::false_alarm::marker(&fixture, "pending").exists());
+    let evidence = fs::read_to_string(
+        fixture
+            .home
+            .join(".local/state/plangraph/rollout-unit-evidence.json"),
+    )
+    .unwrap();
+    assert!(evidence.contains("unresolved.service"), "{evidence}");
     let request = fs::read_to_string(fixture.home.join("requests"))
         .unwrap_or_else(|error| panic!("revert was not requested: {error}: {runs:?}"));
     assert!(request.contains("id=unit-owner"), "{request}");
+}
+
+/// Clearing a marker or changing the failed invocation prevents the old rerun from carrying forward.
+#[test]
+fn stale_pending_unit_generation_never_grants_a_residual_start() {
+    for clear in [true, false] {
+        let fixture = super::first_cycle::known_good_fixture();
+        fixture.checks(Some("success"));
+        write_executable(
+            fixture.tools.join("systemctl"),
+            r#"#!/bin/sh
+case "$3" in
+    --state=active) printf 'fixture.service loaded active running Previous release\n' ;;
+    --state=failed)
+        if [ -x "$HOME/.local/bin/fixture-bin" ] || [ -e "$HOME/reruns" ]; then
+            printf 'fixture.service loaded failed failed Candidate release\n'
+        fi ;;
+esac
+"#,
+        );
+        super::unit_health::persistent_manager(&fixture);
+        assert!(!fixture.run().status.success());
+        let pending = super::false_alarm::marker(&fixture, "pending");
+        assert!(pending.is_file());
+        let local = fixture
+            .home
+            .join(".local/state/plangraph/rollout-unit-evidence.json");
+        let saved = fs::read(&local).unwrap();
+        let reruns = fixture.home.join("reruns");
+        if clear {
+            let cleared = fixture.command(&[
+                "host-sync",
+                "--clear-bad",
+                fixture.repo.to_str().unwrap(),
+                &fixture.tip,
+                "--reason",
+                "fixture clear",
+                fixture.config.to_str().unwrap(),
+            ]);
+            assert!(cleared.status.success(), "{cleared:?}");
+            assert!(!pending.exists());
+            assert_eq!(fs::read(local).unwrap(), saved);
+        } else {
+            let manager = fixture.tools.join("systemctl");
+            let script = fs::read_to_string(&manager)
+                .unwrap()
+                .replace("$((count + 1))", "$((count + 2))");
+            write_executable(manager, script);
+        }
+        let repeat = fixture.run();
+        assert!(repeat.status.success(), "{repeat:?}");
+        assert_eq!(fs::read_to_string(reruns).unwrap(), "fixture.service\n");
+        assert!(!super::false_alarm::marker(&fixture, "bad").exists());
+    }
 }

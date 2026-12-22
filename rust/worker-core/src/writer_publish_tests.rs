@@ -37,6 +37,32 @@ fn writer_provenance_push_keeps_policy_when_markers_are_removed() {
 /// Candidate policy edits cannot change the exact-head trailer, new-code or scrub result.
 #[test]
 fn writer_provenance_push_runs_exact_candidate_checks() {
+    const CHILD: &str = "PG_WRITER_POLICY_FIXTURE";
+    if std::env::var_os(CHILD).is_none() {
+        let fixture = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, fixture.path())
+            .env("XDG_CONFIG_HOME", fixture.path().join("config"))
+            .env_remove("PLANGRAPH_SCRUB_WORDS")
+            .env_remove("PLANGRAPH_SCRUB_RULES")
+            .env(
+                "PG_POLICY_TEST_PYTHON",
+                test_python::command().get_program(),
+            )
+            .env("PG_POLICY_TEST_TRACE", fixture.path().join("argv"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();
     git(root, &["init", "-b", "main"]);
@@ -85,11 +111,20 @@ fn writer_provenance_push_runs_exact_candidate_checks() {
     };
     let saved = checkout.path().join(".git/writer-policy.json");
     record_io::atomic_write_private(&saved, &serde_json::to_vec(&record).unwrap()).unwrap();
-    let python = PathBuf::from(test_python::command().get_program());
+    let python = fixture.path().join("recording-python");
+    crate::executable_test_support::write_ready_executable(
+        &python,
+        br#"#!/bin/sh
+printf 'interpreter=%s\n' "$0" >> "$PG_POLICY_TEST_TRACE"
+printf '%s\n' "$@" >> "$PG_POLICY_TEST_TRACE"
+exec "$PG_POLICY_TEST_PYTHON" "$@"
+"#,
+    );
     let run = |head: &str| check_prepared(root, &base, head, "origin", &python, &saved);
     fs::write(root.join(TRAILERS), "# candidate trailer policy\n").unwrap();
     fs::write(root.join(NEW_CODE), "# candidate language policy\n").unwrap();
     fs::write(root.join(SCRUB), "# candidate scrub policy\n").unwrap();
+    fs::write(root.join(EXEMPT), "invalid exemption from the candidate\n").unwrap();
     git(root, &["add", "tools"]);
     git(root, &["commit", "-qm", "missing attribution"]);
     assert!(run(&git(root, &["rev-parse", "HEAD"]))
@@ -120,6 +155,11 @@ fn writer_provenance_push_runs_exact_candidate_checks() {
     git(root, &amended);
     let head = git(root, &["rev-parse", "HEAD"]);
     fs::write(root.join("readme.txt"), marker).unwrap();
+    let site = root.join("site.toml");
+    std::env::set_var("PLANGRAPH_SCRUB_RULES", "site.toml");
+    fs::write(&site, "[scrub\n").unwrap();
+    assert!(run(&head).unwrap_err().contains("bad config"));
+    fs::write(&site, "[scrub]\n").unwrap();
     let (_, checks) = run(&head).unwrap();
     assert_eq!(
         checks
@@ -128,6 +168,56 @@ fn writer_provenance_push_runs_exact_candidate_checks() {
             .collect::<Vec<_>>(),
         ["ci-commit-gate", "check-new-code-lang", "scrub-check",]
     );
+    let trace = fs::read_to_string(std::env::var_os("PG_POLICY_TEST_TRACE").unwrap()).unwrap();
+    let last_scrub = trace
+        .rsplit_once(&format!("interpreter={}\n", python.display()))
+        .unwrap()
+        .1;
+    let args: Vec<_> = last_scrub.lines().collect();
+    assert_eq!(
+        args,
+        [
+            "-E",
+            "-s",
+            "-B",
+            checkout.path().join(SCRUB).to_str().unwrap(),
+            root.to_str().unwrap(),
+            "--base",
+            &base,
+            "--head",
+            &head,
+            "--rules",
+            checkout.path().join(SCRUB_RULES[0]).to_str().unwrap(),
+            "--rules",
+            checkout.path().join(SCRUB_RULES[1]).to_str().unwrap(),
+            "--rules",
+            site.to_str().unwrap(),
+        ]
+    );
+    assert!(trace.contains(&format!("--exempt\n{EXEMPT}\n")));
+    assert!(
+        prepare_publication(root, &base, Command::new("cargo-not-needed"))
+            .err()
+            .unwrap()
+            .contains("missing protected rust/pg-policy/Cargo.toml")
+    );
+    #[cfg(not(target_os = "linux"))]
+    {
+        fs::create_dir_all(root.join(MANIFEST).parent().unwrap()).unwrap();
+        fs::write(root.join(MANIFEST), []).unwrap();
+        let mut cargo = Command::new("cargo-not-needed");
+        cargo.env("CARGO_TARGET_DIR", "fixture-directory");
+        assert!(policy_lease(root, &mut cargo).unwrap().is_none());
+        assert_eq!(
+            cargo
+                .get_envs()
+                .find(|(name, _)| *name == "CARGO_TARGET_DIR")
+                .unwrap()
+                .1
+                .unwrap(),
+            "fixture-directory"
+        );
+    }
     fs::write(&record.executable, "changed").unwrap();
     assert!(run(&head).unwrap_err().contains("stale protected policy"));
 }

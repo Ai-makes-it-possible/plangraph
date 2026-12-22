@@ -154,8 +154,19 @@ impl UnitBaseline {
         let residual = carryover
             .iter()
             .filter(|(unit, invocation)| {
-                failed.contains(*unit)
-                    && super::unit_retry::residual(repo, unit).as_ref() == Some(*invocation)
+                if !failed.contains(*unit) {
+                    return false;
+                }
+                match super::unit_retry::residual(repo, unit) {
+                    Ok(current) => current.as_ref() == Some(*invocation),
+                    Err(cause) => {
+                        eprintln!(
+                            "NOT VERIFIED {}: {cause}",
+                            pg_worker_core::redact::redact(unit)
+                        );
+                        false
+                    }
+                }
             })
             .map(|(unit, _)| unit.clone())
             .collect();

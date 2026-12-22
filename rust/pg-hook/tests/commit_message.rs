@@ -88,38 +88,154 @@ fn real_commits_share_the_ci_trailer_rules() {
 fn writer_provenance_commit_adds_run_owned_trailer() {
     let dir = repo();
     let run = pg_worker_core::run::record::new_run_id();
-    let commit = |args: &[&str], run: &str| {
-        pg_worker_core::git_test_support::command(dir.path())
-            .args(args)
+    let command = || {
+        let mut command = pg_worker_core::git_test_support::command(dir.path());
+        command
             .env("PG_WRITER_MODEL", "claude-sonnet-5-5")
-            .env("PG_WRITER_RUN_ID", run)
+            .env("PG_WRITER_RUN_ID", &run)
             .env("GIT_AUTHOR_NAME", "Test")
             .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
             .env("GIT_COMMITTER_NAME", "Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
-            .output()
-            .unwrap()
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid");
+        command
+    };
+    let commit = |args: &[&str]| command().args(args).output().unwrap();
+    let check_message = || {
+        let output = git(dir.path(), &["log", "-1", "--format=%B"]);
+        let message = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            message
+                .lines()
+                .filter(|line| line.starts_with("Writer:"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            message.trim_end().lines().last().unwrap(),
+            format!("Writer: claude-sonnet-5-5 {run}")
+        );
+        message
     };
     for message in [
         "spec\n\nSpec-For: plangraph:EXAMPLE",
         "code\n\nPlan-Item: plangraph:EXAMPLE\nWriter: codex\nWriter: another",
+        "fix: keep a conventional subject",
+        "subject\n\n ------------------------ >8 ------------------------\nprose ------------------------ >8 ------------------------",
     ] {
-        let output = commit(&["commit", "--allow-empty", "-m", message], &run);
+        let output = commit(&["-c", "commit.cleanup=strip", "commit", "--allow-empty", "-m", message]);
         assert!(output.status.success(), "{output:?}");
-        let output = git(dir.path(), &["log", "-1", "--format=%B"]);
-        let message = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(message.matches("Writer:").count(), 1);
-        assert!(message
-            .trim_end()
-            .ends_with(&format!("Writer: claude-sonnet-5-5 {run}")));
+        let committed = check_message();
+        assert_eq!(committed.lines().next(), message.lines().next());
+        if message.starts_with("subject") {
+            assert!(committed.contains(message));
+        }
+        if message.starts_with("fix:") {
+            assert!(committed.contains("\n\nWriter: "));
+        }
     }
-    let amend = commit(&["commit", "--amend", "--no-edit", "--allow-empty"], &run);
+    let amend = commit(&["commit", "--amend", "--no-edit", "--allow-empty"]);
     assert!(amend.status.success(), "{amend:?}");
+    check_message();
+
+    let root = dir.path();
+    std::fs::write(
+        root.join(".docs-map"),
+        "# enforce-after: 2000-01-01\nfixture.rs -> docs/fixture.md\n",
+    )
+    .unwrap();
+    assert!(git(root, &["add", ".docs-map"]).status.success());
+    // Install the policy without staging the file whose change will require its mapping.
+    let policy = commit(&["commit", "-m", "map fixture"]);
+    assert!(policy.status.success(), "{policy:?}");
+    std::fs::write(root.join("fixture.rs"), "fn main() {}\n").unwrap();
+    assert!(git(root, &["add", "fixture.rs"]).status.success());
+    let refused = commit(&["commit", "-m", "change mapped source"]);
     assert!(
-        !commit(&["commit", "--allow-empty", "-m", "invalid"], "invalid")
-            .status
-            .success()
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stderr).contains("check-changelog-docs"),
+        "{refused:?}"
     );
+    assert!(git(root, &["rm", "--cached", "fixture.rs"])
+        .status
+        .success());
+    for (key, value, expected) in [
+        (
+            "PG_WRITER_RUN_ID",
+            Some("invalid"),
+            "invalid managed writer run ID",
+        ),
+        (
+            "PG_WRITER_RUN_ID",
+            Some("run-short"),
+            "invalid managed writer attribution",
+        ),
+        (
+            "PG_WRITER_MODEL",
+            Some("opus-fixture"),
+            "invalid managed writer model",
+        ),
+        ("PG_WRITER_MODEL", None, "requires both model and run ID"),
+        ("PG_WRITER_RUN_ID", None, "requires both model and run ID"),
+    ] {
+        let mut child = command();
+        match value {
+            Some(value) => child.env(key, value),
+            None => child.env_remove(key),
+        };
+        let output = child
+            .args(["commit", "--allow-empty", "-m", "invalid"])
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success() && String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{output:?}"
+        );
+    }
+    for message in ["# only a comment", "Writer: codex"] {
+        let empty = commit(&[
+            "-c",
+            "commit.cleanup=strip",
+            "commit",
+            "--allow-empty",
+            "-m",
+            message,
+        ]);
+        assert!(
+            !empty.status.success()
+                && String::from_utf8_lossy(&empty.stderr).contains("requires a subject"),
+            "{empty:?}"
+        );
+    }
+    let editor = dir.path().join("editor");
+    pg_worker_core::executable_test_support::write_ready_executable(
+        &editor,
+        br#"#!/bin/sh
+cat > "$1" <<'EOF'
+edited subject
+
+# retained above Git's scissors
+
+Plan-Item: plangraph:EXAMPLE
+# ------------------------ >8 ------------------------
+ignored tail
+Writer: another
+EOF
+"#,
+    );
+    let edited = command()
+        .env("GIT_EDITOR", editor)
+        .args(["-c", "commit.cleanup=scissors", "commit", "--allow-empty"])
+        .output()
+        .unwrap();
+    assert!(edited.status.success(), "{edited:?}");
+    let message = check_message();
+    assert!(message.contains("# retained above Git's scissors"));
+    assert!(message.contains("Plan-Item: plangraph:EXAMPLE"));
+    assert!(!message.contains("ignored tail"));
+    let no_editor = commit(&["-c", "commit.cleanup=scissors", "commit", "--allow-empty", "-m",
+        "subject\n\n# ------------------------ >8 ------------------------\n# retained without editor"]);
+    assert!(no_editor.status.success(), "{no_editor:?}");
+    assert!(check_message().contains("# retained without editor"));
     assert!(git(dir.path(), &["branch", "other", "HEAD^"])
         .status
         .success());
@@ -131,11 +247,9 @@ fn writer_provenance_commit_adds_run_owned_trailer() {
     .status
     .success());
     assert!(git(dir.path(), &["checkout", "main"]).status.success());
-    let merged = commit(&["merge", "--no-ff", "other", "-m", "managed merge"], &run);
+    let merged = commit(&["merge", "--no-ff", "other", "-m", "managed merge"]);
     assert!(merged.status.success(), "{merged:?}");
-    let output = git(dir.path(), &["log", "-1", "--format=%B"]);
-    assert!(String::from_utf8_lossy(&output.stdout)
-        .contains(&format!("Writer: claude-sonnet-5-5 {run}")));
+    check_message();
 }
 
 #[test]

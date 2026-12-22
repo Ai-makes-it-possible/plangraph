@@ -16,7 +16,9 @@ fn accepted_review_reaches_the_lane_push() {
 /// Protected policy refusal happens before both Git transport and draft PR creation.
 #[test]
 fn writer_provenance_batch_push_refuses_before_transport() {
-    try_publication(true);
+    if !crate::native_writer_host::isolate_publication_fixture() {
+        try_publication(true);
+    }
 }
 
 /// Drive the same accepted Actions boundary with and without a protected policy refusal.
@@ -27,21 +29,34 @@ fn try_publication(refuse: bool) {
     fs::write(&brief, "fixture prompt\n").unwrap();
     let provider = tools.join("provider");
     write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
-    write_private_executable(tools.join("gh"), "#!/bin/sh\nprintf '7\\n'\n");
+    write_private_executable(
+        tools.join("gh"),
+        "#!/bin/sh\n: > \"$0.called\"\nprintf '7\\n'\n",
+    );
+    if refuse {
+        crate::native_writer_host::publication_fixture(&repo, &tools);
+        git(&repo, &["add", "tools", "rust"]);
+        git(&repo, &["commit", "-qm", "protected baseline"]);
+        git(&repo, &["push", "-q", "origin", "main"]);
+    }
     let base = git(&repo, &["rev-parse", "HEAD"]);
     if refuse {
-        for name in ["tools/hooks/pre-push", "rust/pg-spawnd/Cargo.toml"] {
-            let path = repo.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, []).unwrap();
-        }
-        git(&repo, &["add", "tools", "rust"]);
+        git(
+            &repo,
+            &[
+                "update-ref",
+                "refs/plangraph/native/run-fixture/base",
+                &base,
+            ],
+        );
+        fs::write(repo.join("tools/ci_commit_gate.py"), []).unwrap();
+        git(&repo, &["add", "tools/ci_commit_gate.py"]);
         git(
             &repo,
             &[
                 "commit",
                 "-qm",
-                "managed writer fixture\n\nPlan-Item: demo:ONE\nWriter: fixture",
+                "managed writer fixture\n\nPlan-Item: demo:ONE\nGate-Edit: D-7381",
             ],
         );
     }
@@ -57,7 +72,7 @@ fn try_publication(refuse: bool) {
     fs::write(run.join("record.json"), record.to_string()).unwrap();
     let args = args(&run, &repo, &brief, &provider, &base);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
-    test_seam::install(None, Some(node("accept_review_stand_in")));
+    let _stand_ins = test_seam::install(None, Some(node("accept_review_stand_in")));
     let mut host = host(root.path(), &run, &repo, &tools);
     host.brief = format!("Plan item: {}", ITEMS[0]);
     let mut actions = Actions::new(
@@ -67,24 +82,66 @@ fn try_publication(refuse: bool) {
         &args,
         "lane/fixture".into(),
     );
-    actions.claim(&items).unwrap();
+    let claim = actions.claim(&items).unwrap();
     let checks = actions.fast_checks(&head).unwrap();
     let accepted = actions.review(&head, &checks.stamp).unwrap();
     assert!(matches!(accepted.verdict, Verdict::Accept));
     if refuse {
-        let error = actions
-            .push(&head, &checks.stamp, &accepted.review)
-            .unwrap_err();
+        use pg_spawnd::{
+            step_runner::{Inputs, Limits, Outcome, Runner},
+            step_runner_log::StepLog,
+        };
+        let worktree = repo.to_str().unwrap();
+        let brief = brief.to_str().unwrap();
+        let inputs = Inputs {
+            repo: "demo/repo".into(),
+            batch_key: "fixture".into(),
+            items: items.clone(),
+            base: base.clone(),
+            brief: brief.into(),
+        };
+        let steps = [
+            json!({"type":"claim","items":items,"result":{"status":"completed","output":claim}}),
+            json!({"type":"worktree","base":base,"claim":claim.claim,"result":{"status":"completed","output":{"worktree":worktree}}}),
+            json!({"type":"write","worktree":worktree,"brief":brief,"result":{"status":"completed","output":{"head":head,"session":"fixture-session"}}}),
+            json!({"type":"fast_checks","head":head,"result":{"status":"completed","output":checks}}),
+            json!({"type":"review","head":head,"stamp":checks.stamp,"result":{"status":"completed","output":accepted}}),
+        ];
+        let rows: Vec<_> = steps.into_iter().enumerate().map(|(index, step)| {
+            json!({"step":step,"stage":{"step_index":index,"attempt":1,"started_at_ms":index,"ended_at_ms":index}})
+        }).collect();
+        let saved = serde_json::from_value(
+            json!({"version":1,"repo":"demo/repo","batch_key":"fixture","rows":rows}),
+        )
+        .unwrap();
+        let mut runner = Runner::resume(
+            inputs,
+            Limits {
+                attempts: 1,
+                ..Limits::default()
+            },
+            saved,
+        )
+        .unwrap();
+        let mut sink = StepLog {
+            path: run.join("push-outcome.json"),
+            journal_repo: None,
+            item_keys: vec![],
+            base,
+        };
+        let outcome = runner.run(&mut actions, &mut sink, &mut || 10);
         assert!(
-            error.contains("missing protected rust/pg-policy/Cargo.toml"),
-            "{error}"
+            matches!(outcome, Outcome::Failed { step: "push", ref reason, .. } if reason.contains("missing Writer trailer")),
+            "{outcome:?}"
         );
+        let recorded = fs::read_to_string(sink.path).unwrap();
+        assert!(recorded.contains("missing Writer trailer"), "{recorded}");
         assert!(git(
             &root.path().join("origin.git"),
-            &["for-each-ref", "refs/heads/lane/fixture"]
+            &["for-each-ref", "refs/heads/lane/fixture", "refs/notes/"]
         )
         .is_empty());
-        test_seam::install(None, None);
+        assert!(!tools.join("gh.called").exists());
         return;
     }
     let pushed = actions
@@ -103,5 +160,5 @@ fn try_publication(refuse: bool) {
         actions.record["reviews"][0]["head_acceptance"]["head"],
         head
     );
-    test_seam::install(None, None);
+    assert!(tools.join("gh.called").is_file());
 }

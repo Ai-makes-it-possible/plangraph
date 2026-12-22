@@ -26,49 +26,46 @@ pub(super) fn clean_message(raw: &[u8]) -> Result<CleanedMessage, Box<dyn std::e
     // Git sets GIT_EDITOR=: when no editor is used (-m/-F/--no-edit).
     // Its default cleanup then preserves comments, unlike editor commits.
     let editor = std::env::var_os("GIT_EDITOR").as_deref() != Some(std::ffi::OsStr::new(":"));
+    let scissors_mode = cleanup.as_deref() == Some("scissors");
     let strip_comments = match cleanup.as_deref() {
-        Some("strip" | "scissors") => true,
-        Some("whitespace" | "verbatim") => false,
+        Some("strip") => true,
+        Some("whitespace" | "scissors") => false,
         _ => editor,
     };
-    // Git chooses the prefix for commentString/auto. The scissors suffix is
-    // fixed; do not second-guess its choice by reading only commentChar.
-    let scissors = b" ------------------------ >8 ------------------------";
-    let marker = raw
-        .split_inclusive(|b| *b == b'\n')
-        .scan(0, |offset, line| {
-            let start = *offset;
-            *offset += line.len();
-            Some((start, line))
-        })
-        .find(|(_, line)| line.strip_suffix(b"\n").unwrap_or(line).ends_with(scissors))
-        .filter(|_| strip_comments);
-    let cut = marker.map_or(raw.len(), |(offset, _)| offset);
-    let mut command = Command::new("git");
-    let marker_prefix = marker.map(|(_, line)| {
-        let line = line.strip_suffix(b"\n").unwrap_or(line);
-        &line[..line.len() - scissors.len()]
-    });
-    let configured = config_value("core.commentString")?.or(config_value("core.commentChar")?);
-    // With auto and no verbose diff, Git's generated comment block includes
-    // standalone prefix lines. The last such line identifies its chosen char.
-    let auto_prefix = if strip_comments && configured.as_deref() == Some("auto") {
+    let configured = configured_comment_prefix()?;
+    let prefix = if configured.as_deref() == Some("auto") {
+        // Git includes standalone comment-prefix lines in the editor status block.
         raw.split(|b| *b == b'\n')
             .rev()
             .find(|line| line.len() == 1 && b"#;@!$%^&|:".contains(&line[0]))
+            .map(std::str::from_utf8)
+            .transpose()?
+            .unwrap_or("#")
     } else {
-        None
+        configured
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .unwrap_or("#")
     };
-    if let Some(prefix) = marker_prefix.or(auto_prefix) {
-        let prefix = std::str::from_utf8(prefix)?;
-        if !prefix.is_empty() {
-            command
-                .arg("-c")
-                .arg(format!("core.commentString={prefix}"));
-            if prefix.len() == 1 {
-                command.arg("-c").arg(format!("core.commentChar={prefix}"));
-            }
-        }
+    let marker = format!("{prefix} ------------------------ >8 ------------------------");
+    let cut = raw
+        .split_inclusive(|byte| *byte == b'\n')
+        .scan(0, |offset, line| {
+            let start = *offset;
+            *offset += line.len();
+            Some((start, *offset, line.strip_suffix(b"\n").unwrap_or(line)))
+        })
+        .find(|(_, end, line)| {
+            *line == marker.as_bytes()
+                && ((editor && scissors_mode) || verbose_tail(&raw[*end..], prefix))
+        })
+        .map_or(raw.len(), |(offset, _, _)| offset);
+    let mut command = Command::new("git");
+    command
+        .arg("-c")
+        .arg(format!("core.commentString={prefix}"));
+    if prefix.len() == 1 {
+        command.arg("-c").arg(format!("core.commentChar={prefix}"));
     }
     command.arg("stripspace");
     if strip_comments {
@@ -93,25 +90,46 @@ pub(super) fn clean_message(raw: &[u8]) -> Result<CleanedMessage, Box<dyn std::e
     if !cleaned.status.success() {
         return Err("cannot clean commit message".into());
     }
-    let comment = if strip_comments {
-        Some(
-            marker_prefix
-                .or(auto_prefix)
-                .map(std::str::from_utf8)
-                .transpose()?
-                .or(configured.as_deref())
-                .filter(|prefix| *prefix != "auto")
-                .unwrap_or("#")
-                .to_owned(),
-        )
-    } else {
-        None
-    };
+    let comment = strip_comments.then(|| prefix.to_owned());
     Ok(CleanedMessage {
         bytes: cleaned.stdout,
         cut,
         comment,
     })
+}
+
+/// Read Git's two aliases together so the last applicable configuration wins.
+fn configured_comment_prefix() -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let output = Command::new("git")
+        .args([
+            "config",
+            "--null",
+            "--get-regexp",
+            r"^core\.comment(char|string)$",
+        ])
+        .output()?;
+    match output.status.code() {
+        Some(0) => Ok(std::str::from_utf8(&output.stdout)?
+            .split_terminator('\0')
+            .filter_map(|record| record.split_once('\n'))
+            .next_back()
+            .map(|(_, prefix)| prefix.to_owned())),
+        Some(1) => Ok(None),
+        _ => Err("cannot read Git comment prefix".into()),
+    }
+}
+
+/// Recognize the two status comments and diff beneath Git's verbose boundary.
+fn verbose_tail(tail: &[u8], prefix: &str) -> bool {
+    let comment = format!("{prefix} ");
+    let mut lines = tail.split(|byte| *byte == b'\n');
+    let Some((first, second)) = lines.next().zip(lines.next()) else {
+        return false;
+    };
+    first.starts_with(comment.as_bytes())
+        && second.starts_with(comment.as_bytes())
+        && (lines.any(|line| line.starts_with(b"diff --git "))
+            || second == format!("{prefix} Everything below it will be ignored.").as_bytes())
 }
 
 /// Replace attribution inside the validated trailer block, preserving the raw editor tail.
@@ -127,9 +145,16 @@ pub(super) fn add_writer(
         !line.trim().is_empty() && !comment.is_some_and(|prefix| line.starts_with(prefix))
     };
     let effective = body.split_inclusive('\n').filter(|line| keep(line)).count();
+    let subject_and_body = body
+        .split_inclusive('\n')
+        .filter(|line| keep(line) && !line.starts_with("Writer: "))
+        .count();
+    if subject_and_body == 0 {
+        return Err("managed writer commit requires a subject".into());
+    }
+    let separate = block_len == 0 || (block_len == effective && subject_and_body == 1);
     let mut remaining = effective;
     let mut rewritten = Vec::with_capacity(raw.len() + writer.len() + 3);
-    let mut inserted = false;
     for line in body.split_inclusive('\n') {
         if keep(line) {
             let in_block = remaining <= block_len;
@@ -138,18 +163,11 @@ pub(super) fn add_writer(
                 rewritten.extend_from_slice(line.as_bytes());
             }
             if remaining == 0 {
-                append_writer(&mut rewritten, writer, block_len == 0 && effective > 0);
-                inserted = true;
+                append_writer(&mut rewritten, writer, separate);
             }
         } else {
             rewritten.extend_from_slice(line.as_bytes());
         }
-    }
-    if !inserted {
-        let mut prefix = Vec::new();
-        append_writer(&mut prefix, writer, false);
-        prefix.extend(rewritten);
-        rewritten = prefix;
     }
     rewritten.extend_from_slice(&raw[cut..]);
     Ok(rewritten)

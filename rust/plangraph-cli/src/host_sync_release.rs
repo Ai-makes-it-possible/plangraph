@@ -111,6 +111,7 @@ fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
         return rollout_handoff::install_current(
             &repo,
             home,
+            env.xdg_config_home.as_deref(),
             keeper,
             env.host_name.as_deref().unwrap_or("local"),
         );

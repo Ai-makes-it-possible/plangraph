@@ -35,6 +35,8 @@ declared model and registered run ID to the writer child. Review children clear
 inherited writer attribution.
 
 The commit hook writes one final `Writer: MODEL RUN_ID` trailer after validation.
+Git's cleanup mode controls which editor comments and scissors markers are
+discarded. A managed commit requires a subject.
 Host Git settings supply the author and committer. Drivers making their own
 commits supply their explicit trailer.
 
@@ -44,3 +46,5 @@ The shim prepares protected policy before the bounded hook check, then passes th
 Git remote and original ref records to the existing hook. A refusal names the
 failed gate in the originating run or Git output. Retry with updated inputs and
 a fresh preparation for the current protected base.
+The protected hook fetches freshness information from the checkout's original
+upstream and streams its diagnostics as the checks run.

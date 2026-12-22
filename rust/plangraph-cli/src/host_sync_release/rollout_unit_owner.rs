@@ -34,23 +34,27 @@ pub(super) fn resolve(
             marker_digest,
             owner: owner.clone(),
         };
-        let bytes = serde_json::to_vec(&evidence).map_err(|error| error.to_string())?;
-        crate::atomic::write(&path, &bytes).map_err(|error| error.to_string())?;
+        if let Err(error) = serde_json::to_vec(&evidence)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| crate::atomic::write(&path, &bytes))
+        {
+            cycle.finding("retain-unit-owner", &error.to_string());
+        }
         return Ok(owner);
     }
     if let Ok(bytes) = std::fs::read(path) {
-        let evidence: OwnerEvidence =
-            serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-        if evidence.candidate == cycle.sha
-            && evidence.marker_digest == marker_digest
-            && object_id(&evidence.owner)
-            && git(
-                repo,
-                &["merge-base", "--is-ancestor", &evidence.owner, &cycle.sha],
-            )
-            .is_ok()
-        {
-            return Ok(evidence.owner);
+        let evidence = serde_json::from_slice::<OwnerEvidence>(&bytes);
+        if evidence.as_ref().is_ok_and(|evidence| {
+            evidence.candidate == cycle.sha
+                && evidence.marker_digest == marker_digest
+                && object_id(&evidence.owner)
+                && git(
+                    repo,
+                    &["merge-base", "--is-ancestor", &evidence.owner, &cycle.sha],
+                )
+                .is_ok()
+        }) {
+            return Ok(evidence.expect("validated owner evidence").owner);
         }
     }
     revert_revision(repo, &cycle.sha, marker)

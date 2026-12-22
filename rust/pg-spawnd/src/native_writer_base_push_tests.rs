@@ -3,25 +3,101 @@ use super::*;
 /// A refusal from protected policy returns before the native push writes a remote ref.
 #[test]
 fn writer_provenance_native_push_refuses_before_transport() {
+    if super::super::isolate_publication_fixture() {
+        return;
+    }
     let directory = tempfile::tempdir().unwrap();
     let mut host = local_base_fixture(directory.path());
-    let head = host.prepare().unwrap();
-    assert!(host.push_ref.is_some());
-    for name in ["tools/hooks/pre-push", "rust/pg-spawnd/Cargo.toml"] {
-        let path = host.repo.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, []).unwrap();
-    }
-    let error = host.push(&head).unwrap_err();
+    host.run_id = "run-localbase".into();
+    host.prepare().unwrap();
+    let tools = directory.path().join("policy-tools");
+    super::super::publication_fixture(&host.cwd, &tools);
+    host.tool_path =
+        std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(&host.tool_path)))
+            .unwrap()
+            .into_string()
+            .unwrap();
+    git_in(&host.cwd, &["add", "tools", "rust"]);
+    git_in(
+        &host.cwd,
+        &["commit", "-qm", "protected baseline\n\nWriter: fixture"],
+    );
+    let base = host.git(&["rev-parse", "HEAD"]).unwrap();
+    git_in(
+        &host.cwd,
+        &["update-ref", "refs/remotes/origin/main", &base],
+    );
+    fs::write(host.cwd.join("tools/ci_commit_gate.py"), []).unwrap();
+    git_in(&host.cwd, &["add", "tools/ci_commit_gate.py"]);
+    git_in(
+        &host.cwd,
+        &["commit", "-qm", "candidate\n\nGate-Edit: D-7381"],
+    );
+    let target = "refs/heads/lane/local-result";
+    host.push_ref = Some(target.into());
+    host.record_path = host
+        .state
+        .join("runs")
+        .join(&host.run_id)
+        .join("record.json");
+    fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
+    let origin = directory.path().join("origin.git");
+    let resume = |host: &mut Host, mut record: Value| {
+        let head = host.git(&["rev-parse", "HEAD"]).unwrap();
+        record["final_head"] = json!(head);
+        record["push_pending"] = json!(head);
+        record["review"] = json!({"head":head,"verdict":"ACCEPT"});
+        record["status"] = json!("running");
+        native_writer::clear_ended(&mut record, native_writer::RESUME_REOPEN_FIELDS);
+        host.save(&record).unwrap();
+        host.fast_checks(&head).unwrap();
+        assert!(host.stamped(&head));
+        let resumed = native_writer::run_resume(host, record, "fixture-session", "retry push");
+        let saved = commands::read_record(&host.record_path).unwrap();
+        assert_eq!(saved["push_failures"], resumed["push_failures"]);
+        assert_eq!(saved["pushed"], resumed["pushed"]);
+        resumed
+    };
+    let deferred = resume(
+        &mut host,
+        json!({"run_id": "run-localbase", "run_kind": "native-codex", "base_sha": base}),
+    );
     assert!(
-        error.contains("missing protected rust/pg-policy/Cargo.toml"),
-        "{error}"
+        deferred["push_failures"][0]["output"]
+            .as_str()
+            .unwrap()
+            .contains("missing Writer trailer"),
+        "{deferred}"
     );
-    let refs = git_in(
-        &directory.path().join("origin.git"),
-        &["for-each-ref", "--format=%(refname)"],
+    assert!(git_in(
+        &origin,
+        &["for-each-ref", "--format=%(refname)", target, "refs/notes/"]
+    )
+    .is_empty());
+    git_in(
+        &host.cwd,
+        &[
+            "commit",
+            "--amend",
+            "-qm",
+            "replacement\n\nGate-Edit: D-7381\nWriter: fixture",
+        ],
     );
-    assert_eq!(refs, "refs/heads/main");
+    let replacement = host.git(&["rev-parse", "HEAD"]).unwrap();
+    let accepted = resume(&mut host, deferred);
+    assert_eq!(accepted["pushed"], target, "{accepted}");
+    assert_eq!(git_in(&origin, &["rev-parse", target]), replacement);
+    let receipt = pg_worker_core::fast_check_stamp::receipt_ref_for(target);
+    assert_eq!(
+        git_in(&origin, &["rev-parse", &receipt]),
+        git_in(
+            &host.cwd,
+            &[
+                "rev-parse",
+                &pg_worker_core::fast_check_stamp::local_receipt_ref(&replacement)
+            ]
+        )
+    );
 }
 
 /// The owning host reclaims its admitted cache before pushing the recorded head.

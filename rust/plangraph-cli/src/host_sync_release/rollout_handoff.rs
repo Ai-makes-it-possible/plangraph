@@ -1,8 +1,8 @@
 //! Hand the verified candidate CLI the complete activation and readback transaction.
 use super::rollout::restore::Snapshot;
 use super::{
-    binary_dir, build, cargo_path, executable, git, plan, BuildRelease, Readback, ReleaseReceipt,
-    ReleaseStamp,
+    binary_dir, build, cargo_path, claude_hooks, executable, git, install_with, plan, units,
+    BuildRelease, InstallHost, Readback, ReleaseReceipt, ReleaseStamp,
 };
 use crate::deploy_manifest::stamp::{sha256_file, ArtifactRecord};
 use serde_json::Value;
@@ -20,6 +20,7 @@ const CLI_MANIFEST: &str = "rust/plangraph-cli/Cargo.toml";
 pub(super) fn install_current(
     repo: &Path,
     home: &Path,
+    xdg_config: Option<&Path>,
     keeper: bool,
     host: &str,
 ) -> io::Result<()> {
@@ -27,14 +28,7 @@ pub(super) fn install_current(
     fs::create_dir_all(&state)?;
     let _guard = crate::atomic::try_lock(&state.join("host-rollout"))?;
     let pending = state.join("rollout-restore.json");
-    if let Some(prior) = Snapshot::load(&pending).map_err(io::Error::other)? {
-        if !prior.published(repo, |_| false).map_err(io::Error::other)? {
-            prior
-                .restore_release(repo, home)
-                .map_err(io::Error::other)?;
-        }
-        prior.finish().map_err(io::Error::other)?;
-    }
+    super::refresh_main::recover_manual(repo, home, xdg_config, &pending)?;
     let head = git(repo, &["rev-parse", "HEAD"])?;
     manual_activate(repo, home, &head, &head, keeper, host, &pending, || Ok(()))?
         .ok_or_else(|| io::Error::other("candidate CLI disappeared from release"))?;
@@ -67,7 +61,7 @@ pub(super) fn manual_activate(
                 .map(str::to_owned)
                 .ok_or_else(|| io::Error::other("candidate readback is missing its Rust tree"))
         });
-    snapshot.reload()?;
+    let result = snapshot.after_candidate(result);
     match result {
         Ok(tree) => {
             snapshot.finish().map_err(io::Error::other)?;
@@ -89,6 +83,46 @@ pub(super) fn manual_activate(
 pub(super) fn has_candidate(repo: &Path, head: &str) -> io::Result<bool> {
     git(repo, &["ls-tree", "--name-only", head, "--", CLI_MANIFEST])
         .map(|paths| paths == CLI_MANIFEST)
+}
+
+/// Install hooks, advance the checkout, and publish the exact release under one restore journal.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn publish_release<T>(
+    repo: &Path,
+    head: &str,
+    host: &InstallHost<'_>,
+    keeper: bool,
+    source: Option<&BuildRelease<'_>>,
+    explicit: &[String],
+    snapshot: &mut Snapshot,
+    mut stage: impl FnMut(&'static str),
+    before_install: impl FnOnce() -> io::Result<T>,
+) -> io::Result<(Vec<String>, T)> {
+    if !super::release_inputs_clean(repo)? {
+        return Err(io::Error::other("activation requires clean release inputs"));
+    }
+    stage("install-hooks");
+    claude_hooks::install(repo, head, host.home, source, |paths| {
+        snapshot.capture_paths(paths).map_err(io::Error::other)
+    })?;
+    stage("advance");
+    git(repo, &["merge", "--ff-only", head])?;
+    if git(repo, &["rev-parse", "HEAD"])? != head {
+        return Err(io::Error::other("checkout HEAD differs from the candidate"));
+    }
+    stage("install");
+    install_with(
+        repo,
+        host,
+        keeper,
+        plan::plan,
+        source,
+        units::Changes {
+            explicit,
+            snapshot: Some(snapshot),
+        },
+        before_install,
+    )
 }
 
 /// Hold the verified artifacts independently of the Cargo target and producer lock.
@@ -300,11 +334,7 @@ pub(super) fn verify(
     if matches!(scope, Readback::Reader) || !has_candidate(repo, &release.head)? {
         return Ok(None);
     }
-    if receipt.activated_head() != release.head {
-        return Err(io::Error::other(
-            "installed candidate receipt names another activation",
-        ));
-    }
+    receipt.verify(release)?;
     let name = executable("plangraph");
     let installed = binary_dir(home).join(&name);
     let artifact = receipt

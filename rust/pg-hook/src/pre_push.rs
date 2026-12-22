@@ -17,6 +17,15 @@ use std::{
 pub const MANAGED_REMOTE: &str = "PLANGRAPH_MANAGED_PUSH_REMOTE";
 pub const MANAGED_POLICY: &str = "PLANGRAPH_MANAGED_PUSH_POLICY";
 
+/// Determine whether the destination can need a protected writer check.
+pub fn managed_destination(destination: &str) -> bool {
+    destination
+        .strip_prefix("refs/heads/")
+        .is_some_and(|branch| {
+            !matches!(branch, "alpha" | "beta" | "beta-2" | "main") && !branch.starts_with("land/")
+        })
+}
+
 /// Classify a full outgoing branch update against the same protected pin used by the check.
 pub fn needs_managed_policy(
     repo: &Path,
@@ -24,17 +33,14 @@ pub fn needs_managed_policy(
     base: &str,
     head: &str,
 ) -> Result<bool, String> {
-    let Some(branch) = destination.strip_prefix("refs/heads/") else {
-        return Ok(false);
-    };
-    if matches!(branch, "alpha" | "beta" | "main") || branch.starts_with("land/") {
+    if !managed_destination(destination) {
         return Ok(false);
     }
+    let branch = destination.trim_start_matches("refs/heads/");
     if base.len() != head.len() || !valid_git_oid(base) || !valid_git_oid(head) {
         return Err("invalid writer publication range".into());
     }
-    if branch.starts_with("lane/")
-        || branch.split('/').any(|part| part.starts_with("batch-"))
+    if writer_branch(branch)
         || std::env::var_os("PLANGRAPH_WRITER_LAUNCH_BASE").is_some()
         || std::env::var_os(writer_publish::WRITER_MODEL).is_some()
         || std::env::var_os(writer_publish::WRITER_RUN_ID).is_some()
@@ -57,6 +63,11 @@ pub fn needs_managed_policy(
         return Err("cannot classify spec publication".into());
     }
     Ok(!output.stdout.is_empty())
+}
+
+/// Apply identical writer ancestry and warm-up scope to lane and batch topics.
+fn writer_branch(branch: &str) -> bool {
+    branch.starts_with("lane/") || branch.split('/').any(|part| part.starts_with("batch-"))
 }
 
 #[derive(Deserialize)]
@@ -174,11 +185,7 @@ fn check(
                 .ok_or("invalid writer launch base")
         })
         .transpose()?;
-    let writer = launch.is_some()
-        || branch.starts_with("lane/")
-        || branch
-            .split_once('/')
-            .is_some_and(|(_, name)| name.starts_with("batch-"));
+    let writer = launch.is_some() || writer_branch(branch);
     let ancestry = ancestry::Git(None);
     if let Some(launch) = launch {
         if !ancestry.contains(head, launch)? {
