@@ -7,12 +7,22 @@ use std::{
 
 /// `path` with the rustup bin directory first: the first existing one of `$CARGO_HOME/bin` and
 /// `<home>/.cargo/bin`. Non-login shells and services leave it off PATH, and only the rustup
-/// proxy honours `rust-toolchain.toml`. Unchanged when that directory is already first or neither
-/// exists.
+/// proxy honours `rust-toolchain.toml`. Preserve the caller's order when the directory is already
+/// present on PATH, including wrappers and shims before it.
 pub fn path_with_cargo(
     path: Option<&OsStr>,
     cargo_home: Option<&OsStr>,
     home: Option<&OsStr>,
+) -> Option<OsString> {
+    cargo_path(path, cargo_home, home, false)
+}
+
+/// Resolve the Cargo bin directory and apply the caller's chosen precedence.
+fn cargo_path(
+    path: Option<&OsStr>,
+    cargo_home: Option<&OsStr>,
+    home: Option<&OsStr>,
+    rustup_first: bool,
 ) -> Option<OsString> {
     let mut dirs: Vec<PathBuf> = path
         .map(|p| env::split_paths(p).collect())
@@ -27,7 +37,7 @@ pub fn path_with_cargo(
     let Some(bin) = candidates.into_iter().flatten().find(|dir| dir.is_dir()) else {
         return path.map(OsStr::to_os_string);
     };
-    if dirs.first() == Some(&bin) {
+    if dirs.first() == Some(&bin) || (!rustup_first && dirs.contains(&bin)) {
         return path.map(OsStr::to_os_string);
     }
     dirs.retain(|dir| dir != &bin);
@@ -35,6 +45,16 @@ pub fn path_with_cargo(
     env::join_paths(dirs)
         .ok()
         .or_else(|| path.map(OsStr::to_os_string))
+}
+
+/// Put the rustup proxy first for protected hook builds that require the repository toolchain.
+pub fn managed_hook_path() -> Option<OsString> {
+    cargo_path(
+        env::var_os("PATH").as_deref(),
+        env::var_os("CARGO_HOME").as_deref(),
+        env::var_os("HOME").as_deref(),
+        true,
+    )
 }
 
 /// `path_with_cargo` for this process's `PATH`, `CARGO_HOME` and `HOME`.
@@ -74,7 +94,11 @@ mod tests {
         );
         let shadowed =
             env::join_paths([PathBuf::from("/usr/bin"), home.join(".cargo/bin")]).unwrap();
-        let found = path_with_cargo(Some(&shadowed), None, Some(&os(&home))).unwrap();
+        assert_eq!(
+            path_with_cargo(Some(&shadowed), None, Some(&os(&home))),
+            Some(shadowed.clone())
+        );
+        let found = cargo_path(Some(&shadowed), None, Some(&os(&home)), true).unwrap();
         assert_eq!(
             env::split_paths(&found).collect::<Vec<_>>(),
             [home.join(".cargo/bin"), PathBuf::from("/usr/bin")]

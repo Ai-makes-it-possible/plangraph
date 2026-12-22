@@ -327,6 +327,64 @@ fn managed_message_checks_both_possible_scissors_results() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+/// Git's staged verbose preview stays outside the final managed commit message.
+fn managed_editor_preserves_trailers_above_verbose_diff() {
+    let dir = repo();
+    let root = dir.path();
+    let run = pg_worker_core::run::record::new_run_id();
+    let commit = |args: &[&str]| {
+        fixture_git(root)
+            .env("PG_WRITER_MODEL", "gpt-fixture")
+            .env("PG_WRITER_RUN_ID", &run)
+            .env("GIT_EDITOR", "true")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let message = "editor subject\n\nSpec-For: plangraph:FIXTURE";
+    for (patch, args) in [
+        ("first\n", vec!["commit", "-ev", "-m", message]),
+        (
+            "second\n",
+            vec!["-c", "commit.verbose=true", "commit", "-e", "-m", message],
+        ),
+    ] {
+        std::fs::write(root.join("staged.txt"), patch).unwrap();
+        assert!(git(root, &["add", "staged.txt"]).status.success());
+        let output = commit(&args);
+        assert!(output.status.success(), "{output:?}");
+        let committed = git(root, &["log", "-1", "--format=%B"]);
+        assert_eq!(
+            String::from_utf8_lossy(&committed.stdout).trim_end(),
+            format!("{message}\nWriter: gpt-fixture {run}")
+        );
+    }
+    let fake_preview = concat!(
+        "subject\n\n# ------------------------ >8 ------------------------\n",
+        "# example comment\n# example comment\n",
+        "diff --git a/staged.txt b/staged.txt\n\nWriter: ",
+    );
+    let refused = commit(&[
+        "-c",
+        "commit.verbose=true",
+        "commit",
+        "--edit",
+        "--no-verbose",
+        "--allow-empty",
+        "-m",
+        "-v",
+        "-m",
+        fake_preview,
+    ]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("ambiguous scissors"),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn actual_merge_commit_needs_no_trailers() {
     let dir = repo();

@@ -213,7 +213,13 @@ fn writer_provenance_prepares_origin_relative_to_source() {
     const CHILD: &str = "PG_PROTECTED_ORIGIN_FIXTURE";
     let Some(fixture) = std::env::var_os(CHILD) else {
         let fixture = tempfile::tempdir().unwrap();
-        let output = Command::new(std::env::current_exe().unwrap())
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        crate::git_test_support::configure_publication_build(
+            &mut child,
+            &fixture.path().join("target"),
+            &fixture.path().join("state"),
+        );
+        let output = child
             .args([
                 "--exact",
                 std::thread::current().name().unwrap(),
@@ -227,10 +233,6 @@ fn writer_provenance_prepares_origin_relative_to_source() {
                 "PREFLIGHT_PYTHON",
                 "~pg-fixture-user-not-registered/bin/python",
             )
-            .env("PLANGRAPH_CARGO_TARGET_DIR", fixture.path().join("target"))
-            .env_remove("PLANGRAPH_BUILD_MOUNTS")
-            .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
-            .env_remove("PG_TEST_BUILD_MOUNT")
             .output()
             .unwrap();
         assert!(
@@ -313,7 +315,6 @@ fn writer_provenance_prepares_origin_relative_to_source() {
     git(&record.checkout, &["fetch", "-q", "origin", "main"]);
     assert_eq!(git(&record.checkout, &["rev-parse", "FETCH_HEAD"]), base);
     for url in [
-        format!("file:../{upstream_name}"),
         format!("~/{upstream_name}"),
         upstream.to_str().unwrap().to_owned(),
     ] {
@@ -329,6 +330,8 @@ fn writer_provenance_prepares_origin_relative_to_source() {
     for url in [
         "https://example.invalid/repository",
         "file:///fixture/upstream",
+        "file:relative/path",
+        "file:../remote/path",
         "git@example.invalid:repository",
     ] {
         assert_eq!(protected_origin(&root, url).unwrap().as_os_str(), url);

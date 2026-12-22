@@ -11,12 +11,14 @@ pub(crate) fn isolate_publication_fixture() -> bool {
     let home = tempfile::tempdir().unwrap();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     pg_worker_core::git_test_support::configure(&mut command, home.path());
+    pg_worker_core::git_test_support::configure_publication_build(
+        &mut command,
+        &home.path().join("cargo"),
+        &home.path().join("state"),
+    );
     let output = command
         .args(["--exact", std::thread::current().name().unwrap()])
         .env(CHILD, "1")
-        .env("PLANGRAPH_CARGO_TARGET_DIR", home.path().join("cargo"))
-        .env_remove("PLANGRAPH_BUILD_MOUNTS")
-        .env_remove("PG_TEST_BUILD_MOUNT")
         .env_remove("PLANGRAPH_HOST_NAME")
         .env_remove("PLANGRAPH_SCRUB_RULES")
         .env_remove("PLANGRAPH_SCRUB_WORDS")

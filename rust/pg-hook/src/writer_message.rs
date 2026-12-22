@@ -1,5 +1,5 @@
 //! Preserve Git's editor tail while validating the effective writer message.
-use super::{config_value, TRAILER_POLICY_ERROR};
+use super::{config_value, writer_verbose, TRAILER_POLICY_ERROR};
 use std::{
     io::Write,
     path::Path,
@@ -61,7 +61,11 @@ pub(super) fn clean_message(
         }
     };
     let (bytes, cut) = match marker {
-        Some((cut, _, _)) if editor && scissors_mode => (clean(&raw[..cut])?, cut),
+        Some((cut, _, _))
+            if editor && (scissors_mode || managed && writer_verbose::git_commit_is_verbose()) =>
+        {
+            (clean(&raw[..cut])?, cut)
+        }
         Some((cut, _, _)) if managed => {
             // Git gives commit-msg the same file for -m and -v -m. Require both
             // possible cleanups to agree before authoring one trailing Writer.

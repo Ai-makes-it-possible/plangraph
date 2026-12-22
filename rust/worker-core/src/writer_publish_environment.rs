@@ -50,23 +50,15 @@ pub fn python_interpreter(repository: &Path, path: Option<&OsStr>) -> Result<Pat
 
 /// Keep remote transports intact and anchor local origins in the source checkout.
 pub(super) fn protected_origin(repository: &Path, origin: &str) -> io::Result<PathBuf> {
-    let local = if let Some(local) = origin.strip_prefix("file:") {
-        if local.starts_with("//") {
-            return Ok(origin.into());
-        }
-        local
-    } else {
-        // A colon before any slash signals Git's remote transport syntax.
-        if !Path::new(origin).is_absolute()
-            && origin
-                .split_once(':')
-                .is_some_and(|(host, _)| !host.contains(['/', '\\']))
-        {
-            return Ok(origin.into());
-        }
-        origin
-    };
-    let path = crate::cargo_cache::expand_path_home(Path::new(local), || {
+    // Git treats a colon before any slash as transport syntax, including file:path.
+    if !Path::new(origin).is_absolute()
+        && origin
+            .split_once(':')
+            .is_some_and(|(host, _)| !host.contains(['/', '\\']))
+    {
+        return Ok(origin.into());
+    }
+    let path = crate::cargo_cache::expand_path_home(Path::new(origin), || {
         std::env::home_dir().ok_or_else(|| io::Error::other("home directory is unavailable"))
     })?;
     Ok(std::path::absolute(repository)?.join(path))

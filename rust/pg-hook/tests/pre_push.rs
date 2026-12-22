@@ -185,6 +185,11 @@ printf '{"reason":"compiler-artifact","target":{"name":"pg-policy","kind":["bin"
     ] {
         let mut child = Command::new(std::env::current_exe().unwrap());
         git_test_support::configure(&mut child, &root);
+        git_test_support::configure_publication_build(
+            &mut child,
+            &fixture.path().join("target"),
+            &fixture.path().join("state"),
+        );
         let output = child
             .args([
                 "--exact",
@@ -194,9 +199,6 @@ printf '{"reason":"compiler-artifact","target":{"name":"pg-policy","kind":["bin"
             .env("PATH", &paths)
             .env("PREFLIGHT_PYTHON", &python)
             .env("XDG_CONFIG_HOME", fixture.path().join("config"))
-            .env("PLANGRAPH_CARGO_TARGET_DIR", fixture.path().join("target"))
-            .env_remove("PLANGRAPH_BUILD_MOUNTS")
-            .env_remove("PG_TEST_BUILD_MOUNT")
             .env_remove("PLANGRAPH_WRITER_LAUNCH_BASE")
             .env_remove("PLANGRAPH_SCRUB_RULES")
             .env("PLANGRAPH_SCRUB_WORDS", words)

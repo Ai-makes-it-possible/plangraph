@@ -4,6 +4,8 @@ mod managed_hooks;
 mod writer_commit;
 #[path = "writer_message.rs"]
 mod writer_message;
+#[path = "writer_verbose.rs"]
+mod writer_verbose;
 use pg_worker_core::writer_publish::{WRITER_MODEL, WRITER_RUN_ID};
 use writer_message::{add_writer, clean_message, validate_message};
 

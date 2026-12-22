@@ -40,7 +40,7 @@ pub(super) fn install(root: &Path) -> Result<i32> {
         && writer_publish::verify_managed_hooks(&root).is_ok()
         && same_file(&effective.join("commit-msg"), &binary)
         && same_file(&effective.join(super::GATE_SNAPSHOT), &gate)
-        && reusable_pre_commit(&effective.join("pre-commit"), &binary)?
+        && reusable_pre_commit(&effective.join("pre-commit"), &git_dir, &binary)?
     {
         println!("Git managed hooks installed: {}", effective.display());
         return Ok(0);
@@ -72,12 +72,12 @@ pub(super) fn install(root: &Path) -> Result<i32> {
             "pre-push" if old_managed || path.canonicalize().ok().as_ref() == Some(&legacy) => {
                 continue
             }
-            "pre-commit" if managed_pre_commit(&path, old_managed)? => continue,
+            "pre-commit" if managed_pre_commit(&path, &git_dir)? => continue,
             "commit-msg" => CUSTOM_COMMIT,
             "pre-push" => CUSTOM_PUSH,
             _ => name,
         };
-        if path.is_file() {
+        if path.is_file() || path.is_symlink() {
             preserve(&path, &hooks.join(alias))?;
         }
     }
@@ -86,7 +86,7 @@ pub(super) fn install(root: &Path) -> Result<i32> {
     fs::set_permissions(&commit, fs::metadata(&executable)?.permissions())?;
     for name in ["pre-push", "pre-commit"] {
         let path = hooks.join(name);
-        if !path.exists() {
+        if !path.exists() && !path.is_symlink() {
             fs::hard_link(&commit, path)?;
         }
     }
@@ -126,11 +126,22 @@ fn same_file(path: &Path, expected: &[u8]) -> bool {
 }
 
 /// Recognize managed copies and older symlinks that point to a managed copy.
-fn managed_pre_commit(path: &Path, managed_directory: bool) -> std::io::Result<bool> {
-    if managed_directory && path.is_symlink() {
+fn managed_pre_commit(path: &Path, git_dir: &Path) -> std::io::Result<bool> {
+    if path.is_symlink() {
         return match path.canonicalize() {
             Ok(target) => super::should_install_pre_commit(&target),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let target = link_destination(path)?;
+                // Managed generations reserve commit-msg for their own executable.
+                // A missing generic pre-commit target could belong to a custom hook.
+                Ok(target.file_name() == Some(OsStr::new("commit-msg"))
+                    && target.parent().is_some_and(|parent| {
+                        parent.canonicalize().is_ok_and(|parent| {
+                            parent.parent() == Some(git_dir)
+                                && parent.join(".managed-version").is_file()
+                        })
+                    }))
+            }
             Err(error) => Err(error),
         };
     }
@@ -138,11 +149,11 @@ fn managed_pre_commit(path: &Path, managed_directory: bool) -> std::io::Result<b
 }
 
 /// Reuse a generation if its pre-commit hook is current or owned by the user.
-fn reusable_pre_commit(path: &Path, binary: &[u8]) -> std::io::Result<bool> {
-    Ok(if managed_pre_commit(path, true)? {
+fn reusable_pre_commit(path: &Path, git_dir: &Path, binary: &[u8]) -> std::io::Result<bool> {
+    Ok(if managed_pre_commit(path, git_dir)? {
         !path.is_symlink() && same_file(path, binary)
     } else {
-        path.is_file()
+        path.is_file() || path.is_symlink()
     })
 }
 
@@ -163,14 +174,31 @@ fn rev_path(root: &Path, key: &str) -> Result<PathBuf> {
 
 /// Preserve existing custom hooks at their original implementation paths.
 fn preserve(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let target = match source.canonicalize() {
+        Ok(target) => target,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && source.is_symlink() => {
+            let target = link_destination(source)?;
+            #[cfg(windows)]
+            return std::os::windows::fs::symlink_file(target, destination);
+            #[cfg(unix)]
+            return std::os::unix::fs::symlink(target, destination);
+        }
+        Err(error) => return Err(error),
+    };
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(source.canonicalize()?, destination)
+        std::os::unix::fs::symlink(target, destination)
     }
     #[cfg(not(unix))]
     {
-        fs::hard_link(source.canonicalize()?, destination)
+        fs::hard_link(target, destination)
     }
+}
+
+/// Preserve a relative symlink's meaning when relocating it to another generation.
+fn link_destination(path: &Path) -> std::io::Result<PathBuf> {
+    let target = fs::read_link(path)?;
+    Ok(path.with_file_name(target))
 }
 
 /// Retain a custom commit-msg hook before validating its final message.
@@ -269,7 +297,7 @@ pub(super) fn push() -> Result<i32> {
 /// Match the legacy hook's Cargo bin lookup for non-login shells.
 fn launcher_command(program: &str) -> Command {
     let mut command = Command::new(program);
-    if let Some(path) = pg_worker_core::cargo_bin::child_path() {
+    if let Some(path) = pg_worker_core::cargo_bin::managed_hook_path() {
         command.env("PATH", path);
     }
     command

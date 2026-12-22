@@ -317,7 +317,13 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
     let updates = fixture.path().join("updates");
     let python = test_python::command().get_program().to_owned();
     let run = |fail_build: bool, input: &str, stale_base: &str| {
-        let mut child = Command::new(hook.trim_end())
+        let mut command = Command::new(hook.trim_end());
+        pg_worker_core::git_test_support::configure_publication_build(
+            &mut command,
+            &target,
+            &fixture.path().join("state"),
+        );
+        let mut child = command
             .current_dir(&root)
             .args(["fixture-remote", "fixture-url"])
             .env(
@@ -332,15 +338,11 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
             )
             .env("CARGO_HOME", &cargo_home)
             .env("XDG_CONFIG_HOME", fixture.path().join("config"))
-            .env_remove("PLANGRAPH_BUILD_MOUNTS")
-            .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
             .env_remove("PLANGRAPH_WRITER_LAUNCH_BASE")
             .env_remove("PLANGRAPH_SCRUB_WORDS")
             .env_remove("PLANGRAPH_SCRUB_RULES")
             .env_remove("PG_WRITER_MODEL")
             .env_remove("PG_WRITER_RUN_ID")
-            .env_remove("PG_TEST_BUILD_MOUNT")
-            .env("PLANGRAPH_CARGO_TARGET_DIR", &target)
             .env(
                 "CARGO_TARGET_DIR",
                 if cfg!(target_os = "linux") {
@@ -513,7 +515,7 @@ fn writer_provenance_managed_reinstall_refreshes_pre_commit() {
     let first = install("--install-managed");
     assert_eq!(fs::read(first.join("pre-commit")).unwrap(), current);
     fs::remove_file(first.join("pre-commit")).unwrap();
-    std::os::unix::fs::symlink(old, first.join("pre-commit")).unwrap();
+    std::os::unix::fs::symlink(&old, first.join("pre-commit")).unwrap();
     let second = install("--install-managed");
     assert_ne!(first, second);
     assert!(!second.join("pre-commit").is_symlink());
@@ -521,10 +523,28 @@ fn writer_provenance_managed_reinstall_refreshes_pre_commit() {
     assert_eq!(install("--install-managed"), second);
     let dangling = second.join("pre-commit");
     fs::remove_file(&dangling).unwrap();
-    std::os::unix::fs::symlink(stock.join("removed-pre-commit"), dangling).unwrap();
+    let removed_managed = first.join("commit-msg");
+    fs::remove_file(&removed_managed).unwrap();
+    std::os::unix::fs::symlink(&removed_managed, dangling).unwrap();
     let repaired = install("--install-managed");
     assert_ne!(repaired, second);
     assert_eq!(fs::read(repaired.join("pre-commit")).unwrap(), current);
+
+    let custom = root.join("custom").join("pre-commit");
+    fs::create_dir(custom.parent().unwrap()).unwrap();
+    let hook = repaired.join("pre-commit");
+    fs::remove_file(&hook).unwrap();
+    std::os::unix::fs::symlink(&custom, &hook).unwrap();
+    assert_eq!(install("--install-managed"), repaired);
+    fs::write(repaired.join(".commit-msg-gate"), b"stale fixture").unwrap();
+    let refreshed = install("--install-managed");
+    assert_ne!(refreshed, repaired);
+    assert_eq!(fs::read_link(refreshed.join("pre-commit")).unwrap(), custom);
+    write_executable(&custom, "#!/bin/sh\nexit 0\n");
+    assert_eq!(
+        fs::read(refreshed.join("pre-commit")).unwrap(),
+        fs::read(custom).unwrap()
+    );
 }
 
 fn git(root: &Path, args: &[&str]) -> Output {
