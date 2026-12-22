@@ -26,9 +26,9 @@ const short = (page: Page, key: string) => row(page, key).getByTestId("otherwise
 test("every row says shortly what happens without an answer", async ({ app, page }) => {
   await app.open("#/questions")
   await expect(short(page, COLOUR)).toHaveText("Taken after 2020-01-01: Blue")
-  await expect(short(page, "harbour:Q-DAYS")).toHaveText("No answer: it waits")
+  await expect(short(page, "harbour:Q-DAYS")).toHaveText("If you do not answer: it waits")
   await page.getByRole("button", { name: /^Not ready to answer/ }).click()
-  await expect(short(page, "orchard:Q-STALE")).toHaveText("No answer: Blue")
+  await expect(short(page, "orchard:Q-STALE")).toHaveText("If you do not answer: Blue")
   await expect(row(page, "harbour:T-KEY")).toBeVisible()
   await expect(short(page, "harbour:T-KEY")).toHaveCount(0)
   await noSidewaysOverflow(page)
