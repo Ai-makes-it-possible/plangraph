@@ -35,8 +35,9 @@ Docker is optional: use it only when `command -v docker` already succeeds. Do no
 
 ## L1b network and SSH (native Ubuntu, or inside WSL in place of windows.md W4 and W6)
 
-Check: `tailscale status` shows the controller and `systemctl is-active ssh ssh.socket` shows one
-`active`. Tailscale first (the operator completes the sign-in):
+Check: `tailscale status` shows the controller, `systemctl is-active ssh ssh.socket` shows one `active`,
+`sudo sshd -T` prints `passwordauthentication no` and `permitrootlogin no`, and `10-tailscale.conf` (below)
+holds `RestartSec`. Tailscale first, only if it shows no controller (the operator completes the sign-in):
 
 ```sh
 command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
@@ -64,7 +65,7 @@ sudo mkdir -p /etc/ssh/sshd_config.d /etc/systemd/system/ssh.service.d
 ts=$(tailscale ip -4 | head -1); [ -n "$ts" ] || { echo "tailscale has no address" >&2; exit 1; }
 printf 'PubkeyAuthentication yes\nPasswordAuthentication no\nPermitRootLogin no\nMaxStartups 60:30:120\nLoginGraceTime 30\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\nAllowUsers %s\nListenAddress %s\n' "$USER" "$ts" |
   sudo tee /etc/ssh/sshd_config.d/00-plangraph.conf >/dev/null
-printf '[Unit]\nAfter=tailscaled.service\n' | sudo tee /etc/systemd/system/ssh.service.d/10-tailscale.conf >/dev/null
+printf '[Unit]\nAfter=tailscaled.service\nStartLimitIntervalSec=0\n[Service]\nRestart=on-failure\nRestartSec=5\nRestartPreventExitStatus=\n' | sudo tee /etc/systemd/system/ssh.service.d/10-tailscale.conf >/dev/null
 dpkg -s openssh-server >/dev/null 2>&1 || sudo systemctl mask ssh.service ssh.socket
 sudo apt-get install -y -q openssh-server
 sudo install -d -m 0755 /run/sshd
@@ -81,7 +82,8 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 
 The controller records this host key as in windows.md W6, then
 `ssh -o BatchMode=yes <fleet-user>@<address> true` passes. When Windows runs Tailscale too, then
-apply the packet rules of windows.md W6b.
+apply the packet rules of windows.md W6b. The drop-in retries `sshd` every 5 s while the tailnet
+address is missing at boot (not tested).
 
 ## L2 toolchains
 
@@ -182,12 +184,12 @@ PY
 `agy` (Antigravity CLI): NOT AUTOMATED YET, no installer is recorded in this repository.
 Follow the vendor's CLI page (https://antigravity.google/docs/cli/reference/), then check `agy --version`.
 `herdr` is needed only where an operator runs interactive fleet sessions on the host; a
-placement worker does not need it. NOT AUTOMATED YET, as is `muse` (the release warns without it).
-Fails: an npm permission error means the `--prefix` was dropped.
+placement worker does not need it. NOT AUTOMATED YET, as is `muse` (the release warns without it). Fails: an npm permission error means the `--prefix` was dropped.
 
 ## L4 GitHub, repositories and work disk
 
-Check: `gh auth status` passes and `git -C ~/code/plangraph rev-parse --short HEAD` prints.
+Check: `gh auth status` passes, `git -C ~/code/plangraph rev-parse --short HEAD` prints and
+`test -w "$WORK_ROOT/plangraph/worktrees"` passes.
 
 ```bash
 mkdir -p "$HOME/code" "$HOME/code/plangraph-worktrees"
@@ -205,10 +207,11 @@ data="$HOME/code/${DATA_SLUG##*/}"; [ -d "$data/.git" ] || gh repo clone "$DATA_
 ```
 
 `$WORK_ROOT` must be a mount with its own device number: build admission refuses a folder on `/`
-and a bind mount (`work mount is not a separate filesystem`). List the drives first, largest free space first:
-`df -BG -x tmpfs -x devtmpfs -x squashfs -x overlay --output=avail,target,fstype | sort -rn`.
-Use the mount with the most free space that is not `/` as `$WORK_ROOT`, skip the image, and
-format nothing that holds a file system without the owner's typed yes. A machine with one disk
+and a bind mount (`work mount is not a separate filesystem`). List the candidates first:
+`df -BG -t ext4 -t xfs -t btrfs --output=avail,source,target | sort -rn`.
+A candidate has at least 40 GB free, another source than `/`, and is no system mount (`/`, under
+`/boot`, `/home`, `/var`, `/usr`, `/tmp`). Use the one with the most free space as `$WORK_ROOT`;
+with none, or in doubt, take the image. Format nothing that holds a file system without the owner's typed yes. A machine with one disk
 gets one sparse ext4 image, sized to leave 20 percent free. Under WSL use windows.md W3b, or this
 block (it measures the drive of the distribution; Ubuntu mounts the image with no Windows task). Its
 drive lookup is not tested and cannot run over SSH: there set `DISTRO_DRIVE=/mnt/<drive>`.
@@ -223,6 +226,7 @@ set -eu
 img=/var/lib/plangraph-work.img
 row="$img $WORK_ROOT ext4 loop,nofail 0 2"
 stop() { echo "$*: stopping" >&2; exit 1; }
+case $WORK_ROOT in /mnt/wsl/*) mountpoint -q "$WORK_ROOT" || stop "$WORK_ROOT not mounted (W3b)" ;; esac
 disk=/; grep -qi microsoft /proc/version && disk=${DISTRO_DRIVE:-/mnt/$(powershell.exe -NoProfile -Command "(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | ? { \$_.GetValue('DistributionName') -eq '$WSL_DISTRO_NAME' }).GetValue('BasePath')" | tr -d '\r' | sed -E 's/^(\\\\\?\\)?(.):.*/\L\2/')}
 if ! mountpoint -q "$WORK_ROOT" || sudo test -e "$img"; then
   if ! sudo test -e "$img"; then
@@ -251,7 +255,8 @@ src=$(findmnt -n -o SOURCE "$WORK_ROOT")
 if sudo test -e "$img"; then
   [ "$(sudo losetup -n -O BACK-FILE "$src")" = "$img" ] || stop "$WORK_ROOT is mounted from $src, not from $img"
 fi
-sudo chown "$USER:" "$WORK_ROOT"
+held=$(sudo ls -A "$WORK_ROOT")   # only a new, empty file system changes its owner
+[ -n "$(printf '%s' "$held" | grep -vx 'lost+found')" ] || sudo chown "$USER:" "$WORK_ROOT"
 sudo install -d -o "$USER" "$WORK_ROOT/plangraph" "$WORK_ROOT/plangraph/worktrees" \
   "$WORK_ROOT/plangraph/cache" "$WORK_ROOT/plangraph/cargo-target" "$WORK_ROOT/plangraph/sccache"
 echo "work disk ok"
@@ -325,34 +330,30 @@ Hand steps, NOT AUTOMATED YET (mode 0600 each; contents: register.md R2 to R4):
 would wait forever for a canary receipt. When the files are in place, `plangraph env check`
 reports what is still missing.
 
-Native Linux, and WSL reached over Ubuntu (L1b): the controller's commands arrive over
-non-interactive SSH, where Ubuntu's `.bashrc` returns early. These lines go above that return:
+Every Linux host, also under WSL. Non-interactive SSH meets an early return in Ubuntu's `.bashrc`, so
+the `plangraph-ssh` lines go above it; readiness refuses Ubuntu's umask 0002, so `umask 022` is first in
+`~/.bashrc` and `~/.profile`. The block writes into the files (mode and links stay):
 
 ```bash
-if ! grep -qs 'plangraph-ssh' "$HOME/.bashrc"; then
-  { cat <<'RC'
+(
+set -eu
+umask 022
+prepend() {  # file: stdin goes above its content
+  old=$(mktemp); [ ! -e "$1" ] || cat "$1" > "$old"
+  cat - "$old" > "$1"; rm "$old"
+}
+grep -qs 'plangraph-ssh' "$HOME/.bashrc" || prepend "$HOME/.bashrc" <<'RC'
 # plangraph-ssh
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.opencode/bin:$PATH"
 if [ -r "$HOME/.config/plangraph/plangraph.env" ]; then set -a; . "$HOME/.config/plangraph/plangraph.env"; set +a; fi
 RC
-    cat "$HOME/.bashrc" 2>/dev/null || true
-  } > "$HOME/.bashrc.new"
-  mv "$HOME/.bashrc.new" "$HOME/.bashrc"
-fi
-```
-
-Proof, from the controller: `ssh <route> 'command -v plangraph; echo ${PG_URL:+url} ${PG_TOKEN_FILE:+token}'`
-prints the path and `url token`.
-
-Every host, also under WSL: `umask 022` is the first line of `~/.bashrc` and `~/.profile`, because
-the readiness check refuses Ubuntu's 0002. Run this after the block above; `head` shows it for both:
-
-```bash
 for f in "$HOME/.bashrc" "$HOME/.profile"; do
-  [ "$(head -n 1 "$f" 2>/dev/null)" = 'umask 022' ] && continue
-  { echo 'umask 022'; cat "$f" 2>/dev/null || true; } > "$f.new" && mv "$f.new" "$f"
+  [ "$(head -n 1 "$f" 2>/dev/null)" = 'umask 022' ] || echo 'umask 022' | prepend "$f"
 done; head -n 1 "$HOME/.bashrc" "$HOME/.profile"
+)
 ```
+
+Proof on native Linux and over Ubuntu (L1b), from the controller: `ssh <route> 'command -v plangraph; echo ${PG_URL:+url} ${PG_TOKEN_FILE:+token}'` prints path, `url token`.
 
 ## L8 release, units, lingering
 
@@ -484,9 +485,7 @@ agy                              # sign in when asked
 opencode auth login <provider>   # each provider the fleet routes use
 ```
 
-The GitHub sign-in is in L4, Tailscale on native Linux in L1b.
-
-Proof: the four checks above pass.
+The GitHub sign-in is in L4, Tailscale in L1b. Proof: the four checks above pass.
 Ubuntu restricts unprivileged user namespaces; if readiness reports `sandbox_unavailable`,
 the operator adds an AppArmor profile for `bwrap` (NOT AUTOMATED YET).
 
@@ -494,7 +493,8 @@ the operator adds an AppArmor profile for `bwrap` (NOT AUTOMATED YET).
 
 `ubuntu:24.04` containers, no logins, no systemd: L1 to L3, the public clone, L5 to L7 setup,
 `host-profile check` and `env`, `--install-env`, `env check`, L1b's key-only config, `sshd -t`/`sshd -T`
-passed; `--install-host-profile` failed as expected. The first ten blocks and `pg-host-readiness`
-also built on `ubuntu:26.04`. A WSL host reached over Ubuntu ran L1b, the L4 image (drive set by
-hand), the release install, both `install_hooks.sh` steps and R5 (`READY`). Not tested: a computer
-restart, the L4 drive lookup, the current Codex config step, `agy`, `herdr`, `muse`.
+passed; `--install-host-profile` failed as expected. The first ten blocks and `pg-host-readiness` also
+built on `ubuntu:26.04`. A WSL host reached over Ubuntu ran L1b, the L4 image (drive set by hand), the
+release install, both `install_hooks.sh` steps and R5 (`READY`). Not tested: a computer restart, the
+L1b retry drop-in, the L4 drive lookup and mount guards, the L7 startup-file block on a host, the
+current Codex config step, `agy`, `herdr`, `muse`.

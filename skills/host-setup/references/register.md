@@ -62,21 +62,24 @@ is_principal() {  # token-file name role: authenticates on the new host, prints 
 }
 mint() {  # name role projects
   f=$dir/$1.token
-  if on_host test -s $f </dev/null; then
+  on_host install -d -m 700 $dir </dev/null && have=$(on_host find $dir -maxdepth 1 -size +0 </dev/null) ||
+    { echo "FAIL $1: the host gave no file list, nothing changed"; return 1; }
+  if printf '%s\n' "$have" | grep -qxF "$f"; then
     is_principal $f $1 $2 && { echo "KEEP $1: the token authenticates"; return 0; }
     echo "FAIL $1: the existing file does not authenticate as $1, role $2"; return 1
   fi
-  if on_host test -s $f.new </dev/null && is_principal $f.new $1 $2; then  # left by a broken link
-    on_host mv $f.new $f </dev/null && echo "OK $1: resumed"; return
+  if printf '%s\n' "$have" | grep -qxF "$f.new"; then  # left by a broken link: never overwritten
+    is_principal $f.new $1 $2 && on_host mv $f.new $f </dev/null && { echo "OK $1: resumed"; return 0; }
+    echo "FAIL $1: $f.new kept, not verified: run again, or mint under a new name"; return 1
   fi
-  on_host install -d -m 700 $dir </dev/null && on_host install -m 600 /dev/null $f.new </dev/null || return 1
+  on_host install -m 600 /dev/null $f.new </dev/null || return 1
   if ( set -o pipefail
        PYTHONPATH=src python3 -m plangraph.keeper.cli --config <keeper-config> \
          admin add-principal "$1" --role "$2" --projects "$3" |
          sed -n "s/^$1 token (shown once): //p" | on_host dd of=$f.new status=none ) &&
      [ "$(on_host wc -w $f.new </dev/null | cut -d' ' -f1)" = 1 ] &&  # exactly one token
      is_principal $f.new $1 $2 && on_host mv $f.new $f </dev/null  # publish only what authenticates
-  then echo "OK $1"; else on_host rm -f $f.new </dev/null; echo "FAIL $1: see the message above"; return 1; fi
+  then echo "OK $1"; else echo "FAIL $1: see the message above; a non-empty $f.new is kept"; return 1; fi
 }
 mint host-<id> reader ""
 mint <id>-spawnd spawner plangraph
@@ -270,7 +273,8 @@ no run on the host. This does not stop running work.
 
 1. Controller: `pg-spawnd worker-maintenance <id> <far-future-seconds>`; wait for its runs to end.
 2. Host: push or fetch any unmerged work; `systemctl --user disable --now` the plangraph and
-   `pg-` timers and `pg-spawnd-serve.service`.
+   `pg-` timers and `pg-spawnd-serve.service`; under WSL also
+   `sudo systemctl disable --now pg-wsl-cache-guard.timer`, a system unit.
 3. Controller: back up `hosts.json`, remove the entry, `genconfig write` and `check`.
 4. Router, on the keeper host: `PYTHONPATH=src python3 -m plangraph.keeper.cli --config
    <keeper-config> admin revoke host-<id>`, the same for `<id>-spawnd`; rotate any gateway key.

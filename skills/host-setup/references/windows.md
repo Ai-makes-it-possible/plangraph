@@ -36,7 +36,8 @@ Fails: error `0x80370102` means virtualization is off in the firmware (operator)
 
 ## W2 `.wslconfig` (limits from the first minute)
 
-Check: `Get-Content $env:USERPROFILE\.wslconfig`. Keep an existing file unless its limits are wrong.
+Check: `Get-Content $env:USERPROFILE\.wslconfig`. Keep an existing file only when `memory` and
+`processors` already are the values below; the block's `wsl --shutdown` stops running work.
 Set `$class` to the class of the host (`restricted` or `worker`, register.md R1). Class `restricted`
 gets half of the memory, class `worker` all but 8 GB (all but 16 GB from 64 GB up); set `$mem` to
 another figure when the owner names one. Every class gets all logical processors: WSL runs at
@@ -118,13 +119,14 @@ function Get-WorkDrive([switch]$NotC, [switch]$All) {
   $ssd = $v | Where-Object { $_.Media -eq 'SSD' -and $_.FreeGB -ge 100 } | Sort-Object FreeGB -Descending | Select-Object -First 1
   if ($ssd) { $ssd } else { $v | Sort-Object FreeGB -Descending | Select-Object -First 1 }
 }
+& {
 $d = (Get-WorkDrive).Letter    # shared machine: (Get-WorkDrive -NotC).Letter
 $root = "${d}:\wsl"
 if (-not (Test-Path $root)) {
   New-Item -ItemType Directory $root | Out-Null
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   icacls $root /inheritance:r /grant "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "icacls failed on $root" }
+  if ($LASTEXITCODE -ne 0) { Remove-Item $root; throw "icacls failed on $root" }
 }
 $dir = "$root\Ubuntu-24.04"
 $have = (wsl -l -q) -replace "`0","" | ForEach-Object { $_.Trim() }
@@ -134,6 +136,7 @@ if ($have -notcontains "Ubuntu-24.04") {
 }
 wsl -l -v
 wsl --set-default Ubuntu-24.04
+}
 ```
 
 `--no-launch` installs without the first start; start it once with `wsl -d Ubuntu-24.04`: it asks
@@ -147,11 +150,9 @@ starts with `\\?\<d>:\wsl`.
 ## W3b work drive (disk image on an SSD, else the drive with the most free space)
 
 Builds and worktrees need their own ext4 file system (linux.md L4). On Windows it is a disk image
-on the drive that `Get-WorkDrive` picks (W3: an SSD with 100 GB free, else the most free space), mounted into WSL under the name `pgwork`, so the work
-root is `/mnt/wsl/pgwork`. Rules: this step creates one new file and formats only that new image;
-it never formats a drive or partition and never touches an existing image. A `<drive>:\wsl` that
-does not exist yet first gets the rights of W3. A drive that holds a
-file system is formatted only after the owner types a yes in the session.
+on the drive that `Get-WorkDrive` picks (W3), mounted into WSL under the name `pgwork`, so the work
+root is `/mnt/wsl/pgwork`. Never format a drive or partition; a drive that holds a file system is
+formatted only after the owner types a yes in the session.
 
 List the drives (admin not needed; the function is in W3). Read back: one row per fixed drive,
 most free first, with `Media` `SSD` or `HDD`.
@@ -160,29 +161,45 @@ most free first, with `Media` `SSD` or `HDD`.
 Get-WorkDrive -All | Format-Table Letter, Media, FreeGB -AutoSize
 ```
 
-Create, format and mount (admin; Ubuntu from W3 exists). The image is sparse (`expandable`) and
-takes 80 percent of the free space; it stops below 40 GB.
+Create the image (admin; Ubuntu from W3 exists). It is sparse (`expandable`) and takes 80 percent
+of the free space. The block stops below 40 GB and makes nothing when an image exists. The L4 image
+inside Ubuntu (linux.md) needs no hand step. Not tested.
 
 ```powershell
 & {
+$old = @(Get-WorkDrive -All | ForEach-Object { "$($_.Letter):\wsl\pgwork.vhdx" } | Where-Object { Test-Path $_ })
+if ($old) { "image exists, not touched: $old"; return }
 $v = Get-WorkDrive
 $gb = [math]::Floor($v.FreeGB * 0.8)
 $max = 0   # shared machine: 400 (Shared machine, below)
 if ($max -gt 0) { $gb = [math]::Min($gb, $max) }
 if ($gb -lt 40) { throw "only $gb GB usable on $($v.Letter):, 40 needed" }
 $img = "$($v.Letter):\wsl\pgwork.vhdx"
-if (Test-Path $img) { "image exists, not touched: $img"; return }
-New-Item -ItemType Directory -Force (Split-Path $img) | Out-Null
+if (-not (Test-Path (Split-Path $img))) { throw "first create $(Split-Path $img) with the rights of W3" }
 $dp = Join-Path $env:TEMP "pgwork.dsp"
 "create vdisk file=`"$img`" maximum=$($gb * 1024) type=expandable" | Set-Content -Encoding ascii $dp
 diskpart /s $dp
+$made = $LASTEXITCODE
 Remove-Item $dp
-$before = @(wsl -d Ubuntu-24.04 --exec lsblk -dn -o NAME)
-wsl --mount --vhd $img --bare
-$dev = @(wsl -d Ubuntu-24.04 --exec lsblk -dn -o NAME) | Where-Object { $before -notcontains $_ }
-if (@($dev).Count -ne 1) { throw "cannot tell the new disk: $dev" }
-wsl -d Ubuntu-24.04 -u root --exec sh -c "[ -z `"`$(blkid -p /dev/$dev)`" ] && mkfs.ext4 -q /dev/$dev"
-wsl --unmount $img
+if ($made -ne 0) { throw "diskpart failed" }
+"$img holds $([int64]$gb * 1GB) bytes"
+}
+```
+
+Formatting is NOT AUTOMATED YET (plangraph:AUTOOS-OUT-S6-INSTALLER). In the admin PowerShell, after
+`wsl --mount --vhd <img> --bare`, run `sudo mkfs.ext4` only on a disk that was not there before, has
+the image's size (`lsblk -dnb -o NAME,SIZE`) and on which `sudo wipefs -n` exits 0 and prints
+nothing; on any other answer stop. Then `wsl --unmount <img>` and
+`wsl --mount --vhd <img> --name pgwork`. An existing image is never formatted: mount it with that
+last command; without ext4 on `/mnt/wsl/pgwork` it is incomplete, so report it and leave it.
+
+Then register the mount task (admin):
+
+```powershell
+& {
+$img = '<drive>:\wsl\pgwork.vhdx'
+$fs = "$(wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE --mountpoint /mnt/wsl/pgwork)"
+if (-not (Test-Path $img) -or $fs -ne "ext4") { throw "image or its ext4 missing, no task registered" }
 $a = New-ScheduledTaskAction -Execute "wsl.exe" -Argument "--mount --vhd $img --name pgwork"
 $t = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -RunLevel Highest
@@ -193,17 +210,16 @@ Start-ScheduledTask -TaskName "plangraph-work-disk"
 
 Read back: `wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE,TARGET /mnt/wsl/pgwork` prints
 `ext4 /mnt/wsl/pgwork`; `(Get-ScheduledTask -TaskName plangraph-work-disk).State` prints `Ready`.
-Set `WORK_ROOT=/mnt/wsl/pgwork`; the L4 image block is then skipped (the mount exists).
+Then set `WORK_ROOT=/mnt/wsl/pgwork` and run the L4 block: with the disk mounted it makes no image,
+it gives the new file system to the fleet user and creates the work folders.
 `wsl --shutdown` detaches the disk: run `Start-ScheduledTask -TaskName plangraph-work-disk` again.
-Add this to the host profile (linux.md L8), run its install command again, and use no other keys
-(`plangraph host-profile check <file>` rejects an unknown key); `ssd = true` only when `Media` was `SSD`:
+
+The host profile (linux.md L8) has one drive entry per `path`; a second one is rejected as listed
+twice. L8 writes the entry for `$WORK_ROOT`: add these lines to it, before `[checkouts]`
+(`ssd = true` only when `Media` was `SSD`; `plangraph host-profile check <file>` rejects an unknown
+key), and run the L8 install command again:
 
 ```toml
-[[drives]]
-path = "/mnt/wsl/pgwork"
-roles = ["build", "worktree"]
-order = 1
-min_free_gb = 20
 ssd = true
 [drives.wsl]
 vhdx = '<drive>:\wsl\pgwork.vhdx'
@@ -245,8 +261,9 @@ wsl -d Ubuntu-24.04 -- systemctl is-system-running
 
 `running` or `degraded` passes.
 
-The keep-alive task is its own step, also when systemd already runs. Check:
-`(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).State` prints `Running`.
+The keep-alive task is its own step, also when systemd already runs. Check: the three read-backs
+below print `S4U`, `MSFT_TaskBootTrigger` and `Running`. A task that only runs can be the old
+logon-only form: register it again.
 
 WSL stops when its last process ends. This task keeps one process alive without a window, from
 computer start and without a sign-in, and starts it again within 5 minutes when it ended. Logon
@@ -355,8 +372,8 @@ Proof, from the controller:
 If Windows accepts the subnet route `<controller-lan>`, Ubuntu reaches the controller's LAN address
 through the Windows tunnel, a tunnel in a tunnel: small requests work, SSH stalls in the key
 exchange, packets of 1200 bytes and more are lost. `ufw deny out` is not enough, because `ufw`
-accepts established traffic before user rules. Add these lines to `/etc/ufw/before.rules`, right
-after `# End required lines` (inside Ubuntu):
+accepts established traffic before user rules. Inside Ubuntu, with `ufw` active, add these lines
+once to `/etc/ufw/before.rules`, right after `# End required lines`:
 
 ```
 -A ufw-before-output -o eth0 -d <controller-lan> -j DROP
@@ -395,12 +412,15 @@ the WSL disk. Exclude the distribution's virtual disk folder and the WSL process
 profile.
 
 ```powershell
-$base = (Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss |
-  ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object DistributionName -like 'Ubuntu*' | Select-Object -First 1).BasePath
-$base = $base -replace '^\\\\\?\\', ''
+& {
+$found = @(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss |
+  ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object DistributionName -eq 'Ubuntu-24.04')
+if ($found.Count -ne 1 -or -not $found[0].BasePath) { throw "distribution folder unknown, nothing excluded" }
+$base = $found[0].BasePath -replace '^\\\\\?\\', ''
 Add-MpPreference -ExclusionPath $base
 Add-MpPreference -ExclusionProcess "vmmemWSL","wslhost.exe"
 (Get-MpPreference).ExclusionPath
+}
 ```
 
 ## Shared machine (several administrators or other users, class `restricted`)
@@ -420,9 +440,9 @@ to the steps above; where it differs, it wins.
    With the image block of linux.md L4 instead, keep `gb` at 400 or less.
 4. **The distribution is not on C:.** In W3 use `(Get-WorkDrive -NotC).Letter`. A distribution
    already on C: moves with `wsl --manage Ubuntu-24.04 --move <dir>` (`wsl --manage` needs WSL 2.5
-   or newer, check `wsl --version`). Read back: the `BasePath` of W3 starts with `\\?\<d>:\wsl`,
+   or newer, check `wsl --version`), `<dir>` inside a `<d>:\wsl` with the rights of W3. Read back: the `BasePath` of W3 starts with `\\?\<d>:\wsl`,
    not `C:`. Then put the swap file on the same drive: in the W2 block set
-   `$swapLine = "swapFile=${d}:\\wsl\\swap.vhdx"` (backslashes escaped as the `.wslconfig` format
+   `$swapLine = "swapFile=<d>:\\wsl\\swap.vhdx"` (backslashes escaped as the `.wslconfig` format
    requires) and run W2 again. Read back: `Select-String swapFile $env:USERPROFILE\.wslconfig`
    prints `swapFile=<d>:\\wsl\\swap.vhdx`.
 5. **W7 and W8 only after the owner's yes.** Ask once, in the block with the other admin steps;
