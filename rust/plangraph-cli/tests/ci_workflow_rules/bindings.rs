@@ -1,5 +1,5 @@
 //! Git fixtures, and the environment and job outputs the workflow file binds for replayed steps.
-use super::{step_named, workflow};
+use super::{step_named, workflow, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -132,7 +132,11 @@ fn evaluate(expression: &str, context: &Context) -> String {
 
 /// The environment the workflow's, the job's and the step's `env` blocks give the step's script.
 pub(super) fn step_env(job: &str, name: &str, context: &Context) -> Context {
-    let workflow = workflow();
+    env_of(&workflow(), job, name, context)
+}
+
+/// `step_env` over the given workflow, such as a changed copy of the real one.
+pub(super) fn env_of(workflow: &Value, job: &str, name: &str, context: &Context) -> Context {
     let step = step_named(&workflow["jobs"][job], name).unwrap_or_else(|| panic!("{job}: {name}"));
     [
         &workflow["env"],

@@ -1,7 +1,9 @@
 //! The shared target folder of the two builds in select, and the workflow wiring around them.
-use super::super::bindings::{commit, expand, git, job_outputs, runner, step_env, step_outputs};
-use super::super::{step_named, steps, workflow, Command};
-use super::{bash, member, sha256, step_script};
+use super::super::bindings::{
+    commit, env_of, expand, git, job_outputs, runner, step_outputs, Context,
+};
+use super::super::{step_named, steps, workflow, Command, Value};
+use super::{bash, member, sha256};
 use pg_worker_core::ci_base_policy::{ARCHIVE, MAIN_ARTIFACT, PUBLISHER, RUN_ARTIFACT};
 use pg_worker_core::executable_test_support::write_ready_script;
 use std::fs;
@@ -39,9 +41,48 @@ pub(super) fn assert_handed_over(written: &str, binary: &[u8]) {
     );
 }
 
-/// Real Cargo: the head build in the shared folder must not take the base's crates as fresh.
-#[test]
-fn the_head_build_after_the_shared_base_build_compiles_the_head() {
+const BUILD: &str = "Build the base CI policy";
+const SELECT: &str = "Select test suites";
+
+/// What select's two build steps left behind over a base and a head that pin different toolchains.
+struct Replay {
+    dir: tempfile::TempDir,
+    out: std::process::Output,
+    shared: String,
+    exported: String,
+}
+
+/// What a merge-group run fills into the expressions of the selection step.
+fn merge_group(base: &str, head: &str, temp: &Path) -> Context {
+    let mut context = runner(base, temp);
+    let reuse = "github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.pull_request.head.repo.id == github.event.repository.id";
+    for (name, value) in [
+        (reuse, "false"),
+        (
+            "github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha",
+            head,
+        ),
+        (
+            "github.event.pull_request.head.ref || github.ref_name",
+            "gh-readonly-queue/main/pr-1",
+        ),
+        ("toJSON(github.event.pull_request.labels.*.name)", "[]"),
+        ("github.event.pull_request.base.ref", ""),
+        ("github.event.pull_request.number", ""),
+        ("github.event.action", "checks_requested"),
+        ("vars.LAND_CREATOR_ID", ""),
+        ("vars.CI_FULL_DISPATCH_ACTOR_ID", ""),
+        ("github.event_name", "merge_group"),
+        ("github.repository", "owner/name"),
+        ("github.sha", head),
+    ] {
+        context.insert(name.into(), value.into());
+    }
+    context
+}
+
+/// Run select's build steps as `workflow` writes them, each with its own env; a failed step ends the run.
+fn replay(workflow: &Value) -> Replay {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     let temp = dir.path().join("temp");
@@ -62,7 +103,7 @@ fn the_head_build_after_the_shared_base_build_compiles_the_head() {
             ("rust-toolchain.toml", "[toolchain]\nchannel = \"base-pin\"\n"),
         ],
     );
-    commit(
+    let head = commit(
         &repo,
         &[
             (main, "fn main() { print!(\"head\"); }\n"),
@@ -72,50 +113,105 @@ fn the_head_build_after_the_shared_base_build_compiles_the_head() {
             ),
         ],
     );
-    let context = runner(&base, &temp);
-    let mut bound = step_env("select", "Build the base CI policy", &context);
-    let shared = bound["SHARED_TARGET_DIR"].clone();
-    assert!(Path::new(&shared).starts_with(&temp), "{shared}");
-    let workflow = workflow();
-    let selection = step_named(&workflow["jobs"]["select"], "Select test suites").unwrap();
-    let head_target = expand(
-        selection["env"]["CARGO_TARGET_DIR"].as_str().unwrap(),
-        &context,
-    );
-    let (env_file, output_file) = (temp.join("env"), temp.join("output"));
-    let script = step_script("select", "Build the base CI policy")
-        + "\nCARGO_TARGET_DIR=$HEAD_TARGET cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph";
     // The toolchain's own cargo: the host's cargo wrapper would queue a second build inside this one.
     write_ready_script(dir.path(), "cargo", PINNED_CARGO);
-    let pins = temp.join("pins");
+    let pins = dir.path().join("pins");
     let rustc = Path::new(env!("CARGO")).with_file_name("rustc");
-    // The variable this test runs under would hide which directory each build starts in.
-    bound.entry("RUSTUP_TOOLCHAIN".into()).or_default();
-    for (name, value) in [
-        ("PINS", pins.to_str().unwrap()),
-        ("REAL_CARGO", env!("CARGO")),
-        ("REAL_RUSTC", rustc.to_str().unwrap()),
-        ("HEAD_TARGET", head_target.as_str()),
-        ("RUNNER_TEMP", temp.to_str().unwrap()),
-        ("GITHUB_ENV", env_file.to_str().unwrap()),
-        ("GITHUB_OUTPUT", output_file.to_str().unwrap()),
-    ] {
-        bound.insert(name.into(), value.into());
+    let env_file = temp.join("env");
+    let context = merge_group(&base, &head, &temp);
+    let mut shared = String::new();
+    let mut last = None;
+    for name in [BUILD, SELECT] {
+        // What an earlier step wrote to GITHUB_ENV, under the step's own env.
+        let written = fs::read_to_string(&env_file).unwrap_or_default();
+        let mut bound: Context = written
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect();
+        bound.extend(env_of(workflow, "select", name, &context));
+        if name == BUILD {
+            shared = bound["SHARED_TARGET_DIR"].clone();
+        }
+        // The variable this test runs under would hide which directory each build starts in.
+        bound.entry("RUSTUP_TOOLCHAIN".into()).or_default();
+        let output_file = temp.join("output");
+        for (name, value) in [
+            ("PINS", pins.to_str().unwrap()),
+            ("REAL_CARGO", env!("CARGO")),
+            ("REAL_RUSTC", rustc.to_str().unwrap()),
+            ("RUNNER_TEMP", temp.to_str().unwrap()),
+            ("GITHUB_ENV", env_file.to_str().unwrap()),
+            ("GITHUB_OUTPUT", output_file.to_str().unwrap()),
+        ] {
+            bound.insert(name.into(), value.into());
+        }
+        let env: Vec<_> = bound
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let step = step_named(&workflow["jobs"]["select"], name).unwrap();
+        let script = expand(step["run"].as_str().unwrap(), &context);
+        let out = bash(&repo, dir.path(), &script, &env);
+        let failed = !out.status.success();
+        last = Some(out);
+        if failed {
+            break;
+        }
     }
-    let env: Vec<_> = bound
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    let out = bash(&repo, dir.path(), &script, &env);
+    let exported = fs::read_to_string(env_file).unwrap_or_default();
+    Replay {
+        dir,
+        out: last.unwrap(),
+        shared,
+        exported,
+    }
+}
+
+/// Real Cargo: the head build in the shared folder must not take the base's crates as fresh.
+#[test]
+fn the_head_build_after_the_shared_base_build_compiles_the_head() {
+    let run = replay(&workflow());
+    let out = &run.out;
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "head", "{out:?}");
-    assert_eq!(fs::read_to_string(&pins).unwrap(), "base-pin\nhead-pin\n");
-    let exported = fs::read_to_string(env_file).unwrap();
-    let handed = exported.trim().strip_prefix("CI_BASE_POLICY=").unwrap();
+    let pins = fs::read_to_string(run.dir.path().join("pins")).unwrap();
+    assert_eq!(pins, "base-pin\nhead-pin\n");
+    let handed = run.exported.trim().strip_prefix("CI_BASE_POLICY=").unwrap();
     assert_eq!(Command::new(handed).output().unwrap().stdout, b"base");
     // Both builds used one folder, which now holds the head's binary.
-    let shared = Path::new(&shared).join("debug/plangraph");
+    assert!(Path::new(&run.shared).starts_with(run.dir.path().join("temp")));
+    let shared = Path::new(&run.shared).join("debug/plangraph");
     assert_eq!(Command::new(shared).output().unwrap().stdout, b"head");
+}
+
+/// A compiler chosen by hand in either build step fails the replay at the shim.
+#[test]
+fn the_replay_rejects_a_compiler_chosen_by_hand() {
+    for name in [BUILD, SELECT] {
+        for by_argument in [false, true] {
+            let mut copy = workflow();
+            let steps = copy["jobs"]["select"]["steps"].as_array_mut().unwrap();
+            let step = steps.iter_mut().find(|step| step["name"] == name).unwrap();
+            if by_argument {
+                let run = step["run"].as_str().unwrap();
+                let changed = run
+                    .replace("cargo build ", "cargo +nightly build ")
+                    .replace("cargo run ", "cargo +nightly run ");
+                assert_ne!(changed, run, "{name}");
+                step["run"] = changed.into();
+            } else {
+                step["env"]["RUSTC"] = "/usr/bin/other-rustc".into();
+            }
+            let out = replay(&copy).out;
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{name}: {out:?}");
+            assert!(
+                stderr.contains("cargo shim: the workflow chose a compiler by hand"),
+                "{name} {by_argument}: {stderr}"
+            );
+        }
+    }
 }
 
 /// Only a push to main publishes, outside the gate, and no candidate step precedes the verdict's binary.
