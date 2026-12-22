@@ -154,6 +154,27 @@ pub(super) fn give_back(bwrap: &Path, folder: &Path) -> Command {
     bare(bwrap, argv)
 }
 
+/// Run a command of the jail; when it does not end well, say in short why.
+pub(super) fn outcome(command: &mut Command, what: &str, limit: Duration) -> Result<(), String> {
+    match host_command::capture_task(command, limit) {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            Err(host_readiness::bwrap_start_failure(&stderr)
+                .or_else(|| stderr.lines().map(str::trim).find(|line| !line.is_empty()))
+                .map_or_else(
+                    || format!("{what} ended with {} in the jail", output.status),
+                    str::to_owned,
+                ))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(format!(
+            "{} is not installed",
+            Path::new(command.get_program()).display()
+        )),
+        Err(error) => Err(format!("bwrap could not run ({})", error.kind())),
+    }
+}
+
 impl Jail<'_> {
     /// The command of one npm step: the build's folders are writable and npm starts in the
     /// sources.
@@ -210,22 +231,7 @@ impl Jail<'_> {
     pub(super) fn probe(&self, limit: Duration) -> Result<(), Failure> {
         let root = Path::new("/");
         let mut command = self.start(false, &[], root, Path::new("node"), &["--version"]);
-        let reason = match host_command::capture_task(&mut command, limit) {
-            Ok(output) if output.status.success() => return Ok(()),
-            Ok(output) => {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                host_readiness::bwrap_start_failure(&stderr)
-                    .or_else(|| stderr.lines().map(str::trim).find(|line| !line.is_empty()))
-                    .map_or_else(
-                        || format!("node --version ended with {} in the jail", output.status),
-                        str::to_owned,
-                    )
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                format!("{} is not installed", self.bwrap.display())
-            }
-            Err(error) => format!("bwrap could not run ({})", error.kind()),
-        };
-        Err(Failure::Host(host_readiness::sandbox_unavailable(&reason)))
+        outcome(&mut command, "node --version", limit)
+            .map_err(|reason| Failure::Host(host_readiness::sandbox_unavailable(&reason)))
     }
 }

@@ -367,3 +367,21 @@ fn an_installation_holding_the_accounts_real_home_is_refused() {
         assert!(!site.path("private/web-builds/failed").exists());
     }
 }
+
+#[test]
+fn a_folder_the_jail_cannot_open_is_reported_with_the_jails_reason() {
+    let site = Fixture::new();
+    site.write("private/npm-home/sealed/file", "");
+    let sealed = site.path("private/npm-home/sealed");
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).unwrap();
+    pg_worker_core::executable_test_support::write_executable(site.path("broken-bwrap"), BROKEN);
+    let web = with_bwrap(&site, "broken-bwrap");
+    let code = site.publish_with(&web, "one");
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(code, 1);
+    assert!(!site.path("private/web-builds/failed").exists());
+    let alert = &site.alerts()[0];
+    let stays = "cannot be removed (permission denied)";
+    assert!(alert.contains(stays), "{alert}");
+    assert!(alert.contains("setting up uid map"), "{alert}");
+}

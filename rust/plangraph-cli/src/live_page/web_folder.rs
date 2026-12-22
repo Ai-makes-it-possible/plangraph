@@ -2,7 +2,6 @@
 
 use super::jail::{self, Failure};
 use crate::live_page::web_release::TEMPORARY;
-use pg_worker_core::host_command;
 use std::{fs, io, os::unix::fs::MetadataExt, path::Path, time::Duration};
 
 /// Refuse what stands where npm may write unless it is a real folder of `account`. Nothing
@@ -33,9 +32,19 @@ pub(super) fn discard(bwrap: &Path, path: &Path) -> io::Result<()> {
         return fs::remove_file(path);
     }
     let folder = fs::canonicalize(path)?;
-    // Without a jail nothing is given back; what then stays is for the caller to report.
-    let _ = host_command::capture_task(&mut jail::give_back(bwrap, &folder), GIVE_BACK_LIMIT);
-    fs::remove_dir_all(folder)
+    let mut chmod = jail::give_back(bwrap, &folder);
+    let repair = jail::outcome(&mut chmod, "chmod", GIVE_BACK_LIMIT);
+    // What the jail said matters only when the folder then stays.
+    fs::remove_dir_all(folder).map_err(|error| match repair {
+        Ok(()) => error,
+        Err(said) => {
+            let kind = error.kind();
+            io::Error::new(
+                kind,
+                format!("the folder cannot be removed ({kind}); {said}"),
+            )
+        }
+    })
 }
 
 /// Discard, and only say so when something stays: a leftover must not stop a publication.
@@ -43,10 +52,7 @@ pub(super) fn discard_or_report(bwrap: &Path, path: &Path) {
     match discard(bwrap, path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            eprintln!(
-                "live-page: warning: cannot remove {name} ({})",
-                error.kind()
-            );
+            eprintln!("live-page: warning: cannot remove {name}: {error}");
         }
         _ => {}
     }

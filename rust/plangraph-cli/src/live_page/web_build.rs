@@ -246,7 +246,7 @@ fn own_folders(bwrap: &Path, cache: &Path) -> Result<(PathBuf, PathBuf), Failure
         builder.mode(0o700).create(&home)?;
         builder.recursive(true).create(&packages)
     };
-    made().map_err(|error| Failure::Host(format!("no home for npm ({})", error.kind())))?;
+    made().map_err(|error| Failure::Host(format!("no home for npm ({error})")))?;
     Ok((home, packages))
 }
 

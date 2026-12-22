@@ -1,5 +1,9 @@
 # Disk admission and Cargo cache limits
 
+`rust/worker-core/src/user_database.rs` reads home folders from the host's user
+database, for a `~user` in a Cargo cache path and for the account whose home the
+web build's jail must not hold.
+
 ## Build mounts
 
 A measured shortage on an eligible build drive returns `StorageFull`,
