@@ -100,6 +100,42 @@ fn an_unread_cause_does_not_use_up_the_reminder() {
     assert_eq!(merge_close(&second), [(summary.to_owned(), true)]);
 }
 
+/// A journal that stops answering after the cause went out starts no new alert.
+#[test]
+fn a_delivered_cause_keeps_its_daily_rhythm() {
+    let mut unread = probe();
+    unread
+        .commands
+        .retain(|query, _| !query.starts_with("journalctl"));
+    let merge_close = |observation: &Observation| {
+        let mut signals = observation.signals.iter();
+        let signal = signals.find(|signal| signal.summary.starts_with("pg-merge-close"));
+        signal.unwrap().remind
+    };
+    let first = run(&probe(), Value::Null, 1000);
+    assert!(merge_close(&first));
+    let second = run(&unread, first.data, 1300);
+    assert!(!merge_close(&second));
+    let next_day = run(&unread, second.data, 1000 + 86_400);
+    assert!(merge_close(&next_day));
+    let read_again = run(&probe(), next_day.data, 1000 + 86_700);
+    assert!(!merge_close(&read_again));
+}
+
+/// Time the inventory reads took is not taken from the journal reads.
+#[test]
+fn a_slow_inventory_leaves_the_journal_its_own_limit() {
+    let mut slow = probe();
+    slow.slow.insert(
+        "systemctl --user --failed --plain --no-legend --no-pager".into(),
+        std::time::Duration::from_secs(9),
+    );
+    let observation = run(&slow, Value::Null, 1000);
+    let read = "pg-merge-close.service failed: merge-close: keeper request timed out";
+    let mut signals = observation.signals.iter();
+    assert!(signals.any(|signal| signal.summary == read));
+}
+
 /// The alarm reaches every owner the manifest names.
 #[test]
 fn every_manifest_owner_receives_the_unit_alarm() {

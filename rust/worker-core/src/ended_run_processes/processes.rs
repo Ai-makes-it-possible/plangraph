@@ -1,5 +1,6 @@
 //! Process-specific Linux inventory and exact identity evidence for signalling.
 use super::{arguments, Policy};
+use crate::disk_runtime::vanished;
 use crate::run::{
     group_member::Member,
     group_unix::{parse_process_stat, ProcStat, CGROUP_V2_PREFIX},
@@ -196,7 +197,11 @@ pub(super) fn inventory(end: Instant) -> io::Result<Snapshot> {
             output_pipe: None,
         };
         if !stat.exited() && pid > 1 {
-            let own_user = fs::metadata(&dir).is_ok_and(|meta| meta.uid() == uid);
+            let own_user = match fs::metadata(&dir) {
+                Ok(meta) => meta.uid() == uid,
+                Err(error) if vanished(&error) => continue,
+                Err(_) => false,
+            };
             if own_user {
                 let _ = inspect(&dir, &namespace, uid, &mut row);
                 let Some(current) = read_stat(&dir, pid)? else {
@@ -229,14 +234,19 @@ pub(super) fn inventory(end: Instant) -> io::Result<Snapshot> {
     })
 }
 
-/// Distinguish definite disappearance from an unreadable identity or partial proc mount.
+/// Read one process identity; `None` when the process is gone.
 fn read_stat(dir: &Path, pid: u32) -> io::Result<Option<ProcStat>> {
-    match fs::read(dir.join("stat")) {
+    decode_stat(fs::read(dir.join("stat")), pid)
+}
+
+/// Distinguish definite disappearance from an unreadable identity or partial proc mount.
+pub(super) fn decode_stat(read: io::Result<Vec<u8>>, pid: u32) -> io::Result<Option<ProcStat>> {
+    match read {
         Ok(stat) => parse_process_stat(&String::from_utf8_lossy(&stat))
             .filter(|stat| stat.pid == pid)
             .map(Some)
             .ok_or_else(|| io::Error::other("invalid process stat")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) if vanished(&error) => Ok(None),
         Err(error) => Err(error),
     }
 }

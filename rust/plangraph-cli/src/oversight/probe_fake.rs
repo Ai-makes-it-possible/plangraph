@@ -9,6 +9,8 @@ pub(super) struct FakeProbe {
     pub reads_fail: bool,
     pub disk: Option<Disk>,
     pub http: BTreeMap<String, Vec<u8>>,
+    /// Commands that answer only after this long.
+    pub slow: BTreeMap<String, std::time::Duration>,
 }
 
 impl FakeProbe {
@@ -63,6 +65,9 @@ impl Probe for FakeProbe {
 
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
         let query = format!("{program} {}", args.join(" "));
+        if let Some(delay) = self.slow.get(&query) {
+            std::thread::sleep(*delay);
+        }
         let (code, stdout) = self.commands.get(&query).ok_or("command has no fixture")?;
         Ok(CommandOutput {
             code: Some(*code),

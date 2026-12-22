@@ -1,29 +1,94 @@
-//! The snapshot feed omits some events, such as recorded runs and reconfirmations: an open
-//! item is called idle only after the keeper's item view shows its newest event.
-use super::Context;
-use super::{items, read};
+//! The snapshot feed omits some events, such as reconfirmations: an open item is called idle
+//! only after the keeper's item view shows its newest event.
+use super::{age, items, lanes, list, read, Context};
 use crate::oversight::finding::Signal;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const IDLE_RULES: [&str; 3] = ["operator_step_stale", "critical_idle", "lane_idle"];
-/// No view is read after this, so that the last one still ends within the runner deadline.
-const BUDGET: Duration = Duration::from_secs(8);
+/// A confirmation pass starts no item read after this much of its own time.
+const OWN_LIMIT: Duration = Duration::from_secs(8);
+/// Nor after this much of the check: a read takes 8 s at most and the runner stops at 30 s.
+const LAST_START: Duration = Duration::from_secs(21);
 const PARALLEL: usize = 8;
 
-/// Whether a signal says that nothing has happened.
-pub(super) fn claims_idle(signal: &Signal) -> bool {
-    signal.evidence["kind"]
-        .as_str()
-        .is_some_and(|kind| IDLE_RULES.contains(&kind))
+/// The newest event stamp of each asked key, or why it was not read.
+type Views = BTreeMap<String, Result<Value, String>>;
+type Scanned = Result<(Vec<lanes::Lane>, Option<String>), String>;
+
+/// Judge items and lanes. An idle claim on an open item stays only when its view was read;
+/// the second value holds one line for each part that could not be judged.
+pub(super) fn judge(
+    ctx: &Context<'_>,
+    snapshot: Result<Value, String>,
+    open: &Result<Vec<Value>, String>,
+    lanes: impl FnOnce() -> Scanned,
+    began: Instant,
+) -> (Vec<Signal>, Vec<String>) {
+    let view = snapshot.and_then(|view| {
+        let rows = list(&view, "items")?.clone();
+        Ok((rows, list(&view, "activity")?.clone()))
+    });
+    let (rows, activity) = match view {
+        Ok(view) => view,
+        Err(error) => {
+            let lanes = lanes().map_or_else(Some, |(_, skipped)| skipped);
+            let lanes = lanes.map(|error| format!("lanes: {error}"));
+            let failed = [Some(format!("items: {error}")), lanes];
+            return (Vec::new(), failed.into_iter().flatten().collect());
+        }
+    };
+    let asked = open.as_deref().unwrap_or_default();
+    let mut latest = items::latest_events(&rows, &activity, asked);
+    let first = idle_keys(&items::signals(&rows, &latest, ctx.now), &rows);
+    // Lane claims are confirmed beside the others, so that a slow scan delays only them.
+    let (views, quiet, skipped, second) = std::thread::scope(|scope| {
+        let steps = scope.spawn(|| fetch(ctx, open, &first, began));
+        let (quiet, skipped) = lanes().unwrap_or_else(|error| (Vec::new(), Some(error)));
+        let claims = lanes::signals(&quiet, &rows, &latest, ctx.now);
+        let mut second = idle_keys(&claims, &rows);
+        second.retain(|key| !first.contains(key));
+        let mut views = fetch(ctx, open, &second, began);
+        views.extend(steps.join().unwrap_or_default());
+        (views, quiet, skipped, second)
+    });
+    for (key, view) in &views {
+        if let Ok(stamp) = view {
+            items::note(&mut latest, key, stamp);
+        }
+    }
+    let mut found = items::signals(&rows, &latest, ctx.now);
+    found.extend(lanes::signals(&quiet, &rows, &latest, ctx.now));
+    found.retain(|signal| {
+        idle_item(signal, &rows).is_none_or(|key| matches!(views.get(key), Some(Ok(_))))
+    });
+    let mut failed: Vec<String> = skipped
+        .map(|error| format!("lanes: {error}"))
+        .into_iter()
+        .collect();
+    let unread: Vec<&str> = first
+        .iter()
+        .chain(&second)
+        .map(String::as_str)
+        .filter(|key| !matches!(views.get(*key), Some(Ok(_))))
+        .collect();
+    if let Some(key) = unread.first() {
+        let why = views.get(*key).and_then(|view| view.as_ref().err());
+        let why = why.map_or("read panicked", String::as_str);
+        failed.push(format!("not checked ({why}): {}", unread.join(", ")));
+    }
+    (found, failed)
 }
 
 /// The open item a signal calls idle; a finished one gets no further run or reconfirmation.
-pub(super) fn idle_item<'a>(signal: &'a Signal, rows: &[Value]) -> Option<&'a str> {
+fn idle_item<'a>(signal: &'a Signal, rows: &[Value]) -> Option<&'a str> {
+    let kind = signal.evidence["kind"].as_str()?;
     let key = signal.evidence["key"]
         .as_str()
-        .filter(|_| claims_idle(signal))?;
+        .filter(|_| IDLE_RULES.contains(&kind))?;
     rows.iter()
         .any(|item| {
             item["key"] == key && !matches!(item["state"].as_str(), Some("done" | "cancelled"))
@@ -31,49 +96,59 @@ pub(super) fn idle_item<'a>(signal: &'a Signal, rows: &[Value]) -> Option<&'a st
         .then_some(key)
 }
 
-/// Add each candidate's newest event to `latest`; return the keys left unread and why.
-pub(super) fn events(
-    ctx: &Context<'_>,
-    rows: &[Value],
-    candidates: &[Signal],
-    latest: &mut items::Latest,
-    started: Instant,
-) -> (BTreeSet<String>, Option<String>) {
-    let keys: BTreeSet<&str> = candidates
+/// The keys these signals call idle, each once.
+fn idle_keys(signals: &[Signal], rows: &[Value]) -> Vec<String> {
+    let keys: BTreeSet<&str> = signals
         .iter()
         .filter_map(|signal| idle_item(signal, rows))
         .collect();
-    let mut keys: Vec<&str> = keys.into_iter().collect();
-    if !keys.is_empty() {
-        // A different first key each period, so that a long list is read in turn.
-        let turn = (ctx.now / ctx.check.period.max(1)) as usize % keys.len();
-        keys.rotate_left(turn);
+    keys.into_iter().map(str::to_owned).collect()
+}
+
+/// Read the item views of `keys`, several at a time, so that a slow one holds back no other.
+fn fetch(
+    ctx: &Context<'_>,
+    open: &Result<Vec<Value>, String>,
+    keys: &[String],
+    began: Instant,
+) -> Views {
+    let unread = |why: &str| -> Views {
+        let unread = keys.iter().map(|key| (key.clone(), Err(why.to_owned())));
+        unread.collect()
+    };
+    // A recent question can be the only sign of work: without them nothing is idle.
+    if open.is_err() {
+        return unread("open questions not read");
     }
-    let (mut unread, mut why) = (BTreeSet::new(), None);
-    for chunk in keys.chunks(PARALLEL) {
-        if started.elapsed() > BUDGET {
-            unread.extend(chunk.iter().map(|key| key.to_string()));
-            why = Some("not all items were read in time".to_owned());
-            continue;
-        }
-        std::thread::scope(|scope| {
-            let reads: Vec<_> = chunk
-                .iter()
-                .map(|key| {
-                    let path = format!("v1/show?key={key}&fmt=json");
-                    (key, scope.spawn(move || read(ctx, &path)))
-                })
-                .collect();
-            for (key, view) in reads {
-                match view.join().unwrap_or_else(|_| Err("read panicked".into())) {
-                    Ok(view) => items::note(latest, key, &view["last_activity"]["at"]),
-                    Err(error) => {
-                        unread.insert(key.to_string());
-                        why = Some(error);
+    let started = Instant::now();
+    // A different first key each period, so that a long list is read in turn.
+    let turn = (ctx.now / ctx.check.period.max(1)) as usize;
+    let next = AtomicUsize::new(0);
+    let views = Mutex::new(unread("not read in time"));
+    std::thread::scope(|scope| {
+        for _ in 0..PARALLEL.min(keys.len()) {
+            scope.spawn(|| {
+                while started.elapsed() < OWN_LIMIT && began.elapsed() < LAST_START {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= keys.len() {
+                        break;
                     }
+                    let key = &keys[(turn % keys.len() + index) % keys.len()];
+                    let view = item_view(ctx, key);
+                    let mut views = views.lock().unwrap_or_else(PoisonError::into_inner);
+                    views.insert(key.clone(), view);
                 }
-            }
-        });
-    }
-    (unread, why)
+            });
+        }
+    });
+    views.into_inner().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The newest event of one item; an answer without a readable one counts as not read.
+fn item_view(ctx: &Context<'_>, key: &str) -> Result<Value, String> {
+    let view = read(ctx, &format!("v1/show?key={key}&fmt=json"))?;
+    let stamp = &view["last_activity"]["at"];
+    age(stamp, ctx.now)
+        .map(|_| stamp.clone())
+        .ok_or_else(|| "no readable last_activity".into())
 }

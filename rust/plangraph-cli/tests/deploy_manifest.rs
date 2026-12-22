@@ -302,3 +302,62 @@ fn deploy_manifest_stall_watchdog_without_its_installer_fails_the_installer_chec
         "{problems:?}"
     );
 }
+
+/// A configured host without its checkout fails these units, although an installed plangraph
+/// package would answer in the checkout's place.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_missing_checkout_fails_a_unit_that_an_installed_package_would_satisfy() {
+    for (unit, config, source) in [
+        (
+            "pg-snapshot-pull.service",
+            "reader.json",
+            "code/plangraph/src/plangraph/keeper/cli.py",
+        ),
+        (
+            "plangraph-prod-checkout.service",
+            "prod-checkout.env",
+            "code/plangraph/src/plangraph/fleet_sync/__init__.py",
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let configured = home.join(".config/plangraph").join(config);
+        std::fs::create_dir_all(configured.parent().unwrap()).unwrap();
+        std::fs::write(configured, "{}").unwrap();
+        assert!(!installed_package_runs(unit, home), "{unit}");
+        let source = home.join(source);
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(source, "").unwrap();
+        assert!(installed_package_runs(unit, home), "{unit}");
+    }
+}
+
+/// Apply the unit's condition and checks as systemd does, then start a stand-in for the
+/// installed package in place of `ExecStart`; report whether it ran.
+#[cfg(target_os = "linux")]
+fn installed_package_runs(unit: &str, home: &std::path::Path) -> bool {
+    let text = std::fs::read_to_string(repo().join("deploy/systemd").join(unit)).unwrap();
+    let lines = |name: &'static str| {
+        let home = home.to_str().unwrap();
+        text.lines()
+            .filter_map(move |line| Some(line.strip_prefix(name)?.replace("%h", home)))
+    };
+    let conditions: Vec<String> = lines("ConditionPathExists=").collect();
+    assert!(!conditions.is_empty(), "{unit}");
+    let run = |command: &str| {
+        let mut words = command.split_whitespace();
+        let mut process = std::process::Command::new(words.next().unwrap());
+        process.args(words).status().unwrap().success()
+    };
+    let started = home.join("installed-package-ran");
+    let _ = std::fs::remove_file(&started);
+    if conditions
+        .iter()
+        .all(|path| std::path::Path::new(path).exists())
+        && lines("ExecStartPre=").all(|check| run(&check))
+    {
+        assert!(run(&format!("/usr/bin/touch {}", started.display())));
+    }
+    started.exists()
+}

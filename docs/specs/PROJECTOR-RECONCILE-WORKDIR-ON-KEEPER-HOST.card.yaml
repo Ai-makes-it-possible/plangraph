@@ -9,6 +9,9 @@
       "write_set": [
         "rust/plangraph-cli/src/deploy_manifest/retired.rs",
         "rust/plangraph-cli/src/host_sync_release/units.rs",
+        "rust/plangraph-cli/src/host_sync_release/units/removal.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/retired_units.rs",
         "rust/plangraph-cli/tests/host_sync_rollout/manifest_units.rs",
         "rust/plangraph-cli/tests/deploy_manifest.rs",
         "deploy/manifest.toml",

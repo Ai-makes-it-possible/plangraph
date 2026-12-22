@@ -61,7 +61,9 @@ every owner must be a recipient of this check.
 The check also covers failed sockets. The last error line is read from the
 failed invocation's journal; a unit without an invocation is reported as
 `no invocation recorded`. When systemd or the journal does not answer in time,
-the line says `journal not read` and the error follows once it can be read.
+the line says `journal not read` and the error follows once it can be read. The
+journal reads of each manager have their own time limit, and an error that has
+gone out keeps its daily rhythm when a later journal read fails.
 
 On the keeper host `keeper.waiting` reports:
 
@@ -76,10 +78,13 @@ On the keeper host `keeper.waiting` reports:
 - a projector watermark that is missing or older than 30 minutes;
 - a Claude burn index above 1.0 for the day.
 
-Cancelled items are ignored. A read that fails leaves the findings of the other
-reads in the inbox. A step, a gate or goal item and a lane are called idle only
-when the Keeper's view of the item shows no event in that time. While the open
-questions cannot be read, none of the three is reported.
+Cancelled items are ignored. Each read has its own limit of 8 seconds and runs
+beside the others; a read that fails leaves the findings of the other reads in
+the inbox. An open step, gate or goal item or lane item is called idle only when
+the Keeper's view of the item shows no event in that time. An item whose view is
+not read, or carries no readable `last_activity`, and every such item while the
+open questions cannot be read, is named as `not checked`. A stored
+`watermark_stale` alarm is reported only while the watermark cannot be read.
 
 A runner that no longer starts cannot report itself. `oversight.keeper-runner`
 runs on the worker and WSL hosts, reads the heartbeat of every registry host

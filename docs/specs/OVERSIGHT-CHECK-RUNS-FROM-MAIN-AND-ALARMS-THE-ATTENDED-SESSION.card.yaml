@@ -28,7 +28,10 @@
         "rust/plangraph-cli/src/oversight/collect.rs",
         "rust/plangraph-cli/src/oversight/finding.rs",
         "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/oversight/probe.rs",
         "rust/plangraph-cli/src/oversight/probe_fake.rs",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/plangraph-cli/tests/deploy_manifest.rs",
         "rust/plangraph-cli/src/oversight/runner_tests.rs",
         "rust/plangraph-cli/src/setup_oversight.rs",
         "rust/plangraph-cli/tests/setup_contract.rs",
@@ -61,7 +64,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test setup_contract",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test setup_contract && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_manifest",
       "window_class": null,
       "risk_tags": [
         "public-contract",

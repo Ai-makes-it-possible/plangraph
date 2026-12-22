@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 const PREFIX: &str = "refs/remotes/origin/lane/";
 const IDLE_LANE: i64 = 24 * 3600;
-const BUDGET: Duration = Duration::from_secs(12);
+/// No git command starts after this much of the scan.
+const BUDGET: Duration = Duration::from_secs(8);
 
 /// A lane ref with commits of its own and no commit for a day.
 pub(super) struct Lane {

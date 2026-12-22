@@ -1,9 +1,14 @@
 path	disposition	required	row IDs	label
 rust/pg-spawnd/src/worker_liveness.rs	write	yes	E1	changed
 rust/pg-spawnd/tests/worker_liveness.rs	write	yes	E1	changed
+rust/worker-core/src/disk_runtime.rs	write	yes	E1	shared vanished test
+rust/worker-core/src/ended_run_processes/mod.rs	write	yes	E1	changed
+rust/worker-core/src/ended_run_processes/processes.rs	write	yes	E1	changed
+rust/worker-core/src/ended_run_processes/safety_tests.rs	write	yes	E1	changed
 rust/plangraph-cli/src/deploy_manifest/mod.rs	write	yes	E2	owner field
 deploy/manifest.toml	write	yes	E2	owner values
 docs/host-tools.md	write	yes	E1	failure line
+docs/operations/worker-disks.md	write	yes	E1	vanished process
 changelog.d/LE-CODING-VM-TIMERS-FAIL-UNOWNED.md	write	yes	E1 E2	new fragment
 rust/pg-spawnd/src/install_check.rs	read	yes	E1	named error on base
 rust/plangraph-cli/src/oversight/checks/units/service_failed_tests.rs	read	yes	E2	owner test, written by the oversight item

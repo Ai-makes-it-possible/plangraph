@@ -2,8 +2,8 @@
 
 - plan_source. Item text for `plangraph:OVERSIGHT-CHECK-RUNS-FROM-MAIN-AND-ALARMS-THE-ATTENDED-SESSION` in writer brief fs1-1124, SHA-256 d0de250c4485bcdaae039adf6364c2c32bc8e77d14ccc53180b2581bdfce0f16.
 - base commit. f8321a75122029dd7e6daf3793fbce4662d71e07
-- card SHA-256. ea389d25c5afc48c466651f50f44e165fa2b889905c86ded91c028cfbc378780
-- tree SHA-256. ae235f6b82703ff46eb8be6aaaee80c00c5075b89e21d3956071aec303df3524
+- card SHA-256. 10180321043909356fc145a4a996340e1846f590bcdce5b76149dbe78f862263
+- tree SHA-256. ac9bb43e90d542475de4e06572bc44d41d58df4baffd9684ac69e9a7f322460e
 - evidence_after_deploy. Journal of pg-oversight.service with a keeper.waiting pass, the host-sync receipt that removed the old unit, one delivered units.service-failed line and the keeper runner heartbeat read by a worker.
 
 ## Objective
@@ -43,6 +43,12 @@ Run the keeper oversight checks from the installed release in pg-oversight and s
 - X9. E1, changed. cargo target lib::oversight::checks::waiting::tests::an_item_is_called_idle_only_when_the_keeper_confirms_it. Asserts B1's observable result.
 - X10. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::an_unread_cause_does_not_use_up_the_reminder. Asserts B3's observable result.
 - X11. E4, changed. cargo target lib::oversight::checks::units::keeper_runner::tests::a_keeper_without_a_route_is_reported. Asserts B5's observable result.
+- X12. E1, changed. cargo target lib::oversight::checks::waiting::tests::a_slow_source_does_not_delay_the_item_views. Asserts B2's observable result.
+- X13. E1, changed. cargo target lib::oversight::checks::waiting::tests::an_item_view_without_a_time_is_not_read. Asserts B2's observable result.
+- X14. E1, changed. cargo target lib::oversight::checks::waiting::tests::a_stored_watermark_alarm_is_dropped_only_by_a_fresh_reading. Asserts B1's observable result.
+- X15. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::a_delivered_cause_keeps_its_daily_rhythm. Asserts B3's observable result.
+- X16. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::a_slow_inventory_leaves_the_journal_its_own_limit. Asserts B3's observable result.
+- X17. E2, changed. cargo target deploy_manifest::a_missing_checkout_fails_a_unit_that_an_installed_package_would_satisfy. Asserts B3's observable result.
 
 ## Non-goals
 
@@ -54,9 +60,9 @@ The card check passes. On the keeper host the old timer is gone, pg-oversight.se
 
 | ID | Entry point | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | Waiting, stale and idle work is reported and proven work is quiet. | X1 X2 X9 |
-| B2 | E1 | An unreadable view is named and the other findings stay. | X3 |
-| B3 | E2 | A failed manifest unit alarms at the start and once a day. | X4 X10 |
+| B1 | E1 | Waiting, stale and idle work is reported and proven work is quiet. | X1 X2 X9 X14 |
+| B2 | E1 | An unreadable view is named and the other findings stay. | X3 X12 X13 |
+| B3 | E2 | A failed manifest unit alarms at the start and once a day. | X4 X10 X15 X16 X17 |
 | B4 | E3 | A fault of the oversight unit reaches routing and the attended session. | X5 |
 | B5 | E4 | A stale or unreadable keeper heartbeat alarms attended-impl and routing from another host. | X6 X7 X11 |
 | B6 | E5 | Setup installs, enables and starts the oversight units. | X8 |

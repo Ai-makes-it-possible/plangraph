@@ -4,7 +4,7 @@ use super::{Context, Observation};
 use crate::oversight::finding::{Severity, Signal};
 use chrono::DateTime;
 use serde_json::{json, Value};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 mod confirm;
 mod items;
@@ -18,82 +18,52 @@ const SNAPSHOT: &str = "v1/snapshot?fmt=json&fields=kind,state,operator,priority
 const WATERMARK: &str = "v1/projector_watermark";
 const WATERMARK_STALE: i64 = 1800;
 const BURN_LIMIT: f64 = 1.0;
+const READ_LIMIT: Duration = Duration::from_secs(8);
 
-/// Read the keeper views together; a failed view keeps its earlier findings open.
+/// Read the keeper views beside each other; a failed view keeps its earlier findings open.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let started = Instant::now();
+    let began = Instant::now();
     let day = DateTime::from_timestamp(ctx.now, 0)
         .ok_or("invalid clock")?
         .format("%Y-%m-%d");
     let burn_path = format!("v1/metrics?day={day}&metric=claude_burn_index");
-    let paths = [ALARMS, QUESTIONS, SNAPSHOT, WATERMARK, burn_path.as_str()];
     let repo = checkout(ctx);
     // One after another the reads could outlast the runner's deadline and lose every finding.
-    let (views, lanes) = std::thread::scope(|scope| {
-        let lanes = scope.spawn(|| lanes::ahead(ctx.probe, &repo, ctx.now));
-        let views = paths.map(|path| scope.spawn(move || read(ctx, path)));
+    let (views, open, judged) = std::thread::scope(|scope| {
         let panicked = |_| Err("keeper read panicked".to_owned());
-        (
-            views.map(|view| view.join().unwrap_or_else(panicked)),
-            lanes
-                .join()
-                .unwrap_or_else(|_| Err("lane scan panicked".into())),
-        )
+        let others = [ALARMS, WATERMARK, burn_path.as_str()]
+            .map(|path| scope.spawn(move || read(ctx, path)));
+        let lanes = scope.spawn(|| lanes::ahead(ctx.probe, &repo, ctx.now));
+        let questions = scope.spawn(|| read(ctx, QUESTIONS));
+        let snapshot = read(ctx, SNAPSHOT);
+        let open = questions.join().unwrap_or_else(panicked);
+        let open = open.and_then(|view| list(&view, "questions").cloned());
+        let scanned = move || {
+            let scanned = lanes.join();
+            scanned.unwrap_or_else(|_| Err("lane scan panicked".into()))
+        };
+        let judged = confirm::judge(ctx, snapshot, &open, scanned, began);
+        let views = others.map(|view| view.join().unwrap_or_else(panicked));
+        (views, open, judged)
     });
-    let [alarm_view, question_view, snapshot, watermark, burn_view] = views;
-    let (mut signals, mut failed) = (Vec::new(), Vec::new());
+    let [alarm_view, watermark, burn_view] = views;
+    let (mut signals, mut failed) = judged;
     let mut take = |name: &str, found: Result<Vec<Signal>, String>| match found {
         Ok(found) => signals.extend(found),
         Err(error) => failed.push(format!("{name}: {error}")),
     };
+    let watermark = watermark.and_then(|view| projector(&view));
+    let watermark_read = watermark.is_ok();
     take(
         "alarms",
-        alarm_view.and_then(|view| Ok(alarms(list(&view, "alarms")?))),
+        alarm_view.and_then(|view| Ok(alarms(list(&view, "alarms")?, watermark_read))),
     );
-    let open = question_view.and_then(|view| list(&view, "questions").cloned());
-    take(
-        "questions",
-        open.as_ref()
-            .map(|rows| questions(rows, ctx.now))
-            .map_err(Clone::clone),
-    );
-    take("watermark", watermark.and_then(|view| projector(&view)));
+    take("questions", open.map(|rows| questions(&rows, ctx.now)));
+    take("watermark", watermark);
     take(
         "metrics",
         burn_view.and_then(|view| Ok(burn(list(&view, "rows")?, &day.to_string()))),
     );
-    let keeper = snapshot.and_then(|view| {
-        let rows = list(&view, "items")?;
-        let activity = list(&view, "activity")?;
-        let asked = open.as_deref().unwrap_or_default();
-        Ok((rows.clone(), items::latest_events(rows, activity, asked)))
-    });
-    match keeper {
-        Ok((rows, mut latest)) => {
-            let (quiet, skipped) = lanes.unwrap_or_else(|error| (Vec::new(), Some(error)));
-            if let Some(error) = skipped {
-                take("lanes", Err(error));
-            }
-            let judge = |latest: &items::Latest| {
-                let mut found = items::signals(&rows, latest, ctx.now);
-                found.extend(lanes::signals(&quiet, &rows, latest, ctx.now));
-                // A recent question can be the only sign of work: without them nothing is idle.
-                found.retain(|signal| open.is_ok() || !confirm::claims_idle(signal));
-                found
-            };
-            let candidates = judge(&latest);
-            let (unread, error) = confirm::events(ctx, &rows, &candidates, &mut latest, started);
-            let mut found = judge(&latest);
-            found.retain(|signal| {
-                confirm::idle_item(signal, &rows).is_none_or(|key| !unread.contains(key))
-            });
-            take("items", Ok(found));
-            if let Some(error) = error {
-                take("item view", Err(error));
-            }
-        }
-        Err(error) => take("items", Err(error)),
-    }
     let blind = (!failed.is_empty()).then(|| failed.join("; "));
     Ok(Observation {
         signals,
@@ -105,7 +75,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
 
 /// Read one authenticated keeper view and refuse an error answer.
 fn read(ctx: &Context<'_>, path: &str) -> Result<Value, String> {
-    let body = ctx.probe.http_get(path, true)?;
+    let body = ctx.probe.keeper_view(path, READ_LIMIT)?;
     let value: Value = serde_json::from_slice(&body).map_err(|_| "invalid keeper answer")?;
     match value["error"].as_str() {
         Some(error) => Err(error.into()),
@@ -127,11 +97,11 @@ fn signal(kind: &str, identity: &str, text: &str) -> Signal {
     signal
 }
 
-/// Forward stalled, merged-open and projector alarms. The retired digest's rows are skipped,
-/// as is a stored watermark alarm: the watermark read reports that condition.
-fn alarms(rows: &[Value]) -> Vec<Signal> {
+/// Forward stalled, merged-open and projector alarms. The retired digest's rows are skipped. A
+/// stored watermark alarm stands in only while the watermark itself cannot be read.
+fn alarms(rows: &[Value], watermark_read: bool) -> Vec<Signal> {
     rows.iter()
-        .filter(|row| row["kind"] != "watermark_stale")
+        .filter(|row| !(watermark_read && row["kind"] == "watermark_stale"))
         .filter(|row| {
             !row["workflow_id"]
                 .as_str()
@@ -142,6 +112,8 @@ fn alarms(rows: &[Value]) -> Vec<Signal> {
             let key = row["key"].as_str().unwrap_or("");
             let detail = row["detail"].as_str().unwrap_or("");
             let identity = match row["workflow_id"].as_str() {
+                // The same condition as the direct reading, so the same finding.
+                _ if kind == "watermark_stale" => "global".to_owned(),
                 Some(workflow) => format!("{key}:{workflow}"),
                 None => key.to_owned(),
             };

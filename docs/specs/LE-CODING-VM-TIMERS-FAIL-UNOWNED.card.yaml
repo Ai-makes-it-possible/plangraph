@@ -10,9 +10,14 @@
       "write_set": [
         "rust/pg-spawnd/src/worker_liveness.rs",
         "rust/pg-spawnd/tests/worker_liveness.rs",
+        "rust/worker-core/src/disk_runtime.rs",
+        "rust/worker-core/src/ended_run_processes/mod.rs",
+        "rust/worker-core/src/ended_run_processes/processes.rs",
+        "rust/worker-core/src/ended_run_processes/safety_tests.rs",
         "rust/plangraph-cli/src/deploy_manifest/mod.rs",
         "deploy/manifest.toml",
         "docs/host-tools.md",
+        "docs/operations/worker-disks.md",
         "changelog.d/LE-CODING-VM-TIMERS-FAIL-UNOWNED.md"
       ],
       "exports": [
@@ -25,7 +30,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_liveness && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib every_manifest_owner_receives_the_unit_alarm",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_liveness && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib every_manifest_owner_receives_the_unit_alarm && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib ended_run_processes",
       "window_class": null,
       "risk_tags": [
         "public-contract",

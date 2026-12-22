@@ -2,8 +2,8 @@
 
 - plan_source. Item text for `plangraph:LE-CODING-VM-TIMERS-FAIL-UNOWNED` in writer brief fs1-1124, SHA-256 399f1c1ec155eaa1d933d3310fe8ff3e29be304648d7dd4f76b56b5a004b8072.
 - base commit. f8321a75122029dd7e6daf3793fbce4662d71e07
-- card SHA-256. ce23538947c8b378a0bda03f4fb7ee0242e46c6aa0e6ad97e89d50afc33cc621
-- tree SHA-256. b0e1e273bf34e236f3e6cd8dd8500a85d9b4a62e8b3a652d64db3c347e466317
+- card SHA-256. f27a7d6fd6eb18f00e97c7c01fa00629cba7cf97f976cfb04ecd8fb0e8ec06d4
+- tree SHA-256. edee294b056a6ddecd278e03a56dd4aabaf460973558d097e113427e3818e064
 - evidence_after_deploy. A day of reconcile, worker liveness and install check readback: success, or a failure line that names the cause and reached the owner.
 
 ## Objective
@@ -31,6 +31,7 @@ A manifest entry owns its `owner` role. Every owner is a recipient of `units.ser
 
 - X1. E1, changed. cargo target worker_liveness::delivery_continues_past_failed_events_and_quarantines_permanent_refusals. Asserts B1's observable result.
 - X2. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::every_manifest_owner_receives_the_unit_alarm. Asserts B2's observable result.
+- X3. E1, changed. cargo target lib::ended_run_processes::safety_tests::a_process_that_ends_during_the_read_is_left_out. Asserts B1's observable result.
 
 ## Non-goals
 
@@ -42,5 +43,5 @@ The card check passes and `docs/host-tools.md` describes the failure line.
 
 | ID | Entry point | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | The final error names each alert, the outcome, the delivery exit code, its last error line and a failed removal or quarantine. | X1 |
+| B1 | E1 | The final error names each alert, the outcome, the delivery exit code, its last error line and a failed removal or quarantine. | X1 X3 |
 | B2 | E2 | Every manifest owner is a recipient of the unit alarm. | X2 |

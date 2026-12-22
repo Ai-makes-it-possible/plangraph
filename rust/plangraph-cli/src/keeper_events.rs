@@ -55,6 +55,23 @@ impl Client {
             .map_err(|_| "invalid keeper response".into())
     }
 
+    /// Read with a shorter limit than the client's own.
+    pub(crate) fn get_within<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        limit: Duration,
+    ) -> Result<T, String> {
+        self.request(path)
+            .config()
+            .timeout_global(Some(limit))
+            .build()
+            .call()
+            .map_err(request_error)?
+            .body_mut()
+            .read_json()
+            .map_err(|_| "invalid keeper response".into())
+    }
+
     fn request(&self, path: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
         self.agent
             .get(format!("{}/{path}", self.url))

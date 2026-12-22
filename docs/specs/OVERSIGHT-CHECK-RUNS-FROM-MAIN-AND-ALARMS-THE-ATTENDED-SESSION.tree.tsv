@@ -17,6 +17,9 @@ rust/plangraph-cli/src/oversight/timers.toml	write	yes	E3	changed
 rust/plangraph-cli/src/oversight/collect.rs	write	yes	E2 E4	changed
 rust/plangraph-cli/src/oversight/finding.rs	write	yes	E2 E4	reminder
 rust/plangraph-cli/src/oversight/inbox.rs	write	yes	E2 E4	reminder
+rust/plangraph-cli/src/oversight/probe.rs	write	yes	E1	read limit
+rust/plangraph-cli/src/keeper_events.rs	write	yes	E1	read limit
+rust/plangraph-cli/tests/deploy_manifest.rs	write	yes	E2	checkout checks
 rust/plangraph-cli/src/oversight/probe_fake.rs	write	yes	E1 E2 E3 E4 E5	fixture
 rust/plangraph-cli/src/oversight/runner_tests.rs	write	yes	E3	changed
 rust/plangraph-cli/src/setup_oversight.rs	write	yes	E5	changed

@@ -95,6 +95,10 @@ case "$*" in
     exit 0 ;;
   *pg-land-train-tick*)
     case "$2" in
+      is-failed)
+        if [ -e "$HOME/state-broken" ]; then exit 1; fi
+        if /usr/bin/grep -q "^$3 " "$HOME/failed-units" 2>/dev/null; then printf 'failed\n'; else printf 'inactive\n'; exit 1; fi
+        exit 0 ;;
       is-enabled) if [ -e "$HOME/retired-enabled" ]; then printf 'enabled\n'; else printf 'disabled\n'; exit 1; fi ;;
       is-active) if [ -e "$HOME/retired-active" ]; then printf 'active\n'; else printf 'inactive\n'; exit 3; fi ;;
       disable) /usr/bin/rm -f "$HOME/retired-enabled" "$HOME/retired-active" ;;
@@ -375,65 +379,4 @@ fn release_replaces_symlinked_units_with_committed_files() {
         fs::read_to_string(installed).unwrap(),
         include_str!("../../../../deploy/systemd/pg-feeder.service"),
     );
-}
-
-/// Release sync stops and disarms a retired timer already installed on a host.
-#[test]
-fn release_disarms_installed_retired_landing_timer() {
-    let fixture = with_units();
-    let dir = fixture.home.join(".config/systemd/user");
-    fs::create_dir_all(&dir).unwrap();
-    for suffix in ["service", "timer"] {
-        fs::write(dir.join(format!("pg-land-train-tick.{suffix}")), "retired").unwrap();
-    }
-    for marker in ["retired-enabled", "retired-active", "retired-installed"] {
-        fs::write(fixture.home.join(marker), "").unwrap();
-    }
-    fs::write(
-        fixture.home.join("failed-units"),
-        "pg-gone.service not-found failed failed pg-gone.service\n\
-         pg-kept.service loaded failed failed Kept\n\
-         other.service not-found failed failed other.service\n",
-    )
-    .unwrap();
-    let output = fixture.run();
-    assert!(output.status.success(), "{output:?}");
-    let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
-    assert!(
-        commands.contains("disable --now pg-land-train-tick.timer\n"),
-        "{commands}"
-    );
-    assert!(!fixture.home.join("retired-enabled").exists());
-    assert!(!fixture.home.join("retired-active").exists());
-    // A removed unit keeps no failed state; a unit that still has its file does.
-    for unit in ["pg-gone", "pg-land-train-tick"] {
-        assert!(
-            commands.contains(&format!("reset-failed {unit}.service\n")),
-            "{commands}"
-        );
-    }
-    assert!(!commands.contains("reset-failed pg-kept"), "{commands}");
-    assert!(!commands.contains("reset-failed other"), "{commands}");
-}
-
-/// A release that cannot clear, or cannot list, a removed unit's failed state reports failure.
-#[test]
-fn release_fails_while_a_removed_unit_may_stay_failed() {
-    for broken in ["listing-broken", "reset-broken"] {
-        let fixture = with_units();
-        let dir = fixture.home.join(".config/systemd/user");
-        fs::create_dir_all(&dir).unwrap();
-        let retired = dir.join("pg-land-train-tick.service");
-        fs::write(&retired, "retired").unwrap();
-        fs::write(fixture.home.join(broken), "").unwrap();
-        fs::write(
-            fixture.home.join("failed-units"),
-            "pg-gone.service not-found failed failed pg-gone.service\n",
-        )
-        .unwrap();
-        let output = fixture.run();
-        assert!(!output.status.success(), "{broken}: {output:?}");
-        // A retired file stays until its failed state is cleared, so a retry finds it again.
-        assert_eq!(retired.exists(), broken == "reset-broken", "{broken}");
-    }
 }

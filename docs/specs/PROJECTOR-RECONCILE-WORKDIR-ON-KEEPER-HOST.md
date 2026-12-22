@@ -2,8 +2,8 @@
 
 - plan_source. Item text for `plangraph:PROJECTOR-RECONCILE-WORKDIR-ON-KEEPER-HOST` in writer brief fs1-1124, SHA-256 38fb33e41b79daaad8768ec629727c6074a18cddad4ec670422dfd1677624586.
 - base commit. f8321a75122029dd7e6daf3793fbce4662d71e07
-- card SHA-256. b800184da495c0eb27de54cc45486b6f31b3bc7d831ed22c05282d2bfb0bb47b
-- tree SHA-256. 8344fb93c9af33992cda7a3d6b99657bf6ff2ca38df046da664ac97c4dd976e5
+- card SHA-256. fa0a29a44c546b245bd96ca1bcffc6da3679e979d4ca79923a192a064bcb107e
+- tree SHA-256. 0379febe887f570fe30503afc86c60640bbff6c4a710aac910927e64159622b6
 - evidence_after_deploy. The host-sync receipt that removed the unit and `systemctl --user --failed` without it.
 
 ## Objective
@@ -28,8 +28,8 @@ The existing retirement path of D-7331.
 
 ## Tests
 
-- X1. E1, changed. cargo target host_sync_rollout::manifest_units::release_disarms_installed_retired_landing_timer. Asserts B1's observable result.
-- X2. E1, changed. cargo target host_sync_rollout::manifest_units::release_fails_while_a_removed_unit_may_stay_failed. Asserts B2's observable result.
+- X1. E1, changed. cargo target host_sync_rollout::retired_units::release_disarms_installed_retired_landing_timer. Asserts B1's observable result.
+- X2. E1, changed. cargo target host_sync_rollout::retired_units::release_fails_while_a_removed_unit_may_stay_failed. Asserts B2's observable result.
 
 ## Non-goals
 

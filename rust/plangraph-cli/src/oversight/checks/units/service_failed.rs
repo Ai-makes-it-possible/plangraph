@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 pub(in crate::oversight::checks) const ID: &str = "units.service-failed";
 const DAY: i64 = 86_400;
-/// No lookup starts after this: its two commands of 8 s each still end within the runner deadline.
-const JOURNAL_BUDGET: Duration = Duration::from_secs(10);
+/// No journal lookup of a manager starts after this much of that manager's own lookups; its two
+/// commands take 8 s each at most.
+const JOURNAL_LIMIT: Duration = Duration::from_secs(8);
 
 /// Whether an open condition is due for its start or daily reminder; record it when it is.
 pub(in crate::oversight::checks) fn due(
@@ -28,7 +29,6 @@ pub(in crate::oversight::checks) fn due(
 
 /// Report every unit of `deploy/manifest.toml` that systemd holds as failed on this host.
 pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let started = Instant::now();
     let (units, mut problems) = monitored(ctx, &[".timer", ".service", ".socket"])?;
     let mut failed = BTreeMap::new();
     for scope in [Scope::User, Scope::System] {
@@ -45,30 +45,38 @@ pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observ
         serde_json::from_value::<Option<_>>(ctx.prior.clone())
             .map_err(|_| "invalid unit reminder state")?
             .unwrap_or_default();
-    reminded.retain(|_, at| ctx.now.saturating_sub(*at) < DAY);
+    let failing: Vec<_> = units
+        .iter()
+        .filter_map(|unit| {
+            let label = scope_label(unit.scope);
+            let scope = *failed.get(&(label, unit.name.clone()))?;
+            Some((
+                format!("{label}/{}", unit.name),
+                label,
+                unit.name.as_str(),
+                scope,
+            ))
+        })
+        .collect();
+    // A delivery is forgotten once its unit is seen recovered.
+    reminded.retain(|name, _| {
+        let unit = name.strip_prefix("unread/").unwrap_or(name);
+        !problems.is_empty() || failing.iter().any(|(key, ..)| key == unit)
+    });
+    let causes = causes(ctx.probe, &failing);
     let mut signals = Vec::new();
-    for unit in &units {
-        let label = scope_label(unit.scope);
-        let Some(&scope) = failed.get(&(label, unit.name.clone())) else {
-            continue;
-        };
-        let key = format!("{label}/{}", unit.name);
-        let cause = (started.elapsed() < JOURNAL_BUDGET)
-            .then(|| last_error(ctx.probe, scope, &unit.name))
-            .flatten();
-        // A line without its cause has its own daily cadence: the cause still goes out once read.
+    for (key, label, name, _) in &failing {
+        let cause = causes.get(key);
+        // A delivered cause keeps its daily rhythm; a line never given its cause has its own, so
+        // that the cause still goes out once read.
         let cadence = match cause {
-            Some(_) => key.clone(),
-            None => format!("unread/{key}"),
+            None if !reminded.contains_key(key) => format!("unread/{key}"),
+            _ => key.clone(),
         };
-        let line = cause.unwrap_or_else(|| "journal not read".into());
-        let mut signal = Signal::new(
-            &key,
-            Severity::Urgent,
-            &format!("{} failed: {line}", unit.name),
-        );
+        let line = cause.map_or("journal not read", String::as_str);
+        let mut signal = Signal::new(key, Severity::Urgent, &format!("{name} failed: {line}"));
         signal.remind = due(&mut reminded, &cadence, ctx.now);
-        signal.evidence = json!({"unit": unit.name, "scope": label});
+        signal.evidence = json!({"unit": name, "scope": label});
         signals.push(signal);
     }
     Ok(Observation {
@@ -76,6 +84,29 @@ pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observ
         complete: problems.is_empty(),
         signals,
         data: json!(reminded),
+    })
+}
+
+/// Read the causes of each manager's failed units beside the other's.
+fn causes(probe: &dyn Probe, failing: &[(String, &str, &str, Scope)]) -> BTreeMap<String, String> {
+    std::thread::scope(|threads| {
+        let managers = [Scope::User, Scope::System].map(|manager| {
+            threads.spawn(move || {
+                let began = Instant::now();
+                failing
+                    .iter()
+                    .filter(|(.., scope)| *scope == manager)
+                    .take_while(|_| began.elapsed() < JOURNAL_LIMIT)
+                    .filter_map(|(key, _, name, scope)| {
+                        Some((key.clone(), last_error(probe, *scope, name)?))
+                    })
+                    .collect::<Vec<_>>()
+            })
+        });
+        managers
+            .into_iter()
+            .flat_map(|manager| manager.join().unwrap_or_default())
+            .collect()
     })
 }
 

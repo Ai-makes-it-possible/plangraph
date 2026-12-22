@@ -75,6 +75,11 @@ pub(super) trait Probe: Send + Sync {
     /// Read a bounded keeper response.
     fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String>;
 
+    /// Read an authenticated keeper view that must answer within `limit`.
+    fn keeper_view(&self, path: &str, _limit: Duration) -> Result<Vec<u8>, String> {
+        self.http_get(path, true)
+    }
+
     /// Read a complete signal file within the probe limit.
     fn read_file(&self, path: &Path) -> Result<Option<Vec<u8>>, String> {
         self.file_chunk(path, None, 0).and_then(|chunk| {
@@ -212,6 +217,12 @@ impl Probe for SystemProbe {
     /// Read free and total filesystem bytes.
     fn statvfs(&self, path: &Path) -> Result<Disk, String> {
         statvfs(path)
+    }
+
+    fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String> {
+        let client = crate::keeper_events::Client::new(&self.env)?;
+        let value: serde_json::Value = client.get_within(path, limit)?;
+        serde_json::to_vec(&value).map_err(|e| e.to_string())
     }
 
     /// Read a bounded keeper response.

@@ -2,6 +2,9 @@ path	disposition	required	row IDs	label
 rust/plangraph-cli/src/deploy_manifest/retired.rs	write	yes	E1	new
 rust/plangraph-cli/src/host_sync_release/units.rs	write	yes	E1	changed
 rust/plangraph-cli/tests/host_sync_rollout/manifest_units.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/units/removal.rs	write	yes	E1	new
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/host_sync_rollout/retired_units.rs	write	yes	E1	new
 rust/plangraph-cli/tests/deploy_manifest.rs	write	yes	E1	changed
 deploy/manifest.toml	write	yes	E1	changed
 deploy/systemd/plangraph-projector-reconcile.service	write	yes	E1	delete

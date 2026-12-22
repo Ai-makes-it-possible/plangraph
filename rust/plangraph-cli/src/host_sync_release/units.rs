@@ -8,10 +8,11 @@ use crate::deploy_manifest::stamp::{UnitRecord, UnitRecords};
 use crate::deploy_manifest::systemd::{enabled, held_inactive};
 use crate::land::deploy_host::{RealSys, Sys};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{fs, io, path::Path};
+
+#[path = "units/removal.rs"]
+mod removal;
+use removal::{missing_failed, remove_retired};
 
 #[derive(Default)]
 pub(super) struct Changes<'a> {
@@ -354,57 +355,4 @@ pub(super) fn query(sys: &dyn Sys, args: &[&str]) -> io::Result<(bool, String)> 
     let mut argv = vec!["systemctl", "--user"];
     argv.extend(args);
     sys.run(&argv).map_err(io::Error::other)
-}
-
-/// Disarm and remove retired user definitions. Retirement survives a release rollback.
-fn remove_retired(sys: &dyn Sys, paths: &[PathBuf]) -> io::Result<()> {
-    for path in paths {
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| io::Error::other("invalid retired unit path"))?;
-        if name.ends_with(".timer") {
-            systemctl(sys, &["disable", "--now", name])?;
-        } else if query(sys, &["is-active", name])?.0 {
-            systemctl(sys, &["stop", name])?;
-        }
-        // Cleared while the file exists, so that a run after a failure here finds the unit again.
-        if query(sys, &["is-failed", name])?.0 {
-            systemctl(sys, &["reset-failed", name])?;
-        }
-    }
-    for path in paths {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(io::Error::other(format!(
-                    "remove retired unit {}: {error}",
-                    path.display()
-                )))
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Plangraph units whose file is gone (retired or rolled back) that systemd still holds as failed.
-/// An unreadable listing is an error: a release cannot then claim that none is left.
-fn missing_failed(sys: &dyn Sys) -> io::Result<Vec<String>> {
-    let args = ["list-units", "--failed", "--plain", "--no-legend"];
-    let (success, listing) = query(sys, &args)?;
-    if !success {
-        return Err(io::Error::other(
-            "systemctl --user list-units --failed failed",
-        ));
-    }
-    Ok(listing
-        .lines()
-        .filter_map(|row| {
-            let mut fields = row.split_whitespace();
-            let (unit, load) = (fields.next()?, fields.next()?);
-            let ours = unit.starts_with("pg-") || unit.starts_with("plangraph-");
-            (ours && load == "not-found").then(|| unit.to_owned())
-        })
-        .collect())
 }
