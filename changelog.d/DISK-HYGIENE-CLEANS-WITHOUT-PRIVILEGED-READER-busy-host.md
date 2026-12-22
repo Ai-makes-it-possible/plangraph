@@ -1,0 +1,2 @@
+- Disk hygiene cleans a busy host with a slow disk: each stage has its own time window, a check that times out or fails keeps only its candidate, a cut discovery or check stage resumes in the next pass, and the report says in one line what was found, checked, kept by time, removed and left.
+- A candidate refused at the end of a removal window can no longer be removed under the next candidate's protection checks.

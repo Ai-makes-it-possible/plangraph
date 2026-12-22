@@ -9,17 +9,13 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-/// Discover only a standard Cargo cache within each direct standalone checkout.
-pub(super) fn hand_writer_targets(
+/// Report the writer roots this host cannot use and return the others.
+pub(super) fn hand_writer_roots(
     roots: &[PathBuf],
     unavailable_mounts: &[PathBuf],
-    policy: &Policy,
     report: &mut HygieneReport,
-    found: &mut Vec<Candidate>,
-    permit: &mut impl FnMut() -> bool,
-    now: SystemTime,
 ) -> Vec<PathBuf> {
-    let mut sampled = Vec::new();
+    let mut usable = Vec::new();
     for root in roots {
         if unavailable_mounts
             .iter()
@@ -29,50 +25,61 @@ pub(super) fn hand_writer_targets(
             report.keep_boundary(root.clone(), "root_unavailable");
             continue;
         }
-        sampled.push(root.clone());
-        if policy.protects_path(root) {
-            report.keep_boundary(root.clone(), "protected_project");
-            continue;
+        usable.push(root.clone());
+    }
+    usable
+}
+
+/// Discover only a standard Cargo cache within each direct standalone checkout of one root.
+pub(super) fn hand_writer_targets(
+    root: &Path,
+    policy: &Policy,
+    report: &mut HygieneReport,
+    found: &mut Vec<Candidate>,
+    permit: &mut impl FnMut() -> bool,
+    now: SystemTime,
+) {
+    if policy.protects_path(root) {
+        report.keep_boundary(root.to_path_buf(), "protected_project");
+        return;
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        report.keep_boundary(root.to_path_buf(), "root_unavailable");
+        return;
+    };
+    for entry in entries {
+        if !permit() {
+            report.keep_boundary(root.to_path_buf(), "discovery_budget");
+            break;
         }
-        let Ok(entries) = fs::read_dir(root) else {
-            report.keep_boundary(root.clone(), "root_unavailable");
+        let Ok(entry) = entry else {
+            report.keep_boundary(root.to_path_buf(), "probe_unavailable");
             continue;
         };
-        for entry in entries {
-            if !permit() {
-                report.keep_boundary(root.clone(), "discovery_budget");
-                break;
-            }
-            let Ok(entry) = entry else {
-                report.keep_boundary(root.clone(), "probe_unavailable");
+        let tree = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => {}
+            Ok(_) => continue,
+            Err(_) => {
+                report.keep_boundary(tree, "probe_unavailable");
                 continue;
-            };
-            let tree = entry.path();
-            match entry.file_type() {
-                Ok(kind) if kind.is_dir() => {}
-                Ok(_) => continue,
-                Err(_) => {
-                    report.keep_boundary(tree, "probe_unavailable");
-                    continue;
-                }
-            }
-            let target = tree.join("rust/target");
-            match Candidate::new(target.clone(), root.clone(), now - IDLE_SCRATCH) {
-                Ok(mut item) => {
-                    item.scope = tree;
-                    item.hand_writer = true;
-                    found.push(item);
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                    ) => {}
-                Err(_) => report.keep_boundary(target, "probe_unavailable"),
             }
         }
+        let target = tree.join("rust/target");
+        match Candidate::new(target.clone(), root.to_path_buf(), now - IDLE_SCRATCH) {
+            Ok(mut item) => {
+                item.scope = tree;
+                item.hand_writer = true;
+                found.push(item);
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) => {}
+            Err(_) => report.keep_boundary(target, "probe_unavailable"),
+        }
     }
-    sampled
 }
 
 /// Require a standalone clone and a tagged, entirely ignored standard Cargo directory.
@@ -95,6 +102,7 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
     match eligible {
         Ok(true) => None,
         Ok(false) => Some("unsafe"),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("check_timed_out"),
         Err(_) => Some("probe_unavailable"),
     }
 }

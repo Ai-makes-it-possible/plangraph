@@ -119,7 +119,7 @@ pub(super) fn execute_with(
             })
     };
     let tick = (budget.clock)();
-    let initial = inventory(budget.start + budget.rank_for);
+    let initial = inventory(tick + budget.rank_for);
     let inventory_seconds = (budget.clock)().duration_since(tick).as_secs_f64();
     let mut candidates = layout.discover_with_build_mounts(
         &mut report,
@@ -143,13 +143,15 @@ pub(super) fn execute_with(
             .take()
             .unwrap_or_else(|| inventory(end))
     };
-    let load = || {
+    // These sources protect every candidate, so a failed read ends the pass.
+    let read = || {
         let units = sweep_facts::unit_file_refs(unit_dir, home)?;
         // WorkingDirectory=%h protects the directory itself, leaving its descendants eligible.
         let units = units.into_iter().map(|r| r.path);
         let units = units.filter(|path| !home.starts_with(path)).collect();
         Ok::<_, io::Error>((Guards::load(&pins, state)?, units))
     };
+    let load = || read().map_err(disk_hygiene::source_failed);
     let is_protected = |item: &Candidate, (guards, units): &(Guards, Vec<PathBuf>)| {
         let unit_pins = Guards {
             pinned: units
@@ -209,7 +211,8 @@ pub(super) fn execute_with(
         .stage_durations
         .insert("inventory", inventory_seconds);
     report.sample_devices(free);
-    let end = budget.start + budget.pass_for;
+    // The sweeps after reclamation have their own window.
+    let end = (budget.clock)() + budget.pass_for;
     if usable.get() {
         for root in &roots {
             use std::os::unix::fs::MetadataExt;
@@ -330,17 +333,17 @@ pub(super) fn execute_with(
         report.process_reader = Some(fault);
     }
     let diagnostic_start = (budget.clock)();
-    if diagnostic_start < end {
-        shared.extend(mounted.into_iter().map(|row| row.primary));
-        pg_worker_core::disk_watermark::record_configured(
-            state,
-            roots,
-            &shared,
-            &scratch,
-            &mut report,
-            || (budget.clock)() < end,
-        );
-    }
+    // Diagnostics run after every removal, in a short window of their own.
+    let end = diagnostic_start + budget.diagnostics_for;
+    shared.extend(mounted.into_iter().map(|row| row.primary));
+    pg_worker_core::disk_watermark::record_configured(
+        state,
+        roots,
+        &shared,
+        &scratch,
+        &mut report,
+        || (budget.clock)() < end,
+    );
     let elapsed = (budget.clock)().duration_since(diagnostic_start);
     report
         .stage_durations

@@ -215,3 +215,20 @@ verified as unattended. Remove the enrollment after the tick. Record the
 installed release, effective unit, pre-tick PID identities, journal outcomes
 and post-tick readback in private rollout evidence. Record verified prior
 exits separately.
+
+## A busy host and a slow disk
+
+Each stage of a `pg-disk-hygiene` pass has a window counted from its own start: discovery
+45 s, the first protection checks 45 s (10 s for one candidate), ranking 45 s, reclamation
+300 s (the first removal pass 60 s), the sweeps after it 300 s, and diagnostics 30 s after
+every removal. A check that times out or fails keeps its one candidate (`check_timed_out`,
+`check_failed`, with the error in `skipped`). A failed process inventory, or a failed read of
+pins, run records, unit files or the protected-project list, ends the pass with everything
+kept. Discovery scans one configured root at a time. A cut discovery and a cut check stage
+store their position in `disk-hygiene-cursor.json` in the state folder, and the next pass
+resumes there; a changed list of roots or a damaged file starts at the first root. While a
+writer root or the worktree listing was not seen, other roots' candidates inside its area
+wait. The report names the roots it did not finish in `roots_left` and summarizes the pass
+in `coverage`: candidates found, checked, kept by time, removed (`would_remove` in a dry
+run) and roots left. A root that stays in `roots_left` on every pass is too large for one
+discovery window.

@@ -10,6 +10,8 @@ use crate::{
 use std::{os::unix::fs::MetadataExt, time::SystemTime};
 #[path = "disk_hygiene_devices.rs"]
 mod devices;
+#[path = "disk_hygiene_plan_scan.rs"]
+mod scan;
 #[path = "disk_hygiene_shm.rs"]
 mod shm;
 #[path = "disk_hygiene_plan_site_roots.rs"]
@@ -108,338 +110,6 @@ impl Layout<'_> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    /// Find eligible units, sampling each device including empty configured cleanup roots.
-    pub fn discover_with_build_mounts(
-        &self,
-        report: &mut HygieneReport,
-        budget: &Budget<'_>,
-        thresholds: crate::disk_hygiene::Thresholds,
-        sample: impl Fn(&Path) -> io::Result<crate::disk_runtime::DiskSpace>,
-        initial: Option<&super::super::HygieneInventory>,
-        build_inventory: (
-            &[crate::cargo_build_target::BuildRoot],
-            &[crate::cargo_build_target::Sample],
-        ),
-        legacy_primary: Option<&Path>,
-        state: Option<&Path>,
-        hand_writer_roots: &[PathBuf],
-    ) -> io::Result<Vec<Candidate>> {
-        let clock = budget.clock;
-        let tick = clock();
-        let end = budget.start + budget.rank_for;
-        let mut left = budget.discovery_entries;
-        let mut permit = || {
-            let room = left != 0 && clock() < end;
-            left = left.saturating_sub(1);
-            room
-        };
-        let now = SystemTime::now();
-        let idle = now - IDLE_SCRATCH;
-        let main_idle = now - crate::main_target::IDLE_AFTER;
-        let legacy = now - idle_targets::IDLE_AFTER;
-        let mut found = vec![];
-        let mut owned_worktree_devices = std::collections::BTreeSet::new();
-        let mut sweep = vec![];
-        let mut review_targets = Vec::new();
-        let policy = crate::cleanup_policy::Policy::load()?;
-        let (builds, skipped) = build_inventory;
-        let unavailable_mounts: Vec<_> = crate::work_disks::configured_mounts()
-            .into_iter()
-            .chain(skipped.iter().map(|row| row.mount.clone()))
-            .filter(|mount| hand_writer_roots.iter().any(|root| root.starts_with(mount)))
-            .filter(|mount| crate::disk_pressure::validate_work_mount(mount).is_err())
-            .collect();
-        let writer_roots = site_roots::hand_writer_targets(
-            hand_writer_roots,
-            &unavailable_mounts,
-            &policy,
-            report,
-            &mut found,
-            &mut permit,
-            now,
-        );
-        sweep.extend(0..found.len());
-        let protected_repo = policy.protects_repo(self.repo)?;
-        // SAFETY: geteuid has no preconditions.
-        let uid = unsafe { libc::geteuid() };
-        for (tree, locked, detached) in super::super::fast_worktrees::registered(
-            self.repo,
-            end.saturating_duration_since(clock()),
-        )? {
-            if !permit() {
-                report.keep_boundary(tree, "discovery_budget");
-                break;
-            }
-            let main = tree == self.repo;
-            let root = self
-                .roots
-                .iter()
-                .find(|root| tree != **root && tree.starts_with(root));
-            let Some(boundary) = root.or(main.then_some(&tree)) else {
-                continue;
-            };
-            if let Some(meta) = tree.metadata().ok().filter(|meta| meta.uid() == uid) {
-                owned_worktree_devices.insert(meta.dev());
-            }
-            if protected_repo || policy.protects_path(&tree) {
-                report.keep_boundary(tree, "protected_project");
-                continue;
-            }
-            let target = tree.join("rust/target");
-            if target.symlink_metadata().is_ok() {
-                let age = if main { main_idle } else { idle };
-                let mut item = Candidate::new(target, tree.clone(), age)?;
-                item.maintenance = main;
-                if !main {
-                    item.scope = tree.clone();
-                }
-                if locked {
-                    report.keep_boundary(item.path, "unsafe");
-                } else {
-                    found.push(item);
-                }
-            }
-            if !main && !locked && !(detached && tree.to_string_lossy().ends_with("-fast")) {
-                let room = end.saturating_duration_since(clock());
-                let Ok(listing) = super::super::fast_worktrees::ignored_caches(&tree, room) else {
-                    report.keep_boundary(tree, "probe_unavailable");
-                    continue;
-                };
-                for target in listing {
-                    if !permit() {
-                        report.keep_boundary(tree.clone(), "discovery_budget");
-                        break;
-                    }
-                    let mut item = Candidate::new(target, boundary.clone(), legacy)?;
-                    item.scope = tree.clone();
-                    found.push(item);
-                }
-            }
-        }
-        let build_paths = builds.iter().map(|row| row.primary.clone());
-        let default = crate::cargo_cache::default_shared_target(self.home);
-        // A displaced default can still have pool slots after the primary was removed.
-        // Leave paths on configured mounts to the mount inventory and reject a symlink leaf.
-        let historical = !builds
-            .iter()
-            .map(|row| &row.mount)
-            .chain(skipped.iter().map(|row| &row.mount))
-            .filter(|path| path.is_absolute() && path.parent().is_some())
-            .any(|mount| crate::cargo_cache::under_roots(&default, &[mount]))
-            && match default.symlink_metadata() {
-                Ok(meta) => meta.is_dir(),
-                Err(error) => error.kind() == io::ErrorKind::NotFound,
-            };
-        let historical = historical.then_some(default);
-        let all_shared: Vec<_> = self
-            .shared
-            .iter()
-            .cloned()
-            .chain(build_paths)
-            .chain(historical.iter().cloned())
-            .collect();
-        let mut excluded = crate::cargo_pool::hygiene_exclusions(&all_shared, self.home);
-        let unavailable = skipped.iter().map(|row| &row.mount).chain(
-            builds
-                .iter()
-                .filter(|row| !row.writable)
-                .map(|row| &row.mount),
-        );
-        excluded.extend(
-            unavailable
-                .filter(|path| path.is_absolute() && path.parent().is_some())
-                .cloned(),
-        );
-        let cache = Self::cache_parent(self.home, self.cache);
-        let configured_boundary = cache.canonicalize().ok();
-        let legacy_cache = self.home.join(".cache");
-        let legacy_roots =
-            idle_targets::LEGACY_CONTAINERS.map(|path| self.home.join(path).canonicalize().ok());
-        let legacy_roots = legacy_roots.iter().flatten();
-        for (root, only_fast_checks) in self
-            .scratch
-            .iter()
-            .chain([&cache])
-            .chain(legacy_roots.clone())
-            .map(|root| (root, false))
-            .chain([(&legacy_cache, true)])
-        {
-            let Ok(boundary) = root.canonicalize() else {
-                continue;
-            };
-            if only_fast_checks && configured_boundary.as_ref() == Some(&boundary) {
-                continue;
-            }
-            let scratch = !only_fast_checks && self.scratch.contains(root);
-            let fast_check_cache = only_fast_checks || root == &cache;
-            let legacy_scan = only_fast_checks.then(|| boundary.join("plangraph"));
-            let mut boundary_kept = false;
-            let mut keep = |path: &Path, reason| {
-                if reason == "vanished" && legacy_scan.as_deref() == Some(path) {
-                    return;
-                }
-                if path == boundary && std::mem::replace(&mut boundary_kept, true) {
-                    return;
-                }
-                if reason != "unrecognized"
-                    || (scratch
-                        && !affected_scratch::is_run(path)
-                        && site_roots::scratch_age(path).is_none())
-                {
-                    report.keep_boundary(path.to_path_buf(), reason);
-                }
-            };
-            let first = found.len();
-            if scratch {
-                found.extend(affected_scratch::discover(
-                    &boundary,
-                    &excluded,
-                    &mut permit,
-                    idle,
-                    affected_scratch::has_lease,
-                    &mut keep,
-                )?);
-            }
-            let (mut targets, complete) = if let Some(legacy_scan) = &legacy_scan {
-                idle_targets::targets_in(legacy_scan, 1, &excluded, &mut permit, keep)?
-            } else {
-                idle_targets::targets_in(&boundary, 2, &excluded, &mut permit, keep)?
-            };
-            for target in initial
-                .into_iter()
-                .flat_map(|inventory| inventory.cargo_targets())
-                .take_while(|_| permit())
-            {
-                if target.starts_with(&boundary)
-                    && !excluded.iter().any(|root| target.starts_with(root))
-                    && target.canonicalize().ok().as_deref() == Some(target)
-                    && crate::private_targets::owned(target).unwrap_or(false)
-                    && crate::private_targets::cargo_target(target)
-                {
-                    targets.push(target.to_path_buf());
-                }
-            }
-            if !complete {
-                report.keep_boundary(boundary.clone(), "discovery_budget");
-            }
-            for target in targets {
-                if scratch
-                    && target
-                        .strip_prefix(&boundary)
-                        .ok()
-                        .and_then(|relative| relative.iter().next())
-                        .is_some_and(|name| affected_scratch::is_run(Path::new(name)))
-                {
-                    continue;
-                }
-                let fast_check =
-                    fast_check_cache && idle_targets::is_legacy_fast_check(&target, &boundary);
-                if only_fast_checks && !fast_check {
-                    continue;
-                }
-                if scratch && target == boundary.join(LEGACY_REVIEW_TARGET) {
-                    let start = found.len();
-                    let group = vec![target.clone()].into();
-                    let cap = crate::shared_target::PoolCap(self.cap, self.cap, group);
-                    let nested = Some(nested_dirs(&target).into());
-                    capped_artifacts(
-                        &target,
-                        &boundary,
-                        cap,
-                        nested,
-                        now,
-                        &mut found,
-                        &mut permit,
-                    )?;
-                    for item in &mut found[start..] {
-                        item.review_order = Some(usize::MAX);
-                    }
-                    review_targets.push(target);
-                    continue;
-                }
-                let historical =
-                    fast_check || legacy_roots.clone().any(|root| target.starts_with(root));
-                let age = if historical { legacy } else { idle };
-                let parent = boundary
-                    .parent()
-                    .filter(|_| target == boundary)
-                    .unwrap_or(&boundary);
-                let mut item = Candidate::new(target, parent.to_path_buf(), age)?;
-                item.maintenance = historical;
-                found.push(item);
-            }
-            if scratch {
-                sweep.extend((first..found.len()).filter(|&index| found[index].cap.is_none()));
-                site_roots::legacy_scratch(
-                    &boundary,
-                    &excluded,
-                    report,
-                    &mut found,
-                    &mut permit,
-                    now,
-                )?;
-            }
-        }
-        let writable = builds.iter().filter(|row| row.writable);
-        let mounted = writable.map(|row| &row.primary);
-        let parent = self
-            .shared
-            .iter()
-            .find(|root| Some(root.as_path()) == legacy_primary)
-            .and_then(|root| root.parent());
-        let mounted_parents = mounted.clone().filter_map(|root| root.parent());
-        let parents = parent.into_iter().chain(mounted_parents);
-        let mut visited = std::collections::HashSet::new();
-        let paths = parents.filter_map(|root| root.canonicalize().ok());
-        for path in paths.filter(|path| visited.insert(path.clone())) {
-            let marked = crate::private_targets::is_preflight_target;
-            let keep = |path: &Path, reason| report.keep_boundary(path.to_path_buf(), reason);
-            found.extend(affected_scratch::discover(
-                &path,
-                &excluded,
-                &mut permit,
-                idle,
-                marked,
-                keep,
-            )?);
-        }
-        self.pool_candidates(
-            &mut found,
-            &mut report.summary,
-            now,
-            &mut permit,
-            mounted.clone().chain(historical.iter()),
-            legacy_primary,
-        )?;
-        self.nested_targets(
-            review_targets.iter().chain(mounted),
-            &mut found,
-            &mut sweep,
-            now,
-            &mut permit,
-        )?;
-        self.shm_runs(&mut found, &mut sweep, now, &mut permit)?;
-        for row in builds.iter().filter(|row| !row.writable) {
-            report.keep_boundary(row.mount.clone(), "read_only");
-        }
-        self.sample_cleanup_devices(
-            &found,
-            owned_worktree_devices,
-            builds,
-            &writer_roots,
-            state,
-            report,
-            thresholds,
-            sample,
-        );
-        sweep_idle(&mut found, &sweep, &report.devices, now);
-        report
-            .stage_durations
-            .insert("discovery", clock().duration_since(tick).as_secs_f64());
-        Ok(found)
-    }
-
     /// Prove the candidate is still an eligible cache or scratch unit before removal.
     pub fn protection(
         &self,
@@ -447,7 +117,7 @@ impl Layout<'_> {
         state: &Path,
         end: Instant,
     ) -> io::Result<Option<&'static str>> {
-        let policy = crate::cleanup_policy::Policy::load()?;
+        let policy = crate::cleanup_policy::Policy::load().map_err(super::source_failed)?;
         if policy.protects_path(&item.path) {
             return Ok(Some("protected_project"));
         }
@@ -605,7 +275,20 @@ impl Layout<'_> {
         now: SystemTime,
         permit: &mut impl FnMut() -> bool,
     ) -> io::Result<()> {
-        let roots = self.shared.iter().chain(other_targets).flat_map(|root| {
+        let targets = self.shared.iter().chain(other_targets);
+        self.nested_below(targets, found, sweep, now, permit)
+    }
+
+    /// The nested targets of exactly these roots and their pools.
+    fn nested_below<'a>(
+        &self,
+        targets: impl Iterator<Item = &'a PathBuf>,
+        found: &mut Vec<Candidate>,
+        sweep: &mut Vec<usize>,
+        now: SystemTime,
+        permit: &mut impl FnMut() -> bool,
+    ) -> io::Result<()> {
+        let roots = targets.flat_map(|root| {
             let primary = root.canonicalize().ok();
             let pool = crate::cargo_pool::pool_root(primary.as_deref().unwrap_or(root))
                 .ok()

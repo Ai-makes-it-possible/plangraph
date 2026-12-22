@@ -125,7 +125,7 @@ fn run() -> io::Result<()> {
         report.summary.error = Some(error.to_string());
         report
     });
-    transient_units::cleanup(&mut report.summary, budget.start + budget.pass_for);
+    transient_units::cleanup(&mut report.summary, Instant::now() + budget.diagnostics_for);
     let (bytes, queued) =
         report.persist(&state, pg_worker_core::host_link::disk_hygiene_alert_host);
     if let Err(error) = &queued {
@@ -176,3 +176,11 @@ mod tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "pg_disk_hygiene/release_tests.rs"]
 mod release_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "pg_disk_hygiene/window_tests.rs"]
+mod window_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "pg_disk_hygiene/cursor_tests.rs"]
+mod cursor_tests;

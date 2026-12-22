@@ -1,6 +1,6 @@
 //! Conservative cleanup of registered worktrees under an explicit root.
 #[path = "disk_fast_worktrees.rs"]
-mod fast_worktrees;
+pub(crate) mod fast_worktrees;
 #[cfg(target_os = "linux")]
 #[path = "reaper/finished_targets.rs"]
 mod finished_targets;
@@ -16,11 +16,16 @@ pub use finished_targets::reap_finished_targets;
 #[cfg(target_os = "linux")]
 pub(crate) use hygiene_report::display_path;
 #[cfg(any(target_os = "linux", windows))]
+#[path = "disk_hygiene_coverage.rs"]
+mod coverage;
+#[cfg(any(target_os = "linux", windows))]
+pub use coverage::Coverage;
+#[cfg(any(target_os = "linux", windows))]
 pub use hygiene_report::{Device, HygieneReport, KeptPath};
 #[cfg(target_os = "linux")]
 pub use plan::{
-    rank_candidates, reclaim, reclaim_with_final_protection, refresh_ranking, Budget, Candidate,
-    FinalProof, Layout, Ranked, ReclaimChecks,
+    rank_candidates, reclaim, reclaim_with_final_protection, refresh_ranking, source_failed,
+    Budget, Candidate, FinalProof, Layout, Ranked, ReclaimChecks,
 };
 
 use crate::host_command;
@@ -157,6 +162,9 @@ mod hygiene_report {
         pub process_reader: Option<String>,
         pub missing_run_records: usize,
         pub unreadable_processes: BTreeMap<String, String>,
+        pub coverage: Option<super::Coverage>,
+        /// Discovery roots this pass did not finish; the next one resumes with them.
+        pub roots_left: Vec<String>,
     }
 
     impl HygieneReport {
@@ -199,6 +207,10 @@ mod hygiene_report {
                 "stage_durations": self.stage_durations, "budget_exhausted": self.budget_exhausted,
                 "process_reader": self.process_reader
             });
+            if let Some(row) = self.coverage {
+                extra["coverage"] = json!(row.line(self.summary.dry_run, self.roots_left.len()));
+                extra["roots_left"] = json!(self.roots_left);
+            }
             report
                 .as_object_mut()
                 .unwrap()

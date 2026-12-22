@@ -244,6 +244,9 @@ documentation = "docs/pg-reap.md#hand-writer-target-hygiene"
 ["pg-disk-hygiene temporary filesystem quota cleanup"]
 documentation = "docs/host-tools.md#temporary-filesystem-quota-cleanup"
 
+["pg-disk-hygiene stage windows and resume cursor"]
+documentation = "docs/operations/worker-disks.md#a-busy-host-and-a-slow-disk"
+
 ["pg-disk-hygiene pressure build pause"]
 documentation = "docs/operations/worker-disks.md#build-pressure-sampler"
 

@@ -2,67 +2,31 @@
 use super::{display_path, HygieneReport, KeptPath};
 use crate::host_link::{DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS};
 pub use crate::shared_target::Candidate;
+pub use budget::Budget;
+pub use checks::source_failed;
 use discovery::rank_slices;
 pub use discovery::{FinalProof, Layout};
+#[path = "disk_hygiene_plan_budget.rs"]
+mod budget;
+#[path = "disk_hygiene_plan_checks.rs"]
+mod checks;
+#[path = "disk_hygiene_plan_cursor.rs"]
+mod cursor;
 #[path = "disk_hygiene_plan_discovery.rs"]
 mod discovery;
 use crate::cargo_pool_trim::ArtifactWalk;
 use serde_json::{json, Value};
 use std::{
-    cell::Cell,
     collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-/// One monotonic clock and limits for discovery, ranking, and reclamation.
-pub struct Budget<'a> {
-    pub start: Instant,
-    pub(crate) first_removal: Cell<Option<Instant>>,
-    pub clock: &'a dyn Fn() -> Instant,
-    pub rank_for: Duration,
-    pub first_for: Duration,
-    pub refresh_for: Duration,
-    pub pass_for: Duration,
-    pub candidate_for: Duration,
-    pub slice_entries: usize,
-    pub candidate_entries: usize,
-    pub rank_entries: usize,
-    pub discovery_entries: usize,
-}
-
-impl<'a> Budget<'a> {
-    pub fn new(start: Instant, clock: &'a dyn Fn() -> Instant) -> Self {
-        Self {
-            start,
-            first_removal: Cell::new(None),
-            clock,
-            rank_for: Duration::from_secs(45),
-            first_for: Duration::from_secs(60),
-            refresh_for: Duration::from_secs(15),
-            pass_for: Duration::from_secs(300),
-            candidate_for: Duration::from_secs(2),
-            slice_entries: 1024,
-            candidate_entries: 250_000,
-            rank_entries: 1_000_000,
-            discovery_entries: 16_384,
-        }
-    }
-    /// Record the first mutation boundary while the current stage still has time.
-    pub fn before_unlink(&self, end: Instant) -> bool {
-        let now = (self.clock)();
-        if now < end {
-            self.first_removal
-                .set(self.first_removal.get().or(Some(now)));
-        }
-        now < end
-    }
-}
-
 #[derive(Default)]
 pub struct Ranked {
     measured: bool,
+    checked: bool,
     walk: ArtifactWalk,
     pub reason: Option<&'static str>,
     work: usize,
@@ -102,15 +66,20 @@ pub fn rank_candidates(
 
 /// Continue incomplete measurements within the refresh budget and the overall pass deadline.
 pub fn refresh_ranking(rows: &mut [(Candidate, Ranked)], budget: &Budget<'_>) {
-    refresh_with_lease(rows, budget, None);
+    refresh_with_lease(rows, budget, budget.start + budget.pass_for, None);
 }
 
-fn refresh_with_lease(rows: &mut [(Candidate, Ranked)], budget: &Budget<'_>, held: Option<&Path>) {
+fn refresh_with_lease(
+    rows: &mut [(Candidate, Ranked)],
+    budget: &Budget<'_>,
+    stage_end: Instant,
+    held: Option<&Path>,
+) {
     for (_, row) in &mut *rows {
         row.work = 0;
         row.spent = Duration::ZERO;
     }
-    let end = (budget.start + budget.pass_for).min((budget.clock)() + budget.refresh_for);
+    let end = stage_end.min((budget.clock)() + budget.refresh_for);
     rank_slices(rows, budget, end, true, held);
 }
 
@@ -190,55 +159,45 @@ pub fn reclaim_with_final_protection(
     final_protection: &dyn Fn(&Candidate, Instant) -> io::Result<Option<&'static str>>,
     state: Option<&Path>,
 ) -> bool {
-    // SAFETY: geteuid takes no arguments.
-    let uid = unsafe { libc::geteuid() };
     let now = budget.clock;
-    let ranking_end = budget.start + budget.rank_for;
     let begin = now();
-    let initial = (checks.inventory)(ranking_end);
+    let initial = (checks.inventory)(begin + budget.rank_for);
     report
         .stage_durations
         .insert("inventory", now().duration_since(begin).as_secs_f64());
-    let mut usable = initial.is_ok();
-    // Every candidate is then kept as probe_unavailable; the report names why.
-    if let Err(error) = &initial {
-        report.summary.alarm = true;
-        let reason = format!("process inventory unavailable: {error}");
-        report.process_reader.get_or_insert(reason);
-    }
     let mut seen = BTreeSet::new();
     let mut rows: Vec<_> = candidates
         .into_iter()
         .filter(|item| seen.insert(item.path.clone()))
         .map(|item| {
-            let reason =
-                match &initial {
-                    Ok(inv) => item.safe(uid).err().or_else(|| {
-                        match (checks.protection)(&item, ranking_end) {
-                            Ok(reason) => reason.or_else(|| {
-                                inv.blocking_reason(&item.scope, Path::new(""), &item.nested)
-                            }),
-                            Err(error) => {
-                                report
-                                    .summary
-                                    .error
-                                    .get_or_insert_with(|| error.to_string());
-                                usable = false;
-                                Some("probe_unavailable")
-                            }
-                        }
-                    }),
-                    Err(_) => Some("probe_unavailable"),
-                };
-            (
-                item,
-                Ranked {
-                    reason,
-                    ..Ranked::default()
-                },
-            )
+            let row = Ranked {
+                reason: Some("run_budget"),
+                ..Ranked::default()
+            };
+            (item, row)
         })
         .collect();
+    let tick = now();
+    let mut usable = match &initial {
+        Ok(inventory) => checks::check_candidates(
+            &mut rows,
+            &mut report.summary,
+            budget,
+            checks,
+            inventory,
+            state,
+        ),
+        // Every candidate is then kept as probe_unavailable; the report names why.
+        Err(error) => {
+            report.summary.alarm = true;
+            let reason = format!("process inventory unavailable: {error}");
+            report.process_reader.get_or_insert(reason);
+            false
+        }
+    };
+    report
+        .stage_durations
+        .insert("checking", now().duration_since(tick).as_secs_f64());
     let apply = !report.summary.dry_run;
     let mut proof: Option<FinalProof> = None;
     let mut free: std::collections::BTreeMap<_, _> = report
@@ -249,6 +208,8 @@ pub fn reclaim_with_final_protection(
     let mut scanned = Duration::ZERO;
     let mut attempted = Duration::ZERO;
     let mut removed = BTreeSet::new();
+    // Reclamation's window opens when the first ranking is done.
+    let mut reclaim_start = now();
     // Revisit maintenance after its profile proofs have made more variants eligible.
     for (first, maintenance) in [(true, false), (false, false), (false, true), (false, true)] {
         if !usable {
@@ -256,7 +217,7 @@ pub fn reclaim_with_final_protection(
         }
         let tick = now();
         if !first {
-            let end = (tick + budget.refresh_for).min(budget.start + budget.pass_for);
+            let end = (tick + budget.refresh_for).min(reclaim_start + budget.pass_for);
             let variants: Vec<_> = rows
                 .iter()
                 .filter(|(item, row)| {
@@ -275,11 +236,13 @@ pub fn reclaim_with_final_protection(
             rows.extend(variants);
         }
         if first {
-            rank_slices(&mut rows, budget, ranking_end, false, None);
+            rank_slices(&mut rows, budget, tick + budget.rank_for, false, None);
+            reclaim_start = now();
         } else {
             refresh_with_lease(
                 &mut rows,
                 budget,
+                reclaim_start + budget.pass_for,
                 proof.as_ref().map(|held| held.item.lease_root.as_path()),
             );
         }
@@ -308,7 +271,7 @@ pub fn reclaim_with_final_protection(
                 rows.swap(0, i);
             }
         }
-        let end = budget.start
+        let end = reclaim_start
             + if first {
                 budget.first_for
             } else {
@@ -355,6 +318,13 @@ pub fn reclaim_with_final_protection(
                 row.reason = Some("covered");
                 continue;
             }
+            // A proof retained for a row that was skipped since must not remove for another.
+            if proof
+                .as_ref()
+                .is_some_and(|held| held.item.path != item.path)
+            {
+                proof = None;
+            }
             let tested = (|| {
                 if proof.is_none() {
                     proof = Some(FinalProof::begin(item.clone())?);
@@ -385,9 +355,13 @@ pub fn reclaim_with_final_protection(
                     if now() >= end {
                         return Ok(false);
                     }
-                    let Ok(inventory) = (checks.inventory)(end) else {
-                        usable = false;
-                        return Ok(false);
+                    let inventory = match (checks.inventory)(end) {
+                        Ok(inventory) => inventory,
+                        Err(error) => {
+                            // Running out of the window is not a failed reader.
+                            usable = error.kind() == io::ErrorKind::TimedOut && now() >= end;
+                            return Ok(false);
+                        }
                     };
                     let mut lease = item.lease_root.as_os_str().to_os_string();
                     let suffix = [".plangraph-lock", "/.lease"];
@@ -401,18 +375,25 @@ pub fn reclaim_with_final_protection(
                     if now() >= end {
                         return Ok(false);
                     }
-                    match final_protection(item, end) {
+                    row.checked = true;
+                    let checked_by = checks::check_end(end, now(), budget.check_each_for);
+                    match final_protection(item, checked_by) {
                         Ok(None) => (),
                         Ok(reason) => {
                             row.reason = reason;
                             return Ok(false);
                         }
-                        Err(error) => {
+                        Err(error) if checks::is_source_failure(&error) => {
                             report
                                 .summary
                                 .error
                                 .get_or_insert_with(|| error.to_string());
                             usable = false;
+                            return Ok(false);
+                        }
+                        Err(error) => {
+                            row.reason =
+                                Some(checks::keep_failed(&item.path, &error, &mut report.summary));
                             return Ok(false);
                         }
                     }
@@ -473,6 +454,12 @@ pub fn reclaim_with_final_protection(
         }
         attempted += now().duration_since(tick);
     }
+    let mut coverage = crate::disk_hygiene::Coverage {
+        found: rows.len(),
+        checked: rows.iter().filter(|(_, row)| row.checked).count(),
+        removed: removed.len(),
+        kept_by_time: 0,
+    };
     for (item, row) in rows {
         if removed.contains(&item.path) {
             continue;
@@ -483,6 +470,7 @@ pub fn reclaim_with_final_protection(
             "probe_unavailable"
         };
         report.budget_exhausted |= reason == "run_budget";
+        coverage.kept_by_time += usize::from(matches!(reason, "run_budget" | "check_timed_out"));
         report.kept.push(KeptPath {
             device: Some(item.identity.0),
             path: item.path,
@@ -491,6 +479,7 @@ pub fn reclaim_with_final_protection(
             reason,
         });
     }
+    report.coverage = Some(coverage);
     report
         .stage_durations
         .insert("scanning", scanned.as_secs_f64());
