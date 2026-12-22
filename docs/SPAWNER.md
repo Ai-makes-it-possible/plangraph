@@ -313,7 +313,7 @@ also refuses an oversized patch line and names the file. Inline prompts obey
 the request limit after applying the card's paths, escaping the patch and
 adding context.
 Eligible repository-tool reviews with no split request read their pinned checkout. An inline
-attachment uses the request cap of the prepared launch.
+attachment uses the request cap of the prepared launch. See [split-review item credit](operations/spawner-run-queries.md#split-review-item-credit).
 
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner

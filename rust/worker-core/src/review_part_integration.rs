@@ -1,5 +1,5 @@
 //! Discover review edges from the pinned symbol index, with a text-search fallback.
-use super::{digest, MeasuredPatch, ReviewPart, ReviewPlan};
+use super::{digest, MeasuredPatch, ReviewPart, ReviewPlan, ReviewReaderEdge};
 use crate::workspace_resolver::{git_command, git_output_until};
 use serde_json::Value;
 use std::{
@@ -197,6 +197,8 @@ pub fn add_integration_parts(
                         definition.clone(),
                         caller.clone(),
                         format!("{symbol} in {definition} -> {caller}:{line}"),
+                        symbol.clone(),
+                        Some(line),
                     ));
                     found = true;
                 }
@@ -208,6 +210,8 @@ pub fn add_integration_parts(
                     definition.clone(),
                     definition.clone(),
                     format!("Check readers of {symbol} in {definition}"),
+                    symbol.clone(),
+                    None,
                 ));
             }
         }
@@ -232,8 +236,8 @@ pub fn add_integration_parts(
             }
             let related: BTreeSet<_> = edges
                 .iter()
-                .filter(|(from, to, _)| part.paths.contains(from) || part.paths.contains(to))
-                .flat_map(|(from, to, _)| [from, to])
+                .filter(|(from, to, _, _, _)| part.paths.contains(from) || part.paths.contains(to))
+                .flat_map(|(from, to, _, _, _)| [from, to])
                 .collect();
             if let Some(bindings) = related
                 .into_iter()
@@ -260,7 +264,7 @@ pub fn add_integration_parts(
         if fallback {
             evidence.push_str("The pinned symbol index was incomplete. Text-search references require verification.\n");
         }
-        for (_, _, edge) in chunk {
+        for (_, _, edge, _, _) in chunk {
             evidence.push_str(edge);
             evidence.push('\n');
         }
@@ -271,10 +275,22 @@ pub fn add_integration_parts(
         let bytes = evidence.into_bytes();
         let paths = chunk
             .iter()
-            .flat_map(|(definition, caller, _)| [definition.clone(), caller.clone()])
+            .flat_map(|(definition, caller, _, _, _)| [definition.clone(), caller.clone()])
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        plan.integration.insert(
+            plan.manifest.parts.len() + index,
+            chunk
+                .iter()
+                .map(|(from, to, _, symbol, line)| ReviewReaderEdge {
+                    contract: from.clone(),
+                    symbol: symbol.clone(),
+                    reader: line.map(|_| to.clone()),
+                    line: *line,
+                })
+                .collect(),
+        );
         scopes.push((
             ReviewPart {
                 name: Some(name),
@@ -326,6 +342,20 @@ fn add_contract_scopes(plan: &mut ReviewPlan, targets: Targets, criteria: &str) 
         );
         evidence.push_str(criteria);
         let bytes = evidence.into_bytes();
+        plan.integration.insert(
+            plan.manifest.parts.len(),
+            chunk
+                .iter()
+                .flat_map(|(path, symbols)| {
+                    symbols.iter().map(|symbol| ReviewReaderEdge {
+                        contract: path.clone(),
+                        symbol: symbol.clone(),
+                        reader: None,
+                        line: None,
+                    })
+                })
+                .collect(),
+        );
         plan.manifest.parts.push(ReviewPart {
             name: Some(name),
             paths,

@@ -1,4 +1,5 @@
 //! Durable run-local queue used by the keeper CLI.
+pub(crate) mod part_credit;
 mod transport;
 pub use transport::run;
 

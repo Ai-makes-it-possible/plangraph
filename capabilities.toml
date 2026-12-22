@@ -109,6 +109,9 @@ documentation = "docs/SPAWNER.md#installed-run-queries"
 ["plangraph-spawn result"]
 documentation = "docs/SPAWNER.md#installed-run-queries"
 
+["pg-spawnd review terminal answer capture"]
+documentation = "docs/operations/spawner-run-queries.md#local-review-result-capture"
+
 ["plangraph-spawn ps"]
 documentation = "docs/spawner-ps.md#owner-projection"
 
@@ -265,6 +268,9 @@ documentation = "docs/routing.md#required-review-seat-chain"
 ["plangraph review split scope votes"]
 documentation = "docs/REVIEW-METHOD.md#review-in-parts"
 
+["plangraph review measured item ownership"]
+documentation = "docs/REVIEW-METHOD.md#review-in-parts"
+
 ["plangraph review gateway serving witness"]
 documentation = "docs/REVIEW-METHOD.md#legacy-train-review-receipts"
 
@@ -402,6 +408,12 @@ documentation = "docs/host-tools.md#worker-environment-from-host-profiles"
 
 ["pg-worktree-sweep --reap-hand-writers"]
 documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"
+
+["pg-spawnd result-owner"]
+documentation = "docs/operations/spawner-run-queries.md#checked-review-owner-wire"
+
+["plangraph keeper-outbox part-credit"]
+documentation = "docs/keeper-operations.md#split-review-receipt-read-back"
 
 ["plangraph spec render --strict"]
 documentation = "docs/spec-tools.md#declare-dispatch-prerequisites"

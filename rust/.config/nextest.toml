@@ -13,6 +13,8 @@ archive.include = [{ path = "debug/pg-jail", relative-to = "target", on-missing 
 fail-fast = false
 failure-output = "immediate-final"
 final-status-level = "slow"
+# The dedicated Keeper PostgreSQL job runs the required service acceptance tests.
+default-filter = 'not (binary(=keeper_events) & (test(=part_credit::part_credit_replay_is_atomic_and_bound_to_original_evidence) | test(=part_credit::part_credit_records_routed_result_on_its_keeper_item)))'
 archive.include = [
     { path = "debug/pg-jail", relative-to = "target", on-missing = "error" },
     { path = "debug/libpg_spawnd.so", relative-to = "target", on-missing = "error" },
