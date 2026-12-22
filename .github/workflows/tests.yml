@@ -23,7 +23,7 @@ on:
 # Dispatches get a unique group. The group is the pull request, not its head: a push
 # cancels the older head's run. Open and label events preserve an active run and reuse its completed result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) && github.run_id || 'pr' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) && github.run_id || github.event_name == 'merge_group' && github.sha || 'pr' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'opened' && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
 
 permissions:
@@ -273,6 +273,7 @@ jobs:
     outputs:
       scrub: ${{ steps.scrub.outcome }}
       file-size: ${{ steps.file-size.outcome }}
+      new-code: ${{ steps.new-code.outcome }}
       trailers: ${{ steps.trailers.outcome }}
       migration: ${{ steps.migration.outcome }}
       spec-links: ${{ steps.spec-links.outcome }}
@@ -559,7 +560,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/fleet-helper"
-          printf 'sha256=%s\n' "$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          digest=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: pg-spawnd-release
@@ -952,7 +954,10 @@ jobs:
               --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst"
       - id: sum
         name: State the SHA-256 of the fixtures
-        run: printf 'sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/postgres-fixtures.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          digest=$(sha256sum "$RUNNER_TEMP/postgres-fixtures.tar.zst" | cut -d' ' -f1)
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: postgres-fixtures
@@ -1338,7 +1343,8 @@ jobs:
         if: needs.select.outputs.affected != 'true'
         run: |
           set -euo pipefail
-          printf 'rust-tests=%s\n' "$(sha256sum "$RUNNER_TEMP/rust-tests.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          digest=$(sha256sum "$RUNNER_TEMP/rust-tests.tar.zst" | cut -d' ' -f1)
+          printf 'rust-tests=%s\n' "$digest" >> "$GITHUB_OUTPUT"
       - name: Affected Rust tests
         if: needs.select.outputs.affected == 'true'
         working-directory: ${{ github.workspace }}
@@ -1877,7 +1883,7 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.result != 'success' && needs.select.outputs.base == '' && 'ci-dispatch-refused' || 'ci-gate' }}
     runs-on: ubuntu-24.04
     needs: [select, new-code-lang, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
-    if: ${{ always() }}
+    if: ${{ always() && !(cancelled() && github.event_name == 'pull_request') }}
     permissions:
       contents: read
       statuses: write
@@ -1923,6 +1929,7 @@ jobs:
           SELECT_RUST: ${{ needs.select.outputs.rust }}
           SCRUB: ${{ needs.new-code-lang.outputs.scrub }}
           FILE_SIZE: ${{ needs.new-code-lang.outputs.file-size }}
+          NEW_CODE: ${{ needs.new-code-lang.outputs.new-code }}
           SPEC_LINKS: ${{ needs.new-code-lang.outputs.spec-links }}
           CHANGELOG: ${{ needs.new-code-lang.outputs.changelog }}
           FMT: ${{ needs.new-code-lang.outputs.fmt }} ${{ needs.rust-cross.outputs.fmt }}
@@ -1949,7 +1956,8 @@ jobs:
               *) changelog=$SPEC_LINKS ;;
             esac
             alias=
-            for check in "scrub=${SCRUB:-skipped}" "file-size=${FILE_SIZE:-skipped}" "changelog-docs=$changelog"; do
+            for check in "scrub=${SCRUB:-skipped}" "file-size=${FILE_SIZE:-skipped}" "new-code-lang=${NEW_CODE:-skipped}" \
+              "changelog-docs=$changelog"; do
               alias+=",\"${check%%=*}\":{\"result\":\"${check#*=}\"}"
             done
             NEEDS_JSON="${NEEDS_JSON%\}}$alias}"
@@ -2095,7 +2103,7 @@ jobs:
       # The versions come from the merge base and the head; a rise without the line fails the gate, no rise needs
       # nothing. The deploy of a rise is `plangraph keeper-restart`, never a plain restart.
       - name: Require MIGRATION on a keeper schema rise
-        if: ${{ success() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}

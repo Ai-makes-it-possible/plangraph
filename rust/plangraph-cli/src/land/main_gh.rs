@@ -317,7 +317,7 @@ impl<G: Github> Source for GhSource<G> {
         let bytes = STANDARD
             .decode(encoded)
             .map_err(|e| format!("the workflow file of the commit: {e}"))?;
-        Ok(matrix.for_workflow(&String::from_utf8_lossy(&bytes)))
+        matrix.for_workflow(&String::from_utf8_lossy(&bytes))
     }
 }
 

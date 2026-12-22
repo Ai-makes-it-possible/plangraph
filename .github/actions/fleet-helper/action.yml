@@ -52,10 +52,12 @@ runs:
         }
         [ -n "$SHA256" ] || refuse "has no SHA-256 from the helper job"
         [ -d "$dir" ] || refuse "did not arrive"
-        [ -z "$(find "$dir" ! -type f ! -type d)" ] || refuse "holds something other than files"
+        others=$(find "$dir" ! -type f ! -type d)
+        [ -z "$others" ] || refuse "holds something other than files"
         actual=$(cd "$dir" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
         [ "$actual" = "$SHA256" ] || refuse "does not match the SHA-256 of the helper job"
-        [ "$(cat "$dir/tree")" = "$(git rev-parse 'HEAD^{tree}')" ] || refuse "was built from another tree"
+        tree=$(git rev-parse 'HEAD^{tree}')
+        [ "$(cat "$dir/tree")" = "$tree" ] || refuse "was built from another tree"
         chmod +x "$dir/pg-spawnd" "$dir/plangraph" "$dir/pg-policy"
         if ! { "$dir/pg-spawnd" --help >/dev/null && "$dir/plangraph" --version >/dev/null && "$dir/pg-policy" --check-changelog-docs --help >/dev/null; }; then
           refuse "cannot run on this runner"

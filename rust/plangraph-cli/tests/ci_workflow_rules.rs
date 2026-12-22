@@ -11,6 +11,9 @@ use std::process::Command;
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;
 #[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/expressions.rs"]
+mod expressions;
+#[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/gate_outcomes.rs"]
 mod gate_outcomes;
 #[cfg(target_os = "linux")]
@@ -137,7 +140,10 @@ fn every_job_has_a_distinct_name_and_every_pinned_name_exists() {
         );
     }
     assert!(pinned.is_empty(), "pinned jobs missing: {pinned:?}");
-    assert_eq!(wf["jobs"]["ci-gate"]["if"], json!("${{ always() }}"));
+    assert_eq!(
+        wf["jobs"]["ci-gate"]["if"],
+        json!("${{ always() && !(cancelled() && github.event_name == 'pull_request') }}")
+    );
     for (id, prefix) in python_table("SHARD_DISPLAY") {
         let name = all
             .get(&id)

@@ -92,7 +92,10 @@ fn completion_batch_main_dispatch_refusal_cannot_publish_ci_gate() {
     main_dispatch_refuses_a_head_without_a_first_parent();
     let workflow = workflow();
     let gate = &workflow["jobs"]["ci-gate"];
-    assert_eq!(gate["if"], "${{ always() }}");
+    assert_eq!(
+        gate["if"],
+        "${{ always() && !(cancelled() && github.event_name == 'pull_request') }}"
+    );
     let display_name = gate["name"].as_str().unwrap();
     assert!(
         display_name.contains(concat!(
@@ -323,7 +326,7 @@ pub(super) fn replay() {
         }
         // The former jobs arrive only as step outcomes: without the gate step's alias they are missing.
         let policy_checks = [
-            ("new-code-lang", ""),
+            ("new-code-lang", "NEW_CODE"),
             ("scrub", "SCRUB"),
             ("file-size", "FILE_SIZE"),
             ("changelog-docs", "CHANGELOG"),
@@ -349,9 +352,9 @@ pub(super) fn replay() {
             };
             let needs = json!({
                 "select": {"result": "success", "outputs": {"base": base, "docs-only-head": claim}},
-                "new-code-lang": {"result": outcome("new-code-lang")},
+                "new-code-lang": {"result": "success"},
             });
-            let outcomes = policy_checks[1..]
+            let outcomes = policy_checks
                 .iter()
                 .map(|&(job, variable)| (variable, outcome(job)));
             let result = Command::new("bash")

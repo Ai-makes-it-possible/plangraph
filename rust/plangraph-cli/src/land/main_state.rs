@@ -2,6 +2,7 @@
 //!
 //! `evaluate` is pure over one consistent observation; `observe` reads the ref, the runs and the ref again
 //! (three tries) and returns the answer with its evidence; `admit` is the check every merge path calls.
+use saphyr::{LoadableYamlNode, Yaml};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,11 +76,16 @@ pub struct Matrix {
 impl Matrix {
     /// The inventory of the commit whose workflow file is `workflow`: a tier's legacy jobs are required of it
     /// when it declares every one of them.
-    pub fn for_workflow(&self, workflow: &str) -> Matrix {
-        let declared: BTreeSet<&str> = workflow
-            .lines()
-            .filter_map(|line| line.strip_prefix("    name: "))
-            .map(|name| name.trim().trim_matches(['\'', '"']))
+    pub fn for_workflow(&self, workflow: &str) -> Result<Matrix, String> {
+        let documents = Yaml::load_from_str(workflow).map_err(|e| format!("workflow file: {e}"))?;
+        let jobs = documents
+            .first()
+            .and_then(|document| document.as_mapping_get("jobs"))
+            .and_then(Yaml::as_mapping)
+            .ok_or("workflow file has no jobs mapping")?;
+        let declared: BTreeSet<&str> = jobs
+            .iter()
+            .filter_map(|(_, job)| job.as_mapping_get("name").and_then(Yaml::as_str))
             .collect();
         let mut matrix = self.clone();
         for (tier, jobs) in &self.legacy {
@@ -91,7 +97,7 @@ impl Matrix {
                     .extend(jobs.clone());
             }
         }
-        matrix
+        Ok(matrix)
     }
 
     fn suite<'a>(&'a self, tier: &str, job: &'a str) -> Option<&'a str> {
@@ -530,6 +536,9 @@ fn pass(
             .map_err(|e| format!("durations: {e}"))?,
     );
     let second = source.runs(&tip).map_err(|e| format!("list runs: {e}"))?;
+    let inventory = source
+        .inventory(&tip, matrix)
+        .map_err(|e| format!("job inventory: {e}"))?;
     let after = source.tip().map_err(|e| format!("read ref: {e}"))?;
     if after != tip {
         return Err("ref moved during the read".into());
@@ -537,9 +546,6 @@ fn pass(
     if signature(&first) != signature(&second) {
         return Err("runs changed during the read".into());
     }
-    let inventory = source
-        .inventory(&tip, matrix)
-        .map_err(|e| format!("job inventory: {e}"))?;
     Ok((tip, second, first_seen, t, inventory))
 }
 

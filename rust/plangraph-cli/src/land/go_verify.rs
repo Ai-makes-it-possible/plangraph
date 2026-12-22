@@ -17,8 +17,6 @@ const WORKFLOW: &str = include_str!("../../../../.github/workflows/tests.yml");
 /// Historical full pull-request runs remain readable through their tree witnesses.
 pub const EVENT: &str = "pull_request";
 pub(super) const DISPATCH_EVENT: &str = "workflow_dispatch";
-/// The jobs no candidate job list may leave out: the required check and the merged policy checks.
-const ALWAYS_PROVEN: [&str; 2] = ["ci-gate", "New code is Rust"];
 /// Paths only an operator-granted `Gate-Edit` may change (a prefix, or a file name at any depth for `*/`).
 pub const OPERATOR_CLASS: [&str; 7] = [
     "tools/ci_commit_gate.py",
@@ -81,9 +79,6 @@ pub struct Ci {
     pub workflow: String,
     /// SHA-256 of the workflow file at the head under test.
     pub workflow_sha256: String,
-    /// The job list of `deploy/ci-watch/matrix.toml` at the head; judges a granted workflow change only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub candidate_matrix: Option<Matrix>,
     pub event: String,
     pub run_id: u64,
     pub attempt: u32,
@@ -353,14 +348,9 @@ fn ci(e: &Evidence, pins: &Pins, out: &mut Vec<Refusal>) {
             "the run is for another repository, head or tree",
         ));
     }
-    // A head that changes the workflow under an operator's grant is judged by its own digest and job list.
-    let candidate = c
-        .candidate_matrix
-        .as_ref()
-        .filter(|_| c.workflow_sha256 != pins.workflow_sha256 && granted(e, WORKFLOW_PATH));
     if c.workflow != WORKFLOW_PATH
         || !matches!(c.event.as_str(), EVENT | DISPATCH_EVENT)
-        || (candidate.is_none() && c.workflow_sha256 != pins.workflow_sha256)
+        || c.workflow_sha256 != pins.workflow_sha256
     {
         out.push(no(
             "workflow_unpinned",
@@ -385,15 +375,7 @@ fn ci(e: &Evidence, pins: &Pins, out: &mut Vec<Refusal>) {
             ),
         ));
     }
-    let matrix = candidate.unwrap_or(&pins.matrix);
-    if let Some(expected) = candidate.and_then(|matrix| matrix.tiers.get(&c.tier)) {
-        for name in ALWAYS_PROVEN {
-            if !expected.contains_key(name) {
-                out.push(no("job_list_incomplete", name));
-            }
-        }
-    }
-    full_jobs(matrix, &c.tier, &c.jobs, out);
+    full_jobs(&pins.matrix, &c.tier, &c.jobs, out);
 }
 
 /// Require every job of the pinned full tier to have a green result in the selected attempt.

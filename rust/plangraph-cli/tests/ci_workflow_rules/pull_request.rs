@@ -43,5 +43,8 @@ fn pull_request_body_and_title_edits_do_not_start_the_required_workflow() {
         .expect("explicit pull_request event types");
     assert!(!types.iter().any(|action| action == "edited"));
     assert_eq!(types, &["opened", "synchronize", "reopened", "labeled"]);
-    assert_eq!(wf["jobs"]["ci-gate"]["if"], "${{ always() }}");
+    assert_eq!(
+        wf["jobs"]["ci-gate"]["if"],
+        "${{ always() && !(cancelled() && github.event_name == 'pull_request') }}"
+    );
 }

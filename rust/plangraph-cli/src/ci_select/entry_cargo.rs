@@ -175,6 +175,21 @@ mod tests {
         );
     }
 
+    /// The nextest settings belong to no crate: a change tests every member, so the test that loads them runs.
+    #[test]
+    fn a_nextest_settings_change_selects_every_workspace_member() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let changed = ["rust/.config/nextest.toml".to_owned()];
+        let commands = rust_plan(&root, &changed).unwrap();
+        assert!(commands[0]
+            .windows(2)
+            .any(|pair| pair == ["-p", "plangraph-cli"]));
+        assert!(
+            super::super::selection::select(&changed)[2],
+            "rust is selected"
+        );
+    }
+
     /// A nested standalone crate owns its files even under a workspace member.
     #[test]
     fn ci_select_entry_cargo_nested_standalone() {

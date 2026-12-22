@@ -1,19 +1,13 @@
 //! Drive the real ci-gate steps: each former job by the outcome of its step, programs built from the base.
+use super::expressions::render;
 use super::one_build::{bash, script};
-use super::{root, step_named, workflow, Command, Value};
+use super::{root, step_named, workflow, Value};
+use pg_worker_core::ci_docs_only::SUITES;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const SUITES: [&str; 6] = [
-    "pytest",
-    "pytest-postgres",
-    "rust",
-    "rust-worker",
-    "rust-spike",
-    "browser",
-];
-
-/// The needs object of a green full merge group, as the workflow's jobs report it.
+/// The needs object of a green full merge group with the pool off, as the workflow's jobs report it.
 pub(super) fn green_needs() -> Value {
     let mut outputs = json!({"full": "true", "tree-guard-mode": "required", "base": "base"});
     for suite in SUITES {
@@ -26,111 +20,157 @@ pub(super) fn green_needs() -> Value {
     {
         needs[job] = json!({"result": "success", "outputs": {}});
     }
+    for name in [
+        "scrub",
+        "file-size",
+        "new-code",
+        "trailers",
+        "migration",
+        "spec-links",
+        "changelog",
+    ] {
+        needs["new-code-lang"]["outputs"][name] = json!("success");
+    }
+    for name in ["fmt", "clippy"] {
+        needs["new-code-lang"]["outputs"][name] = json!("success");
+        needs["rust-cross"]["outputs"][name] = json!("skipped");
+    }
     needs
 }
 
-/// Run the real `Gate` step with the real CLI as the policy and every one of its variables set.
-pub(super) fn gate(needs: &Value, changed: &[(&str, &str)]) -> (bool, String) {
-    let wf = workflow();
-    let step = step_named(&wf["jobs"]["ci-gate"], "Gate").unwrap();
-    let needs = serde_json::to_string_pretty(needs).unwrap();
-    let mut envs: std::collections::BTreeMap<&str, &str> = step["env"]
+/// The green needs object with one step outcome replaced.
+fn with(job: &str, output: &str, value: &str) -> Value {
+    let mut needs = green_needs();
+    needs[job]["outputs"][output] = json!(value);
+    needs
+}
+
+/// The step's variables as the workflow binds them: each `needs.` expression read from the needs object,
+/// every other variable empty.
+fn bound(step: &Value, needs: &Value) -> BTreeMap<String, String> {
+    let lookup = |name: &str| {
+        let path = name.strip_prefix("needs.").unwrap_or_default();
+        path.split('.')
+            .fold(needs, |value, key| &value[key])
+            .clone()
+    };
+    step["env"]
         .as_object()
         .unwrap()
-        .keys()
-        .map(|key| (key.as_str(), ""))
-        .collect();
-    for (key, value) in [
-        ("NEEDS_JSON", needs.as_str()),
+        .iter()
+        .map(|(key, value)| {
+            let text = value.as_str().unwrap_or_default();
+            let filled = if text.contains("needs.") && !text.contains("toJSON") {
+                render(text, &lookup)
+            } else {
+                String::new()
+            };
+            (key.clone(), filled)
+        })
+        .collect()
+}
+
+/// Run a ci-gate step with its bound variables and the given event values.
+fn run(name: &str, needs: &Value, event: &[(&str, &str)]) -> (bool, String) {
+    let wf = workflow();
+    let step = step_named(&wf["jobs"]["ci-gate"], name).unwrap();
+    let mut envs = bound(step, needs);
+    let json = serde_json::to_string_pretty(needs).unwrap();
+    envs.insert("NEEDS_JSON".into(), json);
+    for (key, value) in event {
+        envs.insert((*key).into(), (*value).into());
+    }
+    let envs: Vec<_> = envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let (passed, stdout, stderr) = bash(script(step), &root(), &envs);
+    (passed, stdout + &stderr)
+}
+
+/// Run the real `Gate` step of a merge group with the real CLI as the policy.
+pub(super) fn gate(needs: &Value) -> (bool, String) {
+    let event = [
         ("EVENT", "merge_group"),
         ("BASE_SHA", "base"),
         ("HEAD_SHA", "head"),
         ("PR_BASE_REF", "main"),
         ("PR_HEAD_REF", "queue/fixture"),
         ("PR_LABELS", "[]"),
-        ("SELECT_FULL", "true"),
-        ("SELECT_TREE_GUARD_MODE", "required"),
-        ("SELECT_PYTEST", "true"),
-        ("SELECT_BASE", "base"),
-        ("SELECT_RESULT", "success"),
-        ("SELECT_RUST", "true"),
-        ("SCRUB", "success"),
-        ("FILE_SIZE", "success"),
-        ("SPEC_LINKS", "success"),
-        ("CHANGELOG", "success"),
-        ("FMT", "success "),
-        ("CLIPPY", "success "),
         ("CI_BASE_POLICY", env!("CARGO_BIN_EXE_plangraph")),
-    ]
-    .into_iter()
-    .chain(changed.iter().copied())
-    {
-        envs.insert(key, value);
-    }
-    let envs: Vec<_> = envs.into_iter().collect();
-    let (passed, stdout, stderr) = bash(script(step), &root(), &envs);
-    (passed, stdout + &stderr)
+    ];
+    run("Gate", needs, &event)
 }
 
 #[test]
 fn the_gate_passes_only_when_every_check_step_succeeded() {
-    let needs = green_needs();
-    let (passed, log) = gate(&needs, &[]);
+    let (passed, log) = gate(&green_needs());
     assert!(passed && log.contains("ci-gate: ok"), "{log}");
-    for (variable, value, refusal) in [
-        ("SCRUB", "failure", "scrub: failure"),
-        ("SCRUB", "", "scrub: skipped"),
-        ("FILE_SIZE", "skipped", "file-size: skipped"),
-        ("FILE_SIZE", "cancelled", "file-size: cancelled"),
-        ("CHANGELOG", "failure", "changelog-docs: failure"),
-        ("SPEC_LINKS", "failure", "changelog-docs: failure"),
-        (
-            "FMT",
-            "failure skipped",
-            "Rust lint did not pass, cargo fmt",
-        ),
-        (
-            "CLIPPY",
-            "skipped failure",
-            "Rust lint did not pass, cargo clippy",
-        ),
-        (
-            "CLIPPY",
-            "skipped skipped",
-            "Rust lint did not pass, cargo clippy",
-        ),
-        ("CLIPPY", " ", "Rust lint did not pass, cargo clippy"),
+    for (output, value, refusal) in [
+        ("scrub", "failure", "scrub: failure"),
+        ("scrub", "", "scrub: skipped"),
+        ("file-size", "skipped", "file-size: skipped"),
+        ("file-size", "cancelled", "file-size: cancelled"),
+        ("new-code", "failure", "new-code-lang: failure"),
+        ("changelog", "failure", "changelog-docs: failure"),
+        ("spec-links", "failure", "changelog-docs: failure"),
+        ("fmt", "failure", "Rust lint did not pass, cargo fmt"),
+        ("clippy", "skipped", "Rust lint did not pass, cargo clippy"),
+        ("clippy", "", "Rust lint did not pass, cargo clippy"),
     ] {
-        let (passed, log) = gate(&needs, &[(variable, value)]);
-        assert!(
-            !passed && log.contains(refusal),
-            "{variable}={value}: {log}"
-        );
+        let (passed, log) = gate(&with("new-code-lang", output, value));
+        assert!(!passed && log.contains(refusal), "{output}={value}: {log}");
     }
-    let (passed, log) = gate(
-        &needs,
-        &[("SPEC_LINKS", "skipped"), ("FMT", "skipped success")],
-    );
+    let (passed, log) = gate(&with("new-code-lang", "spec-links", "skipped"));
     assert!(passed, "{log}");
-    let (passed, log) = gate(&needs, &[("SELECT_RUST", "false"), ("CLIPPY", " ")]);
+    // With the pool on, the same two steps run in rust-cross.
+    let mut pool = green_needs();
+    for name in ["fmt", "clippy"] {
+        pool["new-code-lang"]["outputs"][name] = json!("skipped");
+        pool["rust-cross"]["outputs"][name] = json!("success");
+    }
+    let (passed, log) = gate(&pool);
+    assert!(passed, "{log}");
+    for (name, step) in [("fmt", "cargo fmt"), ("clippy", "cargo clippy")] {
+        let mut red = pool.clone();
+        red["rust-cross"]["outputs"][name] = json!("failure");
+        let (passed, log) = gate(&red);
+        assert!(!passed && log.contains(step), "{name}: {log}");
+    }
+    let mut no_rust = with("new-code-lang", "clippy", "");
+    no_rust["select"]["outputs"]["rust"] = json!("false");
+    let (passed, log) = gate(&no_rust);
     assert!(passed, "no Rust selected: {log}");
+}
+
+/// A failed migration step turns the job red; the language check keeps its own outcome.
+#[test]
+fn a_failed_early_step_leaves_the_language_check_to_its_own_step() {
+    let mut needs = with("new-code-lang", "migration", "failure");
+    needs["new-code-lang"]["result"] = json!("failure");
+    let (passed, log) = gate(&needs);
+    assert!(passed, "the migration fallback judges this: {log}");
 }
 
 #[test]
 fn the_gate_refuses_a_missing_job() {
-    for job in ["new-code-lang", "rust-test"] {
+    for (job, refusal) in [
+        ("new-code-lang", "new-code-lang: skipped"),
+        ("rust-test", "rust-test: missing"),
+    ] {
         let mut needs = green_needs();
+        // The pool's lint outcomes, so the job under test is what the gate misses.
+        for name in ["fmt", "clippy"] {
+            needs["rust-cross"]["outputs"][name] = json!("success");
+        }
         needs.as_object_mut().unwrap().remove(job);
-        let (passed, log) = gate(&needs, &[]);
-        assert!(!passed && log.contains(&format!("{job}: missing")), "{log}");
+        let (passed, log) = gate(&needs);
+        assert!(!passed && log.contains(refusal), "{job}: {log}");
     }
 }
 
 #[test]
 fn a_failed_check_step_refuses_while_the_later_lint_still_counts_for_itself() {
-    let mut needs = green_needs();
+    let mut needs = with("new-code-lang", "scrub", "failure");
     needs["new-code-lang"]["result"] = json!("failure");
-    let (passed, log) = gate(&needs, &[("SCRUB", "failure")]);
+    let (passed, log) = gate(&needs);
     assert!(!passed, "{log}");
     assert!(log.contains("scrub: failure"), "{log}");
     assert!(
@@ -142,39 +182,27 @@ fn a_failed_check_step_refuses_while_the_later_lint_still_counts_for_itself() {
 /// A former job name in the needs object cannot speak for the step.
 #[test]
 fn a_step_outcome_decides_over_an_earlier_key_of_the_same_name() {
-    let mut needs = green_needs();
+    let mut needs = with("new-code-lang", "scrub", "failure");
     needs["scrub"] = json!({"result": "success"});
-    let (passed, log) = gate(&needs, &[("SCRUB", "failure")]);
+    let (passed, log) = gate(&needs);
     assert!(!passed && log.contains("scrub: failure"), "{log}");
 }
 
 #[test]
 fn a_reusing_pull_request_still_needs_its_changelog_outcome() {
-    let wf = workflow();
-    let step = step_named(
-        &wf["jobs"]["ci-gate"],
-        "Gate (jobs added beside the suites)",
-    )
-    .unwrap();
     for (changelog, spec_links, passes) in [
         ("success", "success", true),
         ("success", "skipped", true),
-        ("skipped", "skipped", false),
+        ("skipped", "success", false),
         ("success", "failure", false),
         ("", "", false),
     ] {
-        let (passed, _, stderr) = bash(
-            script(step),
-            &root(),
-            &[
-                ("EVENT", "pull_request"),
-                ("SELECT_RESULT", "success"),
-                ("DUPLICATE", "success"),
-                ("CHANGELOG", changelog),
-                ("SPEC_LINKS", spec_links),
-            ],
-        );
-        assert_eq!(passed, passes, "{changelog} {spec_links}: {stderr}");
+        let mut needs = with("new-code-lang", "changelog", changelog);
+        needs["new-code-lang"]["outputs"]["spec-links"] = json!(spec_links);
+        needs["select"]["outputs"]["duplicate"] = json!("success");
+        let step = "Gate (jobs added beside the suites)";
+        let (passed, log) = run(step, &needs, &[("EVENT", "pull_request")]);
+        assert_eq!(passed, passes, "{changelog} {spec_links}: {log}");
     }
 }
 
@@ -197,15 +225,20 @@ fn the_only_head_build_of_the_gate_step_is_the_fallback_without_a_base() {
     let wf = workflow();
     let step = step_named(&wf["jobs"]["ci-gate"], "Gate").unwrap();
     let text = script(step);
-    let fallback = "elif [ \"$EVENT\" = workflow_dispatch ] || [[ \"$BASE_SHA\" =~ ^0+$ ]]; then\n";
-    let builds = text
+    let lines: Vec<_> = text
         .lines()
-        .filter(|line| line.trim_start().starts_with("cargo "))
-        .count();
-    assert_eq!(builds, 1);
-    assert!(text
-        .split_once(fallback)
-        .is_some_and(|(_, tail)| tail.trim_start().starts_with("cargo run ")));
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    let builds: Vec<_> = (0..lines.len())
+        .filter(|&at| lines[at].starts_with("cargo "))
+        .collect();
+    assert_eq!(builds.len(), 1);
+    let guard = lines[builds[0] - 1];
+    assert!(
+        guard.contains("workflow_dispatch") && guard.contains("^0+$"),
+        "{guard}"
+    );
     let dir = tempfile::tempdir().unwrap();
     let (path, log) = stubs(dir.path());
     for tool in ["git", "python3"] {
@@ -271,11 +304,10 @@ fn repository(dir: &Path) -> (PathBuf, String, String) {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     };
     git(&["init", "-qb", "main", "--template="]);
-    std::fs::copy(
-        root().join("tools/ci_commit_gate.py"),
+    pg_worker_core::executable_test_support::write_executable(
         repo.join("tools/ci_commit_gate.py"),
-    )
-    .unwrap();
+        std::fs::read(root().join("tools/ci_commit_gate.py")).unwrap(),
+    );
     std::fs::write(repo.join("tools/ci_commit_exempt.txt"), "").unwrap();
     std::fs::write(repo.join("rust/marker"), "base").unwrap();
     git(&["add", "."]);
@@ -349,8 +381,7 @@ fn the_go_check_without_a_prebuilt_program_builds_the_base_tree() {
     let dir = tempfile::tempdir().unwrap();
     let (path, log) = stubs(dir.path());
     let (repo, _, _) = repository(dir.path());
-    assert!(Command::new("git")
-        .current_dir(&repo)
+    assert!(pg_worker_core::git_test_support::command(&repo)
         .args(["diff", "--quiet", "HEAD", "topic"])
         .status()
         .unwrap()

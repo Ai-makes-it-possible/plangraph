@@ -1,4 +1,5 @@
 //! One build of the head per artifact, checked by job output before use; small checks in one job.
+use super::expressions::{evaluate, truthy};
 use super::gate_outcomes::{gate, green_needs};
 use super::{jobs, load, needs, step_named, steps, workflow, Command, Value};
 use serde_json::json;
@@ -119,6 +120,16 @@ fn ci_gate_reads_each_check_from_the_outcome_of_its_own_step() {
         .keys()
         .collect();
     outputs.sort();
+    let step = step_named(&wf["jobs"]["ci-gate"], "Gate").unwrap();
+    for (variable, name) in [("FMT", "fmt"), ("CLIPPY", "clippy")] {
+        for job in ["new-code-lang", "rust-cross"] {
+            let binding = step["env"][variable].as_str().unwrap();
+            assert!(
+                binding.contains(&format!("needs.{job}.outputs.{name} ")),
+                "{variable}"
+            );
+        }
+    }
     for name in outputs {
         let reference = format!("needs.new-code-lang.outputs.{name} }}}}");
         assert!(
@@ -179,10 +190,14 @@ fn a_failed_small_check_is_reported_under_its_old_name_and_fails_the_job() {
 fn every_consumer_checks_its_artifact_against_the_job_output() {
     let wf = workflow();
     let mut users = vec![];
+    let full = "${{ needs.select.outputs.full == 'true' }}";
     for (id, job) in jobs(&wf) {
         for step in steps(job) {
             if step["uses"] == "./.github/actions/fleet-helper" {
                 users.push(id.as_str());
+                if id != "readme-clean" {
+                    assert_eq!(step["with"]["shared"], full, "{id}");
+                }
                 assert_eq!(
                     step["with"]["sha256"], "${{ needs.helper.outputs.sha256 }}",
                     "{id}"
@@ -231,6 +246,23 @@ fn every_archive_is_checked_against_the_job_output_before_its_first_use() {
         assert!(verify < first_use, "{job}: used before it is checked");
         let producer = output.split('.').nth(1).unwrap();
         assert!(needs(&wf, job).iter().any(|id| id == producer), "{job}");
+        for shard in 0..4 {
+            let lookup = |key: &str| match key {
+                "matrix.shard" => json!(shard),
+                _ => Value::Null,
+            };
+            let runs = |step: &&Value| {
+                let condition = step["if"].as_str();
+                condition.is_none_or(|text| truthy(&evaluate(text, &lookup)))
+            };
+            let reads = |step: &&Value| step["name"] != name && script(step).contains(archive);
+            if list.iter().filter(|step| reads(step)).any(runs) {
+                assert!(
+                    runs(&list[verify]),
+                    "{job}: shard {shard} reads an unchecked archive"
+                );
+            }
+        }
     }
 }
 
@@ -310,14 +342,14 @@ fn python_shards_compile_no_part_of_the_head_beside_the_helper() {
 #[test]
 fn a_failed_small_job_fails_every_check_name_of_the_base_gate() {
     let mut needs = green_needs();
-    needs["new-code-lang"]["result"] = json!("failure");
-    let none = ["SCRUB", "FILE_SIZE", "SPEC_LINKS", "CHANGELOG"].map(|check| (check, ""));
-    let (passed, log) = gate(&needs, &none);
+    let lint = json!({"fmt": "success", "clippy": "success"});
+    needs["new-code-lang"] = json!({"result": "failure", "outputs": lint});
+    let (passed, log) = gate(&needs);
     assert!(!passed, "{log}");
     for refusal in [
         "scrub: skipped",
         "file-size: skipped",
-        "new-code-lang: failure",
+        "new-code-lang: skipped",
         "changelog-docs: skipped",
     ] {
         assert!(log.contains(refusal), "{refusal}: {log}");

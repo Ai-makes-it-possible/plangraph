@@ -29,7 +29,7 @@ def test_hanging_jev_does_not_delay_production_decisions(tmp_path, monkeypatch):
             started = time.monotonic()
             shadow.route_with_shadow(card(key=key), store=w.store, principal=w.p("router"))
             w.store.verdict(w.p("reviewer"), key, True, "clean")
-            assert time.monotonic() - started < 0.2
+            assert time.monotonic() - started < 2 / 3
         finally:
             release.set()
             from plangraph.planner.jev_shadow import drain

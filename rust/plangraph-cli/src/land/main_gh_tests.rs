@@ -686,7 +686,7 @@ const FORMER_WORKFLOW: &str = "jobs:
   changelog-docs:
     name: 'Changelog fragment and docs'
   rust-lint:
-    name: 'Rust lint: fmt and clippy'
+    name: 'Rust lint: fmt and clippy' # a comment is no part of the name
 ";
 const FORMER_JOBS: [&str; 4] = [
     "Public scrub: no private names or secrets",
@@ -699,7 +699,7 @@ const FORMER_JOBS: [&str; 4] = [
 #[test]
 fn main_state_reads_the_job_inventory_from_the_workflow_of_the_commit() {
     let matrix = matrix_from_toml(MATRIX).unwrap();
-    let former = matrix.for_workflow(FORMER_WORKFLOW);
+    let former = matrix.for_workflow(FORMER_WORKFLOW).unwrap();
     for tier in ["self", "hosted", "fast"] {
         for job in FORMER_JOBS {
             assert!(!matrix.tiers[tier].contains_key(job), "{tier}: {job}");
@@ -712,7 +712,8 @@ fn main_state_reads_the_job_inventory_from_the_workflow_of_the_commit() {
         }
     }
     let current = include_str!("../../../../.github/workflows/tests.yml");
-    assert_eq!(matrix.for_workflow(current).tiers, matrix.tiers);
+    assert_eq!(matrix.for_workflow(current).unwrap().tiers, matrix.tiers);
+    assert!(matrix.for_workflow("jobs: [").is_err());
 
     let run = |names: Vec<&String>| Run {
         id: 1,
@@ -782,11 +783,93 @@ fn the_github_source_takes_the_inventory_from_the_contents_of_the_tip() {
         land_app: None,
     };
     let read = source.inventory(TIP, &matrix).unwrap();
-    assert_eq!(read, matrix.for_workflow(FORMER_WORKFLOW));
+    assert_eq!(read, matrix.for_workflow(FORMER_WORKFLOW).unwrap());
     assert_eq!(
         source.gh.1,
         [format!("contents/.github/workflows/tests.yml?ref={TIP}")]
     );
     source.gh.0 = false;
     assert!(source.inventory(TIP, &matrix).is_err());
+}
+
+/// A tip with one green push run of the listed jobs, under the given workflow file.
+struct Tip {
+    workflow: &'static str,
+    jobs: Vec<String>,
+    calls: Vec<String>,
+}
+
+impl Github for Tip {
+    fn pages(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+        let row = |name| json!({"name": name, "conclusion": "success", "labels": ["ubuntu-24.04"]});
+        Ok(self.jobs.iter().map(row).collect())
+    }
+    fn page(&mut self, endpoint: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
+        Ok(if endpoint.contains("runs?head_sha") {
+            vec![
+                json!({"id": 7, "head_sha": TIP, "head_branch": "main", "event": "push", "run_attempt": 1}),
+            ]
+        } else {
+            vec![]
+        })
+    }
+    fn log(&mut self, _: u64) -> Result<String, String> {
+        Err("no logs".into())
+    }
+    fn rerun(&mut self, _: u64) -> Result<(), String> {
+        Err("no rerun".into())
+    }
+    fn value(&mut self, endpoint: &str) -> Result<Value, String> {
+        self.calls.push(endpoint.to_owned());
+        Ok(if endpoint.starts_with("contents/") {
+            contents(self.workflow)
+        } else if endpoint.ends_with("/protection") {
+            protected()
+        } else if endpoint == "git/ref/heads/main" {
+            json!({"object": {"sha": TIP}})
+        } else {
+            json!({"status": "completed", "conclusion": "success", "run_started_at": "2026-11-21T00:00:00Z"})
+        })
+    }
+}
+
+/// `observe` judges the tip by its own workflow: a green run that lacks one of its former jobs is red.
+#[test]
+fn observe_refuses_a_run_that_lacks_a_job_of_its_former_workflow() {
+    let matrix = matrix_from_toml(MATRIX).unwrap();
+    let merged: Vec<String> = matrix.tiers["hosted"].keys().cloned().collect();
+    let mut former = merged.clone();
+    former.extend(FORMER_JOBS.map(str::to_owned));
+    let mut lacking = former.clone();
+    lacking.retain(|name| name != FORMER_JOBS[0]);
+    let current = include_str!("../../../../.github/workflows/tests.yml");
+    for (workflow, jobs, green) in [
+        (FORMER_WORKFLOW, former, true),
+        (FORMER_WORKFLOW, lacking, false),
+        (current, merged, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ledger = FileLedger {
+            path: dir.path().join("ledger.json"),
+            descends: |_: &str, _: &str| true,
+        };
+        let mut source = GhSource {
+            gh: Tip {
+                workflow,
+                jobs,
+                calls: vec![],
+            },
+            branch: "main".into(),
+            now: || 1_800_000_000,
+            land_app: None,
+        };
+        let state = observe(&mut source, &mut ledger, &matrix).state;
+        assert_eq!(state == State::Green, green, "{state:?}");
+        assert!(green || matches!(state, State::Red { .. }), "{state:?}");
+        // The workflow is read before the last look at the ref, so a moved ref is seen.
+        let calls = &source.gh.calls;
+        let fetched = calls.iter().rposition(|c| c.starts_with("contents/"));
+        let looked = calls.iter().rposition(|c| c == "git/ref/heads/main");
+        assert!(fetched < looked, "{calls:?}");
+    }
 }

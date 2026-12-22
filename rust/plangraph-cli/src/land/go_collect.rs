@@ -3,7 +3,7 @@ use super::go_verify::{
     self, Approval, Ci, DeltaAcceptance, Evidence, GoJob, KeeperSchema, Observed, Replay,
     DISPATCH_EVENT, EVENT, WORKFLOW_PATH,
 };
-use super::main_state::{Answer, Job, Matrix, State};
+use super::main_state::{Answer, Job, State};
 use super::{chain, main_gh};
 use crate::ci_watch::github::{self, Github};
 use serde_json::Value;
@@ -22,7 +22,6 @@ pub(super) struct Local {
     pub(super) replay: Replay,
     pub(super) tree: String,
     pub(super) workflow_sha256: String,
-    pub(super) candidate_matrix: Option<Matrix>,
     pub(super) approvals: Vec<Approval>,
     pub(super) delta: Option<DeltaAcceptance>,
     pub(super) changed_paths: Vec<String>,
@@ -312,7 +311,6 @@ fn collect_ci(
         repo: target.repo.into(),
         workflow: WORKFLOW_PATH.into(),
         workflow_sha256: local.workflow_sha256.clone(),
-        candidate_matrix: local.candidate_matrix.clone(),
         event: event.into(),
         run_id: target.run,
         attempt: target.attempt,

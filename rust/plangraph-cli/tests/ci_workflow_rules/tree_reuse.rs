@@ -177,7 +177,7 @@ fn run_gate(
         .args(["-c", gate["run"].as_str().unwrap()])
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .envs(["SCRUB", "FILE_SIZE", "CHANGELOG"].map(|check| (check, "success")))
+        .envs(["SCRUB", "FILE_SIZE", "NEW_CODE", "CHANGELOG"].map(|check| (check, "success")))
         .env("CI_BASE_POLICY", policy)
         .env("EVENT", event)
         .env("PR_BASE_REF", "main")

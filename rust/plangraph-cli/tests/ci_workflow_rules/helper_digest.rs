@@ -17,7 +17,8 @@ impl Helper {
             std::fs::write(files.join(name), "#!/bin/sh\necho ran >> \"$MARK\"\n").unwrap();
         }
         std::fs::write(files.join("libpg_spawnd.so"), "library").unwrap();
-        let head = bash("git rev-parse 'HEAD^{tree}'", &root(), &[]).1;
+        let (resolved, head, stderr) = bash("git rev-parse 'HEAD^{tree}'", &root(), &[]);
+        assert!(resolved && !head.trim().is_empty(), "{stderr}");
         std::fs::write(files.join("tree"), tree.unwrap_or(&head)).unwrap();
         let wf = workflow();
         let sum = step_named(&wf["jobs"]["helper"], "State the SHA-256 of the helper").unwrap();
@@ -81,4 +82,52 @@ fn a_shared_helper_runs_only_when_it_is_the_one_the_helper_job_stated() {
     assert_eq!(good.take(&good.sha256), (false, false), "no artifact");
     let other = Helper::new(Some("0000000000000000000000000000000000000000\n"));
     assert_eq!(other.take(&other.sha256), (false, false), "another tree");
+}
+
+#[test]
+fn a_producer_that_cannot_read_its_files_states_no_digest() {
+    let wf = workflow();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("fleet-helper")).unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    // A listing that fails after its first name leaves a shorter list behind, which still hashes.
+    pg_worker_core::executable_test_support::write_ready_script(
+        &bin,
+        "find",
+        "#!/bin/sh\nprintf './tree\\0'\nexit 1\n",
+    );
+    std::fs::write(dir.path().join("fleet-helper/tree"), "tree").unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let output = dir.path().join("output");
+    let empty = dir.path().join("empty");
+    for (job, name, temp) in [
+        ("helper", "State the SHA-256 of the helper", dir.path()),
+        (
+            "postgres-fixtures",
+            "State the SHA-256 of the fixtures",
+            empty.as_path(),
+        ),
+        (
+            "rust",
+            "State the SHA-256 of the test archive",
+            empty.as_path(),
+        ),
+    ] {
+        std::fs::write(&output, "").unwrap();
+        let step = step_named(&wf["jobs"][job], name).unwrap();
+        // `shell: bash` runs a step with these options.
+        let script = format!("set -eo pipefail\n{}", script(step));
+        let (passed, _, _) = bash(
+            &script,
+            dir.path(),
+            &[
+                ("PATH", path.as_str()),
+                ("RUNNER_TEMP", temp.to_str().unwrap()),
+                ("GITHUB_OUTPUT", output.to_str().unwrap()),
+            ],
+        );
+        assert!(!passed, "{job}");
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), "", "{job}");
+    }
 }

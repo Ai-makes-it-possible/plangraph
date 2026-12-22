@@ -204,8 +204,10 @@ A `Commit trailers` step (`tools/ci_commit_gate.py`) checks each PR commit for a
 
 The `new-code-lang` job runs the base-pinned commit trailer check on pull
 requests and pushes beside the suites. Full pull requests also check migration
-declarations there. The required gate checks commit trailers and applicable
-migration declarations when the step that checks them did not succeed. Title, description,
+declarations there. In that job the Plan-Item coverage program of the trailer
+check and the migration check are built from the checked-out revision. The
+required gate checks commit trailers and applicable migration declarations with
+base-built programs when the step that checks them did not succeed. Title, description,
 and base edits leave the existing gate result in place.
 
 ### Tree-wide guard evidence
@@ -549,7 +551,9 @@ fmt and clippy`) in the log and the job summary.
 never the result of the whole job. The base gate policy still requires `scrub`,
 `file-size` and `changelog-docs`; the `Gate` step gives each the outcome of its
 own step, and these entries decide over any key of the same name. The trailer
-and migration fallbacks run unless their own step succeeded.
+and migration fallbacks run unless their own step succeeded, also after an
+earlier failed step of `ci-gate`. The language check is read from its step like
+the others.
 
 With `CI_SELF_HOSTED` the Rust lint runs on the workstation pool, as two steps
 of `rust-cross`; without it, in the hosted `new-code-lang`. The `Gate` step
@@ -571,6 +575,15 @@ one, the GO step builds it in a tree of the first parent of the merge checkout.
 The trailer fallback runs the base checker inside a worktree of the base commit,
 so the Plan-Item coverage program it starts is the base's too. The one exception
 is the selector gate of a manual dispatch or a new ref, which has no base commit.
+
+Each merge-group head has its own concurrency group. A push to a pull request
+replaces the older run of that pull request, and `ci-gate` does not start in a
+cancelled pull request run; in every other run it starts whatever its needed
+jobs did.
+
+Both Cargo workspaces hand `rust/.config/nextest.toml` to nextest. The test
+`nextest_config` of `plangraph-cli` fails when either refuses it, and a change to
+that file selects every workspace package.
 
 ## Python dependencies
 

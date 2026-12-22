@@ -166,7 +166,10 @@ fn draft_lane_admission_keeps_the_required_check_without_suite_selection() {
     let lane = "github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base";
     assert!(select.contains(&format!("&& {lane})")), "{select}");
     let gate = &jobs["ci-gate"];
-    assert_eq!(gate["if"].as_str(), Some("${{ always() }}"));
+    assert_eq!(
+        gate["if"].as_str(),
+        Some("${{ always() && !(cancelled() && github.event_name == 'pull_request') }}")
+    );
     assert!(gate["name"].as_str().unwrap().ends_with("|| 'ci-gate' }}"));
     let step = gate["steps"]
         .as_sequence()
@@ -266,6 +269,33 @@ with patch.object(land, 'gh_json', side_effect=api):
         text = '\n'.join(reruns)
         assert 'tests run 10 attempt 2 at ' + head in text, text
         assert 'tests run 10 replaces run 8 at ' + head in text, text
+"#,
+    );
+}
+
+/// The job names are written out: a fixture read from the policy's own table cannot miss one.
+#[test]
+fn a_green_full_run_without_the_small_checks_job_is_refused() {
+    python(
+        r#"
+import sys
+sys.path.insert(0, 'tools')
+import merge_batch_land as land
+names = [
+    'Select suites for this change',
+    'New code is Rust',
+    'UI tests in headless Chromium',
+    'Rust workspace on Linux: fmt, clippy, tests',
+    'Rust worker crate: fmt, clippy, tests',
+    'Rust replay spike tests',
+    'ci-gate',
+]
+for suite in ('Python tests, general', 'Python tests, Postgres keeper: contract and storage', 'Rust workspace tests'):
+    names += [f'{suite} (shard {i} of 3)' for i in (1, 2, 3)]
+jobs = [{'name': n, 'status': 'completed', 'conclusion': 'success'} for n in names]
+assert land.full_job_problems(jobs) == []
+without = [job for job in jobs if job['name'] != 'New code is Rust']
+assert land.full_job_problems(without) == ['new-code-lang=missing'], land.full_job_problems(without)
 "#,
     );
 }

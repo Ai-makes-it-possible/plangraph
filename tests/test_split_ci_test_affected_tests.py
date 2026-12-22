@@ -14,7 +14,6 @@ def test_pytest_matrix_finishes_sibling_shards(job):
     assert workflow['jobs'][job]['strategy']['fail-fast'] is False
     gate = workflow['jobs']['ci-gate']
     assert job in gate['needs']
-    assert gate['if'] == '${{ always() }}'
     gate_step = next(step for step in gate['steps']
                      if 'ci gate' in step.get('run', ''))
     assert gate_step['if'] == workflow['jobs']['select']['if']

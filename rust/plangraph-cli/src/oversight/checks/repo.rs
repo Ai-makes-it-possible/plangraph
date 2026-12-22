@@ -25,10 +25,10 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let (signals, data) = if ctx.check.id == "ci.main-red" {
         let initial = source.tip()?;
         let runs = source.runs(&initial)?;
+        let matrix = source.inventory(&initial, &main_gh::matrix_from_toml(MATRIX)?)?;
         if initial != source.tip()? {
             return Err("main moved during required job collection".into());
         }
-        let matrix = source.inventory(&initial, &main_gh::matrix_from_toml(MATRIX)?)?;
         let prior = load_prior(&ctx.prior)?;
         let (signals, since) = red_signals(&runs, &matrix, &prior, ctx.now, ctx.check.limit);
         (signals, json!(since))
