@@ -245,8 +245,9 @@ fn a_scope_addition_keeps_the_run_bound_to_its_launch() {
     assert_eq!(sent[0]["outcome"], "success");
 }
 
-/// The record cannot be written once the transport has said that nothing was sent.
-struct Unwritable(PathBuf);
+/// The record cannot be written once the transport has answered: nothing was sent, or, when
+/// `true`, the Keeper refused.
+struct Unwritable(PathBuf, bool);
 
 impl Transport for Unwritable {
     fn call(&self, _verb: &str, _body: Option<Value>) -> Result<Value, String> {
@@ -261,10 +262,15 @@ impl Transport for Unwritable {
         let file = std::fs::read_dir(&self.0).unwrap().next().unwrap().unwrap();
         std::fs::remove_file(file.path()).unwrap();
         std::fs::create_dir(file.path()).unwrap();
+        let error = if self.1 {
+            "item_refused:epoch_stale"
+        } else {
+            "tick_deadline"
+        };
         Err(CallError {
-            sent: false,
+            sent: self.1,
             fault: false,
-            error: "tick_deadline".into(),
+            error: error.into(),
         })
     }
 }
@@ -272,7 +278,7 @@ impl Transport for Unwritable {
 #[test]
 fn a_stop_before_sending_stays_capacity_when_it_cannot_be_written() {
     let state = reserved();
-    let keeper = Unwritable(state.path().into());
+    let keeper = Unwritable(state.path().into(), false);
     let mut may_own = false;
     let error = dispatch(&keeper, state.path(), &claims(), "st", None, &mut may_own).unwrap_err();
     assert!(!may_own);
@@ -362,4 +368,15 @@ fn a_refused_dispatch_stays_a_failure_across_a_restart() {
     grant(state.path(), &refusal, "st").0.unwrap_err();
     let sent = settlements(state.path(), &[]);
     assert_eq!(sent[0]["outcome"], "failure", "{sent:?}");
+}
+
+#[test]
+fn an_unwritten_refusal_is_still_the_reason_given() {
+    let state = reserved();
+    let keeper = Unwritable(state.path().into(), true);
+    let error = dispatch(&keeper, state.path(), &claims(), "st", None, &mut false).unwrap_err();
+    assert!(
+        error.to_string().contains("item_refused:epoch_stale"),
+        "{error}"
+    );
 }

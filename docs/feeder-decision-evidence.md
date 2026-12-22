@@ -63,7 +63,8 @@ refuses the grant or a run record proves the end. A lost answer changes nothing.
 A request that never left the host is stored as `stopped_capacity` when the launch
 cutoff passed or no connection was made, and gives the start back. It is stored as
 `stopped_local_fault` when a local fault stopped it (unreadable token file, missing
-or unusable URL, curl not runnable), and is a failed start. Once the original claim
+or unusable URL, curl not runnable), and is a failed start. The redacted reason is
+stored with that state or with the refusal, and every later settlement reports it. Once the original claim
 is gone and the Keeper recorded no grant, recovery settles the abandoned
 reservation from the stored state: a stored local fault as a failure, anything else
 as capacity. A dispatch the Keeper refused is stored with its failed outcome and

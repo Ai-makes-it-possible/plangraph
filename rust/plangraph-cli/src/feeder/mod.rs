@@ -402,6 +402,28 @@ pub fn dispatch(
         spawn(card, brief, launch).map(decided)
     }
 }
+/// Reserve, lose the dispatch to the transport, then settle what the record still says: by
+/// recovery after a kill, or by the launch after its cutoff. For a test against the journal.
+#[cfg(test)]
+pub(crate) fn settle_unstarted(
+    keeper: &dyn Transport,
+    state: &std::path::Path,
+    claims: &BTreeMap<String, u64>,
+    killed: bool,
+    before_settling: impl FnOnce(),
+) {
+    let refusals = backoff::reserve(keeper, state, "alpha", claims, None).unwrap();
+    assert!(refusals.is_empty(), "{refusals:?}");
+    backoff::dispatch(keeper, state, claims, "status", None, &mut false).unwrap_err();
+    before_settling();
+    if killed {
+        backoff::reconcile(keeper, state, &[], None);
+    } else {
+        let late = ("capacity", "tick_deadline".to_owned());
+        backoff::abandon(keeper, state, claims, late, None);
+    }
+}
+
 /// The row of a launched run: queued, unknown and planned receipts stay pending.
 pub(crate) fn decided(run: Value) -> Value {
     let decision = if matches!(

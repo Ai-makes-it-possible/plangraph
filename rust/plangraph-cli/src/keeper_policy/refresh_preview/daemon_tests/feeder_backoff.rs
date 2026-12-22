@@ -622,3 +622,81 @@ fn feeder_backoff_writes_refuse_control_characters() {
     }
     assert_eq!(keeper.count("feeder_dispatched"), 0);
 }
+
+/// The feeder's transport onto the journal, except that its dispatch request is lost.
+struct Stopping<'a, 'py> {
+    keeper: &'a Journal<'py>,
+    refused: bool,
+}
+
+impl crate::feeder::Transport for Stopping<'_, '_> {
+    fn call(&self, _verb: &str, body: Option<Value>) -> std::result::Result<Value, String> {
+        self.keeper.post("alpha", body.unwrap())
+    }
+
+    fn send(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        _end: Option<std::time::Instant>,
+    ) -> std::result::Result<Value, crate::feeder::CallError> {
+        let dispatch = body.as_ref().is_some_and(|body| body["op"] == "dispatch");
+        let (sent, error) = match (dispatch, self.refused) {
+            (true, true) => (true, "item_refused:epoch_stale".to_owned()),
+            (true, false) => (false, "keeper token file unreadable".to_owned()),
+            (false, _) => match self.call(verb, body) {
+                Ok(reply) => return Ok(reply),
+                Err(error) => (true, error),
+            },
+        };
+        Err(crate::feeder::CallError {
+            sent,
+            fault: !sent,
+            error,
+        })
+    }
+}
+
+/// The incident of the stop that a third start raises when its dispatch never ran.
+fn stop_incident(keeper: &Journal, refused: bool) -> String {
+    for (at, attempt) in [(0, "f1"), (3600, "f2")] {
+        keeper.at(at);
+        keeper.start("alpha", attempt, "demo:ONE", "failure");
+    }
+    keeper.at(7200);
+    let epoch = keeper.claim("demo:ONE", "alpha");
+    let claims = std::collections::BTreeMap::from([("demo:ONE".to_owned(), epoch)]);
+    let state = tempfile::tempdir().unwrap();
+    let feeder = Stopping { keeper, refused };
+    // A killed feeder is recovered once its claim is gone; a late one settles while it holds it.
+    crate::feeder::settle_unstarted(&feeder, state.path(), &claims, !refused, || {
+        if !refused {
+            keeper.release_claim("demo:ONE");
+        }
+    });
+    let incident = keeper.sql("SELECT payload FROM events WHERE type='incident_appended'", &[]);
+    assert_eq!(incident.len(), 1, "{incident:?}");
+    incident[0]["payload"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn feeder_backoff_a_local_fault_recovered_after_a_kill_names_its_reason() {
+    let name = "feeder_backoff_a_local_fault_recovered_after_a_kill_names_its_reason";
+    let Some(py) = test_interpreter(name) else {
+        return;
+    };
+    let text = stop_incident(&Journal::new(&py), false);
+    let reason = "last reason: start budget dispatch not sent: keeper token file unreadable";
+    assert!(text.contains(reason), "{text}");
+}
+
+#[test]
+fn feeder_backoff_a_refusal_settled_after_the_cutoff_names_its_reason() {
+    let name = "feeder_backoff_a_refusal_settled_after_the_cutoff_names_its_reason";
+    let Some(py) = test_interpreter(name) else {
+        return;
+    };
+    let text = stop_incident(&Journal::new(&py), true);
+    let reason = "last reason: start budget dispatch failed: item_refused:epoch_stale";
+    assert!(text.contains(reason), "{text}");
+}

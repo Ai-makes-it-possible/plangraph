@@ -314,11 +314,12 @@ pub(super) fn dispatch(
             } else {
                 Dispatch::StoppedCapacity
             };
+            let reason = format!("start budget dispatch not sent: {error}");
+            record.reason = redacted(&reason);
             // An unwritten stop changes nothing here: unproven, the attempt settles as capacity.
             if let Err(error) = save(state, &record) {
                 eprintln!("feeder start budget: {error}");
             }
-            let reason = format!("start budget dispatch not sent: {error}");
             return Err(if fault {
                 io::Error::other(reason)
             } else {
@@ -341,7 +342,10 @@ pub(super) fn dispatch(
     };
     record.dispatch = answer;
     *may_own = record.may_run();
-    save(state, &record).map_err(io::Error::other)?;
+    // A failed write must not take the place of the reason the dispatch failed for.
+    if let Err(error) = save(state, &record) {
+        eprintln!("feeder start budget: {error}");
+    }
     Err(io::Error::other(failure))
 }
 
@@ -361,6 +365,12 @@ pub(super) fn abandon(
         let proven = record.outcome.as_deref() == Some("failure")
             || record.dispatch == Dispatch::StoppedLocalFault;
         let outcome = if proven { "failure" } else { outcome };
+        // The reason stored with a stop or a refusal is the first one; a later reading is not.
+        let reason = if record.reason.is_empty() {
+            reason
+        } else {
+            record.reason.clone()
+        };
         finish(keeper, state, record, outcome, &reason, end);
     }
 }
@@ -446,7 +456,9 @@ pub(super) fn reconcile(
                     "capacity"
                 };
                 record.outcome = Some(outcome.into());
-                record.reason = "reservation abandoned before dispatch".into();
+                if record.reason.is_empty() {
+                    record.reason = "reservation abandoned before dispatch".into();
+                }
                 settle(keeper, state, &record, true, end);
             }
             None => (),
