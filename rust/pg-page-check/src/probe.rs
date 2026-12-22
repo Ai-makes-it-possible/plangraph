@@ -12,6 +12,14 @@ pub const SCRIPT: &str = r#"
     if (!response.ok) throw new Error('probe server refused ' + path);
   };
   const step = (label, projects) => send('progress', {label, projects});
+  const click = async element => {
+    if (!element) throw new Error('browser click target missing');
+    element.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    const {x, y, width, height} = element.getBoundingClientRect();
+    if (!width || !height) throw new Error('browser click target hidden');
+    await send('input', {kind: 'click', x: x + width / 2, y: y + height / 2});
+  };
+  const key = key => send('input', {kind: 'key', key});
   const copyPoint = ({x, y}) => ({x, y});
   const drift = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const pending = 'pg-page-check-resume';
@@ -41,22 +49,31 @@ pub const SCRIPT: &str = r#"
       await ready();
       const cy = PlanUI.GraphView.getCy();
       const box = node => node.renderedBoundingBox({includeLabels: false, includeOverlays: false});
-      const inside = node => {
+      const inside = (node, readable = false) => {
         const inset = PlanUI.sheetInset(), b = box(node);
-        return node.visible() && b.w >= 1 && b.h >= 1 &&
+        // Dense overviews can fit small cards. A focused task also needs readable text.
+        return node.visible() && b.w >= 8 && b.h >= 2 &&
+          (!readable || (parseFloat(node.style('font-size')) * cy.zoom() >= 8 && parseFloat(node.style('text-opacity')) > 0)) &&
           b.x1 >= inset.left - 2 && b.y1 >= inset.top - 2 &&
           b.x2 <= cy.width() - inset.right + 2 && b.y2 <= cy.height() - inset.bottom + 2;
       };
-      const tap = (node, point = copyPoint(node.renderedPosition())) => {
-        const z = cy.zoom(), pan = cy.pan();
-        node.emit({type: 'tap', renderedPosition: point,
-                   position: {x: (point.x - pan.x) / z, y: (point.y - pan.y) / z}});
+      const tap = async (node, point = copyPoint(node.renderedPosition())) => {
+        // The project switch check may start with the card outside the current viewport.
+        const inset = PlanUI.sheetInset(), width = cy.width(), height = cy.height() - inset.bottom;
+        if (point.x < 3 || point.x > width - 3 || point.y < 3 || point.y > height - 3) {
+          cy.panBy({x: width / 2 - point.x, y: height / 2 - point.y});
+          point = {x: width / 2, y: height / 2};
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+        const canvas = cy.container().getBoundingClientRect();
+        await send('input', {kind: 'click', x: canvas.left + point.x, y: canvas.top + point.y});
+        return point;
       };
       const stable = async task => {
         const take = () => ({zoom: cy.zoom(), pan: copyPoint(cy.pan()),
           positions: new Map(cy.nodes().map(node => [node.id(), copyPoint(node.position())]))});
-        const check = (before, label) => {
-          if (drift(before.pan, cy.pan()) > 1) error(label + ': camera pan changed');
+        const check = (before, label, reveal = false) => {
+          if (!reveal && drift(before.pan, cy.pan()) > 1) error(label + ': camera pan changed');
           if (Math.abs(cy.zoom() - before.zoom) > 0.0005) error(label + ': camera zoom changed');
           if (cy.nodes().length !== before.positions.size || cy.nodes().some(node => {
             const p = before.positions.get(node.id());
@@ -64,57 +81,69 @@ pub const SCRIPT: &str = r#"
           })) error(label + ': graph nodes moved');
         };
         const before = take();
-        tap(task);
+        const original = box(task);
+        await tap(task);
         await ready();
         if (ui.get('sel') !== task.data('key') || document.getElementById('details').hidden) {
           error('task tap did not open details for ' + task.data('key'));
         }
-        check(before, 'opening details');
+        const clippedByDock = probeSize[0] > 700 && probeSize[0] < 1200 &&
+          (original.x1 < 24 || original.x2 > cy.width() - 24 ||
+           original.y1 < 24 || original.y2 > cy.height() - 24);
+        check(before, 'opening details', clippedByDock);
+        if (clippedByDock && !inside(task)) error('opening details: dock obscured the task');
         cy.panBy({x: 15, y: 22});
         const panned = take();
-        document.querySelector('.details-close').click();
-        const canvas = cy.container(), width = canvas.style.width;
-        canvas.style.width = (canvas.clientWidth - 32) + 'px';
+        await click(document.querySelector('.details-close'));
+        const resize = width => send('input', {kind: 'resize', width, height: probeSize[1]});
         try {
-          window.dispatchEvent(new Event('resize'));
+          await resize(probeSize[0] - 32);
           await ready();
           check(panned, 'closing details and resizing');
         } finally {
-          canvas.style.width = width;
+          await resize(probeSize[0]);
         }
         await ready();
       };
       const inspect = (node, label) => {
         if (!node.length) { error(label + ': open box missing'); return; }
         const children = node.children();
-        const count = children.filter(inside).length;
+        const count = children.filter(child => inside(child)).length;
         if (!children.length || count < children.length * 0.9) {
           error(label + ': ' + count + '/' + children.length + ' children inside canvas');
         }
-        const visible = new Set(node.descendants().map(child => child.id()));
-        const rendered = key => {
-          const item = vm.items.get(key);
-          if (!item) return null;
-          return ['t:' + key, 'phc:' + item.project + '|' + item.phase, 'pc:' + item.project]
-            .find(id => cy.getElementById(id).length);
-        };
-        const needsEdge = Array.from(vm.items.values()).some(item => {
-          const to = rendered(item.key);
-          return to && item.deps.some(dep => {
-            const from = rendered(dep);
-            return from && from !== to && (visible.has(from) || visible.has(to));
-          });
-        });
-        if (needsEdge && !cy.edges().some(edge => edge.visible() &&
-          [edge.source(), edge.target()].some(end => visible.has(end.id()) && inside(end)))) {
-          error(label + ': no drawable edges for the open box');
+        const descendants = new Set(node.descendants().map(child => child.id()));
+        const visible = new Set(cy.nodes().filter(child => inside(child)).map(child => child.id()));
+        const representation = (item, source) =>
+          [source && item.loop && 'x:' + item.key, 't:' + item.key,
+           'phc:' + item.project + '|' + item.phase, 'pc:' + item.project].find(id => id && visible.has(id));
+        const arrows = new Set(cy.edges().filter(edge => edge.visible())
+          .map(edge => edge.source().id() + '->' + edge.target().id()));
+        const settings = ui.get('settings');
+        for (const item of vm.items.values()) {
+          const to = representation(item, false);
+          if (!to) continue;
+          for (const key of item.deps) {
+            const dep = vm.items.get(key);
+            if (!dep) continue;
+            const cross = dep.project !== item.project;
+            if (cross ? settings.showCross === false :
+                !settings.showAllEdges && dep.state === 'done' && item.state === 'done') continue;
+            const from = cross ? 'g:' + item.key + '>' + key : representation(dep, true);
+            // A cross-project arrow starts at its visible ghost in the consumer phase.
+            if (from && visible.has(from) && from !== to &&
+                (descendants.has(from) || descendants.has(to)) && !arrows.has(from + '->' + to)) {
+              error(label + ': missing drawable dependency from ' + from + ' to ' + to);
+              return;
+            }
+          }
         }
       };
       const close = async (node, id, label) => {
         const b = box(node);
-        const point = {x: (b.x1 + b.x2) / 2, y: b.y1 + 10 * cy.zoom()};
+        let point = {x: (b.x1 + b.x2) / 2, y: b.y1 + 22 * cy.zoom()};
         const zoom = cy.zoom();
-        tap(node, point);
+        point = await tap(node, point);
         await ready();
         const closed = cy.getElementById(id);
         if (!closed.length || drift(closed.renderedPosition(), point) > 4 || cy.zoom() !== zoom) {
@@ -123,7 +152,7 @@ pub const SCRIPT: &str = r#"
       };
       const taskInView = (key, label) => {
         const task = cy.getElementById('t:' + key);
-        if (ui.get('sel') !== key || !task.length || !inside(task)) {
+        if (ui.get('sel') !== key || !task.length || !inside(task, true)) {
           error(label + ': did not restore selected task in the canvas');
         }
         const item = vm.items.get(key);
@@ -174,6 +203,10 @@ pub const SCRIPT: &str = r#"
           error('start: expected exactly one open project, ' + first?.name);
         } else inspect(opened[0], 'start ' + first.name);
         if (location.hash.length >= 1024) error('start: graph hash is ' + location.hash.length + ' characters');
+        if (probeSize[0] === 1024 && window.probeFixtureControls) {
+          await step('checking address controls with browser input');
+          await window.probeFixtureControls({click, key, inside, ready, error, cy, ui, vm});
+        }
         const snapshot = PlanPage.state.snapshot;
         const question = (snapshot.questions || []).find(row => vm.items.has(row.item) && row.status === 'open');
         if (question) {
@@ -181,7 +214,7 @@ pub const SCRIPT: &str = r#"
           const link = document.getElementById('ny-row-' + question.id)?.querySelector('a.ny-id');
           if (!link) error('Needs you: missing ID link for ' + question.id);
           else {
-            link.click();
+            await click(link);
             await delay(60);
             if (ui.get('sel') !== question.item || PlanUI.Pages.current() !== 'needs') {
               error('Needs you: ID link did not select in place');
@@ -236,7 +269,7 @@ pub const SCRIPT: &str = r#"
         const open = () => cy.getElementById('p:' + project.name);
         if (open().length) await close(open(), 'pc:' + project.name, project.name);
         if (!card().length) { error(project.name + ': closed project missing'); continue; }
-        tap(card());
+        await tap(card());
         await ready();
         inspect(open(), project.name);
 
@@ -256,14 +289,15 @@ pub const SCRIPT: &str = r#"
           if (kind === 'unnamed' && !stub().data('label').startsWith('No phase')) {
             error(id + ': closed box is missing its No phase label');
           }
-          tap(stub());
+          await tap(stub());
           await ready();
           inspect(compound(), id);
           if (!compound().length) continue;
           if (kind === 'budgeted' && !cy.getElementById('more:' + id).length) {
             error(id + ': node budget did not produce a more box');
           }
-          const task = compound().children('.task-node').first();
+          const task = compound().children('.task-node').sort((a, b) =>
+            a.position().x - b.position().x || a.position().y - b.position().y).first();
           if (!task.length) { error(id + ': no task in opened phase'); continue; }
           if (!stableChecked) { await stable(task); stableChecked = true; }
           if (!selected || kind === 'unnamed') selected = {key: task.data('key'), id, project: project.name};
@@ -280,7 +314,7 @@ pub const SCRIPT: &str = r#"
       await ready();
       const task = cy.getElementById('t:' + selected.key);
       if (!task.length) throw new Error('could not reopen phase ' + selected.id + ' for the reload check');
-      tap(task);
+      await tap(task);
       await ready();
       if (location.hash.length >= 1024) error('expanded graph hash is ' + location.hash.length + ' characters');
       if (ui.get('sel') !== selected.key) error('task tap did not select ' + selected.key);

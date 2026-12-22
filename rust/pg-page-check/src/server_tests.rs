@@ -44,7 +44,12 @@ fn loopback_accepts_report_only_at_private_path() {
             );
         });
         let mut browser = Command::new("sleep").arg("10").spawn().unwrap();
-        let result = server.collect(scratch.path(), &mut browser, Some(Duration::from_secs(2)));
+        let result = server.collect(
+            scratch.path(),
+            &browser,
+            Some(Duration::from_secs(2)),
+            |_, _| unreachable!(),
+        );
         browser.kill().unwrap();
         browser.wait().unwrap();
         assert_eq!(result.unwrap(), ["fault"]);
@@ -71,13 +76,55 @@ fn stalled_probe_reports_last_label() {
             );
         });
         let mut browser = Command::new("sleep").arg("10").spawn().unwrap();
-        let result = server.collect(scratch.path(), &mut browser, Some(Duration::from_secs(1)));
+        let result = server.collect(
+            scratch.path(),
+            &browser,
+            Some(Duration::from_secs(1)),
+            |_, _| unreachable!(),
+        );
         browser.kill().unwrap();
         browser.wait().unwrap();
         let error = result.unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(error.to_string().ends_with("at opening phase"), "{error}");
     });
+}
+
+/// Malformed and oversized reports fail with the report error rather than a later timeout.
+#[test]
+fn malformed_and_oversized_results_report_the_cause() {
+    for (body, expected) in [
+        ("not JSON".into(), "malformed probe result"),
+        (
+            " ".repeat(MAX_REPORT + 1),
+            "invalid probe result body length",
+        ),
+    ] {
+        let mut server = Server::bind().unwrap();
+        let address = server.listener.local_addr().unwrap();
+        let path = format!("{}/result", server.prefix);
+        let scratch = crate::Scratch::new().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let mut wire = TcpStream::connect(address).unwrap();
+                let _ = write!(
+                    wire,
+                    "POST {path} HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+            let mut browser = Command::new("sleep").arg("10").spawn().unwrap();
+            let result = server.collect(
+                scratch.path(),
+                &browser,
+                Some(Duration::from_secs(2)),
+                |_, _| unreachable!(),
+            );
+            browser.kill().unwrap();
+            browser.wait().unwrap();
+            assert!(result.unwrap_err().to_string().contains(expected));
+        });
+    }
 }
 
 /// Scratch artifacts stay private and are removed when the check returns.

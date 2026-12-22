@@ -55,8 +55,9 @@ impl Server {
     pub(super) fn collect(
         &mut self,
         root: &Path,
-        browser: &mut Child,
+        browser: &Child,
         limit: Option<Duration>,
+        mut input: impl FnMut(&Value, Instant) -> io::Result<()>,
     ) -> io::Result<Vec<String>> {
         let started = Instant::now();
         loop {
@@ -75,22 +76,14 @@ impl Server {
             }
             match self.listener.accept() {
                 Ok((mut connection, _)) => {
-                    // Dropped/preconnected sockets are common in Chromium.
-                    let _ = self.request(
-                        root,
-                        &mut connection,
-                        Instant::now() + remaining.min(Duration::from_millis(500)),
-                    );
+                    self.request(root, &mut connection, started + budget, &mut input)?;
                     if let Some(result) = self.result.take() {
                         return Ok(result);
                     }
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    if let Some(status) = browser.try_wait()? {
-                        return Err(io::Error::other(format!(
-                            "browser exited ({status}) at {}",
-                            self.last
-                        )));
+                    if browser_exited(browser)? {
+                        return Err(io::Error::other(format!("browser exited at {}", self.last)));
                     }
                     std::thread::sleep(remaining.min(Duration::from_millis(10)));
                 }
@@ -100,22 +93,34 @@ impl Server {
     }
 
     /// Dispatch exact relative paths and reject oversized or ambiguous requests.
-    fn request(&mut self, root: &Path, connection: &mut TcpStream, end: Instant) -> io::Result<()> {
+    fn request(
+        &mut self,
+        root: &Path,
+        connection: &mut TcpStream,
+        end: Instant,
+        dispatch: &mut impl FnMut(&Value, Instant) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut input = BufReader::new(Request {
             stream: connection,
-            end,
+            end: end.min(Instant::now() + Duration::from_millis(500)),
         });
         let mut headers = Vec::new();
         loop {
-            let n = input
+            let n = match input
                 .by_ref()
                 .take(MAX_HEADER.saturating_sub(headers.len() as u64))
-                .read_until(b'\n', &mut headers)?;
+                .read_until(b'\n', &mut headers)
+            {
+                Ok(n) => n,
+                Err(error) if headers.starts_with(b"GET ") || headers.starts_with(b"POST ") => {
+                    return Err(io::Error::other(format!(
+                        "reading probe request headers: {error}"
+                    )));
+                }
+                Err(_) => return Ok(()),
+            };
             if n == 0 || headers.len() as u64 >= MAX_HEADER {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid probe request headers",
-                ));
+                return Ok(());
             }
             if headers.ends_with(b"\r\n\r\n") {
                 break;
@@ -152,7 +157,7 @@ impl Server {
                 let asset = path.split('?').next().expect("asset path");
                 Some(("text/javascript", fs::read(root.join(asset))?))
             }
-            ("POST", Some(kind @ ("progress" | "result"))) => {
+            ("POST", Some(kind @ ("progress" | "result" | "input"))) => {
                 let length = lines
                     .find_map(|line| {
                         let (key, value) = line.split_once(':')?;
@@ -161,13 +166,21 @@ impl Server {
                             .flatten()
                     })
                     .filter(|length| *length <= MAX_REPORT)
-                    .ok_or(io::ErrorKind::InvalidData)?;
+                    .ok_or_else(|| io::Error::other(format!("invalid probe {kind} body length")))?;
                 let mut body = vec![0; length];
-                input.read_exact(&mut body)?;
-                if kind == "result" {
-                    self.result = Some(serde_json::from_slice(&body)?);
+                input.read_exact(&mut body).map_err(|error| {
+                    io::Error::other(format!("reading probe {kind} body: {error}"))
+                })?;
+                let value: Value = serde_json::from_slice(&body).map_err(|error| {
+                    io::Error::other(format!("malformed probe {kind}: {error}"))
+                })?;
+                if kind == "input" {
+                    dispatch(&value, end)?;
+                } else if kind == "result" {
+                    self.result = Some(serde_json::from_value(value).map_err(|error| {
+                        io::Error::other(format!("invalid probe result: {error}"))
+                    })?);
                 } else {
-                    let value: Value = serde_json::from_slice(&body)?;
                     self.last = value["label"]
                         .as_str()
                         .unwrap_or("unknown step")
@@ -191,12 +204,34 @@ impl Server {
             None => ("404 Not Found", "text/plain", Vec::new()),
         };
         let mut connection = input.into_inner();
+        connection.end = end;
         write!(
             connection,
             "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         )?;
-        connection.write_all(&body)
+        connection
+            .write_all(&body)
+            .map_err(|error| io::Error::other(format!("writing probe response: {error}")))
+    }
+}
+
+/// Keep the child's PID reserved until the browser owner signals its entire group.
+fn browser_exited(child: &Child) -> io::Result<bool> {
+    let mut status: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // The child remains waitable because WNOWAIT leaves it for the owner to reap.
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            child.id() as libc::id_t,
+            &mut status,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if result == 0 {
+        Ok(unsafe { status.si_pid() } != 0)
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
 

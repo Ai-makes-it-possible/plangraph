@@ -1,14 +1,22 @@
 //! Check the viewport of a rendered plan page in headless Chromium.
 
+#[cfg(unix)]
+mod devtools;
+#[cfg(unix)]
 mod probe;
+#[cfg(unix)]
 mod server;
 
 use std::{
     env, fs,
     io::{self, Error},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::{Duration, SystemTime, UNIX_EPOCH},
+};
+#[cfg(unix)]
+use std::{
+    process::{Command, Stdio},
+    time::Instant,
 };
 
 /// An exact CDN coordinate and the corresponding vendored files.
@@ -16,6 +24,13 @@ pub struct GraphLibrary {
     pub url: &'static str,
     pub file: &'static str,
     pub licence: &'static str,
+}
+
+impl GraphLibrary {
+    /// Match the complete script element emitted by the renderer.
+    pub fn cdn_tag(&self) -> String {
+        format!(r#"<script defer src="{}"></script>"#, self.url)
+    }
 }
 
 /// Graph libraries referenced by the renderer and published as local assets.
@@ -31,6 +46,7 @@ pub const GRAPH_LIBRARIES: [GraphLibrary; 2] = [
         licence: "LICENSE.elkjs",
     },
 ];
+#[cfg(unix)]
 const ASSETS: [&[u8]; 2] = [
     include_bytes!("../../../vendor/cytoscape.min.js"),
     include_bytes!("../../../vendor/elk.bundled.js"),
@@ -123,6 +139,7 @@ pub fn check(page: &Path, browser: &Path, width: u32, height: u32) -> io::Result
 }
 
 /// Serve the fixture while Chromium checks it in real time.
+#[cfg(unix)]
 pub fn check_with_options(
     page: &Path,
     browser: &Path,
@@ -133,10 +150,11 @@ pub fn check_with_options(
     let scratch = Scratch::new()?;
     let mut html = fs::read_to_string(page)?;
     for (library, asset) in GRAPH_LIBRARIES.iter().zip(ASSETS) {
-        if html.contains(library.url) {
+        let tag = library.cdn_tag();
+        if html.contains(&tag) {
             fs::write(scratch.path().join(library.file), asset)?;
-            html = html.replace(library.url, library.file);
-        } else if html.contains(&format!(r#"src="lib/{}?v="#, library.file)) {
+            html = html.replace(&tag, &tag.replace(library.url, library.file));
+        } else if html.contains(&format!(r#"<script defer src="lib/{}?v="#, library.file)) {
             let local = scratch.path().join("lib");
             fs::create_dir_all(&local)?;
             fs::write(local.join(library.file), asset)?;
@@ -171,20 +189,44 @@ pub fn check_with_options(
     if options.no_sandbox {
         command.arg("--no-sandbox");
     }
-    let mut child = command
+    command
         .arg(format!("--window-size={width},{height}"))
         .arg(format!(
             "--user-data-dir={}",
             scratch.path().join("profile").display()
         ))
-        .arg(server.url()?)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null());
+    let mut browser = devtools::Browser::launch(&mut command)
         .map_err(|error| Error::other(format!("run Chromium {}: {error}", browser.display())))?;
-    let result = server.collect(scratch.path(), &mut child, options.timeout);
-    let _ = child.kill();
-    child.wait()?;
-    result
+    let timeout = options.timeout.unwrap_or(Duration::from_secs(60));
+    let started = Instant::now();
+    browser
+        .devtools
+        .navigate(&server.url()?, width, height, started + timeout)
+        .map_err(|error| Error::other(format!("browser startup: {error}")))?;
+    server.collect(
+        scratch.path(),
+        &browser.child,
+        options
+            .timeout
+            .map(|limit| limit.saturating_sub(started.elapsed())),
+        |input, end| browser.devtools.input(input, end),
+    )
+}
+
+/// The probe requires Chromium's Unix descriptor-based DevTools pipe.
+#[cfg(not(unix))]
+pub fn check_with_options(
+    _page: &Path,
+    _browser: &Path,
+    _width: u32,
+    _height: u32,
+    _options: &Options,
+) -> io::Result<Vec<String>> {
+    Err(Error::new(
+        io::ErrorKind::Unsupported,
+        "the Chromium page probe requires Unix",
+    ))
 }

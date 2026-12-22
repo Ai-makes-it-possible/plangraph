@@ -1,8 +1,13 @@
+#![cfg(unix)]
+
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
 use serde_json::{Value, json};
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 /// Build five projects, with 48 phases arranged in 14 dependency layers.
 fn snapshot() -> Value {
@@ -26,7 +31,7 @@ fn snapshot() -> Value {
             }
             items.push(json!({
                 "key": format!("plangraph:P{phase}-{index}"), "title": format!("Task {phase}-{index}"),
-                "project": "plangraph", "phase": format!("Phase {phase:02}"), "state": "open", "deps": deps
+                "project": "plangraph", "phase": format!("Phase {phase:02}"), "state": "open", "depends_on": deps
             }));
         }
     }
@@ -40,18 +45,19 @@ fn snapshot() -> Value {
             items.push(json!({
                 "key": format!("{project}:T{phase}"), "title": "Sample task",
                 "project": project, "phase": format!("Phase {phase}"), "state": "open",
-                "deps": ["plangraph:P0-0"]
+                "depends_on": ["plangraph:P0-0"]
             }));
         }
     }
     items.push(json!({
         "key": "field-notes:unphased", "title": "Unphased task",
-        "project": "field-notes", "state": "open", "deps": ["field-notes:T0"]
+        "project": "field-notes", "state": "open", "depends_on": ["field-notes:T0"]
     }));
     for task in 0..205 {
         items.push(json!({
             "key": format!("basic-analysis:B{task:03}"), "title": format!("Budget task {task}"),
-            "project": "basic-analysis", "phase": "Budgeted", "state": "open", "deps": []
+            "project": "basic-analysis", "phase": "Budgeted", "state": if task == 204 { "done" } else { "open" },
+            "depends_on": if task == 0 { vec!["basic-analysis:B204"] } else { vec![] }
         }));
     }
     json!({"items": items, "questions": [{
@@ -108,6 +114,7 @@ fn render(scratch: &pg_page_check::Scratch, snapshot: Value) -> PathBuf {
 fn rendered_graph_fits_open_projects() {
     let scratch = pg_page_check::Scratch::new().unwrap();
     let page = render(&scratch, snapshot());
+    append_probe(&page, FIXTURE_CONTROLS);
     let browser = pg_page_check::browser(None).unwrap();
     let mut faults = Vec::new();
     for (w, h) in [(1600, 1000), (1024, 768), (390, 844)] {
@@ -128,6 +135,158 @@ fn rendered_graph_fits_open_projects() {
         );
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// Install fixture observers after the production scripts.
+fn append_probe(page: &Path, script: &str) {
+    let html = fs::read_to_string(page).unwrap();
+    let mutated = html.replacen("</body>", &format!("<script>{script}</script></body>"), 1);
+    assert_ne!(html, mutated);
+    fs::write(page, mutated).unwrap();
+}
+
+const FIXTURE_CONTROLS: &str = r#"
+window.probeFixtureControls = async ({click, key, inside, ready, error, cy, ui, vm}) => {
+  const $ = selector => document.querySelector(selector);
+  const hash = () => new URLSearchParams(location.hash.slice(1));
+  const button = (selector, text) => Array.from(document.querySelectorAll(selector)).find(b => b.textContent === text);
+  const back = async () => { history.back(); await new Promise(resolve => setTimeout(resolve, 150)); await ready(); };
+
+  ui.set('sidebar', {...ui.get('sidebar'), tab: 'projects'});
+  await click($('#tab-list'));
+  $('.tt-grp select').focus();
+  await key('ArrowDown');
+  if ($('.tt-grp select').value !== 'phase' || hash().get('t_vgroup') !== 'phase') error('table grouping lagged the input');
+  await click($('.tg-toggle'));
+  if (!hash().has('t_collapsed') || $('.tg-toggle').getAttribute('aria-expanded') !== 'false') error('table group toggle was not saved');
+  await click(button('.tt-bar button', 'Collapse all'));
+  if (hash().get('t_collapsed')?.split(',').length !== document.querySelectorAll('.tg-toggle').length) error('Collapse all was not saved');
+  await click(button('.tt-bar button', 'Expand all'));
+  if (hash().has('t_collapsed')) error('Expand all was not saved');
+
+  await click($('#tab-activity'));
+  const dates = ['2026-01-05T03:10', '2026-01-06T07:20'];
+  document.querySelectorAll('.act-range input').forEach((field, index) => { field.value = dates[index]; });
+  await click(button('.act-range button', 'Show'));
+  if (Array.from(document.querySelectorAll('.act-range input'), field => field.value).join() !== dates.join() ||
+      PlanUI.PageURL.activity().from !== dates[0]) error('Activity custom range was not shown and saved');
+  await click($('#tab-needs'));
+  const item = vm.items.get('field-notes:T0');
+  ui.patch(PlanUI.revealPatch(vm, ui.get(), item.key));
+  await ready();
+  cy.pan({x: -50000, y: -50000});
+  const length = history.length;
+  await click($('#ny-row-Q-1 .ny-jump'));
+  await ready();
+  const task = cy.getElementById('t:' + item.key);
+  if (!task.length || !inside(task) || ui.get('sel') !== item.key) error('Jump left the selected task outside the canvas');
+  if (history.length !== length + 1) error('Jump created more than one history entry');
+  await back();
+  if (PlanUI.Pages.current() !== 'needs' || ui.get('sel')) error('one Back did not return from Jump to Needs you');
+
+  $('.tt-age').focus();
+  await key('ArrowDown');
+  if ($('.tt-age').value !== '1') error('Needs age control did not change');
+  await click($('#tab-hosts'));
+  await click($('#tab-needs'));
+  $('.tt-age').focus();
+  await key('ArrowDown');
+  if ($('.tt-age').value !== '7') error('Needs age control did not change again');
+  await back();
+  await back();
+  if (ui.get('sidebar').tab !== 'projects' || $('.tt-age').value !== '1') error('Back did not redraw the Needs filters with Projects selected');
+  $('.tt-age').focus(); await key('Home');
+
+  PlanUI.Pages.show('graph');
+  if (document.body.dataset.sbopen === '0') await click($('#sb-toggle'));
+  const project = button('.pt-project-row .pt-title', 'field-notes')?.closest('button');
+  if (project?.getAttribute('aria-expanded') === 'false') await click(project);
+  const named = $('.pt-eye[aria-label="Hide phase Phase 0 in the graph"]');
+  await click(named);
+  const phaseState = () => PlanUI.hashDecode(location.hash).filters?.phases;
+  if (!phaseState()?.has('') || phaseState().has('Phase 0') ||
+      !$('.pt-eye[aria-label="Hide phase No phase in the graph"]')) error('named phase eye did not preserve the No phase label and URL entry');
+  const onlyEmpty = PlanUI.hashEncode({filters: {phases: new Set([''])}});
+  if (PlanUI.hashDecode(onlyEmpty).filters?.phases.size !== 1 ||
+      !PlanUI.hashDecode(onlyEmpty).filters.phases.has('')) error('empty-only phase filter did not round-trip');
+  const needsEmpty = PlanUI.NeedsPage.encode({project: ['']});
+  if (PlanUI.NeedsPage.decode(needsEmpty).f.project[0] !== '') error('empty Needs project filter did not round-trip');
+  await click($('#sb-scrim'));
+  await click($('#tab-list'));
+  if (!$('#list-content').textContent.includes('Unphased task')) error('the named phase eye hid unphased table items');
+  await back();
+  if (!phaseState()?.has('') || phaseState().has('Phase 0')) error('Back lost the unnamed phase filter');
+  await click($('#sb-toggle'));
+  await click($('.pt-eye[aria-label="Show phase Phase 0 in the graph"]'));
+  if (!$('#sb-scrim').hidden) await click($('#sb-scrim'));
+};
+"#;
+
+/// Wrong startup selection and an off-screen or unreadably small startup fit must fail.
+#[test]
+#[ignore = "requires Chromium headless shell and the Python renderer"]
+fn probe_rejects_wrong_open_project_and_unreadable_or_offscreen_fit() {
+    let scratch = pg_page_check::Scratch::new().unwrap();
+    for (mutation, expected) in [
+        (
+            "cy.pan({ x: -100000, y: -100000 });",
+            "children inside canvas",
+        ),
+        (
+            "cy.viewport({zoom: 0.02, pan: {x: 600, y: 350}});",
+            "children inside canvas",
+        ),
+        (
+            "cy.nodes('.project-compound').data('project', 'another');",
+            "expected exactly one open project",
+        ),
+        (
+            "cy.add({data: {id: 'extra', project: 'extra'}, classes: 'project-compound'});",
+            "expected exactly one open project",
+        ),
+    ] {
+        let page = render(
+            &scratch,
+            json!({"items": [
+                {"key":"sample:A", "project":"sample", "phase":"Main", "state":"open", "title":"First"},
+                {"key":"sample:B", "project":"sample", "phase":"Other", "state":"open", "title":"Second"}
+            ]}),
+        );
+        append_probe(
+            &page,
+            &format!(
+                r#"
+const idle = window.__pgLayoutIdle;
+let mutate = true;
+window.__pgLayoutIdle = async () => {{
+    await idle();
+    if (!mutate || sessionStorage.getItem('mutation-ran')) return;
+    mutate = false;
+    sessionStorage.setItem('mutation-ran', '1');
+    const cy = PlanUI.GraphView.getCy();
+    {mutation}
+}};
+"#
+            ),
+        );
+        let faults = pg_page_check::check_with_options(
+            &page,
+            &pg_page_check::browser(None).unwrap(),
+            1600,
+            1000,
+            &pg_page_check::Options {
+                no_sandbox: env::var_os("PLANGRAPH_BROWSER_NO_SANDBOX").is_some(),
+                timeout: None,
+            },
+        )
+        .unwrap();
+        assert!(
+            faults
+                .iter()
+                .any(|fault| fault.starts_with("start") && fault.contains(expected)),
+            "{mutation}: {faults:?}"
+        );
+    }
 }
 
 /// The store alone parses and writes the sharing address.
