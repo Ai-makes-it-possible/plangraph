@@ -1,29 +1,27 @@
 path	disposition	required	row IDs	label
-rust/plangraph-cli/src/lib.rs	write	yes	E1	changed (5 lines) — declare installer module
-rust/plangraph-cli/src/port_commands.rs	write	yes	E1	changed (15 lines) — install command dispatch
-rust/plangraph-cli/src/install.rs	write	yes	E1	new (290 lines) — selection, planning and outcomes
-rust/plangraph-cli/src/install/system.rs	write	yes	E1	new (310 lines) — installer command execution and verification
-rust/plangraph-cli/tests/install.rs	write	yes	X1	new (230 lines) — install command fixture cases — install_with_consent_and_recheck
-rust/plangraph-cli/tests/bootstrap_omnigraph.rs	write	yes	X3	changed (65 lines) — Linux bootstrap package handoff — bootstrap_registers_after_required_install
-rust/plangraph-cli/tests/bootstrap_install.rs	write	yes	X2	new (240 lines) — Linux and PowerShell bootstrap entry tests — bootstrap_forwards_consent_to_target_platform
-deploy/bootstrap.sh	write	yes	E2 E3	changed (55 lines) — bounded Rust installer delegation
-deploy/bootstrap.ps1	write	yes	E2 E3	changed (55 lines) — WSL installer delegation
-deploy/requirements-host.json	write	yes	E1 E2	changed (55 lines) — component declarations
-deploy/README.md	write	yes	E1	changed (55 lines) — fresh-host and explicit consent steps
-docs/host-packages.md	write	yes	E1	new (120 lines) — installer contract
-docs/host-tools.md	write	yes	E1	changed (15 lines) — installer command index
-capabilities.toml	write	yes	E1	changed (8 lines) — install command registration
-docs-map.d/<fragment>.map	write	yes	E1	new (8 lines) — map installer and bootstrap
-changelog.d/INSTALLER-HOST-PACKAGES.md	write	yes	E1	new (12 lines) — installer port
-docs/TESTING.md	write	yes	E1	changed (25 lines) — selected bootstrap and installed CLI cases
-rust/plangraph-cli/tests/cli.rs	write	yes	X4	changed (25 lines) — command ownership and invalid invocation — install_validates_invocation
-rust/plangraph-cli/src/main.rs	read	yes	E1	base reference
-rust/plangraph-cli/src/atomic.rs	read	yes	E1	base reference
-rust/worker-core/src/host_command.rs	read	yes	E1	base reference
-tests/test_host_online_install.py	read	yes	E1	base reference
-tests/test_bootstrap_omnigraph.py	read	yes	E1	base reference
-tests/test_preflight.py	read	yes	E1	base reference
-rust/plangraph-cli/src/setup.rs	read	yes	E1 E2	base reference
-tests/test_spawner_catalog_db.py	read	yes	E1 E2	base reference
-tests/test_bootstrap_ctx_watchdog.py	read	yes	E1 E2	base reference
-tests/test_host_online_probe.py	read	yes	E1 E2	base reference
+rust/plangraph-cli/src/main.rs	write	yes	E1 X1	A changed +10: host-setup dispatch and usage
+rust/plangraph-cli/src/lib.rs	write	yes	E2	A changed +1: module
+rust/plangraph-cli/src/runner/mod.rs	write	yes	E2	A changed 2: steps and download public
+rust/plangraph-cli/src/host_setup/mod.rs	write	yes	E1 E2 X3	A new 330: arguments, step registry, needs, run loop, log
+rust/plangraph-cli/src/host_setup/site.rs	write	yes	E2 X1	A new 130: site sheet and saved values
+rust/plangraph-cli/src/host_setup/host.rs	write	yes	E2 E3 E4	A new 180: whole Host trait and production host
+rust/plangraph-cli/src/host_setup/system.rs	write	yes	E2 X2 X4	A new 150: priority, packages, linger
+rust/plangraph-cli/src/host_setup/disk.rs	write	yes	E2 X5	A new 180: work disk
+rust/plangraph-cli/tests/host_setup.rs	write	yes	X2 X3 X4 X5	A new 380
+rust/plangraph-cli/tests/host_setup_support/mod.rs	write	yes	E2 E3 E4	A new 200: recording fake host
+rust/plangraph-cli/tests/cli.rs	write	yes	X1	A changed +30
+capabilities.toml	write	yes	E1	A changed +2: command entry
+docs/host-setup.md	write	yes	E1	A new
+docs/keeper-operations.md	write	yes	E1	A changed +3: command named
+docs-map.d/e9638934bc65106138a4b0566ffc4c60325dca14ca775f8f97ecd80a4bb381f6.map	write	yes	E1	A new 1: source rule
+docs-map.d/37f402d3c7c81340bac77cd62ff09735dad8780d3af58e40c793b85ff7e1ec0b.map	write	yes	E1	A new 1: test rule
+docs-map.d/db2e9c6982d98929add50fcd587b8d9fdd6df49c89cb1203f6a647a61937a4c2.map	write	yes	E1	A new 1: test support rule
+tools/new_code_decisions_index.txt	write	yes	E5	A changed +1: D-7489
+CONTRIBUTING.md	write	yes	E5	A changed: mapped to the index
+changelog.d/AUTOOS-OUT-S6-INSTALLER.md	write	yes	E1	A new
+rust/plangraph-cli/src/runner/steps.rs	read	yes	E2	Step, execute, runuser form
+rust/plangraph-cli/src/atomic.rs	read	yes	E2	files, locks, backups
+rust/worker-core/src/host_command.rs	read	yes	E2	bounded capture
+rust/worker-core/src/wsl.rs	read	yes	E2	WSL detection
+rust/pg-policy/src/lib.rs	read	yes	E5	index read from base
+skills/host-setup/references/linux.md	read	yes	E2	manual work disk and priority steps

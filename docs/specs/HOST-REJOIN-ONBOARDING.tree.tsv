@@ -1,20 +1,14 @@
-path	write	budget	entry points	new or changed
-rust/pg-spawnd/src/cli.rs	write	800	rejoin CLI	changed
-rust/pg-spawnd/src/lib.rs	write	800	rejoin module	changed
-rust/pg-spawnd/src/worker_rejoin.rs	write	390	coordinator gate	new
-rust/pg-spawnd/src/worker_rejoin_checks.rs	write	450	sync, install, floors, sweep and legs	new
-rust/pg-spawnd/src/worker_liveness.rs	write	450	canonical inventory entry	changed
-rust/worker-core/src/worker_host.rs	write	380	phase and admission	changed
-rust/worker-core/src/worker_host_liveness.rs	write	420	outage observations	changed
-rust/worker-core/src/worker_host_rejoin.rs	write	430	episode and receipt publication	new
-rust/pg-spawnd/src/session/placement.rs	write	620	automatic and named hold	changed
-rust/pg-spawnd/src/session/remote.rs	write	570	forward admission	changed
-rust/pg-spawnd/tests/worker_rejoin.rs	write	600	gate and placement fixtures	new
-rust/worker-core/tests/worker_host_liveness.rs	write	360	phase boundary fixtures	changed
-docs/host-tools.md	write	1200	rejoin gate and receipt interface	changed
-rust/plangraph-cli/src/host_sync_release.rs	write	800	route rejoin readback and invocation receipt	changed
-rust/plangraph-cli/src/host_sync_release/rejoin_readback.rs	write	520	produce and read per-checkout receipts	new
-rust/plangraph-cli/tests/host_sync_rejoin_readback.rs	write	650	sync invocation and saved checkout proof	new
-rust/worker-core/src/worker_host_rejoin_wire.rs	write	330	shared version-one request and response	new
-rust/plangraph-cli/src/host_sync.rs	write	800	dispatch rejoin-readback	changed
-rust/plangraph-cli/src/host_sync_release/rollout_cli.rs	write	750	tie checkout receipt to invoked rollout	changed
+path	disposition	required	row IDs	label
+rust/worker-core/src/lib.rs	write	yes	E2	G changed +2: wire module public
+rust/worker-core/src/worker_host.rs	write	yes	E2 X1	G changed: latch, episode, legacy records
+rust/worker-core/src/worker_host_liveness.rs	write	yes	E2 X1	G changed: outage duration
+rust/worker-core/src/worker_host_rejoin.rs	write	yes	E2 X6	G new 300: record, report types, publication
+rust/worker-core/src/worker_host_rejoin_wire.rs	write	yes	E2	G new 90: version 1 request and response
+rust/worker-core/tests/worker_host_liveness.rs	write	yes	X1 X6	G changed +200
+docs/host-rejoin-state.md	write	yes	E2	G new: state rules and record
+docs-map.d/736450d6b2fdee66c091ccf768d4efe951b5c5983bdf61850236aabb5aa36637.map	write	yes	E2	G new 1
+changelog.d/HOST-REJOIN-ONBOARDING-STATE.md	write	yes	E2	G new
+rust/worker-core/src/package_placement.rs	read	yes	E3	existing reader
+rust/worker-core/src/host_launch.rs	read	yes	E3	existing reader
+rust/worker-core/src/lockfile.rs	read	yes	E2	gate lock
+docs/specs/HOST-REJOIN-RUN-AUTHORITY.md	read	yes	E2	adapter owner of the wire types
