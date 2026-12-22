@@ -1,7 +1,20 @@
-/** A stub of the four paths below /next/api as docs/specs/PG-ANSWER-UI.md describes them. */
+/** A stub of the four paths below /next/api. Its replies have the form of the service's, from `REPLIES`. */
 import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import type { Page, Route } from "@playwright/test"
 import type { FixtureItem } from "./fixtures.ts"
+
+/** One reply of each kind; a test of the service compares the file with what it sends. */
+const REPLIES = JSON.parse(
+  readFileSync(new URL("../../../rust/plangraph-cli/tests/owner_web/replies.json", import.meta.url), "utf8"),
+) as Record<string, { status: number; body: Record<string, unknown> }>
+
+type Sent = [number, object]
+/** The reply of one kind, with the values of this stub. */
+const say = (kind: string, over: Record<string, unknown> = {}): Sent => [REPLIES[kind]!.status, { ...REPLIES[kind]!.body, ...over }]
+
+/** The start order of the configuration; the state names it while none is saved. */
+const START_ORDER = ["harbour"]
 
 export const LOGIN = "alex"
 export const AT = "2030-01-02T10:00:00Z"
@@ -47,7 +60,7 @@ export interface StoredAnswer {
 export class Stub {
   canWrite = true
   login = LOGIN
-  order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: [], login: null, at: null, seq: 0 }
+  order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: START_ORDER, login: null, at: null, seq: 0 }
   answers: Record<string, StoredAnswer> = {}
   /** The items as the keeper holds them now; an answer is checked against them. */
   items: FixtureItem[] = []
@@ -66,16 +79,16 @@ export class Stub {
   unread: number | null = null
   private seq = 100
   private previous: string[] | null = null
-  private rows = new Map<string, { text: string; reply: object }>()
+  private rows = new Map<string, { text: string; reply: Sent }>()
 
   async attach(page: Page) {
     await page.route("**/next/api/**", (route) => this.handle(route))
   }
 
   /** Writes of another browser of the owner. */
-  saveElsewhere(order: string[]) {
+  saveElsewhere(order: string[], login = this.login) {
     this.previous = this.order.order
-    this.order = { order, login: this.login, at: AT, seq: ++this.seq }
+    this.order = { order, login, at: AT, seq: ++this.seq }
     return this.order.seq
   }
   answerElsewhere(key: string, options: string[], text = "", over: Partial<StoredAnswer> = {}) {
@@ -84,77 +97,83 @@ export class Stub {
     return answer
   }
 
+  private state(): Sent {
+    // Another login than the owner's gets the same fields, all empty.
+    if (!this.canWrite) return say("state_guest", { login: this.login })
+    const { login, answers, order } = this
+    return say("state_saved", { login, answers, order, can_undo: this.previous !== null })
+  }
+
   private async handle(route: Route) {
     const request = route.request()
     const path = new URL(request.url()).pathname.replace("/next/api/", "")
-    const reply = (status: number, body: object) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
+    const reply = ([status, body]: Sent) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
     if (this.down !== null) return route.fulfill({ status: this.down, body: "" })
     if (path === "state" && request.method() === "GET") {
       this.reads++
       if (this.unread !== null) return route.fulfill({ status: this.unread, body: "" })
-      return reply(200, { can_write: this.canWrite, login: this.login, answers: this.answers, order: this.order, can_undo: this.previous !== null })
+      return reply(this.state())
     }
-    if (request.method() !== "POST" || !FIELDS[path]) return reply(404, {})
+    if (request.method() !== "POST" || !FIELDS[path]) return reply([404, { saved: false, reason: "unknown path" }])
     const text = request.postData() ?? ""
     const body = JSON.parse(text) as Record<string, unknown>
     this.posts.push({ path, text, body })
     const type = (await request.allHeaders())["content-type"]
     if (type !== "application/json" || String(Object.keys(body).sort()) !== String(FIELDS[path]) || !UUID.test(String(body.request_id))) {
       this.wrong.push(`${path} ${type} ${text}`)
-      return reply(400, { saved: false, reason: "not the form of the spec" })
+      return reply(say("bad_request"))
     }
+    // The service admits a request by the login it arrives with, however long the reply takes.
+    const admitted = this.canWrite ? this.login : null
     await this.gate
-    if (!this.canWrite) return reply(403, { saved: false, reason: "not allowed" })
-    const [status, result] = this.write(path, text, body)
-    return reply(status, result)
+    return reply(admitted === null ? say("not_allowed") : this.write(path, text, body, admitted))
   }
 
-  /** The value in effect in the form of a saved answer. */
-  private inEffect(path: string, key: string) {
-    const none = { value: null, login: null, at: null, seq: 0, to: null, delivery: null }
+  /** The value in effect, as a 409 names it. */
+  private inEffect(path: string, key: string): Sent {
     if (path === "answer") {
       const answer = this.answers[key]
-      if (!answer) return none
+      if (!answer) return say("conflict_none")
       const { options, text, login, at, seq, to, delivery } = answer
-      return { value: { options, text }, login, at, seq, to, delivery }
+      return say("conflict_answer", { value: { options, text }, login, at, seq, to, delivery })
     }
     const { order, login, at, seq } = this.order
-    return seq ? { value: { order }, login, at, seq, to: "owner-log", delivery: "unconfirmed" } : none
+    return seq ? say("conflict_order", { value: order, login, at, seq }) : say("conflict_none")
   }
 
-  private write(path: string, text: string, body: Record<string, unknown>): [number, object] {
+  private write(path: string, text: string, body: Record<string, unknown>, login: string): Sent {
     const id = `${path} ${body.request_id}`
     const stored = this.rows.get(id)
-    if (stored) return stored.text === text ? [200, stored.reply] : [409, { saved: false, reason: "request_id was used for something else" }]
+    if (stored) return stored.text === text ? stored.reply : say("used")
     const key = String(body.key)
-    if (path === "answer") {
-      const item = this.items.find((i) => i.key === key)
-      if (!item) return [400, { saved: false, reason: "no such item" }]
-      if (digestOf(item) !== body.shown) {
-        const question = { title: item.title, description: item.description, choices: item.choices }
-        return [409, { saved: false, changed: true, question }]
-      }
-      if ((body.options as string[]).length > 1 && !severalAllowed(item)) return [400, { saved: false, reason: "only one option can be chosen" }]
-    }
+    const item = this.items.find((i) => i.key === key)
+    if (path === "answer" && !item) return say("refused_item", { reason: "no such item" })
     const current = path === "answer" ? (this.answers[key] ?? { seq: 0 }) : this.order
-    if (body.replaces !== current.seq) return [409, { saved: false, reason: "replaced meanwhile", ...this.inEffect(path, key) }]
-    const failure = this.fail.shift()
-    if (failure === "refuse") return [502, { saved: false, reason: "the keeper refused" }]
-    if (failure === "unsent") return [504, { saved: false, unknown: true }]
-    if (failure === "gone") return [404, {}]
-    let value: object
-    let to = "owner-log"
+    if (body.replaces !== current.seq) return this.inEffect(path, key)
     if (path === "answer") {
-      const answer = this.answerElsewhere(key, body.options as string[], String(body.text))
-      value = { options: answer.options, text: answer.text }
-      to = answer.to
-    } else {
-      const next = path === "order" ? (body.order as string[]) : (this.previous ?? [])
-      this.saveElsewhere(next)
-      value = { order: next }
+      if (digestOf(item!) !== body.shown) {
+        const { title = null, description = null, choices = null } = item!
+        return say("changed", { question: { title, description, choices } })
+      }
+      if ((body.options as string[]).length > 1 && !severalAllowed(item!)) return say("refused_item", { reason: "the item takes one option" })
     }
-    const result = { saved: true, value, login: this.login, at: AT, seq: this.seq, to, delivery: "unconfirmed" }
+    if (path === "undo" && this.previous === null) return say("nothing_to_undo")
+    const failure = this.fail.shift()
+    if (failure === "refuse") return say("keeper_refused", { reason: "the keeper refused" })
+    if (failure === "unsent") return say("unknown")
+    // Something else than the service answers.
+    if (failure === "gone") return [404, {}]
+    let result: Sent
+    if (path === "answer") {
+      const answer = this.answerElsewhere(key, body.options as string[], String(body.text), { login })
+      const value = { options: answer.options, text: answer.text }
+      result = say("saved_answer", { value, login, at: AT, seq: this.seq, to: answer.to })
+    } else {
+      const next = path === "order" ? (body.order as string[]) : this.previous!
+      this.saveElsewhere(next, login)
+      result = say(path === "order" ? "saved_order" : "undone", { value: next, login, at: AT, seq: this.seq })
+    }
     this.rows.set(id, { text, reply: result })
-    return failure === "lost" ? [504, { saved: false, unknown: true }] : [200, result]
+    return failure === "lost" ? say("unknown") : result
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { dropStored, readStored, storedKeys, writeStored } from "@/lib/useStored"
 import { decisionParts } from "@/model/decisionParts"
 import { isRaw, list, num, raw, str, strings, type Raw } from "./check"
@@ -7,6 +7,17 @@ import type { Option } from "./plan"
 import type { Owner } from "./useOwner"
 
 const PREFIX = "plangraph-ui.answer:"
+
+/** A draft belongs to the viewer who typed it; the viewer is null while none is known. */
+const slotOf = (viewer: string | null, key: string) => JSON.stringify([viewer, key])
+function partsOf(slot: string): [viewer: string | null, key: string] {
+  try {
+    const [viewer, key] = list(JSON.parse(slot))
+    return [str(viewer), str(key) ?? ""]
+  } catch {
+    return [null, ""]
+  }
+}
 
 /** What is chosen and typed and not confirmed yet; the only thing of an answer the tab keeps. */
 export interface Draft {
@@ -41,10 +52,12 @@ export interface Sent {
   description: string
 }
 
-function readDraft(key: string): Draft | null {
+function readDraft(slot: string): Draft | null {
+  const [, key] = partsOf(slot)
+  if (!key) return null
   let value: unknown
   try {
-    value = JSON.parse(readStored(PREFIX + key) ?? "null")
+    value = JSON.parse(readStored(PREFIX + slot) ?? "null")
   } catch {
     return null
   }
@@ -71,24 +84,25 @@ function readDraft(key: string): Draft | null {
 const load = () =>
   new Map(
     storedKeys(PREFIX).flatMap((stored): [string, Draft][] => {
-      const key = stored.slice(PREFIX.length)
-      const draft = readDraft(key)
-      return draft ? [[key, draft]] : []
+      const slot = stored.slice(PREFIX.length)
+      const draft = readDraft(slot)
+      return draft ? [[slot, draft]] : []
     }),
   )
 
 interface Kept {
   drafts: Map<string, Draft>
   statuses: Map<string, AnswerStatus>
-  /** Keys with a request under way. */
+  /** Those with a request under way. */
   busy: Set<string>
 }
 
-/** The answers being given, over all pages: a request goes on when its question is left. */
+/** The answers being given, over all pages: a request goes on when its question is left. All maps go by slot. */
 export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => void) {
   const [kept, setKept] = useState<Kept>(() => ({ drafts: load(), statuses: new Map(), busy: new Set() }))
   const held = useRef(kept)
-  const { note, read, canWrite } = owner
+  const { note, read, canWrite, viewer } = owner
+  const slot = (key: string) => slotOf(viewer, key)
 
   const update = (change: (next: Kept) => void) => {
     const { drafts, statuses, busy } = held.current
@@ -97,47 +111,50 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     held.current = next
     setKept(next)
   }
-  const put = (key: string, draft: Draft | null) => {
-    if (draft) writeStored(PREFIX + key, JSON.stringify(draft))
-    else dropStored(PREFIX + key)
-    update((next) => (draft ? next.drafts.set(key, draft) : next.drafts.delete(key)))
+  const put = (at: string, draft: Draft | null) => {
+    if (draft) writeStored(PREFIX + at, JSON.stringify(draft))
+    else dropStored(PREFIX + at)
+    update((next) => (draft ? next.drafts.set(at, draft) : next.drafts.delete(at)))
   }
-  const mark = (key: string, status: AnswerStatus | null, busy = false) =>
+  const mark = (at: string, status: AnswerStatus | null, busy = false) =>
     update((next) => {
-      if (status) next.statuses.set(key, status)
-      else next.statuses.delete(key)
-      if (busy) next.busy.add(key)
-      else next.busy.delete(key)
+      if (status) next.statuses.set(at, status)
+      else next.statuses.delete(at)
+      if (busy) next.busy.add(at)
+      else next.busy.delete(at)
     })
 
   const send = async (key: string, page?: Sent) => {
-    const draft = held.current.drafts.get(key)
-    if (!draft || held.current.busy.has(key) || !(draft.request || page)) return
-    mark(key, { kind: "saving" }, true)
+    // The reply belongs to the viewer who sent, whoever is there when it comes.
+    const own = slot(key)
+    const draft = held.current.drafts.get(own)
+    if (!draft || held.current.busy.has(own) || !(draft.request || page)) return
+    mark(own, { kind: "saving" }, true)
     const request =
       draft.request ??
       { request_id: crypto.randomUUID(), key, options: page!.options, text: draft.text, replaces: draft.base, shown: await digest(page!.shown) }
     const sent: Draft = { ...draft, request, unsure: true, description: draft.request ? draft.description : page!.description }
-    put(key, sent)
-    const outcome = await saveAnswer(request, { unsure: draft.unsure, onUnknown: () => mark(key, { kind: "unconfirmed" }, true) })
+    put(own, sent)
+    const outcome = await saveAnswer(request, { unsure: draft.unsure, onUnknown: () => mark(own, { kind: "unconfirmed" }, true) })
     if (outcome.kind === "saved") {
       const { login, at, seq, to, delivery } = outcome
       const answer = { options: request.options, text: request.text, login, at, seq, to, delivery, itemChanged: false }
-      note((state) => noteAnswer(state, key, answer))
-      put(key, null)
-      mark(key, null)
+      note(viewer, (state) => noteAnswer(state, key, answer))
+      put(own, null)
+      mark(own, null)
       void read()
     } else if (outcome.kind === "conflict") {
       const held = outcome.inEffect
       if (held?.login && held.at && held.seq !== request.replaces) {
-        const { value, login, at, seq, to, delivery } = held
-        const newer = { options: strings(value.options), text: String(value.text ?? ""), login, at, seq, to, delivery, itemChanged: false }
-        note((state) => noteAnswer(state, key, newer))
-        put(key, { ...sent, unsure: false })
-        return mark(key, { kind: "conflict", answer: newer })
+        const { login, at: since, seq, to, delivery } = held
+        const value = raw(held.value)
+        const newer = { options: strings(value.options), text: String(value.text ?? ""), login, at: since, seq, to, delivery, itemChanged: false }
+        note(viewer, (state) => noteAnswer(state, key, newer))
+        put(own, { ...sent, unsure: false })
+        return mark(own, { kind: "conflict", answer: newer })
       }
-      put(key, { ...draft, base: held?.seq ?? draft.base, request: null, unsure: false })
-      mark(key, { kind: "refused", reason: outcome.reason })
+      put(own, { ...draft, base: held?.seq ?? draft.base, request: null, unsure: false })
+      mark(own, { kind: "refused", reason: outcome.reason })
     } else if (outcome.kind === "changed") {
       learn(key, outcome.question)
       const differs = (str(outcome.question.description) ?? "") !== sent.description
@@ -147,45 +164,59 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
         hadText: !!draft.changed?.hadText || (differs && decisionParts(sent.description).body !== ""),
       }
       // What was chosen may not mean the same now, so it is chosen anew.
-      put(key, { ...sent, options: [], request: null, unsure: false, changed })
-      mark(key, null)
+      put(own, { ...sent, options: [], request: null, unsure: false, changed })
+      mark(own, null)
     } else if (outcome.kind === "refused") {
-      put(key, { ...sent, unsure: false })
-      mark(key, { kind: "refused", reason: outcome.reason })
+      put(own, { ...sent, unsure: false })
+      mark(own, { kind: "refused", reason: outcome.reason })
     } else {
-      mark(key, { kind: "unconfirmed" })
+      mark(own, { kind: "unconfirmed" })
     }
   }
+
+  // What was typed before the viewer was known is theirs, unless they have a draft of their own.
+  useLayoutEffect(() => {
+    if (viewer === null) return
+    for (const [at, draft] of held.current.drafts) {
+      const [by, key] = partsOf(at)
+      if (by !== null || held.current.drafts.has(slot(key))) continue
+      put(at, null)
+      put(slot(key), draft)
+    }
+  }, [viewer])
 
   // After a reload, what was not confirmed is sent again, once.
   const repeated = useRef(false)
   useEffect(() => {
     if (!canWrite || repeated.current) return
     repeated.current = true
-    for (const [key, draft] of held.current.drafts) if (draft.request) void send(key)
+    for (const [at, draft] of held.current.drafts) {
+      const [by, key] = partsOf(at)
+      if (by === viewer && draft.request) void send(key)
+    }
   }, [canWrite])
 
   return {
-    draft: (key: string) => kept.drafts.get(key),
-    status: (key: string) => kept.statuses.get(key),
-    busy: (key: string) => kept.busy.has(key),
+    draft: (key: string) => kept.drafts.get(slot(key)),
+    status: (key: string) => kept.statuses.get(slot(key)),
+    busy: (key: string) => kept.busy.has(slot(key)),
     /** A changed answer is a new request. */
     change: (key: string, options: Option[], text: string) => {
-      const old = held.current.drafts.get(key)
+      const old = held.current.drafts.get(slot(key))
       const base = old?.base ?? owner.state?.answers.get(key)?.seq ?? 0
-      put(key, { options, text, base, request: null, unsure: false, description: "", changed: old?.changed ?? null })
-      mark(key, null)
+      put(slot(key), { options, text, base, request: null, unsure: false, description: "", changed: old?.changed ?? null })
+      mark(slot(key), null)
     },
     save: send,
     replace: (key: string, answer: Answer, page: Sent) => {
-      const draft = held.current.drafts.get(key)
+      const draft = held.current.drafts.get(slot(key))
       if (!draft) return
-      put(key, { ...draft, base: answer.seq, request: null, unsure: false })
+      put(slot(key), { ...draft, base: answer.seq, request: null, unsure: false })
       void send(key, page)
     },
     keep: (key: string) => {
-      put(key, null)
-      mark(key, null)
+      put(slot(key), null)
+      mark(slot(key), null)
     },
   }
 }

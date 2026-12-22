@@ -76,9 +76,15 @@ export async function loadOwnerState(get: Get = fetch): Promise<StateRead> {
   return !result.ok && refused ? { ok: false, reason: "refused" } : result
 }
 
-/** A read that shows a lower number than one already held is older than it and is ignored there. */
+/** Who a state was read for: what one login saw or typed is not shown to another, nor after its right to write ends. */
+export const viewerOf = (state: OwnerState) => JSON.stringify([state.login, state.canWrite])
+
+/**
+ * A read that shows a lower number than one already held is older than it and is ignored there.
+ * Nothing held is kept for another viewer.
+ */
 export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
-  if (!held) return read
+  if (!held || viewerOf(held) !== viewerOf(read)) return read
   const older = read.order.seq < held.order.seq
   const answers = new Map(read.answers)
   for (const [key, answer] of held.answers) {
@@ -116,9 +122,10 @@ export interface UndoRequest {
   replaces: number
 }
 
-/** What a 409 says is saved now: the form of a saved answer, with `seq` 0 and no value when nothing is. */
+/** What a 409 says is saved now, with `seq` 0 and no value when nothing is. */
 export interface InEffect {
-  value: Record<string, unknown>
+  /** `options` and `text` for an answer, the list of the projects for an order. */
+  value: unknown
   login: string | null
   at: string | null
   seq: number
@@ -151,7 +158,7 @@ const UNKNOWN: Outcome = { kind: "unknown" }
 function inEffect(reply: Record<string, unknown>): InEffect | undefined {
   const seq = num(reply.seq)
   if (seq === null) return undefined
-  return { value: raw(reply.value), login: str(reply.login), at: str(reply.at), seq, to: str(reply.to), delivery: delivery(reply.delivery) }
+  return { value: reply.value, login: str(reply.login), at: str(reply.at), seq, to: str(reply.to), delivery: delivery(reply.delivery) }
 }
 
 async function once(path: string, body: string, get: Get, unsure: boolean): Promise<Outcome> {
@@ -169,7 +176,9 @@ async function once(path: string, body: string, get: Get, unsure: boolean): Prom
     return login && at && seq !== null ? { kind: "saved", login, at, seq, to: str(reply.to), delivery: delivery(reply.delivery) } : UNKNOWN
   }
   // After an unknown outcome only the service, which says `saved`, can tell that nothing was saved.
-  if (reply.unknown === true || (unsure && reply.saved !== false)) return UNKNOWN
+  // A login that is not admitted any more is told nothing about the earlier attempt.
+  const shut = response.status === 401 || response.status === 403
+  if (reply.unknown === true || (unsure && (reply.saved !== false || shut))) return UNKNOWN
   const reason = str(reply.reason)
   if (response.status === 409 && reply.changed === true && isRaw(reply.question)) return { kind: "changed", question: reply.question }
   if (response.status === 409) return { kind: "conflict", reason: reason ?? "something else was saved meanwhile", inEffect: inEffect(reply) }
