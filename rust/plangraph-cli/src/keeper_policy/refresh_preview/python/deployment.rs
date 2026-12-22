@@ -66,10 +66,13 @@ impl Python {
         name: &str,
         callback: &'static super::MethodDef,
     ) -> Result<()> {
-        let native = self.scoped_callable(callback, &class.attr(name)?)?;
-        let descriptor = self
-            .module("functools")?
-            .method("partialmethod", &[&native])?;
+        let original = class.attr(name)?;
+        let native = self.scoped_callable(callback, &original)?;
+        let functools = self.module("functools")?;
+        let callable = functools.method("partial", &[&native])?;
+        // The spec hooks bind named Store arguments using the original signature.
+        callable.set("__wrapped__", &original)?;
+        let descriptor = functools.method("partialmethod", &[&callable])?;
         class.set(name, &descriptor)
     }
 }

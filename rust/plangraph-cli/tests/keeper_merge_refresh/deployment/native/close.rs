@@ -68,12 +68,13 @@ fn verified_merge_closes_without_live_deploy_proof() {
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     keeper.db.batch_execute(super::INSTALL).unwrap();
     keeper.start();
-    keeper.post("/v1/create_items", json!({"items":[
-        {"project":"demo","id":"MERGED","title":"Merged","review_tier":"none","done_criteria":"Live: the fixture service runs"},
-        {"project":"demo","id":"UNVERIFIED","title":"Unverified","review_tier":"none"},
-        {"project":"demo","id":"NEXT","title":"Next","depends_on":["MERGED"]},
-        {"project":"demo","id":"WAIT","title":"Wait for rollout","depends_on":["MERGED"],"depends_on_deployed":["MERGED"]}
-    ]}));
+    keeper.define(json!([
+        {"project":"demo","id":"MERGED","title":"Merged","review_tier":"none","evidence_kinds":["decision","commit"],"done_criteria":"Live: the fixture service runs"},
+        {"project":"demo","id":"UNVERIFIED","title":"Unverified","review_tier":"none","evidence_kinds":["decision","commit"],"done_criteria":"Delivery is verified"},
+        {"project":"demo","id":"NEXT","title":"Next","done_criteria":"Follow-up is complete","depends_on":["MERGED"]},
+        {"project":"demo","id":"WAIT","title":"Wait for rollout","done_criteria":"Rollout is verified","depends_on":["MERGED"],"depends_on_deployed":["MERGED"]},
+        {"project":"demo","id":"GOAL","title":"Finish the close exercise","kind":"goal","depends_on":["UNVERIFIED","NEXT","WAIT"]}
+    ]));
     keeper.stop();
     keeper.start();
     assert_eq!(state(&keeper, "demo:MERGED"), "open");
@@ -132,7 +133,7 @@ fn verified_merge_closes_without_live_deploy_proof() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["would_close"], json!({"demo":["demo:MERGED"]}));
     assert_eq!(report["dependency_ready"], json!({"demo":["demo:NEXT"]}));
-    assert_eq!(report["counts_before"]["demo"]["open"], 4);
+    assert_eq!(report["counts_before"]["demo"]["open"], 5);
     assert_eq!(report["counts_after"]["demo"]["done"], 1);
     assert!(report["ready_before_us"].is_number() && report["ready_after_us"].is_number());
     assert_eq!(

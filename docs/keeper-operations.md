@@ -304,6 +304,8 @@ diff work. The `merge_refresh_release_snapshot` record reports the duration
 of the fleet receipt read and coverage indexing, including unavailable hosts.
 When one train part adds a binary entry point and another edits it, the
 snapshot combines their `Deploy:` hosts under the same binary target.
+The compatibility close path sends each part's changed paths and declared
+hosts to `plangraph keeper-policy deploy-part-hosts` and uses the same scope.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`

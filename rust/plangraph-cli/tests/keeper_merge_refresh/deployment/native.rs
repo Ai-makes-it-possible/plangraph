@@ -3,10 +3,7 @@
 mod client;
 #[path = "native/close.rs"]
 mod close;
-#[path = "../../../../test_support/keeper_postgres.rs"]
-mod keeper_postgres;
-
-use super::super::test_python;
+use crate::{keeper_postgres, test_python};
 use plangraph_cli::keeper_deployment_schema::INSTALL;
 use postgres::{Client, NoTls};
 use serde_json::{json, Value};
@@ -224,6 +221,22 @@ impl Keeper {
         assert_eq!(status, 200, "{path}: {body}");
         body
     }
+
+    /// Submit the graph through the authenticated create route with valid fixture briefs.
+    fn define(&self, items: Value) -> Value {
+        self.post("/v1/create_items", json!({"items": fixture_items(items)}))
+    }
+}
+
+/// Keep preview and apply on the same definitions, including the required brief sections.
+fn fixture_items(mut items: Value) -> Value {
+    for item in items.as_array_mut().unwrap() {
+        item["description"] = json!(concat!(
+            "Why: Exercise Keeper lifecycle rules on a disposable graph.\n",
+            "How: Submit the definition and check its lifecycle through Keeper."
+        ));
+    }
+    items
 }
 
 impl Drop for Keeper {
@@ -242,26 +255,39 @@ fn undeployed_view_uses_scoped_obligations_contract_declaration() {
         serde_json::from_slice(&fs::read(root.join("keeper-contract-v1.json")).unwrap()).unwrap();
     let shared = contract["routes"].as_array().unwrap();
     let native = contract["native_routes"].as_array().unwrap();
-    assert_eq!(shared.len() + native.len(), 46);
-    assert_eq!(native.len(), 1);
-    assert_eq!(native[0]["path"], "/v1/undeployed");
-    assert_eq!(native[0]["method"], "GET");
-    assert!(contract["$defs"][native[0]["response"].as_str().unwrap()].is_object());
-    let unique: std::collections::BTreeSet<_> = shared
-        .iter()
-        .chain(native)
-        .map(|route| {
-            (
-                route["method"].as_str().unwrap(),
-                route["path"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(unique.len(), 46);
-    assert!(
-        fs::read_to_string(root.join("keeper-contract-v1-routes.md"))
-            .unwrap()
-            .contains("`GET /v1/undeployed`")
+    use std::collections::BTreeSet;
+    let route_key = |route: &Value| (route["method"].to_string(), route["path"].to_string());
+    assert_eq!(shared.len(), 45);
+    for (method, path) in [
+        ("GET", "/v1/undeployed"),
+        ("POST", "/v1/part_review_context"),
+        ("POST", "/v1/part_review_reconcile"),
+        ("POST", "/v1/part_review_receipts"),
+    ] {
+        assert!(native
+            .iter()
+            .any(|route| route["method"] == method && route["path"] == path));
+    }
+    let docs = fs::read_to_string(root.join("keeper-contract-v1-routes.md")).unwrap();
+    for route in native {
+        let method = route["method"].as_str().unwrap();
+        let path = route["path"].as_str().unwrap();
+        assert!(docs.contains(&format!("`{method} {path}`")));
+        for field in ["request", "response"] {
+            if let Some(name) = route[field].as_str() {
+                assert!(contract["$defs"][name].is_object(), "{path}: {field}");
+            }
+        }
+    }
+    assert_eq!(native.len(), 4);
+    assert_eq!(
+        shared
+            .iter()
+            .chain(native)
+            .map(route_key)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        49
     );
 }
 
@@ -314,31 +340,25 @@ fn undeployed_view_uses_scoped_obligations_native_contract() {
         "--family",
         "fixture",
     ]);
-    let unscoped = keeper.token(&[
-        "add-principal",
-        "empty-reader",
-        "--role",
-        "worker",
-        "--family",
-        "fixture",
-    ]);
+    use sha2::{Digest, Sha256};
+    let unscoped = "fixture-legacy-unscoped";
+    let token_hash = format!("{:x}", Sha256::digest(unscoped.as_bytes()));
+    // Model a legacy null scope at insert time. The auth trigger forbids changing a scope.
+    keeper.db.execute(
+        "INSERT INTO principals(name,role,projects,family,token_sha256,active) VALUES ('empty-reader','worker','null','fixture',$1,1)",
+        &[&token_hash],
+    ).unwrap();
     let denied = keeper.token(&["add-principal", "sweep-reader", "--role", "sweep"]);
-    keeper
-        .db
-        .batch_execute("UPDATE principals SET projects='null' WHERE name='empty-reader'")
-        .unwrap();
     keeper.start();
     // Exercise the new binary before the migration, with the hold in place.
     assert_eq!(
         keeper.get("/v1/ready?fmt=json")["effective_counts"]["completed"],
         0
     );
-    keeper.post(
-        "/v1/create_items",
-        json!({"items":[
-        {"project":"demo","id":"A","title":"Demo"},
-        {"project":"other","id":"A","title":"Other"}]}),
-    );
+    keeper.define(json!([
+        {"project":"demo","id":"A","title":"Demo","kind":"goal"},
+        {"project":"other","id":"A","title":"Other","kind":"goal"}
+    ]));
     assert_eq!(keeper.get("/v1/show/demo:A?fmt=json")["state"], "open");
     assert_eq!(
         keeper.get("/v1/snapshot?fmt=json")["items"]
@@ -407,7 +427,7 @@ fn undeployed_view_uses_scoped_obligations_native_contract() {
     );
     assert_eq!(status, 200);
     assert_eq!(report["items"], 0);
-    let (status, report) = keeper.request("GET", route, Some(&unscoped), Value::Null);
+    let (status, report) = keeper.request("GET", route, Some(unscoped), Value::Null);
     assert_eq!(status, 200);
     assert_eq!(report["items"], 0);
     let (status, refusal) = keeper.request("GET", route, Some(&denied), Value::Null);
@@ -424,10 +444,11 @@ fn deployed_edge_gates_ready_and_claim_yaml_roundtrip() {
     };
     source.db.batch_execute(INSTALL).unwrap();
     source.start();
-    source.post("/v1/create_items", json!({"items":[
-        {"project":"demo","id":"A","title":"Deploy prerequisite"},
-        {"project":"demo","id":"B","title":"Run after deployment","depends_on":["A"],"depends_on_deployed":["A"]}
-    ]}));
+    source.define(json!([
+        {"project":"demo","id":"A","title":"Deploy prerequisite","done_criteria":"Prerequisite is installed"},
+        {"project":"demo","id":"B","title":"Run after deployment","done_criteria":"Dependent runs after install","depends_on":["A"],"depends_on_deployed":["A"]},
+        {"project":"demo","id":"GOAL","title":"Restore graph","kind":"goal","depends_on":["B"]}
+    ]));
     let yaml = source.root.path().join("graph-yaml");
     let admin = |keeper: &Keeper, action: &str, extra: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
@@ -477,13 +498,38 @@ fn deployed_edge_gates_ready_and_claim_through_native_verbs() {
     ]);
     keeper.db.batch_execute(INSTALL).unwrap();
     keeper.start();
-    keeper.post("/v1/create_items", json!({"items":[
-        {"project":"demo","id":"TARGET","title":"Target","owner":"first"},
-        {"project":"other","id":"OTHER","title":"Other","owner":"second"},
-        {"project":"demo","id":"MOVE","title":"Move","depends_on":["TARGET"],"depends_on_deployed":["TARGET"]},
-        {"project":"demo","id":"EDIT","title":"Edit","depends_on":["TARGET"],"estimate_h": 5, "estimate_src":"fixture"},
-        {"project":"demo","id":"TAIL","title":"Tail","depends_on":["EDIT"],"estimate_h": 5, "estimate_src":"fixture"}
-    ]}));
+    let definitions = fixture_items(json!([
+        {"project":"demo","id":"TARGET","title":"Target","owner":"first","done_criteria":"Target is installed"},
+        {"project":"other","id":"OTHER","title":"Other","owner":"second","done_criteria":"Other lane is complete"},
+        {"project":"demo","id":"MOVE","title":"Move","done_criteria":"Rehomed lane is complete","depends_on":["TARGET"],"depends_on_deployed":["TARGET"]},
+        {"project":"demo","id":"EDIT","title":"Edit","done_criteria":"Edited lane is complete","depends_on":["TARGET"],"estimate_h": 5, "estimate_src":"fixture"},
+        {"project":"demo","id":"TAIL","title":"Tail","done_criteria":"Tail lane is complete","depends_on":["EDIT"],"estimate_h": 5, "estimate_src":"fixture"},
+        {"project":"other","id":"GOAL","title":"Finish graph","kind":"goal","depends_on":["OTHER","demo:MOVE","demo:TAIL"]}
+    ]));
+    let preview = keeper.post(
+        "/v1/create_items",
+        json!({"items": definitions, "check": true}),
+    );
+    assert_eq!(
+        preview["checked"],
+        json!([
+            "demo:TARGET",
+            "other:OTHER",
+            "demo:MOVE",
+            "demo:EDIT",
+            "demo:TAIL",
+            "other:GOAL"
+        ])
+    );
+    assert_eq!(
+        keeper
+            .db
+            .query_one("SELECT count(*) FROM items", &[])
+            .unwrap()
+            .get::<_, i64>(0),
+        0
+    );
+    keeper.post("/v1/create_items", json!({"items": definitions}));
     keeper.post(
         "/v1/edit_definition",
         json!({"key":"demo:EDIT","fields":{"depends_on_deployed":["TARGET"]}}),
@@ -496,9 +542,6 @@ fn deployed_edge_gates_ready_and_claim_through_native_verbs() {
         keeper.get("/v1/show/other:MOVE?fmt=json")["depends_on_deployed"],
         json!(["demo:TARGET"])
     );
-    keeper.post("/v1/create_items", json!({"items":[
-        {"project":"other","id":"GOAL","title":"Wait for the move","kind":"goal","depends_on":["MOVE"]}
-    ]}));
     keeper
         .db
         .batch_execute(
@@ -582,12 +625,10 @@ fn deployed_edge_gates_ready_and_claim_through_native_verbs() {
     );
     assert_eq!(status, 200, "{claimed}");
     assert_eq!(claimed["key"], "demo:EDIT");
-    keeper.post(
-        "/v1/create_items",
-        json!({"items":[
-            {"project":"demo","id":"OPERATOR","title":"Operator input","kind":"operator_task"}
-        ]}),
-    );
+    keeper.define(json!([
+        {"project":"demo","id":"OPERATOR","title":"Operator input","kind":"operator_task"},
+        {"project":"demo","id":"OPERATOR-GOAL","title":"Track operator input","kind":"goal","depends_on":["OPERATOR"]}
+    ]));
     let (status, refusal) = keeper.request(
         "POST",
         "/v1/edit_definition",
@@ -601,10 +642,11 @@ fn deployed_edge_gates_ready_and_claim_through_native_verbs() {
         keeper.get("/v1/show/demo:EDIT?fmt=json")["depends_on_deployed"],
         json!(["demo:TARGET"])
     );
-    keeper.post("/v1/create_items", json!({"items":[
-        {"project":"demo","id":"CANCEL","title":"Cancel"},
-        {"project":"demo","id":"BLOCK","title":"Block","depends_on":["CANCEL"],"depends_on_deployed":["CANCEL"]}
-    ]}));
+    keeper.define(json!([
+        {"project":"demo","id":"CANCEL","title":"Cancel","done_criteria":"Cancelled lane is complete"},
+        {"project":"demo","id":"BLOCK","title":"Block","done_criteria":"Blocked lane is complete","depends_on":["CANCEL"],"depends_on_deployed":["CANCEL"]},
+        {"project":"demo","id":"CANCEL-GOAL","title":"Track blocked work","kind":"goal","depends_on":["BLOCK"]}
+    ]));
     keeper.post(
         "/v1/cancel",
         json!({"key":"demo:CANCEL","reason":"fixture cancellation"}),

@@ -1,5 +1,5 @@
 //! Isolated repository and authenticated daemon for Keeper prerequisite tests.
-use super::keeper_postgres;
+use crate::keeper_postgres;
 use crate::test_python::copy_command_env;
 use pg_worker_core::test_process::{self, Child, Streams};
 use postgres::{Client as Db, NoTls};

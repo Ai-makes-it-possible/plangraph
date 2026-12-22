@@ -9,6 +9,9 @@ use std::{
 };
 
 #[cfg(unix)]
+#[path = "../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
+#[cfg(unix)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
 

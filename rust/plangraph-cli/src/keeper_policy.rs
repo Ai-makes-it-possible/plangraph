@@ -152,6 +152,8 @@ pub fn run(args: &[String]) -> i32 {
         }
         Some("batch-merged-prs") => serde_json::from_reader::<_, merged_pr_batch::Request>(input)
             .map(merged_pr_batch::Request::read),
+        Some("deploy-part-hosts") => serde_json::from_reader(input)
+            .map(|parts| json!(deploy_snapshot::part_host_scopes(parts))),
         Some("batch-deploy-snapshot") => {
             return match serde_json::from_reader::<_, deploy_snapshot::Request>(input) {
                 Ok(request) => match request.read() {
@@ -171,7 +173,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
             return 2;
         }
     };
