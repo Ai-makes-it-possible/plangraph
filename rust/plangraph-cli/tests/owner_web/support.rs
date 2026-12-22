@@ -27,6 +27,10 @@ pub enum Fault {
     Lose,
     /// The stored row has another body.
     Alter,
+    /// Another request with this message id and another text stores its row first.
+    Rival,
+    /// The keeper takes the request and does not answer.
+    Block,
 }
 
 #[derive(Default)]
@@ -36,6 +40,9 @@ pub struct Keeper {
     pub aliases: BTreeMap<String, String>,
     pub posts: usize,
     pub fault: Option<Fault>,
+    /// `messages` ignores the message id it is asked for.
+    pub blind: bool,
+    hold: bool,
     parked: Vec<Value>,
 }
 
@@ -64,6 +71,12 @@ impl Keeper {
 
     fn post(&mut self, fields: Value) -> Option<(u16, Value)> {
         self.posts += 1;
+        if matches!(self.fault, Some(Fault::Rival)) {
+            self.fault = None;
+            let mut rival = fields.clone();
+            rival["body"]["text"] = json!("the other request");
+            self.add_row("owner-web", rival);
+        }
         let existing = self.rows.iter().find(|r| r["msg_id"] == fields["msg_id"]);
         if let Some(row) = existing {
             return Some(if row["body"] == fields["body"] {
@@ -85,7 +98,11 @@ impl Keeper {
                 return None;
             }
             Some(Fault::Alter) => stored["body"]["at"] = json!("2000-01-01T00:00:00Z"),
-            None => {}
+            Some(Fault::Block) => {
+                self.hold = true;
+                return None;
+            }
+            Some(Fault::Rival) | None => {}
         }
         self.add_row("owner-web", stored);
         Some((200, json!({"row": self.rows.last()})))
@@ -109,6 +126,7 @@ impl Keeper {
                     .filter(|r| {
                         ["trace_id", "key", "msg_id"]
                             .iter()
+                            .filter(|f| !(self.blind && **f == "msg_id"))
                             .all(|f| query.get(*f).is_none_or(|v| r[*f] == v.as_str()))
                     })
                     .take(1000)
@@ -174,7 +192,15 @@ fn answer_keeper(stream: TcpStream, keeper: &Mutex<Keeper>) {
         .map(|(k, v)| (decode(k), decode(v)))
         .collect();
     let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let reply = keeper.lock().unwrap().reply(path, &query, body);
+    let (reply, hold) = {
+        let mut keeper = keeper.lock().unwrap();
+        let reply = keeper.reply(path, &query, body);
+        (reply, std::mem::take(&mut keeper.hold))
+    };
+    if hold {
+        // Longer than any limit of the service; the connection stays open.
+        std::thread::sleep(Duration::from_secs(40));
+    }
     if let Some((status, value)) = reply {
         let text = value.to_string();
         let _ = write!(

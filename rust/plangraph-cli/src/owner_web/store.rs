@@ -264,6 +264,29 @@ fn check_length<B: Body>(body: &B, sent: &Value) -> Result<(), Reply> {
     }
 }
 
+/// E5: whether an item allows several answers. The field wins when it exists; the keeper
+/// stores none, so one line of the description below `Decision parts:` says it.
+fn several_answers(item: &Value) -> bool {
+    let field = &item["choices"]["multiple"];
+    if !field.is_null() {
+        return field == true;
+    }
+    let description = item["description"].as_str().unwrap_or_default();
+    let mut lines = description.lines().map(str::trim);
+    if !lines.any(|line| line == "Decision parts:") {
+        return false;
+    }
+    let mut values = lines.filter_map(|line| line.strip_prefix("Several answers:"));
+    values.next().map(str::trim) == Some("yes") && values.next().is_none()
+}
+
+/// The form of an item key or of an old name of an item.
+fn is_item_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 /// E5: which answer an item takes.
 fn check_item(item: &Value, options: &[String], text: &str) -> Result<(), &'static str> {
     let state = item["state"].as_str().unwrap_or_default();
@@ -289,7 +312,7 @@ fn check_item(item: &Value, options: &[String], text: &str) -> Result<(), &'stat
     if !done && !options.iter().all(|id| offered.contains(&id.as_str())) {
         return Err("the item has no such option");
     }
-    if options.len() > 1 && item["choices"]["multiple"] != true {
+    if options.len() > 1 && !several_answers(item) {
         return Err("the item takes one option");
     }
     if options.is_empty() && text.trim().is_empty() {
@@ -388,10 +411,12 @@ struct UndoRequest {
     replaces: i64,
 }
 
+fn used() -> Reply {
+    refuse(409, "request_id was used for something else")
+}
+
 /// What one request asks to write, apart from its body.
 struct Write<'a> {
-    path: &'static str,
-    request_id: &'a str,
     key: &'a str,
     to: &'a str,
     replaces: i64,
@@ -422,7 +447,33 @@ impl Session<'_> {
     /// The row with this message id: absent, or present and perhaps not one that counts.
     fn stored<B: Body>(&self, id: &str) -> Result<Option<Option<Row<B>>>, Failure> {
         let response = self.get("messages", &[("msg_id", id)])?;
-        Ok(rows(&response)?.first().map(counting::<B>))
+        let own = rows(&response)?.iter().find(|row| row["msg_id"] == id);
+        Ok(own.map(counting::<B>))
+    }
+
+    /// The item of a key or of an old name.
+    fn item(&self, name: &str) -> Result<Value, Failure> {
+        self.get("show", &[("key", name), ("fmt", "json")])
+    }
+
+    /// Whether a name of a request and the key of a stored row stand for one item. Only an
+    /// old name needs the keeper; a name that no item has stands for none.
+    fn one_item(&self, named: &str, stored: &str) -> Result<bool, Failure> {
+        if named == stored {
+            return Ok(true);
+        }
+        let key = |name: &str| match self.item(name) {
+            Ok(item) => Ok(item["key"].as_str().map(str::to_owned)),
+            Err(Failure::Refused(_)) => Ok(None),
+            Err(lost) => Err(lost),
+        };
+        if !is_item_name(named) {
+            return Ok(false);
+        }
+        let Some(now) = key(named)? else {
+            return Ok(false);
+        };
+        Ok(key(stored)? == Some(now))
     }
 
     /// `saved: true` only for the row that is in effect.
@@ -437,22 +488,34 @@ impl Session<'_> {
         }
     }
 
-    /// E7 and E8: look for this request's own row first; else write once and read back.
+    /// E7: the message id of a request.
+    fn id(&self, path: &str, request_id: &str) -> Result<String, Reply> {
+        check_request_id(request_id)?;
+        Ok(message_id(&self.config.token, path, request_id))
+    }
+
+    /// E7: the reply to a request whose id has a row already; `None` when it has none.
     /// `same` tells whether a stored row holds what was submitted.
+    fn repeat<B: Body>(
+        &self,
+        id: &str,
+        same: &impl Fn(&Row<B>) -> Result<bool, Failure>,
+    ) -> Result<Option<Reply>, Reply> {
+        match self.stored::<B>(id)? {
+            None => Ok(None),
+            Some(Some(row)) if same(&row)? => self.judge(row).map(Some),
+            Some(_) => Err(used()),
+        }
+    }
+
+    /// E7 and E8 for a request without a row: write once and read back.
     fn write<B: Body>(
         &self,
+        id: &str,
         write: Write,
-        same: impl Fn(&Row<B>) -> bool,
+        same: impl Fn(&Row<B>) -> Result<bool, Failure>,
         build: impl FnOnce(Option<Row<B>>) -> Result<B, Reply>,
     ) -> Result<Reply, Reply> {
-        check_request_id(write.request_id)?;
-        let id = message_id(&self.config.token, write.path, write.request_id);
-        if let Some(stored) = self.stored::<B>(&id)? {
-            return match stored.filter(|row| same(row)) {
-                Some(row) => self.judge(row),
-                None => Err(refuse(409, "request_id was used for something else")),
-            };
-        }
         let current = self.current::<B>(write.key)?;
         if current.as_ref().map_or(0, |row| row.seq) != write.replaces {
             return Err(conflict(current));
@@ -468,10 +531,11 @@ impl Session<'_> {
             Err(Failure::Refused(reason)) => Some(reason),
             Err(lost) => return Err(lost.into()),
         };
-        match (self.stored::<B>(&id)?, refused) {
+        match (self.stored::<B>(id)?, refused) {
             // Two requests with one id can race; the keeper refuses the second writer.
-            (Some(Some(row)), Some(_)) if same(&row) => self.judge(row),
-            (_, Some(reason)) => Err(Failure::Refused(reason).into()),
+            (Some(Some(row)), Some(_)) if same(&row)? => self.judge(row),
+            (Some(_), Some(_)) => Err(used()),
+            (None, Some(reason)) => Err(Failure::Refused(reason).into()),
             (Some(Some(row)), None)
                 if row.to == write.to && row.key == write.key && row.body == body =>
             {
@@ -539,34 +603,32 @@ impl Session<'_> {
         ))
     }
 
-    /// E5: read the item, which resolves an old name, and save under its canonical key.
+    /// E5: after E7, read the item, which resolves an old name, and save under its key.
     fn answer(&self, body: &[u8]) -> Result<Reply, Reply> {
         let request: AnswerRequest = parse(body)?;
-        let named = &request.key;
-        if named.is_empty()
-            || named.len() > 200
-            || named.chars().any(|c| c.is_control() || c.is_whitespace())
-        {
+        let id = self.id("/next/api/answer", &request.request_id)?;
+        let same = |row: &Row<AnswerBody>| {
+            Ok(row.body.options == request.options
+                && row.body.text == request.text
+                && row.body.replaces == request.replaces
+                && self.one_item(&request.key, &row.key)?)
+        };
+        if let Some(reply) = self.repeat(&id, &same)? {
+            return Ok(reply);
+        }
+        if !is_item_name(&request.key) {
             return Err(refuse(422, "no such item"));
         }
-        let item = self.get("show", &[("key", named), ("fmt", "json")])?;
+        let item = self.item(&request.key)?;
         let (Some(key), Some(epoch)) = (item["key"].as_str(), item["epoch"].as_i64()) else {
             return Err(Failure::Transport("the keeper returned no item".into()).into());
         };
         let write = Write {
-            path: "/next/api/answer",
-            request_id: &request.request_id,
             key,
             to: self.config.receiver(key),
             replaces: request.replaces,
         };
-        let same = |row: &Row<AnswerBody>| {
-            row.key == key
-                && row.body.options == request.options
-                && row.body.text == request.text
-                && row.body.replaces == request.replaces
-        };
-        self.write(write, same, |_| {
+        self.write(&id, write, same, |_| {
             check_item(&item, &request.options, &request.text)
                 .map_err(|reason| refuse(422, reason))?;
             Ok(AnswerBody {
@@ -607,19 +669,21 @@ impl Session<'_> {
     fn order(&self, body: &[u8]) -> Result<Reply, Reply> {
         let request: OrderRequest = parse(body)?;
         check_order(&request.order).map_err(|reason| refuse(422, reason))?;
+        let id = self.id("/next/api/order", &request.request_id)?;
         let write = Write {
-            path: "/next/api/order",
-            request_id: &request.request_id,
             key: "",
             to: ORDER_TO,
             replaces: request.replaces,
         };
         let same = |row: &Row<OrderBody>| {
-            row.body.undo_of.is_none()
+            Ok(row.body.undo_of.is_none()
                 && row.body.order == request.order
-                && row.body.replaces == request.replaces
+                && row.body.replaces == request.replaces)
         };
-        self.write(write, same, |current| {
+        if let Some(reply) = self.repeat(&id, &same)? {
+            return Ok(reply);
+        }
+        self.write(&id, write, same, |current| {
             let previous =
                 current.map_or_else(|| self.config.start_order.clone(), |row| row.body.order);
             Ok(self.order_body(request.order.clone(), request.replaces, previous, None))
@@ -629,17 +693,19 @@ impl Session<'_> {
     /// Write the order that was in force before, as a new message.
     fn undo(&self, body: &[u8]) -> Result<Reply, Reply> {
         let request: UndoRequest = parse(body)?;
+        let id = self.id("/next/api/undo", &request.request_id)?;
         let write = Write {
-            path: "/next/api/undo",
-            request_id: &request.request_id,
             key: "",
             to: ORDER_TO,
             replaces: request.replaces,
         };
         let same = |row: &Row<OrderBody>| {
-            row.body.undo_of.is_some() && row.body.replaces == request.replaces
+            Ok(row.body.undo_of.is_some() && row.body.replaces == request.replaces)
         };
-        self.write(write, same, |current| {
+        if let Some(reply) = self.repeat(&id, &same)? {
+            return Ok(reply);
+        }
+        self.write(&id, write, same, |current| {
             let current = current.ok_or_else(|| refuse(422, "there is no saved order to undo"))?;
             let (order, previous) = (current.body.previous, current.body.order);
             Ok(self.order_body(order, request.replaces, previous, Some(current.seq)))

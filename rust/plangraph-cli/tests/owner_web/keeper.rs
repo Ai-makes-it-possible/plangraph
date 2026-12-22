@@ -141,8 +141,12 @@ fn real_keeper_round_trip() {
         json!({"options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]});
     // The keeper refuses a plan whose items have no path to a goal item.
     let mut goal = item("GOAL", "goal");
-    goal["depends_on"] = json!(["demo:ASK", "demo:LANE"]);
-    let items = json!({"items": [goal, question, item("LANE", "lane")]});
+    goal["depends_on"] = json!(["demo:ASK", "demo:LANE", "demo:MANY"]);
+    // The keeper has no field for several answers; the description says it.
+    let mut many = item("MANY", "question");
+    many["choices"] = question["choices"].clone();
+    many["description"] = json!("Why: pick\nDecision parts:\nSeveral answers: yes");
+    let items = json!({"items": [goal, question, many, item("LANE", "lane")]});
     let (status, body) = keeper.call("router", "create_items", Some(&items));
     assert_eq!(status, 200, "{body}");
 
@@ -156,6 +160,11 @@ fn real_keeper_round_trip() {
     std::thread::spawn(move || serve(listener, config, own_uid).unwrap());
     let web = |request: Request| send(&socket, &request).unwrap();
     let state = || web(Request::get("/next/api/state"));
+
+    let (status, both) = web(answer(7, "demo:MANY", &["yes", "no"], "", 0));
+    assert_eq!((status, &both["saved"]), (200, &json!(true)), "{both}");
+    let (status, two) = web(answer(8, "demo:ASK", &["yes", "no"], "", 0));
+    assert_eq!(status, 422, "{two}");
 
     let (status, saved) = web(answer(1, "demo:ASK", &["yes"], "", 0));
     assert_eq!((status, &saved["saved"]), (200, &json!(true)), "{saved}");
@@ -175,7 +184,7 @@ fn real_keeper_round_trip() {
     assert_eq!(read["answers"]["demo:ASK"]["item_changed"], false, "{read}");
 
     let listed = printed(&keeper.owner(root, "router", &["answers", "--json"]));
-    assert_eq!(listed["answers"][0]["options"], json!(["yes"]), "{listed}");
+    assert_eq!(listed["answers"][1]["options"], json!(["yes"]), "{listed}");
     let number = seq.to_string();
     let take = ["answers", "--take", &number, "--json"];
     let refused = keeper.owner(root, "router", &take);

@@ -15,6 +15,7 @@ use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 const HEADER_MAX: usize = 8 * 1024;
@@ -130,7 +131,9 @@ async fn respond(
             return send(store::refuse(status, reason));
         }
     };
-    let deadline = (started + REQUEST_LIMIT - SEND_TIME).into_std();
+    // The work ends before the connection does, so a blocked worker still gets an answer.
+    let limit = started + REQUEST_LIMIT - SEND_TIME;
+    let deadline = limit.into_std();
     let work = tokio::task::spawn_blocking(move || {
         store::handle(
             &service.config,
@@ -141,7 +144,15 @@ async fn respond(
             &body,
         )
     });
-    send(work.await.unwrap_or_else(|_| store::unknown()))
+    send(answer_by(limit, work).await)
+}
+
+/// The worker's answer, or `unknown` when it has not ended by `limit`; it may still write.
+async fn answer_by(limit: Instant, work: JoinHandle<Reply>) -> Reply {
+    match tokio::time::timeout_at(limit, work).await {
+        Ok(Ok(reply)) => reply,
+        _ => store::unknown(),
+    }
 }
 
 /// The one value of a header; `None` when it is absent, repeated or unreadable.
@@ -210,4 +221,31 @@ fn send(Reply(status, body): Reply) -> Response<Full<Bytes>> {
     headers.insert(CONTENT_TYPE, "application/json".parse().expect("a header"));
     headers.insert(CACHE_CONTROL, "no-store".parse().expect("a header"));
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_blocked_worker_ends_in_unknown() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let reply = runtime.block_on(async {
+            let work = tokio::task::spawn_blocking(move || {
+                let _ = blocked.recv_timeout(Duration::from_secs(5));
+                store::refuse(200, "late")
+            });
+            answer_by(Instant::now() + Duration::from_millis(50), work).await
+        });
+        drop(release);
+        assert_eq!(
+            (reply.0, reply.1),
+            (504, json!({"saved": false, "unknown": true}))
+        );
+    }
 }

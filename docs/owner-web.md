@@ -84,4 +84,5 @@ steps and live checks are in `deploy/keeper-proxy/README.md`.
   the socket, so the home folder of the service's account stays closed to other accounts.
 - An answer stays under the key it was given for; after a rename of the item the page shows the question as
   unanswered.
-- `choices.multiple` allows several options only once the keeper stores that field.
+- The keeper stores no `choices.multiple`. A question takes several options when its description has the line
+  `Decision parts:` and below it, on a line of its own, `Several answers: yes`.

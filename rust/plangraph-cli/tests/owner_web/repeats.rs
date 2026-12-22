@@ -1,0 +1,124 @@
+//! A request that comes again, a keeper that misbehaves and items with several answers.
+use super::support::{answer, Fault, Web};
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+const USED: &str = "request_id was used for something else";
+
+#[test]
+fn a_repeat_is_answered_from_its_stored_row() {
+    let web = Web::new();
+    web.keeper()
+        .aliases
+        .insert("demo:OLD".into(), "demo:ASK".into());
+    assert_eq!(web.answer(1, "demo:OLD", &["a"], "", 0).0, 200);
+    let repeat = |key: &str| {
+        let (status, body) = web.answer(1, key, &["a"], "", 0);
+        assert_eq!(
+            (status, &body["saved"], &body["seq"]),
+            (200, &json!(true), &json!(1)),
+            "{key}: {body}"
+        );
+    };
+    repeat("demo:OLD");
+
+    // The item moves to another name.
+    {
+        let mut keeper = web.keeper();
+        let item = keeper.items.remove("demo:ASK").unwrap();
+        keeper.item("demo:NEW", "question", item["choices"].clone());
+        keeper.items.get_mut("demo:NEW").unwrap()["key"] = json!("demo:NEW");
+        for old in ["demo:ASK", "demo:OLD"] {
+            keeper.aliases.insert(old.into(), "demo:NEW".into());
+        }
+    }
+    repeat("demo:ASK");
+    repeat("demo:OLD");
+
+    // The lookup of the item fails.
+    web.keeper().items.clear();
+    repeat("demo:ASK");
+
+    // Other content under the same id, also for an item that does not exist.
+    for other in [
+        answer(1, "demo:NONE", &["a"], "", 0),
+        answer(1, "demo:ASK", &["b"], "", 0),
+        answer(1, "", &["a"], "", 0),
+    ] {
+        let (status, body) = web.send(&other);
+        assert_eq!((status, &body["reason"]), (409, &json!(USED)), "{body}");
+    }
+    assert_eq!(web.keeper().posts, 1);
+}
+
+#[test]
+fn a_second_writer_of_one_request_id_gets_409() {
+    let web = Web::new();
+    web.keeper().fault = Some(Fault::Rival);
+    let (status, body) = web.answer(1, "demo:ASK", &["a"], "mine", 0);
+    assert_eq!((status, &body["reason"]), (409, &json!(USED)), "{body}");
+}
+
+#[test]
+fn a_row_of_another_request_is_not_read_back() {
+    let web = Web::new();
+    assert_eq!(web.answer(1, "demo:ASK", &["a"], "", 0).0, 200);
+    web.keeper().blind = true;
+    let (status, body) = web.answer(2, "demo:ASK", &["a"], "", 0);
+    assert_eq!(
+        (status, &body["saved"]),
+        (409, &json!(false)),
+        "the row of request 1: {body}"
+    );
+    web.keeper().fault = Some(Fault::Lose);
+    let (status, body) = web.answer(3, "demo:ASK", &["b"], "", 1);
+    assert_eq!((status, &body["unknown"]), (504, &json!(true)), "{body}");
+    let (status, body) = web.answer(4, "demo:ASK", &["b"], "", 1);
+    assert_eq!((status, &body["saved"]), (200, &json!(true)), "{body}");
+}
+
+#[test]
+fn a_blocked_keeper_ends_in_unknown() {
+    let web = Web::new();
+    web.keeper().fault = Some(Fault::Block);
+    let started = Instant::now();
+    let reply = web.answer(1, "demo:ASK", &["a"], "", 0);
+    assert_eq!(reply, (504, json!({"saved": false, "unknown": true})));
+    assert!(started.elapsed() < Duration::from_secs(15), "{reply:?}");
+}
+
+#[test]
+fn several_answers_need_the_field_or_the_line() {
+    let web = Web::new();
+    let options = json!([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]);
+    let yes = "Why: x\nDecision parts:\n  Kind: pick\n  Several answers: yes\n";
+    let cases = [
+        (yes, None, 200),
+        ("Decision parts:\nSeveral answers: yes", None, 200),
+        (yes, Some(false), 422),
+        ("Decision parts:\nSeveral answers: no", None, 422),
+        ("Decision parts:\nSeveral answers: Yes please", None, 422),
+        (
+            "Decision parts:\nSeveral answers: yes\nSeveral answers: yes",
+            None,
+            422,
+        ),
+        ("Several answers: yes\nDecision parts:\n", None, 422),
+        ("Several answers: yes", None, 422),
+        ("", Some(true), 200),
+    ];
+    for (number, (description, field, expected)) in cases.into_iter().enumerate() {
+        let key = format!("demo:M{number}");
+        let mut choices = json!({"options": options});
+        if let Some(field) = field {
+            choices["multiple"] = json!(field);
+        }
+        {
+            let mut keeper = web.keeper();
+            keeper.item(&key, "question", choices);
+            keeper.items.get_mut(&key).unwrap()["description"] = json!(description);
+        }
+        let (status, body) = web.answer(10 + number as u64, &key, &["a", "b"], "", 0);
+        assert_eq!(status, expected, "{description:?} {field:?}: {body}");
+    }
+}

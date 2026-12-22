@@ -7,6 +7,8 @@ mod doors;
 mod keeper;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+#[path = "owner_web/repeats.rs"]
+mod repeats;
 #[path = "owner_web/saves.rs"]
 mod saves;
 #[path = "owner_web/support.rs"]
