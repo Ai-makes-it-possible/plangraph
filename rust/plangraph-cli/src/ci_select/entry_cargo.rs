@@ -181,9 +181,18 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let changed = ["rust/.config/nextest.toml".to_owned()];
         let commands = rust_plan(&root, &changed).unwrap();
-        assert!(commands[0]
-            .windows(2)
-            .any(|pair| pair == ["-p", "plangraph-cli"]));
+        let manifest = |path: &str| -> toml::Table {
+            let file = root.join(path).join("Cargo.toml");
+            toml::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+        };
+        for member in manifest("rust")["workspace"]["members"].as_array().unwrap() {
+            let package = manifest(&format!("rust/{}", member.as_str().unwrap()));
+            let name = package["package"]["name"].as_str().unwrap();
+            assert!(
+                commands[0].windows(2).any(|pair| pair == ["-p", name]),
+                "{name}"
+            );
+        }
         assert!(
             super::super::selection::select(&changed)[2],
             "rust is selected"

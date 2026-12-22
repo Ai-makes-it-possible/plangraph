@@ -581,9 +581,9 @@ replaces the older run of that pull request, and `ci-gate` does not start in a
 cancelled pull request run; in every other run it starts whatever its needed
 jobs did.
 
-Both Cargo workspaces hand `rust/.config/nextest.toml` to nextest. The test
-`nextest_config` of `plangraph-cli` fails when either refuses it, and a change to
-that file selects every workspace package.
+Both Cargo workspaces hand `rust/.config/nextest.toml` to nextest, so its
+filters name tests only. The test `nextest_config` of `plangraph-cli` refuses any
+other predicate, and a change to that file selects every workspace package.
 
 ## Python dependencies
 

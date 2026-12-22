@@ -1,5 +1,5 @@
 //! One build of the head per artifact, checked by job output before use; small checks in one job.
-use super::expressions::{evaluate, truthy};
+use super::expressions::step_runs;
 use super::gate_outcomes::{gate, green_needs};
 use super::{jobs, load, needs, step_named, steps, workflow, Command, Value};
 use serde_json::json;
@@ -249,12 +249,11 @@ fn every_archive_is_checked_against_the_job_output_before_its_first_use() {
         for shard in 0..4 {
             let lookup = |key: &str| match key {
                 "matrix.shard" => json!(shard),
+                "success()" | "always()" => json!(true),
+                "cancelled()" | "failure()" => json!(false),
                 _ => Value::Null,
             };
-            let runs = |step: &&Value| {
-                let condition = step["if"].as_str();
-                condition.is_none_or(|text| truthy(&evaluate(text, &lookup)))
-            };
+            let runs = |step: &&Value| step_runs(step["if"].as_str(), &lookup);
             let reads = |step: &&Value| step["name"] != name && script(step).contains(archive);
             if list.iter().filter(|step| reads(step)).any(runs) {
                 assert!(

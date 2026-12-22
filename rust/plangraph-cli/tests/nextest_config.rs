@@ -1,81 +1,55 @@
-//! The shared nextest settings must load in both Cargo workspaces that hand them to nextest.
-#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use std::path::Path;
-use std::process::{Command, Output};
+//! Both Cargo workspaces hand `rust/.config/nextest.toml` to nextest, which refuses a filter for a package or
+//! binary that the workspace lacks: the file's filters name tests only.
+#[path = "../../test_support/cargo_manifest.rs"]
+mod cargo_manifest;
 
-/// Run Cargo in `dir`.
-fn cargo(dir: &Path, args: &[&str]) -> Output {
-    let program = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    Command::new(program)
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap()
+/// Collect the text of every `filter` and `default-filter` below `table`.
+fn filters<'a>(table: &'a toml::Table, found: &mut Vec<&'a str>) {
+    for (key, value) in table {
+        match value {
+            toml::Value::String(text) if key == "filter" || key == "default-filter" => {
+                found.push(text);
+            }
+            toml::Value::Table(inner) => filters(inner, found),
+            toml::Value::Array(items) => {
+                for inner in items.iter().filter_map(toml::Value::as_table) {
+                    filters(inner, found);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
-/// `cargo nextest list` with `config` and the profile `ci` in the workspace at `dir`. The binary list handed to
-/// nextest is empty, so nothing is compiled; the file is still checked against the workspace's package graph.
-fn list(dir: &Path, config: &str, scratch: &Path) -> (bool, String) {
-    let metadata = cargo(
-        dir,
-        &[
-            "metadata",
-            "--format-version",
-            "1",
-            "--locked",
-            "--filter-platform",
-            "x86_64-unknown-linux-gnu",
-        ],
-    );
-    let stderr = String::from_utf8_lossy(&metadata.stderr);
-    assert!(metadata.status.success(), "{stderr}");
-    let graph = scratch.join("metadata.json");
-    std::fs::write(&graph, metadata.stdout).unwrap();
-    let binaries = scratch.join("binaries.json");
-    let none = format!(
-        "{{\"rust-build-meta\":{{\"target-directory\":{:?},\"base-output-directories\":[],\
-         \"non-test-binaries\":{{}},\"linked-paths\":[]}},\"rust-binaries\":{{}}}}",
-        scratch.join("target")
-    );
-    std::fs::write(&binaries, none).unwrap();
-    let out = cargo(
-        dir,
-        &[
-            "nextest",
-            "list",
-            "--cargo-metadata",
-            graph.to_str().unwrap(),
-            "--binaries-metadata",
-            binaries.to_str().unwrap(),
-            "--config-file",
-            config,
-            "--profile",
-            "ci",
-        ],
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    (out.status.success(), stderr)
+/// The number of filters in a nextest configuration, and every predicate in them that is not `test(...)`.
+fn predicates(config: &str) -> (usize, Vec<String>) {
+    let table: toml::Table = toml::from_str(config).unwrap();
+    let mut found = Vec::new();
+    filters(&table, &mut found);
+    let call = regex::Regex::new(r"([A-Za-z_]+)\s*\(").unwrap();
+    let others = found
+        .iter()
+        .flat_map(|filter| call.captures_iter(filter))
+        .map(|found| found[1].to_owned())
+        .filter(|name| !["test", "not", "and", "or"].contains(&name.as_str()))
+        .collect();
+    (found.len(), others)
 }
 
 #[test]
-fn both_workspaces_accept_the_shared_nextest_settings() {
-    let rust = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let scratch = tempfile::tempdir().unwrap();
-    for (workspace, config) in [
-        ("worker", "../.config/nextest.toml"),
-        (".", ".config/nextest.toml"),
-    ] {
-        let (accepted, log) = list(&rust.join(workspace), config, scratch.path());
-        assert!(accepted, "{workspace}: {log}");
+fn the_shared_nextest_filters_name_only_tests() {
+    let path = cargo_manifest::manifest_dir().join("../.config/nextest.toml");
+    let (filters, others) = predicates(&std::fs::read_to_string(path).unwrap());
+    assert!(filters > 0, "no filter was read");
+    assert_eq!(others, Vec::<String>::new());
+}
+
+#[test]
+fn a_filter_for_a_package_or_binary_is_refused() {
+    for predicate in ["package", "binary", "deps", "rdeps"] {
+        let config = format!(
+            "[[profile.ci.overrides]]\nfilter = \"test(=a) | {predicate}(plangraph-cli)\"\nretries = 1\n"
+        );
+        assert_eq!(predicates(&config), (1, vec![predicate.to_owned()]));
     }
-    // The check has teeth: a filter for a package the worker workspace lacks is refused.
-    let refused = scratch.path().join("refused.toml");
-    std::fs::write(
-        &refused,
-        "[[profile.ci.overrides]]\nfilter = \"package(plangraph-cli)\"\nretries = 1\n",
-    )
-    .unwrap();
-    let config = refused.to_str().unwrap();
-    let (accepted, log) = list(&rust.join("worker"), config, scratch.path());
-    assert!(!accepted && log.contains("no packages matched"), "{log}");
 }

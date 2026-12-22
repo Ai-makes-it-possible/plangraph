@@ -166,6 +166,23 @@ fn the_workflow_event_and_binding_are_pinned() {
     assert_eq!(codes(&e), ["tier_unknown"]);
 }
 
+/// Evidence that carries its own job list for a changed workflow is refused, also under a grant for this head.
+#[test]
+fn a_granted_workflow_change_is_still_judged_by_the_pinned_definition() {
+    let mut e = green();
+    e.ci.workflow_sha256 = "0".repeat(64);
+    e.changed_paths.push(WORKFLOW_PATH.into());
+    e.grants.push(Grant {
+        d_id: "D-7".into(),
+        prefix: ".github/workflows/".into(),
+        head: HEAD.into(),
+    });
+    let mut record = serde_json::to_value(&e).unwrap();
+    record["ci"]["candidate_matrix"] = serde_json::to_value(&pins().matrix).unwrap();
+    let e: Evidence = serde_json::from_value(record).unwrap();
+    assert_eq!(codes(&e), ["workflow_unpinned"]);
+}
+
 #[test]
 fn approval_and_delta_acceptance_are_bound_to_the_exact_head() {
     let mut e = green();

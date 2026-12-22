@@ -5,11 +5,18 @@ use serde_json::json;
 
 /// Split an expression into names, literals and operators.
 fn tokens(text: &str) -> Vec<String> {
-    let pattern = regex::Regex::new(r"\|\||&&|==|!=|[!()<]|'[^']*'|[A-Za-z0-9_.*-]+").unwrap();
-    pattern
-        .find_iter(text)
-        .map(|m| m.as_str().to_owned())
-        .collect()
+    let pattern = regex::Regex::new(r"\s+|\|\||&&|==|!=|[!()<]|'[^']*'|[A-Za-z0-9_.*-]+").unwrap();
+    let mut end = 0;
+    let mut found = Vec::new();
+    for part in pattern.find_iter(text) {
+        assert_eq!(part.start(), end, "unknown operator: {text}");
+        end = part.end();
+        if !part.as_str().trim().is_empty() {
+            found.push(part.as_str().to_owned());
+        }
+    }
+    assert_eq!(end, text.len(), "unknown operator: {text}");
+    found
 }
 
 /// Whether Actions takes a value as true.
@@ -117,6 +124,18 @@ pub(super) fn evaluate(expression: &str, lookup: &dyn Fn(&str) -> Value) -> Valu
     value
 }
 
+/// Whether Actions runs a step: a condition without a status function also requires `success()`.
+pub(super) fn step_runs(condition: Option<&str>, lookup: &dyn Fn(&str) -> Value) -> bool {
+    let succeeded = || truthy(&lookup("success()"));
+    let Some(condition) = condition else {
+        return succeeded();
+    };
+    let states_status = ["success()", "failure()", "always()", "cancelled()"]
+        .iter()
+        .any(|function| condition.contains(function));
+    (states_status || succeeded()) && truthy(&evaluate(condition, lookup))
+}
+
 /// Fill every `${{ }}` of a template the way Actions writes a value into a string.
 pub(super) fn render(template: &str, lookup: &dyn Fn(&str) -> Value) -> String {
     let pattern = regex::Regex::new(r"\$\{\{.*?\}\}").unwrap();
@@ -211,8 +230,11 @@ fn the_migration_fallback_runs_after_a_failed_step() {
         "needs.select.outputs.full" => json!("true"),
         _ => Value::Null,
     };
-    assert!(truthy(&evaluate(
-        step["if"].as_str().unwrap(),
-        &after_failure
-    )));
+    assert!(step_runs(step["if"].as_str(), &after_failure));
+}
+
+#[test]
+#[should_panic(expected = "unknown operator")]
+fn an_operator_the_evaluator_does_not_know_is_an_error() {
+    evaluate("matrix.shard <= 2", &|_| Value::Null);
 }

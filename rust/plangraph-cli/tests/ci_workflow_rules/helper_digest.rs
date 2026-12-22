@@ -116,8 +116,17 @@ fn a_producer_that_cannot_read_its_files_states_no_digest() {
     ] {
         std::fs::write(&output, "").unwrap();
         let step = step_named(&wf["jobs"][job], name).unwrap();
-        // `shell: bash` runs a step with these options.
-        let script = format!("set -eo pipefail\n{}", script(step));
+        let shell = step["shell"]
+            .as_str()
+            .or_else(|| wf["jobs"][job]["defaults"]["run"]["shell"].as_str())
+            .or_else(|| wf["defaults"]["run"]["shell"].as_str());
+        // Actions runs `shell: bash` with pipefail, and a step that names no shell with `-e` only.
+        let options = match shell {
+            Some("bash") => "set -eo pipefail",
+            None => "set -e",
+            other => panic!("{job}: shell {other:?}"),
+        };
+        let script = format!("{options}\n{}", script(step));
         let (passed, _, _) = bash(
             &script,
             dir.path(),
