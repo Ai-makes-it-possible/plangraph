@@ -1,4 +1,4 @@
-mod delivery;
+pub(in crate::keeper_policy::refresh_preview) mod delivery;
 mod release;
 mod trace;
 mod warming;

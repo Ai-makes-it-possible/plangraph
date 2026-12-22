@@ -1,26 +1,13 @@
 //! Resolve the show context before computing the displayed commit's merge proof.
 use super::{cache, get, put};
-use crate::keeper_policy::refresh_preview::claim_landings::{sha, spec_hint};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
 use super::super::{batch::invoke, Object, Python, Raw, Result};
 
-/// Reuse the trailer and revert lookup with merge annotation disabled in its private globals.
-pub(super) fn candidate_reader(py: &Python) -> Result<Object<'_>> {
-    let original = py
-        .module("plangraph.keeper.context_sources")?
-        .attr("plan_item_commits")?;
-    let globals = original.attr("__globals__")?.method("copy", &[])?;
-    let none = py.module("builtins")?.attr("None")?;
-    put(py, &globals, "_merge_of", &py.select_page(&none)?)?;
-    py.module("types")?
-        .method("FunctionType", &[&original.attr("__code__")?, &globals])
-}
-
 /// Retain lane lookups and the raw delivery metadata shape used by show and brief.
-pub(super) unsafe extern "C" fn work(payload: Raw, args: Raw) -> Raw {
-    invoke(payload, args, |py, payload, args| {
+pub(super) unsafe extern "C" fn work(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
         let store = args.tuple_at(0)?;
         let item = args.tuple_at(1)?;
         let fetch = args.tuple_at(2)?;
@@ -38,22 +25,17 @@ pub(super) unsafe extern "C" fn work(payload: Raw, args: Raw) -> Raw {
         let repo_ref = sources.method("_repo_ref", &[&git, &project])?;
         let repo = repo_ref.tuple_at(0)?;
         let Some(path) = repo.decode_json::<Option<PathBuf>>()? else {
-            return payload
-                .tuple_at(0)?
-                .call_preserving_error(&[&store, &item, &fetch, &fresh], || Ok(()));
+            return original.call_preserving_error(&[&store, &item, &fetch, &fresh], || Ok(()));
         };
         let reference = repo_ref.tuple_at(1)?;
         let timing = py.module("plangraph.keeper.timing")?;
         let manager = timing.method("outside_request_lock", &[])?;
         py.with(&manager, |_| {
             let none = builtins.attr("None")?;
-            let reader = payload.tuple_at(1)?;
-            let candidates = reader.call(
-                &[&git, &project, &key],
-                &[("fetch", &fetch), ("limit", &none), ("head", &none)],
+            let commits = read_pinned(
+                py, &sources, &git, &repo, &reference, &project, &key, &fetch,
             )?;
             let result = py.dict()?;
-            let commits = candidates.decode_json::<Option<Vec<Value>>>()?;
             if let Some(commits) = commits {
                 let key = py.decode(&key)?;
                 let limit = sources.attr("COMMIT_LIMIT")?.decode_json::<usize>()?;
@@ -67,20 +49,12 @@ pub(super) unsafe extern "C" fn work(payload: Raw, args: Raw) -> Raw {
                 )?;
                 let mut shown = projection.deliveries.remove(&key).unwrap_or_default();
                 shown.truncate(limit);
-                if let Some(commit) = shown.first_mut() {
-                    if let Some(id) = sha(commit) {
-                        let merge = sources
-                            .method("_merge_of", &[&git, &repo, &reference, &py.text(id)?])?
-                            .decode_json::<Option<Value>>()?;
-                        if let Some(merge) = merge {
-                            commit["merge"] = merge;
-                        }
+                if shown.is_empty() {
+                    if let Some(commit) = projection.specs.get(&key) {
+                        put(py, &result, super::HINT, &py.json(commit)?)?;
                     }
                 }
                 put(py, &result, "commits", &py.json(&shown)?)?;
-                if let Some(hint) = projection.specs.get(&key).and_then(spec_hint) {
-                    put(py, &result, super::HINT, &py.text(&hint)?)?;
-                }
             } else {
                 put(py, &result, "commits", &none)?;
             }
@@ -96,4 +70,48 @@ pub(super) unsafe extern "C" fn work(payload: Raw, args: Raw) -> Raw {
         })
         .map(Some)
     })
+}
+
+/// Resolve the fetched default tip before reading trailers, reverts and introducing merges.
+#[allow(clippy::too_many_arguments)]
+fn read_pinned<'py>(
+    py: &'py Python,
+    sources: &Object<'py>,
+    git: &Object<'py>,
+    repo: &Object<'py>,
+    reference: &Object<'py>,
+    project: &Object<'py>,
+    key: &Object<'py>,
+    fetch: &Object<'py>,
+) -> Result<Option<Vec<Value>>> {
+    if fetch.truth()?
+        && git
+            .attr("_maybe_fetch")?
+            .call_preserving_error(&[repo], || Ok(()))?
+            .is_none()
+    {
+        py.clear_exception();
+    }
+    let Some(head) = git
+        .attr("ref_commit")?
+        .call_preserving_error(&[repo, reference], || Ok(()))?
+    else {
+        py.clear_exception();
+        return Ok(None);
+    };
+    if !head.truth()? {
+        return Ok(None);
+    }
+    let builtins = py.module("builtins")?;
+    sources
+        .attr("plan_item_commits")?
+        .call(
+            &[git, project, key],
+            &[
+                ("fetch", &builtins.attr("False")?),
+                ("limit", &builtins.attr("None")?),
+                ("head", &head),
+            ],
+        )?
+        .decode_json()
 }

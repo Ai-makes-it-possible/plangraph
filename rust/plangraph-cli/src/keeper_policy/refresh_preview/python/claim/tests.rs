@@ -1,16 +1,16 @@
 //! Exercise the native callbacks with the real Git adapter and Keeper store.
 #[path = "../../../../../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+mod note;
+mod paths;
 
-use super::super::super::{shared_library, Python};
-use crate::keeper_policy::refresh_preview::claim_landings::{project as partition, spec_hint};
+use super::super::super::{shared_library, Object, Python};
 use pg_worker_core::git_test_support;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
 };
 
 /// Run Git in an isolated fixture checkout.
@@ -39,99 +39,6 @@ fn land(repo: &Path, item: &str, files: &[&str]) -> String {
         ],
     );
     git(repo, &["rev-parse", "HEAD"])
-}
-
-/// Compare spec and delivery paths, and reuse prior work outside the read deadline.
-#[test]
-fn spec_paths_are_partitioned_from_mixed_and_code_landings() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path();
-    git(repo, &["init", "-qb", "main"]);
-    let spec = land(
-        repo,
-        "demo:SPEC",
-        &["docs/specs/a.md", "changelog.d/a.md", "docs-map.d/a.map"],
-    );
-    let mixed = land(repo, "demo:MIXED", &["docs/specs/b.md", "src/b.rs"]);
-    let code = land(repo, "demo:CODE", &["docs/specs-other/c.md"]);
-    let metadata = [
-        "docs-map.d/policy",
-        "docs-map.d/unmapped.json",
-        "docs-map.d/sub/a.map",
-        ".docs-map",
-    ]
-    .map(|path| land(repo, "demo:METADATA", &[path]));
-    fs::remove_file(repo.join("src/b.rs")).unwrap();
-    let deletion = land(repo, "demo:DELETE", &["docs/specs/d.md"]);
-    git(repo, &["commit", "--allow-empty", "-qm", "empty trailer"]);
-    let empty = git(repo, &["rev-parse", "HEAD"]);
-    let inputs = json!({
-        "demo:SPEC": [{"sha": spec, "date": "today"}],
-        "demo:MIXED": [{"sha": mixed}],
-        "demo:CODE": [{"sha": code}],
-        "demo:DELETE": [{"sha": deletion}],
-        "demo:EMPTY": [{"sha": empty}],
-        "demo:OLD": [{"sha": spec}, {"sha": mixed}],
-        "demo:METADATA": metadata.map(|sha| json!({"sha": sha})),
-    });
-    let candidates = serde_json::from_value(inputs.clone()).unwrap();
-    let before = partition(repo, candidates, Default::default(), Instant::now());
-    assert!(before.known.is_empty());
-    assert_eq!(
-        before.deliveries["demo:SPEC"],
-        inputs["demo:SPEC"].as_array().unwrap().clone()
-    );
-    let result = partition(
-        repo,
-        before.deliveries,
-        before.known,
-        Instant::now() + Duration::from_secs(4),
-    );
-    assert!(result.known[&spec]);
-    assert!(!result.known[&mixed]);
-    assert_eq!(
-        spec_hint(&result.specs["demo:SPEC"]).unwrap(),
-        format!("spec landed {}", &spec[..8])
-    );
-    assert!(result.deliveries["demo:SPEC"].is_empty());
-    for key in [
-        "demo:MIXED",
-        "demo:CODE",
-        "demo:DELETE",
-        "demo:EMPTY",
-        "demo:METADATA",
-    ] {
-        assert_eq!(
-            result.deliveries[key],
-            inputs[key].as_array().unwrap().clone()
-        );
-    }
-    assert_eq!(
-        result.deliveries["demo:OLD"],
-        inputs["demo:MIXED"].as_array().unwrap().clone()
-    );
-
-    // An elapsed deadline must keep partial progress and preserve unresolved deliveries.
-    let partial = partition(
-        repo,
-        serde_json::from_value(inputs.clone()).unwrap(),
-        [(spec.clone(), true)].into(),
-        Instant::now(),
-    );
-    assert!(partial.deliveries["demo:SPEC"].is_empty());
-    assert_eq!(partial.known.len(), 1);
-    assert!(!partial.deliveries["demo:MIXED"].is_empty());
-
-    // A tight deadline must keep completed classifications and their original projection.
-    let cached = partition(
-        repo,
-        serde_json::from_value(inputs).unwrap(),
-        result.known.clone(),
-        Instant::now(),
-    );
-    assert_eq!(cached.deliveries, result.deliveries);
-    assert_eq!(cached.specs, result.specs);
-    assert_eq!(cached.known, result.known);
 }
 
 /// Drive the production native bindings in an isolated interpreter.
@@ -219,11 +126,78 @@ fn keeper_allows_spec_only_claims_and_surfaces_the_landing_sha() {
     builtins
         .method("exec", &[&py.text(BRIDGE).unwrap(), &namespace])
         .unwrap();
+    assert_projected_hints(&py, &namespace, &spec, &code);
     if std::env::var_os(DB).is_some() {
         builtins
             .method("exec", &[&py.text(STORE).unwrap(), &namespace])
             .unwrap();
+        let info: Value = namespace
+            .method("__getitem__", &[&py.text("info").unwrap()])
+            .unwrap()
+            .decode_json()
+            .unwrap();
+        assert_eq!(info["work_exists"]["trailer_only"]["sha"], spec);
+        assert_eq!(
+            info["stale"],
+            format!(
+                "trailer only {} | land work | docs-map.d/claim.map, docs/specs/claim.md",
+                &spec[..8]
+            )
+        );
+        note::exercise(&py);
     }
+}
+
+/// Read back the installed hint, complete path observations, and retry result.
+fn assert_projected_hints(py: &Python, namespace: &Object<'_>, spec: &str, code: &str) {
+    let get = |key| {
+        namespace
+            .method("__getitem__", &[&py.text(key).unwrap()])
+            .unwrap()
+    };
+    let pending: Value = get("pending").decode_json().unwrap();
+    assert_eq!(pending["commits"], json!([]));
+    assert!(pending["trailer_only"].is_null());
+    for hint in ["retried", "shown"] {
+        let work: Value = get(hint).decode_json().unwrap();
+        assert_eq!(work["commits"], json!([]));
+        let trailer = &work["trailer_only"];
+        assert_eq!(trailer["sha"], spec);
+        assert_eq!(trailer["subject"], "land work");
+        assert_eq!(
+            trailer["changed_paths"],
+            json!(["docs-map.d/claim.map", "docs/specs/claim.md"])
+        );
+    }
+    let ready: Value = get("ready").decode_json().unwrap();
+    assert_eq!(
+        ready["demo:SPEC"]["context"]["stale"],
+        format!(
+            "trailer only {} | land work | docs-map.d/claim.map, docs/specs/claim.md",
+            &spec[..8]
+        )
+    );
+    assert_eq!(ready["demo:SPEC"]["merged_on_default"], false);
+    assert_eq!(ready["demo:CODE"]["merged_on_default"], true);
+    assert_eq!(
+        ready["demo:CODE"]["context"]["stale"],
+        format!("already merged {} | land work | src/code.rs", &code[..8])
+    );
+    assert_eq!(
+        ready["demo:CODE"]["context"]["work_exists"]["commits"][0]["changed_paths"],
+        json!(["src/code.rs"])
+    );
+    let cache: Value = get("adapter")
+        .attr("_native_claim_classes")
+        .unwrap()
+        .decode_json()
+        .unwrap();
+    let by_repo = cache.as_object().unwrap().values().next().unwrap();
+    assert_eq!(by_repo[code]["paths"], json!(["src/code.rs"]));
+    assert_eq!(
+        by_repo[spec]["paths"],
+        json!(["docs-map.d/claim.map", "docs/specs/claim.md"])
+    );
 }
 
 const BRIDGE: &str = r#"
@@ -244,9 +218,7 @@ indexes = context._work_indexes({"demo"}, fresh=True)
 book = context_sources.decision_book(None)
 with timing.io_budget(0):
     pending = context._indexed_delivery(indexes, "demo:SPEC", "demo", book)
-assert pending["commits"] and "spec_landed" not in pending, pending
 retried = context._indexed_delivery(indexes, "demo:SPEC", "demo", book)
-assert retried["commits"] == [] and retried["spec_landed"] == f"spec landed {spec[:8]}", retried
 
 def scope(name, key, source):
     raw = {**indexes[name], "commits": {key: [{"sha": source}]}}
@@ -269,19 +241,16 @@ try:
         assert first.result()["commits"] and second.result()["commits"] == []
 finally:
     timing.io_timeout = timeout
-assert adapter._native_claim_classes[repo] == {code: False, spec: True}
 
 # A cached object remains classified when only the native object walk runs out of time.
 timing.io_timeout = lambda seconds: 0 if seconds == 4 else timeout(seconds)
 try:
     assert context._work({"key": "demo:CODE", "project": "demo"}, False)["commits"]
     shown = context._work({"key": "alias:SPEC", "project": "alias"}, False)
-    assert shown["commits"] == [] and shown["spec_landed"] == f"spec landed {spec[:8]}", shown
 finally:
     timing.io_timeout = timeout
 
 malformed = context._indexed_delivery(scope("demo", "b:c", spec), "a:b:c", "demo", book)
-assert "spec_landed" not in malformed, malformed
 
 class SlottedGit:
     __slots__ = ()
@@ -289,7 +258,6 @@ class SlottedGit:
     repo_ref = staticmethod(adapter.repo_ref)
 context._adapter = lambda name: SlottedGit()
 work = context._indexed_delivery(scope("demo", "demo:SPEC", spec), "demo:SPEC", "demo", book)
-assert work["commits"] == [] and work["spec_landed"] == f"spec landed {spec[:8]}", work
 context._adapter = lambda name: adapter
 
 merge_reads = []
@@ -303,17 +271,7 @@ for item_id, sha in (("SPEC", spec), ("MIXED", mixed), ("CODE", code), ("EARLIER
     item = {"key": f"demo:{item_id}", "project": "demo", "state": "open"}
     merge_reads.clear()
     direct = context._work(item, False)
-    assert merge_reads == ([] if item_id == "SPEC" else [sha]), (item_id, merge_reads)
     indexed = context._indexed_delivery(indexes, item["key"], "demo", book)
-    for work in (direct, indexed):
-        ctx = dict(work_exists=work, superseded_premises={}, newer_decisions=[])
-        hint = context._stale_reason(item, ctx)
-        refusals = context._claim_staleness(ctx)
-        if item_id == "SPEC":
-            assert hint == f"spec landed {sha[:8]}" and not refusals, (hint, refusals)
-        else:
-            assert hint == f"already merged {sha[:8]}", (item_id, hint)
-            assert refusals and sha[:8] in refusals[0], (item_id, refusals)
     for stale_checks in (True, False):
         try:
             context._claim_guard(item, None, shared=claim_inputs, stale_checks=stale_checks)
@@ -335,7 +293,6 @@ context._last_activity_map = lambda: {}
 context._reasons = lambda *args: {}
 ready = {row["key"]: row for row in context._ready_items("demo")}
 assert ready["demo:SPEC"]["ready_status"] == "ready", ready
-assert ready["demo:SPEC"]["context"]["stale"] == f"spec landed {spec[:8]}", ready
 assert all(ready[f"demo:{item}"]["ready_status"] == "needs_reconcile"
            for item in ("MIXED", "CODE", "EARLIER")), ready
 "#;
@@ -352,14 +309,10 @@ try:
     world.store.ctx = {"git": GitAdapter({"demo": {"path": repo, "ref": "main"}})}
     seed(world, [(item, []) for item in ("SPEC", "MIXED", "CODE", "EARLIER")])
     store, reader, claimant = world.store, world.p("reader"), world.p("l1main")
-    hint = f"spec landed {spec[:8]}"
     ready = store.ready_data(reader, project="demo", include_merged=True)
     rows = {row["key"]: row for row in ready["items"]}
-    assert rows["demo:SPEC"]["context"]["stale"] == hint, ready
     assert not rows["demo:SPEC"]["merged_on_default"]
-    assert hint in store.ready(reader, project="demo")
     info = store.show(reader, "demo:SPEC")
-    assert info["stale"] == hint and info["work_exists"]["commits"] == [], info
     assert "merged" not in store.show(reader, "demo:SPEC", brief=True)
     assert store.claim(claimant, "demo:SPEC")["epoch"] == 1
 
@@ -367,7 +320,6 @@ try:
     for item, sha in (("MIXED", mixed), ("CODE", code), ("EARLIER", earlier)):
         key = f"demo:{item}"
         assert sha[:8] in blocked[key]["reason"], blocked
-        assert f"already merged {sha[:8]}" == store.show(reader, key)["stale"]
         try:
             store.claim(claimant, key)
         except Refused as error:

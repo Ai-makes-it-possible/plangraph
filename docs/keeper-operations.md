@@ -477,10 +477,36 @@ first-parent commits on main. Its membership report keeps the merged PR's
 original head and landed commit separately. A single-parent landing requires
 a forge-proved single-commit PR to attribute that commit to the PR.
 
-Keeper reports `spec_only_landing` when no contributing commit touches a path outside
-`docs/specs/`, `changelog.d/` and `docs-map.d/*.map`. Multi-item landings require the
-item's own `Plan-Item` on contributing commits. Untagged commits count for a single item.
-Merges of main supply no paths. See [plain merge evidence](site-config.md#plain-merge-evidence).
+Keeper counts a landing for an item when a contributing commit carries the item's
+own `Plan-Item` trailer and changes a path outside `docs/specs/`, `changelog.d/` and
+the direct `.map` files in `docs-map.d/`. A deletion qualifies. In a merged PR,
+Keeper reads the contributing commits introduced by the landing against their first
+parents and excludes merge commits, including merges from main. A squash or direct
+landing contributes its own diff. The watched report uses this same evidence.
+Keeper reports `spec_only_landing` when it can verify the landing and finds no
+qualifying contribution. Unavailable Git evidence has its own refusal.
+Router close applies the same rule to trailer-derived witnesses. A GO can
+independently prove a merged pull request by binding the item and reviewed head.
+
+### Named merge-close pass
+
+Run `plangraph merge-close --dry-run --key project:ITEM --key project:OTHER` to
+preview those items. Repeat the command with `--apply` to apply the usual
+Keeper close policy. Supply exactly one mode. Repeated keys are evaluated once,
+and output follows first appearance. Each row names the key and its action or
+refusal reason. Use the current qualified key for rehomed items.
+
+The Keeper host checks its service user's `~/.config/plangraph/merge-close.off`
+before reading candidates. While the marker exists, add `--decision D-NNNN` to
+both modes. Keeper reads the configured protected decision record and requires
+that its `Closes:` tokens include every requested key. Keeper checks the marker
+and grant again at apply transaction entry. The marker stays in place.
+
+The named pass uses a fresh index and exact-key candidate and pending-reason
+reads. Each accepted close commits its own evidence. A retry reports a completed
+key as ineligible. Named passes leave the scheduler's cursor and watcher state
+alone. Keeper records the request, mode, decision, elapsed time and outcome
+in a `merge_close_named` journal entry.
 
 The deployment scan reports `owner_hold` for missing feeder units on the local
 host while `feeder.off` is present. It uses the deploy role map for missing

@@ -11,7 +11,7 @@ use std::{collections::BTreeSet, path::Path};
 const CACHE: &str = "_native_claim_classes";
 
 /// Reuse matching observations and merge completed classifications under the interpreter lock.
-pub(super) fn classify(
+pub(in super::super) fn classify(
     py: &Python,
     git: &Object<'_>,
     repo: &Object<'_>,
@@ -28,7 +28,7 @@ pub(super) fn classify(
             for id in ids {
                 let classification = lookup(py, cache, id)?;
                 if classification.value != none.value {
-                    known.insert(id.to_owned(), classification.truth()?);
+                    known.insert(id.to_owned(), classification.decode_json()?);
                 }
             }
         }

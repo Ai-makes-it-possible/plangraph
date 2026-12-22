@@ -142,11 +142,17 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 ["Keeper spec-only claim hints"]
 documentation = "docs/KEEPER.md#cli-pg"
 
+["Keeper show persisted note"]
+documentation = "docs/KEEPER.md#cli-pg"
+
 ["plangraph merge-close --keeper-scope"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
 ["merge-close spec-only landing refusal"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
+
+["plangraph merge-close --key"]
+documentation = "docs/keeper-operations.md#named-merge-close-pass"
 
 ["merge-close allow_plain_merge_landing"]
 documentation = "docs/site-config.md#plain-merge-evidence"
