@@ -105,6 +105,7 @@ The native language-gate wrapper runs the checkout's `pg-policy --fast-check`
 for the pinned range, so bootstrapping the policy needs no installed CI CLI.
 Fast-check replay tests run their fixture scripts through a fixture interpreter
 that answers the pytest availability probe itself, so the Rust tests need no pytest.
+Their fixture commits carry Writer trailers because the check runs the production commit gate.
 Previous-failure replay skips packages removed from the current checkout and
 continues with the remaining selectors.
 The writer records the exact candidate head and review basis before launching a review.
