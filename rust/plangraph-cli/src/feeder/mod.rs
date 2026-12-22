@@ -402,25 +402,36 @@ pub fn dispatch(
         spawn(card, brief, launch).map(decided)
     }
 }
-/// Reserve, lose the dispatch to the transport, then settle what the record still says: by
-/// recovery after a kill, or by the launch after its cutoff. For a test against the journal.
+/// Reserve, lose the dispatch to the transport, then settle: by recovery after a kill, or by the
+/// launch itself under a cutoff the transport can outwait. For a test against the journal.
 #[cfg(test)]
 pub(crate) fn settle_unstarted(
-    keeper: &dyn Transport,
+    keeper: impl Transport,
     state: &std::path::Path,
     claims: &BTreeMap<String, u64>,
     killed: bool,
     before_settling: impl FnOnce(),
 ) {
-    let refusals = backoff::reserve(keeper, state, "alpha", claims, None).unwrap();
+    let refusals = backoff::reserve(&keeper, state, "alpha", claims, None).unwrap();
     assert!(refusals.is_empty(), "{refusals:?}");
-    backoff::dispatch(keeper, state, claims, "status", None, &mut false).unwrap_err();
-    before_settling();
     if killed {
-        backoff::reconcile(keeper, state, &[], None);
+        backoff::dispatch(&keeper, state, claims, "status", None, &mut false).unwrap_err();
+        before_settling();
+        backoff::reconcile(&keeper, state, &[], None);
     } else {
-        let late = ("capacity", "tick_deadline".to_owned());
-        backoff::abandon(keeper, state, claims, late, None);
+        let launch = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let hard = launch + std::time::Duration::from_secs(60);
+        let work = launch;
+        let _cutoff = deadline::Deadlines { work, launch, hard }.install();
+        let mut late = adapters::Adapters {
+            keeper,
+            env: &Env::new(),
+            repo: state.into(),
+            state: state.into(),
+            host: "alpha".into(),
+        };
+        let card = json!({});
+        Launch::start_with_ownership(&mut late, &card, "", claims).unwrap_err();
     }
 }
 

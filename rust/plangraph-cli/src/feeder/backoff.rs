@@ -346,7 +346,12 @@ pub(super) fn dispatch(
     if let Err(error) = save(state, &record) {
         eprintln!("feeder start budget: {error}");
     }
-    Err(io::Error::other(failure))
+    // Only a refusal has an outcome by now.
+    Err(if record.outcome.is_some() {
+        io::Error::other(super::receipts::Refused(failure))
+    } else {
+        io::Error::other(failure)
+    })
 }
 
 /// The claims' launch ended without a run: settle it once.

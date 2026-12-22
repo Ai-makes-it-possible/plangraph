@@ -41,6 +41,23 @@ impl fmt::Display for NotSent {
 
 impl std::error::Error for NotSent {}
 
+/// The Keeper's refusal of a dispatch, which stands even when no record holds it.
+#[derive(Debug)]
+pub(super) struct Refused(pub String);
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether the Keeper answered the dispatch with a refusal, so no cutoff reads it as a timeout.
+pub(super) fn refused_dispatch(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Refused>())
+}
+
 /// How a launch that provably started no writer counts against the item's start budget.
 pub(super) fn outcome(error: &io::Error) -> (&'static str, String) {
     if let Some(unsent) = error.get_ref().and_then(|e| e.downcast_ref::<NotSent>()) {

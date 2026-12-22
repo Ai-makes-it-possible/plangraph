@@ -484,7 +484,8 @@ impl<T: Transport> Launch for Adapters<'_, T> {
             &mut spawner_ran,
         )
         .map_err(|error| {
-            if cutoff.is_some_and(|at| Instant::now() >= at) {
+            let late = cutoff.is_some_and(|at| Instant::now() >= at);
+            if late && !receipts::refused_dispatch(&error) {
                 io::ErrorKind::TimedOut.into()
             } else {
                 error
