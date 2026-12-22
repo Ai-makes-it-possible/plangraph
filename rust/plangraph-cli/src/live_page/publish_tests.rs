@@ -21,6 +21,14 @@ fn vendored_libraries_have_the_pinned_digests() {
         assert_eq!(bytes.len(), size);
         assert_eq!(format!("{:x}", Sha256::digest(bytes)), digest);
     }
+    for library in GRAPH_LIBRARIES {
+        assert!(
+            fs::symlink_metadata(root.join(library.licence_source))
+                .is_ok_and(|metadata| metadata.is_file()),
+            "expected a regular licence file at {}",
+            library.licence_source
+        );
+    }
 }
 
 /// Populate the same private export and served directory used by the unit.
@@ -94,6 +102,39 @@ fn publish_copies_assets_and_preserves_the_page_inode() {
         fs::write(&input, invalid).unwrap();
         assert!(publish(&cfg, &input, true).is_err());
         assert_eq!(fs::read_to_string(&served).unwrap(), duplicate);
+    }
+}
+
+/// A missing elk source leaves the served page and all published assets intact.
+#[test]
+fn publish_preserves_served_files_when_elk_source_is_missing() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = fixture(root.path());
+    let input = root.path().join("staged.html");
+    let served = cfg.out.join("plan-cdn.html");
+    let lib = cfg.out.join("lib");
+    let tags = GRAPH_LIBRARIES.map(|library| library.cdn_tag()).join("");
+    fs::write(&input, format!("<html><head>{tags}</head></html>")).unwrap();
+    fs::write(&served, "previous page").unwrap();
+    fs::create_dir(&lib).unwrap();
+    let mut previous = Vec::new();
+    for library in GRAPH_LIBRARIES {
+        for (_, name) in library.files() {
+            let path = lib.join(name);
+            let bytes = format!("previous bytes for {name}");
+            fs::write(&path, &bytes).unwrap();
+            previous.push((path, bytes));
+        }
+    }
+    fs::remove_file(cfg.export().join(GRAPH_LIBRARIES[1].file_source)).unwrap();
+
+    assert_eq!(
+        publish(&cfg, &input, true).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    assert_eq!(fs::read_to_string(&served).unwrap(), "previous page");
+    for (path, bytes) in previous {
+        assert_eq!(fs::read_to_string(path).unwrap(), bytes);
     }
 }
 

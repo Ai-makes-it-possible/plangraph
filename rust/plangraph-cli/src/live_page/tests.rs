@@ -372,12 +372,9 @@ fn quiet_main_then_blocked_merge_starts_a_fresh_alarm_window() {
     fake.git_failure = None;
     fake.tip = CURRENT;
     follow(&cfg, &fake, 186_403.).unwrap();
-    assert!(
-        fs::read_to_string(&cfg.state)
-            .unwrap()
-            .contains("behind_since")
-            == false
-    );
+    assert!(!fs::read_to_string(&cfg.state)
+        .unwrap()
+        .contains("behind_since"));
 }
 
 /// Keep hash-prefixed and quoted arguments as literal alert command words.
