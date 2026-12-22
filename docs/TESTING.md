@@ -14,6 +14,8 @@ the native runner owns its process scope and records its PID and start tick.
 plans, 1,500 otherwise). The runner kills the process group, waits for its live
 members to exit, then reaps the leader and records the result. Reconciliation
 verifies a killed runner's original PID is gone before releasing protection for its run directory.
+When the selected tests require a fleet helper build, the runner keeps the
+caller's Cargo wrapper ahead of a rustup bin directory already on PATH.
 
 The compatibility selector also uses the bounded checkout hash from
 `plangraph affected-tree-hash ROOT` before classifying a retry as flaky.
@@ -69,8 +71,8 @@ The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
 skip when either dependency is missing. An explicit `PLANGRAPH_TEST_PG_DSN`
 selects the authorized database and reports any missing dependency as a failure.
-Rust Keeper integration tests share the affected runner's disposable cluster
-setup. Each test holds its cluster until the fixture command exits.
+Rust Keeper integration tests share the affected runner's disposable cluster setup.
+Fixture commands keep the cluster alive and pass environment values and removals to children.
 
 For a train resolution, set `--base` to the start of the fix range and use
 `--local --files-only --run -n 2`. Run the push checks with
@@ -177,6 +179,10 @@ tests in local preflight and the affected PR tier. GitHub merge groups use
 [the docs-only exception or the full suite](specs/CI-RUNS-ONCE-PER-TREE.md)
 on the queue candidate. Train and `ci-full` pull requests
 targeting main can also run full CI or reuse a verified dispatch.
+Policy and workflow edits run the matrix, workflow-name and draft-lane checks early. Guarded CI runs upload a
+[head-bound pytest receipt](ci-gate.md#tree-wide-guard-evidence) from a probe that clears the `PYTEST_SHARD` family.
+The Rust fixture uses installed pytest and the real affected wrapper for both routes and checks a prefix-colliding sibling.
+It compares the unsharded collection with the receipt and replays the gate using the workflow's range environment.
 Bounded `plangraph fast-checks` also selects Rust tests that name a changed
 Python input, including the Keeper priority fixture for `store_input.py`.
 The `ci_workflow_rules` suite uses the checkout-built selector to verify that
@@ -504,3 +510,5 @@ tests still qualify. The compatibility selector calls
 Rust fixtures in relocated test archives resolve checkout files using the
 runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
 fixture uses it before searching the Cargo build directory.
+Fast-check fixtures copy the production commit gate from the test build's
+source so synthetic checkouts use the same `GATE_PATHS` table.

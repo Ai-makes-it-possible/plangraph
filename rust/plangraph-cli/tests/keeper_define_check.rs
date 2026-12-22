@@ -78,6 +78,15 @@ fn native_json_define_check_uses_the_guarded_preview() {
     assert_eq!(writes, 0);
     assert!(checked.status.success(), "{:?}", checked.stderr);
     assert_eq!(checked.stdout, b"{\"checked\":[\"demo:VALID\"]}\n");
+    let body =
+        r#"{"checked":["demo:VALID"],"spec_notices":[{"key":"demo:VALID","code":"needs_spec"}]}"#;
+    let (checked, writes) = preview_against(native_json_cli(), true, body);
+    assert_eq!(writes, 0);
+    assert!(checked.status.success(), "{:?}", checked.stderr);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&checked.stdout).unwrap(),
+        serde_json::from_str::<serde_json::Value>(body).unwrap()
+    );
 }
 
 /// The compatibility entry preserves JSON output and the preview request guard.

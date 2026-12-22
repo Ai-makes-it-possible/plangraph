@@ -31,6 +31,8 @@ mod snapshot_units;
 mod timer_canary;
 #[path = "host_sync_rollout/timer_holds.rs"]
 mod timer_holds;
+#[path = "host_sync_rollout/unit_health.rs"]
+mod unit_health;
 #[path = "host_sync_rollout/unit_regressions.rs"]
 mod unit_regressions;
 

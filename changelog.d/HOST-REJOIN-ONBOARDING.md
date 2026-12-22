@@ -1,0 +1,1 @@
+The `host-setup` skill takes a bare Windows (WSL2) or Linux computer to a registered placement host: owner steps in two blocks, phases with check and proof lines, registration, token creation, probes, host loss and removal.

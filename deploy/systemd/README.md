@@ -274,6 +274,15 @@ and journal state and reports first-start failures separately in the journal.
 `non_release_health_units` defaults to `["plangraph-review-probe.service"]`.
 Oversight still monitors that service's failures. Set `[]` to include all units.
 
+Newly failed release-health units get one user-manager start in a shared
+30-second observation window. Only fresh failed reruns enter rollback and
+fencing. A recovered unit produces a journal warning and, on successful
+activation, an attended inbox warning that clears on the next healthy cycle.
+An indeterminate unit produces a `NOT VERIFIED` finding and is checked read-only
+on the next live cycle. If the follow-up journal cannot be saved, host sync
+logs the write failure and still sends the finding to the inbox. Release
+failure, recovery and re-probe inbox edits wait up to ten seconds for the lock.
+
 Local activation errors restore the previous files and checkout for retry.
 Rollback restores the previous symlink when a unit lived in a checkout. A
 confirmed unit regression keys the revert request on a main landing between
@@ -351,6 +360,12 @@ It installs them at their manifest paths before advancing the checkout.
 `--install-release` installs the hooks for the supplied checkout and applies
 `configuration/hosts/<self>.toml` when the registered local profile exists.
 `--check-release` checks that the hooks are executable.
+
+Host sync stages the candidate CLI and verifies its release digest before
+asking it to plan and activate the candidate. The installed candidate also
+serves later readback after its recorded executable digest verifies. Preview
+reports planning that needs staged artifacts. Hosts with installers that predate
+this handoff require a separately authorized schema-compatible bridge release.
 Declare every command hook's destination in the manifest for all roles.
 Use a literal executable path or the `sh -c '…; exec "$1" MODE' _ "$HOME/…"`
 form in the settings so host sync can resolve the path without executing the hook.

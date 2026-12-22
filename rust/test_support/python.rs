@@ -59,6 +59,17 @@ pub fn command() -> Command {
     command
 }
 
+/// Apply the fixture's explicit environment values and removals to another child.
+#[allow(dead_code)] // Only consumers launching a second executable copy the fixture environment.
+pub fn copy_command_env(source: &Command, child: &mut Command) {
+    for (key, value) in source.get_envs() {
+        match value {
+            Some(value) => child.env(key, value),
+            None => child.env_remove(key),
+        };
+    }
+}
+
 /// Find a CLI in the active test archive or Cargo build directory.
 #[allow(dead_code)] // Only tests that invoke a Rust CLI from Python need this.
 pub fn cargo_binary(name: &str) -> Option<std::path::PathBuf> {

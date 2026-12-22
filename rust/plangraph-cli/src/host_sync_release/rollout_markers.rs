@@ -5,6 +5,7 @@ use pg_worker_core::redact::redact;
 use std::{fs, io, path::Path};
 
 pub(super) const SCHEMA_HOLD: &str = "held for Keeper schema change";
+const GENERATION: &str = "pending generation: ";
 
 /// Record a failure under the fleet lock, returning whether this head is now fenced.
 pub(super) fn record_failure(
@@ -12,22 +13,56 @@ pub(super) fn record_failure(
     sha: &str,
     error: &str,
     unit_base: Option<&str>,
-) -> Result<bool, String> {
+) -> Result<(bool, Option<String>), String> {
     let pending = shared.join(format!("{sha}.pending"));
     let mut error = redact(error);
     if let Some(base) = unit_base {
         error.push_str(&format!("\n{}{base}", super::RECEIPTED_BASE_PREFIX));
     }
+    let mut generation = None;
     let (path, reason, fenced) = match read_marker(&pending)? {
         Some(first) => (
             shared.join(format!("{sha}.bad")),
             format!("first cycle: {first}\nsecond cycle: {error}"),
             true,
         ),
-        None => (pending, error, false),
+        None => {
+            if unit_base.is_some() {
+                let mut random = [0; 16];
+                match getrandom::fill(&mut random) {
+                    Ok(()) => {
+                        let id = format!("{:032x}", u128::from_be_bytes(random));
+                        error.push_str(&format!("\n{GENERATION}{id}"));
+                        generation = Some(id);
+                    }
+                    Err(error) => eprintln!("WARN host-sync pending generation: {error}"),
+                }
+            }
+            (pending, error, false)
+        }
     };
     atomic::write(&path, reason.as_bytes()).map_err(|error| error.to_string())?;
-    Ok(fenced)
+    Ok((fenced, generation))
+}
+
+/// Read a current generation only if exactly one correctly formed row is present.
+pub(super) fn pending_generation(shared: &Path, sha: &str) -> Result<Option<String>, String> {
+    let Some(marker) = read_marker(&shared.join(format!("{sha}.pending")))? else {
+        return Ok(None);
+    };
+    let mut rows = marker
+        .lines()
+        .filter(|line| line.starts_with("pending generation"));
+    let valid = rows
+        .next()
+        .and_then(|line| line.strip_prefix(GENERATION))
+        .filter(|id| {
+            id.len() == 32
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+    Ok(valid.filter(|_| rows.next().is_none()).map(str::to_owned))
 }
 
 /// Retire a pending failure after a healthy activation or after publishing a fence.
@@ -95,4 +130,42 @@ fn remove_marker(path: &Path) -> Result<(), String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// Select the newest earlier receipted revision on the candidate's first-parent history.
+pub(super) fn last_good_receipt(
+    repo: &Path,
+    shared: &Path,
+    host: &str,
+    candidate: &str,
+) -> Result<Option<String>, String> {
+    let entries = match fs::read_dir(shared) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let suffix = format!(".{host}.good");
+    let mut valid = std::collections::BTreeSet::new();
+    for entry in entries {
+        let name = entry.map_err(|error| error.to_string())?.file_name();
+        let Some(sha) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(&suffix))
+            .filter(|sha| super::super::object_id(sha))
+        else {
+            continue;
+        };
+        if sha != candidate && super::receipt(shared, sha, host)? {
+            valid.insert(sha.to_owned());
+        }
+    }
+    if valid.is_empty() {
+        return Ok(None);
+    }
+    let history = super::git(repo, &["rev-list", "--first-parent", candidate])
+        .map_err(|error| error.to_string())?;
+    Ok(history
+        .lines()
+        .find(|sha| valid.contains(*sha))
+        .map(str::to_owned))
 }

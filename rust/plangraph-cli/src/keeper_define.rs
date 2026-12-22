@@ -138,7 +138,7 @@ impl<'a> Preview<'a> {
     }
 
     /// Read the definition envelope and send the normalized create batch to Keeper.
-    fn validate(&self, env: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
+    fn validate(&self, env: &BTreeMap<String, String>) -> Result<Value, String> {
         let input = if self.path == Path::new("-") {
             std::io::read_to_string(std::io::stdin())
         } else {
@@ -200,19 +200,31 @@ fn normalize(
     Ok(())
 }
 
-/// Validate a create batch and render the Keeper's checked keys or their count.
+/// Validate a create batch and render the Keeper's checked keys and packet notices.
 pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
     let result = Preview::parse(args).and_then(|preview| {
-        let keys = preview.validate(env)?;
-        Ok((keys, preview.json))
+        let reply = preview.validate(env)?;
+        Ok((reply, preview.json))
     });
     match result {
-        Ok((keys, true)) => {
-            println!("{}", serde_json::json!({"checked": keys}));
+        Ok((reply, true)) => {
+            println!("{reply}");
             0
         }
-        Ok((keys, false)) => {
-            println!("checked {} item(s)", keys.len());
+        Ok((reply, false)) => {
+            println!(
+                "checked {} item(s)",
+                reply["checked"].as_array().map_or(0, Vec::len)
+            );
+            if let Some(notices) = reply["spec_notices"].as_array() {
+                for notice in notices {
+                    if let (Some(key), Some(code)) =
+                        (notice["key"].as_str(), notice["code"].as_str())
+                    {
+                        println!("Spec notice {key}: {code}");
+                    }
+                }
+            }
             0
         }
         Err(error) => {

@@ -191,10 +191,12 @@ fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
         "reason":(!inventory.read).then_some("source_unreadable"),
         "agents":inventory.agents,"failed_sources":failed,"collected_at":null,"stale":false})
 }
+/// Resolve the explicit inventory vocabulary or the shared host default.
 fn scrub_words(home: &Path) -> PathBuf {
     std::env::var_os("PLANGRAPH_SCRUB_WORDS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/plangraph/scrub-words.txt"))
+        .or_else(|| pg_worker_core::writer_publish::default_scrub_words(Some(home)))
+        .expect("an explicit home determines the default word list")
 }
 fn clock() -> Result<f64, String> {
     SystemTime::now()

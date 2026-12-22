@@ -100,6 +100,9 @@ their absolute paths, then from `rust/` run
 Keep the output with both build exit statuses, times, target sizes and cache
 counter differences. Run on an idle host to attribute those differences to the trial.
 
+The CLI workflow fixtures use `shlex` as a dev dependency to verify the
+quoting of pytest node IDs in `PYTEST_ADDOPTS`.
+
 The shared target cap defaults to 32 GiB per root. A valid
 `PLANGRAPH_CARGO_TARGET_CAP_GB` value takes precedence over the host file
 `cargo-target-cap-gb` in `$XDG_CONFIG_HOME/plangraph` (default
@@ -756,4 +759,14 @@ sync, and a mask prevents writes to the entire family.
 
 The timer uses the default `host-sync.json` policy. Each follower waits for
 the configured canary's healthy receipt for the exact candidate revision.
+The candidate CLI owns activation planning and same-cycle readback. Later
+readback verifies the installed candidate executable against the release
+receipt before asking it to verify units and hooks. A docs-only revision can
+reuse that receipt when the release inputs still match. Candidate rollback
+uses the last saved installation progress if the primary journal is damaged.
+
+Release recovery and failure observations wait up to ten seconds for inbox
+contention. A timeout leaves the previous findings intact and reports the inbox
+error alongside the original release outcome.
+
 See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).

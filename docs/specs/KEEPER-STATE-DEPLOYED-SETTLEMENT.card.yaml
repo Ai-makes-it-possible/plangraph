@@ -1,0 +1,70 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-STATE-DEPLOYED-SETTLEMENT": {
+      "outcome": "Settle installed revisions and record one incident per unit, host and activation.",
+      "read_set": [
+        "deploy/manifest.toml",
+        "deploy/systemd/pg-merge-close-continue.service",
+        "deploy/systemd/pg-merge-close.service",
+        "docs/specs/ITEMS-CLOSE-BY-THEMSELVES-AFTER-HOST-SYNC.md",
+        "docs/specs/KEEPER-REVERT-FALSE-CLOSE.md",
+        "docs/specs/KEEPER-STATE-DEPLOYED.md",
+        "docs/specs/LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION.md",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_hold.rs",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/events.py",
+        "src/plangraph/keeper/evidence.py",
+        "src/plangraph/keeper/evidence_types.py",
+        "src/plangraph/keeper/store_cards.py",
+        "src/plangraph/keeper/store_reopen.py",
+        "src/plangraph/keeper/store_verbs.py"
+      ],
+      "write_set": [
+        "changelog.d/KEEPER-STATE-DEPLOYED-SETTLEMENT.md",
+        "deploy/systemd/README.md",
+        "docs-map.d/<fragment>.map",
+        "docs/KEEPER.md",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/keeper-delivery-evidence.md",
+        "docs/keeper-operations.md",
+        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs",
+        "rust/plangraph-cli/src/keeper_policy/merge_scope/cursor.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/incidents.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_reopen.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs",
+        "rust/plangraph-cli/src/merge_close/daemon.rs",
+        "rust/plangraph-cli/src/merge_close/deploy_scan.rs",
+        "rust/plangraph-cli/tests/keeper_host_sync_evidence.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh.rs",
+        "skills/plangraph-oversight/SKILL.md"
+      ],
+      "exports": [
+        "E2 host settlement, protected hold wiring and evidence backfill",
+        "E6 shared unit incident and authorized reopen"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/keeper/"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_host_sync_evidence deployment_requires_current_receipts_for_owned_targets # X2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh failed_rollout_incident_and_reopen_are_epoch_bound # X6"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_host_sync_evidence --test keeper_merge_refresh",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 82000
+    }
+  }
+}

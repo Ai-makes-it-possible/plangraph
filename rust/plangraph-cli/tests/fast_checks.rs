@@ -3,6 +3,8 @@
 mod batch_open_pr;
 #[path = "../../test_support/build_host.rs"]
 mod build_host;
+#[path = "support/fast_check_gate_fixture.rs"]
+mod gate_fixture;
 #[path = "fast_checks/paths.rs"]
 mod paths;
 #[path = "fast_checks/plan.rs"]
@@ -41,10 +43,19 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
+const FIXTURE_WRITER: &str = "Writer: fixture fast-checks";
+
+/// Commit fixture inputs with the attribution required by the checkout's gate.
+fn commit_fixture(root: &Path, args: &[&str]) {
+    let mut command = vec!["commit", "--trailer", FIXTURE_WRITER];
+    command.extend_from_slice(args);
+    git(root, &command);
+}
+
 #[cfg(unix)]
 fn write_fixture_selector(root: &Path) {
     // Gate selection checks the repository before the Python stand-in runs.
-    fs::create_dir(root.join("tools")).unwrap();
+    gate_fixture::install(root);
     fs::write(
         root.join("tools/ci_select.py"),
         "print('rust-worker=true')\n",
@@ -217,7 +228,7 @@ fn worker_fast_checks_execute_with_fixture_mode_and_visible_output() {
     let root = repo.path();
     git(root, &["init", "-q"]);
     write_fixture_selector(root);
-    git(root, &["add", "tools/ci_select.py"]);
+    git(root, &["add", "tools"]);
     git(root, &["commit", "-qm", "base"]);
     for (path, name) in [
         ("rust/worker", "pg-worker"),
@@ -305,45 +316,26 @@ fn fast_checks_scrubs_affected_tests_and_refuses_a_passing_base_replay() {
 
     git(root, &["add", "."]);
     let note = format!("Fails-at-Base: {base} test_example.py::test_example");
-    git(
-        root,
-        &["commit", "-qm", "claimed base failure", "-m", &note],
-    );
+    commit_fixture(root, &["-qm", "claimed base failure", "-m", &note]);
     let output = fixture.run(&base);
     assert!(!output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("passed at base"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 
-    git(root, &["commit", "--amend", "-qm", "remove false claim"]);
+    commit_fixture(root, &["--amend", "-qm", "remove false claim"]);
     fs::write(root.join("outcome.txt"), "fail\n").unwrap();
     git(root, &["add", "outcome.txt"]);
-    git(root, &["commit", "-qm", "base with failure"]);
+    commit_fixture(root, &["-qm", "base with failure"]);
     let failing_base = git(root, &["rev-parse", "HEAD"]);
     fs::write(root.join("outcome.txt"), "pass\n").unwrap();
     git(root, &["add", "outcome.txt"]);
     let note = format!("Fails-at-Base: {failing_base} test_example.py::test_example");
-    git(
-        root,
-        &["commit", "-qm", "verified base failure", "-m", &note],
-    );
+    commit_fixture(root, &["-qm", "verified base failure", "-m", &note]);
     let output = fixture.run(&failing_base);
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout)
         .contains("FAILED test_example.py::test_example - fixture failure"));
 
-    let malformed = "Class-Search: example -> 1 hit, 1 changed (prose after the count)";
-    git(
-        root,
-        &[
-            "commit",
-            "--allow-empty",
-            "-qm",
-            "malformed audit",
-            "-m",
-            malformed,
-        ],
-    );
-    let malformed_commit = git(root, &["rev-parse", "HEAD"]);
     fs::write(
         tools.join("check_new_code_lang.py"),
         concat!(
@@ -355,7 +347,17 @@ fn fast_checks_scrubs_affected_tests_and_refuses_a_passing_base_replay() {
             "sys.exit(1)\n",
         ),
     ).unwrap();
-    let output = fixture.run(&failing_base);
+    // The diagnostic is part of the baseline policy for the malformed commit.
+    git(root, &["add", "tools/check_new_code_lang.py"]);
+    commit_fixture(root, &["-qm", "set up the malformed-audit diagnostic"]);
+    let audit_base = git(root, &["rev-parse", "HEAD"]);
+    let malformed = "Class-Search: example -> 1 hit, 1 changed (prose after the count)";
+    commit_fixture(
+        root,
+        &["--allow-empty", "-qm", "malformed audit", "-m", malformed],
+    );
+    let malformed_commit = git(root, &["rev-parse", "HEAD"]);
+    let output = fixture.run(&audit_base);
     assert!(!output.status.success(), "{output:?}");
     let log = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -623,7 +625,7 @@ fn shared_input_defers_full_until_a_train_ref() {
     let root = repo.path();
     git(root, &["init", "-b", "codex/part"]);
     git(root, &["commit", "--allow-empty", "-m", "fixture"]);
-    fs::create_dir(root.join("tools")).unwrap();
+    gate_fixture::install(root);
     fs::write(
         root.join("tools/ci_select.py"),
         "print('full=' + ('true' if '--full' in __import__('sys').argv else 'false'))\n",
@@ -710,7 +712,6 @@ fn cargo_preparation_reports_cache_before_a_harness_can_run() {
         ("tools/split/scrub_check.py", ""),
         ("tools/check_file_size.py", ""),
         ("tools/check_changelog_docs.py", ""),
-        ("tools/ci_commit_gate.py", ""),
         ("rust/Cargo.toml", "[workspace]\nmembers = ['demo']\n"),
         ("rust/demo/Cargo.toml", "[package]\nname = 'demo'\n"),
         ("rust/demo/tests/selected.rs", "// base\n"),
@@ -724,6 +725,7 @@ fn cargo_preparation_reports_cache_before_a_harness_can_run() {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, content).unwrap();
     }
+    gate_fixture::install(root);
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "base"]);
     let base = git(root, &["rev-parse", "HEAD"]);

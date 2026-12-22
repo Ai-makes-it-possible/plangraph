@@ -1,4 +1,4 @@
-use super::{fast_checks_with_fixture_target, git};
+use super::{fast_checks_with_fixture_target, gate_fixture, git};
 use pg_worker_core::executable_test_support::write_script;
 use std::fs;
 
@@ -8,7 +8,7 @@ fn fast_checks_stop_before_tests_when_nextest_cannot_list_the_harness() {
     let repo = tempfile::tempdir().unwrap();
     let root = repo.path();
     git(root, &["init", "-q"]);
-    fs::create_dir_all(root.join("tools")).unwrap();
+    gate_fixture::install(root);
     fs::write(root.join("tools/ci_select.py"), "").unwrap();
     fs::create_dir_all(root.join("rust/demo/src")).unwrap();
     fs::create_dir_all(root.join("rust/demo/tests")).unwrap();
@@ -51,6 +51,10 @@ fi
 if [ "$1" = metadata ]; then
     printf '%s\n' "$FIXTURE_CARGO_METADATA"
     exit 0
+fi
+if [ "$1" = test ]; then
+    case " $* " in *" --no-run "*) exit 0;; esac
+    printf '%s\n' 'test result: ok. 1 passed; 0 failed'
 fi
 exit 0
 "#,

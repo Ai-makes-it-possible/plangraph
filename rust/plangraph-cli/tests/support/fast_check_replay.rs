@@ -1,4 +1,7 @@
-use super::{fast_checks_with_fixture_target, fixture_pytest::install_pytest_fixture, git};
+use super::{
+    commit_fixture, fast_checks_with_fixture_target, fixture_pytest::install_pytest_fixture,
+    gate_fixture, git, FIXTURE_WRITER,
+};
 use std::{fs, path::Path, process::Output};
 use tempfile::TempDir;
 
@@ -54,6 +57,7 @@ impl Fixture {
         let root = dir.path();
         git(root, &["init", "-q"]);
         install_policy_fixture(root);
+        gate_fixture::install(root);
         let tools = root.join("tools");
         fs::create_dir_all(tools.join("split")).unwrap();
         for path in [
@@ -61,7 +65,6 @@ impl Fixture {
             "check_file_size.py",
             "check_new_code_lang.py",
             "check_changelog_docs.py",
-            "ci_commit_gate.py",
         ] {
             fs::write(tools.join(path), "pass\n").unwrap();
         }
@@ -97,7 +100,7 @@ impl Fixture {
         )
         .unwrap();
         git(root, &["add", "."]);
-        git(root, &["commit", "-qm", "base"]);
+        commit_fixture(root, &["-qm", "base"]);
         Self { dir, cargo_cache }
     }
 
@@ -122,6 +125,16 @@ impl Fixture {
             .env("AUTOOS_CTX_HARD", "1")
             .env("CLAUDE_JOB_DIR", "fixture")
             .env("CLASS_SEARCH_BASE", "outer checkout base");
+        #[cfg(target_os = "linux")]
+        {
+            // The fixture can compile its tiny policy without the host's sccache service.
+            command.env("HOME", self.cargo_cache.path());
+            if std::env::var_os("RUSTUP_HOME").is_none() {
+                if let Some(home) = std::env::var_os("HOME") {
+                    command.env("RUSTUP_HOME", Path::new(&home).join(".rustup"));
+                }
+            }
+        }
         command
     }
 
@@ -129,22 +142,15 @@ impl Fixture {
         let root = self.dir.path();
         fs::write(root.join("outcome.txt"), format!("{result}\n")).unwrap();
         git(root, &["add", "outcome.txt"]);
-        git(root, &["commit", "-qm", result]);
+        commit_fixture(root, &["-qm", result]);
         git(root, &["rev-parse", "HEAD"])
     }
 
     fn claim(&self, pin: &str) {
         let note = format!("Fails-at-Base: {pin} {NODE}");
-        git(
+        commit_fixture(
             self.dir.path(),
-            &[
-                "commit",
-                "--allow-empty",
-                "-qm",
-                "claim base failure",
-                "-m",
-                &note,
-            ],
+            &["--allow-empty", "-qm", "claim base failure", "-m", &note],
         );
     }
 
@@ -239,7 +245,7 @@ fn invalid_claims_warn_once_and_do_not_stop_stacked_fast_checks() {
     );
     fixture.claim(&main);
     let passing_claim = git(root, &["rev-parse", "HEAD"]);
-    git(root, &["commit", "--allow-empty", "-qm", "train base"]);
+    commit_fixture(root, &["--allow-empty", "-qm", "train base"]);
     let train_base = git(root, &["rev-parse", "HEAD"]);
     let foreign = git(
         root,
@@ -247,10 +253,9 @@ fn invalid_claims_warn_once_and_do_not_stop_stacked_fast_checks() {
     );
     fixture.claim(&foreign);
     let foreign_claim = git(root, &["rev-parse", "HEAD"]);
-    git(
+    commit_fixture(
         root,
         &[
-            "commit",
             "--allow-empty",
             "-qm",
             "bad claim",
@@ -344,6 +349,8 @@ fn fast_checks_ignores_a_trailer_supplied_only_by_a_replacement_commit() {
             "self-pinned claim",
             "-m",
             &note,
+            "-m",
+            FIXTURE_WRITER,
         ],
     );
     git(root, &["replace", &pin, &replacement]);
