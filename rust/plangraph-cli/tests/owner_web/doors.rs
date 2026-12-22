@@ -289,8 +289,14 @@ fn a_token_file_open_to_others_stops_the_start() {
     std::fs::write(&file, text).unwrap();
     let token = dir.path().join("token");
     assert!(Config::load(&file, dir.path()).is_ok());
-    for mode in [0o640, 0o620, 0o604, 0o602] {
-        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(mode)).unwrap();
+    for open in [
+        std::fs::Permissions::from_mode(0o640),
+        std::fs::Permissions::from_mode(0o620),
+        std::fs::Permissions::from_mode(0o604),
+        std::fs::Permissions::from_mode(0o602),
+    ] {
+        let mode = open.mode();
+        std::fs::set_permissions(&token, open).unwrap();
         let refusal = Config::load(&file, dir.path())
             .err()
             .unwrap_or_else(|| panic!("mode {mode:o} was accepted"));
