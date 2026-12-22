@@ -117,6 +117,15 @@ fn scheduled_shadow_has_a_documented_live_cutover() {
     ] {
         assert!(at(check) < removal, "{check}");
     }
+    // Readback, refusal check and live tick run the verified path, the one the unit runs.
+    let cutover = steps.split("Way back").next().unwrap();
+    assert_eq!(
+        cutover
+            .matches("~/.local/bin/plangraph feed --once")
+            .count(),
+        3
+    );
+    assert_eq!(cutover.matches("plangraph feed").count(), 3);
     assert!(!guide.contains("ExecStart=%h/.local/bin/plangraph feed --once --live-facts"));
 }
 

@@ -84,7 +84,7 @@ fn configured_work_budget_bounds_ready_and_validates_the_range() {
     ]);
     let decide = |budget| {
         fs::write(&options.policy, format!("tick_budget_seconds = {budget}\n")).unwrap();
-        decision(dir.path(), &env, &options, dir.path()).unwrap_err()
+        decision(dir.path(), &env, &options, dir.path(), &Identity::default()).unwrap_err()
     };
     for invalid in [0, TICK_LAUNCH_SECS, TICK_LAUNCH_SECS + 1] {
         assert_eq!(decide(invalid), "invalid tick_budget_seconds");
@@ -93,7 +93,7 @@ fn configured_work_budget_bounds_ready_and_validates_the_range() {
     options.started = Some(start);
     fs::write(&options.policy, "tick_budget_seconds = 1\n").unwrap();
     assert_eq!(
-        decision(dir.path(), &env, &options, dir.path()).unwrap_err(),
+        decision(dir.path(), &env, &options, dir.path(), &Identity::default()).unwrap_err(),
         DEADLINE
     );
     assert!(start.elapsed() >= Duration::from_secs(1) && start.elapsed() < Duration::from_secs(7));

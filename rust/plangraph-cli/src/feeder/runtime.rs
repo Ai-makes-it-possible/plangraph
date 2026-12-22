@@ -1,6 +1,7 @@
 //! Thin I/O adapter. No selection logic belongs here; these calls can become activities.
 use super::adapters::{Adapters, Env, Keeper, Transport};
 use super::deadline::{check_source, Deadlines};
+use super::identity::Identity;
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
 use state::{append_event, exit_code, lock, raise_no_progress};
@@ -95,7 +96,13 @@ pub(super) fn load_policy(path: &Path) -> Result<Policy, String> {
         .map_err(|_| "invalid policy".into())
 }
 
-fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, String> {
+fn decision(
+    home: &Path,
+    env: &Env,
+    o: &Options,
+    state: &Path,
+    identity: &Identity,
+) -> Result<Value, String> {
     let off = feeder_off(home);
     let mut policy = load_policy(&o.policy)?;
     if !(1..TICK_LAUNCH_SECS).contains(&policy.tick_budget_seconds) {
@@ -112,13 +119,11 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
     if !o.repo.is_absolute() {
         return Err("repo must be an absolute checkout path".into());
     }
-    let local = sources::registry_policy(home, &mut policy)?;
-    let host = sources::host_override(env).or(local.as_deref());
-    if let Some(host) = host {
-        if sources::non_writer_host(home, host, &policy)? {
-            return Ok(json!({"decision":"excluded","reason":"non_writer_host",
-                             "host":canonical_host(host, &policy),"refusals":[]}));
-        }
+    identity.add_names(&mut policy)?;
+    let local = identity.local(env, &policy);
+    if let Some(local) = local.filter(|local| !local.writes) {
+        return Ok(json!({"decision":"excluded","reason":"non_writer_host",
+                         "host":canonical_host(&local.name, &policy),"refusals":[]}));
     }
     let keeper = Keeper { env };
     let mut ready = super::form::ready(&keeper)?;
@@ -132,7 +137,7 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
         o,
         state,
         policy,
-        local.as_deref(),
+        identity,
         off,
         &admitted,
         &running,
@@ -161,13 +166,14 @@ fn decide(
     o: &Options,
     state: &Path,
     mut policy: Policy,
-    local: Option<&str>,
+    identity: &Identity,
     off: bool,
     ready: &Value,
     running: &[Run],
     keeper: Option<&dyn Transport>,
 ) -> Result<Value, String> {
-    let host = sources::host_override(env).or(local);
+    let local = identity.local(env, &policy).map(|local| local.name);
+    let host = local.as_deref();
     let now = (o.clock)();
     let (sample, measured, windows_error) = if o.live {
         let host = host.ok_or("live capacity requires a configured host name")?;
@@ -187,7 +193,7 @@ fn decide(
         running,
         home,
         &policy,
-        local,
+        host,
         now,
         off,
         o.local_quota,
@@ -259,7 +265,8 @@ fn decide(
     if let Some(reason) = &backlog.refusal {
         reasons.push(reason.clone());
     }
-    let placement = placement_record::read(home, env, now, Some(running), &policy);
+    let placement =
+        placement_record::read(home, env, now, Some(running), &policy, identity.validated());
     match placement["winner"].as_str() {
         Some(winner) if !same_host(winner, &facts.host, &policy) => {
             reasons.push("another_host_ranked_first".into());

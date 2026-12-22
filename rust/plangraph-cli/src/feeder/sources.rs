@@ -2,7 +2,6 @@ use super::adapters::{output, spawner_listing, Env, Keeper, Transport};
 use super::deadline::{check_source, source_deadline};
 use super::lanes;
 use super::*;
-use crate::site::config::{expand, SiteConfig};
 use pg_worker_core::work_disks;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -18,64 +17,6 @@ pub(super) fn host_override(env: &Env) -> Option<&str> {
         .filter(|host| !host.trim().is_empty())
 }
 
-/// The host registry the site file names; the default one when that file cannot be read.
-pub(super) fn registry_path(home: &Path) -> PathBuf {
-    let paths = SiteConfig::load(home)
-        .map(|site| site.paths)
-        .unwrap_or_default();
-    expand(home, &paths.hosts)
-}
-
-pub(super) fn registry_policy(home: &Path, p: &mut Policy) -> Result<Option<String>, String> {
-    let path = registry_path(home);
-    let r = match read_json(&path) {
-        Ok(r) => r,
-        Err(_) if !path.exists() => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    for host in r["hosts"].as_array().ok_or("invalid host registry")? {
-        let id = host["id"]
-            .as_str()
-            .ok_or("invalid registry host id")?
-            .to_ascii_lowercase();
-        p.host_aliases.entry(id.clone()).or_insert(id.clone());
-        if let Some(aliases) = host["aliases"].as_array() {
-            for a in aliases {
-                p.host_aliases
-                    .entry(
-                        a.as_str()
-                            .ok_or("invalid registry alias")?
-                            .to_ascii_lowercase(),
-                    )
-                    .or_insert(id.clone());
-            }
-        }
-    }
-    Ok(r["self"]
-        .as_str()
-        .filter(|host| !host.trim().is_empty())
-        .map(str::to_owned))
-}
-
-/// Explicit registry roles exclude a host before any Keeper or capacity reads.
-pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Result<bool, String> {
-    let path = registry_path(home);
-    if !path.exists() {
-        return Ok(false);
-    }
-    let registry = read_json(&path)?;
-    let hosts = registry["hosts"]
-        .as_array()
-        .ok_or("invalid host registry")?;
-    Ok(hosts.iter().any(|host| {
-        host["id"]
-            .as_str()
-            .is_some_and(|id| same_host(id, name, policy))
-            && host["roles"]
-                .as_array()
-                .is_some_and(|roles| !roles.iter().any(|role| role == "implement"))
-    }))
-}
 // Older run producers stored the identity only in the launch card.
 fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
     let rows = data.get("runs").ok_or("ps missing runs")?;
@@ -332,8 +273,7 @@ pub(super) fn facts(
                 p.quota_max_age_seconds,
             )
         });
-    finish_facts(f, runs, p, now, off, host_override(env).or(local), rows)
-        .map(|outcome| (outcome, windows))
+    finish_facts(f, runs, p, now, off, local, rows).map(|outcome| (outcome, windows))
 }
 
 /// Quota can refuse admission while the sampled capacity is still usable for diagnostics.

@@ -151,3 +151,43 @@ fn feed_command_applies_shared_ranking_and_records_placement() {
     assert!(!feeder.at("claims").exists());
     assert!(!feeder.at("spawns").exists());
 }
+
+/// Shared placement ranks the hosts of the registry the site file names.
+#[test]
+fn shared_placement_reads_the_registry_the_site_file_names() {
+    let feeder = Feeder::new("fixture-local");
+    let registry_host = |id| {
+        json!({
+            "id":id,"roles":["implement"],"aliases":[],"transport":"local","os":"linux",
+            "state_dir":feeder.at(".local/state/plangraph"),
+            "caps":{"max_runs":1,"max_writers":1,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+            "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"repos":{}
+        })
+    };
+    feeder.write(
+        "fleet.json",
+        json!({"version":1,"self":"fixture-local","hosts":[
+            registry_host("fixture-local"),
+            registry_host("fixture-peer")
+        ]})
+        .to_string(),
+    );
+    feeder.write(
+        &format!("{CONFIG}/site.toml"),
+        "[paths]\nhosts = \"~/fleet.json\"\n",
+    );
+    let relative = ".local/state/plangraph/placement-shadow/implement.json";
+    fs::create_dir_all(feeder.at(relative).parent().unwrap()).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    feeder.write(
+        relative,
+        json!({
+            "now":0,"class":"writer","demand":{"mem_mb":4096,"cores":1.0},
+            "hosts":[host("fixture-local",now,0.5,2048),host("fixture-peer",now,0.5,8000)]
+        })
+        .to_string(),
+    );
+    let (_, row) = feeder.feed("", &[FIXED_FACTS, &["--dry-run"]].concat());
+    assert_eq!(row["placement"]["winner"], "fixture-peer", "{row}");
+    assert_eq!(row["reason"], "another_host_ranked_first", "{row}");
+}

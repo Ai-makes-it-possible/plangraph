@@ -1,7 +1,11 @@
 //! The public command launches only on the one host the owner's site setting names.
 use super::feeder_safety_support::{tick_row, Feeder, FIXED_FACTS, JOURNAL, MARKER};
 use serde_json::{json, Value};
+use std::ffi::CString;
 use std::fs;
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 const HOSTS: &str = ".config/plangraph/hosts.json";
 const SITE: &str = ".config/plangraph/site.toml";
@@ -175,4 +179,64 @@ fn an_absent_or_malformed_setting_stays_dry() {
     assert_held(&feeder, &["no_setting"], "absent file");
     fs::create_dir(feeder.at(SITE)).unwrap();
     assert_held(&feeder, &["no_setting"], "unreadable file");
+}
+
+#[test]
+fn the_role_check_uses_the_registry_entry_the_grant_resolved() {
+    let feeder = host("fixture-writer", GRANT);
+    let mut fleet: Value = serde_json::from_str(&registry(
+        "fixture-writer",
+        "fixture-writer",
+        &["fixture-second."],
+    ))
+    .unwrap();
+    fleet["hosts"][1]["roles"] = json!(["orchestrate"]);
+    feeder.write(HOSTS, fleet.to_string());
+    let out = feeder
+        .feed_command()
+        .args(FIXED_FACTS)
+        .env("FIXTURE_RECEIPT", QUEUED)
+        .env("PLANGRAPH_HOST_NAME", "fixture-second.")
+        .output()
+        .unwrap();
+    let row = tick_row(&out);
+    assert_eq!(row["decision"], "pending", "{row}");
+    assert_eq!(row["host"], "fixture-writer", "{row}");
+    assert_eq!(row["live_decision"], "D-1234", "{row}");
+}
+
+/// Serve `old` to the first open of `path` and `new` to every later one, replacing the file
+/// atomically while the reader holds it, as a concurrent writer would.
+fn replace_after_first_read(path: PathBuf, old: String, new: String) {
+    let fifo = |path: &Path| {
+        let name = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `name` is a NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    };
+    fifo(&path);
+    std::thread::spawn(move || {
+        let mut version = old;
+        // Opening blocks until the reader arrives; the fixture's removal ends the loop.
+        while let Ok(mut writer) = fs::OpenOptions::new().write(true).open(&path) {
+            let next = path.with_extension("next");
+            fifo(&next);
+            fs::rename(&next, &path).unwrap();
+            writer.write_all(version.as_bytes()).unwrap();
+            version.clone_from(&new);
+        }
+    });
+}
+
+#[test]
+fn one_read_of_the_site_file_serves_the_grant_and_the_registry_path() {
+    let feeder = host("fixture-writer", "");
+    feeder.write(
+        "other.json",
+        registry("fixture-second", "fixture-second", &[]),
+    );
+    // Alone, the old file points at another host's registry and the new one grants nothing.
+    let old = format!("{GRANT}[paths]\nhosts = \"~/other.json\"\n");
+    fs::remove_file(feeder.at(SITE)).unwrap();
+    replace_after_first_read(feeder.at(SITE), old, String::new());
+    assert_held(&feeder, &["not_named_host"], "replaced between reads");
 }

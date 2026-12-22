@@ -9,9 +9,9 @@ mod backlog;
 mod capacity;
 mod deadline;
 mod form;
+pub(crate) mod identity;
 mod kill_switch;
 mod lanes;
-pub(crate) mod live_switch;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod receipts;
@@ -289,14 +289,20 @@ pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value
         "item_key":item.key, "review_dir":review_dir, "estimate_tokens":policy.estimate_tokens, "files":item.files})
 }
 
-/// Registry aliases and short DNS names share one identity for policy and counting.
+/// The one normalisation of a host name: an alias listed for that exact name first, so a listed
+/// `name.` keeps its own host, then the name without its root dot.
 pub fn canonical_host(host: &str, p: &Policy) -> String {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    p.host_aliases
-        .iter()
-        .find(|(alias, _)| alias.eq_ignore_ascii_case(&host))
-        .map(|(_, id)| id.trim_end_matches('.').to_ascii_lowercase())
-        .unwrap_or(host)
+    let lower = host.to_ascii_lowercase();
+    let listed = |name: &str| {
+        p.host_aliases
+            .iter()
+            .find(|(alias, _)| alias.eq_ignore_ascii_case(name))
+            .map(|(_, id)| id.trim_end_matches('.').to_ascii_lowercase())
+    };
+    let bare = lower.trim_end_matches('.');
+    listed(&lower)
+        .or_else(|| listed(bare))
+        .unwrap_or_else(|| bare.to_owned())
 }
 pub fn same_host(a: &str, b: &str, p: &Policy) -> bool {
     let a = canonical_host(a, p);

@@ -20,6 +20,7 @@ pub(super) fn read(
     now: i64,
     runs: Option<&[Run]>,
     policy: &Policy,
+    registry: Option<&HostRegistry>,
 ) -> Value {
     let path = env
         .get("PLANGRAPH_SPAWN_STATE")
@@ -31,8 +32,9 @@ pub(super) fn read(
                 .map(|path| Path::new(path).join("plangraph"))
         })
         .unwrap_or_else(|| home.join(".local/state/plangraph"));
-    let registry = HostRegistry::load(&crate::paths::config_from_env(home, env).join("hosts.json"))
-        .map_err(|_| "fleet host registry unavailable or invalid".to_owned());
+    let registry = registry
+        .cloned()
+        .ok_or_else(|| "fleet host registry unavailable or invalid".to_owned());
     let roster = registry.as_ref().ok().map(|registry| {
         registry
             .hosts

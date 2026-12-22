@@ -1,4 +1,3 @@
-use super::super::live_switch;
 use super::*;
 
 /// Run the public feeder command: dry only unless this host holds the owner's live grant.
@@ -36,9 +35,11 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
             return 2;
         }
     };
+    // The one read of the site file and the registry for this invocation.
+    let identity = Identity::load(home);
     let mut live_decision = None;
     if dry_only && !o.dry {
-        match live_switch::permit(home, env) {
+        match identity.permit(env, feeder_off(home)) {
             Ok(decision) => live_decision = Some(decision),
             Err(failed) => {
                 println!(
@@ -58,7 +59,7 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
             fs::create_dir_all(&state).map_err(|_| "cannot create feeder state")?;
             held_lock = Some(lock(&state)?);
         }
-        decision(home, env, &o, &state)
+        decision(home, env, &o, &state, &identity)
     })();
     let held_on_error = result.is_err() && feeder_off(home);
     let (mut row, code) = match result {
@@ -81,18 +82,21 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
     };
     raise_no_progress(&mut row);
     if row["placement"].is_null() {
-        row["placement"] = placement_record::read(home, env, (o.clock)(), None, &Policy::default());
+        let (now, policy) = ((o.clock)(), Policy::default());
+        row["placement"] =
+            placement_record::read(home, env, now, None, &policy, identity.validated());
     }
     if row["host"]
         .as_str()
         .is_none_or(|host| host.trim().is_empty())
     {
-        // Registry lookup is best-effort here so it cannot replace the tick's original error.
+        // Registry names are best-effort here so they cannot replace the tick's original error.
         let mut policy = Policy::default();
-        let local = sources::registry_policy(home, &mut policy).ok().flatten();
-        let host = sources::host_override(env)
-            .or(local.as_deref())
-            .map_or_else(|| "unknown".into(), |host| canonical_host(host, &policy));
+        let _ = identity.add_names(&mut policy);
+        let host = identity.local(env, &policy).map_or_else(
+            || "unknown".into(),
+            |local| canonical_host(&local.name, &policy),
+        );
         row["host"] = json!(host);
     }
     row["at"] = json!(chrono::Utc::now().to_rfc3339());

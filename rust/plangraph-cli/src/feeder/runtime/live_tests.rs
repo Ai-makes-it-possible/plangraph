@@ -217,7 +217,7 @@ mod proc_fixture {
                 &self.options,
                 &self.dir.path().join("state"),
                 policy,
-                None,
+                &Identity::default(),
                 feeder_off(self.dir.path()),
                 &self.ready,
                 running,
@@ -379,7 +379,14 @@ esac"
                 }
                 .install();
                 assert_eq!(
-                    decision(home, &live.env, &live.options, &state).unwrap_err(),
+                    decision(
+                        home,
+                        &live.env,
+                        &live.options,
+                        &state,
+                        &Identity::load(home)
+                    )
+                    .unwrap_err(),
                     "tick_deadline",
                     "{stage}"
                 );
@@ -397,7 +404,14 @@ esac"
             }
             .install();
             assert_eq!(
-                decision(home, &live.env, &live.options, &state).unwrap_err(),
+                decision(
+                    home,
+                    &live.env,
+                    &live.options,
+                    &state,
+                    &Identity::load(home)
+                )
+                .unwrap_err(),
                 "tick_deadline",
                 "{stage}"
             );

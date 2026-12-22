@@ -24,6 +24,7 @@ repository ships the readers. Each host reading and its readiness check must
 be at most 120 seconds old, and neither timestamp can be in the future.
 The feeder and the spawner's route observation prepare the same request using
 the registered writer roster and completed native runs for learned demand.
+The feeder's roster is the registry the site file's `paths.hosts` names.
 The shared chooser ranks and explains every supplied candidate. The record
 also lists registered writer hosts without readings. An available request
 limits proposals to the ranked winner and refuses when no candidate qualifies.

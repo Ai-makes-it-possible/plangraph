@@ -512,11 +512,13 @@ Supervised start on one host, under its decision:
 (`feeder.off` stays until step 4)
 
 1. Verify the operator's D-7220 freeze lift and a scoped GO naming this host, release and step.
-2. Verify the installed release is that one and reflects the lift.
+2. Verify the installed release, `~/.local/bin/plangraph` as the unit runs it, is that one with the lift.
 3. In `~/.config/plangraph/site.toml` add `[feeder]` `live_host = "ID"` (this host's registry id)
-   and `live_decision = "D-NNNN"`. In the checkout, `plangraph feed --once --readback --live-facts`
-   must be healthy, and without `--readback` it must refuse with only `["switch_present"]`.
-4. Under that GO, remove `~/.config/plangraph/feeder.off` and run `plangraph feed --once --live-facts`.
+   and `live_decision = "D-NNNN"`. In the checkout,
+   `~/.local/bin/plangraph feed --once --readback --live-facts` must be healthy, and
+   `~/.local/bin/plangraph feed --once --live-facts` must refuse with only `["switch_present"]`.
+4. Under that GO, remove `~/.config/plangraph/feeder.off` and run
+   `~/.local/bin/plangraph feed --once --live-facts`.
 
 Way back: create `~/.config/plangraph/feeder.off`. When its writers ended, remove `[feeder]`;
 older releases refuse a site file with it.

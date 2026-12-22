@@ -146,7 +146,7 @@ Policy lookup tries that full name, then its first DNS label, so fully qualified
 coding host names use the public `coding` alias. Keep private full-name overrides
 in a local policy file. Counting uses the same case-insensitive DNS/alias identity
 as admission. Registry IDs/aliases from the site file's `paths.hosts` and optional
-policy `[host_aliases]` mappings resolve host names; explicit policy aliases win.
+policy `[host_aliases]` mappings resolve names; policy aliases win over the registry id.
 A facts host inconsistent with registry `self` or `PLANGRAPH_HOST_NAME` refuses;
 active writers with no host refuse instead of silently counting zero.
 
