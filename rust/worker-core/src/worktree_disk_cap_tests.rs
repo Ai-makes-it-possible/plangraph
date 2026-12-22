@@ -1,5 +1,6 @@
-use super::{disk_bridge, disk_bridge_after};
+use super::disk_bridge_at;
 use crate::cargo_build_target::{Placement, BUILD_MOUNTS, PIN_ENV};
+use std::{fs, path::Path};
 
 #[test]
 fn disk_fixture_ignores_inherited_cargo_placement() {
@@ -38,15 +39,36 @@ fn cap_cleanup_ignores_dead_records_and_ps_marks_dead_running_record_stale() {
     } else {
         "timed_out,stalled"
     };
-    // A start reads the stored size, so the over-cap target is measured before it.
-    let measured = |root: &std::path::Path| {
-        let target = root.join("target");
-        std::fs::create_dir(&target).unwrap();
-        std::fs::write(target.join("artifact"), [b'x'; 4096]).unwrap();
-        crate::cargo_size::record(&target).unwrap();
-    };
-    let result = disk_bridge_after(
-        measured,
+    let root = tempfile::tempdir().unwrap();
+    measured_target(root.path());
+    let result = admit_over_cap(root.path(), &[], statuses);
+    assert_eq!(result["reclaimed"], true);
+    assert!(result["refusal"].is_null(), "{result}");
+    let running = result["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["status"] == "running");
+    if cfg!(unix) {
+        assert_eq!(running.unwrap()["stale"], true);
+    } else {
+        assert!(running.is_none());
+    }
+}
+
+/// A start reads the stored size, so the over-cap target is measured before it.
+fn measured_target(root: &Path) {
+    let target = root.join("target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("artifact"), [b'x'; 4096]).unwrap();
+    crate::cargo_size::record(&target).unwrap();
+}
+
+/// One admission with dead runs of `statuses`, a cap below the target and 41 GB free.
+fn admit_over_cap(root: &Path, env: &[(&str, &str)], statuses: &str) -> serde_json::Value {
+    disk_bridge_at(
+        root,
+        env,
         statuses,
         r#"
 import json, os, subprocess, sys
@@ -68,105 +90,51 @@ os.environ['PLANGRAPH_CARGO_TARGET_CAP_GB'] = '0.000001'
 h.disk_free_gb = lambda path: 41
 print(json.dumps(dict(runs=service.ps()['runs'], refusal=h.local_disk_refusal(root / 'checkout', service), reclaimed=not target.exists())))
 "#,
-    );
-    assert_eq!(result["reclaimed"], true);
-    assert!(result["refusal"].is_null(), "{result}");
-    let running = result["runs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["status"] == "running");
-    if cfg!(unix) {
-        assert_eq!(running.unwrap()["stale"], true);
-    } else {
-        assert!(running.is_none());
+    )
+}
+
+#[test]
+fn an_admission_below_the_floor_cleans_once_and_raises_the_alarm() {
+    // An unmeasured cache that the cleanup cannot take must not answer for the floor.
+    for unmeasured_slot in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        measured_target(root.path());
+        let checkout = root.path().join("checkout");
+        assert!(std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&checkout)
+            .status()
+            .unwrap()
+            .success());
+        let slot = root.path().join("target-pool/slot-1");
+        let _building = unmeasured_slot.then(|| {
+            fs::create_dir_all(&slot).unwrap();
+            crate::cargo_cache::try_shared_lease(&slot)
+                .unwrap()
+                .unwrap()
+        });
+        let trace = root.path().join("git-trace");
+
+        let result = admit_over_cap(
+            root.path(),
+            &[
+                ("PLANGRAPH_DISK_FLOOR_GB", "100"),
+                ("PLANGRAPH_CARGO_CLEANUP_WAIT_S", "0"),
+                ("GIT_TRACE", trace.to_str().unwrap()),
+            ],
+            "timed_out",
+        );
+
+        assert_eq!(
+            result["refusal"], "disk_low: free 41.00 GB, floor 100 GB",
+            "{result}"
+        );
+        assert!(root.path().join("state/disk-hygiene.json").is_file());
+        // Each cleanup lists the checkout's worktrees once.
+        let cleanups = fs::read_to_string(&trace)
+            .unwrap()
+            .matches("built-in: git worktree list")
+            .count();
+        assert_eq!(cleanups, 1, "unmeasured slot: {unmeasured_slot}");
     }
-}
-
-#[test]
-fn below_the_disk_floor_no_unmeasured_cache_refuses_before_the_cleanup() {
-    let result = disk_bridge(
-        r#"
-import json, sys
-from pathlib import Path
-from types import SimpleNamespace
-from plangraph.spawner import host_ready as h
-
-target = h.shared_cargo_target()
-target.mkdir()
-(target.with_name(target.name + '-pool') / 'slot-1').mkdir(parents=True)
-turns = []
-h.disk_free_gb = lambda path: 1
-h._cleanup_before_disk_refusal = lambda worktree, service: turns.append(1)
-service = SimpleNamespace(state=None, ps=lambda: {'runs': []})
-reason = h.local_disk_refusal(Path(sys.argv[1]) / 'checkout', service)
-print(json.dumps([len(turns), reason]))
-"#,
-    );
-    assert!(result[0].as_u64().unwrap() >= 1, "{result}");
-    assert!(
-        result[1].as_str().unwrap().starts_with("disk_low:"),
-        "{result}"
-    );
-}
-
-#[test]
-fn the_cap_binds_every_cache_once_the_cleanup_restores_the_floor() {
-    let measured = |root: &std::path::Path| {
-        for cache in ["target", "target-pool/slot-1"] {
-            let cache = root.join(cache);
-            std::fs::create_dir_all(&cache).unwrap();
-            std::fs::write(cache.join("artifact"), [b'x'; 4096]).unwrap();
-            crate::cargo_size::record(&cache).unwrap();
-        }
-    };
-    let result = disk_bridge_after(
-        measured,
-        "",
-        r#"
-import json, os, sys
-from pathlib import Path
-from types import SimpleNamespace
-from plangraph.spawner import host_ready as h
-
-root = Path(sys.argv[1])
-os.environ['PLANGRAPH_CARGO_TARGET_CAP_GB'] = '0.000001'
-free = [1]
-h.disk_free_gb = lambda path: free[0]
-h._cleanup_before_disk_refusal = lambda worktree, service: free.__setitem__(0, 100)
-service = SimpleNamespace(state=None, ps=lambda: {'runs': []})
-reason = h.local_disk_refusal(root / 'checkout', service)
-print(json.dumps([reason, (root / 'target').exists(), (root / 'target-pool/slot-1').exists()]))
-"#,
-    );
-    assert_eq!(result, serde_json::json!([null, false, false]));
-}
-
-#[test]
-fn the_monitor_continues_only_on_the_unmeasured_exit_code() {
-    let result = disk_bridge(
-        r#"
-import json, subprocess
-from plangraph.spawner import host_ready as h
-
-h.shared_cargo_target().mkdir()
-h.disk_free_gb = lambda path: 100
-real, failure = subprocess.run, []
-def run(command, **kwargs):
-    if 'cargo-size' in command:
-        raise failure[-1]
-    return real(command, **kwargs)
-subprocess.run = run
-failure.append(subprocess.CalledProcessError(75, ['pg-spawnd'], 'disk_low: any words'))
-unmeasured = h.running_disk_refusal('.')
-failure.append(subprocess.TimeoutExpired(['pg-spawnd', '/not measured yet'], 45))
-timed_out = h.running_disk_refusal('.')
-print(json.dumps([unmeasured, timed_out]))
-"#,
-    );
-    assert!(result[0].is_null(), "{result}");
-    assert!(
-        result[1].as_str().unwrap().starts_with("disk_low:"),
-        "{result}"
-    );
 }

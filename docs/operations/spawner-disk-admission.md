@@ -276,13 +276,13 @@ observed exceed the cap.
 
 A start never walks a target. `pg-spawnd host cargo-size <target>` answers from
 `<target>.plangraph-size.json` and writes the age of that measurement on stderr.
-A measurement older than 10 minutes still answers and starts
-`pg-spawnd host cargo-size-record <target>` in the background. Without a
+A measurement older than 10 minutes starts
+`pg-spawnd host cargo-size-record <target>` in the background and still answers. Without a
 measurement the command starts the recorder, refuses with `disk_low: cargo
 target size of <target> is not measured yet; a background measurement is
 running` and exits 75, so a native writer is queued. A recorder that cannot
-start, and a walk that failed, are reported as `cannot be measured` errors until
-a walk succeeds. A replaced target directory has no measurement. One walk per
+start, a record that cannot be written and a walk that failed are reported as
+errors, also when an older value exists. A replaced target directory has no measurement. One walk per
 target runs at a time. The runtime monitor lets a running writer continue on exit
 code 75 only.
 
@@ -293,8 +293,10 @@ left for `pg-disk-hygiene` to reclaim. Every answer of the command comes within
 10 s. A missing, slow or failing `pg-spawnd` is a `disk_low:` refusal in
 admission, the runtime monitor and the pre-push trim.
 
-While a disk floor is not met, admission runs the low-space cleanup before it
-reads any cache; the cap then binds as usual.
+A writer start passes the disk floor before it reads any cache: the low-space
+cleanup runs once at most, a floor still unmet raises the floor alarm, and the
+cap binds only after the floor is met. The cleanup reads no size, so a disk too
+full to store a measurement is still reclaimed.
 
 `pg-disk-hygiene` records the shared targets and their pool slots after its
 report, every 30 minutes, and gives the walk up at the pass deadline. A decision

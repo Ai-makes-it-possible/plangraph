@@ -15,6 +15,7 @@ pub const LIMIT: Duration = Duration::from_secs(10);
 /// A stored measurement older than this still answers and is walked again in the background.
 const REFRESH_AFTER_SECS: u64 = 600;
 const LOCK_POLL: Duration = Duration::from_millis(20);
+const PROBE_WAIT: Duration = Duration::from_secs(1);
 
 /// One finished walk, stored beside its target as `<name>.plangraph-size.json`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -107,12 +108,14 @@ fn walked_reading(
     walk: impl FnOnce(&Path) -> io::Result<u64>,
 ) -> io::Result<Reading> {
     match measure(target, end, walk) {
-        Ok(Some((bytes, stored))) => {
-            if let Err(error) = stored {
-                eprintln!("cargo size of {} not stored: {error}", target.display());
-            }
-            Ok(Reading::Walked(bytes))
-        }
+        Ok(Some((bytes, Ok(())))) => Ok(Reading::Walked(bytes)),
+        Ok(Some((_, Err(error)))) => Err(io::Error::new(
+            error.kind(),
+            format!(
+                "cargo size of {} not stored: {error}; nothing is deleted",
+                target.display()
+            ),
+        )),
         Ok(None) => Err(io::Error::new(
             io::ErrorKind::TimedOut,
             format!(
@@ -135,46 +138,11 @@ fn stored_reading(
     let current = || load(target).filter(|row| row.identity == identity);
     let lock = sibling(target, ".plangraph-size")?;
     let shown = target.display();
-    let row = match current() {
-        Some(row) => {
-            // A held lock is a walk that will replace the value.
-            if (row.error.is_some() || age(&row) > REFRESH_AFTER_SECS)
-                && !matches!(crate::cargo_cache::try_exclusive_lease(&lock), Ok(None))
-            {
-                if let Err(error) = refresh(target) {
-                    eprintln!("background cargo size measurement not started: {error}");
-                }
-            }
-            row
-        }
-        // "No record" is decided with the measurement lock held: no walk can publish meanwhile.
-        None => {
-            let Some(walking) = crate::cargo_cache::try_exclusive_lease(&lock)? else {
-                return Ok(Reading::Unmeasured);
-            };
-            match current() {
-                Some(row) => row,
-                None => {
-                    // A record that cannot be written would leave every later start without one.
-                    write(target, b"{}").map_err(|error| {
-                        let message = format!(
-                            "cargo target size of {shown} cannot be measured: the measurement cannot be stored: {error}"
-                        );
-                        io::Error::new(error.kind(), message)
-                    })?;
-                    drop(walking);
-                    refresh(target).map_err(|error| {
-                        let message = format!(
-                            "cargo target size of {shown} cannot be measured: the background measurement did not start: {error}"
-                        );
-                        io::Error::new(error.kind(), message)
-                    })?;
-                    return Ok(Reading::Unmeasured);
-                }
-            }
-        }
+    let unmeasurable = |what: &str, error: io::Error| {
+        let message = format!("cargo target size of {shown} cannot be measured: {what}: {error}");
+        io::Error::new(error.kind(), message)
     };
-    match &row.error {
+    let answer = |row: Measurement| match &row.error {
         Some(error) => Err(io::Error::other(format!(
             "cargo target size of {shown} cannot be measured: {error}"
         ))),
@@ -182,7 +150,26 @@ fn stored_reading(
             bytes: row.bytes,
             age: age(&row),
         }),
+    };
+    let unstarted = |error| unmeasurable("the background measurement did not start", error);
+    // Walks hold this lock exclusively and probes shared, so only a walk refuses a probe.
+    let Some(probing) = crate::cargo_cache::try_shared_lease(&lock)? else {
+        return current().map_or(Ok(Reading::Unmeasured), answer);
+    };
+    let Some(row) = current() else {
+        // No walk can publish now, so this overwrites no measurement. A record that cannot be
+        // written would leave every later start without one.
+        write(target, b"{}")
+            .map_err(|error| unmeasurable("the measurement cannot be stored", error))?;
+        drop(probing);
+        refresh(target).map_err(unstarted)?;
+        return Ok(Reading::Unmeasured);
+    };
+    drop(probing);
+    if row.error.is_some() || age(&row) > REFRESH_AFTER_SECS {
+        refresh(target).map_err(unstarted)?;
     }
+    answer(row)
 }
 
 /// Walk `target` under the measurement lock and store the result: the bytes and whether storing
@@ -211,13 +198,26 @@ fn measure(
         measured_at: now(),
         error: walked.as_ref().err().map(ToString::to_string),
     });
-    walked.map(|bytes| Some((bytes, stored)))
+    if stored.is_err() {
+        // A record older than this walk must not answer again.
+        let record = sibling(target, ".plangraph-size.json")?;
+        let _ = fs::remove_file(&record).or_else(|_| fs::write(&record, b""));
+    }
+    match (walked, stored) {
+        (Ok(bytes), stored) => Ok(Some((bytes, stored))),
+        (Err(walk), Ok(())) => Err(walk),
+        (Err(walk), Err(store)) => Err(io::Error::new(
+            walk.kind(),
+            format!("{walk}; the failure was not stored: {store}"),
+        )),
+    }
 }
 
 /// Walk `target` to the end and store the result; a walk already running is left to finish.
 pub fn record(target: &Path) -> io::Result<()> {
     let target = target.canonicalize()?;
-    match measure(&target, Instant::now(), allocated_bytes)? {
+    // Outwait the probes, which hold the lock only while they read the record.
+    match measure(&target, Instant::now() + PROBE_WAIT, allocated_bytes)? {
         Some((_, stored)) => stored,
         None => Ok(()),
     }

@@ -470,6 +470,8 @@ def local_disk_admission(worktree, service, role='implement', movable=False, *, 
         raise as_spawn_refused(exc) from None
     placement_out = CARGO_ADMISSION.get()
     token = None
+    if role not in NO_BUILD_ROLES and (refused := local_disk_admission(worktree, service, NO_BUILD_ROLES[0], movable, native=native))[1]:
+        return refused
     try:
         floor = float(os.environ.get('PLANGRAPH_DISK_FLOOR_GB', '5'))
         cap = cargo_target_cap_gb()
@@ -481,8 +483,6 @@ def local_disk_admission(worktree, service, role='implement', movable=False, *, 
         target = configured_target.resolve() if native else configured_target
         unsafe_cache_dir(target, worktree)
         building = role not in NO_BUILD_ROLES
-        if building and (admission_shortfall(target, getattr(service, 'state', None), policy, floor, disk_free_gb) or not movable and disk_free_gb(worktree) < checkout_floor(worktree, _configured_work_drives(policy), floor)):
-            _cleanup_before_disk_refusal(worktree, service)
         size = cargo_target_size_gb(target) if building else 0
         if building and cap and size >= cap:
             runs = service.ps()['runs']

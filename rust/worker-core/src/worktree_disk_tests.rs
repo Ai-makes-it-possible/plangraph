@@ -193,7 +193,9 @@ fn disk_test_writer_process() {
     ));
     let target = std::path::PathBuf::from(env::var("CARGO_TARGET_DIR").unwrap());
     fs::write(target.join(index), vec![0_u8; 4 * 1024 * 1024]).unwrap();
-    // The guard reads the stored size: keep it holding what every writer has written.
+    // The guard reads the stored size: keep it holding what every writer has written. The first
+    // sample finds no measurement and must let the writers continue.
+    thread::sleep(Duration::from_millis(1500));
     loop {
         let _ = crate::cargo_size::record(&target);
         thread::sleep(Duration::from_millis(100));
@@ -229,18 +231,18 @@ fn disk_bridge(script: &str) -> serde_json::Value {
 
 /// `arg` is passed to the script as `sys.argv[2]`.
 fn disk_bridge_with(arg: impl AsRef<std::ffi::OsStr>, script: &str) -> serde_json::Value {
-    disk_bridge_after(|_| {}, arg, script)
+    let root = tempfile::tempdir().unwrap();
+    disk_bridge_at(root.path(), &[], arg, script)
 }
 
-/// `setup` prepares the scratch root before the script runs.
-fn disk_bridge_after(
-    setup: impl FnOnce(&std::path::Path),
+/// Run `script` against the scratch `root`; `env` overrides the fixture's settings.
+fn disk_bridge_at(
+    root: &std::path::Path,
+    env: &[(&str, &str)],
     arg: impl AsRef<std::ffi::OsStr>,
     script: &str,
 ) -> serde_json::Value {
-    let root = tempfile::tempdir().unwrap();
-    setup(root.path());
-    let home = root.path().join("home");
+    let home = root.join("home");
     let mut command = test_python::command();
     // The size of a Cargo target is read through the pg-spawnd built with these tests.
     assert!(
@@ -250,7 +252,7 @@ fn disk_bridge_after(
     command.env_remove("PG_JAIL_BIN");
     let output = command
         .args(["-c", script])
-        .arg(root.path())
+        .arg(root)
         .arg(arg)
         .env("HOME", &home)
         .env("USERPROFILE", home)
@@ -258,9 +260,11 @@ fn disk_bridge_after(
         // Host placement can override both the scratch target and its sibling lease.
         .env_remove(PIN_ENV)
         .env_remove(BUILD_MOUNTS)
-        .env("PLANGRAPH_CARGO_TARGET_DIR", root.path().join("target"))
+        .env("PLANGRAPH_CARGO_TARGET_DIR", root.join("target"))
         .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "12")
-        .env("XDG_CONFIG_HOME", root.path().join("config"))
+        .env("PLANGRAPH_DISK_FLOOR_GB", "5")
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .envs(env.iter().copied())
         .output()
         .unwrap();
     assert!(

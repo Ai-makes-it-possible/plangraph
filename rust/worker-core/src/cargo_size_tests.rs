@@ -139,10 +139,6 @@ fn a_measurement_older_than_six_hundred_seconds_answers_and_begins_one_recorder(
     let (answer, began) = probe(&target);
     assert_eq!(bytes_of(answer), 7);
     assert!(began);
-    // A recorder that cannot start does not take the old value away.
-    let stopped = |_: &Path| Err(io::ErrorKind::OutOfMemory.into());
-    assert_eq!(bytes_of(size_with(&target, WITHIN, no_walk, stopped)), 7);
-
     let _running = walking(&target);
     let (answer, began) = probe(&target);
     assert_eq!(bytes_of(answer), 7);
@@ -162,13 +158,48 @@ fn without_a_measurement_the_recorder_begins_and_the_answer_says_so() {
 #[test]
 fn a_recorder_that_cannot_start_is_an_error_at_each_probe() {
     let (_root, target) = target_with(4096);
-    for _ in 0..2 {
+    let refused = || {
         let stopped = |_: &Path| Err(io::ErrorKind::OutOfMemory.into());
-
         let error = size_with(&target, WITHIN, no_walk, stopped).unwrap_err();
-
         assert!(error.to_string().contains("did not start"), "{error}");
-    }
+    };
+    refused();
+    refused();
+    // An old value does not stand in for the recorder that did not start.
+    stored(&target, 7, 601);
+    refused();
+}
+
+#[test]
+fn only_a_walk_makes_a_probe_leave_the_recorder_out() {
+    let (_root, target) = target_with(4096);
+    let lock = sibling(&target, ".plangraph-size").unwrap();
+    let _probing = crate::cargo_cache::try_shared_lease(&lock)
+        .unwrap()
+        .unwrap();
+
+    let (answer, began) = probe(&target);
+
+    assert_eq!(answer.unwrap(), Reading::Unmeasured);
+    assert!(began, "another probe is no running measurement");
+}
+
+#[test]
+fn a_recorder_waits_for_a_probe_to_finish() {
+    let (_root, target) = target_with(4096);
+    let lock = sibling(&target, ".plangraph-size").unwrap();
+    let probing = crate::cargo_cache::try_shared_lease(&lock)
+        .unwrap()
+        .unwrap();
+    let released = thread::spawn(move || {
+        thread::sleep(SHORT);
+        drop(probing);
+    });
+
+    record(&target).unwrap();
+
+    released.join().unwrap();
+    assert!(load(&target).unwrap().bytes >= 4096);
 }
 
 #[test]
@@ -289,7 +320,42 @@ fn a_measurement_that_cannot_be_stored_is_reported() {
     assert!(error.contains("cannot be stored"), "{error}");
     assert!(!began);
     let _removing = removing(&target);
-    assert!(bytes_of(size(&target, WITHIN, never)) >= 4096);
+    let error = size(&target, WITHIN, never).unwrap_err().to_string();
+    assert!(
+        error.contains("not stored") && error.contains("nothing is deleted"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_old_measurement_does_not_answer_after_a_failed_walk_that_was_not_stored() {
+    let (root, _) = target_with(0);
+    // The record's name fits the 255 byte limit; the atomic writer's temporary name does not.
+    let target = root.path().canonicalize().unwrap().join("t".repeat(220));
+    fs::create_dir(&target).unwrap();
+    let old = Measurement {
+        path: target.clone(),
+        identity: identity(&target).unwrap(),
+        bytes: 7,
+        measured_at: now(),
+        error: None,
+    };
+    let record = sibling(&target, ".plangraph-size.json").unwrap();
+    fs::write(&record, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(bytes_of(probe(&target).0), 7);
+    let denied = |_: &Path| Err(io::Error::other("closed subdirectory"));
+
+    let error = measure(&target, Instant::now(), denied)
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        error.contains("closed subdirectory") && error.contains("was not stored"),
+        "{error}"
+    );
+    let error = probe(&target).0.unwrap_err().to_string();
+    assert!(error.contains("cannot be stored"), "{error}");
 }
 
 #[test]
