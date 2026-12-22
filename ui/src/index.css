@@ -75,3 +75,56 @@
     @apply bg-background text-foreground antialiased;
   }
 }
+
+/* Group colours by the group's order. A colour never stands alone: every area names its group. */
+[data-hue] { --hue: oklch(0.62 0.01 260); }
+[data-hue="0"] { --hue: oklch(0.6 0.16 252); }
+[data-hue="1"] { --hue: oklch(0.63 0.17 40); }
+[data-hue="2"] { --hue: oklch(0.62 0.14 155); }
+[data-hue="3"] { --hue: oklch(0.6 0.18 305); }
+[data-hue="4"] { --hue: oklch(0.7 0.14 80); }
+[data-hue="5"] { --hue: oklch(0.65 0.11 205); }
+[data-hue="6"] { --hue: oklch(0.62 0.18 355); }
+[data-hue="7"] { --hue: oklch(0.66 0.14 120); }
+[data-hue="8"] { --hue: oklch(0.56 0.18 282); }
+[data-hue="9"] { --hue: oklch(0.6 0.12 20); }
+
+.hue-card {
+  background: color-mix(in oklab, var(--hue) 13%, var(--card));
+  border: 2px solid color-mix(in oklab, var(--hue) 55%, var(--card));
+}
+.hue-card:hover { border-color: var(--hue); }
+.hue-area {
+  background: color-mix(in oklab, var(--hue) 11%, var(--background));
+  border: 2px solid color-mix(in oklab, var(--hue) 45%, var(--background));
+}
+.hue-head { background: color-mix(in oklab, var(--hue) 17%, var(--card)); }
+.hue-phase {
+  border: 1px solid color-mix(in oklab, var(--hue) 35%, var(--card));
+  border-left: 5px solid var(--hue);
+}
+.hue-phase:hover { border-color: var(--hue); }
+
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-attribution-background-color: transparent;
+}
+.react-flow__node { pointer-events: all !important; }
+.react-flow__controls-button { width: 40px; height: 40px; }
+.react-flow__controls-button svg.lucide { fill: none; max-width: 16px; max-height: 16px; }
+.box { transition: opacity 150ms; }
+.box-dim { opacity: 0.35; }
+
+/* One short, calm movement after a step; none for readers who ask for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__node { transition: transform 220ms ease-out; }
+  .box, .flow-edge { animation: appear 220ms ease-out; }
+}
+@keyframes appear {
+  from { opacity: 0; }
+}

@@ -1,7 +1,6 @@
 import { Activity, FolderKanban, GitPullRequest } from "lucide-react"
 import { Fragment, type ReactNode } from "react"
 import { hrefOf, type Route } from "@/lib/route"
-import { Search } from "./Search"
 import { Stamp } from "./Stamp"
 
 export interface Crumb {
@@ -40,19 +39,21 @@ export function Shell({
   path,
   generated,
   headSeq,
+  search,
   children,
 }: {
   route: Route
   path: Crumb[]
   generated: string | null
   headSeq: number | null
+  search: ReactNode
   children: ReactNode
 }) {
   return (
     <div className="flex h-dvh flex-col">
       <header className="flex items-center gap-2 border-b bg-card px-3 py-2 sm:gap-3 sm:px-4">
         <PageLinks current={route.page} className="flex gap-1 max-sm:hidden" link="flex h-10 items-center gap-1.5 px-3 text-sm" />
-        <Search />
+        {search}
         <Stamp generated={generated} headSeq={headSeq} />
       </header>
       <nav aria-label="Path" data-testid="path" className="flex min-w-0 items-center gap-1 overflow-x-auto border-b px-3 text-sm sm:px-4">

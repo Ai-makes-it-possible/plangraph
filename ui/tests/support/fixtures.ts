@@ -51,3 +51,39 @@ export function defaultItems(): FixtureItem[] {
     item("paper-trail", "PAPER-1", "done", "PAPER"),
   ]
 }
+
+/** A project of four groups: phases with inner and outer dependencies. */
+export function harbourItems(): FixtureItem[] {
+  const p = "harbour"
+  return [
+    item(p, "STORE-1", "done", "STORE"),
+    item(p, "STORE-2", "open", "STORE", ["STORE-1"]),
+    item(p, "INDEX-1", "open", "INDEX", ["STORE-1"]),
+    item(p, "INDEX-2", "claimed", "INDEX", ["INDEX-1"]),
+    item(p, "CACHE-1", "open", "CACHE"),
+    item(p, "SCREEN-1", "open", "SCREENS", ["STORE-1", "INDEX-1"], { priority: 8, waits_on_operator: true }),
+    item(p, "SCREEN-2", "open", "SCREENS", ["SCREEN-1"]),
+    item(p, "THEME-1", "done", "THEME"),
+    item(p, "PHONE-1", "in_review", "PHONE", ["SCREEN-1", "THEME-1"]),
+    item(p, "LOCK-1", "open", "LOCKS", ["STORE-2"]),
+    item(p, "AUDIT-1", "done", "AUDIT"),
+    item(p, "LOOSE-1", "done", null),
+    item("field-notes", "NOTE-1", "open", "NOTES", ["harbour:STORE-1"]),
+  ]
+}
+
+export const harbourGroups = {
+  schema: 1,
+  groups: [
+    { id: "data", name: "Data", order: 1 },
+    { id: "interface", name: "Interface", order: 2 },
+    { id: "safety", name: "Safety", order: 3 },
+  ],
+  phases: [
+    ...["STORE", "INDEX", "CACHE"].map((phase) => ({ project: "harbour", phase, group: "data" })),
+    ...["SCREENS", "THEME", "PHONE"].map((phase) => ({ project: "harbour", phase, group: "interface" })),
+    ...["LOCKS", "AUDIT"].map((phase) => ({ project: "harbour", phase, group: "safety" })),
+  ],
+  items: [],
+  projects: [],
+}

@@ -1,0 +1,1 @@
+- **WEB-NEXT-GRAPH:** A project opens as a graph of logical groups that expand in place into their phases; a phase lists its items or draws at most 150 of them. Search jumps to an item, the address keeps what is open, arrows light up for the box pointed at, keyboard and phone work, and layout runs in a worker.

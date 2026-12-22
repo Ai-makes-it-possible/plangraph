@@ -1,16 +1,37 @@
 import { useMemo } from "react"
-import { noGroups } from "@/data/groups"
+import { noGroups, phaseKey, type GroupsFile } from "@/data/groups"
+import type { Item } from "@/data/plan"
 import { useData } from "@/data/useData"
-import { parseHash, useHash, type Route } from "@/lib/route"
+import { navigate, parseHash, projectRoute, useHash, type Route } from "@/lib/route"
+import { jumpTo } from "@/model/jump"
+import { OTHER } from "@/model/tree"
 import { ProjectList } from "@/pages/ProjectList"
+import { ProjectPage } from "@/pages/ProjectPage"
 import { Note } from "@/shell/Note"
+import { Search } from "@/shell/Search"
 import { Shell, type Crumb } from "@/shell/Shell"
 
-function pathOf(route: Route): Crumb[] {
+/** Projects › project › group › phase › item; every part but the last is a link. */
+function pathOf(route: Route, groups: GroupsFile): Crumb[] {
   if (route.page === "now") return [{ label: "Now" }]
   if (route.page === "pulls") return [{ label: "Pull requests" }]
-  return [{ label: "Projects" }]
+  const path: Crumb[] = [{ label: "Projects", route: { page: "projects" } }]
+  if (route.page === "project") {
+    const { project, phase, item } = route
+    path.push({ label: project, route: projectRoute(project) })
+    const group = phase !== null ? (groups.phases.get(phaseKey(project, phase)) ?? OTHER) : route.open.length === 1 ? route.open[0]! : null
+    if (group !== null) {
+      const label = groups.groups.find((g) => g.id === group)?.name ?? "Other"
+      path.push({ label, route: projectRoute(project, { open: [group] }) })
+    }
+    if (phase !== null) path.push({ label: phase, route: projectRoute(project, { open: [group!], phase }) })
+    if (item !== null) path.push({ label: item })
+  }
+  delete path.at(-1)!.route
+  return path
 }
+
+const NO_ITEMS: Item[] = []
 
 export function App() {
   const hash = useHash()
@@ -19,17 +40,35 @@ export function App() {
   const plan = data.plan?.ok ? data.plan.data : null
   const groups = useMemo(() => (data.groups?.ok ? data.groups.data : noGroups()), [data.groups])
   return (
-    <Shell route={route} path={pathOf(route)} generated={plan?.generated ?? null} headSeq={plan?.headSeq ?? null}>
+    <Shell
+      route={route}
+      path={pathOf(route, groups)}
+      generated={plan?.generated ?? null}
+      headSeq={plan?.headSeq ?? null}
+      search={
+        <Search
+          items={plan?.items ?? NO_ITEMS}
+          project={route.page === "project" ? route.project : null}
+          pick={(item) => navigate(jumpTo(item, groups, route))}
+        />
+      }
+    >
       {!data.plan || !data.groups ? (
         <Note>Loading the plan…</Note>
       ) : !data.plan.ok ? (
         <Note>{data.plan.reason === "missing" ? "No data about the plan yet." : "The plan file could not be read."}</Note>
       ) : (
-        <>
+        <div className="flex h-full flex-col">
           {!data.groups.ok && <GroupsNote reason={data.groups.reason} />}
           {data.plan.data.unreadable > 0 && <Note>{data.plan.data.unreadable} entries of the plan could not be read and are not shown.</Note>}
-          <ProjectList items={data.plan.data.items} groups={groups} />
-        </>
+          <div className="min-h-0 flex-1 overflow-auto">
+          {route.page === "project" ? (
+            <ProjectPage key={route.project} items={data.plan.data.items} groups={groups} route={route} />
+          ) : (
+            <ProjectList items={data.plan.data.items} groups={groups} />
+          )}
+          </div>
+        </div>
       )}
     </Shell>
   )

@@ -29,6 +29,8 @@ export interface App {
   /** Contents of the files beside the page; a name left out is a missing file. */
   files: Record<string, unknown>
   open(hash?: string): Promise<void>
+  /** The address of the page. */
+  base: string
   /** Problems seen so far: console errors, thrown errors, requests to another server. */
   problems: string[]
 }
@@ -37,6 +39,7 @@ async function app(page: Page, origin: string): Promise<App> {
   const self: App = {
     files: { "plan.json": plan() },
     problems: [],
+    base: `${origin}${PREFIX}`,
     async open(hash = "") {
       await page.goto(`${origin}${PREFIX}${hash}`)
     },

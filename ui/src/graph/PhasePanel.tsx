@@ -1,0 +1,102 @@
+import { Hand, List, Network, X } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
+import type { Item } from "@/data/plan"
+import { listOrder } from "@/model/items"
+import type { PhaseNode } from "@/model/tree"
+import { ItemGraph } from "./ItemGraph"
+import { countsText } from "./nodes"
+import { STATE } from "./states"
+
+const PAGE = 100
+
+export interface PanelProps {
+  phase: PhaseNode
+  groupName: string
+  hue: number
+  /** Key of the marked item. */
+  marked: string | null
+  graph: boolean
+  setGraph: (graph: boolean) => void
+  mark: (item: Item) => void
+  close: () => void
+}
+
+export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mark, close }: PanelProps) {
+  const ordered = useMemo(() => listOrder(phase.items), [phase.items])
+  const markedAt = marked === null ? -1 : ordered.findIndex((i) => i.key === marked)
+  const [more, setMore] = useState(PAGE)
+  const length = Math.max(more, markedAt + 1)
+  const current = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    current.current?.scrollIntoView({ block: "nearest" })
+  }, [marked, graph])
+
+  return (
+    <aside
+      data-testid="panel"
+      aria-label={`Phase ${phase.name}`}
+      className={`absolute inset-0 z-10 flex flex-col bg-card ${graph ? "" : "sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]"}`}
+    >
+      <div data-hue={hue} className="hue-head flex items-start gap-2 border-b px-3 py-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-base font-bold">{phase.name}</h2>
+          <p className="text-xs text-muted-foreground">
+            {groupName} · {countsText(phase.counts)}
+          </p>
+        </div>
+        <Button variant="outline" className="h-10" role="switch" aria-checked={graph} onClick={() => setGraph(!graph)}>
+          {graph ? <List /> : <Network />}
+          {graph ? "as list" : "as graph"}
+        </Button>
+        <Button variant="ghost" size="icon-lg" aria-label="Close the phase" onClick={close}>
+          <X />
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {graph ? (
+          <ItemGraph items={phase.items} marked={marked} mark={mark} />
+        ) : (
+          <>
+            <ul data-testid="item-list" className="divide-y">
+              {ordered.slice(0, length).map((item) => (
+                <li key={item.key}>
+                  <button
+                    ref={item.key === marked ? current : undefined}
+                    type="button"
+                    data-testid="item-row"
+                    data-key={item.key}
+                    data-state={item.state}
+                    aria-current={item.key === marked || undefined}
+                    onClick={() => mark(item)}
+                    className="flex min-h-12 w-full flex-col gap-0.5 px-3 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset aria-[current=true]:bg-ring/15"
+                  >
+                    <span className="flex w-full items-center gap-2 text-xs text-muted-foreground">
+                      <span className={`size-2 shrink-0 rounded-full ${STATE[item.state].dot}`} />
+                      <span className="shrink-0">{STATE[item.state].label}</span>
+                      <span className="min-w-0 truncate font-mono">{item.id}</span>
+                      {item.waitsOnOperator && item.state !== "done" && (
+                        <span className="ml-auto flex shrink-0 items-center gap-1 font-medium text-destructive">
+                          <Hand className="size-3" aria-hidden /> needs the owner
+                        </span>
+                      )}
+                    </span>
+                    <span className="line-clamp-2 text-sm break-words">{item.title}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {ordered.length > length && (
+              <div className="p-3">
+                <Button variant="outline" className="h-10 w-full" onClick={() => setMore(length + PAGE)}>
+                  Show {Math.min(PAGE, ordered.length - length)} more of {ordered.length - length}
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </aside>
+  )
+}

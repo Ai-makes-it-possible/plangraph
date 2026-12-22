@@ -1,0 +1,41 @@
+# WEB-NEXT-GRAPH
+
+- plan_source. Batch brief UI-4, item WEB-NEXT-GRAPH. SHA-256 of the item key ec50d54e34370ff3a515c8df789098667cbb60c3609d0661a49f7315113f8e0d
+- base commit. dce7ad647d9d1bf8e2eb89179be12bfa79f89e5e
+- card SHA-256. fd8b9673c85af700a14ee24374a97c820e0e42fb592ea043555c1f9fdfe291fc
+- tree SHA-256. 5983a83d607d09f5ec1ddc560ffc305f36bf764cf584ccabf064229607b4fbee
+- evidence_after_deploy. Open the largest project of the live plan and open one group, one phase and one search result.
+
+## Objective
+
+A project of `ui/` opens as logical groups that expand into phases and items, fast and readable on desktop and phone.
+
+## Decision sources
+
+The owner's choice of React and TypeScript below `ui/` (D-7467) and the item text of batch UI-4.
+
+## State and ownership
+
+The address owns project, open groups, phase, item and graph switch (`ui/src/lib/route.ts`). `groups.json` owns groups and phases; the page holds no list of them. A phase it does not name stands in "Other". Laid out scenes are kept in memory.
+
+## Call paths
+
+`ui/src/pages/ProjectPage.tsx::ProjectPage` builds `ui/src/model/tree.ts::buildTree`, composes `ui/src/model/scene.ts::composeScene` and draws it with `ui/src/graph/Canvas.tsx::Canvas`; `ui/src/graph/PhasePanel.tsx::PhasePanel` lists items or draws `ui/src/graph/ItemGraph.tsx::ItemGraph`; `ui/src/model/engine.ts::workerEngine` runs elkjs in a worker.
+
+## Reuse
+
+The layered layout with its grid of unlinked boxes, the flow canvas and the item card come from the comparison page. One counting rule, `ui/src/model/counts.ts::count`.
+
+## Tests
+
+`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes), tagged UI-FLOW-MODEL, L1, L2, L3, LAYOUT, NAV, TOGGLE, CONNECTIONS, RUNS, SCALE, TESTS.
+
+## Non-goals
+
+Editing the plan; arrows to other projects in the graph (the item details show them).
+
+## Acceptance
+
+First view shows groups only, one arrow per direction; groups open in place and close by name, Close all and Escape; at most 150 items drawn with the hidden count; search jumps; no overlap; scripts at most 700 kB compressed; with a failing worker a reason and a plain list.
+
+Written by the implementer together with the change; no separate design review ran.

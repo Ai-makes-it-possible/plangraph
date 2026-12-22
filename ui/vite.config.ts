@@ -18,5 +18,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   define: { __BUILD__: JSON.stringify(commit()) },
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  // The layout worker is one large file.
+  build: { chunkSizeWarningLimit: 1700 },
   test: { include: ["src/**/*.test.ts"] },
 })

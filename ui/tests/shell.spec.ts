@@ -11,7 +11,7 @@ test("UI-FLOW-TESTS: frame with page names, search, path, build stamp and data a
   await expect(page.getByTestId("path")).toHaveText("Projects")
 
   await page.keyboard.press("/")
-  await expect(page.getByRole("searchbox", { name: "Search items" })).toBeFocused()
+  await expect(page.getByRole("combobox", { name: "Search items" })).toBeFocused()
   await page.keyboard.press("Escape")
 
   await page.getByRole("link", { name: "Now" }).filter({ visible: true }).click()
