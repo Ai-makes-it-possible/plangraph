@@ -1,6 +1,7 @@
 //! Build the interface of the verified tree once per content and keep the last good build.
 
 use super::{
+    web_check,
     web_release::{self, Files},
     web_source,
 };
@@ -8,16 +9,15 @@ use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs, io,
-    os::unix::process::CommandExt,
-    path::Path,
+    os::unix::{fs::DirBuilderExt, process::CommandExt},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
-/// Everything npm may see, and how long one build may take.
+/// Everything npm takes from the service, and how long one build may take.
 pub(super) struct Npm {
     pub path: OsString,
-    pub home: OsString,
     pub sha: String,
     pub limit: Duration,
 }
@@ -31,6 +31,9 @@ pub(super) struct Fault {
 
 /// Names the build that the last publication could use.
 const LAST: &str = "last";
+/// Holds the source that last failed to build, and why; its age says when.
+const FAILED: &str = "failed";
+const RETRY_AFTER: Duration = Duration::from_secs(3600);
 /// Never part of the build: its outputs, and tests with their invented data.
 const UNBUILT: [&str; 3] = ["node_modules", "dist", "tests"];
 
@@ -52,7 +55,19 @@ pub(super) fn interface(
             return Ok((Some(built), None));
         }
         tree.retain(|name, _| !name.starts_with("tests/"));
-        match build(cache, &hash, &tree, npm) {
+        let built = match recent_failure(cache, &hash) {
+            Some(reason) => Err(reason),
+            None => build(cache, &hash, &tree, npm).inspect_err(|reason| {
+                let record = format!("{hash}\n{reason}");
+                if let Err(error) = crate::atomic::write(&cache.join(FAILED), record.as_bytes()) {
+                    eprintln!(
+                        "live-page: cannot record the failed build ({})",
+                        error.kind()
+                    );
+                }
+            }),
+        };
+        match built {
             Ok(built) => {
                 remember(cache, &hash)?;
                 return Ok((Some(built), None));
@@ -78,6 +93,15 @@ pub(super) fn interface(
         None => None,
     };
     Ok((built, Some(fault)))
+}
+
+/// Why this source failed, while it is too soon to try it again.
+fn recent_failure(cache: &Path, hash: &str) -> Option<String> {
+    let path = cache.join(FAILED);
+    let age = fs::metadata(&path).ok()?.modified().ok()?.elapsed().ok()?;
+    let record = fs::read_to_string(path).ok()?;
+    let (failed, reason) = record.split_once('\n')?;
+    (age < RETRY_AFTER && failed == hash).then(|| reason.to_owned())
 }
 
 /// Name a source tree by its file names and contents.
@@ -124,13 +148,17 @@ fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Str
     let work = scratch.path().join("ui");
     fs::create_dir(&work).map_err(|error| fail("no build folder", error))?;
     web_release::write(&work, tree).map_err(|error| fail("cannot copy ui", error))?;
+    let own = own_folders(cache).map_err(|error| fail("no home for npm", error))?;
     let deadline = Instant::now() + npm.limit;
     for args in [["ci", "--ignore-scripts"], ["run", "build"]] {
-        run(cache, &work, &args, npm, deadline)?;
+        run(cache, &work, &args, npm, &own, deadline)?;
     }
-    let built = dist(&work.join("dist"))
-        .map_err(|error| fail("unusable build output", error))?
-        .ok_or("npm run build wrote no dist/index.html")?;
+    let mut built = Files::new();
+    web_source::tree(&work.join("dist"), "", &[], "ui build", &mut built)
+        .map_err(|error| fail("unusable build output", error))?;
+    if let Some(reason) = web_check::refusal(&built) {
+        return Err(reason);
+    }
     let staged = scratch.path().join("out");
     fs::create_dir(&staged).map_err(|error| fail("cannot keep the build", error))?;
     web_release::write(&staged, &built)
@@ -144,13 +172,25 @@ fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Str
     Ok(built)
 }
 
-/// One npm step at low priority, with nothing from the service environment but PATH and HOME.
+/// npm's home, empty for every build, and its package cache, both beside the state file.
+fn own_folders(cache: &Path) -> io::Result<(PathBuf, PathBuf)> {
+    let home = cache.with_file_name("npm-home");
+    match fs::remove_dir_all(&home) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    fs::DirBuilder::new().mode(0o700).create(&home)?;
+    Ok((home, cache.with_file_name("npm-cache")))
+}
+
+/// One npm step at low priority, with nothing from the service environment but PATH.
 /// Its output can hold registry credentials, so it goes to a private file and into no message.
 fn run(
     cache: &Path,
     work: &Path,
     args: &[&str],
     npm: &Npm,
+    (home, packages): &(PathBuf, PathBuf),
     deadline: Instant,
 ) -> Result<(), String> {
     let step = format!("npm {}", args.join(" "));
@@ -160,7 +200,12 @@ fn run(
         .current_dir(work)
         .env_clear()
         .env("PATH", &npm.path)
-        .env("HOME", &npm.home)
+        .env("HOME", home)
+        .env("npm_config_cache", packages)
+        // Files that are not there: no user or machine setting reaches the build. npm
+        // refuses one path for both.
+        .env("npm_config_userconfig", home.join("no-user-npmrc"))
+        .env("npm_config_globalconfig", home.join("no-global-npmrc"))
         // Not a secret: the archive has no Git data to take the build stamp from.
         .env("PLANGRAPH_BUILD_SHA", &npm.sha)
         .stdin(Stdio::null());

@@ -1,14 +1,15 @@
 use super::*;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
-/// A minimal complete page with a marker that names the publish it came from.
+/// A minimal complete page with a marker that names the publish it came from. As in a real build,
+/// the asset is named by its content.
 fn files(marker: &str) -> Files {
     Files::from([
         (
             "index.html".into(),
             format!("<html>{marker}</html>").into_bytes(),
         ),
-        ("assets/a.js".into(), marker.as_bytes().to_vec()),
+        (format!("assets/a-{marker}.js"), marker.as_bytes().to_vec()),
     ])
 }
 
@@ -43,7 +44,7 @@ fn a_release_is_reached_through_a_relative_link_and_holds_only_files() {
         (site.clone(), 0o755),
         (site.join("releases"), 0o755),
         (site.join("current/assets"), 0o755),
-        (site.join("current/assets/a.js"), 0o644),
+        (site.join("current/assets/a-one.js"), 0o644),
     ] {
         let found = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(found, mode, "{}", path.display());
@@ -152,4 +153,32 @@ fn a_linked_site_or_releases_folder_is_refused() {
     symlink(&elsewhere, site.join("releases")).unwrap();
     assert!(publish(&site, "abc", &files("x"), &go).is_err());
     assert!(names(&elsewhere).is_empty());
+}
+
+#[test]
+fn each_release_carries_the_assets_of_the_releases_that_are_kept() {
+    let root = tempfile::tempdir().unwrap();
+    let site = root.path().join("site");
+    let assets = || names(&site.join("current/assets"));
+    publish(&site, "abc", &files("1"), &go).unwrap();
+    publish(&site, "abc", &files("2"), &go).unwrap();
+    assert_eq!(assets(), ["a-1.js", "a-2.js"]);
+    publish(&site, "abc", &files("3"), &go).unwrap();
+    publish(&site, "abc", &files("4"), &go).unwrap();
+    // The first release is gone, and its asset does not live on through its successors.
+    assert_eq!(assets(), ["a-2.js", "a-3.js", "a-4.js"]);
+}
+
+#[test]
+fn one_asset_name_with_two_contents_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let site = root.path().join("site");
+    publish(&site, "abc", &files("same"), &go).unwrap();
+    let mut other = files("same");
+    other.insert("assets/a-same.js".into(), b"other".to_vec());
+    assert!(publish(&site, "abc", &other, &go).is_err());
+    assert_eq!(
+        fs::read_to_string(site.join("current/assets/a-same.js")).unwrap(),
+        "same"
+    );
 }

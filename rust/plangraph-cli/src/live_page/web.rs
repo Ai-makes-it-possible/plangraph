@@ -6,12 +6,13 @@ use super::{
     web_release::{self, Files},
     web_source, Config,
 };
-use serde::de::IgnoredAny;
+use serde::{de::IgnoredAny, Deserialize};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -20,11 +21,15 @@ const SNAPSHOT: &str = r#"<script type="application/json" id="snapshot-data">"#;
 /// One build may take five minutes; a second publication waits for it.
 const BUILD_LIMIT: Duration = Duration::from_secs(300);
 const LOCK_WAIT: Duration = Duration::from_secs(360);
+/// The deadline the renderer gives the same publication step.
+const PUBLISH_LIMIT: Duration = Duration::from_secs(10);
 
 pub(super) struct Web {
     /// Serve the old page instead of the interface.
     old: bool,
     groups: Option<PathBuf>,
+    /// The service environment, for the publication step of the agent list.
+    env: BTreeMap<String, String>,
     npm: Npm,
 }
 
@@ -44,9 +49,9 @@ impl Web {
         Ok(Self {
             old,
             groups: get("PLANGRAPH_WEB_GROUPS").map(PathBuf::from),
+            env: env.clone(),
             npm: Npm {
                 path: words("PATH"),
-                home: words("HOME"),
                 sha,
                 limit: BUILD_LIMIT,
             },
@@ -90,7 +95,8 @@ impl Alerts<'_> {
 /// Publish `site/` beside `plan-cdn.html`. A fault leaves the old release served.
 pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str) -> bool) -> i32 {
     let path = cfg.state.with_file_name("web-alerts.json");
-    let lock = crate::atomic::lock_for(&cfg.state.with_file_name("web-release"), LOCK_WAIT);
+    // Beside the site, so that two state folders cannot write it at once.
+    let lock = crate::atomic::lock_for(&cfg.out.join("web-release"), LOCK_WAIT);
     let sent = fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -119,6 +125,7 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
         old_page(cfg, &html, &mut files)?;
     } else {
         let cache = cfg.state.with_file_name("web-builds");
+        // The export does not change during a run: one unit runs one publication at a time.
         let (built, fault) = web_build::interface(&cache, &cfg.export().join("ui"), &web.npm)?;
         let failed = fault.as_ref().is_some_and(|fault| fault.failed);
         match fault {
@@ -137,6 +144,11 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
             return Ok(i32::from(failed));
         };
         files.extend(built);
+        if !snapshot(&html).is_some_and(holds_items) {
+            return Err(io::Error::other(
+                "plan.json: the page holds no readable plan, so the interface is not switched",
+            ));
+        }
     }
     let faults = data(cfg, web, &html, &mut files)?.join("; ");
     if faults.is_empty() {
@@ -176,17 +188,64 @@ fn snapshot(html: &str) -> Option<&str> {
     Some(&html[start..start + length])
 }
 
-/// Add the named data files that exist. Returns those left out for not being a JSON object.
+/// The interface shows nothing without the items of the plan.
+fn holds_items(plan: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Plan {
+        #[serde(rename = "items")]
+        _items: Vec<IgnoredAny>,
+    }
+    serde_json::from_str::<Plan>(plan).is_ok()
+}
+
+/// The stored agent list as it may be published: `pg-spawnd` masks it with the current
+/// private-word list and redactor, as for the rendered page.
+fn published_agents(web: &Web) -> Option<Vec<u8>> {
+    let run = |program: &Path| {
+        let mut command = Command::new(program);
+        command
+            .args(["agents-view", "--publish"])
+            .env_clear()
+            .envs(&web.env)
+            .stdin(Stdio::null());
+        pg_worker_core::host_command::capture_task(&mut command, PUBLISH_LIMIT)
+    };
+    let output = match run(Path::new("pg-spawnd")) {
+        // A service unit may lack the folder that host-sync installs into.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            run(&Path::new(web.env.get("HOME")?).join(".local/bin/pg-spawnd"))
+        }
+        output => output,
+    }
+    .ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+/// Add the named data files that exist. Returns why one that exists was left out.
 fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Vec<String>> {
-    let agents = (!web.npm.home.is_empty())
-        .then(|| Path::new(&web.npm.home).join(".local/state/plangraph/agents-view.json"));
+    let mut faults = Vec::new();
     let mut found = vec![(
         "plan.json",
         snapshot(html).map(|text| text.as_bytes().to_vec()),
     )];
+    let agents = web
+        .env
+        .get("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| Path::new(home).join(".local/state/plangraph/agents-view.json"));
+    if let Some(path) = agents {
+        // Read here only to refuse a link and to skip a host without a list.
+        if web_source::file(&path, "agents.json")?.is_some() {
+            match published_agents(web) {
+                Some(view) => found.push(("agents.json", Some(view))),
+                None => faults.push(
+                    "agents.json: left out, pg-spawnd agents-view --publish failed".to_owned(),
+                ),
+            }
+        }
+    }
     for (name, path) in [
         ("groups.json", web.groups.clone()),
-        ("agents.json", agents),
         (
             "pull-requests.json",
             Some(cfg.out.join("pull-requests.json")),
@@ -197,7 +256,6 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
             found.push((name, web_source::file(&path, name)?));
         }
     }
-    let mut faults = Vec::new();
     if found[0].1.is_none() {
         faults.push("plan.json: the page holds no snapshot".to_owned());
     }

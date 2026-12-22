@@ -9,7 +9,7 @@ fn a_link_in_the_build_output_is_never_served() {
     assert_eq!(site.publish("new"), 0);
     assert_eq!(
         site.release(),
-        ["assets/index-abc.js", "index.html", "plan.json"]
+        ["assets/index-main.js", "index.html", "plan.json"]
     );
     assert!(site.alerts()[0].contains("unusable build output"));
 }
@@ -26,7 +26,7 @@ fn an_unchanged_ui_is_not_built_again_and_a_stopped_build_is_cleared() {
     site.ui("src/main.js", "changed");
     assert_eq!(site.publish("three"), 0);
     assert_eq!(site.npm_calls(), 4);
-    assert_eq!(site.served("assets/index-abc.js").unwrap(), "changed");
+    assert_eq!(site.served("assets/index-changed.js").unwrap(), "changed");
 }
 
 #[test]
@@ -37,7 +37,10 @@ fn a_broken_or_missing_npm_serves_the_last_good_build_with_fresh_data() {
     site.ui("broken", "");
     for marker in ["two", "three"] {
         assert_eq!(site.publish(marker), 0);
-        assert_eq!(site.served("assets/index-abc.js").unwrap(), "main");
+        assert_eq!(
+            site.served("index.html").unwrap().trim(),
+            built_page("main")
+        );
         assert_eq!(site.served("plan.json").unwrap(), plan(marker));
     }
     assert_eq!(site.alerts().len(), 1);
@@ -78,11 +81,12 @@ fn a_tree_without_an_interface_is_reported_without_failing() {
 #[test]
 fn npm_sees_no_token_and_runs_at_low_priority() {
     let mut site = Fixture::new();
+    site.write("private/npm-home/.npmrc", "left over");
     for name in ["GH_TOKEN", "GITHUB_TOKEN", "PG_TOKEN_FILE", "NPM_TOKEN"] {
         site.env.insert(name.into(), "secret".into());
     }
     assert_eq!(site.publish("one"), 0);
-    let seen = fs::read_to_string(site.path("home/npm-env")).unwrap();
+    let seen = fs::read_to_string(site.path("npm-env")).unwrap();
     assert!(seen.contains("PLANGRAPH_BUILD_SHA=0123456789\n"));
     for line in seen.lines() {
         let name = line.split_once('=').unwrap().0;
@@ -91,6 +95,9 @@ fn npm_sees_no_token_and_runs_at_low_priority() {
                 "PATH",
                 "HOME",
                 "PLANGRAPH_BUILD_SHA",
+                "npm_config_cache",
+                "npm_config_userconfig",
+                "npm_config_globalconfig",
                 "PWD",
                 "SHLVL",
                 "_",
@@ -100,7 +107,9 @@ fn npm_sees_no_token_and_runs_at_low_priority() {
             "{name}"
         );
     }
-    let nice = fs::read_to_string(site.path("home/npm-nice")).unwrap();
+    let held = fs::read_to_string(site.path("npm-home-held")).unwrap();
+    assert_eq!(held, "", "npm gets an empty home of its own");
+    let nice = fs::read_to_string(site.path("npm-nice")).unwrap();
     assert!(nice.trim().parse::<i32>().unwrap() >= 10);
 }
 
@@ -114,4 +123,88 @@ fn a_build_that_hangs_is_stopped() {
     assert_eq!(site.publish_with(&web, "one"), 1);
     assert!(start.elapsed() < Duration::from_secs(15));
     assert!(site.alerts()[0].contains("did not end in time"));
+}
+
+/// The one cached build and the name the cache gives as the last good one.
+fn cache(site: &Fixture) -> (Vec<String>, String) {
+    let root = site.path("private/web-builds");
+    let mut builds: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_type().unwrap().is_dir())
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect();
+    builds.sort();
+    (builds, fs::read_to_string(root.join("last")).unwrap())
+}
+
+#[test]
+fn an_incomplete_build_is_refused_and_the_last_good_one_stays_cached() {
+    for flaw in ["empty", "nobundle", "noworker", "nostyle"] {
+        let site = Fixture::new();
+        assert_eq!(site.publish("one"), 0);
+        let good = cache(&site);
+        site.ui(flaw, "");
+        assert_eq!(site.publish("two"), 0, "{flaw}");
+        assert_eq!(
+            site.served("index.html").unwrap().trim(),
+            built_page("main"),
+            "{flaw}"
+        );
+        assert_eq!(site.served("plan.json").unwrap(), plan("two"), "{flaw}");
+        assert_eq!(cache(&site), good, "{flaw}");
+        assert!(site.alerts()[0].contains("last good build"), "{flaw}");
+    }
+}
+
+#[test]
+fn a_file_of_another_kind_refuses_the_build_by_its_name() {
+    for name in [
+        "plan.json",
+        "robots.txt",
+        "assets/data.json",
+        "assets/index.js.map",
+    ] {
+        let site = Fixture::new();
+        assert_eq!(site.publish("one"), 0);
+        site.ui("extra", &format!("{name}\n"));
+        assert_eq!(site.publish("two"), 0, "{name}");
+        assert_eq!(
+            site.release(),
+            ["assets/index-main.js", "index.html", "plan.json"]
+        );
+        assert!(
+            site.alerts().iter().any(|alert| alert.contains(name)),
+            "{name}: {:?}",
+            site.alerts()
+        );
+    }
+    let site = Fixture::new();
+    site.ui(
+        "extra",
+        "assets/a.css\nassets/b.woff2\nassets/c.svg\nassets/d.png\n",
+    );
+    assert_eq!(site.publish("one"), 0);
+    assert_eq!(site.release().len(), 7);
+}
+
+#[test]
+fn a_failed_build_is_tried_again_only_after_an_hour() {
+    let site = Fixture::new();
+    assert_eq!(site.publish("one"), 0);
+    site.ui("broken", "");
+    assert_eq!(site.publish("two"), 0);
+    let tried = site.npm_calls();
+    assert_eq!(site.publish("three"), 0);
+    assert_eq!(site.npm_calls(), tried);
+    assert_eq!(site.served("plan.json").unwrap(), plan("three"));
+    let record = fs::OpenOptions::new()
+        .write(true)
+        .open(site.path("private/web-builds/failed"))
+        .unwrap();
+    record
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(3601))
+        .unwrap();
+    assert_eq!(site.publish("four"), 0);
+    assert_eq!(site.npm_calls(), tried + 1);
 }

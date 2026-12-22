@@ -15,6 +15,9 @@ mod web;
 #[path = "live_page/web_build.rs"]
 mod web_build;
 #[cfg(unix)]
+#[path = "live_page/web_check.rs"]
+mod web_check;
+#[cfg(unix)]
 #[path = "live_page/web_release.rs"]
 mod web_release;
 #[cfg(unix)]

@@ -1,5 +1,6 @@
 //! Write one complete release folder and switch `current` to it in one step.
 
+use super::web_source;
 use std::{
     collections::BTreeMap,
     fs,
@@ -25,6 +26,8 @@ pub(super) enum Step {
 const KEPT: usize = 3;
 pub(super) const TEMPORARY: &str = ".tmp-";
 const LINK: &str = ".current-";
+/// Beside the site: the assets each release brought itself, one name a line.
+const OWN: &str = "web-assets";
 
 /// Publish `files` under `site/releases` and point `site/current` at them.
 /// The caller holds the publication lock. Returns why old releases could not be removed.
@@ -40,32 +43,95 @@ pub(super) fn publish(
     sweep(&releases, TEMPORARY)?;
     sweep(site, LINK)?;
 
+    let current = site.join("current");
+    let previous = fs::read_link(&current)
+        .ok()
+        .and_then(|target| Some(target.file_name()?.to_str()?.to_owned()));
+    let kept = kept(&releases, previous.as_deref())?;
+    let own = site.with_file_name(OWN);
+    let all = carry(&releases, &own, &kept, files)?;
+
     let id = new_id(&releases, commit);
     let staged = releases.join(format!("{TEMPORARY}{id}"));
     directory(&staged)?;
-    write(&staged, files)?;
+    write(&staged, &all)?;
     stop(Step::Written)?;
-    check(&staged, files)?;
+    check(&staged, &all)?;
     stop(Step::Checked)?;
     sync(&staged)?;
+    directory(&own)?;
+    let names: Vec<&str> = files.keys().filter_map(|name| asset(name)).collect();
+    crate::atomic::write(&own.join(&id), names.join("\n").as_bytes())?;
     stop(Step::Synced)?;
     fs::rename(&staged, releases.join(&id))?;
     fs::File::open(&releases)?.sync_all()?;
     stop(Step::Named)?;
 
-    let current = site.join("current");
-    let previous = fs::read_link(&current)
-        .ok()
-        .and_then(|target| Some(target.file_name()?.to_str()?.to_owned()));
     let link = site.join(format!("{LINK}{id}"));
     symlink(Path::new("releases").join(&id), &link)?;
     stop(Step::Linked)?;
     fs::rename(&link, &current)?;
     fs::File::open(site)?.sync_all()?;
     stop(Step::Switched)?;
-    Ok(prune(&releases, &id, previous.as_deref())
+    Ok(prune(&releases, &own, &id, &kept)
         .err()
         .map(|error| format!("old releases were not removed ({error})")))
+}
+
+/// A name that leads to a file below `assets/`.
+fn asset(name: &str) -> Option<&str> {
+    let below = name.strip_prefix("assets/")?;
+    (!below.split('/').any(|part| matches!(part, "" | "." | ".."))).then_some(name)
+}
+
+/// The releases that stay beside the next one: the served one, then the newest.
+fn kept(releases: &Path, served: Option<&str>) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(releases)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if !name.starts_with('.') {
+            names.push(name);
+        }
+    }
+    names.sort_by(|a, b| b.cmp(a));
+    if let Some(at) = names.iter().position(|name| Some(name.as_str()) == served) {
+        names[..=at].rotate_right(1);
+    }
+    names.truncate(KEPT - 1);
+    Ok(names)
+}
+
+/// `files` with the assets the kept releases brought, so that a page loaded from one of them
+/// still finds its own after the switch.
+fn carry(releases: &Path, own: &Path, kept: &[String], files: &Files) -> io::Result<Files> {
+    let mut all = files.clone();
+    for release in kept {
+        let folder = releases.join(release);
+        let names = match web_source::file(&own.join(release), "asset list")? {
+            Some(list) => String::from_utf8_lossy(&list)
+                .lines()
+                .filter_map(asset)
+                .map(str::to_owned)
+                .collect(),
+            // Without its list, everything it holds may be its own.
+            None => {
+                let mut found = Files::new();
+                web_source::tree(&folder.join("assets"), "assets/", &[], "asset", &mut found)?;
+                found.into_keys().collect::<Vec<_>>()
+            }
+        };
+        for name in names {
+            let Some(bytes) = web_source::file(&folder.join(&name), "asset")? else {
+                continue;
+            };
+            if all.entry(name.clone()).or_insert_with(|| bytes.clone()) != &bytes {
+                return Err(io::Error::other(format!(
+                    "two releases hold {name} with different content"
+                )));
+            }
+        }
+    }
+    Ok(all)
 }
 
 /// Time plus short commit, with a counter should both ever repeat.
@@ -191,29 +257,24 @@ pub(super) fn sweep(dir: &Path, prefix: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Keep the served release, the one served before it and the newest of the rest.
-fn prune(releases: &Path, current: &str, previous: Option<&str>) -> io::Result<()> {
-    let mut names = Vec::new();
+/// Remove every release but the new one and the kept ones, and the lists of those gone.
+fn prune(releases: &Path, own: &Path, current: &str, kept: &[String]) -> io::Result<()> {
+    let stays = |name: &str| name == current || kept.iter().any(|other| other == name);
     for entry in fs::read_dir(releases)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
-        if !name.starts_with('.') {
-            names.push(name);
+        if name.starts_with('.') || stays(&name) {
+            continue;
         }
-    }
-    names.sort_by(|a, b| b.cmp(a));
-    let mut kept = vec![current];
-    let served = previous.filter(|name| names.iter().any(|other| other == name));
-    kept.extend(served.filter(|name| *name != current));
-    for name in &names {
-        if kept.len() < KEPT && !kept.contains(&name.as_str()) {
-            kept.push(name);
-        }
-    }
-    for name in names.iter().filter(|name| !kept.contains(&name.as_str())) {
         // Renamed first, so that a stop never leaves half a release under its own id.
         let doomed = releases.join(format!("{TEMPORARY}{name}"));
-        fs::rename(releases.join(name), &doomed)?;
+        fs::rename(releases.join(&name), &doomed)?;
         fs::remove_dir_all(doomed)?;
+    }
+    for entry in fs::read_dir(own)? {
+        let entry = entry?;
+        if !stays(&entry.file_name().to_string_lossy()) {
+            fs::remove_file(entry.path())?;
+        }
     }
     Ok(())
 }

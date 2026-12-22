@@ -4,27 +4,52 @@ use std::{cell::RefCell, os::unix::fs::symlink};
 
 #[path = "web_build_tests.rs"]
 mod build;
+#[path = "web_data_tests.rs"]
+mod switch;
 
-/// Stands in for npm on PATH. The files of the ui/ fixture steer it.
+/// Stands in for npm on PATH. The files of the ui/ fixture steer it; it names the bundle by its
+/// content, as the real build does.
 const NPM: &str = r#"#!/bin/sh
-env > "$HOME/npm-env"
-nice > "$HOME/npm-nice"
-echo "$*" >> "$HOME/npm-calls"
+root=$(dirname "$0")/..
+env > "$root/npm-env"
+nice > "$root/npm-nice"
+ls -A "$HOME" > "$root/npm-home-held"
+echo "$*" >> "$root/npm-calls"
 test -f broken && exit 1
 test -f slow && sleep 30
 test "$1" = run || exit 0
-mkdir -p dist/assets dist/tests
-cp index.html dist/index.html
-cp src/main.js dist/assets/index-abc.js
-echo '{"sample":true}' > dist/plan.json
-cp dist/plan.json dist/groups.sample.json
-cp dist/plan.json dist/tests/fixture.json
-test -d tests && cp tests/* dist/assets/
+mkdir -p dist/assets
+word=$(cat src/main.js)
+sed "s/@@/$word/" index.html > dist/index.html
+cp src/main.js "dist/assets/index-$word.js"
+test -f empty && echo '<html></html>' > dist/index.html
+test -f nobundle && rm "dist/assets/index-$word.js"
+test -f noworker && echo 'new URL(`gone.js`,import.meta.url)' >> "dist/assets/index-$word.js"
+test -f nostyle && sed -i 's|</html>|<link href="./assets/gone.css"></html>|' dist/index.html
+test -f extra && while read -r name; do mkdir -p "dist/$(dirname "$name")"; echo x > "dist/$name"; done < extra
 test -f linked && ln -s ../index.html dist/assets/linked.js
+test -d tests && cp tests/* dist/assets/
 true
 "#;
 
-const PAGE: &str = r#"<html><script src="./assets/index-abc.js"></script></html>"#;
+/// Stands in for `pg-spawnd agents-view --publish`: masks the stored view by the current words.
+const SPAWND: &str = r#"#!/bin/sh
+test "$*" = "agents-view --publish" || exit 2
+test -f "$HOME/spawnd-broken" && exit 1
+text=$(cat "$HOME/.local/state/plangraph/agents-view.json") || exit 1
+if test -f "$PLANGRAPH_SCRUB_WORDS"; then
+    while read -r word; do text=$(printf '%s' "$text" | sed "s/$word/[masked]/g"); done < "$PLANGRAPH_SCRUB_WORDS"
+fi
+printf '%s\n' "$text"
+"#;
+
+const PAGE: &str =
+    r#"<html><div id="root"></div><script src="./assets/index-@@.js"></script></html>"#;
+
+/// The page the fixture's build writes for the given content of `src/main.js`.
+fn built_page(word: &str) -> String {
+    PAGE.replace("@@", word)
+}
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -45,6 +70,7 @@ impl Fixture {
             ("PLANGRAPH_GH_TOKEN_FILE", path("token")),
             ("PLANGRAPH_WEB_GROUPS", path("groups.json")),
             ("PLANGRAPH_BUILD_SHA", "0123456789abcdef".into()),
+            ("PLANGRAPH_SCRUB_WORDS", path("scrub-words")),
             ("HOME", path("home")),
             ("PATH", format!("{}:/usr/bin:/bin", path("bin"))),
         ]
@@ -61,7 +87,12 @@ impl Fixture {
                 fs::write(original, name).unwrap();
             }
         }
-        pg_worker_core::executable_test_support::write_executable(root.path().join("bin/npm"), NPM);
+        for (name, script) in [("npm", NPM), ("pg-spawnd", SPAWND)] {
+            pg_worker_core::executable_test_support::write_executable(
+                root.path().join("bin").join(name),
+                script,
+            );
+        }
         let fixture = Self {
             root,
             env,
@@ -123,7 +154,7 @@ impl Fixture {
     }
 
     fn npm_calls(&self) -> usize {
-        fs::read_to_string(self.path("home/npm-calls")).map_or(0, |calls| calls.lines().count())
+        fs::read_to_string(self.path("npm-calls")).map_or(0, |calls| calls.lines().count())
     }
 
     fn alerts(&self) -> Vec<String> {
@@ -159,7 +190,7 @@ fn the_release_holds_the_interface_and_the_named_data_and_nothing_invented() {
         site.release(),
         [
             "agents.json",
-            "assets/index-abc.js",
+            "assets/index-main.js",
             "groups.json",
             "index.html",
             "kg-export.json",
@@ -167,7 +198,10 @@ fn the_release_holds_the_interface_and_the_named_data_and_nothing_invented() {
             "pull-requests.json",
         ]
     );
-    assert_eq!(site.served("index.html").unwrap().trim(), PAGE);
+    assert_eq!(
+        site.served("index.html").unwrap().trim(),
+        built_page("main")
+    );
     assert_eq!(site.served("plan.json").unwrap(), plan("one"));
     for name in site.release() {
         let text = site.served(&name).unwrap();
@@ -222,7 +256,7 @@ fn the_old_page_is_the_way_back_and_forth() {
         if main == "new" {
             assert_eq!(
                 site.release(),
-                ["assets/index-abc.js", "index.html", "plan.json"]
+                ["assets/index-main.js", "index.html", "plan.json"]
             );
             continue;
         }
@@ -231,7 +265,8 @@ fn the_old_page_is_the_way_back_and_forth() {
             .flat_map(|library| [library.file, library.licence])
             .map(|name| format!("lib/{name}"))
             .collect();
-        expected.extend(["index.html".into(), "plan.json".into()]);
+        // A browser that still holds the interface asks for its bundle.
+        expected.extend(["assets/index-main.js", "index.html", "plan.json"].map(str::to_owned));
         expected.sort();
         assert_eq!(site.release(), expected);
         for library in GRAPH_LIBRARIES {
@@ -287,25 +322,32 @@ fn only_new_and_old_are_accepted_as_the_main_page() {
     assert!(Web::read(&site.env).is_err());
 }
 
-/// The example mounts the folder, follows `current` inside it and caches by file name.
+/// The example serves the folder at the root, as the live server does, and the old single file
+/// while no release exists.
 #[test]
 fn the_nginx_example_serves_the_release_folder() {
     let config = include_str!("../../../../deploy/nginx/plan-page.conf.example");
     let block = |head: &str| {
-        let rest = config.split_once(head).unwrap().1;
+        let rest = config.split_once(head).map(|parts| parts.1);
+        let rest = rest.unwrap_or_else(|| panic!("no {head}"));
         rest.split_once('}').unwrap().0
     };
-    let page = block("location /plan/ {");
+    let page = block("location / {");
     assert!(page.contains("alias /srv/plan/site/current/;"));
     assert!(page.contains("autoindex off;"));
     assert!(page.contains(r#"Cache-Control "private, no-cache""#));
-    let assets = block("location ^~ /plan/assets/ {");
+    let assets = block("location ^~ /assets/ {");
     assert!(assets.contains("alias /srv/plan/site/current/assets/;"));
     assert!(assets.contains("immutable"));
-    for served in [page, assets] {
+    let start = block("location = / {");
+    assert!(start.contains("root /srv/plan/site/current;"));
+    assert!(start.contains("try_files /index.html @old;"));
+    let old = block("location @old {");
+    assert!(old.contains("try_files /plan-cdn.html =404;"));
+    for served in [page, assets, start, old] {
         assert!(served.contains("auth_basic_user_file "));
     }
     assert!(!config.contains("plan-cdn.html;"));
     // Old links may carry their item in the query.
-    assert!(config.contains("return 301 /plan/$is_args$args;"));
+    assert!(config.contains("return 301 /$is_args$args;"));
 }
