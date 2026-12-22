@@ -17,6 +17,15 @@ pub(super) fn install_pytest_fixture(scratch: &Path) -> PathBuf {
         return;
     }
     assert!(args.first().is_some_and(|arg| arg == "tools/affected_tests.py"), "{args:?}");
+    if let Ok(expected) = std::env::var("FIXTURE_AFFECTED_PATHS") {
+        let paths: Vec<_> = args.windows(2)
+            .filter(|pair| pair[0] == "--changed")
+            .map(|pair| pair[1].to_str().unwrap())
+            .collect();
+        assert_eq!(paths, expected.split_whitespace().collect::<Vec<_>>());
+        assert!(args.iter().any(|arg| arg == "--run"));
+        assert!(paths.iter().all(|path| std::path::Path::new(path).is_file()));
+    }
     let python = std::env::var_os("FIXTURE_POLICY_PYTHON").expect("fixture interpreter");
     let status = std::process::Command::new(python).args(args).status().unwrap();
     std::process::exit(status.code().unwrap_or(1));
