@@ -127,6 +127,35 @@ fn a_row_that_arrives_before_a_refusal_answers_the_repeat() {
 }
 
 #[test]
+fn a_repeat_waits_for_its_first_request() {
+    let web = Web::new();
+    web.keeper().fault = Some(Fault::Hold);
+    let request = answer(1, "demo:ASK", &["a"], "", 0);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| web.send(&request));
+        while web.keeper().posts == 0 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        web.keeper().items.get_mut("demo:ASK").unwrap()["title"] = json!("Another question");
+        // A read does not wait for a write.
+        assert_eq!(web.state()["answers"], json!({}));
+        let second = scope.spawn(|| web.send(&request));
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!second.is_finished(), "the repeat did not wait");
+        web.keeper().deliver_parked();
+        for reply in [first, second] {
+            let (status, body) = reply.join().unwrap();
+            assert_eq!(
+                (status, &body["saved"], &body["seq"]),
+                (200, &json!(true), &json!(1)),
+                "{body}"
+            );
+        }
+    });
+    assert_eq!(web.keeper().posts, 1);
+}
+
+#[test]
 fn a_blocked_keeper_ends_in_unknown() {
     let web = Web::new();
     web.keeper().fault = Some(Fault::Block);

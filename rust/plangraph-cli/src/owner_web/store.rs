@@ -587,8 +587,8 @@ impl Session<'_> {
     ) -> Result<Reply, Reply> {
         let (body, sent) = match self.prepare(&write, build) {
             Ok(prepared) => prepared,
-            // The row of this very request can have arrived since it was looked for. It
-            // answers before every refusal that lies in the item or the chain.
+            // One write runs at a time, yet a keeper can store an append after the call for
+            // it has ended. Such a row of this request answers before the refusal.
             Err(refusal @ Reply(409 | 422, _)) => {
                 return self.repeat(id, &same)?.ok_or(refusal);
             }

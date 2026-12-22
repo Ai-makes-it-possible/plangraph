@@ -29,6 +29,8 @@ pub enum Fault {
     Rival,
     /// The keeper takes the request and does not answer.
     Block,
+    /// The keeper holds the append: it stores and answers it when `deliver_parked` runs.
+    Hold,
 }
 
 #[derive(Default)]
@@ -45,6 +47,7 @@ pub struct Keeper {
     /// Runs once, right after the next `show` or `aliases` was answered.
     pub after_read: Option<fn(&mut Keeper)>,
     hold: bool,
+    append_held: bool,
     parked: Vec<Value>,
 }
 
@@ -125,6 +128,11 @@ impl Keeper {
             Some(Fault::Block) => {
                 self.hold = true;
                 return None;
+            }
+            Some(Fault::Hold) => {
+                self.parked.push(stored);
+                self.append_held = true;
+                return Some((200, json!({"row": {}})));
             }
             Some(Fault::Rival) | None => {}
         }
@@ -230,11 +238,15 @@ pub fn answer_keeper(stream: TcpStream, keeper: &Mutex<Keeper>) {
         .map(|(k, v)| (decode(k), decode(v)))
         .collect();
     let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let (reply, hold) = {
+    let (reply, hold, held) = {
         let mut keeper = keeper.lock().unwrap();
         let reply = keeper.reply(path, &query, body);
-        (reply, std::mem::take(&mut keeper.hold))
+        let held = std::mem::take(&mut keeper.append_held);
+        (reply, std::mem::take(&mut keeper.hold), held)
     };
+    while held && !keeper.lock().unwrap().parked.is_empty() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     if hold {
         // Longer than any limit of the service; the connection stays open.
         std::thread::sleep(Duration::from_secs(40));

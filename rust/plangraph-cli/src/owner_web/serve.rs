@@ -15,6 +15,7 @@ use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -28,6 +29,8 @@ const SEND_TIME: Duration = Duration::from_secs(1);
 struct Service {
     config: Config,
     keeper: Keeper,
+    /// One write at a time, so a repeat never runs beside the request it repeats.
+    writes: Arc<Mutex<()>>,
 }
 
 /// Listen on the configured socket. The peer check, not the file mode, admits the sidecar,
@@ -60,7 +63,12 @@ pub fn serve(
     allow_peer: impl Fn(u32) -> bool,
 ) -> Result<(), String> {
     let keeper = Keeper::direct(&config.keeper_url, &config.token);
-    let service = Arc::new(Service { config, keeper });
+    let writes = Arc::default();
+    let service = Arc::new(Service {
+        config,
+        keeper,
+        writes,
+    });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -134,7 +142,8 @@ async fn respond(
     // The work ends before the connection does, so a blocked worker still gets an answer.
     let limit = started + REQUEST_LIMIT - SEND_TIME;
     let deadline = limit.into_std();
-    let work = tokio::task::spawn_blocking(move || {
+    let writes = (!matches!(action, Action::State)).then(|| service.writes.clone());
+    let work = move || {
         store::handle(
             &service.config,
             &service.keeper,
@@ -143,8 +152,29 @@ async fn respond(
             action,
             &body,
         )
+    };
+    send(in_turn(writes, limit, work).await)
+}
+
+/// Run `work` on a worker, a write after the writes before it. The turn is the worker's
+/// until it ends, also when its caller was already told `unknown`; a panic frees it.
+async fn in_turn(
+    writes: Option<Arc<Mutex<()>>>,
+    limit: Instant,
+    work: impl FnOnce() -> Reply + Send + 'static,
+) -> Reply {
+    let turn = match writes {
+        Some(writes) => match tokio::time::timeout_at(limit, writes.lock_owned()).await {
+            Ok(turn) => Some(turn),
+            Err(_) => return store::unknown(),
+        },
+        None => None,
+    };
+    let work = tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        work()
     });
-    send(answer_by(limit, work).await)
+    answer_by(limit, work).await
 }
 
 /// The worker's answer, or `unknown` when it has not ended by `limit`; it may still write.
@@ -227,6 +257,39 @@ fn send(Reply(status, body): Reply) -> Response<Full<Bytes>> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn a_write_waits_for_the_worker_before_it_and_a_panic_frees_the_turn() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let writes = Arc::new(Mutex::new(()));
+            let soon = || Instant::now() + Duration::from_millis(100);
+            let later = || Instant::now() + Duration::from_secs(5);
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let first = in_turn(Some(writes.clone()), soon(), move || {
+                let _ = blocked.recv_timeout(Duration::from_secs(5));
+                store::refuse(200, "first")
+            });
+            assert_eq!(first.await.0, 504);
+            // Its caller has the answer; the worker still has the turn.
+            let ran = Arc::new(AtomicBool::new(false));
+            let seen = ran.clone();
+            let second = in_turn(Some(writes.clone()), soon(), move || {
+                seen.store(true, Ordering::SeqCst);
+                store::refuse(200, "second")
+            });
+            assert_eq!((second.await.0, ran.load(Ordering::SeqCst)), (504, false));
+            release.send(()).unwrap();
+            let dies = in_turn(Some(writes.clone()), later(), || panic!("a worker dies"));
+            assert_eq!(dies.await.0, 504);
+            let next = in_turn(Some(writes), later(), || store::refuse(200, "next"));
+            assert_eq!(next.await.0, 200);
+        });
+    }
 
     #[test]
     fn a_blocked_worker_ends_in_unknown() {

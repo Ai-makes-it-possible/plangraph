@@ -24,6 +24,8 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 | `POST /next/api/order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST /next/api/undo` | `{request_id, replaces}` | as for the order |
 
+The service takes one write at a time, so a repeat waits for the request it repeats; run one service per keeper.
+
 `request_id` is a UUID of the browser. `replaces` is the `seq` of the value the page shows, 0 for none.
 `shown` names the question the page shows, which may come from a file that is minutes old: the lower-case hex
 SHA-256 of the UTF-8 text of these parts joined by U+001F: title, description, `choices.default`, then for each
