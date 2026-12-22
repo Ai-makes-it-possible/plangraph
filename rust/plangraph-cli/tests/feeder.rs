@@ -141,7 +141,9 @@ fn admit_lists_every_refusal_in_check_order() {
 
 #[test]
 fn admit_all_refusal_reasons_and_boundaries() {
-    let p = Policy::default();
+    let mut p = Policy::default();
+    p.host_aliases
+        .insert("coding.example".into(), "coding".into());
     assert_eq!(admit(&facts(), &p), Admission::Admit);
     let cases = [
         (
@@ -449,6 +451,17 @@ fn shipped_policy_preserves_host_caps_and_admission_floors() {
     // refuses by name.
     assert_eq!(p.max_writers["workstation"], 8);
     assert_eq!(writer_limit("workstation", &p), Some(8));
+    // A full name needs the registry or a policy alias; only an unlisted root dot is asked again.
+    assert_eq!(writer_limit("workstation.", &p), Some(8));
+    assert_eq!(writer_limit("workstation.example", &p), None);
+    assert_eq!(writer_limit("WorkStation", &p), Some(8));
+    let mut p = p;
+    for (full, short) in [
+        ("workstation.example", "workstation"),
+        ("coding.example", "coding"),
+    ] {
+        p.host_aliases.insert(full.into(), short.into());
+    }
     assert_eq!(writer_limit("workstation.example", &p), Some(8));
     assert_eq!(
         admit(
@@ -475,7 +488,6 @@ fn shipped_policy_preserves_host_caps_and_admission_floors() {
         Admission::Refuse("max_writers".into())
     );
     // A private full-name override wins over its public short alias.
-    let mut p = p;
     p.max_writers.insert("coding.example".into(), 1);
     assert_eq!(
         admit(

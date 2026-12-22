@@ -2,6 +2,7 @@
 use super::adapters::{Adapters, Env, Keeper, Transport};
 use super::deadline::{check_source, Deadlines};
 use super::identity::Identity;
+use super::names::listed;
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
 use state::{append_event, exit_code, lock, raise_no_progress};
@@ -202,13 +203,19 @@ fn decide(
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
-    facts.host = canonical_host(&facts.host, &policy);
+    // Comparisons use the host as configured; rows use the name policy knows it by.
+    let configured = std::mem::take(&mut facts.host);
+    facts.host = canonical_host(&configured, &policy);
+    // A cap policy lists under the configured name wins over that of the resolved name.
+    if let Some(&cap) = listed(&policy.max_writers, &configured) {
+        policy.max_writers.insert(facts.host.clone(), cap);
+    }
     let kill_switch_ignored = o.dry && facts.kill_switch;
     if o.dry {
         facts.kill_switch = false;
     }
     if let Some(keeper) = keeper {
-        facts.fleet = attempts::read(keeper, &facts.host, &policy, now);
+        facts.fleet = attempts::read(keeper, &configured, &policy, now);
         check_source()?;
     }
     let mut filtered = ready.clone();
@@ -218,7 +225,7 @@ fn decide(
     let configured_cap = writer_limit(&facts.host, &policy);
     let measurement = if let Some(measured) = measured {
         let free_ram_bytes = facts.free_ram_bytes;
-        let limits = capacity::live_limits(&o.repo, &facts.host, &policy, running)?;
+        let limits = capacity::live_limits(&o.repo, &configured, &policy, running)?;
         let budget = capacity::apply(&mut facts, &mut policy, measured.cpu, limits)?;
         Some(capacity_line(
             &facts,
@@ -268,7 +275,7 @@ fn decide(
     let placement =
         placement_record::read(home, env, now, Some(running), &policy, identity.validated());
     match placement["winner"].as_str() {
-        Some(winner) if !same_host(winner, &facts.host, &policy) => {
+        Some(winner) if !same_host(winner, &configured, &policy) => {
             reasons.push("another_host_ranked_first".into());
         }
         None if placement["evaluated"] == true => reasons.push("shared_placement_refused".into()),

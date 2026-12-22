@@ -1,5 +1,6 @@
 use super::{fs, oversight, oversight_command};
 use serde_json::{json, Value};
+use std::path::Path;
 
 /// Compare a healthy and failed tick to real runs, including a missing fleet member.
 #[test]
@@ -80,39 +81,50 @@ fn feeder_shadow_exports_failed_ticks_and_missing_host_coverage() {
     );
 }
 
+const EXAMPLE_REGISTRY: &str = include_str!("../../../../docs/schemas/examples/hosts.example.json");
+
+/// A home holding the given registry and site file.
+fn home_with(registry: &str, site: Option<&str>) -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    fs::create_dir_all(home.path().join(".local/state/plangraph/feeder")).unwrap();
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("hosts.json"), registry).unwrap();
+    if let Some(site) = site {
+        fs::write(config.join("site.toml"), site).unwrap();
+    }
+    home
+}
+
+/// Run the check with one live feeder writer on record; true when it raises the live alarm.
+fn alarms(home: &Path, writer_host: Value) -> bool {
+    let run_dir = home.join(".local/state/plangraph/runs/run-fixture");
+    fs::create_dir_all(&run_dir).unwrap();
+    let record = json!({"run_id":"run-fixture","role":"implement","host":writer_host,
+        "started":chrono::Utc::now().timestamp(),"status":"running","item_key":"demo:A",
+        "push_ref":"refs/heads/lane/feeder-a","writer_status_path":"/fixture/status-a/status.txt"});
+    fs::write(run_dir.join("record.json"), record.to_string()).unwrap();
+    let output = oversight_command(home)
+        .env("PLANGRAPH_HOST_NAME", "code")
+        .args(["run", "--check", "feeder.shadow"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    oversight(home, &["inbox", "--json"]).contains("live feeder placement during the dry-only hold")
+}
+
+fn grant(host: &str) -> String {
+    format!("[feeder]\nlive_host = \"{host}\"\nlive_decision = \"D-1234\"\n")
+}
+
 /// A live writer is expected only on the one host the owner's site setting names.
 #[test]
 fn a_live_writer_is_accepted_only_on_the_named_host_with_the_setting() {
-    let grant =
-        |host: &str| format!("[feeder]\nlive_host = \"{host}\"\nlive_decision = \"D-1234\"");
     let alarmed = |site: Option<String>, writer_host: Value| {
-        let home = tempfile::tempdir().unwrap();
-        let state = home.path().join(".local/state/plangraph");
-        let run_dir = state.join("runs/run-fixture");
-        let config = home.path().join(".config/plangraph");
-        for dir in [&state.join("feeder"), &run_dir, &config] {
-            fs::create_dir_all(dir).unwrap();
-        }
-        fs::write(
-            config.join("hosts.json"),
-            include_str!("../../../../docs/schemas/examples/hosts.example.json"),
+        alarms(
+            home_with(EXAMPLE_REGISTRY, site.as_deref()).path(),
+            writer_host,
         )
-        .unwrap();
-        if let Some(site) = site {
-            fs::write(config.join("site.toml"), site).unwrap();
-        }
-        let record = json!({"run_id":"run-fixture","role":"implement","host":writer_host,
-            "started":chrono::Utc::now().timestamp(),"status":"running","item_key":"demo:A",
-            "push_ref":"refs/heads/lane/feeder-a","writer_status_path":"/fixture/status-a/status.txt"});
-        fs::write(run_dir.join("record.json"), record.to_string()).unwrap();
-        let output = oversight_command(home.path())
-            .env("PLANGRAPH_HOST_NAME", "code")
-            .args(["run", "--check", "feeder.shadow"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        oversight(home.path(), &["inbox", "--json"])
-            .contains("live feeder placement during the dry-only hold")
     };
     assert!(!alarmed(Some(grant("code")), json!("code")));
     assert!(!alarmed(Some(grant("devbox")), json!("devbox")));
@@ -125,6 +137,70 @@ fn a_live_writer_is_accepted_only_on_the_named_host_with_the_setting() {
     ));
     assert!(alarmed(Some(grant("code")), Value::Null));
     assert!(alarmed(Some(grant("code")), json!(7)));
+}
+
+/// A registered `code.` is another host than `code`; only an unlisted dot is the root dot.
+#[test]
+fn a_dotted_registry_host_is_not_the_granted_one() {
+    let mut registry: Value = serde_json::from_str(EXAMPLE_REGISTRY).unwrap();
+    registry["hosts"].as_array_mut().unwrap().push(json!({
+        "id":"code.","class":"server","aliases":[],"transport":"local","os":"linux",
+        "state_dir":"","caps":{"max_runs":0,"max_writers":0,"max_seats":0,"max_sessions":0,
+        "mem_floor_mb":0},"warmup":{"warmup_s":0,"ramp_mb":{}},"session_mb":0,"roles":[],
+        "repos":{}
+    }));
+    let alarmed = |registry: &str, writer_host: &str| {
+        alarms(
+            home_with(registry, Some(&grant("code"))).path(),
+            json!(writer_host),
+        )
+    };
+    assert!(alarmed(&registry.to_string(), "code."));
+    assert!(!alarmed(&registry.to_string(), "code"));
+    assert!(!alarmed(EXAMPLE_REGISTRY, "code."));
+}
+
+#[cfg(unix)]
+fn mkfifo(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+}
+
+/// Without a grant the check returns before it opens any registry.
+#[cfg(unix)]
+#[test]
+fn the_check_opens_no_registry_without_a_grant() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let home = home_with(EXAMPLE_REGISTRY, Some("[paths]\nhosts = \"~/pipe.json\"\n"));
+    let pipe = home.path().join("pipe.json");
+    mkfifo(&pipe);
+    let writer = {
+        let pipe = pipe.clone();
+        std::thread::spawn(move || {
+            drop(fs::OpenOptions::new().write(true).open(pipe).unwrap());
+        })
+    };
+    assert!(alarms(home.path(), json!("code")));
+    assert!(!writer.is_finished(), "the registry was opened");
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&pipe)
+        .unwrap();
+    writer.join().unwrap();
+    drop(reader);
+}
+
+/// With a grant, a registry that is a pipe without a writer does not stall the check.
+#[cfg(unix)]
+#[test]
+fn a_pipe_for_a_registry_does_not_stall_the_check() {
+    let site = format!("{}[paths]\nhosts = \"~/pipe.json\"\n", grant("code"));
+    let home = home_with(EXAMPLE_REGISTRY, Some(&site));
+    mkfifo(&home.path().join("pipe.json"));
+    assert!(alarms(home.path(), json!("code")));
 }
 
 /// A healthy pass clears the old alert and an older active writer starts a new urgent episode.

@@ -384,7 +384,7 @@ esac"
                         &live.env,
                         &live.options,
                         &state,
-                        &Identity::load(home)
+                        &Identity::load(home, false)
                     )
                     .unwrap_err(),
                     "tick_deadline",
@@ -409,7 +409,7 @@ esac"
                     &live.env,
                     &live.options,
                     &state,
-                    &Identity::load(home)
+                    &Identity::load(home, false)
                 )
                 .unwrap_err(),
                 "tick_deadline",

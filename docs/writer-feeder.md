@@ -142,11 +142,11 @@ estimate for the next launch, plus a full estimate for each local writer whose
 start is at/after the sample (or unknown). This prevents repeated two-minute ticks
 from reusing a pre-launch measurement to over-admit.
 Unknown hosts refuse. The facts host must be the spawner's configured host name.
-Policy lookup tries that full name, then its first DNS label, so fully qualified
-coding host names use the public `coding` alias. Keep private full-name overrides
-in a local policy file. Counting uses the same case-insensitive DNS/alias identity
-as admission. Registry IDs/aliases from the site file's `paths.hosts` and optional
-policy `[host_aliases]` mappings resolve names; policy aliases win over the registry id.
+A table is asked for a name as written, then once without one trailing dot; case
+does not matter. Policy tries the configured name first, then its registry id
+from `paths.hosts`; `[host_aliases]` covers names the registry does not list, so
+a fully qualified name neither lists is unknown. Counting compares registry ids.
+Keep private full-name overrides in a local policy file.
 A facts host inconsistent with registry `self` or `PLANGRAPH_HOST_NAME` refuses;
 active writers with no host refuse instead of silently counting zero.
 

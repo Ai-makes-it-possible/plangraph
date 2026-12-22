@@ -173,11 +173,18 @@ pub(super) fn live_limits(
     policy: &Policy,
     runs: &[Run],
 ) -> Result<Limits, String> {
-    let id = canonical_host(host, policy);
-    if !valid_host(&id) {
+    let name = canonical_host(host, policy);
+    if !valid_host(&name) {
         return Err("invalid capacity profile host".into());
     }
-    let path = repo.join("configuration/hosts").join(format!("{id}.toml"));
+    let profiles = repo.join("configuration/hosts");
+    let file = |id: &str| profiles.join(format!("{id}.toml"));
+    // A profile file is asked for like any other name table.
+    let id = match name.strip_suffix('.') {
+        Some(bare) if !file(&name).exists() => bare,
+        _ => name.as_str(),
+    };
+    let path = file(id);
     let profile = match std::fs::read_to_string(path) {
         Ok(data) => {
             let profile = HostProfile::parse(&data)?;

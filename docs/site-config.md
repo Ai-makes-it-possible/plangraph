@@ -79,10 +79,11 @@ names this host and a decision, and `~/.config/plangraph/feeder.off` is absent.
 This host is the `self` entry of the host registry at `paths.hosts`; a
 `PLANGRAPH_HOST_NAME` override must name it too. Each tick reads the site file and that
 registry once, and one value serves the grant, the host's identity and roles, and shared
-placement. A name matches a registry id or alias exactly first, then without its root
-dot. An invalid registry counts as `not_named_host`. `live_host` is one name (letters,
-digits, `.`, `_`, `-`) and
-`live_decision` is `D-` with four digits. Anything else keeps the refusal
+placement. A name is asked of the registry as written, then once without one trailing
+dot, and the resolved ids are compared as they are. A registry that is not a regular
+file is not read, and an invalid one counts as `not_named_host`. A live tick or check
+without a well-formed `[feeder]` pair opens no registry. `live_host` is one name
+(letters, digits, `.`, `_`, `-`) and `live_decision` is `D-` with four digits. Anything else keeps the refusal
 `production_dry_only`, with `failed_conditions` listing `no_setting`,
 `not_named_host` or `switch_present`. A tick that passes records `live_decision`
 in its row. Dry ticks do not read the grant. The `feeder.shadow` oversight check

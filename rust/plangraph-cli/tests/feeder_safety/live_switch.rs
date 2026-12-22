@@ -5,7 +5,9 @@ use std::ffi::CString;
 use std::fs;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 
 const HOSTS: &str = ".config/plangraph/hosts.json";
 const SITE: &str = ".config/plangraph/site.toml";
@@ -205,26 +207,24 @@ fn the_role_check_uses_the_registry_entry_the_grant_resolved() {
     assert_eq!(row["live_decision"], "D-1234", "{row}");
 }
 
+fn mkfifo(path: &Path) {
+    let name = CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+}
+
 /// Serve `old` to the first open of `path` and `new` to every later one, replacing the file
-/// atomically while the reader holds it, as a concurrent writer would.
-fn replace_after_first_read(path: PathBuf, old: String, new: String) {
-    let fifo = |path: &Path| {
-        let name = CString::new(path.as_os_str().as_bytes()).unwrap();
-        // SAFETY: `name` is a NUL-terminated path that outlives the call.
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-    };
-    fifo(&path);
+/// while the reader holds it, as a concurrent writer would.
+fn replace_after_first_read(path: PathBuf, old: String, new: String) -> JoinHandle<()> {
+    mkfifo(&path);
     std::thread::spawn(move || {
-        let mut version = old;
-        // Opening blocks until the reader arrives; the fixture's removal ends the loop.
-        while let Ok(mut writer) = fs::OpenOptions::new().write(true).open(&path) {
-            let next = path.with_extension("next");
-            fifo(&next);
-            fs::rename(&next, &path).unwrap();
-            writer.write_all(version.as_bytes()).unwrap();
-            version.clone_from(&new);
-        }
-    });
+        // Opening blocks until the reader arrives.
+        let mut writer = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let next = path.with_extension("next");
+        fs::write(&next, new).unwrap();
+        fs::rename(&next, &path).unwrap();
+        writer.write_all(old.as_bytes()).unwrap();
+    })
 }
 
 #[test]
@@ -237,6 +237,140 @@ fn one_read_of_the_site_file_serves_the_grant_and_the_registry_path() {
     // Alone, the old file points at another host's registry and the new one grants nothing.
     let old = format!("{GRANT}[paths]\nhosts = \"~/other.json\"\n");
     fs::remove_file(feeder.at(SITE)).unwrap();
-    replace_after_first_read(feeder.at(SITE), old, String::new());
+    let writer = replace_after_first_read(feeder.at(SITE), old, String::new());
     assert_held(&feeder, &["not_named_host"], "replaced between reads");
+    writer.join().unwrap();
+}
+
+/// A pipe at `path` with a writer that stays blocked until something opens it for reading.
+fn waiting_writer(path: PathBuf, text: String) -> JoinHandle<()> {
+    mkfifo(&path);
+    std::thread::spawn(move || {
+        let mut writer = fs::OpenOptions::new().write(true).open(path).unwrap();
+        // A reader that only inspects the file type may be gone already.
+        let _ = writer.write_all(text.as_bytes());
+    })
+}
+
+/// Let a writer that is still waiting return.
+fn release(path: &Path, writer: JoinHandle<()>) {
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .unwrap();
+    writer.join().unwrap();
+    drop(reader);
+}
+
+/// A host whose registry is a pipe, with the site file given.
+fn piped_registry(site: &str) -> (Feeder, JoinHandle<()>) {
+    let feeder = host("fixture-writer", site);
+    fs::remove_file(feeder.at(HOSTS)).unwrap();
+    let text = registry("fixture-writer", "fixture-writer", &[]);
+    let writer = waiting_writer(feeder.at(HOSTS), text);
+    (feeder, writer)
+}
+
+#[test]
+fn a_live_tick_without_a_grant_opens_no_registry() {
+    for site in ["", "[feeder]\nlive_host = \"fixture-writer\"\n"] {
+        let (feeder, writer) = piped_registry(site);
+        assert_held(&feeder, &["no_setting"], site);
+        assert!(!writer.is_finished(), "the registry was opened: {site}");
+        release(&feeder.at(HOSTS), writer);
+    }
+}
+
+#[test]
+fn a_registry_that_is_not_a_regular_file_is_not_read() {
+    let (feeder, writer) = piped_registry("");
+    let (_, row) = tick(&feeder, &["--dry-run"]);
+    assert_eq!(row["reason"], "JSON file unreadable", "{row}");
+    release(&feeder.at(HOSTS), writer);
+}
+
+/// Run one public tick under another configured host name.
+fn tick_as(feeder: &Feeder, name: &str, args: &[&str]) -> Value {
+    let out = feeder
+        .feed_command()
+        .args(args)
+        .env("FIXTURE_RECEIPT", QUEUED)
+        .env("PLANGRAPH_HOST_NAME", name)
+        .output()
+        .unwrap();
+    assert!(!feeder.at("unexpected").exists(), "{out:?}");
+    tick_row(&out)
+}
+
+#[test]
+fn a_dotted_inventory_host_is_not_the_writer_it_resembles() {
+    let feeder = host("fixture-writer", GRANT);
+    let mut fleet: Value =
+        serde_json::from_str(&registry("fixture-writer", "fixture-writer", &[])).unwrap();
+    fleet["hosts"].as_array_mut().unwrap().push(json!({
+        "id":"fixture-writer.","class":"server","aliases":[],"transport":"local","os":"linux",
+        "state_dir":"","caps":{"max_runs":0,"max_writers":0,"max_seats":0,"max_sessions":0,
+        "mem_floor_mb":0},"warmup":{"warmup_s":0,"ramp_mb":{}},"session_mb":0,"roles":[],
+        "repos":{}
+    }));
+    fleet["self"] = json!("fixture-writer.");
+    feeder.write(HOSTS, fleet.to_string());
+    let live = tick_as(&feeder, "fixture-writer.", FIXED_FACTS);
+    assert_eq!(
+        live["failed_conditions"],
+        json!(["not_named_host"]),
+        "{live}"
+    );
+    assert!(!feeder.at("spawns").exists());
+    let args = [FIXED_FACTS, &["--dry-run"]].concat();
+    let dry = tick_as(&feeder, "fixture-writer.", &args);
+    assert_eq!(dry["reason"], "non_writer_host", "{dry}");
+    assert_eq!(dry["host"], "fixture-writer.", "{dry}");
+}
+
+/// A registry alias of the writer that the feeder policy maps to its own, smaller cap.
+fn aliased_by_policy() -> Feeder {
+    let feeder = host("fixture-writer", "");
+    feeder.write(
+        HOSTS,
+        registry("fixture-writer", "fixture-writer", &["runner.example"]),
+    );
+    feeder.write(
+        "policy.toml",
+        "ram_per_run_bytes = 1\nram_floor_bytes = 0\nwindows_ram_floor_bytes = 0\n\
+         disk_floor_bytes = 1\ncpu_pressure_max_percent = 100\n\
+         [max_writers]\nfixture-writer = 3\nlimited = 1\n\
+         [host_aliases]\n\"runner.example\" = \"limited\"\n",
+    );
+    feeder
+}
+
+#[test]
+fn live_admission_uses_the_policy_alias_of_the_configured_name() {
+    let feeder = aliased_by_policy();
+    let row = tick_as(&feeder, "runner.example", &["--live-facts", "--dry-run"]);
+    assert_eq!(row["limits"]["configured_writer_cap"], 1, "{row}");
+    assert_eq!(row["host"], "limited", "{row}");
+    // A cap listed under the configured name itself applies to the host it resolves to.
+    let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
+    let policy = policy.split("[host_aliases]").next().unwrap();
+    let policy = policy.replace("limited = 1", "\"runner.example\" = 2");
+    feeder.write("policy.toml", policy);
+    let row = tick_as(&feeder, "runner.example", &["--live-facts", "--dry-run"]);
+    assert_eq!(row["limits"]["configured_writer_cap"], 2, "{row}");
+    assert_eq!(row["host"], "fixture-writer", "{row}");
+}
+
+#[test]
+fn the_override_and_the_facts_host_resolve_alike() {
+    let feeder = aliased_by_policy();
+    let mut facts: Value =
+        serde_json::from_slice(&fs::read(feeder.at("facts.json")).unwrap()).unwrap();
+    facts["host"] = json!("runner.example");
+    feeder.write("facts.json", facts.to_string());
+    let args = [FIXED_FACTS, &["--dry-run"]].concat();
+    let row = tick_as(&feeder, "runner.example", &args);
+    assert_eq!(row["decision"], "would_spawn", "{row}");
+    assert_eq!(row["host"], "limited", "{row}");
 }

@@ -36,9 +36,10 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
         }
     };
     // The one read of the site file and the registry for this invocation.
-    let identity = Identity::load(home);
+    let live = dry_only && !o.dry;
+    let identity = Identity::load(home, live);
     let mut live_decision = None;
-    if dry_only && !o.dry {
+    if live {
         match identity.permit(env, feeder_off(home)) {
             Ok(decision) => live_decision = Some(decision),
             Err(failed) => {

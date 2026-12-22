@@ -53,7 +53,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         })
         .or_else(|| has_rows("failed_ticks").then(|| "scheduled feeder shadow failed".into()))
         .or_else(|| has_rows("unattributed_runs").then(|| "writer origin is unattributed".into()));
-    let identity = Identity::load(ctx.home);
+    let identity = Identity::load(ctx.home, true);
     let grant = identity.grant(ctx.env).ok();
     let unexpected_live = data["live_feeder_runs"].as_array().is_some_and(|rows| {
         rows.iter().any(|row| {

@@ -645,7 +645,8 @@ below 70% of its observed usage pace when implementation or review work is
 ready. Its evidence includes the window and the tick's admission count.
 The `feeder.shadow` check accepts a live feeder writer only when its run record
 names the host of the [feeder live grant](site-config.md#feeder-live-grant).
-The check reads the site file and its host registry once per pass.
+The check reads the site file and its host registry once per pass, and opens no
+registry without a well-formed grant.
 
 ### Overdue retirement and operator work
 

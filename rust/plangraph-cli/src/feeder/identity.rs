@@ -1,9 +1,11 @@
 //! What one tick knows from the site file and the host registry. Each is read once, here, and
 //! every reader of either gets this value (docs/site-config.md#feeder-live-grant).
-use super::{canonical_host, sources, Env, Policy};
+use super::{canonical_host, names::listed, sources, Env, Policy};
 use crate::site::config::{expand, Feeder, SiteConfig};
 use pg_worker_core::hosts::HostRegistry;
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::io::Read;
 use std::{fs, path::Path};
 
 #[derive(Default)]
@@ -12,8 +14,8 @@ pub(crate) struct Identity {
     setting: Feeder,
     /// The registry the site file points at; empty when there is no usable file.
     registry: Value,
-    /// Its ids and aliases, the only names that can grant.
-    names: Policy,
+    /// Its ids and aliases, each mapped to its id as written.
+    names: BTreeMap<String, String>,
     /// Why a registry file that is there cannot be used.
     problem: Option<String>,
     /// The same text, validated: the grant and the shared placement require it.
@@ -22,36 +24,40 @@ pub(crate) struct Identity {
 
 /// This host as the tick knows it.
 pub(super) struct Local {
-    /// The id of its registry entry, else the name it was given.
+    /// The override, else the registry's `self`, as written.
     pub(super) name: String,
-    /// Whether its entry lets it run writers.
+    /// Whether its registry entry lets it run writers.
     pub(super) writes: bool,
 }
 
 /// The site setting as it applies to this host, without the kill switch.
 pub(crate) struct Grant<'a> {
     pub(crate) decision: &'a str,
-    host: String,
-    names: &'a Policy,
+    id: &'a str,
+    names: &'a BTreeMap<String, String>,
 }
 
 impl Grant<'_> {
-    /// Whether a host name is the granted host's id or one of its registry aliases.
+    /// Whether a host name resolves to the granted host's registry id.
     pub(crate) fn covers(&self, name: &str) -> bool {
-        canonical_host(name, self.names) == self.host
+        listed(self.names, name).is_some_and(|id| id == self.id)
     }
 }
 
 impl Identity {
-    /// Read the site file, then the registry it names.
-    pub(crate) fn load(home: &Path) -> Self {
+    /// Read the site file, then the registry it names. With `grant_only` the caller wants nothing
+    /// but the grant, so an absent or malformed one opens no registry.
+    pub(crate) fn load(home: &Path, grant_only: bool) -> Self {
         let site = SiteConfig::load(home).unwrap_or_default();
-        let path = expand(home, &site.paths.hosts);
         let mut identity = Self {
             setting: site.feeder,
             ..Self::default()
         };
-        match fs::read_to_string(&path) {
+        if grant_only && identity.setting().is_none() {
+            return identity;
+        }
+        let path = expand(home, &site.paths.hosts);
+        match regular_text(&path) {
             Ok(text) => {
                 identity.validated = HostRegistry::from_json_str(&text).ok();
                 match parse(&text) {
@@ -68,69 +74,55 @@ impl Identity {
         identity
     }
 
-    /// Add the registry's names to the tick's policy; explicit policy aliases stay.
+    /// The well-formed `[feeder]` pair: one host name and a decision.
+    fn setting(&self) -> Option<(&str, &str)> {
+        let host = self.setting.live_host.as_deref();
+        let decision = self.setting.live_decision.as_deref();
+        Some((
+            host.filter(|name| one_name(name))?,
+            decision.filter(|id| decision_id(id))?,
+        ))
+    }
+
+    /// Give the tick's policy the registry's names, apart from its own aliases.
     pub(super) fn add_names(&self, policy: &mut Policy) -> Result<(), String> {
         if let Some(problem) = &self.problem {
             return Err(problem.clone());
         }
-        for (alias, id) in &self.names.host_aliases {
-            policy
-                .host_aliases
-                .entry(alias.clone())
-                .or_insert_with(|| id.clone());
-        }
+        policy.registry_names.clone_from(&self.names);
         Ok(())
     }
 
-    /// The override, else the registry's `self`, known by its registry entry when listed.
+    /// The override, else the registry's `self`, with what its registry entry allows.
     pub(super) fn local(&self, env: &Env, policy: &Policy) -> Option<Local> {
         let own = || {
             self.registry["self"]
                 .as_str()
                 .filter(|host| !host.trim().is_empty())
         };
-        let given = sources::host_override(env).or_else(own)?;
-        let entry = self.entry(given, policy);
+        let name = sources::host_override(env).or_else(own)?;
+        // A name the registry does not list may be a policy alias of a listed host.
+        let id = listed(&self.names, name)
+            .or_else(|| listed(&self.names, &canonical_host(name, policy)));
+        let entry = id.and_then(|id| {
+            let mut hosts = self.registry["hosts"].as_array()?.iter();
+            hosts.find(|host| host["id"].as_str() == Some(id))
+        });
         Some(Local {
-            name: entry
-                .and_then(|host| host["id"].as_str())
-                .unwrap_or(given)
-                .into(),
+            name: name.into(),
             writes: entry
                 .and_then(|host| host["roles"].as_array())
                 .is_none_or(|roles| roles.iter().any(|role| role == "implement")),
         })
     }
 
-    /// The registry entry of a name: its registry id, else a policy alias of one, else the first
-    /// DNS label of a fully qualified name.
-    fn entry(&self, name: &str, policy: &Policy) -> Option<&Value> {
-        let hosts = self.registry["hosts"].as_array()?;
-        let find = |id: &str| {
-            hosts.iter().find(|host| {
-                host["id"]
-                    .as_str()
-                    .is_some_and(|own| own.eq_ignore_ascii_case(id))
-            })
-        };
-        let renamed = canonical_host(name, policy);
-        find(&canonical_host(name, &self.names))
-            .or_else(|| find(&renamed))
-            .or_else(|| find(renamed.split('.').next()?))
-    }
-
     /// The grant when the site file names this host, else the failed condition.
     pub(crate) fn grant(&self, env: &Env) -> Result<Grant<'_>, &'static str> {
-        let host = self.setting.live_host.as_deref().filter(|n| one_name(n));
-        let decision = self.setting.live_decision.as_deref();
-        let decision = decision.filter(|id| decision_id(id));
-        let (Some(host), Some(decision)) = (host, decision) else {
-            return Err("no_setting");
-        };
+        let (host, decision) = self.setting().ok_or("no_setting")?;
         let registry = self.validated.as_ref().ok_or("not_named_host")?;
         let grant = Grant {
             decision,
-            host: canonical_host(host, &self.names),
+            id: listed(&self.names, host).ok_or("not_named_host")?,
             names: &self.names,
         };
         let named = grant.covers(&registry.self_host)
@@ -156,25 +148,36 @@ impl Identity {
     }
 }
 
+/// The registry's text. Only a regular file is read, so a pipe there cannot stall the caller.
+fn regular_text(path: &Path) -> std::io::Result<String> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+
 /// Decode the registry fields the tick reads and the names they give.
-fn parse(text: &str) -> Result<(Value, Policy), &'static str> {
+fn parse(text: &str) -> Result<(Value, BTreeMap<String, String>), &'static str> {
     let registry: Value = serde_json::from_str(text).map_err(|_| "invalid JSON file")?;
-    let mut names = Policy::default();
+    let mut names = BTreeMap::new();
     for host in registry["hosts"]
         .as_array()
         .ok_or("invalid host registry")?
     {
-        let id = host["id"]
-            .as_str()
-            .ok_or("invalid registry host id")?
-            .to_ascii_lowercase();
-        names.host_aliases.entry(id.clone()).or_insert(id.clone());
+        let id = host["id"].as_str().ok_or("invalid registry host id")?;
+        names.entry(id.to_owned()).or_insert_with(|| id.to_owned());
         for alias in host["aliases"].as_array().into_iter().flatten() {
             let alias = alias.as_str().ok_or("invalid registry alias")?;
             names
-                .host_aliases
-                .entry(alias.to_ascii_lowercase())
-                .or_insert(id.clone());
+                .entry(alias.to_owned())
+                .or_insert_with(|| id.to_owned());
         }
     }
     Ok((registry, names))

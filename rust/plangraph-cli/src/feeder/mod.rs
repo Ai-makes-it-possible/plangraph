@@ -12,6 +12,7 @@ mod form;
 pub(crate) mod identity;
 mod kill_switch;
 mod lanes;
+mod names;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod receipts;
@@ -28,6 +29,7 @@ pub(crate) use adapters::{quota_export_history, KEEPER_TIMEOUT, MERGE_INDEX_EXPI
 pub use adapters::{Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
+pub use names::{canonical_host, same_host, writer_limit};
 pub use quota::run_status as quota_status;
 pub use run::Run;
 pub use runtime::{run, run_mechanical_tick};
@@ -69,6 +71,9 @@ pub const TICK_DEADLINE_SECS: u64 = 100;
 pub struct Policy {
     pub max_writers: BTreeMap<String, usize>,
     pub host_aliases: BTreeMap<String, String>,
+    /// The site registry's ids and aliases, each mapped to its id as written. Set per tick.
+    #[serde(skip)]
+    pub registry_names: BTreeMap<String, String>,
     pub quota_max_age_seconds: i64,
     pub quota_facts_max_age_seconds: i64,
     pub ram_per_run_bytes: u64,
@@ -93,6 +98,7 @@ impl Default for Policy {
         Self {
             max_writers: BTreeMap::from([("coding".into(), 3), ("dell".into(), 5)]),
             host_aliases: BTreeMap::new(),
+            registry_names: BTreeMap::new(),
             quota_max_age_seconds: 10_800,
             quota_facts_max_age_seconds: 900,
             ram_per_run_bytes: 4_000_000_000,
@@ -246,21 +252,6 @@ fn refusals_with_ram(
     reasons
 }
 
-/// The writer cap the policy lists for `host`: its full name first (private policies name
-/// full hosts; public defaults use short aliases), then its canonical identity, then the
-/// first DNS label. `None` for a host the policy does not list.
-pub fn writer_limit(host: &str, p: &Policy) -> Option<usize> {
-    let canonical = canonical_host(host, p);
-    p.max_writers
-        .get(host)
-        .or_else(|| p.max_writers.get(&canonical))
-        .or_else(|| {
-            p.max_writers
-                .get(canonical.split('.').next().unwrap_or(&canonical))
-        })
-        .copied()
-}
-
 pub fn brief(item: &Task, house_rules: &str) -> String {
     let done = item
         .done_criteria
@@ -287,27 +278,6 @@ pub fn brief(item: &Task, house_rules: &str) -> String {
 pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value {
     json!({"run_kind":"native-codex", "repo":repo,
         "item_key":item.key, "review_dir":review_dir, "estimate_tokens":policy.estimate_tokens, "files":item.files})
-}
-
-/// The one normalisation of a host name: an alias listed for that exact name first, so a listed
-/// `name.` keeps its own host, then the name without its root dot.
-pub fn canonical_host(host: &str, p: &Policy) -> String {
-    let lower = host.to_ascii_lowercase();
-    let listed = |name: &str| {
-        p.host_aliases
-            .iter()
-            .find(|(alias, _)| alias.eq_ignore_ascii_case(name))
-            .map(|(_, id)| id.trim_end_matches('.').to_ascii_lowercase())
-    };
-    let bare = lower.trim_end_matches('.');
-    listed(&lower)
-        .or_else(|| listed(bare))
-        .unwrap_or_else(|| bare.to_owned())
-}
-pub fn same_host(a: &str, b: &str, p: &Policy) -> bool {
-    let a = canonical_host(a, p);
-    let b = canonical_host(b, p);
-    !a.is_empty() && !b.is_empty() && (a == b || a.split('.').next() == b.split('.').next())
 }
 
 /// HTTP claim result carries its epoch through compensation; no priority writes.
