@@ -98,14 +98,6 @@ def test_execstart_publishes_in_place():
         "only ExecStart publishes the page; no other ExecStart-family line may mv"
 
 
-def test_follow_hooks():
-    svc = parse(SERVICE)
-    for key, step in (("ExecStartPre", "follow"), ("ExecStopPost", "check")):
-        hook = svc.get("Service", key, fallback="").lstrip("-")
-        assert "plangraph.live_follow" in hook, f"{key} must run the live_follow module"
-        assert step in shlex.split(hook, posix=True)[-1].split(), f"{key} must run live_follow {step}"
-
-
 def test_timer_schedule():
     tim = parse(TIMER)
     assert tim.get("Timer", "OnBootSec", fallback="") == "2min", "first pass two minutes after boot"

@@ -3,15 +3,11 @@
 # cp live-tree.conf.example ~/.config/systemd/user/plangraph-render.service.d/live-tree.conf
 # systemctl --user daemon-reload
 #
-# Keep the render host's live tree out of render.env: an empty EnvironmentFile= clears the list inherited
-# from the base unit, then the Environment= lines below supply the same values. Paths are placeholders.
+# These optional values override render.env on this host.
 [Service]
-EnvironmentFile=
 Environment=PLANGRAPH_LIVE_TREE=%h/plangraph-live
 Environment=PLANGRAPH_OUT=%h/plangraph-live/out
 Environment=PLANGRAPH_REPO=owner/name
 Environment=PLANGRAPH_GH_TOKEN_FILE=%h/.config/plangraph/gh-token.env
-# Gate state lives outside the web-served output directory; live_follow refuses a state file inside PLANGRAPH_OUT.
+# Gate state lives outside the web-served output directory; plangraph live-page refuses a state file inside PLANGRAPH_OUT.
 Environment=PLANGRAPH_STATE=%h/.local/state/plangraph/live-follow.json
-# The gate code runs from an installed copy that is not the live checkout; install it from a reviewed commit.
-Environment=PLANGRAPH_TRUSTED_SRC=%h/.local/share/plangraph-trusted/src

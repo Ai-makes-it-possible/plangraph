@@ -368,19 +368,7 @@ a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
 
 ## W22 measured evidence (local sandbox)
 
-For the representative two-file change `src/plangraph/live_follow.py` plus
-`tests/test_live_follow.py`, the selector chose that test and
-`tests/test_live_follow_token.py`: 97 passed. Graph construction took 1.223 s;
-serial pytest wall time was 0.455 s and two-worker pytest was 0.498 s (startup
-dominates this small selection). Selection plus parallel execution was 1.721 s,
-well below the 180 s target, but parallelism was not faster on this tiny case.
-Three consecutive two-worker isolation/keeper-door runs each passed all 18 tests:
-3.120 s, 3.118 s and 3.131 s wall time. Live PostgreSQL was not available; schema
-derivation was checked without a server. A broader `mimo_policy.py` selection
-exceeded a 120 s serial measurement budget; affected runs are not universally
-under three minutes. No full-suite timing was taken in the writer loop, so the
-eight-minute full-parallel target remains unverified (the supplied ~25-minute
-serial baseline is not a measurement from this sandbox).
+The live-page gate, export, alert, and setup fixtures run under `cargo test -p plangraph-cli --lib live_page` and `cargo test -p plangraph-cli --lib setup_render` from `rust/`.
 
 ## Opt-in bash_guard test placement
 

@@ -11,9 +11,9 @@ Skip-worktree and assume-unchanged flags alarm as hidden tracked files: a
 production checkout must not hide changes from inspection. Untracked files do
 not alarm. This check never fetches, resets, switches or cleans the checkout.
 
-Delivery uses the existing live-follow keeper-alert interface:
+Delivery follows the same alert command convention as `plangraph live-page check`:
 `PLANGRAPH_ALERT_CMD` is parsed as argv and receives the message as its last
-argument. Configure the deployed keeper alert handler, with no hardcoded fleet
+argument. Production checkout checks call `plangraph live-page alert` to run it. Configure the deployed keeper alert handler, with no hardcoded fleet
 session address. A missing/unexecutable handler or failed delivery exits nonzero;
 the unit failure remains visible. State is private, per checkout and locked:
 one alarm on healthy-to-bad, one clear on recovery, and at most one successful

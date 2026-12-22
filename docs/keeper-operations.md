@@ -558,3 +558,5 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
+
+The installed `plangraph live-page follow` command records an incident on `plangraph:LE-LIVE-FOLLOW-GREEN-HEAD-STUCK` when the green render head stays behind main for more than 24 hours. See the [live-page deployment](../deploy/README.md#live-page).
