@@ -25,6 +25,8 @@ mod recovery;
 mod review;
 #[path = "host_sync_rollout/review_units.rs"]
 mod review_units;
+#[path = "host_sync_rollout/serve_unit.rs"]
+mod serve_unit;
 #[path = "host_sync_rollout/snapshot_units.rs"]
 mod snapshot_units;
 #[path = "host_sync_rollout/timer_canary.rs"]

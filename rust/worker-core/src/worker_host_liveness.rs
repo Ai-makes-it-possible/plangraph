@@ -5,6 +5,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, io};
 
+/// What the spawner daemon of a reachable host answered.
+#[derive(Debug, PartialEq)]
+pub enum Readiness {
+    Ready,
+    /// No daemon answered (no names) or the named checks failed.
+    Unavailable(Vec<String>),
+    /// The serving daemon runs a replaced executable.
+    Stale,
+}
+
 pub struct Observation {
     pub now: u64,
     pub ssh: bool,
@@ -23,6 +33,14 @@ pub(super) struct Link {
     pub(super) maintenance_end: Option<u64>,
     sequence: u64,
     pending: Vec<Value>,
+    /// The announced daemon outage, kept apart from the SSH one.
+    daemon: Option<DaemonOutage>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct DaemonOutage {
+    stale: bool,
+    since: u64,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
@@ -55,6 +73,58 @@ impl Store {
         state.maintenance_until = Some(until);
         state.link.maintenance_end = Some(until);
         self.save(&state)
+    }
+
+    /// Announce a daemon becoming unavailable, stale or ready again, once per change. Placement
+    /// and the SSH alerts are not touched.
+    pub fn observe_readiness(&self, now: u64, readiness: Readiness) -> io::Result<()> {
+        let _guard = self.lock("lock")?;
+        let mut state = self.load()?;
+        if state.maintenance_until.is_some() {
+            return Ok(());
+        }
+        let link = &mut state.link;
+        let was = link
+            .daemon
+            .as_ref()
+            .map(|outage| (outage.stale, outage.since));
+        let (rule, since, failed) = match readiness {
+            Readiness::Ready => match was {
+                Some((_, since)) => ("worker-host-daemon-recovered", since, Vec::new()),
+                None => return self.drain_alerts(&mut state),
+            },
+            Readiness::Stale if was.is_some_and(|(stale, _)| stale) => {
+                return self.drain_alerts(&mut state)
+            }
+            Readiness::Unavailable(_) if was.is_some_and(|(stale, _)| !stale) => {
+                return self.drain_alerts(&mut state)
+            }
+            Readiness::Stale => (
+                "worker-host-daemon-stale",
+                was.map_or(now, |(_, since)| since),
+                Vec::new(),
+            ),
+            Readiness::Unavailable(failed) => (
+                "worker-host-daemon-unavailable",
+                was.map_or(now, |(_, since)| since),
+                failed,
+            ),
+        };
+        link.daemon = (rule != "worker-host-daemon-recovered").then(|| DaemonOutage {
+            stale: rule == "worker-host-daemon-stale",
+            since,
+        });
+        link.sequence = link
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("worker alert sequence exhausted"))?;
+        link.pending.push(json!({
+            "kind":"alert", "rule":rule, "host":self.host, "recipient":"routing",
+            "item_key":"plangraph:SPAWND-HOST-UNIT", "observed_at":now,
+            "down_since":since, "sequence":link.sequence, "failed_checks":failed,
+        }));
+        self.save(&state)?;
+        self.drain_alerts(&mut state)
     }
 
     /// Record one completed probe, persist pending alerts, and queue them for Keeper delivery.

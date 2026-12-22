@@ -97,3 +97,46 @@ fn an_outbox_failure_leaves_placement_blocked_and_retries_the_alert() {
     tick(190).unwrap();
     assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
 }
+
+#[test]
+fn spawnd_ready_outbox_deduplicates_and_recovers() {
+    use pg_worker_core::worker_host::{Observation, Readiness};
+
+    let state = tempdir().unwrap();
+    let store = Store::new(state.path(), "worker-a").unwrap();
+    let unavailable = || Readiness::Unavailable(vec!["codex".into()]);
+    store
+        .observe_liveness(Observation {
+            now: 5,
+            ssh: true,
+            tailscale: Some(true),
+            remote_runs: None,
+            placed_runs: Default::default(),
+        })
+        .unwrap();
+    let phase = store.phase().unwrap();
+    for (now, readiness) in [
+        (10, Readiness::Ready),
+        (20, unavailable()),
+        (30, unavailable()),
+        (40, Readiness::Ready),
+        (50, Readiness::Ready),
+    ] {
+        store.observe_readiness(now, readiness).unwrap();
+    }
+    let mut paths: Vec<_> = std::fs::read_dir(state.path().join("watchdog/outbox"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    paths.sort();
+    let events: Vec<serde_json::Value> = paths
+        .iter()
+        .map(|path| serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap())
+        .collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0]["rule"], "worker-host-daemon-unavailable");
+    assert_eq!(events[0]["failed_checks"], serde_json::json!(["codex"]));
+    assert_eq!(events[1]["rule"], "worker-host-daemon-recovered");
+    assert_eq!(events[1]["down_since"], 20);
+    assert_eq!(store.phase().unwrap(), phase, "SSH placement state");
+}

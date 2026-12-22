@@ -87,7 +87,7 @@ fn the_first_miss_emits_one_alert_and_recovery_keeps_the_affected_runs() {
         .unwrap();
     assert_eq!(clear["unknown_run_ids"], json!(["run-example"]));
     let calls = fs::read_to_string(root.join("probe-log")).unwrap();
-    assert_eq!(calls.lines().filter(|line| *line == "ssh").count(), 5);
+    assert_eq!(calls.lines().filter(|line| *line == "ssh").count(), 6);
     assert_eq!(calls.lines().filter(|line| *line == "tailscale").count(), 4);
 }
 
@@ -143,4 +143,82 @@ fn delivery_continues_past_failed_events_and_quarantines_permanent_refusals() {
     assert!(state.join("watchdog/rejected").join(&names[1]).exists());
     assert!(!outbox.join(&names[1]).exists());
     assert!(!outbox.join(&names[2]).exists());
+}
+
+#[test]
+fn spawnd_ready_alerts_on_missing_daemon() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let config = root.join("plangraph");
+    let state = root.join("state");
+    let bin = root.join("bin");
+    for dir in [&config, &state, &bin] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let host = |id: &str, transport: &str| {
+        json!({
+            "id":id,"aliases":[],"transport":transport,"os":"linux",
+            "state_dir":state,"session_mb":1,"roles":["implement"],
+            "caps":{"max_runs":2,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1}},
+            "repos":{}
+        })
+    };
+    fs::write(
+        config.join("hosts.json"),
+        json!({"version":1,"self":"observer","hosts":[host("observer","local"),host("worker","ssh")]}).to_string(),
+    )
+    .unwrap();
+    // The host answers SSH; `daemon` holds what its `ready` prints and the exit status.
+    pg_worker_core::executable_test_support::write_private_executable(
+        bin.join("ssh"),
+        "#!/bin/sh\ncase \"$*\" in *'pg-spawnd ready'*)\n  [ -f \"$FIXTURE_ROOT/daemon\" ] || exit 0\n  { read -r code; read -r reply; } < \"$FIXTURE_ROOT/daemon\"\n  printf '%s\\n' \"$reply\"; exit \"$code\";;\nesac\n",
+    );
+    pg_worker_core::executable_test_support::write_private_executable(
+        bin.join("tailscale"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    let tick = |daemon: Option<&str>| {
+        match daemon {
+            Some(reply) => fs::write(root.join("daemon"), reply).unwrap(),
+            None => drop(fs::remove_file(root.join("daemon"))),
+        }
+        let result = Command::new(binary::spawnd())
+            .arg("worker-liveness")
+            .env("PLANGRAPH_SPAWN_STATE", &state)
+            .env("XDG_CONFIG_HOME", root)
+            .env("FIXTURE_ROOT", root)
+            .env("PATH", &bin)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let mut events: Vec<Value> = fs::read_dir(state.join("watchdog/outbox"))
+            .into_iter()
+            .flatten()
+            .map(|entry| serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap())
+            .collect();
+        events.sort_by_key(|event| event["sequence"].as_u64());
+        events
+    };
+    assert!(tick(None).is_empty());
+    let missing = "2\n\n";
+    let events = tick(Some(missing));
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["rule"], "worker-host-daemon-unavailable");
+    assert_eq!(events[0]["host"], "worker");
+    assert_eq!(events[0]["recipient"], "routing");
+    assert_eq!(tick(Some(missing)).len(), 1, "one alert per outage");
+    let events = tick(Some(
+        "1\n{\"status\":\"unready\",\"checks\":{\"binary\":\"stale\"}}\n",
+    ));
+    assert_eq!(events[1]["rule"], "worker-host-daemon-stale");
+    assert_eq!(events[1]["down_since"], events[0]["down_since"]);
+    let events = tick(None);
+    assert_eq!(events[2]["rule"], "worker-host-daemon-recovered");
+    assert_eq!(tick(None).len(), 3);
+    assert_eq!(
+        Store::new(&state, "worker").unwrap().phase().unwrap(),
+        Phase::Ready,
+        "the daemon's state leaves placement alone"
+    );
 }

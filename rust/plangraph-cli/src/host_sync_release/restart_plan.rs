@@ -183,6 +183,37 @@ fn apply(rows: &mut [PlanRow], restarter: &mut dyn Restarter) -> bool {
     clean
 }
 
+/// Put services that execute a replaced file (unit, main process, work in flight) through the
+/// same apply step: an idle one restarts, a busy or unreadable one stays. Returns each result.
+#[cfg(target_os = "linux")]
+pub(super) fn apply_replaced(
+    checkout: &Path,
+    services: Vec<(String, u32, Option<Vec<String>>)>,
+) -> BTreeMap<String, String> {
+    let mut rows: Vec<_> = services
+        .into_iter()
+        .map(|(unit, pid, active_runs)| PlanRow {
+            action: match &active_runs {
+                None => "hold_unknown_work",
+                Some(runs) if runs.is_empty() => "restart",
+                Some(_) => "drain",
+            },
+            process: Process {
+                pid,
+                checkout: checkout.into(),
+                started_at_ms: 0,
+                active_runs,
+                unit: Some(unit),
+            },
+            result: None,
+        })
+        .collect();
+    apply(&mut rows, &mut SystemctlUser);
+    rows.into_iter()
+        .filter_map(|row| Some((row.process.unit?, row.result?)))
+        .collect()
+}
+
 fn command(args: &[OsString], verb: &str, restarter: Option<&mut dyn Restarter>) -> i32 {
     let (repo, head, inventory, keeper) = match args {
         [repo, head, inventory] => (repo, head, inventory, false),

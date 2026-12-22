@@ -85,6 +85,10 @@ pub(super) fn install(
     for target in targets {
         let family = records.get_mut(&target.family).expect("manifest family");
         let name = &target.unit;
+        #[cfg(target_os = "linux")]
+        if name == super::live_services::SPAWND {
+            super::live_services::replace_transient(sys, &dir, name)?;
+        }
         let record =
             if let Some(runtime) = target.resume.filter(|_| target.companion_timer.is_none()) {
                 resume_timer(host.home, sys, name, runtime, snapshot.as_deref_mut())?

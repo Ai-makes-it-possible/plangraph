@@ -732,6 +732,9 @@ The generated environment carries the ordered build and worktree mount lists,
 the drive policies, and the configured writer cap. An eligible build drive
 also supplies the default Cargo target. Host sync preserves other assignments
 and verifies the environment of any active service it restarts.
+An assignment in an environment file that a shipped unit reads, including
+`hand-writer-reaper.env` for `pg-disk-hygiene.service` and
+`pg-spawnd-serve.service`, overrides the profile default.
 
 `plangraph host-profile drift PROFILE` checks the generated files, active
 services, and drive floors. A missing WSL mount finding names its logon task.

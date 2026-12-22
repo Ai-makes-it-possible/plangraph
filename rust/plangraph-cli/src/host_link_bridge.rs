@@ -137,6 +137,19 @@ fn deliver(
             }));
             format!("{host} {status} (outage since {since}, maintenance end {until}); runs to check {runs}")
         }
+        // Keeper's host status covers SSH only, so daemon alerts carry text alone.
+        "worker-host-daemon-unavailable" | "worker-host-daemon-stale" => {
+            let status = rule
+                .strip_prefix("worker-host-daemon-")
+                .expect("daemon rule");
+            format!(
+                "{host} spawner daemon {status} since {since}; failed checks {}",
+                event["failed_checks"]
+            )
+        }
+        "worker-host-daemon-recovered" => {
+            format!("{host} spawner daemon ready again after the outage since {since}")
+        }
         TRAIN_DEPLOY_FAILED => {
             let step = text("step")?;
             let head = event["head"]
@@ -235,6 +248,9 @@ fn route(
                 | "worker-host-unreachable"
                 | "worker-host-maintenance"
                 | "worker-host-recovered"
+                | "worker-host-daemon-unavailable"
+                | "worker-host-daemon-stale"
+                | "worker-host-daemon-recovered"
                 | DISK_HYGIENE_ZERO_PROGRESS
                 | DISK_HYGIENE_BELOW_ALARM
                 | pg_worker_core::disk_pressure::RULE
@@ -287,8 +303,30 @@ fn refusal_exit(status: u16, file_delivery: bool) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::refusal_exit;
+    use super::{refusal_exit, route};
     use pg_worker_core::host_link::WORKER_ALERT_REFUSED_EXIT;
+    use serde_json::json;
+
+    #[test]
+    fn spawnd_ready_alert_reaches_keeper_without_ssh_host_status() {
+        let event = json!({"kind":"alert","rule":"worker-host-daemon-unavailable",
+            "host":"worker","recipient":"routing","item_key":"plangraph:SPAWND-HOST-UNIT",
+            "event_id":"event-1","down_since":20,"failed_checks":["codex"]});
+        let mut sent = None;
+        route(
+            event.to_string().as_bytes(),
+            &|key| (key == "PG_HOST_LINK_SENDER").then(|| "watchdog".to_owned()),
+            |message| {
+                let msg_id = message["msg_id"].clone();
+                sent = Some(message);
+                Ok(json!({"row":{"msg_id":msg_id}}))
+            },
+        )
+        .unwrap();
+        let body = &sent.unwrap()["body"];
+        assert!(body["text"].as_str().unwrap().contains("codex"), "{body}");
+        assert!(body.get("worker_host").is_none(), "{body}");
+    }
 
     #[test]
     fn only_permanent_file_payload_refusals_are_quarantinable() {

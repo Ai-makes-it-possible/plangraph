@@ -133,7 +133,7 @@ fn run_cycle(args: &[OsString]) -> i32 {
         step: "configuration",
         dry_run,
     };
-    match cycle.run() {
+    let code = match cycle.run() {
         Ok(Some(release)) => {
             println!("at {} installed {release}", cycle.sha);
             0
@@ -151,5 +151,40 @@ fn run_cycle(args: &[OsString]) -> i32 {
             }
             1
         }
+    };
+    code.max(cycle.sweep_services())
+}
+
+impl Cycle<'_> {
+    /// Restart what still runs a replaced file, also after a run that installed nothing.
+    fn sweep_services(&mut self) -> i32 {
+        #[cfg(target_os = "linux")]
+        if self.config.validate().is_ok() {
+            let sweep = |dry_run| {
+                let config = self.config;
+                super::super::live_services::sweep(&config.repo, self.home, &config.host, dry_run)
+            };
+            // A dry run only reads, so it takes no lock.
+            let swept = if self.dry_run {
+                sweep(true)
+            } else {
+                let state = super::super::state_path(self.home);
+                match self.lock(&state, "host-rollout") {
+                    // Another rollout on this host sweeps when it ends.
+                    Ok((false, _)) => Ok(()),
+                    Ok((true, _lock)) => sweep(false),
+                    Err(error) => Err(error),
+                }
+            };
+            if let Err(error) = swept {
+                if self.dry_run {
+                    eprintln!("FAIL dry-run installed-not-live: {error}");
+                } else {
+                    self.finding("installed-not-live", &error);
+                }
+                return 1;
+            }
+        }
+        0
     }
 }

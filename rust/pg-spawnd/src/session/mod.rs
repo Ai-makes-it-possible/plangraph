@@ -48,6 +48,12 @@ mod tests;
 mod watchdog_writer;
 
 pub(crate) use external_run::agent_roster;
+
+/// The PATH a launched seat session gets.
+pub fn launch_path(home: &std::path::Path) -> String {
+    settings::tool_path(home)
+}
+
 use paths::{io_text, normalize, read_text, resolve, shell_quote, var, Paths};
 use policy::Admission;
 use regex::Regex;

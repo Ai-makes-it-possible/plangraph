@@ -46,10 +46,95 @@ fn check_native_duplicate(env: &Env, repo: &Path, card: &Value) -> Result<(), St
     Ok(())
 }
 
-/// Validate and count distinct items before consulting Keeper for a short-batch exception.
+/// Run one bounded evidence query in the repository; None when it gave no answer.
+fn query(env: &Env, repo: &Path, program: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let mut command = Command::new(program);
+    command
+        .current_dir(repo)
+        .envs(env)
+        .args(args)
+        .stdin(std::process::Stdio::null());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    pg_worker_core::host_command::capture_until(
+        &mut command,
+        Some((deadline, deadline)),
+        &mut false,
+        false,
+        Ok,
+    )
+    .ok()
+    // `status` of a failed run exits non-zero and still prints its record.
+    .map(|output| output.stdout)
+}
+
+/// A card is a fix round when it names a writer run to resume that holds its items, or an open
+/// pull request whose Plan-Item trailers are exactly its items. A reason text is not evidence.
+fn fix_round(
+    env: &Env,
+    repo: &Path,
+    card: &Value,
+    keys: &BTreeSet<String>,
+) -> Result<bool, String> {
+    if let Some(id) = card["resume_run"].as_str() {
+        if !pg_worker_core::run::record::valid_run_id(id) {
+            return Ok(false);
+        }
+        let row: Value = query(env, repo, "pg-spawnd", &["status", id])
+            .and_then(|stdout| serde_json::from_slice(&stdout).ok())
+            .unwrap_or_default();
+        let held: BTreeSet<_> = row["item_keys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain([&row["item_key"]])
+            .filter_map(Value::as_str)
+            .map(normalize_item_key)
+            .collect();
+        let writer = matches!(
+            row["role"].as_str(),
+            None | Some("implement" | "writer" | "fix")
+        );
+        return Ok(row["run_id"] == id && writer && keys.is_subset(&held));
+    }
+    let Some(number) = card["pr"].as_u64().or_else(|| card["pr_number"].as_u64()) else {
+        return Ok(false);
+    };
+    let remote = query(env, repo, "git", &["remote", "get-url", "origin"])
+        .and_then(|stdout| String::from_utf8(stdout).ok())
+        .ok_or("the repository has no origin")?;
+    let slug = crate::ci_watch::github::repository(&remote)?;
+    let read = |endpoint: String, pages: &[&str]| -> Result<Vec<Value>, String> {
+        let mut args = vec!["api", endpoint.as_str()];
+        args.extend(pages);
+        let stdout = query(env, repo, "gh", &args).ok_or("GitHub gave no answer")?;
+        serde_json::Deserializer::from_slice(&stdout)
+            .into_iter::<Value>()
+            .collect::<Result<_, _>>()
+            .map_err(|_| "GitHub gave no answer".to_owned())
+    };
+    let pull = read(format!("repos/{slug}/pulls/{number}"), &[])?;
+    if pull.first().is_none_or(|pull| pull["state"] != "open") {
+        return Ok(false);
+    }
+    let pages = read(
+        format!("repos/{slug}/pulls/{number}/commits?per_page=100"),
+        &["--paginate"],
+    )?;
+    let items: BTreeSet<_> = pages
+        .iter()
+        .flat_map(|page| page.as_array().into_iter().flatten())
+        .filter_map(|commit| commit["commit"]["message"].as_str())
+        .flat_map(|message| crate::land::deploy_derive::trailers(message, "Plan-Item"))
+        .map(|key| normalize_item_key(&key))
+        .collect();
+    Ok(items == *keys)
+}
+
+/// Validate and count distinct items before consulting evidence for a short-batch exception.
 fn check(
     card: &Value,
     related: impl FnOnce(&BTreeSet<String>) -> Result<bool, String>,
+    repairs: impl FnOnce(&BTreeSet<String>) -> Result<bool, String>,
 ) -> Result<(), String> {
     let keys: BTreeSet<_> = card["item_keys"]
         .as_array()
@@ -64,16 +149,14 @@ fn check(
         })
         .collect::<Result<_, _>>()?;
     let count = keys.len();
-    let reason = card["batch_reason"].as_str().unwrap_or_default().trim();
-    if (MIN_ITEMS..=MAX_ITEMS).contains(&count)
-        || (0 < count
-            && count < MIN_ITEMS
-            && (reason
-                .strip_prefix("fix-round:")
-                .is_some_and(|detail| !detail.trim().is_empty())
-                || (reason == "no-related-ready-item" && !related(&keys)?)))
-    {
+    if (MIN_ITEMS..=MAX_ITEMS).contains(&count) {
         return Ok(());
+    }
+    if 0 < count && count < MIN_ITEMS {
+        let reason = card["batch_reason"].as_str().unwrap_or_default().trim();
+        if repairs(&keys)? || (reason == "no-related-ready-item" && !related(&keys)?) {
+            return Ok(());
+        }
     }
     Err(format!(
         "batch_size: {count} items, {MIN_ITEMS} to {MAX_ITEMS} required"
@@ -148,10 +231,18 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
             return Err("batch card exceeds size limit".into());
         }
         let card: Value = serde_json::from_slice(&input).map_err(|_| "invalid batch card JSON")?;
-        check(&card, |keys| {
-            related_ready(&Keeper { env }, repo, keys)
-                .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
-        })?;
+        check(
+            &card,
+            |keys| {
+                related_ready(&Keeper { env }, repo, keys).map_err(|error| {
+                    format!("batch_size: cannot verify related ready items: {error}")
+                })
+            },
+            |keys| {
+                fix_round(env, repo, &card, keys)
+                    .map_err(|error| format!("batch_size: cannot verify the fix round: {error}"))
+            },
+        )?;
         if card["run_kind"] == "native-codex" {
             check_native_duplicate(env, repo, &card)?;
         }
@@ -178,7 +269,11 @@ mod tests {
     fn count_uses_canonical_item_keys() {
         let card = json!({"item_keys":["demo:A","demo:demo:A","demo:B","demo:C","demo:D"]});
         assert_eq!(
-            check(&card, |_| unreachable!("no Keeper exception requested")),
+            check(
+                &card,
+                |_| unreachable!("no Keeper exception requested"),
+                |_| Ok(false)
+            ),
             Err("batch_size: 4 items, 5 to 20 required".into())
         );
     }
@@ -206,12 +301,21 @@ mod tests {
         ] {
             let keeper = KeeperFixture(json!({"items":[row]}));
             assert_eq!(
-                check(&card, |keys| related_ready(&keeper, repo.path(), keys)),
+                check(
+                    &card,
+                    |keys| related_ready(&keeper, repo.path(), keys),
+                    |_| Ok(false)
+                ),
                 Err("batch_size: 1 items, 5 to 20 required".into())
             );
         }
         let keeper = KeeperFixture(json!({"items":[]}));
-        assert!(check(&card, |keys| related_ready(&keeper, repo.path(), keys)).is_ok());
+        assert!(check(
+            &card,
+            |keys| related_ready(&keeper, repo.path(), keys),
+            |_| Ok(false)
+        )
+        .is_ok());
     }
 
     #[test]

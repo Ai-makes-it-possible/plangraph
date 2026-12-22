@@ -4,7 +4,7 @@ use pg_worker_core::{
     host_command, host_link,
     hosts::{HostClass, HostEntry, HostRegistry, Transport},
     run::{record::valid_run_id, record_io::ensure_private_dir},
-    worker_host::{Observation, Store},
+    worker_host::{Observation, Readiness, Store},
 };
 use serde_json::{json, Value};
 use std::{
@@ -138,6 +138,38 @@ fn parse_inventory(host: &str, bytes: &[u8]) -> Option<BTreeSet<String>> {
         .collect()
 }
 
+/// Ask a reachable host's daemon; an SSH failure says nothing about the daemon.
+fn readiness(host: &HostEntry) -> Option<Readiness> {
+    let mut command = remote(host).ok()?;
+    command.args(["pg-spawnd", "ready"]);
+    let reply = host_command::capture(&mut command, Duration::from_secs(40));
+    let Ok(reply) = reply else {
+        return Some(Readiness::Unavailable(Vec::new()));
+    };
+    match reply.status.code() {
+        Some(0) => Some(Readiness::Ready),
+        Some(255) => None,
+        _ => Some(unready(&reply.stdout)),
+    }
+}
+
+/// Read the failed check names of an unready reply.
+fn unready(bytes: &[u8]) -> Readiness {
+    let reply: Value = serde_json::from_slice(bytes).unwrap_or_default();
+    if reply["checks"]["binary"] == "stale" {
+        return Readiness::Stale;
+    }
+    Readiness::Unavailable(
+        reply["checks"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, status)| *status != "ok")
+            .map(|(name, _)| name.clone())
+            .collect(),
+    )
+}
+
 fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Value, String> {
     let route = host.ssh_route().ok_or("worker lacks an SSH route")?;
     let peer = host
@@ -158,22 +190,28 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
     });
     let reachable = ssh.map_err(|_| "SSH probe was unavailable")?;
     // Inventory can take longer than a transport check on a host with many records.
-    let runs = reachable
-        .then(|| {
-            let mut command = remote(host).ok()?;
-            let bytes = host_command::output(
-                command.args(["pg-spawnd", "worker-active-runs", &host.id]),
-                Duration::from_secs(7),
-            )
-            .ok()?;
-            parse_inventory(&host.id, &bytes)
+    let (runs, daemon) = if reachable {
+        std::thread::scope(|scope| {
+            let daemon = scope.spawn(|| readiness(host));
+            let inventory = || {
+                let mut command = remote(host).ok()?;
+                let bytes = host_command::output(
+                    command.args(["pg-spawnd", "worker-active-runs", &host.id]),
+                    Duration::from_secs(7),
+                )
+                .ok()?;
+                parse_inventory(&host.id, &bytes)
+            };
+            (inventory(), daemon.join().expect("readiness probe worker"))
         })
-        .flatten();
+    } else {
+        (None, None)
+    };
     let inventory_available = runs.is_some();
     let tailscale = tailscale.ok();
     let phase = Store::new(state, &host.id)
         .and_then(|store| {
-            store.observe_liveness(Observation {
+            let phase = store.observe_liveness(Observation {
                 now: now().map_err(io::Error::other)?,
                 ssh: reachable,
                 tailscale,
@@ -183,7 +221,11 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
                 } else {
                     active_run_ids(state, registry, &host.id)
                 },
-            })
+            })?;
+            if let Some(daemon) = daemon {
+                store.observe_readiness(now().map_err(io::Error::other)?, daemon)?;
+            }
+            Ok(phase)
         })
         .map_err(|error| error.to_string())?;
     Ok(json!({"host":host.id,"ssh":reachable,"tailscale":tailscale,

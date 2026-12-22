@@ -45,6 +45,7 @@ unverified host.
 
 | File | Role | Host |
 | --- | --- | --- |
+| pg-spawnd-serve.service | the spawner daemon; `pg-spawnd ready` asks it whether it can launch, see [installed is what runs](#installed-is-what-runs) | every host |
 | pg-snapshot-pull.service | reader-host local plan copy refresh every 5 min | reader host |
 | pg-snapshot-pull-health.service | journal alert when a failed pull leaves a missing or stale local copy | reader host |
 | pg-snapshot-pull.timer | timer driving pg-snapshot-pull.service every 5 min | reader host |
@@ -307,6 +308,47 @@ the worker service environment. The profile rollout verifies active service
 processes after restarting units with stale values. Profile findings have
 their own oversight entry so a healthy binary activation can proceed while
 an operator investigates a missing drive or an environment mismatch.
+
+#### Installed is what runs
+
+After every timer run, including one that installs nothing, `host-sync run`
+lists the running user services that `deploy/manifest.toml` names and whose
+unit files are installed. A service whose main process executes a deleted file,
+or another copy of a manifest binary than the one in `~/.local/bin`, goes
+through the apply step of `--apply-release-restart`:
+
+- An idle service is restarted. A service with a child process in its own
+  control group is busy: it is left alone and tried again on the next run. Seat
+  runs in their own scopes do not make the spawner busy.
+- `plangraph-keeper.service` is never restarted here; it is only reported.
+- Oneshot services are not listed: their next start reads the new file.
+  System-scope units are out of reach of the user timer.
+
+Each service left on a replaced file is printed as `installed, not live: <unit>`.
+Its first sighting is kept in
+`~/.local/state/plangraph/installed-not-live.json`; after 60 minutes the run
+fails with an `installed-not-live` finding. `host-sync run --dry-run` lists the
+same without restarting or recording. On a host, `readlink
+/proc/<MainPID>/exe` shows the file a service runs.
+
+`pg-spawnd-serve.service` is also checked for readiness on every run.
+`pg-spawnd ready [--socket PATH]` asks the serving daemon to check its own
+executable, state directory, adapter import, the `claude`, `codex`, `agy` and
+`opencode` executables (`PLANGRAPH_<NAME>_BIN` or `PATH`) and the gateway URL
+and management credential. The reply holds check names, states and the running
+version. It exits 0 when ready, 1 when unready and 2 when no daemon answers. An
+unready daemon or another version fails the host-sync run; a ready one is logged
+as `RELEASE UNIT pg-spawnd-serve.service host=<id> version=<version>`. The unit
+reads `plangraph.env` and `hand-writer-reaper.env`. It stops with
+`KillMode=process`, so seat runs outlive a restart and startup reconciles them.
+A hand-started transient unit of the same name is stopped the same way and
+replaced by the installed one.
+
+The worker liveness timer asks `pg-spawnd ready` over SSH on each reachable
+worker and raises one `worker-host-daemon-unavailable` or
+`worker-host-daemon-stale` alert per outage, then
+`worker-host-daemon-recovered`. The host that runs the timer is covered by its
+own host-sync run.
 
 #### Clearing a rollout marker
 

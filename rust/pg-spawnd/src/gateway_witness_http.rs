@@ -91,6 +91,13 @@ fn credential_file() -> Option<File> {
     None
 }
 
+/// Whether a management credential is configured; it is not read.
+pub(super) fn has_credential() -> bool {
+    std::env::var_os(TOKEN_ENV)
+        .is_some_and(|value| !value.as_encoded_bytes().iter().all(u8::is_ascii_whitespace))
+        || credential_file().is_some()
+}
+
 /// Prefer a nonblank environment value, with the private file as a lazy fallback.
 fn authenticate(
     command: &mut Command,
