@@ -29,14 +29,19 @@ fn predicates(config: &str) -> (usize, Vec<String>) {
     let call = regex::Regex::new(r"([A-Za-z_]+)\s*\(").unwrap();
     // A `/regex/` argument is a pattern: its brackets and names are no calls.
     let pattern = regex::Regex::new(r"\(\s*/(\\.|[^/\\])*/\s*\)").unwrap();
-    let text = pattern.replace_all(&found.join(" | "), "()").into_owned();
-    let unbalanced = text.matches('(').count() != text.matches(')').count();
-    let others = call
-        .captures_iter(&text)
-        .map(|found| found[1].to_owned())
-        .filter(|name| !["test", "not", "and", "or"].contains(&name.as_str()))
-        .chain(unbalanced.then(|| "unbalanced".to_owned()))
-        .collect();
+    let mut others = Vec::new();
+    for filter in &found {
+        let text = pattern.replace_all(filter, "()");
+        let names = call.captures_iter(&text).map(|found| found[1].to_owned());
+        others.extend(names.filter(|name| !["test", "not", "and", "or"].contains(&name.as_str())));
+        // The depth never falls below zero and ends at zero, for each filter by itself.
+        let depth = text.chars().try_fold(0_usize, |depth, sign| match sign {
+            '(' => Some(depth + 1),
+            ')' => depth.checked_sub(1),
+            _ => Some(depth),
+        });
+        others.extend((depth != Some(0)).then(|| "unbalanced".to_owned()));
+    }
     (found.len(), others)
 }
 
@@ -57,5 +62,11 @@ fn a_filter_for_a_package_or_binary_is_refused() {
         assert_eq!(predicates(&config), (1, vec![predicate.to_owned()]));
     }
     assert_eq!(predicates("default-filter = 'test(=a'").1, ["unbalanced"]);
+    assert_eq!(
+        predicates("default-filter = 'test(=a)) | (test(=b)'").1,
+        ["unbalanced"]
+    );
+    let pair = "[a]\nfilter = 'test(=a'\n[b]\nfilter = 'test(=b))'\n";
+    assert_eq!(predicates(pair).1, ["unbalanced", "unbalanced"]);
     assert!(predicates("default-filter = 'test(/a(b)/)'").1.is_empty());
 }
