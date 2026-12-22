@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLACEMENT-READS-CPU-LOAD-AND-DISK-ON-THE-SPAWNER-PATH": {
+      "outcome": "Apply measured CPU, RAM and work-disk admission to eligible local and remote hosts on managed spawner paths.",
+      "read_set": [
+        "docs/specs/WRITER-PLACES-FROM-MEASURED-USE-NOT-A-FIXED-FORMULA.md",
+        "rust/worker-core/src/admission/reading.rs",
+        "rust/worker-core/src/admission/source.rs",
+        "rust/pg-spawnd/src/native_writer_policy.rs",
+        "rust/plangraph-cli/src/fast_check_fleet.rs",
+        "rust/plangraph-cli/src/fast_check_dispatch.rs",
+        "src/plangraph/spawner/overflow.py",
+        "src/plangraph/spawner/seat_spawn.py",
+        "src/plangraph/spawner/host_ready_source.py",
+        "src/plangraph/spawner/host_ready.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/placement_readiness.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/worker-core/src/package_placement_resources.rs",
+        "rust/worker-core/tests/package_placement.rs",
+        "rust/pg-spawnd/tests/placement_resources.rs",
+        "docs/host-tools.md",
+        "changelog.d/spawner-resource-placement.md",
+        "docs-map.d/<placement-resources>.map",
+        "docs-map.d/<placement-readiness>.map"
+      ],
+      "exports": [
+        "pg-spawnd probe readiness observation",
+        "shared managed spawner resource-placement interface"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_resources && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test package_placement",
+      "check_kind": "change",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 30000
+    }
+  }
+}

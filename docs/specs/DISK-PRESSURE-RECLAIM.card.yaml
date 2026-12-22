@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "DISK-PRESSURE-RECLAIM": {
+      "outcome": "Reclaim idle Cargo artifacts within each pressured filesystem using fresh measurements and guarded deletion.",
+      "read_set": [
+        "rust/worker-core/src/disk_hygiene.rs",
+        "rust/worker-core/src/work_disks.rs",
+        "rust/worker-core/src/disk_runtime_inventory.rs",
+        "docs/specs/HOST-SYNC-DISK-CHECK-FREES-TARGETS.md",
+        "docs/specs/DISK-HYGIENE-CLEANS-WITHOUT-PRIVILEGED-READER.md",
+        "docs/specs/LE-DISK-HYGIENE-DEFERS-ALL-CLEANUP-WHILE-ANY-BUILD-RUNS.md",
+        "rust/worker-core/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/worker-core/src/disk_hygiene_plan.rs",
+        "rust/worker-core/src/disk_hygiene_plan_discovery.rs",
+        "rust/worker-core/src/cargo_pool_trim.rs",
+        "rust/worker-core/src/bin/pg-disk-hygiene.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/tests.rs",
+        "docs/host-tools.md",
+        "changelog.d/disk-pressure-reclaim-followup.md",
+        "rust/worker-core/src/reap_journal.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/cargo_pool_trim_tests.rs"
+      ],
+      "exports": [
+        "E1 Disk hygiene pressure pass",
+        "E2 Locked removal and mount proof"
+      ],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --features test-support --bin pg-disk-hygiene # X1 E2 B1 X2 E2 B2 X3 E1 B3",
+        "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --features test-support --lib cargo_pool_trim # X4 E2 B4"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --features test-support --bin pg-disk-hygiene && cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --features test-support --lib cargo_pool_trim",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 54000
+    }
+  }
+}

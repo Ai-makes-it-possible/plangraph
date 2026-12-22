@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "host_sync_profile.rs"]
 pub(crate) mod host_profile;
 #[path = "host_sync_env.rs"]
-mod unit_env;
+pub(crate) mod unit_env;
 
 #[path = "host_sync_plan.rs"]
 mod plan;
@@ -23,7 +23,7 @@ mod policy;
 #[path = "host_sync_protoc.rs"]
 mod protoc;
 #[path = "host_sync_wsl.rs"]
-mod wsl_guard;
+pub(crate) mod wsl_guard;
 
 pub const FLEET_TOOLS: [&str; 3] = ["handoff-check", "resume-digest", "fleet-name"];
 

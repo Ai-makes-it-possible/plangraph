@@ -240,6 +240,15 @@ pub fn spawn_retrying(cmd: &mut Command) -> io::Result<std::process::Child> {
     spawn_retrying_with(|| cmd.spawn(), thread::sleep)
 }
 
+/// Pause a host command retry, allowing test builds to synchronize executable writers.
+pub fn pause_host_command_retry(pause: Duration) {
+    #[cfg(all(target_os = "linux", feature = "test-support"))]
+    if crate::executable_test_support::busy::wait_for_writer_release() {
+        return;
+    }
+    thread::sleep(pause);
+}
+
 /// Retry a spawn only when the executable is temporarily open for writing.
 pub fn spawn_retrying_with(
     mut spawn: impl FnMut() -> io::Result<std::process::Child>,

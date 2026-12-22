@@ -1,0 +1,11 @@
+path	disposition	budget	entry_points	label
+rust/worker-core/src/work_copies/reap.rs	write	-	E1 evaluate terminal copy and publication evidence	changed
+rust/worker-core/src/disk_finished_runs.rs	write	-	E1 preserve live ownership during cleanup	changed
+rust/worker-core/src/bin/pg-disk-hygiene.rs	write	-	E1 E3 integrate recurring policy and usage report	changed
+rust/worker-core/src/work_copies_tests.rs	write	-	E1 B1, X1 E1 E3 B1 hygiene_reaps_terminal_writer_train_review_and_reports_kept_copies	changed
+rust/worker-core/src/package_placement.rs	write	-	E2 consume current host pressure	changed
+rust/worker-core/tests/package_placement.rs	write	-	E2 B2, X2 E2 B2 pressure_withdraws_host_until_current_sample_recovers	changed
+docs/host-tools.md	write	-	E1 E2 E3 hygiene and placement output	changed
+docs/pg-reap.md	write	-	E1 eligibility and refusal	changed
+docs/operations/spawner-disk-admission.md	write	-	E2 E3 thresholds and evidence	changed
+changelog.d/WORK-COPIES-REAPED-AND-SPACE-BALANCED.md	write	-	Release and deployment note	changed

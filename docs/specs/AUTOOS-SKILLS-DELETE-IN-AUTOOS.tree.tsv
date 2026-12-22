@@ -1,0 +1,131 @@
+path	disposition	required	row IDs	label
+AGENTS.md	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+CLAUDE.md	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+GEMINI.md	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+README.md	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+catalog/ai-registry.json	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+catalog/linux.json	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+catalog/macos.json	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+docs/README.md	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+docs/ai/opencode-fleet.md	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+docs/catalog.md	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+docs/openhands-runbook.md	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+docs/openhands.md	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+docs/routing.md	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+lib/linux/install.sh	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+lib/windows/AutoOS.Install.psm1	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+tests/run-tests.ps1	write	yes	E1	changed (45 lines) — replace live skill path, packaging or discovery reference
+CHANGELOG.md	write	yes	E1	changed (18 lines) — retire skill copies and old runner
+rust/autoos-cleanup-checks/Cargo.toml	write	yes	E1	new (30 lines) — AutoOS-local verification target
+rust/autoos-cleanup-checks/Cargo.lock	write	yes	E1	new (30 lines) — locked verification package
+rust/autoos-cleanup-checks/tests/skill_retirement.rs	write	yes	X1 X2 X3	new (230 lines) — inventory, installer and hook checks — tree_has_no_owned_skill_or_runner, installer_creates_no_autoos_skill_link, installed_prepush_preserves_trust
+.agents/skills/babysit-prs/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/coding-principles/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/coding-principles/agents/openai.yaml	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/coding-principles/references/changelog-backtracking.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/herdr-orchestration/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/homelab-access/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/html-working-documents/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/html-working-documents/agents/openai.yaml	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/html-working-documents/references/pattern-catalog.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/{mcp-servers-setup}/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/{mcp-servers-setup}/references/context7.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/{mcp-servers-setup}/references/graphify.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/{mcp-servers-setup}/references/infrastructure-harbor.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/{mcp-servers-setup}/references/omnigraph.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/{mcp-servers-setup}/references/playwright.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/{mcp-servers-setup}/references/serena.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/{mcp-servers-setup}/references/superpowers.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/no-mistakes/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/pr-approval-agent/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/qa-swarm/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/repository-index/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/review-triage/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/routing-registry/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/routing-registry/references/add-modify.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/routing-registry/references/file-map.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/routing-registry/references/live-state.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/routing-registry/references/remove.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/routing-registry/references/tier-order.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/structured-memory/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/structured-memory/references/operations.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/structured-memory/references/schema.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/AGENT_ORCHESTRATION_RATIONALE.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/ARCHITECTURE_CONTRACT_template.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/README.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/agent_keys.yaml.example	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/agent_orchestration.config.yaml	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/decision_engine.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/examples/run_orchestrator.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/keys.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/orchestrator_scaffold.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/provider_executor.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/provider_factory.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/__init__.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/antigravity.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/base.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/claude_code.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/codex.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/common.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/deepseek_tui.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/local_glm.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/ollama.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/openhands.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/providers/registry.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/response_parser.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/role_router.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/tests/test_decision_engine.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/tests/test_orchestrator_scaffold.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/tests/test_provider_executor.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/tests/test_providers_common.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/tests/test_response_parser.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/verification_parser.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/swarm-orchestration/custom_orchestration/verification_runner.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/AgentAdapters.psm1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/HandoffCore.psm1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/deepseek_call.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/deepseek_chunked_review.sh	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/deepseek_review.sh	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/handoff.config.example.json	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/l1_handoff.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/provider-windows.json	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/provider_windows.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/pytest.ini	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/references/PROPOSALS-[2][0][2][6]-[0][9]-[0][5]-from-a-downstream-orchestrator.md	write	yes	E1	changed (0 lines) — delete the single tracked September downstream proposal
+.agents/skills/unattended-orchestration/references/changing-the-runner.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/references/l3-routing.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/references/lanes.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/references/layers.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/references/main-orchestrator.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/references/opencode-fleet-lessons.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/references/recovery.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/references/rule-map.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/references/runner-setup.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/references/state-file.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/run_handoff_sessions.ps1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/tests/AdapterContract.Tests.ps1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/tests/Archive.Tests.ps1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/tests/HandoffCore.Tests.ps1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/tests/Ledger.Tests.ps1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/tests/McpTopology.Tests.ps1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/tests/Portability.Tests.ps1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/tests/Runner.Smoke.Tests.ps1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/tests/test_deepseek_call.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/tests/test_l1_handoff.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/tests/test_provider_windows.py	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/unattended-orchestration.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/window_start.ps1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/window_stop.ps1	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.claude/skills/autoos-install/SKILL.md	write	yes	E1	changed (0 lines) — delete retired skill or runner file
+.agents/skills/unattended-orchestration/unattended-orchestration.md	read	yes	E1	base reference
+tools/prepush.py	read	yes	E1	base reference
+tools/affected-tests.py	read	yes	E1	base reference
+lib/agent_harness.py	read	yes	E1	base reference
+tests/test_prepush_hook.py	read	yes	E1	base reference
+tests/test_prepush.py	read	yes	E1	base reference
+tests/test_prepush_shim.py	read	yes	E1	base reference
+tests/test_agent_harness.py	read	yes	E1	base reference
+.filesize-allow	read	yes	E1	base reference
+.filesize-baseline	read	yes	E1	base reference

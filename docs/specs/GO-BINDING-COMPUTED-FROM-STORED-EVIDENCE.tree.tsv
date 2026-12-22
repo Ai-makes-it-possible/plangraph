@@ -1,0 +1,29 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/landing.rs	write	12	Declare and dispatch the native arm-pr command and shared GO module	changed
+rust/plangraph-cli/src/landing/arm_pr.rs	write	230	Proposed command, preview, head-fenced apply and retry readback	new
+rust/plangraph-cli/src/landing/go_binding.rs	write	270	Proposed typed inputs, binding, evidence checks and named dispositions	new
+rust/plangraph-cli/src/landing/go_binding/collect.rs	write	350	Proposed bounded forge, Git and authenticated receipt collection	new
+rust/plangraph-cli/src/oversight/checks/ready_gate.rs	write	40	Share exact-head required policy and evidence and preserve the release gate	changed
+rust/plangraph-cli/src/oversight/checks/ready.rs	write	5	Reexport the required check result through existing ready module	changed
+rust/plangraph-cli/src/oversight/mod.rs	write	4	Expose the shared gate within the CLI crate	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs	write	24	Collect and publish generation-local immutable GO inputs	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	1	Declare the native landing evidence bridge	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/go_binding.rs	write	230	Proposed landing reference assembly, historical fallback and named gaps	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	10	Install the native GO evidence bridge on the authenticated Keeper daemon	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/frozen_apply.rs	write	12	Bind and restore the same reader hook for preview and apply	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_pages.rs	write	38	Preserve per-key landing flags before reducing closed rows to keys	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	10	Publish accumulated flags from run_pass without changing closed keys	changed
+rust/plangraph-cli/src/merge_close/daemon.rs	write	20	Render flags through the scheduled command	changed
+rust/plangraph-cli/tests/go_binding.rs	write	390	CLI, forge and native Keeper fixtures | E1 arm_pr_requires_exact_stored_evidence | E2 keeper_close_records_computed_go | B1 go_binding_names_missing_inputs_per_pr | B2 go_binding_refuses_unreviewed_merge_bytes | X1 legacy_go_can_annotate_close_but_cannot_arm	new
+skills/attended-implementer/references/landing.md	write	25	Document the ordinary PR arming entry and historical exception	changed
+docs/keeper-operations.md	write	35	Document binding evidence, flags and compatibility policy	changed
+docs/host-tools.md	write	12	Describe the shared exact-head required-check proof	changed
+capabilities.toml	write	10	Register arm-pr and computed GO binding	changed
+changelog.d/GO-BINDING-COMPUTED-FROM-STORED-EVIDENCE.md	write	2	Release note	new
+docs-map.d/<arm-pr-dispatch>.map	write	1	Map rust/plangraph-cli/src/landing.rs to docs/keeper-operations.md	new
+docs-map.d/<arm-pr>.map	write	1	Map rust/plangraph-cli/src/landing/arm_pr.rs to docs/keeper-operations.md	new
+docs-map.d/<go-binding>.map	write	1	Map rust/plangraph-cli/src/landing/go_binding.rs to docs/keeper-operations.md	new
+docs-map.d/<go-binding-collector>.map	write	1	Map rust/plangraph-cli/src/landing/go_binding/collect.rs to docs/keeper-operations.md	new
+docs-map.d/<go-binding-keeper>.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/go_binding.rs to docs/keeper-operations.md	new
+docs-map.d/<go-binding-tests>.map	write	1	Map rust/plangraph-cli/tests/go_binding.rs to docs/keeper-operations.md	new
+docs-map.d/unmapped.json	write	1	Remove rust/plangraph-cli/src/landing.rs when its mapping lands and preserve all other sorted entries	changed

@@ -1,0 +1,17 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/host_sync_release/rollout_health.rs	write	150	E1 B1 B2 B3 UnitBaseline and bounded rerun and re-probe evidence / E1 B3 X12 unit_reruns_share_one_observation_deadline [new]	changed
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	65	E1 E2 B1 B2 B3 B4 Cycle::activate, Cycle::finish_cycle and Cycle::finding	changed
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	35	E1 E2 B1 B2 B3 Cycle::run activation, receipt and re-probe propagation	changed
+rust/plangraph-cli/src/host_sync_release/rollout_preview.rs	write	8	E3 B5 preview the unit rerun and re-probe	changed
+rust/plangraph-cli/src/host_sync_release/rollout_markers.rs	write	125	E1 E2 B2 B3 pending generation, scoped carryover and durable re-probe work	changed
+rust/plangraph-cli/src/oversight/release.rs	write	75	E1 E2 B1 B3 B4 release failure, recovery and re-probe observations	changed
+rust/plangraph-cli/src/oversight/mod.rs	write	3	E2 B3 crate-visible re-probe observation export	changed
+rust/plangraph-cli/src/oversight/inbox.rs	write	20	E1 E2 B3 B4 Store::edit scoped lock budget	changed
+rust/plangraph-cli/src/host_sync_release/process_reader.rs	write	5	E2 B4 X10 process_reader_refusal_stages_release_with_one_alert	changed
+rust/plangraph-cli/tests/host_sync_rollout/false_alarm.rs	write	120	E1 B1 X1 transient_unit_failure_keeps_candidate_release [new] / E1 B2 X2 reports_only_units_that_first_fail_after_activation [changed] / E1 B2 X3 reports_running_retry_as_new_only_when_last_invocation_did_not_fail [changed] / E1 B1 B2 X4 review_fix_successful_user_start_job_supersedes_older_failure [changed] / E1 B2 X5 review_probe_is_excluded_from_release_health_by_default [changed]	changed
+rust/plangraph-cli/tests/host_sync_rollout/unit_regressions.rs	write	100	E1 B1 B2 X6 rollout_reverts_the_unit_change_instead_of_the_candidate_tip [changed] / E1 B2 X7 first_start_failure_does_not_restore_previous_release [changed]	changed
+rust/plangraph-cli/tests/host_sync_rollout/review.rs	write	165	E2 B4 X8 host_sync_inbox_waits_for_lock_until_deadline [new] / E1 E2 B3 X11 indeterminate_unit_is_reprobed_on_next_live_sync [new]	changed
+rust/plangraph-cli/tests/host_sync_rollout/first_cycle.rs	write	10	E3 B5 X9 dry_run_previews_the_exact_release_without_writing_files	changed
+deploy/systemd/README.md	write	20	E1 E2 E3 B1 B2 B3 B4 B5 rollout health and inbox runbook	changed
+docs/host-tools.md	write	8	E2 B4 host release inbox contention	changed
+changelog.d/LE-HOST-SYNC-ROLLBACK-ON-TRANSIENT-UNIT-FAILURE.md	write	4	E1 E2 release note	new

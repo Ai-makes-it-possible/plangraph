@@ -4,7 +4,7 @@ run-name: >-
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled]
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
   push:
@@ -17,11 +17,10 @@ on:
 # rust-packages; empty means the whole workspace).
 # An ordinary draft lane pull request gets a literal ci-gate and its no-test step. Suites stay skipped
 # (part admission is review, fast gates and affected tests on the writer host; D-6773).
-# A base edit evaluates the normal gate and suites against the changed base.
+# PR edits start no run and preserve the existing required result.
 # Marking a draft ready starts no run: the head already has its required ci-gate from the run its last push
 # started, and a second run would leave the required check pending for an hour (landing a draft part).
-# Title/body edits keep the base-pinned policy check under its own name and never share a full run's
-# concurrency group. Dispatches also get a unique group. The group is the pull request, not its head: a push
+# Dispatches get a unique group. The group is the pull request, not its head: a push
 # cancels the older head's run. Open and label events preserve an active run and reuse its completed result.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) && github.run_id || 'pr' }}
@@ -308,7 +307,7 @@ jobs:
       # The migration rule builds with the dependency cache of the default branch (restore only).
       - uses: actions/cache/restore@v4
         if: ${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
-        with:
+        with: &pr-rust-cache
           path: |
             ~/.cargo/registry
             ~/.cargo/git
@@ -330,15 +329,18 @@ jobs:
   changelog-docs:
     name: 'Changelog fragment and docs'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.select.result != 'skipped' && (github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
       - uses: ./.github/actions/setup-rust
         with:
           configure-cache: 'false'
+      - uses: actions/cache/restore@v4
+        if: ${{ github.event_name == 'pull_request' }}
+        with: *pr-rust-cache
       - name: Fetch main for a manual dispatch
         if: ${{ github.event_name == 'workflow_dispatch' }}
         run: git fetch origin main:refs/remotes/origin/main
@@ -346,11 +348,15 @@ jobs:
           CHANGELOG_BASE: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event.merge_group.base_sha || '' }}
           DOCS_ONLY_BASE: ${{ needs.select.outputs.docs-only-head != '' && needs.select.outputs.base || '' }}
         run: |
+          export CHANGELOG_BASE="${DOCS_ONLY_BASE:-$CHANGELOG_BASE}"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            exec cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci repository-guards
+          fi
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
             echo "Dispatch head is current main. No changelog range."
             exit 0
           fi
-          CHANGELOG_BASE="${DOCS_ONLY_BASE:-$CHANGELOG_BASE}" cargo run --locked --quiet --manifest-path rust/Cargo.toml -p pg-policy -- --check-changelog-docs
+          cargo run --locked --quiet --manifest-path rust/Cargo.toml -p pg-policy -- --check-changelog-docs
 
   # The gate and landing do not wait for this external container and PyPI smoke test.
   readme-clean:
@@ -1748,7 +1754,7 @@ jobs:
         run: cargo test --manifest-path rust/spikes/temporal-spike/Cargo.toml --test replay
 
   ci-gate:
-    name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || 'ci-gate' }}
+    name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.result == 'failure' && needs.select.outputs.base == '' && 'ci-dispatch-refused' || 'ci-gate' }}
     runs-on: ubuntu-24.04
     needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
     if: ${{ always() }}
@@ -1819,6 +1825,7 @@ jobs:
       - name: Gate (jobs added beside the suites)
         if: *run-suites
         env:
+          EVENT: ${{ github.event_name }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           SELECT_RESULT: ${{ needs.select.result }}
           DUPLICATE: ${{ needs.select.outputs.duplicate }}
@@ -1831,12 +1838,13 @@ jobs:
           WINDOWS_REQUIRED: ${{ needs.select.outputs.windows-required }}
         run: |
           set -euo pipefail
-          if [ "$SELECT_RESULT" != success ] || [ -n "$DUPLICATE" ]; then exit 0; fi
           status=0
           require() {
             result=$(jq -r --arg job "$1" '.[$job].result // "missing"' <<< "$NEEDS_JSON")
             if [ "$result" != success ]; then echo "$1: $result" >&2; status=1; fi
           }
+          if [ "$EVENT" = pull_request ]; then require changelog-docs; fi
+          if [ "$SELECT_RESULT" != success ] || [ -n "$DUPLICATE" ]; then exit "$status"; fi
           if [ "$RUST" = true ]; then
             require rust-lint
             require rust-cross

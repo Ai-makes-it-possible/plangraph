@@ -147,6 +147,7 @@ fn round3_copy_registry_outage_preserves_disk_report() {
         root,
         &root.join("units"),
         vec![],
+        &[],
         &Budget::new(Instant::now(), &Instant::now),
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),

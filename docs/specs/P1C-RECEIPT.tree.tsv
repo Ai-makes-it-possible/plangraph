@@ -1,0 +1,40 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/runs.rs	write	yes	E1 E2 E3	changed; ordinary attempt completion and receipt persistence
+rust/pg-spawnd/src/review_retry.rs	write	yes	E1 E2 E3	changed; retry and direct review fallback completion
+rust/pg-spawnd/src/cli_review.rs	write	yes	E1 E2 E3	changed; native reviewer witness adapter and terminal path
+rust/pg-spawnd/src/gateway_witness.rs	write	yes	E1 E2 E3	changed; gateway witness adapter and explicit states
+rust/pg-spawnd/src/native_writer.rs	write	yes	E1 E2 E3	changed; native writer attempt completion
+rust/pg-spawnd/src/review_part_executor.rs	write	yes	E1 E2 E3	changed; consume the witness on the accepted attempt
+rust/pg-spawnd/src/main.rs	write	yes	E1 E2 E3	changed; register shared receipt module
+rust/pg-spawnd/src/harness_receipt.rs	write	yes	E1 E2 E3	new; new shared receipt projection and test module
+rust/pg-spawnd/src/harness_receipt_tests.rs	write	yes	X1 X3	new file; receipt_distinguishes_missing_unreachable_and_harness_reported (new test) / receipt_stays_bound_to_its_attempt (new test)
+rust/worker-core/src/review_part_acceptance.rs	write	yes	E1 E2 E3	changed; reject contradictory explicit witness state alongside the existing served-family fence
+docs/REVIEW-METHOD.md	write	yes	E1 E2 E3	changed; witness semantics and the family fence
+docs/spawner-seats.md	write	yes	E1 E2 E3	changed; receipt fields and observed status
+docs/SPAWNER.md	write	yes	E1 E2 E3	changed; update the existing serving receipt pointer within the line cap
+capabilities.toml	write	yes	E1 E2 E3	changed; update or register the user-facing command or behavior
+changelog.d/P1C-RECEIPT.md	write	yes	E1 E2 E3	new; document behavior and deploy evidence
+docs/native-codex-writer.md	write	yes	E1 E2 E3	changed; document native writer receipt evidence
+rust/worker-core/src/review_part_acceptance_tests.rs	write	yes	X2	changed file; receipt_witness_state_blocks_stale_observed_fields (new test)
+docs-map.d/54318b26b5f6c600f9984fbc80204fe8e861235d5a51857a0c88992e0f2b4606.map	write	yes	E1 E2 E3	new; rust/pg-spawnd/src/harness_receipt.rs mapped to docs/REVIEW-METHOD.md
+docs-map.d/dd1c41bfa2c384a2802a093943235138252d5beb88d7473f7953303e9928e97c.map	write	yes	E1 E2 E3	new; rust/pg-spawnd/src/harness_receipt_tests.rs mapped to docs/REVIEW-METHOD.md
+capabilities.toml	read	yes	E1 E2 E3	base reference
+docs/REVIEW-METHOD.md	read	yes	E1 E2 E3	base reference
+docs/SPAWNER.md	read	yes	E1 E2 E3	base reference
+docs/native-codex-writer.md	read	yes	E1 E2 E3	base reference
+docs/spawner-seats.md	read	yes	E1 E2 E3	base reference
+docs/specs/COMBINED-RANGE-REVIEW-GATE-ON-ALPHA.md	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/cli_review.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/gateway_witness.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/gateway_witness_rows.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/main.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/native_writer.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/native_writer_host.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/review_artifacts.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/review_part_executor.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/review_retry.rs	read	yes	E1 E2 E3	base reference
+rust/pg-spawnd/src/runs.rs	read	yes	E1 E2 E3	base reference
+rust/plangraph-cli/src/review_gate_join_tests.rs	read	yes	X4	base reference; preserved test control
+rust/worker-core/src/review_part_acceptance.rs	read	yes	E1 E2 E3	base reference
+rust/worker-core/src/review_part_acceptance_tests.rs	read	yes	E1 E2 E3	base reference
+rust/worker-core/src/run/record.rs	read	yes	E1 E2 E3	base reference

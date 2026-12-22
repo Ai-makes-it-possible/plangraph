@@ -1,0 +1,69 @@
+project: plangraph
+cards:
+  GO-BINDING-COMPUTED-FROM-STORED-EVIDENCE:
+    outcome: "Compute an exact-head GO binding for ordinary protected PR admission and Keeper settlement from stored evidence."
+    read_set:
+      - "docs/computed-go-landing.md"
+      - "docs/specs/SEAT-VERDICT-RECORD-IN-RUST.md"
+      - "docs/specs/MERGE-CLOSES-ITEMS-NO-AGENT-CALL.md"
+      - "docs/specs/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md"
+      - "rust/plangraph-cli/src/ci_watch/github.rs"
+      - "rust/plangraph-cli/src/land/git.rs"
+      - "rust/plangraph-cli/src/keeper_policy/merged_pr_batch.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs"
+      - "src/plangraph/keeper/api_routes.py"
+      - "src/plangraph/keeper/store_context.py"
+      - "src/plangraph/keeper/store_waiver.py"
+      - "src/plangraph/keeper/store_outbox.py"
+      - "src/plangraph/keeper/store_review.py"
+      - "src/plangraph/keeper/evidence_pr.py"
+      - "src/plangraph/keeper/context_sources.py"
+      - "rust/worker-core/src/writer_families.rs"
+      - "rust/worker-core/src/writer_docs_map_snapshot.rs"
+      - "rust/worker-core/src/writer_docs_coverage.rs"
+      - "tools/merge_batch_land.py"
+      - "deploy/systemd/pg-merge-close.service"
+    write_set:
+      - "rust/plangraph-cli/src/landing.rs"
+      - "rust/plangraph-cli/src/landing/arm_pr.rs"
+      - "rust/plangraph-cli/src/landing/go_binding.rs"
+      - "rust/plangraph-cli/src/landing/go_binding/collect.rs"
+      - "rust/plangraph-cli/src/oversight/checks/ready_gate.rs"
+      - "rust/plangraph-cli/src/oversight/checks/ready.rs"
+      - "rust/plangraph-cli/src/oversight/mod.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/go_binding.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/frozen_apply.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_pages.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs"
+      - "rust/plangraph-cli/src/merge_close/daemon.rs"
+      # E1 new arm_pr_requires_exact_stored_evidence
+      # E2 new keeper_close_records_computed_go
+      # B1 new go_binding_names_missing_inputs_per_pr
+      # B2 new go_binding_refuses_unreviewed_merge_bytes
+      # X1 new legacy_go_can_annotate_close_but_cannot_arm
+      - "rust/plangraph-cli/tests/go_binding.rs"
+      - "skills/attended-implementer/references/landing.md"
+      - "docs/keeper-operations.md"
+      - "docs/host-tools.md"
+      - "capabilities.toml"
+      - "changelog.d/GO-BINDING-COMPUTED-FROM-STORED-EVIDENCE.md"
+      - "docs-map.d/<arm-pr-dispatch>.map"
+      - "docs-map.d/<arm-pr>.map"
+      - "docs-map.d/<go-binding>.map"
+      - "docs-map.d/<go-binding-collector>.map"
+      - "docs-map.d/<go-binding-keeper>.map"
+      - "docs-map.d/<go-binding-tests>.map"
+      - "docs-map.d/unmapped.json"
+    exports:
+      - "plangraph landing arm-pr REPO PR --head HEAD [--apply]"
+      - "Keeper landing.go_bindings and per-key landing_flags"
+    forbid_paths: [".github/", "src/plangraph/", "tools/"]
+    smoke_checks: ["git diff --check"]
+    check_cmd: "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test go_binding"
+    heldout_check: null
+    window_class: 256k
+    risk_tags: [auth, public-contract, live-step]
+    estimate_tokens: 98000

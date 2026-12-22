@@ -129,3 +129,15 @@ Measure current lines at the base commit above using `splitlines()`, with zero f
 ## Open points for design approval
 
 None.
+
+## Workstation follow-up at 8dd021459
+
+At base 8dd021459, `cargo_build_target::resolve` already verifies configured
+mounts and chooses the eligible mount with the most free bytes by default.
+The resulting primary is used by the pool. With no configured mount list,
+the legacy primary remains the fallback. Explicit policies and run pins
+remain authoritative.
+
+Verify the default selection and the refusal naming every offered mount
+when all fail the floor. Propose the workstation mount list in the site
+handoff. Verify each configured mount is present before enabling it.

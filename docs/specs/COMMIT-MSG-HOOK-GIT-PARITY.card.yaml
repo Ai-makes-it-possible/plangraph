@@ -1,0 +1,50 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "COMMIT-MSG-HOOK-GIT-PARITY": {
+      "outcome": "Validate the same commit-message bytes that Git saves for the four reported commit option and cleanup cases.",
+      "read_set": [
+        "rust/pg-hook/Cargo.toml",
+        "rust/pg-hook/src/writer_commit.rs",
+        "tools/ci_commit_gate.py",
+        "rust/pg-policy/src/main.rs"
+      ],
+      "write_set": [
+        "rust/pg-hook/src/commit_msg.rs",
+        "rust/pg-hook/src/commit_args.rs",
+        "rust/pg-hook/src/commit_cleanup.rs",
+        "rust/pg-hook/tests/commit_message.rs",
+        "rust/pg-hook/tests/commit_message/git_parity.rs",
+        "docs/rust-hooks.md",
+        "changelog.d/COMMIT-MSG-HOOK-GIT-PARITY.md",
+        "rust/pg-hook/tests/git_install.rs",
+        "rust/pg-hook/src/commit_install.rs",
+        "rust/pg-hook/tests/commit_message/writer_language.rs",
+        "rust/pg-hook/tests/git_install/prepare_hook.rs",
+        "docs/commit-message-hooks.md"
+      ],
+      "exports": [
+        "rust/pg-hook/tests/commit_message/git_parity.rs:empty_message_preserves_following_verbose_option",
+        "rust/pg-hook/tests/commit_message/git_parity.rs:edited_standalone_prefix_does_not_change_git_auto_prefix",
+        "rust/pg-hook/tests/commit_message/git_parity.rs:scissors_flag_without_editor_preserves_comments",
+        "rust/pg-hook/tests/commit_message/git_parity.rs:no_message_clears_earlier_message_and_uses_editor_cleanup",
+        "rust/pg-hook/tests/git_install/prepare_hook.rs:custom_prepare_hook_refuses_before_install_writes",
+        "rust/pg-hook/tests/commit_message/git_parity.rs:abandoned_editor_capture_cannot_affect_next_commit",
+        "rust/pg-hook/tests/commit_message/git_parity.rs:unverifiable_git_argv_refuses_ambiguous_cleanup"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec '\nrun() {\n  row=$1; test_name=$2; shift 2\n  output=$(cargo test --locked --manifest-path rust/Cargo.toml \"$@\" \"$test_name\" -- --exact --format pretty --color never) || { printf \"%s\\n\" \"$output\"; return 1; }\n  printf \"%s\\n\" \"$output\"\n  printf \"%s\\n\" \"$output\" | grep -Fxq \"test $test_name ... ok\" || { printf \"%s missing passing result: %s\\n\" \"$row\" \"$test_name\" >&2; return 1; }\n}\nrun X1 git_parity::empty_message_preserves_following_verbose_option -p pg-hook --test commit_message\nrun X2 git_parity::edited_standalone_prefix_does_not_change_git_auto_prefix -p pg-hook --test commit_message\nrun X3 git_parity::scissors_flag_without_editor_preserves_comments -p pg-hook --test commit_message\nrun X4 git_parity::no_message_clears_earlier_message_and_uses_editor_cleanup -p pg-hook --test commit_message\nrun X5 prepare_hook::custom_prepare_hook_refuses_before_install_writes -p pg-hook --test git_install\nrun X6 git_parity::abandoned_editor_capture_cannot_affect_next_commit -p pg-hook --test commit_message\nrun X7 git_parity::unverifiable_git_argv_refuses_ambiguous_cleanup -p pg-hook --test commit_message\n'",
+      "heldout_check": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test commit_message actual_merge_commit_needs_no_trailers -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test actual_merge_commit_needs_no_trailers ... ok\"'",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 26000
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WRITER-LIVE-LANE-DISPATCH-COLLISION": {
+      "outcome": "Enforce the same live-lane refusal and auditable deliberate override before external brief generation and native dispatch.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "rust/pg-spawnd/src/native_batch_steps.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/batch_writer_brief.rs",
+        "rust/pg-spawnd/tests/lane_admit.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/lane_launch.rs",
+        "rust/pg-spawnd/src/lane_keeper.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/lane_guard.rs",
+        "rust/pg-spawnd/src/lane_guard_tests.rs",
+        "rust/pg-spawnd/src/lane_admit_tests.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/lane_tests.rs",
+        "rust/pg-spawnd/src/session/tests.rs",
+        "rust/pg-spawnd/tests/lane_admit/keeper.rs",
+        "docs/native-writer-progress-admission.md",
+        "capabilities.toml",
+        "changelog.d/WRITER-LIVE-LANE-DISPATCH-COLLISION.md"
+      ],
+      "exports": [
+        "lane_launch::check_writer_lanes",
+        "lane_keeper::admit",
+        "lane_guard::publish_marker",
+        "session external_run recheck and registration"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --lib writer_lane_collision && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd writer_lane_collision && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test lane_admit",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 27508
+    }
+  }
+}

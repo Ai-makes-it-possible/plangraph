@@ -1,0 +1,21 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs	write	105	Contributing-commit classes, observations and hint rendering	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs	write	26	Stale and show projections	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/cache.rs	write	22	Cache verified observations and retry incomplete results	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/direct.rs	write	24	Direct show and brief work context	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/index.rs	write	25	Indexed ready and claim work context	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	write	35	E1 keeper_allows_spec_only_claims_and_surfaces_the_landing_sha	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	6	X1 watched_reconcile_reuses_published_index_without_holding_writer_lock	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	14	Register and install the manual proof binding under Q3 default A	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	write	25	Require the contributing commit's own trailer	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/manual.rs	write	110	Reuse the pinned classifier for authorized manual proof under Q3 default A	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile_tests.rs	write	95	exercise_watched_report fixture called by test X1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	5	B1 scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs	write	35	Wire the contributing-commit fixture into the existing delivery exercise	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery/trailers.rs	write	90	Authored versus untagged Git fixture	new
+docs/KEEPER.md	write	10	Show, ready and claim meaning of trailer-only hint	changed
+docs/keeper-operations.md	write	10	Exact per-commit attribution and replan behavior	changed
+capabilities.toml	write	4	Keeper hint and merge-close capability descriptions	changed
+skills/batch-writer/SKILL.md	write	5	Trailer use in writer brief	changed
+skills/unattended-orchestration/SKILL.md	write	5	Trailer use in orchestration brief	changed
+changelog.d/LE-KEEPER-MERGED-HINT-TRAILER-ONLY-2.md	write	1	Release note	new

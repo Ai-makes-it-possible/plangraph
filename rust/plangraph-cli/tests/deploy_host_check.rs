@@ -36,7 +36,14 @@ fn check(repo: &Path, home: &Path, unit: &str) -> Output {
 
 /// Run a host deploy operation with only fixture tools on PATH.
 fn deploy_host(repo: &Path, home: &Path, operation: &str, unit: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    deploy_host_command(repo, home, operation, unit)
+        .output()
+        .unwrap()
+}
+
+fn deploy_host_command(repo: &Path, home: &Path, operation: &str, unit: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    command
         .env_clear()
         .env("HOME", home)
         .env("PATH", home.join("tools"))
@@ -45,12 +52,11 @@ fn deploy_host(repo: &Path, home: &Path, operation: &str, unit: &str) -> Output 
         .arg(unit)
         .arg("--repo")
         .arg(repo)
-        .args(["--rev", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"])
-        .output()
-        .unwrap()
+        .args(["--rev", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
+    command
 }
 
-/// The release artifact can be installed and read back while the privileged copy is staged.
+/// Install and read back a staged release while a concurrent writer holds host-sync open.
 #[cfg(target_os = "linux")]
 #[test]
 fn staged_process_reader_does_not_block_host_binary_deployment() {
@@ -78,12 +84,15 @@ fn staged_process_reader_does_not_block_host_binary_deployment() {
         home.join("tools/git"),
         "#!/bin/sh\nif [ \"$3\" = rev-parse ]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi\n",
     );
-    write_executable(
-        home.join("tools/host-sync"),
+    let host_sync = home.join("tools/host-sync");
+    pg_worker_core::executable_test_support::write_ready_executable(
+        &host_sync,
         r#"#!/bin/sh
 case "$1" in
-  --install-release) exit 0 ;;
-  --check-release) printf '%s\n' '{"schema":1,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","binaries":{"pg-process-cwds":"fixture"},"process_reader_current":false}' ;;
+  --install-release) : > "$HOME/installed-release" ;;
+  --check-release)
+    [ -f "$HOME/installed-release" ] || exit 1
+    printf '%s\n' '{"schema":1,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","binaries":{"pg-process-cwds":"fixture"},"process_reader_current":false}' ;;
   *) exit 1 ;;
 esac
 "#,
@@ -91,9 +100,16 @@ esac
     let unit = "bin:pg-process-cwds";
     let preflight = check(repo, home, unit);
     assert!(preflight.status.success(), "{preflight:?}");
-    let install = deploy_host(repo, home, "install", unit);
+    let run_busy = |op| {
+        pg_worker_core::executable_test_support::busy::run_with_writer(
+            deploy_host_command(repo, home, op, unit),
+            &host_sync,
+        )
+    };
+    let install = run_busy("install");
     assert!(install.status.success(), "{install:?}");
-    let read = deploy_host(repo, home, "read", unit);
+    assert!(home.join("installed-release").is_file());
+    let read = run_busy("read");
     assert!(read.status.success(), "{read:?}");
     let receipt: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
     assert_eq!(receipt["is_active"], "installed");

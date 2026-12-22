@@ -203,6 +203,8 @@ pub struct Candidate {
     pub(crate) identity: (u64, u64),
     pub(crate) maintenance: bool,
     pub(crate) selector_scratch: bool,
+    pub(crate) legacy_scratch: bool,
+    pub(crate) hand_writer: bool,
     /// A whole Cargo target named for a native run.
     pub(crate) run_target: bool,
     /// Pytest run scratch: a repository inside is a test fixture, not a source tree.
@@ -232,6 +234,8 @@ impl Candidate {
             identity,
             maintenance: false,
             selector_scratch: false,
+            legacy_scratch: false,
+            hand_writer: false,
             run_target: false,
             fixtures: false,
             nested: Vec::new().into(),
@@ -241,13 +245,14 @@ impl Candidate {
         })
     }
 
+    /// Validate the candidate identity, ownership and removal boundary.
     pub(crate) fn safe(&self, uid: u32) -> Result<(), &'static str> {
         use std::os::unix::fs::MetadataExt;
         let meta = fs::symlink_metadata(&self.path).map_err(|e| match e.kind() {
             io::ErrorKind::NotFound => "vanished",
             _ => "probe_unavailable",
         })?;
-        if !meta.is_dir()
+        if !(meta.is_dir() || self.legacy_scratch && meta.is_file())
             || crate::disk_hygiene::file_identity(&meta) != self.identity
             || meta.uid() != uid
             || !self.path.starts_with(&self.boundary)
@@ -260,15 +265,25 @@ impl Candidate {
         Ok(())
     }
 
-    pub(crate) fn lease(&self) -> Result<crate::cargo_cache::ExclusiveLease, &'static str> {
+    /// Honor producer leases without creating sidecars for unmanaged targets or legacy scratch.
+    pub(crate) fn lease(&self) -> Result<Option<crate::cargo_cache::ExclusiveLease>, &'static str> {
         if self.selector_scratch {
             use crate::affected_scratch::acquire;
             return acquire(&self.path, &Default::default(), &mut Default::default())
                 .map_err(|_| "probe_unavailable")?
-                .map(|(lease, _)| lease);
+                .map(|(lease, _)| Some(lease));
+        }
+        if self.legacy_scratch || self.hand_writer {
+            return crate::cargo_cache::try_existing_exclusive_lease(&self.lease_root).map_err(
+                |error| match error.kind() {
+                    io::ErrorKind::WouldBlock => "leased",
+                    _ => "probe_unavailable",
+                },
+            );
         }
         crate::cargo_cache::try_exclusive_lease(&self.lease_root)
             .map_err(|_| "probe_unavailable")?
+            .map(Some)
             .ok_or("leased")
     }
 }

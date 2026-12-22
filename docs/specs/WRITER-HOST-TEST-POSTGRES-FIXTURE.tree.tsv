@@ -1,0 +1,45 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/host_sync.rs	write	yes	E1 E4 B1 B5	changed, declare fixture module and route the service and selector modes
+rust/plangraph-cli/src/host_sync_env.rs	write	yes	E1 B1	changed, register writer fixture installation family
+rust/plangraph-cli/src/host_sync_test_postgres.rs	write	yes	E1 E4 B1 B5 B7	new, provision and run the managed service and selector
+rust/plangraph-cli/tests/host_sync_env.rs	write	yes	E1 E4 B1 B5 X1 X5	changed, X1 test_postgres_install_is_private_and_retryable, X5 test_postgres_selector_receives_private_dsn_only_in_child
+rust/plangraph-cli/tests/host_sync_env/postgres.rs	write	yes	E1 E4 B1 B5	new, fixture tools and child setup declared by host_sync_env.rs
+rust/worker-core/src/test_postgres.rs	write	yes	E1 E2 E3 E4 B1 B2 B3 B4 B5 B6	changed, share tool discovery, isolated probe, private env reader and requirement classifier
+rust/worker-core/src/host_readiness.rs	write	yes	E2 E3 B2 B3	changed, compatible status field and per-host readiness record
+rust/worker-core/src/bin/pg-host-readiness.rs	write	yes	E2 B2 X2	changed, X2 postgres_fixture_reports_presence_without_global_failure and text/JSON publication
+rust/worker-core/src/bin/pg-package-host.rs	write	yes	E3 B3	changed, resolve required fixture before ranking or launching
+rust/worker-core/src/package_placement.rs	write	yes	E3 B3	changed, eligibility and named reason on the existing candidate ranking
+rust/worker-core/tests/package_placement.rs	write	yes	E3 B3 X3	changed, X3 postgres_requirement_refuses_ineligible_hosts
+rust/worker-core/tests/host_readiness.rs	write	yes	E2 E3 B2 B3	changed, update existing record constructors for the optional status
+rust/worker-core/tests/host_overflow.rs	write	yes	E3 B3	changed, update existing record constructor
+rust/worker-core/tests/package_spawn.rs	write	yes	E3 B3	changed, update existing record constructor and drive request-to-ranking
+rust/pg-spawnd/tests/placement_admission.rs	write	yes	E3 B3	changed, update existing record constructor in placement reporting fixture
+rust/pg-spawnd/src/lane_admit.rs	write	yes	E3 B4	changed, recheck actual destination and batch membership before lane admission
+rust/pg-spawnd/src/lane_admit_tests.rs	write	yes	E3 B4 X4	changed, X4 postgres_requirement_refuses_destination_before_admission
+rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E3 B6	changed, exclude fixture-required work locally before claims
+rust/plangraph-cli/src/feeder/runtime/tests.rs	write	yes	E3 B6 X6	changed, X6 postgres_requirement_filters_before_feeder_claim
+deploy/systemd/plangraph-writer-test-postgres.service	write	yes	E1 B1 B7	new, manage the writer-owned scratch cluster
+deploy/manifest.toml	write	yes	E1 B1 B7	changed, worker-only service family and first-start contract
+deploy/systemd/README.md	write	yes	E1 B1 B7	changed, provisioning, activation and restart expectations
+docs/host-tools.md	write	yes	E1 E2 E3 B1 B2 B3 B7	changed, fixture provision and host readiness output
+docs/placement-rules.md	write	yes	E3 B3 B4	changed, candidate and destination reasons
+docs/TESTING.md	write	yes	E2 E4 B2 B5 B7	changed, DSN loading and selected test execution
+docs/writer-feeder.md	write	yes	E3 B6	changed, no-fixture item refusal before claims
+capabilities.toml	write	yes	E1 E2 E3 E4 B1 B2 B3 B4 B5 B6	changed, document fixture command and production callers
+docs-map.d/<fragment>.map	write	yes	E1 E2 E3 E4 B1 B2 B3 B4 B5 B6	new, per-change source and test mappings
+changelog.d/WRITER-HOST-TEST-POSTGRES-FIXTURE.md	write	yes	E1 E2 E3 E4 B7	new, writer fixture capability entry
+rust/worker-core/src/lib.rs	read	yes	E1 E2 E3 E4 B1 B2 B3 B4 B5	existing public test_postgres module
+rust/worker-core/src/run/record_io.rs	read	yes	E1 E2 B1 B2	private atomic publication
+rust/worker-core/src/host_overflow.rs	read	yes	E3 B3	ranking before launch
+rust/worker-core/src/hosts.rs	read	yes	E2 E3 B2 B3	candidate identity and roles
+rust/plangraph-cli/src/host_sync_release/unit_plan.rs	read	yes	E1 B1	manifest family rules
+rust/plangraph-cli/src/host_sync_release/rollout.rs	read	yes	E1 B1	live release activation
+deploy/systemd/plangraph-host-sync.service	read	yes	E1 B1	existing host-sync schedule
+rust/plangraph-cli/src/affected_test_run/postgres.rs	read	yes	E4 B5 B7	current explicit and disposable paths
+rust/test_support/keeper_postgres.rs	read	yes	E4 B5 B7	existing direct Keeper test fixture
+rust/plangraph-cli/tests/inbox_watermark.rs	read	yes	E4 B7	existing live rehearsal target
+rust/plangraph-cli/src/feeder/specs.rs	read	yes	E3 B6	existing trusted card inputs for feeder
+src/plangraph/spawner/overflow.py	read	yes	E3 B4	existing destination Rust admission call
+src/plangraph/spawner/host_ready_source.py	read	yes	E2 B2	existing periodic readiness adapter
+docs/specs/KEEPER-SNAPSHOT-SERVE-COST.card.yaml	read	yes	E3 E4 B3 B7	mandatory selector example and live acceptance source
+docs/specs/HOST-PLACEMENT-CLAUDE-LIVE-PROOF.md	read	yes	E2 E3 B2 B3	existing readiness and placement contract

@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "STABILITY-W4-REVIEW-FALLBACK-THROUGH-THE-EXISTING-ROUTER": {
+      "outcome": "Reach an eligible fallback through the existing review route and retain each exact-head seat's answer through verdict extraction.",
+      "read_set": [
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/routing.py",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/pg-spawnd/src/seat_admission.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_review_route.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/review_artifacts.rs",
+        "rust/pg-spawnd/src/native_writer_review_record.rs",
+        "rust/pg-spawnd/src/native_writer_deferral_tests.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs",
+        "changelog.d/native-review-fallback.md",
+        "rust/pg-spawnd/src/review_retry_fallback.rs",
+        "rust/pg-spawnd/src/native_writer_host_review_tests.rs",
+        "docs/routing.md",
+        "docs/spawner-leg-state.md",
+        "docs-map.d/272fc1c18d1f7b44bff4a03fe8eb8251cef91a5844c66e651011cec4888a0291.map"
+      ],
+      "exports": [
+        "existing review route fallback",
+        "exact-head deferral",
+        "per-seat verdict evidence"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd policy_fallback_for_a_gpt_head_gets_a_verdict && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd verdict_extraction_keeps_every_exact_head_seat_answer && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_route_policy",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 40000
+    }
+  }
+}

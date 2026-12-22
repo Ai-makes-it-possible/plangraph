@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "TRAIN-PART-SINGLE-SEAT-SET-FROM-RULE-CONFIG": {
+      "outcome": "Make train single-seat configuration provenance and fallback observable through the existing review policy and enforce consistency with the spawner guide.",
+      "read_set": [
+        "src/plangraph/planner/route_policy.json",
+        "rust/plangraph-cli/src/land/cli.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/land/accept_policy.rs",
+        "rust/plangraph-cli/src/land/accept.rs",
+        "rust/plangraph-cli/src/land/accept_tests.rs",
+        "docs/SPAWNER.md",
+        "docs/spawner-reliability.md",
+        "docs/landing-train.md",
+        "capabilities.toml",
+        "changelog.d/TRAIN-PART-SINGLE-SEAT-SET-FROM-RULE-CONFIG.md"
+      ],
+      "exports": [
+        "AcceptGate::configured",
+        "SingleSeats::configured and effective policy source"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib single_seat",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 22256
+    }
+  }
+}

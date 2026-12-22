@@ -1,0 +1,65 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLACEMENT-DELL-FIRST-DEFAULT": {
+      "outcome": "Select and record a RAM-admitted default host on session and spawn routes.",
+      "read_set": [
+        "rust/pg-spawnd/src/host_policy.rs",
+        "rust/worker-core/src/slots/policy.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/place.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "docs/spawner-sessions.md",
+        "docs/placement-rules.md",
+        "src/plangraph/spawner/overflow.py",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/pg-spawnd/tests/placement_tools.rs",
+        "docs/SPAWNER.md",
+        "setup/placement-rules.schema.toml",
+        "rust/pg-spawnd/tests/fleet_launch/sandbox.rs",
+        "rust/pg-spawnd/tests/fleet_launch/refusals.rs",
+        "rust/pg-spawnd/tests/fleet_launch/peers.rs",
+        "rust/pg-spawnd/tests/fleet_launch/remote.rs",
+        "rust/pg-spawnd/tests/fleet_launch/restart.rs",
+        "rust/pg-spawnd/tests/fleet_launch/resume.rs",
+        "rust/pg-spawnd/src/session/tests.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/place.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "docs/spawner-sessions.md",
+        "docs/placement-rules.md",
+        "src/plangraph/spawner/overflow.py",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/pg-spawnd/tests/placement_tools.rs",
+        "changelog.d/PLACEMENT-DELL-FIRST-DEFAULT.md",
+        "docs/spawner/RAM-DEFAULT.md",
+        "rust/pg-spawnd/tests/fleet_launch/remote.rs",
+        "rust/pg-spawnd/tests/fleet_launch/restart.rs",
+        "rust/pg-spawnd/tests/fleet_launch/resume.rs",
+        "rust/pg-spawnd/src/session/tests.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --list | rg -Fx 'unnamed_session_selects_best_admitted_host: test' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity -- --exact unnamed_session_selects_best_admitted_host | rg -Fx 'unnamed_session_selects_best_admitted_host passed' # E1 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_tools -- --list | rg -F 'route_reports_selected_host_and_memory_refusal: test' # E2 new",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib -- --list | rg -F 'legacy_fallback_compares_byte_floors_and_refuses_without_headroom: test' # E3 changed"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity --test placement_tools && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib session::tests",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 11000
+    }
+  }
+}

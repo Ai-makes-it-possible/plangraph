@@ -21,6 +21,10 @@ mod transient_units;
 #[path = "pg_disk_hygiene/copies.rs"]
 mod copies;
 
+#[cfg(target_os = "linux")]
+#[path = "pg_disk_hygiene/pressure.rs"]
+mod pressure;
+
 #[cfg(any(windows, test))]
 #[path = "pg_disk_hygiene/windows.rs"]
 mod windows_hygiene;
@@ -46,6 +50,7 @@ fn execute(
         &home,
         &units,
         work_disks::configured_mounts(),
+        &pg_worker_core::automatic_reap::hand_writer_roots(),
         budget,
         started,
         disk_runtime::hygiene_cleanup_references,
@@ -77,6 +82,7 @@ fn execute_with(
     home: &Path,
     unit_dir: &Path,
     mounts: Vec<PathBuf>,
+    writer_roots: &[PathBuf],
     budget: &Budget<'_>,
     started: Duration,
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
@@ -189,13 +195,14 @@ fn execute_with(
     }
     shm = shm_root.or(shm);
     let repo = repo.canonicalize()?;
+    let cache = disk_hygiene::Layout::cache_parent(home, None);
     let layout = disk_hygiene::Layout {
         repo: &repo,
         roots: &roots,
         scratch: &scratch,
         shared: &shared,
         home,
-        cache: None,
+        cache: Some(&cache),
         shm: shm.as_deref(),
         cap,
     };
@@ -237,6 +244,8 @@ fn execute_with(
         initial.as_ref().ok(),
         (&mounted, &skipped),
         legacy_primary.as_deref(),
+        Some(state),
+        writer_roots,
     )?;
     let initial = std::cell::RefCell::new(Some(initial));
     let inventory = |end| {
@@ -450,6 +459,9 @@ fn execute_with(
 }
 #[cfg(target_os = "linux")]
 fn run() -> io::Result<()> {
+    if env::args().skip(1).eq(["--sample-pressure".to_owned()]) {
+        return pressure::tick();
+    }
     let budget = Budget::new(Instant::now(), &Instant::now);
     let started = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -461,12 +473,7 @@ fn run() -> io::Result<()> {
         .rfind(|a| a[0] == "--state")
         .filter(|a| !a[1].is_empty())
         .map(|a| PathBuf::from(&a[1]))
-        .or_else(|| {
-            env::var_os("PLANGRAPH_SPAWN_STATE")
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from)
-        })
-        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/state/plangraph")))
+        .or_else(|| pg_worker_core::cleanup_policy::site_state().ok())
         .ok_or_else(|| io::Error::other("HOME or --state required to write report"))?;
     let mut report = execute(&args, &state, &budget, started).unwrap_or_else(|error| {
         let mut report = HygieneReport::new(started, !args.iter().any(|a| a == "--apply"));
@@ -598,6 +605,7 @@ mod tests {
             fixture.path(),
             &path("units"),
             vec![offline.clone()],
+            &[],
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| Ok(HygieneInventory::default()),
@@ -626,6 +634,7 @@ mod tests {
             fixture.path(),
             &path("units"),
             vec![],
+            &[],
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| Ok(HygieneInventory::default()),
@@ -728,6 +737,7 @@ mod tests {
                 &home,
                 &path("units"),
                 vec![],
+                &[],
                 &Budget::new(Instant::now(), &Instant::now),
                 Duration::ZERO,
                 |_| Ok(HygieneInventory::default()),
