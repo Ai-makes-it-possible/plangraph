@@ -69,7 +69,7 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   await expect(two).toContainText("Its agents have not been collected.")
   await expect(two).toContainText("Last data 3 h 1 min old")
   await expect(two.getByTestId("load")).toContainText("not measured")
-  await expect(cards.filter({ hasText: "host-three" })).toContainText("No agent runs.")
+  await expect(cards.filter({ hasText: "host-three" })).toContainText("No runs in the spawner's records.")
   await expect(cards.filter({ hasText: "host-three" }).getByText("0 runs", { exact: true })).toBeVisible()
   await noSidewaysOverflow(page)
   await touchTargets(page)
@@ -87,7 +87,7 @@ test("WEB-NEXT-NOW: a host with a source that was not read is not said to run no
   await expect(card).toContainText("Not read: sessions. Reading a file or folder of it is not allowed.")
   await expect(card.getByText("0 runs read", { exact: true })).toBeVisible()
   await expect(card).toContainText("No runs in what could be read.")
-  await expect(card).not.toContainText("No agent runs.")
+  await expect(card).not.toContainText("No runs in the spawner's records.")
 })
 
 test("WEB-NEXT-NOW: an older list in the plan that cannot be read is named, not called absent", async ({ app, page }) => {

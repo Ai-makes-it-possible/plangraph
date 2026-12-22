@@ -3,5 +3,5 @@
 - **WEB-NEXT-NOW:** Each of CPU, memory and disk falls back to the fleet sample on its own; unreadable agents of a host and unreadable hosts of the plan are said, and skipped entries are named with the file they came from.
 - **WEB-NEXT-NOW:** A list of agents inside plan.json that cannot be read is named as unreadable instead of absent.
 - **WEB-NEXT-NOW:** Where the agent data names hosts, only these get a card, so a computer under an older name in the fleet data is not shown twice.
-- **WEB-NEXT-NOW:** A host with a source that could not be read and no runs says "No runs in what could be read." instead of "No agent runs."
+- **WEB-NEXT-NOW:** A host with no runs says "No runs in the spawner's records.", or "No runs in what could be read." when a source could not be read.
 - **WEB-NEXT-NOW:** With a source that could not be read the badge of a host counts "N runs read", and every reason `pg-spawnd` writes for a host or a source is a plain sentence; another one shows as "Reason: <word>".
