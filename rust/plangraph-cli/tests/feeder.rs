@@ -142,7 +142,7 @@ fn admit_lists_every_refusal_in_check_order() {
 #[test]
 fn admit_all_refusal_reasons_and_boundaries() {
     let mut p = Policy::default();
-    p.host_aliases
+    p.registry_names
         .insert("coding.example".into(), "coding".into());
     assert_eq!(admit(&facts(), &p), Admission::Admit);
     let cases = [
@@ -451,18 +451,20 @@ fn shipped_policy_preserves_host_caps_and_admission_floors() {
     // refuses by name.
     assert_eq!(p.max_writers["workstation"], 8);
     assert_eq!(writer_limit("workstation", &p), Some(8));
-    // A full name needs the registry or a policy alias; only an unlisted root dot is asked again.
+    // A full name needs the registry; only an unlisted root dot is asked again.
     assert_eq!(writer_limit("workstation.", &p), Some(8));
     assert_eq!(writer_limit("workstation.example", &p), None);
     assert_eq!(writer_limit("WorkStation", &p), Some(8));
     let mut p = p;
-    for (full, short) in [
-        ("workstation.example", "workstation"),
-        ("coding.example", "coding"),
-    ] {
-        p.host_aliases.insert(full.into(), short.into());
-    }
+    // A policy alias finds a cap row only for a host the registry knows.
+    p.host_aliases
+        .insert("workstation.example".into(), "workstation".into());
+    assert_eq!(writer_limit("workstation.example", &p), None);
+    p.registry_names
+        .insert("workstation.example".into(), "ws-1".into());
     assert_eq!(writer_limit("workstation.example", &p), Some(8));
+    p.registry_names
+        .insert("coding.example".into(), "coding".into());
     assert_eq!(
         admit(
             &HostFacts {

@@ -1,10 +1,9 @@
 //! The public command launches only on the one host the owner's site setting names.
 use super::feeder_safety_support::{tick_row, Feeder, FIXED_FACTS, JOURNAL, MARKER};
+use super::pipe::{assert_never_opened, mkfifo};
 use serde_json::{json, Value};
-use std::ffi::CString;
 use std::fs;
 use std::io::Write;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
@@ -207,12 +206,6 @@ fn the_role_check_uses_the_registry_entry_the_grant_resolved() {
     assert_eq!(row["live_decision"], "D-1234", "{row}");
 }
 
-fn mkfifo(path: &Path) {
-    let name = CString::new(path.as_os_str().as_bytes()).unwrap();
-    // SAFETY: `name` is a NUL-terminated path that outlives the call.
-    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-}
-
 /// Serve `old` to the first open of `path` and `new` to every later one, replacing the file
 /// while the reader holds it, as a concurrent writer would.
 fn replace_after_first_read(path: PathBuf, old: String, new: String) -> JoinHandle<()> {
@@ -263,28 +256,23 @@ fn release(path: &Path, writer: JoinHandle<()>) {
     drop(reader);
 }
 
-/// A host whose registry is a pipe, with the site file given.
-fn piped_registry(site: &str) -> (Feeder, JoinHandle<()>) {
-    let feeder = host("fixture-writer", site);
-    fs::remove_file(feeder.at(HOSTS)).unwrap();
-    let text = registry("fixture-writer", "fixture-writer", &[]);
-    let writer = waiting_writer(feeder.at(HOSTS), text);
-    (feeder, writer)
-}
-
 #[test]
 fn a_live_tick_without_a_grant_opens_no_registry() {
     for site in ["", "[feeder]\nlive_host = \"fixture-writer\"\n"] {
-        let (feeder, writer) = piped_registry(site);
-        assert_held(&feeder, &["no_setting"], site);
-        assert!(!writer.is_finished(), "the registry was opened: {site}");
-        release(&feeder.at(HOSTS), writer);
+        let feeder = host("fixture-writer", site);
+        fs::remove_file(feeder.at(HOSTS)).unwrap();
+        assert_never_opened(&feeder.at(HOSTS), || {
+            assert_held(&feeder, &["no_setting"], site);
+        });
     }
 }
 
 #[test]
 fn a_registry_that_is_not_a_regular_file_is_not_read() {
-    let (feeder, writer) = piped_registry("");
+    let feeder = host("fixture-writer", "");
+    fs::remove_file(feeder.at(HOSTS)).unwrap();
+    let text = registry("fixture-writer", "fixture-writer", &[]);
+    let writer = waiting_writer(feeder.at(HOSTS), text);
     let (_, row) = tick(&feeder, &["--dry-run"]);
     assert_eq!(row["reason"], "JSON file unreadable", "{row}");
     release(&feeder.at(HOSTS), writer);
@@ -351,7 +339,7 @@ fn live_admission_uses_the_policy_alias_of_the_configured_name() {
     let feeder = aliased_by_policy();
     let row = tick_as(&feeder, "runner.example", &["--live-facts", "--dry-run"]);
     assert_eq!(row["limits"]["configured_writer_cap"], 1, "{row}");
-    assert_eq!(row["host"], "limited", "{row}");
+    assert_eq!(row["host"], "fixture-writer", "{row}");
     // A cap listed under the configured name itself applies to the host it resolves to.
     let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
     let policy = policy.split("[host_aliases]").next().unwrap();
@@ -372,5 +360,20 @@ fn the_override_and_the_facts_host_resolve_alike() {
     let args = [FIXED_FACTS, &["--dry-run"]].concat();
     let row = tick_as(&feeder, "runner.example", &args);
     assert_eq!(row["decision"], "would_spawn", "{row}");
-    assert_eq!(row["host"], "limited", "{row}");
+    assert_eq!(row["host"], "fixture-writer", "{row}");
+}
+
+#[test]
+fn a_policy_alias_to_a_cap_name_keeps_the_host_profile_ceiling() {
+    let feeder = aliased_by_policy();
+    let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
+    feeder.write("policy.toml", policy.replace("limited = 1", "limited = 5"));
+    fs::create_dir_all(feeder.at("configuration/hosts")).unwrap();
+    feeder.write(
+        "configuration/hosts/fixture-writer.toml",
+        "host = 'fixture-writer'\nmax_writers = 1\n",
+    );
+    let row = tick_as(&feeder, "runner.example", &["--live-facts", "--dry-run"]);
+    assert_eq!(row["limits"]["configured_writer_cap"], 5, "{row}");
+    assert_eq!(row["capacity"]["writer_limit"], 1, "{row}");
 }

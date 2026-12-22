@@ -80,7 +80,9 @@ This host is the `self` entry of the host registry at `paths.hosts`; a
 `PLANGRAPH_HOST_NAME` override must name it too. Each tick reads the site file and that
 registry once, and one value serves the grant, the host's identity and roles, and shared
 placement. A name is asked of the registry as written, then once without one trailing
-dot, and the resolved ids are compared as they are. A registry that is not a regular
+dot, and the resolved ids are compared as they are. A `[host_aliases]` policy entry never
+identifies a host; it only finds the cap row of a host the registry knows, and the host
+profile is opened by the registry id. A registry that is not a regular
 file is not read, and an invalid one counts as `not_named_host`. A live tick or check
 without a well-formed `[feeder]` pair opens no registry. `live_host` is one name
 (letters, digits, `.`, `_`, `-`) and `live_decision` is `D-` with four digits. Anything else keeps the refusal

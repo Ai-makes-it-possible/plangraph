@@ -4,6 +4,9 @@ use std::fs;
 mod feeder_shadow;
 #[path = "support/oversight_cli.rs"]
 mod fixture;
+#[cfg(target_os = "linux")]
+#[path = "support/pipe.rs"]
+mod pipe;
 #[path = "oversight/roles.rs"]
 mod roles;
 use fixture::{oversight, oversight_command};

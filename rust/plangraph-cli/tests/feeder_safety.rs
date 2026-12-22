@@ -3,6 +3,8 @@
 mod feeder_safety_support;
 #[path = "feeder_safety/live_switch.rs"]
 mod live_switch;
+#[path = "support/pipe.rs"]
+mod pipe;
 #[path = "feeder_safety/placement.rs"]
 mod placement;
 

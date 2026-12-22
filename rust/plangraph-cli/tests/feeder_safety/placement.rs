@@ -16,13 +16,10 @@ fn host(id: &str, now: i64, load: f64, memory: u64) -> Value {
 #[test]
 fn feed_command_applies_shared_ranking_and_records_placement() {
     let feeder = Feeder::new("fixture-local");
-    let policy_path = feeder.at("policy.toml");
-    let mut policy = fs::read_to_string(&policy_path).unwrap();
-    policy.push_str("\n[host_aliases]\nFiXtUrE-Alias = \"fixture-local\"\n");
-    fs::write(&policy_path, policy).unwrap();
     let registry_host = |id, class, role| {
         json!({
-            "id":id,"class":class,"roles":[role],"aliases":[],"transport":"local","os":"linux",
+            "id":id,"class":class,"roles":[role],"transport":"local","os":"linux",
+            "aliases": if id == "fixture-local" { vec!["FiXtUrE-Alias"] } else { vec![] },
             "state_dir":feeder.at(".local/state/plangraph"),
             "caps":{"max_runs":1,"max_writers":1,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
             "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"repos":{}
@@ -152,10 +149,8 @@ fn feed_command_applies_shared_ranking_and_records_placement() {
     assert!(!feeder.at("spawns").exists());
 }
 
-/// Shared placement ranks the hosts of the registry the site file names.
-#[test]
-fn shared_placement_reads_the_registry_the_site_file_names() {
-    let feeder = Feeder::new("fixture-local");
+/// Register this host and its peer at `path`, with a reading that ranks the peer first.
+fn rank_peer_first(feeder: &Feeder, path: &str) {
     let registry_host = |id| {
         json!({
             "id":id,"roles":["implement"],"aliases":[],"transport":"local","os":"linux",
@@ -165,16 +160,12 @@ fn shared_placement_reads_the_registry_the_site_file_names() {
         })
     };
     feeder.write(
-        "fleet.json",
+        path,
         json!({"version":1,"self":"fixture-local","hosts":[
             registry_host("fixture-local"),
             registry_host("fixture-peer")
         ]})
         .to_string(),
-    );
-    feeder.write(
-        &format!("{CONFIG}/site.toml"),
-        "[paths]\nhosts = \"~/fleet.json\"\n",
     );
     let relative = ".local/state/plangraph/placement-shadow/implement.json";
     fs::create_dir_all(feeder.at(relative).parent().unwrap()).unwrap();
@@ -187,7 +178,36 @@ fn shared_placement_reads_the_registry_the_site_file_names() {
         })
         .to_string(),
     );
+}
+
+/// The dry tick must leave the peer's placement win to the peer.
+fn assert_peer_ranked_first(feeder: &Feeder) {
     let (_, row) = feeder.feed("", &[FIXED_FACTS, &["--dry-run"]].concat());
     assert_eq!(row["placement"]["winner"], "fixture-peer", "{row}");
     assert_eq!(row["reason"], "another_host_ranked_first", "{row}");
+}
+
+/// Shared placement ranks the hosts of the registry the site file names.
+#[test]
+fn shared_placement_reads_the_registry_the_site_file_names() {
+    let feeder = Feeder::new("fixture-local");
+    rank_peer_first(&feeder, "fleet.json");
+    feeder.write(
+        &format!("{CONFIG}/site.toml"),
+        "[paths]\nhosts = \"~/fleet.json\"\n",
+    );
+    assert_peer_ranked_first(&feeder);
+}
+
+/// A policy alias never makes two registry hosts one.
+#[test]
+fn a_policy_alias_onto_the_peer_leaves_its_win_the_peers() {
+    let feeder = Feeder::new("fixture-local");
+    rank_peer_first(&feeder, &format!("{CONFIG}/hosts.json"));
+    let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
+    feeder.write(
+        "policy.toml",
+        format!("{policy}\n[host_aliases]\nfixture-local = \"fixture-peer\"\n"),
+    );
+    assert_peer_ranked_first(&feeder);
 }

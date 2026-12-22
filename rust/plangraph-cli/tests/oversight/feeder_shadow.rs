@@ -160,46 +160,23 @@ fn a_dotted_registry_host_is_not_the_granted_one() {
     assert!(!alarmed(EXAMPLE_REGISTRY, "code."));
 }
 
-#[cfg(unix)]
-fn mkfifo(path: &Path) {
-    use std::os::unix::ffi::OsStrExt;
-    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-    // SAFETY: `name` is a NUL-terminated path that outlives the call.
-    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-}
-
 /// Without a grant the check returns before it opens any registry.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn the_check_opens_no_registry_without_a_grant() {
-    use std::os::unix::fs::OpenOptionsExt;
     let home = home_with(EXAMPLE_REGISTRY, Some("[paths]\nhosts = \"~/pipe.json\"\n"));
-    let pipe = home.path().join("pipe.json");
-    mkfifo(&pipe);
-    let writer = {
-        let pipe = pipe.clone();
-        std::thread::spawn(move || {
-            drop(fs::OpenOptions::new().write(true).open(pipe).unwrap());
-        })
-    };
-    assert!(alarms(home.path(), json!("code")));
-    assert!(!writer.is_finished(), "the registry was opened");
-    let reader = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(&pipe)
-        .unwrap();
-    writer.join().unwrap();
-    drop(reader);
+    super::pipe::assert_never_opened(&home.path().join("pipe.json"), || {
+        assert!(alarms(home.path(), json!("code")));
+    });
 }
 
 /// With a grant, a registry that is a pipe without a writer does not stall the check.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_pipe_for_a_registry_does_not_stall_the_check() {
     let site = format!("{}[paths]\nhosts = \"~/pipe.json\"\n", grant("code"));
     let home = home_with(EXAMPLE_REGISTRY, Some(&site));
-    mkfifo(&home.path().join("pipe.json"));
+    super::pipe::mkfifo(&home.path().join("pipe.json"));
     assert!(alarms(home.path(), json!("code")));
 }
 

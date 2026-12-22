@@ -142,11 +142,11 @@ estimate for the next launch, plus a full estimate for each local writer whose
 start is at/after the sample (or unknown). This prevents repeated two-minute ticks
 from reusing a pre-launch measurement to over-admit.
 Unknown hosts refuse. The facts host must be the spawner's configured host name.
-A table is asked for a name as written, then once without one trailing dot; case
-does not matter. Policy tries the configured name first, then its registry id
-from `paths.hosts`; `[host_aliases]` covers names the registry does not list, so
-a fully qualified name neither lists is unknown. Counting compares registry ids.
-Keep private full-name overrides in a local policy file.
+A host has one identity, its registry id from `paths.hosts`: a name is asked as
+written, then without one trailing dot, and two names are one host only by that
+id. A `[host_aliases]` entry only finds the cap row of a registry host. A host
+profile opens by the id. Keep private full-name overrides in a local policy file;
+a full name that neither the registry nor `max_writers` lists is unknown.
 A facts host inconsistent with registry `self` or `PLANGRAPH_HOST_NAME` refuses;
 active writers with no host refuse instead of silently counting zero.
 

@@ -1,6 +1,6 @@
 //! What one tick knows from the site file and the host registry. Each is read once, here, and
 //! every reader of either gets this value (docs/site-config.md#feeder-live-grant).
-use super::{canonical_host, names::listed, sources, Env, Policy};
+use super::{names::listed, sources, Env, Policy};
 use crate::site::config::{expand, Feeder, SiteConfig};
 use pg_worker_core::hosts::HostRegistry;
 use serde_json::Value;
@@ -94,16 +94,14 @@ impl Identity {
     }
 
     /// The override, else the registry's `self`, with what its registry entry allows.
-    pub(super) fn local(&self, env: &Env, policy: &Policy) -> Option<Local> {
+    pub(super) fn local(&self, env: &Env) -> Option<Local> {
         let own = || {
             self.registry["self"]
                 .as_str()
                 .filter(|host| !host.trim().is_empty())
         };
         let name = sources::host_override(env).or_else(own)?;
-        // A name the registry does not list may be a policy alias of a listed host.
-        let id = listed(&self.names, name)
-            .or_else(|| listed(&self.names, &canonical_host(name, policy)));
+        let id = listed(&self.names, name);
         let entry = id.and_then(|id| {
             let mut hosts = self.registry["hosts"].as_array()?.iter();
             hosts.find(|host| host["id"].as_str() == Some(id))

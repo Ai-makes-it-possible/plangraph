@@ -1,7 +1,8 @@
 use super::deadline::check_source;
+use super::names::host_profile;
 use super::runtime::Options;
-use super::{canonical_host, same_host, windows_ram, writer_limit, Env, HostFacts, Policy, Run};
-use pg_worker_core::{cargo_pool, fleet_series::valid_host, host_probe, host_profile::HostProfile};
+use super::{same_host, windows_ram, writer_limit, Env, HostFacts, Policy, Run};
+use pg_worker_core::{cargo_pool, host_probe, host_profile::HostProfile};
 use std::io::Read;
 use std::path::Path;
 
@@ -173,29 +174,7 @@ pub(super) fn live_limits(
     policy: &Policy,
     runs: &[Run],
 ) -> Result<Limits, String> {
-    let name = canonical_host(host, policy);
-    if !valid_host(&name) {
-        return Err("invalid capacity profile host".into());
-    }
-    let profiles = repo.join("configuration/hosts");
-    let file = |id: &str| profiles.join(format!("{id}.toml"));
-    // A profile file is asked for like any other name table.
-    let id = match name.strip_suffix('.') {
-        Some(bare) if !file(&name).exists() => bare,
-        _ => name.as_str(),
-    };
-    let path = file(id);
-    let profile = match std::fs::read_to_string(path) {
-        Ok(data) => {
-            let profile = HostProfile::parse(&data)?;
-            if profile.host != id {
-                return Err("capacity profile host mismatch".into());
-            }
-            Some(profile)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("capacity profile unreadable: {}", error.kind())),
-    };
+    let profile = host_profile(repo, host, policy)?;
     let build_queue_depth = runs
         .iter()
         .filter(|run| {

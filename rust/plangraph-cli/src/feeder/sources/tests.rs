@@ -424,7 +424,9 @@ fn reused_ram_sample_reserves_every_post_sample_writer() {
 #[test]
 fn facts_use_real_flags_counts_aliases_and_quota_freshness() {
     let mut p = Policy::default();
-    p.host_aliases.insert("box.example".into(), "dell".into());
+    for name in ["box.example", "dell"] {
+        p.registry_names.insert(name.into(), "dell".into());
+    }
     let f: HostFacts = serde_json::from_value(
         json!({"host":"dell","free_ram_bytes":8000000000u64,"free_disk_bytes":20000000000u64,
         "quota_remaining_percent":80,"observed_at":1000,"running_writers":0,"kill_switch":false}),

@@ -2,7 +2,6 @@
 use super::adapters::{Adapters, Env, Keeper, Transport};
 use super::deadline::{check_source, Deadlines};
 use super::identity::Identity;
-use super::names::listed;
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
 use state::{append_event, exit_code, lock, raise_no_progress};
@@ -121,7 +120,7 @@ fn decision(
         return Err("repo must be an absolute checkout path".into());
     }
     identity.add_names(&mut policy)?;
-    let local = identity.local(env, &policy);
+    let local = identity.local(env);
     if let Some(local) = local.filter(|local| !local.writes) {
         return Ok(json!({"decision":"excluded","reason":"non_writer_host",
                          "host":canonical_host(&local.name, &policy),"refusals":[]}));
@@ -173,7 +172,7 @@ fn decide(
     running: &[Run],
     keeper: Option<&dyn Transport>,
 ) -> Result<Value, String> {
-    let local = identity.local(env, &policy).map(|local| local.name);
+    let local = identity.local(env).map(|local| local.name);
     let host = local.as_deref();
     let now = (o.clock)();
     let (sample, measured, windows_error) = if o.live {
@@ -203,11 +202,11 @@ fn decide(
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
-    // Comparisons use the host as configured; rows use the name policy knows it by.
+    // Comparisons take the host as configured; rows call it by its identity.
     let configured = std::mem::take(&mut facts.host);
     facts.host = canonical_host(&configured, &policy);
-    // A cap policy lists under the configured name wins over that of the resolved name.
-    if let Some(&cap) = listed(&policy.max_writers, &configured) {
+    // The cap policy has for the host as configured applies under that identity.
+    if let Some(cap) = writer_limit(&configured, &policy) {
         policy.max_writers.insert(facts.host.clone(), cap);
     }
     let kill_switch_ignored = o.dry && facts.kill_switch;

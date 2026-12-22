@@ -17,7 +17,7 @@ barren_pause_runs = 4
 barren_family_pause_runs = 3
 landing_backlog_max = 8
 
-# A key is the configured host name, its registry id or a [host_aliases] target.
+# A key is the configured host name, its registry id, or a [host_aliases] target for a registry host.
 [max_writers]
 coding = 3
 dell = 5

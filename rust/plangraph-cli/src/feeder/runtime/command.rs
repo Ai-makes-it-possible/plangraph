@@ -94,7 +94,7 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
         // Registry names are best-effort here so they cannot replace the tick's original error.
         let mut policy = Policy::default();
         let _ = identity.add_names(&mut policy);
-        let host = identity.local(env, &policy).map_or_else(
+        let host = identity.local(env).map_or_else(
             || "unknown".into(),
             |local| canonical_host(&local.name, &policy),
         );

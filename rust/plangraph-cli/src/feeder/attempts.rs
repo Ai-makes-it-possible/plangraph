@@ -147,7 +147,8 @@ mod tests {
     #[test]
     fn host_attempts_reduce_to_recent_classes_and_ok_count() {
         let mut p = Policy::default();
-        p.host_aliases.insert(ALIAS.into(), HOST.into());
+        p.registry_names.insert(ALIAS.into(), HOST.into());
+        p.registry_names.insert(HOST.into(), HOST.into());
         p.barren_window_runs = 2;
         let now = 1_800_000_000;
         let at = |age| {
