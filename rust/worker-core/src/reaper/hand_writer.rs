@@ -20,9 +20,17 @@ use std::{
 };
 
 /// Read the same site root list for maintenance and disk-pressure passes.
-pub(crate) fn hand_writer_roots() -> Vec<PathBuf> {
+pub fn hand_writer_roots() -> Vec<PathBuf> {
     crate::work_disks::configured_list(env::var_os("PLANGRAPH_HAND_WRITER_ROOTS").as_deref())
         .unwrap_or_default()
+}
+
+/// Admit a real configured parent without following a relocated or redirected root.
+pub fn validate_hand_writer_root(path: &Path) -> io::Result<()> {
+    if !path.is_absolute() || path.parent().is_none() || path.canonicalize()? != path {
+        return Err(io::Error::other("invalid hand-writer root"));
+    }
+    reap_journal::directory(path).map(drop)
 }
 
 /// Require explicit per-host opt-in for both hand-writer cleanup modes.
@@ -110,7 +118,7 @@ impl Pass<'_> {
     /// Enumerate names without entering any checkout before its pull lookup.
     fn inspect_root(&self, root: &Path, mode: Mode, report: &mut Report) -> io::Result<()> {
         self.cleanup.validate_root(root)?;
-        reap_journal::directory(root).map_err(root_io)?;
+        validate_hand_writer_root(root).map_err(root_io)?;
         for entry in fs::read_dir(root).map_err(root_io)? {
             self.cleanup.check_time()?;
             let clone = entry.map_err(root_io)?.path();

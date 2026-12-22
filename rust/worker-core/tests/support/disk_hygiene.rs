@@ -1,6 +1,26 @@
 //! Shared fixtures of the disk-hygiene CLI tests: a repository with linked worktrees to sweep.
 use pg_worker_core::host_command;
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path, process::Command, time::Duration};
+
+/// Run the hygiene CLI without inheriting configured roots, cache paths or pressure limits.
+#[allow(dead_code)] // The in-process binary tests use only the repository fixture below.
+pub fn hygiene_command(binary: &str) -> Command {
+    let mut command = Command::new(binary);
+    for name in [
+        "PLANGRAPH_HAND_WRITER_ROOTS",
+        "PLANGRAPH_BUILD_MOUNTS",
+        "PLANGRAPH_WORKTREE_MOUNTS",
+        "PLANGRAPH_CARGO_TARGET_DIR",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "PG_DISK_FLOOR_GIB",
+        "PG_DISK_HOLD_GIB",
+        "PG_DISK_RESUME_GIB",
+    ] {
+        command.env_remove(name);
+    }
+    command
+}
 
 pub fn git(repo: &Path, args: &[&str]) {
     host_command::output(

@@ -94,6 +94,7 @@ fn install_worktree_sweep(home: &Path, config: &Path) -> io::Result<()> {
     create(&config.join("worktree-sweep.env"), contents.as_bytes())
 }
 
+/// Install the unit family's defaults while retaining existing operator files.
 pub(crate) fn install(family: &str, home: &Path, args: &[OsString]) -> io::Result<()> {
     // The unit EnvironmentFile= directives use %h/.config.
     let config = home.join(".config/plangraph");
@@ -109,6 +110,10 @@ pub(crate) fn install(family: &str, home: &Path, args: &[OsString]) -> io::Resul
             "state-shadow expects zero arguments or the two legacy settings paths",
         )),
         ("disk-hygiene", []) => {
+            create(
+                &config.join("hand-writer-reaper.env"),
+                include_bytes!("../../../deploy/systemd/hand-writer-reaper.env.example"),
+            )?;
             let env_file = config.join("disk-hygiene-service.env");
             let legacy = config.join("disk-hygiene.env");
             for path in [&env_file, &legacy] {

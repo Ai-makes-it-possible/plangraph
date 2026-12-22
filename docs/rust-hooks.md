@@ -384,6 +384,9 @@ including before any PR exists or when GitHub is unavailable.
 Other branches use the live open-PR snapshot and exact folds from their
 recognized PR plan or local batch record. A foreign PR counts if it contains
 the parent and lacks the merge itself. A malformed snapshot refuses the push.
+`plangraph fast-checks` checks this policy on `batch/*` before running the
+suite. The hook and fast checks print `open_pr_merged expected (batch)` when
+the incoming merges contain recorded open part heads and pass the check.
 The checker accepts `--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` to
 evaluate the same ancestry policy with files. An empty folded-heads or
 working-directory argument uses no folded parts or the current directory.

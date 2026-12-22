@@ -50,6 +50,7 @@ fn execute(
         &home,
         &units,
         work_disks::configured_mounts(),
+        &pg_worker_core::automatic_reap::hand_writer_roots(),
         budget,
         started,
         disk_runtime::hygiene_cleanup_references,
@@ -81,6 +82,7 @@ fn execute_with(
     home: &Path,
     unit_dir: &Path,
     mounts: Vec<PathBuf>,
+    writer_roots: &[PathBuf],
     budget: &Budget<'_>,
     started: Duration,
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
@@ -242,6 +244,8 @@ fn execute_with(
         initial.as_ref().ok(),
         (&mounted, &skipped),
         legacy_primary.as_deref(),
+        Some(state),
+        writer_roots,
     )?;
     let initial = std::cell::RefCell::new(Some(initial));
     let inventory = |end| {
@@ -601,6 +605,7 @@ mod tests {
             fixture.path(),
             &path("units"),
             vec![offline.clone()],
+            &[],
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| Ok(HygieneInventory::default()),
@@ -629,6 +634,7 @@ mod tests {
             fixture.path(),
             &path("units"),
             vec![],
+            &[],
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| Ok(HygieneInventory::default()),
@@ -731,6 +737,7 @@ mod tests {
                 &home,
                 &path("units"),
                 vec![],
+                &[],
                 &Budget::new(Instant::now(), &Instant::now),
                 Duration::ZERO,
                 |_| Ok(HygieneInventory::default()),

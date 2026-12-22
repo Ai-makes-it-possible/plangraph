@@ -4,10 +4,9 @@
 mod support;
 use std::{
     fs,
-    process::Command,
     time::{Duration, SystemTime},
 };
-use support::{fixture, git};
+use support::{fixture, git, hygiene_command};
 
 fn age_unrelated_target(root: &std::path::Path) {
     // A protected main target can coexist with successful reclamation on a hot test device.
@@ -69,7 +68,7 @@ fn a_unit_pinning_the_checkout_root_does_not_stop_the_idle_main_target_sweep() {
             &reader,
             "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
         );
-        let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+        let output = hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
             .args(["--apply", "--repo"])
             .arg(&repo)
             .arg("--root")
@@ -81,7 +80,6 @@ fn a_unit_pinning_the_checkout_root_does_not_stop_the_idle_main_target_sweep() {
             .arg("--state")
             .arg(&state)
             .env("HOME", &home)
-            .env_remove("XDG_CONFIG_HOME")
             .env("PG_PROCESS_CWD_READER", &reader)
             .env("PG_PROCESS_INVENTORY", "reader")
             .env(
@@ -152,7 +150,7 @@ fn the_configured_shared_target_under_a_legacy_container_is_never_swept() {
         &reader,
         "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+    let output = hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
         .args(["--apply", "--repo"])
         .arg(&repo)
         .args(["--cleanup-free-bytes", &u64::MAX.to_string()])
@@ -166,8 +164,6 @@ fn the_configured_shared_target_under_a_legacy_container_is_never_swept() {
         .arg(&state)
         .env("HOME", &home)
         .env("XDG_CACHE_HOME", home.join(".cache"))
-        .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
-        .env_remove("XDG_CONFIG_HOME")
         .env("PG_PROCESS_CWD_READER", &reader)
         .env("PG_PROCESS_INVENTORY", "reader")
         .env("PLANGRAPH_CARGO_TARGET_DIR", container.join("shared"))
@@ -248,7 +244,7 @@ fn an_aged_target_holding_a_bare_repository_survives_the_cli() {
             &reader,
             "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
         );
-        let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+        let output = hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
             .args(["--apply", "--repo"])
             .arg(&repo)
             .arg("--root")
@@ -260,7 +256,6 @@ fn an_aged_target_holding_a_bare_repository_survives_the_cli() {
             .arg("--state")
             .arg(&state)
             .env("HOME", &home)
-            .env_remove("XDG_CONFIG_HOME")
             .env("PG_PROCESS_CWD_READER", &reader)
             .env("PG_PROCESS_INVENTORY", "reader")
             .env(

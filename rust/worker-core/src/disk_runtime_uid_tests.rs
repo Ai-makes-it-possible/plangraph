@@ -183,3 +183,27 @@ fn single_user_inventory_service_setting_controls_fallback() {
         );
     }
 }
+
+/// Kernel threads remain visible in proc even though path reads cannot supply references.
+#[test]
+fn scoped_inventory_ignores_kernel_threads_without_ignoring_userspace() {
+    let root = tempfile::tempdir().unwrap();
+    let pid = fixture_process(root.path(), "1", 0, root.path());
+    let stat = |flags: u32| {
+        fs::write(
+            pid.join("stat"),
+            format!("1 (kernel) I 0 0 0 0 0 {flags} {} 42\n", "0 ".repeat(12)),
+        )
+        .unwrap();
+    };
+    fs::remove_file(pid.join("environ")).unwrap();
+    stat(0x0020_0000);
+    assert!(
+        super::scan_hygiene_processes(root.path(), Instant::now() + Duration::from_secs(1)).is_ok()
+    );
+    stat(0);
+    assert!(
+        super::scan_hygiene_processes(root.path(), Instant::now() + Duration::from_secs(1))
+            .is_err()
+    );
+}

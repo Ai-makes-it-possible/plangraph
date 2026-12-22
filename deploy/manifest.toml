@@ -137,7 +137,7 @@ first_run = "systemctl --user start pg-five-numbers.service exits 0 and publishe
 name = "pg-disk-hygiene"
 files = ["pg-disk-hygiene.service", "pg-disk-hygiene.timer"]
 hosts = ["all"]
-env_files = ["plangraph.env", "host-link.env", "disk-hygiene-service.env|disk-hygiene.env"]
+env_files = ["plangraph.env", "host-link.env", "hand-writer-reaper.env", "disk-hygiene-service.env|disk-hygiene.env"]
 env_family = "disk-hygiene"
 first_run = "pg-disk-hygiene --repo REPO --root WORKTREES --pins PINS (dry run) lists candidates, then the service exits 0"
 
@@ -145,7 +145,7 @@ first_run = "pg-disk-hygiene --repo REPO --root WORKTREES --pins PINS (dry run) 
 name = "pg-disk-pressure"
 files = ["pg-disk-pressure.service", "pg-disk-pressure.timer"]
 hosts = ["all"]
-env_files = ["plangraph.env", "host-link.env", "disk-hygiene-service.env|disk-hygiene.env"]
+env_files = ["plangraph.env", "host-link.env", "hand-writer-reaper.env", "disk-hygiene-service.env|disk-hygiene.env"]
 env_family = "disk-hygiene"
 first_run = "pg-disk-pressure.timer is active and the first sample records build admission state"
 

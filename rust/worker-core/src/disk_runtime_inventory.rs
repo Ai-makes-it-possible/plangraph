@@ -160,8 +160,14 @@ fn hygiene_reader_exit(output: &std::process::Output) -> io::Error {
     ))
 }
 
-/// Identify the live process, treating exited tasks that still have a PID as gone.
-fn start_time(pid: &Path) -> io::Result<Option<u64>> {
+pub(crate) struct ProcStat {
+    pub(crate) state: u8,
+    pub(crate) parent: u32,
+    pub(crate) started: u64,
+}
+
+/// Read the identity and parent of a live userspace task from its proc entry.
+pub(crate) fn process_stat(pid: &Path) -> io::Result<Option<ProcStat>> {
     let stat = match fs::read(pid.join("stat")) {
         Ok(stat) => stat,
         Err(error) if vanished(&error) => return Ok(None),
@@ -172,14 +178,40 @@ fn start_time(pid: &Path) -> io::Result<Option<u64>> {
         .map_err(|_| invalid_inventory())?
         .split_ascii_whitespace();
     // An unreaped zombie has no cwd, descriptors or environment to protect.
-    if matches!(fields.next(), Some("Z" | "X" | "x")) {
+    let state = fields
+        .next()
+        .filter(|field| field.len() == 1)
+        .ok_or_else(invalid_inventory)?
+        .as_bytes()[0];
+    if matches!(state, b'Z' | b'X' | b'x') {
         return Ok(None);
     }
-    fields
-        .nth(18)
+    let parent = fields
+        .next()
         .and_then(|field| field.parse().ok())
-        .map(Some)
-        .ok_or_else(invalid_inventory)
+        .ok_or_else(invalid_inventory)?;
+    // Linux PF_KTHREAD from field 9 of /proc/PID/stat.
+    let flags = fields
+        .nth(4)
+        .and_then(|field| field.parse::<u32>().ok())
+        .ok_or_else(invalid_inventory)?;
+    if flags & 0x0020_0000 != 0 {
+        return Ok(None);
+    }
+    let started = fields
+        .nth(12)
+        .and_then(|field| field.parse().ok())
+        .ok_or_else(invalid_inventory)?;
+    Ok(Some(ProcStat {
+        state,
+        parent,
+        started,
+    }))
+}
+
+/// Identify the live userspace process, ignoring kernel threads and exited tasks.
+fn start_time(pid: &Path) -> io::Result<Option<u64>> {
+    Ok(process_stat(pid)?.map(|stat| stat.started))
 }
 
 /// Collect process paths with the same bounded walk for both readers and all fallbacks.

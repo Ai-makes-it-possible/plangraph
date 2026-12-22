@@ -75,6 +75,7 @@ fn round2_protections_published_after_ranking_are_seen_before_removal() {
             tmp.path(),
             &units,
             vec![],
+            &[],
             &budget,
             Duration::ZERO,
             inventory,

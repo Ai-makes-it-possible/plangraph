@@ -107,17 +107,22 @@ impl Fixture {
 
     /// Run fast checks with the fixture interpreter and a checkout-specific Cargo pool.
     pub(super) fn run(&self, base: &str) -> Output {
+        self.command(base).output().unwrap()
+    }
+
+    /// Build the fixture invocation so a test can supply a controlled forge on PATH.
+    pub(super) fn command(&self, base: &str) -> std::process::Command {
         let pytest = install_pytest_fixture(self.cargo_cache.path());
-        fast_checks_with_fixture_target(&self.cargo_cache.path().join("target"))
+        let mut command = fast_checks_with_fixture_target(&self.cargo_cache.path().join("target"));
+        command
             .current_dir(self.dir.path())
             .args(["fast-checks", "--base", base])
             .env("PLANGRAPH_PYTHON", pytest)
             .env("PLANGRAPH_STATE_DIR", self.cargo_cache.path().join("state"))
             .env("AUTOOS_CTX_HARD", "1")
             .env("CLAUDE_JOB_DIR", "fixture")
-            .env("CLASS_SEARCH_BASE", "outer checkout base")
-            .output()
-            .unwrap()
+            .env("CLASS_SEARCH_BASE", "outer checkout base");
+        command
     }
 
     fn commit_result(&self, result: &str) -> String {

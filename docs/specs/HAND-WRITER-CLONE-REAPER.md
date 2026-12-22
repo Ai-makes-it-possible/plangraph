@@ -48,3 +48,18 @@ The existing approval-based linked-worktree, quarantine and remote-branch workfl
 ## Acceptance
 
 Run the card check and verify the Rust fixture summaries and kept-path reasons. The deploy observation uses the existing timer journal. [deploy/systemd/pg-worktree-sweep.timer:4–6]
+
+## Workstation follow-up at 8dd021459
+
+D-7353 separates ownership of source removal from ordinary cache hygiene.
+Disk hygiene discovers only `rust/target` beneath direct standalone
+checkouts of configured hand-writer roots. The candidate uses the checkout
+as its process and pin scope, validates that Git ignores the entire tagged
+target, and uses the normal lease, mount and age checks. After six idle
+hours the cache is eligible in periodic maintenance, or after 30 idle
+minutes under pressure. Neither pull state nor publication is needed to
+prove this cache rebuildable. The scheduled source reaper retains the
+terminal-PR, publication and operator-apply requirements above.
+
+Test through the disk-hygiene invocation with a busy sibling, a fresh target
+and an idle target. Include a planted idle target in the workstation drill.
