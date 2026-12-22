@@ -6,9 +6,10 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use super::selection::{docs_only, KEYS, SUITES};
+use super::selection::SUITES;
+use pg_worker_core::ci_docs_only::{failure, verdict as docs_only_verdict};
 
-pub(super) const ALWAYS: [&str; 4] = ["scrub", "file-size", "new-code-lang", "changelog-docs"];
+pub(super) use pg_worker_core::ci_docs_only::ALWAYS;
 const FOLLOWERS: [(&str, &str); 1] = [("rust-test", "rust")];
 
 const REPOSITORY_GUARDS: &[&[&str]] = &[
@@ -166,54 +167,6 @@ pub(super) fn reused(outputs: &Value) -> bool {
             .as_str()
             .is_some_and(|text| DISPATCH_EVIDENCE.is_match(text))
         && SUITES.into_iter().all(|suite| outputs[suite] == "false")
-}
-
-/// Verify the selector's coordinates and require the always-on policy checks on the docs-only path.
-pub(super) fn docs_only_verdict(
-    root: &Path,
-    needs: &Value,
-    event: &str,
-    base: &str,
-    head: &str,
-) -> Result<(), String> {
-    let outputs = &needs["select"]["outputs"];
-    if outputs["base"] != base
-        || outputs["docs-only-head"] != head
-        || !docs_only(root, event, base, head)
-    {
-        return Err(format!(
-            "docs-only selection is unverified for {head} against {base}"
-        ));
-    }
-    if KEYS
-        .into_iter()
-        .chain([
-            "affected",
-            "tested",
-            "duplicate",
-            "evidence",
-            "rust-packages",
-            "windows-required",
-        ])
-        .any(|key| {
-            outputs[key]
-                .as_str()
-                .is_some_and(|value| !value.is_empty() && value != "false")
-        })
-    {
-        return Err("docs-only selection also requested other suites or reuse".into());
-    }
-    for name in std::iter::once("select").chain(ALWAYS) {
-        if needs[name]["result"] != "success" {
-            return Err(failure(name, &needs[name]));
-        }
-    }
-    for (name, job) in needs.as_object().ok_or("bad needs json")? {
-        if job["result"] != "success" && job["result"] != "skipped" {
-            return Err(failure(name, job));
-        }
-    }
-    Ok(())
 }
 
 /// Return every required job whose result fails to establish coverage.

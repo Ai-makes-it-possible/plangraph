@@ -2,77 +2,15 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use pg_worker_core::git::git_bytes;
+pub(super) use pg_worker_core::ci_docs_only::{KEYS, SUITES};
 use regex::Regex;
 
 use super::inputs::{contains as rust_input, worker_input};
-use super::is_full_sha;
 use crate::deploy_manifest::scan::UNIT_EXTENSIONS;
-
-pub(super) const SUITES: [&str; 6] = [
-    "pytest",
-    "pytest-postgres",
-    "rust",
-    "rust-worker",
-    "rust-spike",
-    "browser",
-];
-
-pub(super) const KEYS: [&str; 7] = [
-    "pytest",
-    "pytest-postgres",
-    "rust",
-    "rust-worker",
-    "rust-spike",
-    "browser",
-    "full",
-];
 
 const PYTHON: [&str; 4] = ["src/", "tests/", "tools/", "vendor/"];
 static SKILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^skills/(?:.+\.md|[^/]+/evals/evals\.json)\z").unwrap());
-static DOCS_ONLY: LazyLock<(Regex, Regex)> = LazyLock::new(|| {
-    let (allowed, denied) = include_str!("docs-only.patterns")
-        .trim_end()
-        .split_once('\n')
-        .unwrap();
-    (Regex::new(allowed).unwrap(), Regex::new(denied).unwrap())
-});
-
-/// Check the event's committed range against the workflow's file rules and Rust inputs.
-pub(super) fn docs_only(root: &Path, event: &str, base: &str, head: &str) -> bool {
-    if ![base, head].into_iter().all(is_full_sha) {
-        return false;
-    }
-    let range = match event {
-        "pull_request" => format!("{base}...{head}"),
-        "merge_group" => format!("{base}..{head}"),
-        _ => return false,
-    };
-    let diff = [
-        "diff",
-        "--name-only",
-        "-z",
-        "--no-ext-diff",
-        "--ignore-submodules=none",
-        "--no-renames",
-        &range,
-        "--",
-    ];
-    let (allowed, denied) = &*DOCS_ONLY;
-    git_bytes(root, &diff).is_ok_and(|diff| {
-        !diff.is_empty()
-            && std::str::from_utf8(&diff).is_ok_and(|paths| {
-                paths.split_terminator('\0').all(|path| {
-                    !path.bytes().any(|byte| byte.is_ascii_control())
-                        && allowed.is_match(path)
-                        && !denied.is_match(path)
-                        && !rust_input(path)
-                })
-            })
-    })
-}
-
 /// Normalize path separators and redundant leading relative markers.
 fn normalize(path: &str) -> String {
     let path = path.replace('\\', "/");

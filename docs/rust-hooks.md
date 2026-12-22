@@ -391,6 +391,8 @@ The checker accepts `--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` to
 evaluate the same ancestry policy with files. An empty folded-heads or
 working-directory argument uses no folded parts or the current directory.
 The commit gate reports snapshot refusals alongside trailer violations.
+Local spec-only changes run the changelog and spec skill-link checks used by
+the spec-only CI path.
 
 The exact destinations `refs/heads/beta` and `refs/heads/beta-2` require the
 [land driver's candidate admission](landing-train.md#beta-push-admission).

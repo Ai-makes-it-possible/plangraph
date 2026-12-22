@@ -1,13 +1,6 @@
 //! Repository files read by Rust builds or tests.
 
-const REGISTRY: &str = include_str!("rust-inputs.txt");
-
-/// Read the same path patterns that the workflow checks before building Rust.
-fn registered() -> impl Iterator<Item = &'static str> {
-    REGISTRY
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-}
+use pg_worker_core::ci_docs_only::{registered, registered_input};
 
 /// Match an explicit standalone worker input.
 pub(super) fn worker_input(path: &str) -> bool {
@@ -19,18 +12,7 @@ pub(super) fn worker_input(path: &str) -> bool {
 /// Match explicit Rust inputs, including glob stars that span directory separators.
 pub(super) fn contains(path: &str) -> bool {
     pg_worker_core::writer_docs_map::is_policy_path(path)
-        || registered().any(|line| {
-            let pattern = line.strip_prefix("worker ").unwrap_or(line);
-            if let Some(prefix) = pattern.strip_suffix("/**") {
-                path.strip_prefix(prefix)
-                    .is_some_and(|tail| tail.starts_with('/'))
-            } else if let Some((prefix, suffix)) = pattern.split_once('*') {
-                path.strip_prefix(prefix)
-                    .is_some_and(|tail| tail.ends_with(suffix))
-            } else {
-                path == pattern
-            }
-        })
+        || registered_input(path)
         || (path.starts_with("deploy/") && crate::deploy_manifest::scan::is_unit_name(path))
 }
 

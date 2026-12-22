@@ -103,15 +103,20 @@ jobs:
           configure-cache: 'false'
       - name: Build the base CI policy
         if: steps.docs-only.outputs.head == ''
-        env: &base-ci-policy-env
+        env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: &base-ci-policy |
           set -euo pipefail
           if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:rust/plangraph-cli/src/ci_select/mod.rs"; then
             source=$(mktemp -d "$RUNNER_TEMP/ci-base.XXXXXX")
             git archive "$BASE_SHA" | tar -xf - -C "$source"
-            (cd "$source" && cargo build --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph)
-            echo "CI_BASE_POLICY=$source/rust/target/debug/plangraph" >> "$GITHUB_ENV"
+            if [ -n "${DOCS_ONLY_HEAD:-}" ] && git cat-file -e "$BASE_SHA:rust/pg-policy/src/ci_docs_only.rs"; then
+              (cd "$source" && cargo build --quiet --locked --manifest-path rust/Cargo.toml -p pg-policy --bin pg-policy)
+              echo "CI_BASE_DOCS_POLICY=$source/rust/target/debug/pg-policy" >> "$GITHUB_ENV"
+            else
+              (cd "$source" && cargo build --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph)
+              echo "CI_BASE_POLICY=$source/rust/target/debug/plangraph" >> "$GITHUB_ENV"
+            fi
           fi
       - id: spike-runner
         name: Resolve the merge-queue Rust replay runner
@@ -278,7 +283,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
       - env:
-          FILESIZE_REQUIRE_BASE: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1' }}
+          FILESIZE_REQUIRE_BASE: ${{ github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1' }}
         run: python3 tools/check_file_size.py
 
   # D-4691: added production source must be Rust unless explicitly allowlisted.
@@ -293,7 +298,7 @@ jobs:
         with: {fetch-depth: 0}
       - uses: ./.github/actions/setup-rust
       - env:
-          NEWCODE_BASE: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1' }}
+          NEWCODE_BASE: ${{ github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1' }}
         run: python3 tools/check_new_code_lang.py
       # The two checks of ci-gate that used to run after every suite run here, beside them (this job is short, has
       # the full history and the Rust toolchain). ci-gate needs this job and fails when it fails; its own steps for
@@ -353,11 +358,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
+      - name: Check spec skill links
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.select.outputs.base != ''
+        env:
+          SPEC_BASE: ${{ needs.select.outputs.base }}
+        run: |
+          if git diff --quiet "$SPEC_BASE" HEAD -- docs/specs/; then exit 0; else test "$?" -eq 1; fi
+          python3 tests/test_skill_mcpsetup_split.py McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files
       - uses: ./.github/actions/setup-rust
         with:
           configure-cache: 'false'
       - uses: actions/cache/restore@v4
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && needs.select.outputs.docs-only-head == '' }}
         with: *pr-rust-cache
       - name: Fetch main for a manual dispatch
         if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -366,8 +378,9 @@ jobs:
           CHANGELOG_BASE: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event.merge_group.base_sha || '' }}
           DOCS_ONLY_BASE: ${{ needs.select.outputs.docs-only-head != '' && needs.select.outputs.base || '' }}
         run: |
-          export CHANGELOG_BASE="${DOCS_ONLY_BASE:-$CHANGELOG_BASE}"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+          if [ -n "$DOCS_ONLY_BASE" ]; then
+            export CHANGELOG_BASE="$DOCS_ONLY_BASE"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             exec cargo run --locked --quiet --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci repository-guards
           fi
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
@@ -1791,7 +1804,9 @@ jobs:
         with: *ci-policy-toolchain
       - name: Build the base CI policy
         if: *run-suites
-        env: *base-ci-policy-env
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          DOCS_ONLY_HEAD: ${{ needs.select.outputs.docs-only-head }}
         run: *base-ci-policy
       - name: Reuse completed full PR gate
         if: ${{ needs.select.outputs.duplicate != '' }}
@@ -1817,11 +1832,14 @@ jobs:
           args=(--needs "$NEEDS_JSON" --event "$EVENT"
             --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS")
           if [ -n "${SELECT_DOCS_ONLY_HEAD:-}" ]; then
-            if [ -z "${CI_BASE_POLICY:-}" ]; then
+            if [ -n "${CI_BASE_DOCS_POLICY:-}" ]; then
+              "$CI_BASE_DOCS_POLICY" --docs-only-gate "$EVENT" "$BASE_SHA" "$HEAD_SHA" "$NEEDS_JSON"
+            elif [ -n "${CI_BASE_POLICY:-}" ]; then
+              "$CI_BASE_POLICY" ci gate "${args[@]}" --base "$BASE_SHA" --head "$HEAD_SHA"
+            else
               echo 'ci-gate: docs-only selection requires the base CI policy' >&2
               exit 1
             fi
-            "$CI_BASE_POLICY" ci gate "${args[@]}" --base "$BASE_SHA" --head "$HEAD_SHA"
             exit 0
           fi
           if [ -n "${CI_BASE_POLICY:-}" ]; then

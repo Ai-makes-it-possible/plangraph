@@ -39,8 +39,10 @@ skips `select`.
 `plangraph ci repository-guards` runs from the repository root. It runs the CI
 selector input tests, executable-fixture tests, changelog and docs-map policy,
 and the `SPAWNER.md` size and prompt-rules test. The `changelog-docs` job invokes
-the command on PR test runs, including docs-only changes and full-result reuse.
-It restores the same Rust build cache as the PR migration check.
+the command and restores the PR migration cache on regular PRs. Spec-only
+PRs and merge groups use the native changelog check directly. Changes under
+`docs/specs/` also run the tree-wide skill link test through `changelog-docs`
+and local `plangraph fast-checks`.
 `ci-gate` requires that job's success independently of affected suite selection.
 Each Cargo test guard must report at least one passing test.
 
@@ -65,12 +67,14 @@ before the shortcut is available. The workflow reads the registry that the
 Rust selector embeds. The Rust input inventory test requires registration
 for files embedded by Rust sources, including spec cards that a test reads
 with `include_str!`.
-Registry entries can be literal paths, use one `*`, or end in `/**` after a
-literal directory prefix. Entries prefixed with `worker ` use literal paths.
-The base-pinned Rust gate receives the event's base and head as `--base` and
-`--head`, recomputes the classification, and checks the selector's recorded
-coordinates and the always-on policy results. PR commit trailers are checked
-in `new-code-lang` with a fallback in `ci-gate`.
+Registry entries support literal paths, one `*`, or a literal prefix ending
+in `/**`. Entries prefixed with `worker ` use literal paths.
+The docs-only verdict builds `pg-policy` from the event base and calls
+`--docs-only-gate EVENT BASE HEAD NEEDS_JSON`. The command recomputes the
+classification and checks the selector coordinates and always-on results.
+Older bases use their existing `plangraph ci gate` command. A failed build
+or verdict from a base with the new command fails the gate. PR commit trailers
+are checked in `new-code-lang` with a fallback in `ci-gate`.
 
 ### Event-based suite selection
 

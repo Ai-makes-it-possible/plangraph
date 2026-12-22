@@ -167,6 +167,7 @@ pub(super) fn require_train(root: &Path) -> Result<()> {
 }
 
 impl Gate {
+    /// Plan the checkout's ordinary gates and the tree-wide check triggered by specification edits.
     pub(super) fn plan(
         &self,
         root: &Path,
@@ -178,6 +179,16 @@ impl Gate {
             Self::Selector => {
                 let (selection, mut steps) = selector::plan(root, base, paths, train)?;
                 steps.splice(0..0, super::nextest::step_for(root, &selection, paths));
+                if paths.iter().any(|path| path.starts_with("docs/specs/")) {
+                    steps.push(step(
+                        "spec-skill-links",
+                        &[
+                            "python3",
+                            "tests/test_skill_mcpsetup_split.py",
+                            "McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files",
+                        ],
+                    ));
+                }
                 (selection, steps, None)
             }
             Self::Declared(oid) => {
@@ -221,4 +232,36 @@ fn declared_step(root: &Path, base: &str, oid: &str) -> Result<(Step, TempDir)> 
 #[cfg(not(unix))]
 fn declared_step(_root: &Path, _base: &str, _oid: &str) -> Result<(Step, TempDir)> {
     Err(format!("{DECLARATION} requires Unix executable support"))
+}
+
+/// Spec edits exercise their tree-wide link guard without enabling a test suite.
+#[test]
+fn spec_changes_run_the_skill_link_guard_in_local_fast_checks() {
+    let root = tempfile::tempdir().unwrap();
+    let selector = root.path().join(CI_POLICY_SOURCE);
+    std::fs::create_dir_all(selector.parent().unwrap()).unwrap();
+    std::fs::write(selector, "").unwrap();
+    let plan = Gate::Selector
+        .plan(
+            root.path(),
+            "base",
+            &["docs/specs/example.card.yaml".into()],
+            false,
+        )
+        .unwrap();
+    let guard = plan
+        .steps
+        .iter()
+        .find(|step| step.label == "spec-skill-links");
+    assert_eq!(
+        guard.unwrap().args,
+        [
+            "python3",
+            "tests/test_skill_mcpsetup_split.py",
+            "McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files",
+        ]
+    );
+    assert!(plan.steps.iter().any(|step| step.label == "changelog-docs"));
+    assert!(!plan.steps.iter().any(Step::is_test));
+    assert!(!plan.steps.iter().any(|step| step.label == "affected-tests"));
 }
