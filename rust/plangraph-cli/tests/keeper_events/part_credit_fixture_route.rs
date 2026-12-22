@@ -1,5 +1,5 @@
 //! Drive the real split-review producer and Keeper against disposable services.
-use super::fixture::{copy_runtime, git, Keeper};
+use super::fixture::{copy_runtime, fixture_base, git, Keeper};
 #[path = "../../../test_support/review_registry.rs"]
 mod review_registry;
 #[path = "../../../test_support/spawnd_socket.rs"]
@@ -252,6 +252,34 @@ fn split(
         .as_str()
         .unwrap_or_else(|| panic!("{reply}"));
     serde_json::from_str(text).unwrap()
+}
+
+/// The detached review checkout inherits the base commit's artifact ignore rule.
+#[test]
+fn routed_checkout_ignores_the_patch_artifact() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let checkout = tmp.path().join("checkout");
+    let base = fixture_base(&repo, true);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            checkout.to_str().unwrap(),
+            &base,
+        ],
+    );
+    git(
+        &checkout,
+        &[
+            "check-ignore",
+            "--quiet",
+            "--",
+            "out/plangraph-review-fixture.patch",
+        ],
+    );
 }
 
 /// Check the stored exact source runs across one negative and one independently accepted item.

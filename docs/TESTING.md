@@ -354,6 +354,8 @@ answer one real failure.
    resource from a private tempdir. Example: pg-spawnd/src/transport_unix.rs:221
    `concurrent_bind_cannot_replace_live_socket` pins an inode number that the
    filesystem reuses after remove and bind.
+   The Linux idle-target sweep fixture isolates its process so sibling tests
+   cannot recycle descriptors while it scans `/proc/self/fd`.
 7. A test that spawns a child process asserts the child's stderr in the failure
    message and has a deadline that scales with load. Example:
    pg-spawnd/tests/mimo_output_cap.rs:46 prints the child's stderr only after the
@@ -460,8 +462,9 @@ The retry admission test passes a registry of separate disposable Git roots
 through the real attempt transition. It covers scoped enrollment, a changed
 repository, and the persisted hold when neither checkout is registered.
 The routed review fixtures validate their disposable host registries before
-starting the daemon. Checked split verdict fixtures supply the exact reviewed
-head and terminal serving metadata through the harness stream.
+starting the daemon. The Keeper fixture inherits the repository's patch ignore
+rule from its base commit. Checked split verdict fixtures supply the exact
+reviewed head and terminal serving metadata through the harness stream.
 The checked owner and routed Keeper fixtures create an owner-only socket
 directory within their temporary root. When startup fails, the connection
 wait reports the daemon's captured stderr. The fixtures also print it if a

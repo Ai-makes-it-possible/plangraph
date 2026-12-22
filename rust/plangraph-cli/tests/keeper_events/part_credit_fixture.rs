@@ -54,10 +54,7 @@ impl Keeper {
         getrandom::fill(&mut nonce).unwrap();
         let schema = format!("part_credit_{}", u64::from_le_bytes(nonce));
         let repo = root.path().join("repo");
-        fs::create_dir(&repo).unwrap();
-        git(&repo, &["init", "-b", "main", "-q"]);
-        git(&repo, &["commit", "--allow-empty", "-qm", "fixture base"]);
-        let base = git(&repo, &["rev-parse", "HEAD"]);
+        let base = fixture_base(&repo, routed);
         git(&repo, &["checkout", "-qb", "review"]);
 
         if routed {
@@ -359,6 +356,22 @@ fn start_daemon(
         .stderr(log)
         .spawn()
         .unwrap()
+}
+
+/// Initialize the common base used by the Keeper fixture and its detached worktree.
+pub(super) fn fixture_base(repo: &Path, routed: bool) -> String {
+    fs::create_dir(repo).unwrap();
+    git(repo, &["init", "-b", "main", "-q"]);
+    if routed {
+        fs::write(
+            repo.join(".gitignore"),
+            include_str!("../../../../.gitignore"),
+        )
+        .unwrap();
+        git(repo, &["add", ".gitignore"]);
+    }
+    git(repo, &["commit", "--allow-empty", "-qm", "fixture base"]);
+    git(repo, &["rev-parse", "HEAD"])
 }
 
 /// Run Git inside the fixture repository with its isolated identity.
