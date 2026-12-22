@@ -190,6 +190,7 @@ monotonic age in seconds, executable basename and proven run ID for each candida
 Review those rows before setting `PG_ENDED_RUN_PROCESS_APPLY=1` on the host.
 The process gate is independent of filesystem apply. An incomplete process pass
 is logged and the service continues with filesystem hygiene.
+A process that started after the uptime was read has the age 0.
 
 An ended local run requires a terminal record, departed writer identities and
 a verified process group. Live or resumable records, checkout ownership
