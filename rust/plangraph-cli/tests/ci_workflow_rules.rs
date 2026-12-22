@@ -10,6 +10,9 @@ use std::process::Command;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/one_build.rs"]
+mod one_build;
 #[path = "ci_workflow_rules/pull_request.rs"]
 mod pull_request;
 #[path = "ci_workflow_rules/pytest_selection.rs"]
@@ -165,18 +168,14 @@ fn every_job_is_in_the_needs_of_ci_gate_except_the_optional_one() {
 fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
     let wf = workflow();
     let gate = needs(&wf, "ci-gate");
-    for name in ["scrub", "file-size", "new-code-lang"] {
-        assert!(gate.iter().any(|id| id == name), "{name}");
-        let job = &jobs(&wf)[name];
-        assert_eq!(job["needs"], "select");
-        assert_eq!(
-            job["if"],
-            "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
-        );
-    }
-    assert!(gate.iter().any(|id| id == "changelog-docs"));
-    assert!(!jobs(&wf).contains_key("early-policy"));
+    assert!(gate.iter().any(|id| id == "new-code-lang"));
     let policy = &jobs(&wf)["new-code-lang"];
+    assert_eq!(policy["needs"], "select");
+    assert_eq!(
+        policy["if"],
+        "${{ !cancelled() && needs.select.result != 'skipped' && (github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}"
+    );
+    assert!(!jobs(&wf).contains_key("early-policy"));
     for step in [
         "Commit trailers (base-pinned checker)",
         "Require MIGRATION on a keeper schema rise",
@@ -184,13 +183,13 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         assert!(step_named(policy, step).is_some(), "{step}");
     }
     for (job, var, base) in [
-        ("file-size", "FILESIZE_REQUIRE_BASE", "github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1'"),
-        ("changelog-docs", "CHANGELOG_BASE", "github.event.before || github.event.merge_group.base_sha || ''"),
+        ("new-code-lang", "FILESIZE_REQUIRE_BASE", "github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1'"),
+        ("new-code-lang", "CHANGELOG_BASE", "github.event.before || github.event.merge_group.base_sha || ''"),
     ] {
         let steps = steps(&jobs(&wf)[job]);
         assert_eq!(steps[0]["with"]["fetch-depth"], 0);
         let env = steps.iter().find_map(|step| step["env"][var].as_str()).unwrap();
-        let queue_base = if job == "file-size" { "github.event.merge_group.base_sha || " } else { "" };
+        let queue_base = if var == "FILESIZE_REQUIRE_BASE" { "github.event.merge_group.base_sha || " } else { "" };
         assert_eq!(env, format!("${{{{ {queue_base}github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.outputs.base || github.event_name == 'push' && github.event.before != '{}' && {base} }}}}", "0".repeat(40)));
     }
 }
@@ -215,12 +214,12 @@ fn docs_only_skips_build_steps_and_readme_container() {
     ] {
         assert_eq!(step["if"], "steps.docs-only.outputs.head == ''");
     }
-    assert_eq!(jobs["readme-clean"]["needs"], "select");
+    assert_eq!(jobs["readme-clean"]["needs"], json!(["select", "helper"]));
     assert!(jobs["readme-clean"]["if"]
         .as_str()
         .unwrap()
         .contains("needs.select.outputs.docs-only-head == ''"));
-    let spec_guard = step_named(&jobs["changelog-docs"], "Check spec skill links").unwrap();
+    let spec_guard = step_named(&jobs["new-code-lang"], "Check spec skill links").unwrap();
     assert!(spec_guard["run"]
         .as_str()
         .unwrap()
@@ -342,7 +341,6 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
     let expected = [
         "pytest",
         "rust",
-        "rust-lint",
         "rust-cross",
         "rust-test",
         "rust-worker",

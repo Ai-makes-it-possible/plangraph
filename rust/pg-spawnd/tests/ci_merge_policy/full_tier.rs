@@ -176,7 +176,6 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
     });
     let expected = BTreeMap::from([
         "helper/if",
-        "new-code-lang/steps/actions/cache/restore@v4/if",
         "new-code-lang/steps/Require MIGRATION on a keeper schema rise/if",
         "pytest/strategy/matrix/include",
         "pytest/steps/Check nonempty selection/with/command",
@@ -332,7 +331,8 @@ fn postgres_archive_limits_shards_to_integration_and_lifecycle_tests() {
         assert!(command.contains(argument), "{argument}: {command}");
     }
     assert_eq!(fields["pytest-postgres/needs/1"], "postgres-fixtures");
-    assert_eq!(fields["postgres-fixtures/if"], fields["pytest-postgres/if"]);
+    let shards = fields["pytest-postgres/if"].replace("${{ !cancelled() && ", "");
+    assert!(shards == format!("{} }}}}", fields["postgres-fixtures/if"]));
     for (step, shard, seconds, package) in [
         ("Keeper", "0", "705", "plangraph-cli"),
         ("Spawner", "1", "585", "pg-spawnd"),

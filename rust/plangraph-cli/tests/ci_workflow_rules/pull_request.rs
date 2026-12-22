@@ -5,10 +5,8 @@ use super::{jobs, needs, step_named, steps, workflow};
 fn repository_guards_gate_pull_requests_without_affected_rust() {
     let wf = workflow();
     let jobs = jobs(&wf);
-    assert!(needs(&wf, "ci-gate")
-        .iter()
-        .any(|id| id == "changelog-docs"));
-    let guard = &jobs["changelog-docs"];
+    assert!(needs(&wf, "ci-gate").iter().any(|id| id == "new-code-lang"));
+    let guard = &jobs["new-code-lang"];
     assert_eq!(guard["needs"], "select");
     assert_eq!(guard["if"], "${{ !cancelled() && needs.select.result != 'skipped' && (github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}");
     let invocation = steps(guard)
@@ -19,7 +17,7 @@ fn repository_guards_gate_pull_requests_without_affected_rust() {
                 .is_some_and(|run| run.contains("ci repository-guards"))
         })
         .expect("PR guard job invokes the Rust guard set");
-    assert!(invocation["if"].is_null());
+    assert_eq!(invocation["if"], "${{ !cancelled() }}");
     assert!(invocation["run"]
         .as_str()
         .unwrap()
@@ -30,7 +28,7 @@ fn repository_guards_gate_pull_requests_without_affected_rust() {
     assert_eq!(check["env"]["EVENT"], "${{ github.event_name }}");
     let script = check["run"].as_str().unwrap();
     let requirement = script
-        .find("if [ \"$EVENT\" = pull_request ]; then require changelog-docs; fi")
+        .find("if [ \"$EVENT\" = pull_request ]; then require new-code-lang; fi")
         .unwrap();
     assert!(requirement < script.find("[ -n \"$DUPLICATE\" ]").unwrap());
     assert!(script.contains("[ -n \"$DUPLICATE\" ]; then exit \"$status\""));

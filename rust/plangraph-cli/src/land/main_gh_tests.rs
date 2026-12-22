@@ -19,7 +19,7 @@ fn the_matrix_file_names_every_job_of_the_workflow() {
         // The README container job is not required: no tier lists it.
         .filter(|name| name != README_JOB && !matrix.optional.contains(name))
         .collect();
-    assert!(names.len() >= 10, "{names:?}");
+    assert!(names.len() >= 9, "{names:?}");
     for tier in ["self", "hosted"] {
         for name in &names {
             assert!(

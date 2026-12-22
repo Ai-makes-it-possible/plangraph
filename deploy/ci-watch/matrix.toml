@@ -4,10 +4,7 @@
 # Rust test land::main_gh_tests keeps this equal to .github/workflows/tests.yml.
 [self]
 "Select suites for this change" = "select"
-"Public scrub: no private names or secrets" = "scrub"
-"File size limit (400 lines)" = "file-size"
-"New code is Rust" = "new-code-lang"
-"Changelog fragment and docs" = "changelog-docs"
+"Checks: scrub, file size, new code, changelog, docs, Rust lint" = "new-code-lang"
 "Python tests, general (shard 1 of 4)" = "python"
 "Python tests, general (shard 2 of 4)" = "python"
 "Python tests, general (shard 3 of 4)" = "python"
@@ -19,7 +16,6 @@
 "Python tests, Postgres keeper: contract and storage (shard 4 of 4)" = "postgres"
 "Fleet projection helper (one release build)" = "helper"
 "UI tests in headless Chromium" = "browser"
-"Rust lint: fmt and clippy" = "rust"
 "Rust cross check and doc tests" = "rust"
 "Rust workspace on Linux: fmt, clippy, tests" = "rust"
 "Rust workspace tests (shard 1 of 3)" = "rust"
@@ -33,10 +29,7 @@
 
 [hosted]
 "Select suites for this change" = "select"
-"Public scrub: no private names or secrets" = "scrub"
-"File size limit (400 lines)" = "file-size"
-"New code is Rust" = "new-code-lang"
-"Changelog fragment and docs" = "changelog-docs"
+"Checks: scrub, file size, new code, changelog, docs, Rust lint" = "new-code-lang"
 "Python tests, general (shard 1 of 4)" = "python"
 "Python tests, general (shard 2 of 4)" = "python"
 "Python tests, general (shard 3 of 4)" = "python"
@@ -48,7 +41,6 @@
 "Python tests, Postgres keeper: contract and storage (shard 4 of 4)" = "postgres"
 "Fleet projection helper (one release build)" = "helper"
 "UI tests in headless Chromium" = "browser"
-"Rust lint: fmt and clippy" = "rust"
 "Rust cross check and doc tests" = "rust"
 "Rust workspace on Linux: fmt, clippy, tests" = "rust"
 "Rust workspace tests (shard 1 of 3)" = "rust"
@@ -62,10 +54,7 @@
 
 [fast]
 "Select suites for this change" = "select"
-"Public scrub: no private names or secrets" = "scrub"
-"File size limit (400 lines)" = "file-size"
-"New code is Rust" = "new-code-lang"
-"Changelog fragment and docs" = "changelog-docs"
+"Checks: scrub, file size, new code, changelog, docs, Rust lint" = "new-code-lang"
 "ci-gate" = "ci-gate"
 
 # Transitional jobs for runs whose comparison base still uses the Python gate.

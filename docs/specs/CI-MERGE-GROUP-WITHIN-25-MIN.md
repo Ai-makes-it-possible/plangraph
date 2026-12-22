@@ -84,3 +84,47 @@ Queue admission authority, quarantine enrollment, PR full-reuse policy and Windo
 Run the card's exact Rust selectors, each with its own no-tests failure, and confirm all thirteen test rows execute. Record first-slice hosted timing proof, the approved Gate-Edit, the rollout order and each green same-repository canary before queue routing uses its runner. Establish baseline and after windows in UTC. Retain raw queue and Actions queries with attempt identity, timing, job outcomes and coverage, and use the same class rules for the before and after windows.
 
 Starting at the predeclared first rollout attempt, retain all ten consecutive merge groups against main, including cancelled, failed and recreated attempts. Verify queue-entry and merge timestamps for every associated PR from a durable queue observation and the GitHub merge record. Use Actions timestamps for individual jobs and report created-to-merged separately. Charge repeat attempts to the original PR's time in queue. A missing timestamp or unmerged candidate cannot count as success. Require both classes in the sample, every code PR within 25 minutes, every text/index PR within 10 minutes, select job under 2 minutes and every Keeper shard under 8 minutes. Text/index attempts run only the required guard and gate jobs. Record elapsed time from last required predecessor completion to gate start and finish, with no policy build after the predecessors complete. Keep red diagnostics and any unavailable timing in the evidence. Demonstrate the fail-pass report to the correct item in a controlled hosted attempt outside the timed sample when the sample contains no eligible failure. Require merged and CI green.
+
+## Slice K2 and K4: one build per artifact, few small jobs
+
+Jobs that compile the head (all use `--locked` unless noted; dev and test share one Cargo profile).
+
+| Job | Builds, profile, features and flags | After this slice |
+| --- | --- | --- |
+| `select` | `plangraph-cli --bin plangraph`, dev, default features | unchanged (base-policy slice) |
+| `new-code-lang` and the four jobs merged into it | `pg-policy` (dev). PRs: `plangraph` plus the repository guard tests (dev), Clippy `--all-targets -D warnings` (check) | one job, one checkout |
+| `helper` | release, `pg-spawnd`, `plangraph`, `pg-policy`, `libpg_spawnd.so`, `-j 4` | states the SHA-256 |
+| `readme-clean` | the same release build again, `-j 2` | takes the helper |
+| `pytest` (4 shards) | `pg-policy`, dev, in every shard | takes the helper's `pg-policy` |
+| `pytest-postgres` shard 0 | `pg-telemetry --test postgres`, test, `-j 2` | unchanged |
+| `postgres-fixtures` | nextest archive, profile `postgres`, three crates, named test targets, workspace paths | states the SHA-256 |
+| `rust` | `pg-jail`, `pg-spawnd --lib` (dev), nextest archive, profile `ci`, workspace or affected packages, namespace paths | states the SHA-256 |
+| `rust-cross` | `cargo check` for windows-gnu, `cargo test --doc` | unchanged |
+| `rust-worker` (2), `rust-worker-guard` | worker workspace: Clippy, doc tests, nextest `ci` in each partition, two guard binaries | unchanged |
+| `rust-spike`, Windows jobs | own workspace or platform | unchanged |
+| `ci-gate` | full PRs: `plangraph` from the head (`ci-full`, migration fallback, GO check) | builds nothing from the head |
+
+Still built twice: the three fixture crates (`postgres-fixtures` and `rust`), worker partition 2, the doc test libraries. GitHub `needs` is static, so database shards fed by `rust` would wait for its affected Rust tests, and on full runs for a job that took 17.5 minutes beside fixtures that took 15.8. A second compile in a parallel job costs runner minutes, not elapsed time.
+
+Minutes per job. Today: merge groups of #1618 and #1632. After: estimates, to be measured from the first real run.
+
+| Job | Today | Expected |
+| --- | --- | --- |
+| Queue wait for runners | about 10 | lower: 4 fewer jobs, 18 against the limit of 20 |
+| `select` | 15.7 | 15.7 here, under 2 with the base-policy slice |
+| `postgres-fixtures` | 14.9 and 15.8 | unchanged |
+| `rust` | 17.5 | unchanged |
+| Slowest database shard | 21.5 (others 12 to 15) | unchanged |
+| `ci-gate` | 6.1 | 6.1 here, under 1 with the base-policy slice |
+| `new-code-lang` with the merged checks | not measured | sum of the five former jobs less four setups, off the critical path |
+
+Critical path before: `select`, `postgres-fixtures`, slowest database shard, `ci-gate` (15.7 + 14.9 + 21.5 + 6.1 = 58.2 plus waiting, 68 measured). After this slice the chain is the same, with less waiting. The database shards also need `helper`, which must stay shorter than `postgres-fixtures`. With the base-policy slice it is about 2 + 14.9 + 21.5 + 1 = 39; the 25 minute limit still needs the shard split of Q3.
+
+### K6 design: the pull request run counts in the queue
+
+- Exists: `ci reuse-full` (`ci_select/dispatch.rs`) accepts a green `workflow_dispatch` full run of this repository when the PR merge tree equals the dispatched head tree, the workflow blob is the same, the CI policy inputs are unchanged and every matrix job of one attempt succeeded.
+- Exists: the `tree_reuse` tests replay `exact_tree_reuse_or_full_ci`, and pin that a merge group forces full selection and refuses reused coverage.
+- Missing: proof from a `pull_request` run (today dispatch only): a green full run of this repository whose tested tree id and workflow file equal those of the queue candidate.
+- Missing: the tested tree id of a run has to be recorded by that run. The `ci-full` status covers only a merge tree equal to the head tree.
+- Missing: a `merge_group` route in `ci select`, and a gate rule that verifies the proof itself instead of refusing reuse. The base policy has to carry it first, then the workflow may use it.
+- Unknown proof, more than one attempt candidate, a changed base or any API error: full selection.

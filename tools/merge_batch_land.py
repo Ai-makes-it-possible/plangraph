@@ -31,10 +31,6 @@ GREEN = ("pass", "skipping")
 # tests.yml). The API reports the display name; the id still counts for runs of older heads.
 JOB_DISPLAY = {
     "select": "Select suites for this change",
-    "scrub": "Public scrub: no private names or secrets",
-    "file-size": "File size limit (400 lines)",
-    "new-code-lang": "New code is Rust",
-    "changelog-docs": "Changelog fragment and docs",
     "browser": "UI tests in headless Chromium",
     "rust": "Rust workspace on Linux: fmt, clippy, tests",
     "rust-worker": "Rust worker crate: fmt, clippy, tests",

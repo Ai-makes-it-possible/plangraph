@@ -114,7 +114,7 @@ fn full_tier_needs_every_workflow_job() {
         .unwrap();
     assert!(browser.contains("needs: select"));
     assert!(browser.contains("if: needs.select.outputs.browser == 'true'"));
-    let selection = jobs.split_once("\n  scrub:").unwrap().0;
+    let selection = jobs.split_once("\n  new-code-lang:").unwrap().0;
     for input in [
         "PR_BASE_REF",
         "PR_HEAD_REF",

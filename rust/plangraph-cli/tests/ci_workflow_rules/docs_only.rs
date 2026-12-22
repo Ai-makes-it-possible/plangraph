@@ -109,9 +109,9 @@ fn completion_batch_main_dispatch_refusal_cannot_publish_ci_gate() {
 fn main_dispatch_pins_the_policy_guard_ranges() {
     let workflow = workflow();
     for (job, variable) in [
-        ("file-size", "FILESIZE_REQUIRE_BASE"),
+        ("new-code-lang", "FILESIZE_REQUIRE_BASE"),
         ("new-code-lang", "NEWCODE_BASE"),
-        ("changelog-docs", "CHANGELOG_BASE"),
+        ("new-code-lang", "CHANGELOG_BASE"),
     ] {
         assert!(super::steps(&workflow["jobs"][job]).iter().any(|step| {
             step["env"][variable].as_str().is_some_and(|value| {

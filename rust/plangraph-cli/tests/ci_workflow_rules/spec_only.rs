@@ -4,7 +4,7 @@ use super::{steps, workflow, Command};
 /// Replay the changelog command for each spec-only event with Cargo recorded.
 fn replay_changelog(event: &str) {
     let workflow = workflow();
-    let steps = super::steps(&workflow["jobs"]["changelog-docs"]);
+    let steps = super::steps(&workflow["jobs"]["new-code-lang"]);
     let guard = steps
         .iter()
         .find(|step| step["env"]["DOCS_ONLY_BASE"].is_string())
@@ -30,11 +30,8 @@ fn replay_changelog(event: &str) {
     assert_eq!(String::from_utf8(out.stdout).unwrap(),
             "spec-base|run --locked --quiet --manifest-path rust/Cargo.toml -p pg-policy -- --check-changelog-docs\n",
             "{event}");
-    let links = super::step_named(
-        &workflow["jobs"]["changelog-docs"],
-        "Check spec skill links",
-    )
-    .unwrap();
+    let links =
+        super::step_named(&workflow["jobs"]["new-code-lang"], "Check spec skill links").unwrap();
     let check = links["run"].as_str().unwrap();
     let script = format!("git() {{ return 0; }}; python3() {{ printf '%s\\n' \"$*\"; }}\n{check}");
     for (docs_head, expected) in [
@@ -52,7 +49,7 @@ fn replay_changelog(event: &str) {
 #[test]
 fn spec_only_pull_request_uses_only_native_changelog_guard() {
     let workflow = workflow();
-    let cache = steps(&workflow["jobs"]["changelog-docs"])
+    let cache = steps(&workflow["jobs"]["new-code-lang"])
         .into_iter()
         .find(|step| step["uses"] == "actions/cache/restore@v4")
         .unwrap();

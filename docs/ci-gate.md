@@ -24,8 +24,8 @@ policy, and Class-Search validation for the supplied range.
 
 The `select` job normally uses `plangraph ci select` to map changed paths to
 `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`.
-The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
-`changelog-docs`. The hosted workflow runs Windows legs only for historical
+The normal affected tier also runs the `new-code-lang` job with its scrub,
+file size, language and changelog checks. The hosted workflow runs Windows legs only for historical
 bases whose Python gate requires them. Unknown paths and shared CI inputs
 can select every suite. In the affected tier, edits to documentation select
 none of the suites unless they touch a registered Rust input such as
@@ -38,10 +38,10 @@ skips `select`.
 
 `plangraph ci repository-guards` runs from the repository root. It runs the CI
 selector input tests, executable-fixture tests, changelog and docs-map policy,
-and the `SPAWNER.md` size and prompt-rules test. The `changelog-docs` job invokes
-the command and restores the PR migration cache on regular PRs. Spec-only
+and the `SPAWNER.md` size and prompt-rules test. The `new-code-lang` job invokes
+the command and restores the PR dependency cache on regular PRs. Spec-only
 PRs and merge groups use the native changelog check directly. Changes under
-`docs/specs/` also run the tree-wide skill link test through `changelog-docs`
+`docs/specs/` also run the tree-wide skill link test through `new-code-lang`
 and local `plangraph fast-checks`.
 `ci-gate` requires that job's success independently of affected suite selection.
 Each Cargo test guard must report at least one passing test.
@@ -55,7 +55,7 @@ to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
 ### Docs-only workflow selection
 
 A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` under `docs/specs/` and direct Markdown
-fragments under `changelog.d/` runs `scrub`, `file-size`, `new-code-lang`, `changelog-docs` and `ci-gate`.
+fragments under `changelog.d/` runs `new-code-lang` (without the Rust lint) and `ci-gate`.
 Under D-7453 (A), its changelog job runs only `pg-policy --check-changelog-docs` and the spec skill-link check,
 including changelog-only heads. Writer fast checks run both. Regular PRs run the Cargo-test repository guards.
 `changelog.d/README.md` and registered Rust inputs, including `.docs-map` and `docs-map.d/`, take the regular suite path.
@@ -83,7 +83,7 @@ the same event selector and request the full tier on train and batch refs.
 `land` accepts a verified dispatch on the exact head and records its attempts.
 The affected tier uses the PR diff or the push to `main` from
 `github.event.before` to `github.sha`. A manual dispatch on `main` pins the affected suites and range guards to the dispatched commit's first parent. An unsuccessful selection without a base reports `ci-dispatch-refused`. The selector records explicit bases, including an empty value. The Python jobs run
-`tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
+`tools/affected_tests.py --base <select base>`, and `new-code-lang` applies Clippy
 to the packages named by `rust-packages`. The `rust` job replays affected
 tests or builds the full-run nextest archive. An empty package list uses the
 whole workspace. Historical bases retain separate Windows jobs for
@@ -221,7 +221,7 @@ They enable the early checks if the list is missing or unreadable.
 
 ## Changelog and documentation policy
 
-The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate.
+The `new-code-lang` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate.
 
 The [offline merge gate](offline-merge-gate.md) evaluates the release's CI floor
 and protected-path policy in process. Changes to `.docs-map` or `docs-map.d/`
@@ -374,21 +374,18 @@ new-code policy also runs the membership check when an inventory is configured.
 
 Job ids in `tests.yml` stay fixed (`needs`, `tools/ci_select.py` outputs and `tools/dell_ci_jobs.py` use them). The `name:` of each job is what a pull request lists and what the check-run API reports; `ci-gate` keeps its name because branch protection uses that context. `tests/test_ci_job_names.py` fails when a job has no display name, two jobs share one, or `tools/merge_batch_land.py` (`JOB_DISPLAY`, `SHARD_DISPLAY`) disagrees with the workflow. Shard numbers in the names count from 1.
 
-Audit of what a full run executes (no job was merged or re-wired; that needs a router row). A test is marked duplicate only when it runs twice on the same store, platform and toolchain.
+Audit of what a full run executes. A test is marked duplicate only when it runs twice on the same store, platform and toolchain.
 
 | Job id | Display name | Runs | Same-store/platform duplicate |
 | --- | --- | --- | --- |
 | `select` | Select suites for this change | `tools/ci_select.py` | none |
-| `scrub` | Public scrub: no private names or secrets | scrub tool | none |
-| `file-size` | File size limit (1,000 lines) | `tools/check_file_size.py` | none |
-| `new-code-lang` | New code is Rust | `tools/check_new_code_lang.py` | none |
-| `changelog-docs` | Changelog fragment and docs | Native changelog and skill-link checks for docs-only PRs and merge groups. Repository Cargo guards on regular PRs. `pg-policy --check-changelog-docs` on regular merge groups, pushes, and dispatches. | none |
+| `new-code-lang` | Checks: scrub, file size, new code, changelog, docs, Rust lint | Scrub tool, `tools/check_file_size.py`, `tools/check_new_code_lang.py`, then native changelog and skill-link checks for docs-only PRs and merge groups, repository Cargo guards on regular PRs, `pg-policy --check-changelog-docs` on other events, and fmt and Clippy when Rust is selected. | none |
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |
 | `rust` | Rust workspace on Linux: fmt, clippy, tests | replays affected Rust tests or builds the shared nextest archive for the full run | none |
-| `rust-lint` | Rust lint: fmt and clippy | runs formatting and Clippy when Rust is selected, including affected runs | none |
-| `rust-cross` | Rust cross check and doc tests | runs cross-target checks and doctests alongside the archive and lint jobs | none |
+| `rust-lint` | (no job) | formatting and Clippy are steps of `new-code-lang` | none |
+| `rust-cross` | Rust cross check and doc tests | runs cross-target checks and doctests alongside the archive job | none |
 | `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
@@ -537,6 +534,30 @@ directory so Rust and Python tests can use it during concurrent Cargo relinks.
 Affected merge-build tests use the same checkout-built spawner helper as fleet
 snapshot tests to launch the landing journal.
 
+## One small job, one build per artifact
+
+The job `new-code-lang` runs the public scrub, the file size limit, the language
+rule, the changelog and docs checks and the Rust lint from one checkout. Every
+check runs even when an earlier one failed. Its last step names each check by
+the name its own job had (`Public scrub: no private names or secrets`, `File size
+limit (400 lines)`, `New code is Rust`, `Changelog fragment and docs`, `Rust lint:
+fmt and clippy`) in the log and the job summary. The base gate policy still
+requires `scrub`, `file-size` and `changelog-docs`; the `Gate` step lets the
+result of `new-code-lang` stand for them.
+
+The jobs `helper`, `postgres-fixtures` and `rust` state the SHA-256 of what they
+upload as a job output. The consuming test jobs check the downloaded file against
+that output and fail when the file is missing or differs. `pytest`,
+`pytest-postgres` and `readme-clean` therefore wait for `helper` when it runs,
+and the Python shards take `pg-policy` from it. The PostgreSQL fixtures keep
+their own job: GitHub `needs` is static, so database shards that took them from
+`rust` would wait for that job's affected Rust tests.
+
+`ci-gate` builds nothing from the head. The computed GO, migration and `ci-full`
+steps run the program built from the base commit; without one, the GO step builds
+it from the first parent of the merge checkout. The one exception is the
+selector gate of a manual dispatch or a new ref, which has no base commit.
+
 ## Python dependencies
 
 GitHub Actions and the Dell jobs install wheels from `requirements-ci.txt`
@@ -550,8 +571,9 @@ The clean README container imports the candidate directly from its checkout
 after installing the same locked dependencies.
 
 The Python integration jobs use `pg-spawnd` and `plangraph` from the workflow's
-exact-tree helper artifact. If the artifact is unavailable, each job builds
-both binaries from its checkout before running pytest.
+exact-tree helper artifact. When the `helper` job ran and its artifact is
+unavailable or differs from its SHA-256, the consuming job fails. Runs without a
+`helper` job build the binaries from their checkout before running pytest.
 
 ### Retirement rules
 

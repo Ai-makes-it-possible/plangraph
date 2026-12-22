@@ -27,7 +27,7 @@ fn test_workflow_commit_trailers_step_runs_always_on_pull_request() {
     let condition = trailer["if"].as_str().unwrap();
     assert_eq!(
         condition,
-        "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}"
+        "${{ !cancelled() && needs.select.outputs.duplicate == '' && (github.event_name == 'pull_request' || github.event_name == 'push') }}"
     );
     let gate = &jobs["ci-gate"];
     assert!(gate["needs"]
@@ -128,7 +128,7 @@ fn test_the_step_is_blocking_and_runs_where_go_verify_runs() {
     let full_pr = "github.event_name == 'pull_request' && needs.select.outputs.full == 'true'";
     assert_eq!(
         migration["if"].as_str().unwrap(),
-        "${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}"
+        format!("${{{{ !cancelled() && needs.select.outputs.duplicate == '' && {full_pr} }}}}")
     );
     let go_verify = step(&jobs["ci-gate"], "Verify computed GO");
     assert_eq!(

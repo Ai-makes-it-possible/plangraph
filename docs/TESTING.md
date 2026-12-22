@@ -192,6 +192,9 @@ Request full verification when changing behavior with those dependencies.
 
 The full CI jobs on the **merge candidate into main** use the full runner
 invocation described in [CI gate](ci-gate.md).
+Their test jobs check each artifact against the SHA-256 output of the job that
+built it ([one build per artifact](ci-gate.md#one-small-job-one-build-per-artifact)),
+and `pg-spawnd`'s `ci_merge_policy` test pins the job conditions of the database shards.
 
 ```sh
 python3 tools/affected_tests.py --full --run -n auto --maxfail 10

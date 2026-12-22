@@ -73,10 +73,15 @@ fn ignored_notes_and_forced_or_renamed_additions() {
 /// Dispatch uses the default main base, so the first lane commit can carry the fragment.
 #[test]
 fn dispatch_changelog_checks_the_whole_lane() {
-    let job = workflow_job("changelog-docs");
-    assert!(!job.contains("HEAD~1"), "{job}");
+    let job = workflow_job("new-code-lang");
+    let step = job
+        .split_once("      - name: Changelog fragment and docs\n")
+        .unwrap()
+        .1;
+    let step = step.split_once("      - uses:").unwrap().0;
+    assert!(!step.contains("HEAD~1"), "{step}");
     assert!(job.contains(concat!(
-        "        if: ${{ github.event_name == 'workflow_dispatch' }}\n",
+        "        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}\n",
         "        run: git fetch origin main:refs/remotes/origin/main"
     )));
     assert!(job.lines().any(|line| line
@@ -155,30 +160,21 @@ fn test_workflow_gate_needs_every_always_job() {
         .unwrap()
         .strip_suffix(']')
         .unwrap();
-    for name in always {
-        assert!(dependencies.split(", ").any(|item| item == name), "{name}");
-        let job = workflow_job(name);
-        assert!(
-            job.lines().any(|line| line == "    needs: select"),
-            "{name}"
-        );
-        let expected = if name == "changelog-docs" {
-            concat!(
-                "    if: ${{ !cancelled() && needs.select.result != 'skipped' && ",
-                "(github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}"
-            )
-        } else {
-            concat!(
-                "    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' ",
-                "&& needs.select.result != 'skipped' }}"
-            )
-        };
-        assert_eq!(
-            job.lines().find(|line| line.starts_with("    if: ")),
-            Some(expected),
-            "{name}"
-        );
+    // One job runs every always-on check; the gate step lets its result stand for each of them.
+    let checks = "new-code-lang";
+    assert!(dependencies.split(", ").any(|item| item == checks));
+    for name in always.into_iter().filter(|&name| name != checks) {
+        assert!(gate.contains(&format!("\\\"{name}\\\":$alias")), "{name}");
     }
+    let job = workflow_job(checks);
+    assert!(job.lines().any(|line| line == "    needs: select"));
+    assert_eq!(
+        job.lines().find(|line| line.starts_with("    if: ")),
+        Some(concat!(
+            "    if: ${{ !cancelled() && needs.select.result != 'skipped' && ",
+            "(github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}"
+        ))
+    );
     // Pin the shared select condition for the jobs depending on it.
     assert!(workflow_job("select").lines().any(|line| line
         == concat!(
@@ -188,8 +184,7 @@ fn test_workflow_gate_needs_every_always_job() {
             "github.event.action == 'edited' && !github.event.changes.base && ",
             "(github.event.changes.body || github.event.changes.title)) }}"
         )));
-    let size = workflow_job("file-size");
-    assert!(size.lines().any(|line| line
+    assert!(job.lines().any(|line| line
         == concat!(
             "          FILESIZE_REQUIRE_BASE: ${{ github.event.merge_group.base_sha || ",
             "github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && ",
@@ -197,7 +192,5 @@ fn test_workflow_gate_needs_every_always_job() {
         "github.event.before != '0000000000000000000000000000000000000000' && ",
         "github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1' }}"
     )));
-    for job in [size, workflow_job("changelog-docs")] {
-        assert!(job.contains("      - uses: actions/checkout@v4\n        with: {fetch-depth: 0}"));
-    }
+    assert!(job.contains("      - uses: actions/checkout@v4\n        with: {fetch-depth: 0}"));
 }
