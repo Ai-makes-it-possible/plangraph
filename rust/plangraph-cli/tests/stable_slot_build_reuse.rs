@@ -16,8 +16,8 @@ use std::{
     fs,
     os::unix::fs::symlink,
     path::{Path, PathBuf},
-    process::Command,
-    time::{Duration, SystemTime},
+    process::{Command, ExitStatus},
+    time::{Duration, Instant, SystemTime},
 };
 
 const CLEANUP: &str = "PG_TEST_STABLE_SLOT_CLEANUP";
@@ -37,6 +37,7 @@ fn watermark_cleanup_evicts_the_aged_build_script_and_dirties_its_crate() {
     run_fixture(true, true);
 }
 
+/// Exercise an independent numbered slot with the requested cleanup treatment.
 fn run_fixture(cleanup: bool, watermark: bool) {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().canonicalize().unwrap();
@@ -77,7 +78,7 @@ fn run_fixture(cleanup: bool, watermark: bool) {
             None,
         );
         disk_runtime::test_support::set_command_reader(&mut command, &root);
-        let output = command
+        command
             .current_dir(&repo)
             .args(["fast-checks", "--owned-worktree", "--base", &base])
             .env("PATH", &path)
@@ -96,13 +97,10 @@ fn run_fixture(cleanup: bool, watermark: bool) {
             .env("RUSTC_WORKSPACE_WRAPPER", "")
             .env("CARGO_TERM_VERBOSE", "true")
             .env("CARGO_TERM_COLOR", "never")
-            .env("CARGO_LOG", "cargo::core::compiler::fingerprint=info")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{stdout}\n{stderr}");
-        format!("{stdout}\n{stderr}")
+            .env("CARGO_LOG", "cargo::core::compiler::fingerprint=info");
+        let (status, trace) = trace_output(&mut command, &slot, "fast-checks");
+        assert!(status.success(), "{trace}");
+        trace
     };
     let cold = run();
     assert!(cold.contains("Compiling independent"), "{cold}");
@@ -122,7 +120,8 @@ fn run_fixture(cleanup: bool, watermark: bool) {
         let cap = if watermark { old_watermark } else { bytes };
         let gb = (cap as f64 / (1u64 << 30) as f64).to_string();
         assert_eq!(cargo_pool::cap_bytes_from(Some(&gb), None), cap);
-        let output = Command::new(std::env::current_exe().unwrap())
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
             .args([
                 "--exact",
                 "same_slot_keeps_unrelated_crates_fresh_after_cleanup",
@@ -141,16 +140,10 @@ fn run_fixture(cleanup: bool, watermark: bool) {
             )
             .env("PLANGRAPH_SPAWN_STATE", root.join("state"))
             .env("PG_PROCESS_INVENTORY", "reader")
-            .env("PG_PROCESS_CWD_READER", reader)
-            .output()
-            .unwrap();
-        let trace = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .env("PG_PROCESS_CWD_READER", reader);
+        let (status, trace) = trace_output(&mut command, &slot, "cleanup");
         assert!(trace.contains("running 1 test"), "{trace}");
-        if !output.status.success() {
+        if !status.success() {
             let warm = advance(&repo, run);
             panic!("cleanup fixture failed:\n{trace}\n{warm}");
         }
@@ -295,8 +288,14 @@ fn setup(repo: &Path) -> String {
     base
 }
 
+/// Use fixed fixture commit dates so every independent replay uses the same heads.
 fn git(repo: &Path, args: &[&str]) -> String {
-    let output = git_test_support::command(repo).args(args).output().unwrap();
+    let output = git_test_support::command(repo)
+        .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+        .args(args)
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
@@ -373,4 +372,28 @@ fn backdate(path: &Path, ago: SystemTime, timestamps: &mut Vec<(PathBuf, SystemT
     let file = fs::File::open(path).unwrap();
     timestamps.push((path.into(), file.metadata().unwrap().modified().unwrap()));
     file.set_modified(ago).unwrap();
+}
+
+/// Capture live phase records and the waited process tree's Linux write counter for a replay.
+fn trace_output(command: &mut Command, slot: &Path, phase: &str) -> (ExitStatus, String) {
+    let head = std::env::var_os("PG_TEST_STABLE_SLOT_TRACE")
+        .map(|_| git(command.get_current_dir().unwrap(), &["rev-parse", "HEAD"]));
+    let reused = slot.is_dir();
+    let write_bytes = || {
+        fs::read_to_string("/proc/self/io")
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("write_bytes: ")?.parse::<u64>().ok())
+    };
+    let before = head.as_ref().and_then(|_| write_bytes());
+    let start = Instant::now();
+    let output = command.output().unwrap();
+    let wall = start.elapsed().as_secs_f64();
+    let bytes = before.and_then(|before| write_bytes()?.checked_sub(before));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if let Some(head) = head {
+        println!("stable slot {phase} head={head} slot={slot:?} existed={reused} wall={wall:.6} write_bytes={bytes:?} status={} args={:?}\n{stdout}\n{stderr}", output.status, command.get_args().collect::<Vec<_>>());
+    }
+    (output.status, format!("{stdout}\n{stderr}"))
 }

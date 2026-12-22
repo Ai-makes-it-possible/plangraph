@@ -2,6 +2,15 @@
 
 See [Keeper](KEEPER.md) for the storage model and verb contracts.
 
+## Message long polling
+
+`GET /v1/messages?since=SEQ&wait_ms=MS` releases the Keeper request lock
+while waiting. It re-reads periodically when no notification arrives. The
+configured path opens a fresh committed read view on each pass. The legacy
+path takes the shared lock briefly for each read. With request timing enabled
+and valid clock samples, a completed authenticated poll emits one
+`request_timing` record with `verb=messages` and the authenticated principal.
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line

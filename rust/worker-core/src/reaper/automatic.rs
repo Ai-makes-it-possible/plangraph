@@ -20,8 +20,9 @@ mod hand_writer;
 #[path = "automatic_tests.rs"]
 mod tests;
 
-pub(crate) use hand_writer::hand_writer_roots;
-pub use hand_writer::{hand_writer_apply, reap_hand_writers};
+pub use hand_writer::{
+    hand_writer_apply, hand_writer_roots, reap_hand_writers, validate_hand_writer_root,
+};
 
 const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
 type PullReader<'a> = dyn Fn(&Path, &str, &[u8]) -> io::Result<Vec<Pull>> + 'a;
@@ -342,14 +343,12 @@ impl Cleanup<'_> {
 
 /// Share the builder lease for configured targets and require it for managed receipts.
 fn target_lease(path: &Path, required: bool) -> io::Result<Option<cargo_cache::CacheLease>> {
-    match cargo_cache::lease_lock_path(path)?.symlink_metadata() {
-        Err(error) if error.kind() == io::ErrorKind::NotFound && !required => Ok(None),
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(Some(
-            cargo_cache::try_mounted_lease(path, true)?
-                .ok_or_else(|| io::Error::other("Cargo target is leased"))?,
-        )),
+    if !required {
+        return cargo_cache::try_existing_exclusive_lease(path);
     }
+    cargo_cache::try_mounted_lease(path, true)?
+        .map(Some)
+        .ok_or_else(|| io::Error::other("Cargo target is leased"))
 }
 
 /// Honor the substring protection on both lookup paths and the contents of a removal tree.

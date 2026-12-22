@@ -268,6 +268,8 @@ fn process_reader_command(reader: &Path) -> io::Result<std::process::Command> {
 
 #[cfg(target_os = "linux")]
 pub use hygiene::{hygiene_cleanup_references, hygiene_references, hygiene_references_direct};
+#[cfg(target_os = "linux")]
+pub(crate) use hygiene::{process_stat, ProcStat};
 
 #[cfg(target_os = "linux")]
 #[path = "disk_runtime_inventory.rs"]

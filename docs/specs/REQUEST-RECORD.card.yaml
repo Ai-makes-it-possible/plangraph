@@ -1,0 +1,62 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REQUEST-RECORD": {
+      "outcome": "Store intake requests separately from keeper items and make conversion to planned items atomic and idempotent.",
+      "read_set": [
+        "capabilities.toml",
+        "docs/KEEPER.md",
+        "docs/TESTING.md",
+        "docs/keeper-postgres.md",
+        "rust/plangraph-cli/src/land/keeper_schema.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/port_commands.rs",
+        "rust/plangraph-cli/tests/keeper_storage_schema.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/item_fields.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/store_create.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/port_commands.rs",
+        "rust/plangraph-cli/src/keeper_requests.rs",
+        "rust/plangraph-cli/tests/keeper_requests.rs",
+        "docs/KEEPER.md",
+        "docs/keeper-postgres.md",
+        "capabilities.toml",
+        "changelog.d/REQUEST-RECORD.md",
+        "docs/TESTING.md",
+        "docs-map.d/4e2a3c7b733aa92225ba30efd5de865423e7686035427ad3d9dc36fb54b25efb.map",
+        "docs-map.d/2d4d323bafe4618b35f7eb3a567b695e18fa254d578e10c5891890e4144817d1.map"
+      ],
+      "exports": [
+        "keeper request lifecycle",
+        "idempotent request conversion"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "rg -n -F -e 'fn request_migration_preserves_existing_keeper(' -- rust/plangraph-cli/tests/keeper_requests.rs # X1 new",
+        "rg -n -F -e 'fn request_dedup_returns_canonical_record(' -- rust/plangraph-cli/tests/keeper_requests.rs # X2 new",
+        "rg -n -F -e 'fn request_convert_retry_creates_once(' -- rust/plangraph-cli/tests/keeper_requests.rs # X3 new",
+        "rg -n -F -e 'fn request_rollback_preserves_planned_state(' -- rust/plangraph-cli/tests/keeper_requests.rs # X4 new"
+      ],
+      "check_cmd": "bash -o pipefail -c 'run_named(){ local manifest=\"$1\" name=\"$2\"; shift 2; cargo test --locked --manifest-path \"$manifest\" \"$@\" \"$name\" -- --exact --color never | grep -Fx \"test $name ... ok\"; }; run_named rust/Cargo.toml request_migration_preserves_existing_keeper -p plangraph-cli --test keeper_requests && run_named rust/Cargo.toml request_dedup_returns_canonical_record -p plangraph-cli --test keeper_requests && run_named rust/Cargo.toml request_convert_retry_creates_once -p plangraph-cli --test keeper_requests && run_named rust/Cargo.toml request_rollback_preserves_planned_state -p plangraph-cli --test keeper_requests'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 26500
+    }
+  }
+}

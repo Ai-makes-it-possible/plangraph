@@ -220,13 +220,13 @@ and exclusions before the check reads the harness declarations.
 
 ## Preflight Rust target and sccache
 
-The Linux `stable_slot_build_reuse` fixture runs owned fast checks in a numbered
-slot, ages compiled and run outputs for an unrelated crate's build script, and
-checks Cargo's freshness trace after the next source-only commit. Its cleanup
-arm measures the slot and uses the production post-run code path. A separate
-run at the old watermark cap checks that the aged unit is evicted and Cargo
-builds the independent crate again. The worker-core disk runtime fixtures
-cover the cap boundary and stale-first reclamation above it.
+The Linux `stable_slot_build_reuse` fixture runs owned fast checks at fixed heads
+in fresh numbered slots. It checks an aged build-script output with no cleanup,
+production cleanup at the cap, and forced eviction at the old watermark cap.
+Set `PG_TEST_STABLE_SLOT_TRACE=1` and pass `-- --nocapture --test-threads=1`
+to the test target to capture both heads, the CLI arguments, slot identity,
+lease and cache phases, fingerprint reasons, wall time and Linux process-tree
+write bytes. The worker-core fixtures cover stale-first reclamation over cap.
 
 A clean persistent fast-check slot advances with an ordinary detached
 checkout, preserving timestamps of unchanged files even when Git has stale

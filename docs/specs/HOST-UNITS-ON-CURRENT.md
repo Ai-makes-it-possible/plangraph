@@ -77,3 +77,7 @@ confirmed regression attributes the revert to the GitHub PR owning the
 first-parent landing whose diff changed the failing unit's manifest row or
 unit file since the last receipted release. Conflicting, missing, or mixed
 failure attribution withholds the revert.
+
+D-7396 defines the [rerun evidence required to confirm a scheduled rollout
+regression](LE-HOST-SYNC-ROLLBACK-ON-TRANSIENT-UNIT-FAILURE.md#decision-sources).
+The owning-landing rules above apply after that confirmation.

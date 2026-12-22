@@ -1,0 +1,19 @@
+path	write	budget	entry_points	new_or_changed
+rust/pg-spawnd/Cargo.toml	edit	35	contract or configuration	changed
+rust/Cargo.lock	edit	35	resolved broker HTTP and PostgreSQL dependency graph	changed
+rust/pg-spawnd/src/lib.rs	edit	140	register Rust broker, planner or client module	changed
+rust/pg-spawnd/src/main.rs	edit	140	dispatch Rust command entry point	changed
+rust/pg-spawnd/src/keeper_broker.rs	add	650	dispatch broker HTTP requests and apply transactional guards	new
+rust/pg-spawnd/src/keeper_broker.sql	add	280	apply keyed lock and capability bindings in keeper schema	new
+deploy/systemd/pg-spawner-broker.service	add	35	serve keeper broker with scoped identity and limits	new
+deploy/keeper-proxy/nginx.conf	edit	35	map broker paths to the scoped service	changed
+deploy/manifest.toml	edit	35	register the serving unit and installed command	changed
+deploy/systemd/README.md	edit	20	mapped documentation for manifest.toml	changed
+docs/ext-action-receipts-adopters.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+docs/keeper-operations.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+rust/pg-spawnd/tests/keeper_broker.rs	add	480	E1 new broker_distinguishes_credentials_and_scopes_reads; E2 new submission_replay_requires_same_payload_and_owner; E3 new poll_withdraw_resolve_and_replace_have_one_live_winner; E4 new probe_poll_and_wait_apply_body_rate_and_deadline_limits	new
+changelog.d/PLACEMENT-R7B-BROKER.md	add	5	changelog	new
+docs-map.d/<fragment-1>.map	add	1	rust/pg-spawnd/src/keeper_broker.rs	new
+docs-map.d/<fragment-2>.map	add	1	rust/pg-spawnd/src/keeper_broker.sql	new
+docs-map.d/<fragment-3>.map	add	1	deploy/systemd/pg-spawner-broker.service	new
+docs-map.d/<fragment-4>.map	add	1	rust/pg-spawnd/tests/keeper_broker.rs	new

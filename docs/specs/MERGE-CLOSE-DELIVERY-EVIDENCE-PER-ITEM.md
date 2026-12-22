@@ -6,6 +6,8 @@
 - tree SHA-256: 1338861da96345fc36ca719df933b783ebc91bf15c2d5e40d5edaf5be0a1fcd9
 - evidence_after_deploy: Compare the Keeper preview for a mixed landing with its item trailers and per-commit paths. Record the closed keys and the keys listed with `spec_only_landing`.
 
+The later close-path ruling in [LE-KEEPER-MERGED-HINT-TRAILER-ONLY](LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md) supersedes this spec's historical single-item allowance for untagged commits and the corresponding success expectation in its test fixture. Current work follows that spec's B1 check. A single-item landing needs a contributing commit with the item's own `Plan-Item` trailer and a qualifying changed path.
+
 ## Objective
 
 Attribute automatic Keeper close evidence to the item whose commits delivered it.
@@ -13,7 +15,7 @@ Attribute automatic Keeper close evidence to the item whose commits delivered it
 ## Decision sources
 
 - `context_sources.py::work_index` pins the default tip and identifies each introducing merge. For a merge, use the commits reachable from the landing after subtracting the first parent's ancestry. Inner merge commits supply no attribution or code changes, including when a branch merges main. Read the outer landing's own trailers for the set of named items. A non-merge landing represents its own diff.
-- `context_sources.py::indexed_work` accepts the full key and legacy bare ID. Match either spelling. In a landing whose trailers all name exactly one item, untagged non-merge commits can deliver that item. In other landings a non-merge commit must carry the item's own trailer.
+- `context_sources.py::indexed_work` accepts the full key and legacy bare ID. Match either spelling. The original single-item exception for untagged non-merge commits is superseded by the contributing-commit rule above.
 - `refresh_preview/python/delivery.rs::spec_path` defines spec paths as the specification tree, changelog fragments and direct `.map` children of the docs-map fragment directory. Empty diffs supply no evidence. Any eligible changed path outside those sets supplies delivery evidence, including a deletion.
 
 ## State and ownership
@@ -31,7 +33,7 @@ Use `deploy_snapshot/topology.rs::Topology` for the pinned ancestry range and `d
 
 ## Tests
 
-`refresh_preview/scope/tests.rs::scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch` drives `KeeperHandler._write` with the native scope. Extend its delivery fixture to cover six spec-only and seven code keys in one PR, a trailed merge of main whose changed code belongs to main, and a single-item code PR whose code commit is untagged. Keep the existing spec refusal, reopen and single-item mixed assertions.
+`refresh_preview/scope/tests.rs::scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch` drives `KeeperHandler._write` with the native scope. Preserve the fixture coverage for six spec-only and seven code keys in one PR, a trailed merge of main whose changed code belongs to main, and a reopened key. For single-item landings use the refusal and success expectations in B1 of the superseding spec.
 
 ## Non-goals
 

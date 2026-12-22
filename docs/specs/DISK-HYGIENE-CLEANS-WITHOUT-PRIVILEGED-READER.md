@@ -40,3 +40,17 @@ The reader protocol, privileged installation, other reapers' settings, and deplo
 ## Acceptance
 
 Run the card check, disk-hygiene binary and integration tests, and observe a timer apply on a configured single-UID host after deployment. [deploy/systemd/pg-disk-hygiene.service:11]
+
+## Workstation follow-up at 8dd021459
+
+D-7353 uses the existing own-user setting after site approval. PID inventory
+ignores reference-free kernel threads, even if they remain visible and report
+UID 0. Live userspace processes still require the evidence defined above.
+Exercise both cases with synthetic proc entries.
+
+Hygiene also considers owned, top-level incident scratch families in literal
+`/tmp`. It uses a six-hour minimum for `pg-*`, `memgraph-*`,
+`native-writer-e2e-*` and `alphafix-*`, and 24 hours for `tmp.*` and
+`run-*`. Existing lease-aware rules take precedence. Apply the normal
+freshness, ownership, path and process guards. Configure writer and test
+`TMPDIR` on the work drive through the proposed site diff.

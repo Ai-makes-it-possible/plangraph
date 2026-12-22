@@ -331,6 +331,9 @@ fn execute(args: &[String]) -> Result<()> {
         if lane {
             return lane_gate::run_history(&root, args, &base, &head);
         }
+        if !candidate {
+            gate::check_batch_open_parts(&root, Some(&head))?;
+        }
         let merged = candidate
             .then(|| {
                 use stamp::landing_gate::candidate::{tracking_main, Candidate};
@@ -338,6 +341,9 @@ fn execute(args: &[String]) -> Result<()> {
             })
             .transpose()?;
         return owned::run_at(&root, args, &head, merged, None);
+    }
+    if !dry && !lane && !candidate {
+        gate::check_batch_open_parts(&root, None)?;
     }
     let (gate, paths) = if lane || candidate {
         (gate::Gate::Selector, Vec::new())

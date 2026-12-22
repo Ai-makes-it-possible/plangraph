@@ -1,0 +1,68 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CAPPED-REVIEW-SEAT-POOL": {
+      "outcome": "Bound native fallback review Cargo storage in a fixed home-cache pool with continuous ownership from preparation through teardown.",
+      "read_set": [
+        "docs/specs/LE-REVIEW-SHARED-CARGO-TARGET-IN-TMP-UNBOUNDED.md",
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/routing_support/claude_seat.py",
+        "rust/pg-spawnd/src/launch_io.rs",
+        "deploy/manifest.toml",
+        "deploy/systemd/pg-disk-hygiene.service",
+        "docs/ci-gate.md",
+        "tools/check_file_size.py",
+        "docs/specs/LE-DISK-HYGIENE-DEFERS-ALL-CLEANUP-WHILE-ANY-BUILD-RUNS.tree.tsv"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/review_cargo.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/review_retry/cargo_handoff.rs",
+        "rust/pg-spawnd/src/host_tools.rs",
+        "rust/pg-spawnd/src/runs_review_cargo_tests.rs",
+        "rust/pg-spawnd/src/review_retry_cargo_tests.rs",
+        "rust/worker-core/src/cargo_pool.rs",
+        "rust/worker-core/src/cargo_cache.rs",
+        "rust/worker-core/src/cargo_pool_trim.rs",
+        "rust/worker-core/src/cargo_pool_trim_tests.rs",
+        "rust/worker-core/src/disk_hygiene_plan_discovery.rs",
+        "docs/SPAWNER.md",
+        "docs/host-tools.md",
+        "docs/operations/spawner-disk-admission.md",
+        "changelog.d/CAPPED-REVIEW-SEAT-POOL.md",
+        "rust/pg-spawnd/src/review_retry/cargo_pool_tests.rs",
+        "rust/worker-core/src/cargo_pool_trim/review_budget_tests.rs",
+        "rust/worker-core/src/cargo_pool/review_fixed.rs",
+        "rust/worker-core/src/cargo_pool_trim/review_budget.rs",
+        "docs-map.d/e7d6ffd1bb4cafd1c9e4eef32a926cc75f86ac3e96d5830915f0f6fdd543f06d.map",
+        "docs-map.d/abc2de4db09b9af009bf6eeb83c1155615c7df15ae2949a627586251a6246a8b.map",
+        "docs-map.d/0a066d84a8f021024312e824dd597d34e8955c92a18b9938c675c5f375461683.map",
+        "docs-map.d/68abf5fda3aa50de926c1ad8917e1e92416723dd6c5f2805ca4b0b355dcdc68b.map",
+        "docs-map.d/b03f9cf3887bea94eb2a88f88912f69cc43d66e3a25c94102c40e6e384e0ec49.map"
+      ],
+      "exports": [
+        "rust/pg-spawnd/src/runs_review_cargo_tests.rs:test_fallback_review_card_resolves_inside_the_capped_home_pool",
+        "rust/pg-spawnd/src/runs_review_cargo_tests.rs:test_launch_spec_write_or_flush_failure_releases_caller_owned_slot",
+        "rust/pg-spawnd/src/runs_review_cargo_tests.rs:queued_empty_slot_survives_hygiene",
+        "rust/pg-spawnd/src/review_retry/cargo_pool_tests.rs:split_and_retry_keep_the_lease_until_supervisor_accepts",
+        "rust/pg-spawnd/src/review_retry/cargo_pool_tests.rs:survivor_evidence_prevents_slot_reuse",
+        "rust/worker-core/src/cargo_pool_trim/review_budget_tests.rs:abandoned_subcap_slots_respect_the_fixed_budget"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec '\nrun() {\n  row=$1; test_name=$2; shift 2\n  output=$(cargo test --locked --manifest-path rust/Cargo.toml \"$@\" \"$test_name\" -- --exact --format pretty --color never) || { printf \"%s\\n\" \"$output\"; return 1; }\n  printf \"%s\\n\" \"$output\"\n  printf \"%s\\n\" \"$output\" | grep -Fxq \"test $test_name ... ok\" || { printf \"%s missing passing result: %s\\n\" \"$row\" \"$test_name\" >&2; return 1; }\n}\nrun X1 runs::review_cargo_tests::test_fallback_review_card_resolves_inside_the_capped_home_pool -p pg-spawnd --bin pg-spawnd\nrun X2 runs::review_cargo_tests::test_launch_spec_write_or_flush_failure_releases_caller_owned_slot -p pg-spawnd --bin pg-spawnd\nrun X3 runs::review_cargo_tests::queued_empty_slot_survives_hygiene -p pg-spawnd --bin pg-spawnd\nrun X4 review_retry::cargo_tests::pool_tests::split_and_retry_keep_the_lease_until_supervisor_accepts -p pg-spawnd --bin pg-spawnd\nrun X5 review_retry::cargo_tests::pool_tests::survivor_evidence_prevents_slot_reuse -p pg-spawnd --bin pg-spawnd\nrun X6 cargo_pool_trim::tests::review_budget_tests::abandoned_subcap_slots_respect_the_fixed_budget -p pg-worker-core --lib\n'",
+      "heldout_check": "sh -ec 'out=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd review_retry::cargo_tests::retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty -- --exact --format pretty --color never); printf \"%s\\n\" \"$out\"; printf \"%s\\n\" \"$out\" | grep -Fxq \"test review_retry::cargo_tests::retry_cargo_target_lives_until_the_supervisor_proves_the_group_empty ... ok\"'",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 44000
+    }
+  }
+}
