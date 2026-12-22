@@ -1,0 +1,172 @@
+import { Hand } from "lucide-react"
+import { useMemo } from "react"
+import { Badge } from "@/components/ui/badge"
+import type { AgentsFile } from "@/data/agents"
+import { projectName, type GroupsFile } from "@/data/groups"
+import type { Loaded } from "@/data/load"
+import type { PlanFile } from "@/data/plan"
+import { duration, plural, secondsSince } from "@/lib/format"
+import { hrefOf } from "@/lib/route"
+import { useNow } from "@/lib/useNow"
+import { waitsForOwner } from "@/model/counts"
+import { indexItems } from "@/model/details"
+import { jumpTo } from "@/model/jump"
+import { hostCards, meters, type HostCard, type Meter, type Run } from "@/model/now"
+import { Note } from "@/shell/Note"
+
+export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile }) {
+  const now = useNow()
+  // Without agents.json the older list inside the plan is all there is.
+  const file = agents?.ok ? agents.data : (plan?.agentsView ?? null)
+  const index = useMemo(() => indexItems(plan?.items ?? []), [plan])
+  const cards = useMemo(() => hostCards(file, plan?.fleet ?? [], index), [file, plan, index])
+
+  if (!agents) return <Note>Loading the agents…</Note>
+  const failure = agents.ok ? null : agents.reason === "missing" ? "No agents.json." : "agents.json could not be read."
+  const age = file && secondsSince(file.generatedAt, now)
+  return (
+    <div className="mx-auto flex max-w-6xl flex-col gap-3 p-3 sm:p-4">
+      <h1 className="sr-only">Now</h1>
+      {file ? (
+        <p className="text-xs text-muted-foreground">
+          {failure && `${failure} This is the older list inside the plan. `}
+          {age === null ? "Time of this data unknown." : `Agents as of ${duration(age)} ago. Running times are as of then.`}
+        </p>
+      ) : (
+        <Note>{agents.ok || agents.reason === "missing" ? "No data about agents yet." : "agents.json could not be read."}</Note>
+      )}
+      {file !== null && file.unreadable > 0 && (
+        <p className="text-sm text-warn">
+          {file.unreadable} entries of {agents.ok ? "agents.json" : "the list of agents in plan.json"} could not be read and are not shown.
+        </p>
+      )}
+      {plan?.fleetUnread && <p className="text-sm text-warn">The hosts named in plan.json could not be read.</p>}
+      {file && !cards.length && <Note>No host is named in the data.</Note>}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(21rem,100%),1fr))] items-start gap-3">
+        {cards.map((card) => (
+          <Host
+            key={card.host}
+            card={card}
+            age={secondsSince(card.collectedAt, now)}
+            contact={secondsSince(card.lastContactAt, now)}
+            groups={groups}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function Bar({ meter }: { meter: Meter }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <p className="text-xs">
+        <span className="text-muted-foreground">{meter.label}</span> <span className="font-medium">{meter.text}</span>
+      </p>
+      {meter.share !== null && (
+        <div
+          role="progressbar"
+          aria-label={`${meter.label} used of what is allowed`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(meter.share * 100)}
+          className="h-1.5 overflow-hidden rounded-full bg-foreground/10"
+        >
+          <div className="h-full bg-ring" style={{ width: `${meter.share * 100}%` }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Host({ card, age, contact, groups }: { card: HostCard; age: number | null; contact: number | null; groups: GroupsFile }) {
+  return (
+    <section data-testid="host-card" className="min-w-0 rounded-xl border bg-card">
+      <header className="flex flex-col gap-1 px-3 py-2 not-last:border-b">
+        <div className="flex items-center gap-2">
+          <h2 className="min-w-0 flex-1 truncate text-base font-bold">{card.host}</h2>
+          {card.readable ? <Badge variant="outline">{plural(card.runs.length, "run")}</Badge> : <Badge variant="destructive">not read</Badge>}
+        </div>
+        {card.resources ? (
+          <div data-testid="load" className="flex flex-col gap-1">
+            {meters(card.resources, card.load).map((meter) => (
+              <Bar key={meter.label} meter={meter} />
+            ))}
+          </div>
+        ) : (
+          <dl data-testid="load" className="flex flex-wrap gap-x-4 text-xs">
+            {(
+              [
+                ["CPU", card.load.cpu],
+                ["Free memory", card.load.ram],
+                ["Free disk", card.load.disk],
+              ] as const
+            ).map(([name, value]) => (
+              <div key={name} className="flex gap-1">
+                <dt className="text-muted-foreground">{name}</dt>
+                <dd className="font-medium">{value ?? "not measured"}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {card.reason && <p className="text-sm text-warn [overflow-wrap:anywhere]">{card.reason}</p>}
+        <p className="text-xs text-muted-foreground">
+          {age !== null ? `Last data ${duration(age)} old` : card.readable ? "" : "Age of its last data unknown"}
+        </p>
+        <p data-testid="last-contact" className="text-xs text-muted-foreground">
+          {contact === null ? "Last contact: not measured" : `Last contact ${duration(contact)} ago`}
+        </p>
+        {card.failed.map((f) => (
+          <p key={f.source} className="text-xs text-warn [overflow-wrap:anywhere]">
+            Not read: {f.source}. {f.reason}
+          </p>
+        ))}
+      </header>
+      {card.runs.length ? (
+        <ul className="divide-y">
+          {card.runs.map((run, i) => (
+            <RunRow key={i} run={run} groups={groups} />
+          ))}
+        </ul>
+      ) : (
+        card.readable && <p className="px-3 py-2 text-sm text-muted-foreground">No agent runs.</p>
+      )}
+    </section>
+  )
+}
+
+function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
+  return (
+    <li data-testid="run" className="flex flex-col gap-1 px-3 py-2">
+      <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
+        <span className="font-medium">{run.kind}</span>
+        {run.model && <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">{run.model}</span>}
+      </p>
+      <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+        {run.state && <span className="font-medium text-foreground">{run.state}</span>}
+        <span>{run.ageS === null ? "running time unknown" : `running ${duration(run.ageS)}`}</span>
+        {run.name && <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{run.name}</span>}
+      </p>
+      {run.item ? (
+        <a
+          href={hrefOf(jumpTo(run.item, groups, { page: "now" }))}
+          className="flex min-h-11 flex-col justify-center rounded-lg border px-2.5 py-1 outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring"
+        >
+          <span className="truncate font-mono text-xs text-muted-foreground">
+            {projectName(groups, run.item.project)} · {run.item.id}
+          </span>
+          {waitsForOwner(run.item) && (
+            <span className="flex items-center gap-1 text-xs font-medium text-destructive">
+              <Hand className="size-3" aria-hidden /> waits for the owner
+            </span>
+          )}
+          <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{run.item.title}</span>
+        </a>
+      ) : (
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          {run.itemText ? `Item ${run.itemText} (not in the plan)` : "No item named."}
+        </p>
+      )}
+    </li>
+  )
+}

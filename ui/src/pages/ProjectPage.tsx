@@ -1,0 +1,255 @@
+import { List, Network, X } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { projectName, type GroupsFile } from "@/data/groups"
+import type { Item } from "@/data/plan"
+import { Canvas, FitButton, nodeTypesOf, type CanvasNode } from "@/graph/Canvas"
+import { GroupList } from "@/graph/GroupList"
+import { PHASE_VIEWS } from "@/graph/nodes"
+import { PhasePanel } from "@/graph/PhasePanel"
+import { useScene } from "@/graph/useScene"
+import { indexItems } from "@/model/details"
+import { warmUp } from "@/model/engine"
+import { plural } from "@/lib/format"
+import { navigate, useHash, type ProjectRoute } from "@/lib/route"
+import { usePhone } from "@/lib/useMedia"
+import { useSize } from "@/lib/useSize"
+import { useStoredFlag } from "@/lib/useStored"
+import { groupBox, linkPath, linksOf, phaseBox, restLinks, type Link } from "@/model/scene"
+import { buildTree, type PhaseNode } from "@/model/tree"
+import { READABLE_ZOOM } from "@/model/view"
+import { Legend } from "@/shell/Legend"
+import { Note } from "@/shell/Note"
+import { ItemDetails } from "./ItemDetails"
+
+const nodeTypes = nodeTypesOf(PHASE_VIEWS)
+
+interface Props {
+  items: Item[]
+  groups: GroupsFile
+  route: ProjectRoute
+}
+
+export function ProjectPage({ items, groups, route }: Props) {
+  const index = useMemo(() => indexItems(items), [items])
+  const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
+  const phase = useMemo(
+    () => tree.groups.flatMap((g) => g.phases).find((p) => p.name === route.phase),
+    [tree, route.phase],
+  )
+  const openList = [...new Set([...route.open, ...(phase ? [phase.group] : [])])].filter((id) => tree.groups.some((g) => g.id === id))
+  const openKey = JSON.stringify(openList)
+  const open = useMemo(() => new Set<string>(openList), [openKey])
+  const marked = route.item === null ? null : `${route.project}:${route.item}`
+
+  const phone = usePhone()
+  const [graphOnPhone, setGraphOnPhone] = useState(false)
+  const drawn = !phone || graphOnPhone
+  const [stage, setStage] = useState<HTMLDivElement | null>(null)
+  const size = useSize(stage)
+  // The width of the phase panel (sm:w-80, xl:w-[26rem]); an opened group leaves room for it.
+  const beside = phone || !size ? 0 : size.width >= 1280 ? 416 : 320
+  const shown = useScene(tree, openList, drawn ? size : undefined, beside)
+  const [allLinks, setAllLinks] = useStoredFlag("plangraph-ui.all-links")
+  const [arrows, setArrows] = useState(false)
+  const fit = useRef<() => void>(null)
+  const name = projectName(groups, route.project)
+
+  // The box to focus after a step.
+  const [wanted, setWanted] = useState<{ box: string } | null>(null)
+  const address = useHash()
+
+  const go = (over: Partial<ProjectRoute>) => navigate({ ...route, open: openList, ...over })
+  const toggle = (group: string) => {
+    setWanted({ box: groupBox(group) })
+    if (open.has(group)) {
+      const keeps = phase?.group !== group
+      go({ open: openList.filter((g) => g !== group), ...(keeps ? {} : { phase: null, item: null, graph: false }) })
+    } else {
+      go({ open: [...openList, group] })
+    }
+  }
+  const openPhase = (next: PhaseNode) => go({ phase: next.name, item: null, graph: false })
+  const closePanel = () => {
+    if (phase) setWanted({ box: phaseBox(phase.name) })
+    go({ phase: null, item: null, graph: false })
+  }
+  const closeAll = () => go({ open: [], phase: null, item: null, graph: false })
+
+  const closeItem = () => go({ item: null })
+
+  const escape = useRef(() => {})
+  escape.current = () => {
+    if (marked !== null && !route.graph) closeItem()
+    else if (route.phase !== null) closePanel()
+    else if (open.size) closeAll()
+  }
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) escape.current()
+    }
+    addEventListener("keydown", onKey)
+    return () => removeEventListener("keydown", onKey)
+  }, [])
+
+  useEffect(() => {
+    document.title = phase ? `${phase.label} · ${name}` : name
+  }, [name, phase])
+
+  useEffect(warmUp, [])
+
+  const scene = shown?.scene
+  const actions = useRef({ toggle, openPhase })
+  actions.current = { toggle, openPhase }
+  const nodes = useMemo(
+    (): CanvasNode[] =>
+      (scene?.boxes ?? []).map((box) => ({
+        id: box.id,
+        type: box.kind === "group" ? "card" : box.kind,
+        rect: box.rect,
+        data: box.phase
+          ? { phase: box.phase, hue: box.group.hue, selected: box.phase.name === route.phase, open: (p: PhaseNode) => actions.current.openPhase(p) }
+          : { group: box.group, toggle: (id: string) => actions.current.toggle(id) },
+      })),
+    [scene, route.phase],
+  )
+  const rects = useMemo(() => new Map((scene?.boxes ?? []).map((b) => [b.id, b.rect])), [scene])
+  // A route around boxes is worked out once per picture, not again for every hover.
+  const paths = useMemo(() => new Map<string, string>(), [scene])
+  const path = useCallback(
+    (link: Link) => {
+      const key = JSON.stringify([link.id, link.plain === true])
+      let found = paths.get(key)
+      if (found === undefined) paths.set(key, (found = linkPath(scene!, rects, link)))
+      return found
+    },
+    [scene, rects, paths],
+  )
+  const heads = useMemo(() => new Map(tree.groups.map((g) => [groupBox(g.id), { name: g.name, hue: g.hue }])), [tree])
+  const arrowsOf = useCallback((box: string) => linksOf(tree, shown?.open ?? new Set(), box), [tree, shown])
+  // At rest only the arrows between the phases of an open group; all of them by the switch.
+  const restShown = useMemo(
+    () =>
+      allLinks && shown?.scene
+        ? restLinks(tree, shown.open, true)
+        : (scene?.links ?? []).filter((l) => l.source.startsWith("p:") && l.target.startsWith("p:")),
+    [scene, allLinks, tree, shown],
+  )
+
+  const details = marked !== null && (
+    <ItemDetails key={marked} itemKey={marked} index={index} groups={groups} route={route} />
+  )
+  // A cancelled item has no box and no phase panel; its details stand alone.
+  const alone = !phase && marked !== null && (
+    <aside tabIndex={-1} data-testid="panel" aria-label="Item" className="absolute inset-0 z-10 flex flex-col bg-card sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]">
+      <Button variant="ghost" size="icon-lg" className="mt-1 mr-2 self-end" aria-label="Close the item" onClick={closeItem}>
+        <X />
+      </Button>
+      <div className="min-h-0 flex-1 overflow-auto">{details}</div>
+    </aside>
+  )
+
+  // A panel that lies over the list or the graph takes the focus, and what it covers is inert.
+  const covered = (phase !== undefined && (phone || route.graph)) || (!phase && marked !== null && phone)
+  const before = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!covered) return
+    const panel = stage?.querySelector<HTMLElement>('[data-testid="panel"]')
+    if (!panel || panel.contains(document.activeElement)) return
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) before.current = document.activeElement
+    panel.focus({ preventScroll: true })
+  }, [covered, stage, route.phase, route.item])
+  useEffect(() => {
+    if (covered) return
+    const held = before.current
+    before.current = null
+    if (held?.isConnected && (document.activeElement === document.body || document.activeElement === null)) held.focus({ preventScroll: true })
+  }, [covered])
+
+  if (!tree.groups.length && marked === null) return <Note>There is nothing to show for this project in the plan.</Note>
+
+  const list = <GroupList tree={tree} open={open} selected={route.phase} toggle={toggle} openPhase={openPhase} />
+
+  return (
+    <div className="flex h-full flex-col">
+      {/* On the phone an opened phase is a page of its own. */}
+      <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone) ? "hidden" : ""}`}>
+        <h1 className="sr-only">{name}</h1>
+        <p className="text-xs text-muted-foreground">{plural(tree.groups.length, "group")}</p>
+        <Legend />
+        {/* Keeps its place while hidden, at the end of the line, so that the graph does not move. */}
+        {drawn && <p className={`text-xs text-muted-foreground ${arrows ? "" : "invisible"}`}>Arrows point at what waits · thicker = more</p>}
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
+          {drawn && (
+            <>
+              <Button variant="outline" className="h-10" role="switch" aria-checked={allLinks} onClick={() => setAllLinks(!allLinks)}>
+                <span aria-hidden className={`size-3 rounded-sm border ${allLinks ? "border-ring bg-ring" : ""}`} />
+                Show all links
+              </Button>
+              <FitButton fit={fit} />
+            </>
+          )}
+          <Button variant="outline" className="h-10" disabled={!open.size} onClick={closeAll}>
+            <X /> Close all
+          </Button>
+          {phone && (
+            <Button variant="outline" className="h-10" onClick={() => setGraphOnPhone(!graphOnPhone)}>
+              {graphOnPhone ? <List /> : <Network />}
+              {graphOnPhone ? "Show list" : "Show graph"}
+            </Button>
+          )}
+        </div>
+      </div>
+      <div ref={setStage} className="relative flex min-h-0 flex-1">
+        <div inert={covered} className="relative min-w-0 flex-1 overflow-auto">
+          {!drawn ? (
+            list
+          ) : shown?.error ? (
+            <>
+              <Note>The graph could not be laid out: {shown.error}. The list shows the same groups.</Note>
+              {list}
+            </>
+          ) : scene ? (
+            <Canvas
+              key={route.project}
+              sceneKey={shown!.key}
+              pending={shown!.pending}
+              open={[...shown!.open]}
+              address={address}
+              heads={heads}
+              label={`Groups and phases of ${name}`}
+              nodes={nodes}
+              nodeTypes={nodeTypes}
+              links={restShown}
+              readable={READABLE_ZOOM}
+              onArrows={setArrows}
+              path={path}
+              arrowsOf={arrowsOf}
+              selected={route.phase === null ? null : phaseBox(route.phase)}
+              wanted={wanted}
+              fitRef={fit}
+            />
+          ) : (
+            <Note>Laying out the graph…</Note>
+          )}
+        </div>
+        {phase && (
+          <PhasePanel
+            key={phase.name}
+            phase={phase}
+            groupName={tree.groups.find((g) => g.id === phase.group)!.name}
+            hue={tree.groups.find((g) => g.id === phase.group)!.hue}
+            marked={marked}
+            graph={route.graph}
+            setGraph={(graph) => go({ graph })}
+            mark={(item) => go({ item: item.id, graph: false })}
+            details={details}
+            unmark={closeItem}
+            close={closePanel}
+          />
+        )}
+        {alone}
+      </div>
+    </div>
+  )
+}

@@ -54,3 +54,8 @@ tools/autoos_gateway_key.py | OMNIROUTE-HOME move of existing AutoOS code (b778a
 tools/keys_file.py | OMNIROUTE-HOME move of existing AutoOS code (b778a652), operator 2026-12-10 (D-7201)
 tools/registry_loader.py | OMNIROUTE-HOME move of existing AutoOS code (b778a652), operator 2026-12-10 (D-7201)
 tests/omniroute/_apply_node_sandbox.sh | OMNIROUTE-HOME test helper for the existing apply.sh node path (146bcb1e), operator 2026-12-10 (D-7201)
+ui/src/**/*.ts | new web interface in TypeScript and React (D-7467)
+ui/src/**/*.tsx | new web interface in TypeScript and React (D-7467)
+ui/tests/**/*.ts | new web interface in TypeScript and React (D-7467)
+ui/vite.config.ts | new web interface in TypeScript and React (D-7467)
+ui/playwright.config.ts | new web interface in TypeScript and React (D-7467)

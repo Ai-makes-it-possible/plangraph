@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NEXT-GRAPH": {
+      "outcome": "A project of `ui/` opens as logical groups that expand into phases and items, fast and readable on desktop and phone.",
+      "read_set": [
+        "ui/src/data/plan.ts",
+        "ui/src/data/groups.ts",
+        "ui/src/lib/route.ts"
+      ],
+      "write_set": [
+        "changelog.d/WEB-NEXT-GRAPH.md",
+        "ui/src/App.tsx",
+        "ui/src/graph/Canvas.tsx",
+        "ui/src/graph/FlowEdge.tsx",
+        "ui/src/graph/GroupList.tsx",
+        "ui/src/graph/ItemGraph.tsx",
+        "ui/src/graph/PhasePanel.tsx",
+        "ui/src/graph/nodes.tsx",
+        "ui/src/graph/states.ts",
+        "ui/src/graph/useScene.ts",
+        "ui/src/index.css",
+        "ui/src/lib/useSize.ts",
+        "ui/src/model/curve.ts",
+        "ui/src/model/engine.ts",
+        "ui/src/model/geometry.ts",
+        "ui/src/model/graph.test.ts",
+        "ui/src/model/items.ts",
+        "ui/src/model/jump.ts",
+        "ui/src/model/layout.ts",
+        "ui/src/model/nav.ts",
+        "ui/src/model/pack.ts",
+        "ui/src/model/scene.ts",
+        "ui/src/model/search.ts",
+        "ui/src/model/tree.ts",
+        "ui/src/pages/ProjectPage.tsx",
+        "ui/src/shell/Search.tsx",
+        "ui/src/shell/Shell.tsx",
+        "ui/tests/graph.spec.ts",
+        "ui/tests/shell.spec.ts",
+        "ui/tests/support/fixtures.ts",
+        "ui/tests/support/test.ts",
+        "ui/vite.config.ts"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/web/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 90000
+    }
+  }
+}

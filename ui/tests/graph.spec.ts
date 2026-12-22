@@ -1,0 +1,248 @@
+import type { Page } from "@playwright/test"
+import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
+import { painted } from "./support/painted.ts"
+import { expect, noSidewaysOverflow, test, touchTargets, type App } from "./support/test.ts"
+
+const PROJECT = "#/project/harbour"
+const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640
+
+test.beforeEach(({ app }) => {
+  app.files = { "plan.json": plan(harbourItems()), "groups.json": harbourGroups }
+})
+
+/** Opens a project's graph; on the phone that is behind a button. */
+async function graph(app: App, page: Page, hash = PROJECT) {
+  await app.open(hash)
+  if (phone(page)) await page.getByRole("button", { name: "Show graph" }).click()
+  await painted(page)
+}
+
+/** No two boxes overlap, except a phase inside its area; the opened level lies inside the view. */
+async function wellPlaced(page: Page, opened?: string) {
+  await page.waitForTimeout(300)
+  const problems = await page.evaluate((opened) => {
+    const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
+    const boxes = [...document.querySelectorAll<HTMLElement>('[data-testid="graph"] .react-flow__node')].map((n) => ({
+      id: n.dataset.id!,
+      area: n.classList.contains("react-flow__node-area"),
+      r: n.getBoundingClientRect(),
+    }))
+    const found: string[] = []
+    // The opened group and what lies in it; without one, everything.
+    const area = boxes.find((b) => b.id === `g:${opened}`)?.r
+    const level = boxes.filter(
+      (b) => !area || (b.r.left >= area.left - 1 && b.r.right <= area.right + 1 && b.r.top >= area.top - 1 && b.r.bottom <= area.bottom + 1),
+    )
+    const outside = level.filter(
+      ({ r }) => r.left < view.left - 1 || r.right > view.right + 1 || r.top < view.top - 1 || r.bottom > view.bottom + 1,
+    ).length
+    boxes.forEach((a, i) => {
+      for (const b of boxes.slice(i + 1)) {
+        const x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left)
+        const y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top)
+        const nested = (a.area && !b.area) || (b.area && !a.area)
+        if (x > 1 && y > 1 && !(nested && x > Math.min(a.r.width, b.r.width) - 1 && y > Math.min(a.r.height, b.r.height) - 1))
+          found.push(`${a.id} overlaps ${b.id}`)
+      }
+    })
+    if (outside > level.length * 0.1) found.push(`${outside} of ${level.length} outside the view`)
+    return found
+  }, opened)
+  expect(problems).toEqual([])
+}
+
+const links = (page: Page, tone?: string) =>
+  page
+    .locator(`[data-testid="link"]${tone ? `[data-tone="${tone}"]` : ""}`)
+    .evaluateAll((all) => all.map((l) => `${l.getAttribute("data-source")}>${l.getAttribute("data-target")}`).sort())
+
+test("UI-FLOW-L1: the first view shows only the groups, one arrow per direction", async ({ app, page }) => {
+  await graph(app, page)
+  await expect(page.getByTestId("group-node")).toHaveCount(4)
+  await expect(page.getByTestId("phase-node")).toHaveCount(0)
+  const data = page.locator('[data-testid="group-node"][data-group="data"]')
+  await expect(data).toContainText("Data")
+  await expect(data).toContainText("3open")
+  await expect(data.getByRole("progressbar")).toBeVisible()
+  await expect(page.locator('[data-testid="group-node"][data-group="interface"]').getByTestId("needs")).toContainText("1")
+  // A group without open or running items is drawn quieter, not hidden.
+  await expect(page.locator('[data-testid="group-node"][data-group="other"]')).toHaveAttribute("data-quiet", "true")
+  // At rest no arrow between groups; the switch shows one per direction.
+  expect(await links(page)).toEqual([])
+  await page.getByRole("switch", { name: "Show all links" }).click()
+  await expect.poll(() => links(page)).toEqual(["g:data>g:interface", "g:data>g:safety"])
+  await expect(page.locator('[data-testid="link"][data-source="g:data"][data-target="g:interface"]')).toHaveAttribute("data-count", "2")
+  await wellPlaced(page)
+})
+
+test("UI-FLOW-L2: a group opens in place and closes by its name, Close all and Escape", async ({ app, page }) => {
+  await graph(app, page)
+  await page.locator('[data-testid="group-node"][data-group="data"]').click()
+  await expect(page.getByTestId("phase-node")).toHaveCount(3)
+  await expect(page).toHaveURL(/open=data$/)
+  await expect(page.getByTestId("path")).toContainText("Data")
+  await expect(page.getByTestId("group-node")).toHaveCount(3)
+  await painted(page)
+  await wellPlaced(page, "data")
+  await page.getByRole("button", { name: "Close group Data" }).click()
+  await expect(page.getByTestId("phase-node")).toHaveCount(0)
+
+  await page.locator('[data-testid="group-node"][data-group="data"]').click()
+  await page.locator('[data-testid="group-node"][data-group="interface"]').click()
+  await expect(page.getByTestId("phase-node")).toHaveCount(6)
+  await painted(page)
+  await wellPlaced(page, "interface")
+  await page.getByRole("button", { name: "Close all" }).click()
+  await expect(page.getByTestId("group-node")).toHaveCount(4)
+  // Closing does not move the view; the reader asks for all of it.
+  await painted(page)
+  await page.getByRole("button", { name: "Fit the graph" }).click()
+  await wellPlaced(page)
+
+  await page.locator('[data-testid="group-node"][data-group="data"]').click()
+  await expect(page.getByTestId("phase-node")).toHaveCount(3)
+  await page.keyboard.press("Escape")
+  await expect(page.getByTestId("phase-node")).toHaveCount(0)
+  await noSidewaysOverflow(page)
+})
+
+test("UI-FLOW-TOGGLE: the address keeps what is open, over reload and Back, and Fit keeps the selection", async ({ app, page }) => {
+  await graph(app, page)
+  await page.locator('[data-testid="group-node"][data-group="data"]').click()
+  await page.locator('[data-phase="INDEX"]').click()
+  await expect(page.getByTestId("panel")).toBeVisible()
+  await expect(page).toHaveURL(/open=data&phase=INDEX$/)
+  await page.reload()
+  await expect(page.getByTestId("panel").getByRole("heading", { name: "INDEX" })).toBeVisible()
+  if (!phone(page)) {
+    await painted(page)
+    await page.getByRole("button", { name: "Fit the graph" }).click()
+    await expect(page.locator('[data-phase="INDEX"][data-testid="phase-node"]')).toHaveAttribute("aria-pressed", "true")
+  }
+  await page.goBack()
+  await expect(page.getByTestId("panel")).toHaveCount(0)
+  await expect(page).toHaveURL(/open=data$/)
+  await page.goBack()
+  await expect(page).toHaveURL(/harbour$/)
+})
+
+test("UI-FLOW-L3: a phase opens its items, not done first, as a list and as a graph", async ({ app, page }) => {
+  await graph(app, page, `${PROJECT}?open=data`)
+  await page.locator('[data-phase="STORE"]').click()
+  const panel = page.getByTestId("panel")
+  await expect(panel.getByTestId("item-row")).toHaveCount(2)
+  await expect(panel.getByTestId("item-row").first()).toContainText("STORE-2")
+  await panel.getByTestId("item-row").first().click()
+  await expect(page).toHaveURL(/item=STORE-2/)
+  await panel.getByRole("switch").click()
+  await expect(page).toHaveURL(/view=graph/)
+  await expect(panel.getByTestId("item-node")).toHaveCount(2)
+  await expect(panel.getByTestId("item-note")).toHaveText("All 2 items shown")
+  await expect(panel.locator('[data-testid="item-node"][aria-current="true"]')).toHaveAttribute("data-key", "harbour:STORE-2")
+  await noSidewaysOverflow(page)
+})
+
+test("UI-FLOW-RUNS: a large phase shows 150 items in the graph and says how many are hidden", async ({ app, page }) => {
+  const many = Array.from({ length: 170 }, (_, i) => item("harbour", `BULK-${i}`, "open", "STORE", i ? [`BULK-${i - 1}`] : []))
+  app.files["plan.json"] = plan(many)
+  await app.open(`${PROJECT}?open=data&phase=STORE&view=graph`)
+  await expect(page.getByTestId("item-note")).toHaveText("Showing 150 of 170 items · 20 hidden (items not done come first)")
+  await expect(page.getByTestId("item-node")).toHaveCount(150)
+})
+
+test("UI-FLOW-CONNECTIONS: pointing at a box shows its arrows and fades the rest", async ({ app, page }) => {
+  await graph(app, page, `${PROJECT}?open=data`)
+  expect(await links(page, "active")).toEqual([])
+  await page.locator('[data-phase="STORE"]').focus()
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("ArrowLeft")
+  if (phone(page)) return
+  await page.locator('[data-phase="STORE"]').hover()
+  await expect.poll(() => links(page, "active")).toEqual(["p:STORE>g:interface", "p:STORE>g:safety", "p:STORE>p:INDEX"])
+  await expect(page.locator('.react-flow__node[data-id="p:CACHE"] .box')).toHaveClass(/box-dim/)
+  await expect(page.locator('.react-flow__node[data-id="p:INDEX"] .box')).not.toHaveClass(/box-dim/)
+})
+
+test("UI-FLOW-NAV: keyboard reaches every box; Enter opens and Escape closes", async ({ app, page }) => {
+  await graph(app, page)
+  await page.locator('[data-box="g:data"]').focus()
+  const reached = new Set(["g:data"])
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("Tab")
+    reached.add((await page.evaluate(() => document.activeElement?.getAttribute("data-box"))) ?? "")
+  }
+  expect([...reached].sort()).toEqual(["g:data", "g:interface", "g:other", "g:safety"])
+  await page.locator('[data-box="g:data"]').focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByTestId("phase-node")).toHaveCount(3)
+  await expect(page.locator('[data-box="g:data"]')).toBeFocused()
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Enter")
+  await expect(page.getByTestId("panel")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByTestId("panel")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.getByTestId("phase-node")).toHaveCount(0)
+})
+
+test("UI-FLOW-NAV: search finds by id and title and jumps to the item", async ({ app, page }) => {
+  await app.open()
+  await expect(page.getByTestId("project-row")).toHaveCount(2)
+  await page.keyboard.press("/")
+  await page.keyboard.type("s")
+  await expect(page.getByRole("listbox")).toHaveCount(0)
+  await page.keyboard.type("creen")
+  await expect(page.getByRole("option")).toHaveCount(2)
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/open=interface&phase=SCREENS&item=SCREEN-2$/)
+  await expect(page.getByTestId("details")).toContainText("harbour:SCREEN-2")
+  await expect(page.getByTestId("path")).toContainText("Projects›harbour›Interface›SCREENS›SCREEN-2")
+  await page.getByTestId("path").getByRole("link", { name: "harbour" }).click()
+  await expect(page.getByTestId("panel")).toHaveCount(0)
+  await page.getByRole("combobox").fill("store 2 task")
+  await expect(page.getByRole("option")).toHaveCount(1)
+})
+
+test("UI-FLOW-TESTS: the phone shows the groups as a readable list first", async ({ app, page }) => {
+  test.skip(!phone(page), "phone only")
+  await app.open(PROJECT)
+  await expect(page.getByTestId("group-row")).toHaveCount(4)
+  await expect(page.getByTestId("graph")).toHaveCount(0)
+  await page.locator('[data-testid="group-row"][data-group="data"]').click()
+  await expect(page.getByTestId("phase-row")).toHaveCount(3)
+  const small = await page.getByTestId("group-list").evaluate((list) =>
+    [...list.querySelectorAll("span")]
+      .filter((s) => s.childElementCount === 0 && s.textContent!.trim() && !s.closest('[data-testid="needs"], [role="progressbar"]'))
+      .filter((s) => Number.parseFloat(getComputedStyle(s).fontSize) < 14 && !/%$/.test(s.textContent!)).length,
+  )
+  expect(small).toBe(0)
+  await noSidewaysOverflow(page)
+  await touchTargets(page)
+  await page.locator('[data-phase="STORE"]').click()
+  const panel = await page.getByTestId("panel").boundingBox()
+  expect(panel?.width).toBe(390)
+  await touchTargets(page)
+})
+
+test("UI-FLOW-LAYOUT: without a working layout worker the reason and a plain list stand", async ({ app, page }) => {
+  await page.route("**/elk-worker*", (route) => route.abort())
+  await app.open(`${PROJECT}?open=data`)
+  if (phone(page)) await page.getByRole("button", { name: "Show graph" }).click()
+  await expect(page.getByText(/The graph could not be laid out: .+/)).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId("group-list")).toBeVisible()
+  await expect(page.getByTestId("phase-row")).toHaveCount(3)
+  app.problems.splice(0, app.problems.length, ...app.problems.filter((p) => !p.includes("Failed to load resource")))
+})
+
+test("UI-FLOW-SCALE: the scripts stay within 700 kB compressed", async ({}, info) => {
+  test.skip(info.project.name !== "desktop", "one check is enough")
+  const { readdir, readFile } = await import("node:fs/promises")
+  const { gzipSync } = await import("node:zlib")
+  const folder = new URL("../dist/assets/", import.meta.url)
+  let total = 0
+  for (const name of await readdir(folder)) {
+    if (name.endsWith(".js")) total += gzipSync(await readFile(new URL(name, folder)), { level: 9 }).length
+  }
+  expect(total).toBeLessThan(700_000)
+})
