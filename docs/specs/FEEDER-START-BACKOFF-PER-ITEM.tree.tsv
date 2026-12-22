@@ -14,7 +14,7 @@ docs/keeper-operations.md	write	yes	E3 B1 B2 B3	changed
 docs/writer-feeder.md	write	yes	E1 E2 B3 B4	changed
 changelog.d/FEEDER-START-BACKOFF-PER-ITEM.md	write	yes	E1 E2 E3	new
 rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	yes	E1 B3 X6	changed
-docs-map.d/<feeder-backoff-fragment>.map	write	yes	E3 B1	new
+rust/plangraph-cli/tests/feeder_safety_support/mod.rs	write	yes	E1 E2 B3 B4	changed
 AGENTS.md	read	yes	D3 E3	existing
 deploy/systemd/pg-feeder.service	read	yes	D3 E3	existing
 deploy/feeder/policy.toml	read	yes	D1 D2 E1	existing
@@ -46,4 +46,7 @@ src/plangraph/keeper/store_support.py	read	yes	D3 E3	existing
 src/plangraph/keeper/worker_policy.py	read	yes	D3 E3	existing
 rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs	read	yes	D1 D2 E1	existing
 rust/plangraph-cli/tests/feeder_alarm.rs	read	yes	D3 E3	existing
+rust/plangraph-cli/tests/feeder_safety.rs	read	yes	E1 E2 B3 B4	existing
+rust/plangraph-cli/tests/feeder_two_host_simulation.rs	read	yes	E1 E2 B3 B4	existing
+rust/plangraph-cli/tests/feeder_support/mod.rs	read	yes	E1 E2 B3 B4	existing
 docs-map.d/policy	read	yes	D3 E3	existing

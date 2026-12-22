@@ -18,12 +18,15 @@ cards:
       - docs/rust-hooks.md
       - rust/worker-core/src/public_scrub/git_input.rs
       - docs-map.d/policy
+      - CONTRIBUTING.md
     write_set:
       - rust/pg-policy/src/push_preflight_bound.rs
       - rust/pg-policy/tests/public_scrub_worktree.rs
       - rust/pg-policy/tests/push_test_bound.rs
       - changelog.d/push-hook-test-bound.md
-      - docs-map.d/<push-bound-fragment>.map
+      - docs-map.d/<push-bound-adapter>.map
+      - docs-map.d/<push-bound-worktree-test>.map
+      - docs-map.d/<push-bound-hook-test>.map
     exports:
       - E1 B1 X1 public_scrub_worktree::ignores_cache_and_checks_untracked_files
       - E2 B2 X2 push_test_bound::hook_times_out_named_stage_and_reaps_children
@@ -33,7 +36,13 @@ cards:
       - tools/new_code_allowlist.txt
     smoke_checks:
       - git diff --check
-    check_cmd: 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test public_scrub_worktree --test push_test_bound'
+    check_cmd: >-
+      bash -e -o pipefail -c '
+      output=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test public_scrub_worktree --test push_test_bound --test pushed_tree);
+      printf "%s\n" "$output";
+      for name in ignores_cache_and_checks_untracked_files hook_times_out_named_stage_and_reaps_children hook_skips_tests_after_scrub_failure hook_discovers_cargo_or_refuses_before_tests push_deadline_adapter_and_worktree_selector_are_wired; do
+      printf "%s\n" "$output" | grep -Fx "test $name ... ok";
+      done'
     window_class: '128k'
     risk_tags:
       - live-step

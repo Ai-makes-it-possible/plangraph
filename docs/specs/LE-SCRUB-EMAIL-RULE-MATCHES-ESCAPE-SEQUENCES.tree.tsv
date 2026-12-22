@@ -30,7 +30,6 @@ docs/operations/spawner-prompt-rules.md	write	yes	E4 B5 R3	changed
 docs/rust-hooks.md	write	yes	E3 R3	changed
 docs/native-codex-writer.md	write	yes	E4 R3	changed
 capabilities.toml	write	yes	E1 E2 E3 R3	changed
-docs-map.d/<scrub-fragment>.map	write	yes	E1 E6 E7 R3	new
 changelog.d/public-scrub-rust.md	write	yes	D1 E1	new
 rust/pg-policy/src/public_export.rs	write	yes	E7 B9	new
 rust/pg-policy/src/public_export/manifest.rs	write	yes	E7 B9	new
@@ -64,6 +63,27 @@ rust/pg-spawnd/src/native_writer_host_review_tests.rs	write	yes	E4 B5 X11	change
 rust/pg-policy/tests/public_scrub_callers.rs	write	yes	E7 B9 X13 X14 X15	new
 tests/test_hooks_prepush_paths.py	write	yes	E3 E6 B4 B8	changed
 tests/test_hooks_prepush_refs.py	write	yes	E3 E6 B4 B8	changed
+rust/plangraph-cli/src/fast_check_selector.rs	write	yes	E7 B9	changed
+rust/plangraph-cli/tests/fast_checks_foreign_repo.rs	write	yes	E7 B9	changed
+rust/plangraph-cli/tests/fast_checks.rs	write	yes	E7 B9 X18	changed
+rust/plangraph-cli/tests/fast_checks/pool.rs	write	yes	E7 B9	changed
+rust/plangraph-cli/tests/support/fast_check_replay.rs	write	yes	E7 B9	changed
+rust/plangraph-cli/tests/support/fast_check_slot.rs	write	yes	E7 B9	changed
+docs/TESTING.md	write	yes	E7 R3	changed
+docs/host-tools.md	write	yes	E7 R3	changed
+CONTRIBUTING.md	write	yes	E7 R3	changed
+docs/PLANNER-KIT.md	write	yes	E7 B9	changed
+docs/turn-budget-hook.md	write	yes	E7 B9	changed
+tests/test_ci_gitleaks_install.py	write	yes	E7 B9	changed
+rust/pg-policy/tests/public_export_gitleaks.rs	write	yes	E7 B9 X17	new
+docs-map.d/<scrub-core>.map	write	yes	R3 map rust/worker-core/src/public_scrub.rs	new
+docs-map.d/<scrub-core-modules>.map	write	yes	R3 map rust/worker-core/src/public_scrub/**	new
+docs-map.d/<scrub-policy-cli>.map	write	yes	R3 map rust/pg-policy/src/public_scrub_cli.rs	new
+docs-map.d/<scrub-export>.map	write	yes	R3 map rust/pg-policy/src/public_export.rs	new
+docs-map.d/<scrub-export-modules>.map	write	yes	R3 map rust/pg-policy/src/public_export/**	new
+docs-map.d/<scrub-policy-test>.map	write	yes	R3 map rust/pg-policy/tests/public_scrub_policy.rs	new
+docs-map.d/<scrub-caller-test>.map	write	yes	R3 map rust/pg-policy/tests/public_scrub_callers.rs	new
+docs-map.d/<scrub-gitleaks-test>.map	write	yes	R3 map rust/pg-policy/tests/public_export_gitleaks.rs	new
 AGENTS.md	read	yes	D2	existing
 docs/specs/SPAWNER-WRITER-PROVENANCE.md	read	yes	D3	existing
 docs/specs/DUP-GATES.md	read	yes	D3	existing
@@ -80,3 +100,4 @@ docs/specs/PUSH-HOOK-IGNORED-FILES-TEST-BOUND.md	read	yes	E6	existing
 docs/specs/LE-SPEC-RUN-COPIES-PRIVATE-HOST-NAMES-SCRUB-ONLY-AT-PUSH.md	read	yes	E4 E7	existing
 tools/split/gitleaks.toml	read	yes	E7	existing
 docs/keeper-scope-r8-evidence.md	read	yes	E7	existing
+deploy/bootstrap.sh	read	yes	E7	existing

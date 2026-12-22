@@ -2,8 +2,8 @@
 
 - plan_source. Original pipeline-plan-1110 batch brief for this item, SHA-256 736b095c5b373e1d2379bb94e57b5e07375b3fa9cabc49fbd3c7008e522d2674.
 - base commit. b4d87d161981e440dbc4c97ada4ea11dca9828a1
-- card SHA-256. f13cca7927ecbf02254d5ae59bca8d53717fc8ed296258b2a4f2ddbdf1fcffc7
-- tree SHA-256. 4e414276d47b2b9187fe0521a37fedab23b5e61a02e5ca73e72005d80e82bf5e
+- card SHA-256. d3eca8a9fde2f126729e3b5e489fb7caea6b66345f5f6519adea3eb29355d399
+- tree SHA-256. 92e4fe914e0407065a2da0b4a080c105d5f944113e1b8019f5f5534303b49b6e
 - evidence_after_deploy. Run the installed feeder in dry mode on the approved host set. Compare separate ticks against the same Keeper history and capture the decision, item, host, count, limit, and next eligible time. Use controlled histories at the thresholds and demonstrate zero claims, start reservations, launches, and incidents from preview. Live enablement needs its own authorization.
 
 ## Objective
@@ -54,9 +54,11 @@ Use the feeder's existing selection, resource refusals, event output, and receip
 - X6. E1, changed. cargo target plangraph::readback_ignores_the_kill_switch_and_checks_the_principal. Asserts B3's result. Changed file `rust/plangraph-cli/src/feeder/runtime/live_tests.rs`. Extend the strict transport fixture to serve the new read with a deterministic projection. Keep the worker and router assertions and add proof that readback makes no writes. Update the other callers of the shared decision fixture to supply a projection or deliberately exercise its unavailability.
 - X7. E2, changed. cargo target feeder_transport::feeder_backoff_recovers_a_bound_dispatch_without_relaunch. Asserts B4's result. Changed file `rust/plangraph-cli/tests/feeder_transport.rs`. Drive the launch adapter and reconciliation for the same reserved status identity. Prove that an uncertain subprocess result, replayed receipt, or stale claim cannot allocate a second launch or settle a new owner.
 
+Extend the strict Keeper fixture in `rust/plangraph-cli/tests/feeder_safety_support/mod.rs:69` to serve a deterministic inspect projection and validate the reserve, dispatch and settle operations against the fixture's known item keys and epochs. Keep unknown operations fatal and keep read-only and mutation calls distinguishable. The `feeder_safety`, `feeder_two_host_simulation` and `feeder_alarm` targets share this fixture. Run all three targets to retain the existing hold, claim, reconciliation and empty-ready/error assertions. Update the separate readback fixture in `rust/plangraph-cli/tests/feeder_transport.rs:188` to accept inspection and continue refusing writes. Use the existing in-memory launch seam for the pure tick tests. Put the Keeper gate on the production adapter path and retain the seam's behavior for callers that supply their own launch implementation.
+
 Use the existing embedded-interpreter re-exec pattern in `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs::test_interpreter` and the durable Keeper transaction fixture pattern in `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs`. Make the two-host race deterministic with barriers and a controllable Keeper clock. Run fixtures with no real model, provider calls, or production data.
 
-Register new source mappings in `docs-map.d/<feeder-backoff-fragment>.map`. The protected rollout and live enablement remain under the existing operator approval.
+The existing docs-map rule for `rust/plangraph-cli/src/keeper_policy/refresh_preview/**` covers the new Keeper module. Update `docs/keeper-operations.md` as required by that rule. The protected rollout and live enablement remain under the existing operator approval.
 
 ## Non-goals
 
@@ -71,4 +73,4 @@ Keep feeder enablement, provider selection, spawner run caps, host placement rul
 | B3 | E1 E3 | Dry readback and native inspection agree and retain principal checks without Keeper mutations. | X3 X4 X6 |
 | B4 | E1 E2 | Live launch follows durable reservation and dispatch, with no duplicate launch on recovery. | X5 X7 |
 
-Run the card command serially and require passing results for X1 through X7. Record closed answers for Q1 through Q6 before implementation. For the installed dry-run gate, retain the selected release and shared-state readback plus observations of eligible, delayed, hourly-limited, and stopped decisions with zero live starts. Existing dry and kill-switch holds still apply. The owner approves the Keeper restart and any later feeder enablement (`skills/attended-implementer/references/operating-model.md:202`).
+Run the card command serially. Require a successful libtest result naming each of X1 through X7, followed by the shared fixture targets. A zero-test selection fails. Record closed answers for Q1 through Q6 before implementation. For the installed dry-run gate, retain the selected release and shared-state readback plus observations of eligible, delayed, hourly-limited, and stopped decisions with zero live starts. Existing dry and kill-switch holds still apply. The owner approves the Keeper restart and any later feeder enablement (`skills/attended-implementer/references/operating-model.md:202`).

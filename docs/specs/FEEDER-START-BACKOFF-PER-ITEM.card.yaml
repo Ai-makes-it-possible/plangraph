@@ -35,6 +35,9 @@
         "src/plangraph/keeper/worker_policy.py",
         "rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs",
         "rust/plangraph-cli/tests/feeder_alarm.rs",
+        "rust/plangraph-cli/tests/feeder_safety.rs",
+        "rust/plangraph-cli/tests/feeder_two_host_simulation.rs",
+        "rust/plangraph-cli/tests/feeder_support/mod.rs",
         "docs-map.d/policy"
       ],
       "write_set": [
@@ -53,7 +56,7 @@
         "docs/writer-feeder.md",
         "changelog.d/FEEDER-START-BACKOFF-PER-ITEM.md",
         "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
-        "docs-map.d/<feeder-backoff-fragment>.map"
+        "rust/plangraph-cli/tests/feeder_safety_support/mod.rs"
       ],
       "exports": [
         "feed --once",
@@ -77,7 +80,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder_backoff_ && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib readback_ignores_the_kill_switch_and_checks_the_principal && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_transport",
+      "check_cmd": "bash -e -o pipefail -c 'run_tests() { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli \"$@\"; }; require_tests() { output=$1; shift; printf \"%s\\n\" \"$output\"; for entry in \"$@\"; do id=${entry%%:*}; name=${entry#*:}; printf \"%s\\n\" \"$output\" | grep -E \"^test (.*::)?$name [.][.][.] ok$\" >/dev/null; printf \"%s passed\\n\" \"$id\"; done; }; output=$(run_tests --lib feeder_backoff_); require_tests \"$output\" X1:feeder_backoff_shared_budget_survives_reopen X2:feeder_backoff_settlement_stops_once_and_releases_by_authority X3:feeder_backoff_inspect_adds_no_keeper_events; output=$(run_tests --test feeder_transport); require_tests \"$output\" X4:feeder_backoff_dry_run_reports_shared_counts_without_starting X5:feeder_backoff_live_reserves_before_spawn_and_reconciles X7:feeder_backoff_recovers_a_bound_dispatch_without_relaunch; output=$(run_tests --lib readback_ignores_the_kill_switch_and_checks_the_principal); require_tests \"$output\" X6:readback_ignores_the_kill_switch_and_checks_the_principal; run_tests --test feeder_safety --test feeder_two_host_simulation --test feeder_alarm'",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

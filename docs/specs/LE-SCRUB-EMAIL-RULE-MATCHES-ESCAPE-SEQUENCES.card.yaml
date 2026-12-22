@@ -19,6 +19,7 @@ cards:
       - docs/specs/LE-SPEC-RUN-COPIES-PRIVATE-HOST-NAMES-SCRUB-ONLY-AT-PUSH.md
       - tools/split/gitleaks.toml
       - docs/keeper-scope-r8-evidence.md
+      - deploy/bootstrap.sh
     write_set:
       - rust/worker-core/src/lib.rs
       - rust/worker-core/src/public_scrub.rs
@@ -51,7 +52,6 @@ cards:
       - docs/rust-hooks.md
       - docs/native-codex-writer.md
       - capabilities.toml
-      - docs-map.d/<scrub-fragment>.map
       - changelog.d/public-scrub-rust.md
       - rust/pg-policy/src/public_export.rs
       - rust/pg-policy/src/public_export/manifest.rs
@@ -85,6 +85,27 @@ cards:
       - rust/pg-policy/tests/public_scrub_callers.rs
       - tests/test_hooks_prepush_paths.py
       - tests/test_hooks_prepush_refs.py
+      - rust/plangraph-cli/src/fast_check_selector.rs
+      - rust/plangraph-cli/tests/fast_checks_foreign_repo.rs
+      - rust/plangraph-cli/tests/fast_checks.rs
+      - rust/plangraph-cli/tests/fast_checks/pool.rs
+      - rust/plangraph-cli/tests/support/fast_check_replay.rs
+      - rust/plangraph-cli/tests/support/fast_check_slot.rs
+      - docs/TESTING.md
+      - docs/host-tools.md
+      - CONTRIBUTING.md
+      - docs/PLANNER-KIT.md
+      - docs/turn-budget-hook.md
+      - tests/test_ci_gitleaks_install.py
+      - rust/pg-policy/tests/public_export_gitleaks.rs
+      - docs-map.d/<scrub-core>.map
+      - docs-map.d/<scrub-core-modules>.map
+      - docs-map.d/<scrub-policy-cli>.map
+      - docs-map.d/<scrub-export>.map
+      - docs-map.d/<scrub-export-modules>.map
+      - docs-map.d/<scrub-policy-test>.map
+      - docs-map.d/<scrub-caller-test>.map
+      - docs-map.d/<scrub-gitleaks-test>.map
     exports:
       - E1 B1 X1 public_scrub_policy::matches_raw_and_decoded_rules
       - E1 B2 X2 public_scrub_policy::exempts_only_an_exact_base_file
@@ -102,11 +123,32 @@ cards:
       - E7 B9 X14 public_scrub_callers::replay_scrub_dispatches_the_rust_command
       - E7 B9 X15 public_scrub_callers::retired_scanner_has_no_live_callers
       - E4 B5 X16 pg_spawnd::completed_scrub_hit_head_becomes_failed_head_gate_rejected_with_diagnostic
+      - E7 B9 X17 public_export_gitleaks::public_export_reports_pem_outside_fixture_allowlist
+      - E7 B9 X18 fast_checks::shared_input_defers_full_until_a_train_ref
     forbid_paths:
       - tools/new_code_allowlist.txt
     smoke_checks:
       - git diff --check
-    check_cmd: 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test public_scrub_policy --test pushed_tree --test public_scrub_callers && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test public_scrub && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test preflight_failures && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test git_install --test commit_message && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib head_gate && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib failing_shared_checks_preserve_streams_and_green_stamp_lists_skips'
+    check_cmd: >-
+      bash -e -o pipefail -c '
+      require_ok() { output=$1; shift; printf "%s\n" "$output"; for name in "$@"; do
+      printf "%s\n" "$output" | grep -E "^test (.*::)?$name [.][.][.] ok$" >/dev/null;
+      done; };
+      cargo_test() { cargo test --locked --manifest-path rust/Cargo.toml "$@"; };
+      output=$(cargo_test -p pg-policy --test public_scrub_policy --test pushed_tree --test public_scrub_callers);
+      require_ok "$output" matches_raw_and_decoded_rules exempts_only_an_exact_base_file push_scrub_reads_pushed_rules_instead_of_dirty_checkout_rules restored_card_uses_plain_tracked_paths allows_tracked_file_citation_near_keyword refuses_untracked_path_and_pair_near_keyword public_export_uses_only_the_rust_scanner replay_scrub_dispatches_the_rust_command retired_scanner_has_no_live_callers;
+      output=$(cargo_test -p pg-policy --features public-export-gitleaks --test public_export_gitleaks);
+      require_ok "$output" public_export_reports_pem_outside_fixture_allowlist;
+      output=$(cargo_test -p pg-worker-core --test public_scrub);
+      require_ok "$output" public_scrub_callers_share_one_implementation;
+      output=$(cargo_test -p plangraph-cli --test preflight_failures --test fast_checks --test fast_checks_foreign_repo);
+      require_ok "$output" preflight_scrub_uses_merged_main_and_keeps_new_branch_hits shared_input_defers_full_until_a_train_ref;
+      output=$(cargo_test -p pg-hook --test git_install --test commit_message);
+      require_ok "$output" installed_public_scrub_and_ci_refuse_private_words_without_echoing_them;
+      output=$(cargo_test -p pg-spawnd --lib head_gate);
+      require_ok "$output" head_gate_refuses_encoded_private_words completed_scrub_hit_head_becomes_failed_head_gate_rejected_with_diagnostic;
+      output=$(cargo_test -p pg-spawnd --lib failing_shared_checks_preserve_streams_and_green_stamp_lists_skips);
+      require_ok "$output" failing_shared_checks_preserve_streams_and_green_stamp_lists_skips'
     window_class: '128k'
     risk_tags:
       - public-contract

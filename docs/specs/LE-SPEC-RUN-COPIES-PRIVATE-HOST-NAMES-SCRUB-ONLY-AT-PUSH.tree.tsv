@@ -11,17 +11,10 @@ rust/plangraph-cli/tests/spec_tools.rs	write	yes	E1 B1 X1	changed
 rust/plangraph-cli/tests/fast_checks_public_scrub.rs	write	yes	E2 B2 X2	new
 rust/plangraph-cli/tests/fast_checks_lane_gate.rs	write	yes	E2 B2 X3	new
 docs/spec-tools.md	write	yes	E1 R3	changed
-CONTRIBUTING.md	write	yes	E2 R3	changed
 changelog.d/spec-run-public-scrub.md	write	yes	D1 E1	new
-rust/plangraph-cli/src/fast_check_selector.rs	write	yes	E2 B2	changed
-rust/plangraph-cli/tests/fast_checks_foreign_repo.rs	write	yes	E2 B2	changed
-rust/plangraph-cli/tests/fast_checks.rs	write	yes	E2 B2	changed
-rust/plangraph-cli/tests/fast_checks/pool.rs	write	yes	E2 B2	changed
-rust/plangraph-cli/tests/support/fast_check_replay.rs	write	yes	E2 B2	changed
-rust/plangraph-cli/tests/support/fast_check_slot.rs	write	yes	E2 B2	changed
-docs/TESTING.md	write	yes	E2 R3	changed
-docs/host-tools.md	write	yes	E2 R3	changed
-docs-map.d/<spec-scrub-fragment>.map	write	yes	E1 E2 R3	new
+docs-map.d/<spec-fast-check-helper>.map	write	yes	E2 R3 map rust/plangraph-cli/src/fast_check_scrub.rs	new
+docs-map.d/<spec-fast-check-test>.map	write	yes	E2 R3 map rust/plangraph-cli/tests/fast_checks_public_scrub.rs	new
+docs-map.d/<spec-lane-check-test>.map	write	yes	E2 R3 map rust/plangraph-cli/tests/fast_checks_lane_gate.rs	new
 tools/hooks/pre-push	read	yes	D4	existing
 tools/preflight.py	read	yes	D3	existing
 rust/pg-spawnd/src/head_gate.rs	read	yes	D3	existing
@@ -34,3 +27,12 @@ docs/native-codex-writer.md	read	yes	R3	existing
 docs-map.d/policy	read	yes	R3	existing
 docs/ci-gate.md	read	yes	E2 R3	existing
 rust/worker-core/src/fast_check_stamp/landing_gate/candidate.rs	read	yes	E2 R2	existing
+rust/plangraph-cli/src/fast_check_selector.rs	read	yes	E2 R3	owner-scrub-spec
+rust/plangraph-cli/tests/fast_checks_foreign_repo.rs	read	yes	E2 R3	owner-scrub-spec
+rust/plangraph-cli/tests/fast_checks.rs	read	yes	E2 R3	owner-scrub-spec
+rust/plangraph-cli/tests/fast_checks/pool.rs	read	yes	E2 R3	owner-scrub-spec
+rust/plangraph-cli/tests/support/fast_check_replay.rs	read	yes	E2 R3	owner-scrub-spec
+rust/plangraph-cli/tests/support/fast_check_slot.rs	read	yes	E2 R3	owner-scrub-spec
+docs/TESTING.md	read	yes	E2 R3	owner-scrub-spec
+docs/host-tools.md	read	yes	E2 R3	owner-scrub-spec
+CONTRIBUTING.md	read	yes	E2 R3	owner-scrub-spec
