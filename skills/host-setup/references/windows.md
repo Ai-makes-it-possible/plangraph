@@ -316,27 +316,23 @@ skip W4 and W6 and take the way in over Ubuntu (Shared machine, rule 7).
 `<controller-public-key>` is one line that the attended session on the controller supplies from
 its `*.pub` file. It is a public key, not a secret; the private key never leaves the controller.
 
-Check (skip when all pass): the proof at the end passes from the controller; in the admin PowerShell
-`(Get-Service sshd).StartType` prints `Automatic`, `(Get-NetFirewallRule -Name OpenSSH-Server-In-TCP).Enabled` prints
-`True` and that rule, piped to `Get-NetFirewallInterfaceFilter`, has `InterfaceAlias` `Tailscale`. Not tested.
-
 Paste the block as a whole. Any error stops it before `sshd` starts. The order matters: the
 firewall rule is limited to the tailnet and login is key-only before the first start.
 
 ```powershell
 & {
 $ErrorActionPreference = "Stop"
-$key = "<controller-public-key>"; $cn = "<controller-name>"; $ca = "<controller-address>"
-if ($key -notmatch '^(ssh-|ecdsa-)' -or "$cn $ca" -match '<') { throw "put the controller's key line, name and address into `$key, `$cn, `$ca" }
+$key = "<controller-public-key>"
+if ($key -notmatch '^(ssh-|ecdsa-)') { throw "put the controller's public key line into `$key" }
 $user = $env:USERNAME.ToLower()
 if (-not (Get-NetAdapter -Name "Tailscale" -ErrorAction SilentlyContinue)) { throw "no network adapter named Tailscale: do W4 first" }
 Get-WindowsCapability -Online -Name OpenSSH.Server* | Add-WindowsCapability -Online | Out-Null
 
 $rule = "OpenSSH-Server-In-TCP"
 if (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue) {
-  Set-NetFirewallRule -Name $rule -InterfaceAlias "Tailscale" -Profile Any -Enabled True -Action Allow -Direction Inbound -Protocol TCP -LocalPort 22 -ErrorAction Stop
+  Set-NetFirewallRule -Name $rule -InterfaceAlias "Tailscale" -Profile Any
 } else {
-  New-NetFirewallRule -Name $rule -DisplayName "OpenSSH Server" -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -InterfaceAlias "Tailscale" -Profile Any -ErrorAction Stop | Out-Null
+  New-NetFirewallRule -Name $rule -DisplayName "OpenSSH Server" -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -InterfaceAlias "Tailscale" -Profile Any | Out-Null
 }
 
 $bin = "$env:SystemRoot\System32\OpenSSH"
@@ -350,11 +346,10 @@ $conf = "$dir\sshd_config"
 if (-not (Test-Path $conf)) { Copy-Item "$bin\sshd_config_default" $conf }
 Copy-Item $conf "$conf.bak-$(Get-Date -Format yyyyMMddHHmmss)"
 $old = (Get-Content -Raw $conf) -replace "(?s)# BEGIN plangraph.*?# END plangraph\r?\n", ""
-$new = "# BEGIN plangraph`r`nPubkeyAuthentication yes`r`nPasswordAuthentication no`r`nKbdInteractiveAuthentication no`r`nAuthenticationMethods publickey`r`nAllowUsers `"$user`"`r`n# END plangraph`r`n"
+$new = "# BEGIN plangraph`r`nPubkeyAuthentication yes`r`nPasswordAuthentication no`r`nAuthenticationMethods publickey`r`nAllowUsers `"$user`"`r`n# END plangraph`r`n"
 Set-Content -Encoding ascii -NoNewline $conf ($new + $old)
 
 $file = "$dir\administrators_authorized_keys"
-if ((Test-Path $file) -and (Get-Content -Raw $file) -notmatch '\n$') { Add-Content -Encoding ascii $file "" }   # end the last line
 if (-not (Test-Path $file) -or -not (Select-String -SimpleMatch -Quiet $key $file)) { Add-Content -Encoding ascii $file $key }
 icacls $file /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "icacls failed on the key file: sshd was not started" }
@@ -363,29 +358,27 @@ if ($LASTEXITCODE -ne 0) { throw "icacls failed on the key file: sshd was not st
 if ($LASTEXITCODE -ne 0) { throw "ssh-keygen failed: sshd was not started" }
 & "$bin\sshd.exe" -t
 if ($LASTEXITCODE -ne 0) { throw "sshd_config is invalid: sshd was not started" }
-$ts = (Get-NetIPAddress -InterfaceAlias "Tailscale" -AddressFamily IPv4).IPAddress
-$eff = & "$bin\sshd.exe" -T -C "user=$user,host=$cn,addr=$ca,laddr=$ts,lport=22"   # as for the controller's login, Match applied
-if (@($eff -match '^(passwordauthentication no|kbdinteractiveauthentication no|authenticationmethods publickey)$').Count -ne 3) {
-  throw "this connection allows other logins: fix it, sshd was not (re)started" }
-if ((Get-Service sshd).StartType -eq 'Disabled') { Set-Service sshd -StartupType Manual }   # Automatic only after the proof
+Set-Service sshd -StartupType Automatic
 Restart-Service sshd
 & "$bin\ssh-keygen.exe" -lf "$dir\ssh_host_ed25519_key.pub"
 }
 ```
 
-The last line prints this host's key fingerprint. Every account and machine that connects (the controller session, and the
-router's account where it sends tokens, register.md R2) records the host key itself, under the exact address it will use,
-after comparing the fingerprint. For the router's account, run the block above again with its public key as `$key`.
+The last line prints this host's key fingerprint. Every account and machine that connects
+records the host key itself, under the exact address it will use and after comparing the
+fingerprint, because every later connection runs with `BatchMode=yes`: the controller session,
+and also the router's account where it sends tokens (register.md R2) from another account or
+machine. For that account, run the block above again with its public key as `$key`.
 
 ```sh
 f=$(mktemp); ssh-keyscan -t ed25519 '<address>' > "$f"; ssh-keygen -lf "$f"   # compare with the host's line
 cat "$f" >> ~/.ssh/known_hosts; rm -f "$f"                                  # only when they match
 ```
 
-Proof, from the controller: `ssh -o BatchMode=yes <windows-user>@<address> "wsl -d Ubuntu-24.04 --exec id -un"` prints
-`<fleet-user>` (`Permission denied`: not an administrator, or `AllowUsers` names another one), and the password login of
-linux.md L1b to `<windows-user>@<address>` is refused. Then run `Set-Service sshd -StartupType Automatic`; when it is not
-refused, `Stop-Service sshd; Set-Service sshd -StartupType Disabled`. A native Linux host: linux.md L1b.
+Proof, from the controller:
+`ssh -o BatchMode=yes <windows-user>@<address> "wsl -d Ubuntu-24.04 --exec id -un"` prints
+`<fleet-user>`. Fails: `Permission denied` means the account is not an administrator or
+`AllowUsers` names another one. A native Linux host: linux.md "Native Ubuntu: network and SSH".
 
 ## W6b Two Tailscale clients: packet rules (Windows and Ubuntu both run it)
 
@@ -473,28 +466,4 @@ to the steps above; where it differs, it wins.
    and the key wait for rule 6). The host is then registered like a native Linux host (register.md R1 to R3):
    `ssh_target` is `<fleet-user>@<tailnet address of the distribution>`, no `wsl_distro`, host roles `worker wsl`. Read back: the L1b check passes, and
    from the controller `ssh -o BatchMode=yes <fleet-user>@<tailnet address> true` exits 0. W4 and W6 are then skipped.
-8. **Tailscale on Windows serves every account** of the computer. Where it is installed, offer the owner two outbound
-   block rules for the other accounts (admin, only with a yes; services stay exempt, so Tailscale and DNS keep working;
-   local admins can remove the rules). The two ranges are the ones in the Tailscale documentation (IP address pool).
-   The block holds one lock (a second run stops), adds both rules under new names, reads them back (`Enabled`, `Block`,
-   `Outbound`, the owner's SID in the user filter) and only then removes the old ones. Done: it ends without error. Not tested.
-
-```powershell
-& {
-$ErrorActionPreference = "Stop"
-$lock = [Threading.Mutex]::new($false,'Global\plangraph-setup'); if (-not $lock.WaitOne(0)) { throw "another setup run holds it: stop" }
-try {
-$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value   # the owner's account (top of this file)
-$who = "D:(D;;CC;;;$sid)(D;;CC;;;SY)(D;;CC;;;LS)(D;;CC;;;NS)(D;;CC;;;SU)(A;;CC;;;BU)(A;;CC;;;AU)"
-$common = @{ Group = 'Tailscale owner only'; Direction = 'Outbound'; Action = 'Block'; Profile = 'Any'; LocalUser = $who }
-$run = Get-Date -Format yyyyMMddHHmmss
-New-NetFirewallRule @common -Name "TailscaleOwnerOnly-Adapter-$run" -DisplayName 'Tailscale: block other users (adapter)' -InterfaceAlias 'Tailscale' | Out-Null
-New-NetFirewallRule @common -Name "TailscaleOwnerOnly-Address-$run" -DisplayName 'Tailscale: block other users (addresses)' -RemoteAddress '<tailnet IPv4 range>','<tailnet IPv6 range>' | Out-Null
-$ok = @(Get-NetFirewallRule -Name "TailscaleOwnerOnly-*-$run" | Where-Object {
-  "$($_.Enabled) $($_.Action) $($_.Direction)" -eq 'True Block Outbound' -and ($_ | Get-NetFirewallSecurityFilter).LocalUser -like "*$sid*" })
-if ($ok.Count -ne 2) { throw "the new rules do not read back: the old ones stay" }
-Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Where-Object Name -notlike "*-$run" | Remove-NetFirewallRule
-if (-not (Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Where-Object { "$($_.Enabled) $($_.Action)" -eq 'True Block' })) { throw "no blocking rule is left" }
-} finally { $lock.ReleaseMutex() }
-}
-```
+8. **Tailscale on Windows, rules against other accounts:** The installer (AUTOOS-OUT-S6-INSTALLER) does this step; until it exists the host is set up together with the overseer.

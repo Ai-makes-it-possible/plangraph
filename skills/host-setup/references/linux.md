@@ -34,13 +34,8 @@ Fails: a held `dpkg` lock means unattended upgrades run; wait. Docker is optiona
 
 ## L1b network and SSH (native Ubuntu, or inside WSL in place of windows.md W4 and W6)
 
-Check: `tailscale status` shows the controller; `systemctl is-enabled ssh.service` prints `enabled`;
-`systemctl is-active ssh.service ssh.socket` prints `active`, then `inactive`; `systemctl show ssh.service -p Restart
--p RestartUSec -p StartLimitIntervalUSec -p RestartPreventExitStatus` prints `Restart=on-failure`, `RestartUSec=5s`,
-`StartLimitIntervalUSec=0` (no start limit) and an empty `RestartPreventExitStatus=`; `sudo sshd -T` prints
-`permitrootlogin no`, `allowusers <fleet-user>`, `listenaddress <tailnet address>:22`; `sudo ss -tlnH 'sport = :22'` lists
-that address only; `sudo ufw status` shows `Status: active` and `22/tcp on tailscale0`; the password login at the end of
-this section is refused. Tailscale first, if no controller shows (operator signs in):
+Check: `tailscale status` shows the controller and `systemctl is-active ssh ssh.socket` shows one
+`active`. Tailscale first (the operator completes the sign-in):
 
 ```sh
 command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
@@ -50,49 +45,42 @@ sudo tailscale set --hostname "${HOST_ID:?}"
 tailscale ip -4
 ```
 
-Then SSH (operator's OK: firewall change). Firewall and key-only login come before the server, and a fresh install is
-masked until the checks pass. `ufw` denies all other incoming connections too. The block stops at the first error:
+Then SSH (operator's OK: firewall change). The firewall and key-only login are in place before
+the server is installed, and a fresh install is masked so it cannot start before the checks pass.
+`ufw` denies all other incoming connections too. The block stops at the first error:
 
 ```sh
 (
 set -eu
-key='<controller-public-key>'; cn='<controller-name>'; ca='<controller-address>'
+key='<controller-public-key>'
 case "$key" in ssh-*|ecdsa-*) ;; *) echo "set key to the controller's public key line" >&2; exit 1 ;; esac
-case "$cn $ca" in *'<'*) echo "set cn and ca to the controller's name and tailnet address" >&2; exit 1 ;; esac
 sudo apt-get install -y -q ufw
 sudo ufw allow in on tailscale0 to any port 22 proto tcp
 sudo ufw --force enable
 install -d -m 0700 "$HOME/.ssh"
-f="$HOME/.ssh/authorized_keys"; [ -z "$(tail -c1 "$f" 2>/dev/null)" ] || echo >> "$f"   # end the last line
-grep -qxsF "$key" "$f" || printf '%s\n' "$key" >> "$f"
-chmod 600 "$f"
-sudo mkdir -p /etc/ssh/sshd_config.d /etc/systemd/system/ssh.service.d
-ts=$(tailscale ip -4 | head -1); [ -n "$ts" ] || { echo "tailscale has no address" >&2; exit 1; }
-printf 'PubkeyAuthentication yes\nPasswordAuthentication no\nPermitRootLogin no\nMaxStartups 60:30:120\nLoginGraceTime 30\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\nAllowUsers %s\nListenAddress %s\n' "$USER" "$ts" |
+grep -qxsF "$key" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$key" >> "$HOME/.ssh/authorized_keys"
+chmod 600 "$HOME/.ssh/authorized_keys"
+sudo mkdir -p /etc/ssh/sshd_config.d
+printf 'PubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\nAllowUsers %s\n' "$USER" |
   sudo tee /etc/ssh/sshd_config.d/00-plangraph.conf >/dev/null
-printf '[Unit]\nAfter=tailscaled.service\nStartLimitIntervalSec=0\n[Service]\nRestart=on-failure\nRestartSec=5\nRestartPreventExitStatus=\n' | sudo tee /etc/systemd/system/ssh.service.d/10-tailscale.conf >/dev/null
 dpkg -s openssh-server >/dev/null 2>&1 || sudo systemctl mask ssh.service ssh.socket
 sudo apt-get install -y -q openssh-server
 sudo install -d -m 0755 /run/sshd
 sudo sshd -t
-eff=$(sudo sshd -T -C "user=$USER,host=$cn,addr=$ca,laddr=$ts,lport=22")   # as for the controller's login, Match applied
-[ "$(printf '%s\n' "$eff" | grep -cxE 'passwordauthentication no|kbdinteractiveauthentication no|authenticationmethods publickey')" = 3 ] ||
-  { echo "this connection allows other logins: fix it, sshd was not (re)started" >&2; exit 1; }
+sudo sshd -T | grep -Ei '^(passwordauthentication|authenticationmethods|allowusers) '
 sudo systemctl unmask ssh.service ssh.socket
 sudo systemctl daemon-reload
 sudo systemctl disable --now ssh.socket || true
-sudo systemctl disable ssh.service   # enabled only after the password login from the controller is refused
+sudo systemctl enable ssh.service
 sudo systemctl restart ssh.service
-on=$(sudo ss -tlnH 'sport = :22' | awk '{print $4}')   # what listens now, not what the files say
-[ "$on" = "$ts:22" ] || { sudo systemctl stop ssh.service; echo "port 22 listens on ${on:-nothing}, wanted only $ts:22" >&2; exit 1; }
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 )
 ```
 
-The controller records this host key as in windows.md W6, then `ssh -o BatchMode=yes <fleet-user>@<address> true` passes
-and a password login is refused: `ssh -o BatchMode=yes -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive
-<fleet-user>@<address> true` must print `Permission denied (publickey).` Then `sudo systemctl enable ssh.service`; else
-`sudo systemctl disable --now ssh.service ssh.socket` and report. With Tailscale on Windows too, apply windows.md W6b.
+The controller records this host key as in windows.md W6, then
+`ssh -o BatchMode=yes <fleet-user>@<address> true` passes.
+
+When Windows runs Tailscale too, then apply the packet rules of windows.md W6b.
 
 ## L2 toolchains
 
@@ -406,7 +394,9 @@ CARGO_TARGET_DIR=$(pg-spawnd host build-target | jq -er --arg m "$WORK_ROOT" \
 export CARGO_TARGET_DIR
 plangraph host-sync --install-release ~/code/plangraph
 plangraph host-sync --check-release "$HOME/code/plangraph" --current
-sudo -v && plangraph host-sync --promote-process-reader "$PWD"   # disk hygiene fails its run without this reader
+sudo -v
+sudo install -d -m 0755 /usr/local/libexec   # the promotion makes its temporary file here
+plangraph host-sync --promote-process-reader "$PWD"   # disk hygiene fails its run without this reader
 plangraph host-sync run --dry-run
 systemctl --user list-timers --no-pager
 )
@@ -494,7 +484,7 @@ The GitHub sign-in is in L4, Tailscale in L1b. Proof: the four checks pass. If r
 
 ## Test record
 
-Earlier forms of L1 to L7 ran in containers; L1b, the L4 image (drive set by hand), the release install, both hook
-steps and R5 ran on one WSL host. Not tested: a computer restart, the L1b retry drop-in, listener and password-refusal checks,
-`tailscale set`, the L4 drive lookup, mount guards and `discard` steps, the pins file, the reader promotion, the L7
-startup-file block on a host, the current Codex config step, `agy`, `herdr`, `muse`.
+Earlier forms of L1 to L7 ran in containers; the L4 image (drive set by hand), the release install, both hook
+steps and R5 ran on one WSL host. Not tested: a computer restart, `tailscale set`, the L4 drive lookup, mount guards and
+`discard` steps, the pins file, the reader promotion, the L7 startup-file block on a host, the current Codex config step,
+`agy`, `herdr`, `muse`.

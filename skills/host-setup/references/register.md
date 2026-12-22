@@ -99,7 +99,7 @@ Do not use `plangraph keeper ... token --host`: it mints an ingest-only telemetr
 Gateway key (`omniroute-client.key`) and `omniroute-base-url`: router or operator places them,
 mode 0600. Never copy a token file from another host.
 
-Proof (host): `plangraph keeper --as host-<id> whoami` prints `host-<id> | role reader | projects -`.
+Proof (host): `plangraph keeper --as host-<id> whoami` prints `host-<id> | role reader | projects - |` as whole fields.
 
 ## R3 registry files
 
