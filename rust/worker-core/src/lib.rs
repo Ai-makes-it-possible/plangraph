@@ -18,8 +18,11 @@ pub mod codex_start_window;
 pub mod config;
 pub mod confine;
 pub mod cpu;
+pub mod cpu_budget;
 #[cfg(target_os = "linux")]
 pub mod cpu_linux;
+pub mod cpu_sweep;
+pub mod cpu_watch;
 pub mod diffscan;
 #[cfg(target_os = "linux")]
 mod disk_growth;
@@ -85,6 +88,7 @@ pub mod merged_sweep;
 pub mod muse;
 pub mod offline_seat;
 pub mod outcome;
+pub mod owner_idle;
 pub mod package_placement;
 pub mod packet;
 pub mod pathjail;

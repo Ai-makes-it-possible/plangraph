@@ -10,7 +10,7 @@ use std::{
 };
 
 const WSL_GUARD_USAGE: &str = "Usage: pg-spawnd host wsl-cache-guard [--min-free-mb N]";
-const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|startup-writability|post-run-cargo|wsl-cache-guard|check-spawn-host>";
+const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|startup-writability|post-run-cargo|wsl-cache-guard|owner-cpu|check-spawn-host>";
 
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -65,6 +65,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             wsl_guard(min)?
         }
         ["wsl-cache-guard", ..] => return Err(WSL_GUARD_USAGE.into()),
+        ["owner-cpu", action @ ..] => return crate::owner_cpu::execute(action, out),
         _ => return Err(HOST_USAGE.into()),
     };
     writeln!(out, "{line}").map_err(|error| error.to_string())
@@ -156,10 +157,8 @@ fn post_run_cargo() -> io::Result<Report> {
 }
 
 fn windows_free_mb() -> io::Result<u64> {
-    let powershell =
-        Path::new("/mnt/c/Windows/System32").join("WindowsPowerShell/v1.0/powershell.exe");
     let bytes = pg_worker_core::host_command::output(
-        Command::new(powershell).args([
+        Command::new(pg_worker_core::wsl::windows_powershell()).args([
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",

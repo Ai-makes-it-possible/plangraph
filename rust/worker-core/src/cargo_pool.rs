@@ -184,12 +184,14 @@ fn total_ram_bytes(text: &str) -> Option<u64> {
         .checked_mul(1024)
 }
 
-/// The configured override or the resource limit from the host's cores and available RAM.
+/// The configured override or the resource limit from the host's cores and available RAM,
+/// at most what the owner CPU budget carries.
 pub fn slot_limit() -> usize {
     let configured = std::env::var(POOL_SLOTS_ENV).ok();
-    let cores = std::thread::available_parallelism().ok().map(|n| n.get());
+    let cores = crate::cpu_budget::available_cores().ok();
     let meminfo = fs::read_to_string("/proc/meminfo").ok();
-    slot_limit_for(configured.as_deref(), cores, meminfo.as_deref())
+    let limit = slot_limit_for(configured.as_deref(), cores, meminfo.as_deref());
+    crate::cpu_budget::cap_pool_slots(limit)
 }
 
 /// Resolve the explicit override and automatic hardware limit through the same policy.

@@ -1,0 +1,16 @@
+[Unit]
+Description=Limit this account's CPUs while the owner is at the workstation
+ConditionVirtualization=wsl
+
+[Service]
+Type=notify
+EnvironmentFile=%h/.config/plangraph/owner-cpu.env
+ExecStart=%h/.local/bin/pg-spawnd host owner-cpu watch
+# A dead watcher leaves the last mask behind, so narrow to the present budget.
+ExecStopPost=%h/.local/bin/pg-spawnd host owner-cpu failsafe
+Restart=always
+RestartSec=2
+WatchdogSec=30
+
+[Install]
+WantedBy=default.target

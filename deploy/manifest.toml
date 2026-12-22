@@ -348,6 +348,13 @@ env_files = ["wsl-cache-guard.env"]
 first_run = "systemctl start pg-wsl-cache-guard.service exits 0 and journals the Windows free memory sample"
 
 [[unit]]
+name = "pg-owner-cpu"
+files = ["pg-owner-cpu.service"]
+hosts = ["wsl"]
+env_files = ["owner-cpu.env"]
+first_run = "`pg-spawnd host owner-cpu status` shows mode observe with valid samples and no session mismatch"
+
+[[unit]]
 name = "pg-session-resume"
 files = ["pg-session-resume.service", "pg-session-resume.timer"]
 not_deployed = "docs/SESSION-LIFECYCLE.md: the tick wiring is not enabled by its change; enabling the timer and registering the Stop hook need a routing D-id"

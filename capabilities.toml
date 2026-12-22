@@ -417,3 +417,15 @@ documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
 
 ["plangraph runner select-pool"]
 documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
+
+["pg-spawnd host owner-cpu watch"]
+documentation = "docs/host-tools.md#owner-cpu-limit"
+
+["pg-spawnd host owner-cpu status"]
+documentation = "docs/host-tools.md#owner-cpu-limit"
+
+["pg-spawnd host owner-cpu failsafe"]
+documentation = "docs/host-tools.md#owner-cpu-limit"
+
+["pg-spawnd host owner-cpu release"]
+documentation = "docs/host-tools.md#owner-cpu-limit"

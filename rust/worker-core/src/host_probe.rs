@@ -243,7 +243,7 @@ fn probe_load_optional_at_with(
     proc_root: &std::path::Path,
     capacity: (MemInfo, [Option<f64>; 3]),
 ) -> Result<HostProbe, HostProbeError> {
-    let cpus = std::thread::available_parallelism()?.get();
+    let cpus = crate::cpu_budget::available_cores()?;
     let ts_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| HostProbeError::Clock)?

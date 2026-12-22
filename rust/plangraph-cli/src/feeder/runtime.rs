@@ -47,7 +47,7 @@ fn options(home: &Path, args: &[String]) -> Result<Options, String> {
         proc: "/proc".into(),
         open_psi: capacity::open_psi,
         clock: || chrono::Utc::now().timestamp(),
-        cpu_count: || std::thread::available_parallelism().map(std::num::NonZeroUsize::get),
+        cpu_count: pg_worker_core::cpu_budget::available_cores,
         disk_usage: pg_worker_core::disk_runtime::disk_usage,
         local_quota: super::adapters::quota_snapshots,
         landing_backlog: backlog::sample,

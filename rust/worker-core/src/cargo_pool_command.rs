@@ -4,9 +4,9 @@ use crate::cargo_cache::try_exclusive_lease;
 use crate::rust_build::BuildMode;
 use std::{fs, io, path::Path, process::Command};
 
-/// The effective CPU count of this process, including the host's affinity restrictions.
+/// The CPUs a build may plan for: this process's affinity, at most the owner CPU budget.
 pub fn host_cores() -> usize {
-    std::thread::available_parallelism().map_or(1, |count| count.get())
+    crate::cpu_budget::available_cores().unwrap_or(1)
 }
 
 /// Give a build its share of cores under the current leases, including shared use of

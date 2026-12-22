@@ -192,6 +192,8 @@ temporary target and a disposable checkout. Every native writer uses its own
 run target independently. The fleet checks disk headroom before placing a
 check. Pool sizing uses shared Cargo artifacts, and private run targets
 affect the free-disk reading only.
+Under a published [owner CPU budget](../host-tools.md#owner-cpu-limit) the pool
+has one check slot at 6 cores and up to four at 24, beside slot 0.
 Cargo seed copies hold leases on unique scratch directories. The pool sweep
 reclaims an abandoned copy after one hour of inactivity.
 
@@ -318,6 +320,8 @@ for `/` and `/tmp` before and after.
 A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
+The effective CPU count is the process's CPUs, at most the published
+[owner CPU budget](../host-tools.md#owner-cpu-limit).
 On Linux the build runs at niceness 10 or lower scheduling priority.
 
 Native writer admission resolves on the receiving host. It looks up the local

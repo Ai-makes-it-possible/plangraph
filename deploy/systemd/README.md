@@ -71,6 +71,7 @@ unverified host.
 | plangraph-render.service | one tick: follow the gated head, render the static page, check the stamp | render host |
 | plangraph-render.timer | timer driving plangraph-render.service every 5 min | render host |
 | pg-wsl-cache-guard.service + .timer | sample Windows free physical memory every three minutes and reclaim WSL page cache below the configured floor | WSL worker, system units |
+| pg-owner-cpu.service | hold the fleet account to 6 CPUs while the owner is present and 24 when idle; observe mode by default, see [owner CPU limit](../../docs/host-tools.md#owner-cpu-limit); needs `~/.config/plangraph/owner-cpu.env` (template `owner-cpu.env.example`) and linger | WSL workstation |
 | render.env.example | environment template for plangraph-render.service (paths, not secrets) | render host |
 | plangraph-render.service.d/kg.conf.example | drop-in example: knowledge-graph sidecar endpoints | render host |
 | plangraph-render.service.d/live-tree.conf.example | drop-in example: override the live tree location | render host |

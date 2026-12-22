@@ -209,7 +209,9 @@ pub(super) fn live_limits(
         build_queue_limit: Some(
             profile
                 .and_then(|p| p.pool_slots)
-                .map_or_else(cargo_pool::slot_limit, |n| n as usize),
+                .map_or_else(cargo_pool::slot_limit, |n| {
+                    pg_worker_core::cpu_budget::cap_pool_slots(n as usize)
+                }),
         ),
     })
 }

@@ -1,7 +1,12 @@
 //! WSL defaults that affect attempt confinement.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 pub const CACHE_GUARD_FLOOR_MB: u64 = 20_480;
+
+/// Windows PowerShell as a WSL process reaches it, independent of the service's `PATH`.
+pub fn windows_powershell() -> PathBuf {
+    Path::new("/mnt/c/Windows/System32").join("WindowsPowerShell/v1.0/powershell.exe")
+}
 
 fn strip_comment(line: &str) -> &str {
     let end = line.find(['#', ';']).unwrap_or(line.len());
@@ -122,6 +127,13 @@ mod tests {
 
     fn expected(values: &[&str]) -> Vec<String> {
         values.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn powershell_is_reached_through_the_windows_mount() {
+        let path = windows_powershell();
+        assert!(path.starts_with("/mnt/c/Windows"), "{path:?}");
+        assert!(path.ends_with("v1.0/powershell.exe"), "{path:?}");
     }
 
     #[test]
