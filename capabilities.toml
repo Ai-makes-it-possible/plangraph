@@ -337,6 +337,9 @@ documentation = "docs/writer-feeder.md#windows-task-samples"
 ["plangraph oversight run --check feeder.shadow"]
 documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
 
+["plangraph oversight run --check feeder.notice"]
+documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
+
 ["plangraph land-train waiting --format count"]
 documentation = "docs/writer-feeder.md#independent-admission-limits"
 

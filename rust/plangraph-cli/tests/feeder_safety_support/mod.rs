@@ -169,6 +169,7 @@ esac
             .env("HOME", self.home.path())
             .env("TMPDIR", self.home.path())
             .env("PATH", self.at("bin"))
+            .env("WSL_INTEROP", "fixture")
             .env("PLANGRAPH_HOST_NAME", self.host)
             .env("PLANGRAPH_ENV_FILE", self.at("fixture.env"))
             .env("PG_URL", "http://fixture.invalid")
