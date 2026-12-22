@@ -3,7 +3,14 @@
 
 #[path = "owner_web/doors.rs"]
 mod doors;
+#[path = "owner_web/keeper.rs"]
+mod keeper;
+#[path = "../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
 #[path = "owner_web/saves.rs"]
 mod saves;
 #[path = "owner_web/support.rs"]
 mod support;
+#[cfg(test)]
+#[path = "../../test_support/python.rs"]
+mod test_python;
