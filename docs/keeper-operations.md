@@ -558,3 +558,18 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
+
+### Named merge close and deployment duties
+
+A named close with a recorded grant evaluates each exact key on the pinned
+default branch. Review, checks and per-item delivery evidence still apply.
+Preview the approved list using `plangraph merge-close --dry-run --key PROJECT:ITEM
+--decision D-NNNN`. Repeat `--key` for each approved key. Use `--apply` with the
+same grant and key list after the overseer approves the report and verifies the
+reaper dependency requirements.
+
+`plangraph merge-close --undeployed --json` returns known outstanding
+`project`, `key`, `host` and `unit` pairs visible to the authenticated caller.
+Use `--project`, `--host` and `--unit` to narrow the report. The response includes
+a distinct item count, a pair count and a holds list. Historical unknowns and
+work classified as nothing to deploy are absent from the outstanding pairs.

@@ -183,6 +183,8 @@ view. The clock is now shared by the store and its read views (keyed by its own 
 The decisions book is cached per document content in origin mode as well (keyed by a hash of the text read once from the origin).
 Each `request_timing` log line ends with `principal=<name>` (whitespace in the name becomes `_`).
 
+Completed rows retain legacy state `done` and expose `effective_state` and versioned `deployment` metadata. Setting `depends_on_deployed` at define or edit requires those keys to occur in the final ordinary dependency list. The explicit edge is satisfied only by effective state `deployed`.
+
 ## Verbs (Store) — role rules, state machine, errors
 Every verb: authenticate → authorise → validate → one transaction (event + cache + edges) → audit_log row (ok or refused).
 Refusals raise `Refused(code, msg)`; codes: `forbidden, not_found, bad_state, bad_transition, locked, epoch_stale, lease_held, cycle, validation,

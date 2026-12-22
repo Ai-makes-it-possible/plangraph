@@ -626,7 +626,6 @@
   "rust/plangraph-cli/src/keeper_outbox/mod.rs",
   "rust/plangraph-cli/src/keeper_outbox/tests.rs",
   "rust/plangraph-cli/src/keeper_outbox/transport.rs",
-  "rust/plangraph-cli/src/keeper_restart.rs",
   "rust/plangraph-cli/src/land/build_delta_tests.rs",
   "rust/plangraph-cli/src/land/delta.rs",
   "rust/plangraph-cli/src/land/deploy.rs",

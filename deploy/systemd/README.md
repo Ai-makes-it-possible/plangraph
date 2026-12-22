@@ -515,3 +515,7 @@ report `owner_hold` after the timer is inactive and disabled. To restore
 scheduled shadow decisions, remove the drop-in and reload the user manager.
 If the hold is present, scheduled ticks resume after the owner lifts it and
 host sync enables and starts the timer.
+
+Keep both merge-close timers inactive and the merge-close marker present while
+rehearsing or installing the additive Keeper deployment schema. See the
+[native deployment schema procedure](../../docs/keeper-postgres.md#native-deployment-schema).

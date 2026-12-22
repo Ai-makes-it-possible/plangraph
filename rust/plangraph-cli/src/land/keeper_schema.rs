@@ -10,6 +10,7 @@
 //! pin of `go_verify`) and runs only that function in an isolated interpreter, so it needs no checkout of
 //! `plangraph` on the Python path and never runs code of the revision under test.
 use super::git;
+use crate::keeper_deployment_schema as native;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -23,6 +24,7 @@ const READER_SOURCE: &str = include_str!("../../../../src/plangraph/keeper/schem
 /// Read the schema version shipped with this binary through the registry's own reader.
 pub(crate) fn compiled_version() -> Result<u32, String> {
     parse_latest(&|| crate::base_fresh::python_command(None), READER_SOURCE)
+        .map(|legacy| legacy.max(native::VERSION))
 }
 
 /// Reads `{"reader": <file text>, "text": <registry text>}` from stdin, runs `registry_version` of the first
@@ -76,8 +78,32 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
         return Ok(0);
     }
     let text = String::from_utf8_lossy(&git::bytes(repo, &["show", &spec])?).into_owned();
-    parse_latest(python, &text)
-        .map_err(|e| format!("keeper migration version is unreadable at {rev}: {e}"))
+    let legacy = parse_latest(python, &text)
+        .map_err(|e| format!("keeper migration version is unreadable at {rev}: {e}"))?;
+    let path = format!("{rev}:{}", native::PATH);
+    if !git::run(repo, None, &["cat-file", "-e", &path])?
+        .status
+        .success()
+    {
+        return Ok(legacy);
+    }
+    let content = git::bytes(repo, &["show", &path])?;
+    let version = std::str::from_utf8(&content)
+        .ok()
+        .and_then(|source| {
+            source
+                .lines()
+                .find_map(|line| line.strip_prefix("pub const VERSION: u32 = "))
+        })
+        .and_then(|value| value.strip_suffix(';'))
+        .and_then(|value| value.parse::<u32>().ok())
+        .ok_or_else(|| format!("native Keeper migration version is unreadable at {rev}"))?;
+    if version <= legacy {
+        return Err(format!(
+            "native Keeper migration version {version} overlaps the legacy registry at {rev}"
+        ));
+    }
+    Ok(version)
 }
 
 /// The head version when `head` is above `base`; `None` when it is equal. A lower head is an error.

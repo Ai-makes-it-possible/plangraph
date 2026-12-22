@@ -84,7 +84,8 @@ pub(super) fn authorize_at(
     decision: Option<&str>,
 ) -> Result<()> {
     let marker = home.join(".config/plangraph/merge-close.off");
-    if !hold_entry_exists(&marker).map_err(|_| "merge_close_hold_unreadable")? {
+    if !hold_entry_exists(&marker).map_err(|_| "merge_close_hold_unreadable")? && decision.is_none()
+    {
         return Ok(());
     }
     let decision = decision.ok_or("merge_close_held: scoped decision required")?;

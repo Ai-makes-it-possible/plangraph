@@ -84,6 +84,8 @@ mod go_publish;
 mod go_statement;
 mod new_ci_jobs;
 mod prior_ci;
+#[cfg(unix)]
+pub(crate) use go_statement::migration_declaration;
 pub use go_statement::run_cli as go_statement_cli;
 #[cfg(test)]
 mod go_statement_tests;

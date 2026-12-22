@@ -7,7 +7,24 @@ use std::process::Command;
 const SERVICE: &str = "plangraph-keeper.service";
 const BUS: &str = "org.freedesktop.systemd1";
 
+/// Dispatch the legacy restart, same-schema deploy, or protected deployment schema rise.
 pub fn run(args: &[String]) -> i32 {
+    #[cfg(unix)]
+    if args
+        .first()
+        .is_some_and(|flag| flag == "--deployment-state")
+    {
+        return deployment_state(&args[1..]).map_or_else(
+            |error| {
+                eprintln!("keeper-restart: {error}");
+                1
+            },
+            |report| {
+                println!("{report}");
+                0
+            },
+        );
+    }
     if let [option, config] = args {
         if option == "--deploy" {
             return match plangraph_cli::keeper_deploy::run(Path::new(config)) {
@@ -104,7 +121,7 @@ fn restart(checkout: &Path, config: &Path, migration_dsn: &Path) -> Result<(), S
         }
         command
             .arg("--")
-            .arg(&unit.python)
+            .arg(&unit.executable)
             .args(["-m", "plangraph.keeper.cli", "--config"])
             .arg(literal_arg(&unit.config)?)
             .arg("admin");
@@ -128,7 +145,7 @@ fn restart(checkout: &Path, config: &Path, migration_dsn: &Path) -> Result<(), S
 
 struct KeeperUnit {
     directory: PathBuf,
-    python: String,
+    executable: String,
     config: PathBuf,
     environment: Vec<String>,
     files: Vec<(String, bool)>,
@@ -137,6 +154,11 @@ struct KeeperUnit {
 
 impl KeeperUnit {
     fn read() -> Result<Self, String> {
+        Self::read_mode(false)
+    }
+
+    /// Resolve the effective service with the expected legacy or native entry point.
+    fn read_mode(native: bool) -> Result<Self, String> {
         let paths: Vec<String> = property(&bus(&[
             "call",
             BUS,
@@ -170,27 +192,48 @@ impl KeeperUnit {
         let [entry] = start.as_slice() else {
             return Err("keeper unit must have a single ExecStart".into());
         };
-        let python = entry[0]
+        let executable = entry[0]
             .as_str()
-            .filter(|python| Path::new(python).is_absolute())
-            .ok_or("keeper ExecStart must name an absolute Python interpreter")?;
+            .filter(|path| Path::new(path).is_absolute())
+            .ok_or("Keeper ExecStart must name an absolute executable")?;
         let argv: Vec<String> = serde_json::from_value(entry[1].clone())
-            .map_err(|_| "could not read keeper ExecStart arguments")?;
-        let [argv0, module, daemon, config_flag, config] = argv.as_slice() else {
-            return Err("keeper ExecStart must directly invoke the keeper daemon module".into());
+            .map_err(|_| "could not read Keeper ExecStart arguments")?;
+        let config = match argv.as_slice() {
+            [argv0, module, daemon, config_flag, config]
+                if !native
+                    && argv0 == executable
+                    && module == "-m"
+                    && daemon == "plangraph.keeper.daemon"
+                    && config_flag == "--config" =>
+            {
+                config
+            }
+            [argv0, policy, daemon, options @ ..]
+                if native
+                    && argv0 == executable
+                    && policy == "keeper-policy"
+                    && daemon == "serve-merge-refresh" =>
+            {
+                let (pairs, rest) = options.as_chunks::<2>();
+                let mut configs = pairs.iter().filter(|pair| pair[0] == "--config");
+                let config = configs
+                    .next()
+                    .ok_or("native Keeper ExecStart has no config")?;
+                if !rest.is_empty() || configs.next().is_some() {
+                    return Err("native Keeper ExecStart has invalid options".into());
+                }
+                &config[1]
+            }
+            _ => {
+                return Err("Keeper ExecStart does not directly invoke the expected daemon".into())
+            }
         };
-        if argv0 != python
-            || module != "-m"
-            || daemon != "plangraph.keeper.daemon"
-            || config_flag != "--config"
-            || config.contains('$')
-            || entry[2].as_array().is_none_or(|flags| !flags.is_empty())
-        {
-            return Err("keeper ExecStart must directly invoke the keeper daemon module with a literal configuration path".into());
+        if config.contains('$') || entry[2].as_array().is_none_or(|flags| !flags.is_empty()) {
+            return Err("Keeper ExecStart must use a literal configuration path".into());
         }
         Ok(Self {
             directory: property(directory)?,
-            python: python.into(),
+            executable: executable.into(),
             config: config.into(),
             environment: property(environment)?,
             files: property(files)?,
@@ -239,4 +282,115 @@ fn checked(command: &mut Command, step: &str) -> Result<(), String> {
     } else {
         Err(format!("{step}: {status}"))
     }
+}
+
+/// Rehearse on a copy, or install the additive schema while the Keeper is quiesced.
+#[cfg(unix)]
+fn deployment_state(args: &[String]) -> Result<serde_json::Value, String> {
+    use plangraph_cli::keeper_deployment_schema as deployment;
+    match args {
+        [mode, flag, keys, checkout, config, dsn] if mode == "--dry-run" && flag == "--close-keys" => {
+            deployment_environment(Path::new(checkout))?;
+            // The rehearsal opens only the copy's runtime reader.
+            deployment::rehearse(Path::new(config), Path::new(keys), Path::new(dsn))
+        }
+        [mode, go_flag, decision, pr, slug, head, backup_flag, backup, checkout, config, dsn]
+            if mode == "--apply" && go_flag == "--go" && backup_flag == "--backup-dir" =>
+        {
+            deployment_environment(Path::new(checkout))?;
+            require_merge_hold()?;
+            let unit = KeeperUnit::read_mode(true)?;
+            let current = std::env::current_exe().and_then(std::fs::canonicalize)
+                .map_err(|_| "cannot resolve the running migration binary")?;
+            if Path::new(&unit.executable).canonicalize().ok().as_ref() != Some(&current) {
+                return Err("native Keeper ExecStart must use the running migration binary".into());
+            }
+            for (configured, supplied) in [(&unit.directory, checkout), (&unit.config, config)] {
+                let supplied = Path::new(supplied).canonicalize().map_err(|_| "invalid migration path")?;
+                if configured.canonicalize().ok().as_ref() != Some(&supplied) {
+                    return Err("migration checkout and configuration must match the native Keeper unit".into());
+                }
+            }
+            let service = Command::new("systemctl")
+                .args(["--user","show","-p","ActiveState","--value",SERVICE]).output()
+                .map_err(|_| "cannot read Keeper unit state")?;
+            if !service.status.success() || service.stdout != b"inactive\n" {
+                return Err("Keeper traffic must be quiesced and the Keeper unit inactive".into());
+            }
+            let report = deployment::migrate(Path::new(config), Path::new(dsn), Path::new(checkout),
+                &[decision.clone(), pr.clone(), slug.clone(), head.clone()], Path::new(backup))?;
+            println!("{report}");
+            let startup = checked(Command::new("systemctl").args(["--user", "start", SERVICE]),
+                "start Keeper after native migration")
+                .and_then(|()| plangraph_cli::keeper_deploy::verify_migration_startup());
+            if let Err(reason) = startup {
+                checked(Command::new("systemctl").args(["--user", "stop", SERVICE]),
+                    "keep Keeper quiesced after failed migration startup")?;
+                return Err(format!("{reason}; Keeper remains offline for protected recovery"));
+            }
+            Ok(serde_json::json!({"migration": deployment::VERSION,"startup":"verified"}))
+        }
+        _ => Err("usage: keeper-restart --deployment-state --dry-run --close-keys FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE | --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE".into()),
+    }
+}
+
+/// Use the nominated checkout's frozen Keeper modules without changing shared deployment settings.
+#[cfg(unix)]
+fn deployment_environment(checkout: &Path) -> Result<(), String> {
+    let checkout = checkout
+        .canonicalize()
+        .map_err(|_| "cannot open candidate Keeper checkout")?;
+    if !checkout.join("src/plangraph/keeper/cli.py").is_file() {
+        return Err("checkout has no Keeper admin CLI".into());
+    }
+    let python_path = std::env::join_paths(
+        std::iter::once(checkout.join("src")).chain(
+            std::env::var_os("PYTHONPATH")
+                .iter()
+                .flat_map(std::env::split_paths),
+        ),
+    )
+    .map_err(|_| "invalid Keeper Python module path")?;
+    std::env::set_var("PYTHONPATH", python_path);
+    std::env::set_var("PYTHONDONTWRITEBYTECODE", "1");
+    std::env::set_var(
+        "PG_KEEPER_POLICY_BIN",
+        std::env::current_exe().map_err(|_| "cannot locate the candidate Keeper binary")?,
+    );
+    Ok(())
+}
+
+/// Keep both automatic close doors held during the schema change.
+#[cfg(unix)]
+fn require_merge_hold() -> Result<(), String> {
+    let home = std::env::var_os("HOME").ok_or("Keeper home is unavailable")?;
+    std::fs::symlink_metadata(Path::new(&home).join(".config/plangraph/merge-close.off"))
+        .map_err(|_| "merge-close hold marker is required")?;
+    for unit in ["pg-merge-close.timer", "pg-merge-close-continue.timer"] {
+        let state = Command::new("systemctl")
+            .args([
+                "--user",
+                "show",
+                "-p",
+                "ActiveState",
+                "-p",
+                "UnitFileState",
+                unit,
+            ])
+            .output()
+            .map_err(|_| "cannot read merge-close timer state")?;
+        let output = String::from_utf8_lossy(&state.stdout);
+        if !state.status.success()
+            || !output.lines().any(|line| line == "ActiveState=inactive")
+            || !output.lines().any(|line| {
+                matches!(
+                    line,
+                    "UnitFileState=disabled" | "UnitFileState=masked" | "UnitFileState=static"
+                )
+            })
+        {
+            return Err(format!("{unit} must be inactive with no enablement"));
+        }
+    }
+    Ok(())
 }

@@ -343,3 +343,16 @@ evidence_unverified|bad_state`.
 Router. `{key, kind:"question"|"operator_task"}` for an `open` `lane`; sets
 `operator` true and the kind's default `wait`. `200 {key, kind, was:"lane"}`
 [SetKind]. `400 validation|bad_state`.
+
+### Deployment projection
+
+Show, ready and snapshot JSON may include `effective_state` and
+`depends_on_deployed`. Completed rows include versioned `deployment` metadata.
+The persisted lifecycle state remains `done`. An explicit deployed dependency
+names a key in the final ordinary dependency list and requires that key's
+effective state to be `deployed`.
+
+`GET /v1/undeployed` accepts optional `project`, `host` and `unit` filters.
+Router and system roles see all projects. L1, worker and reviewer roles see
+their scoped projects. Returns `{items, pair_count, pairs, holds}`, with
+`items` counting distinct keys after filtering.

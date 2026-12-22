@@ -227,3 +227,6 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
 
 #[path = "keeper_storage_schema/locking.rs"]
 mod locking;
+
+#[path = "keeper_storage_schema/deployment.rs"]
+mod deployment;

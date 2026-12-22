@@ -701,3 +701,7 @@ The Windows replay parser reads the candidate workflow's Windows Rust jobs in
 workflow order. It accepts literal Cargo test commands and rejects malformed
 arguments before the caller constructs a PowerShell invocation.
 The spawner command uses the worker-core parser for both Windows job layouts.
+
+Native Keeper migrations also raise the effective schema version reported by
+`plangraph land-train keeper-schema`. Put the exact `MIGRATION` declaration
+on the protected GO for the reviewed head.

@@ -6,6 +6,8 @@ pub(super) mod budget_test;
 pub(super) mod claim;
 mod daemon;
 mod delivery;
+pub(super) mod deployment;
+mod deployment_graph;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;

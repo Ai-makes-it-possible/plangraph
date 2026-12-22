@@ -411,3 +411,9 @@ documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
 
 ["plangraph runner select-pool"]
 documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
+
+["plangraph merge-close --undeployed"]
+documentation = "docs/keeper-operations.md#named-merge-close-and-deployment-duties"
+
+["plangraph keeper-restart --deployment-state"]
+documentation = "docs/keeper-postgres.md#native-deployment-schema"

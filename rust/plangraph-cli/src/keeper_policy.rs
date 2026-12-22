@@ -8,7 +8,7 @@ mod merge_scope;
 pub(crate) mod merged_pr_batch;
 mod refresh_observations;
 #[cfg(unix)]
-mod refresh_preview;
+pub(crate) mod refresh_preview;
 
 use serde::Deserialize;
 use serde_json::{json, Value};

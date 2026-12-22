@@ -1,0 +1,132 @@
+//! Additive Keeper deployment state. The legacy event sequence and item rows stay readable.
+
+/// Effective Keeper schema version when this native migration is present.
+pub const VERSION: u32 = 30;
+
+/// Print the named-close and readiness deltas from an authorized Keeper copy.
+#[cfg(unix)]
+pub fn rehearse(
+    config: &std::path::Path,
+    close_keys: &std::path::Path,
+    dsn: &std::path::Path,
+) -> Result<serde_json::Value, String> {
+    crate::keeper_policy::refresh_preview::deployment::rehearse(config, close_keys, dsn)
+}
+
+/// Git path of the native migration, read from the pinned candidate by the landing gate.
+pub const PATH: &str = "rust/plangraph-cli/src/keeper_deployment_schema.rs";
+
+/// Migrate only historical done rows, with a separate audit relation for native changes.
+pub const INSTALL: &str = r#"
+CREATE TABLE keeper_deployment (
+    key TEXT COLLATE "C" NOT NULL,
+    epoch BIGINT NOT NULL,
+    close_seq BIGINT NOT NULL,
+    disposition TEXT NOT NULL CHECK (disposition IN ('unknown', 'nothing_to_deploy', 'pending', 'deployed')),
+    landing JSONB NOT NULL DEFAULT '[]',
+    duties JSONB NOT NULL DEFAULT '[]',
+    reason TEXT,
+    PRIMARY KEY (key, epoch, close_seq)
+);
+CREATE TABLE keeper_deployment_audit (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    key TEXT COLLATE "C" NOT NULL,
+    event_seq BIGINT NOT NULL,
+    kind TEXT NOT NULL,
+    detail JSONB NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT transaction_timestamp()
+);
+CREATE TABLE keeper_deployed_edges (
+    src TEXT COLLATE "C" NOT NULL,
+    dst TEXT COLLATE "C" NOT NULL,
+    PRIMARY KEY (src, dst)
+);
+CREATE VIEW keeper_current_deployment AS
+    SELECT DISTINCT ON (d.key) d.*
+    FROM keeper_deployment d JOIN items i ON i.key = d.key AND i.epoch = d.epoch
+    WHERE i.state = 'done'
+    ORDER BY d.key, d.close_seq DESC;
+CREATE FUNCTION keeper_fence_deployed_claim() RETURNS trigger LANGUAGE plpgsql
+    SET search_path FROM CURRENT AS $body$
+BEGIN
+    IF NEW.state='claimed' AND OLD.state='open' AND EXISTS (
+        SELECT 1 FROM keeper_deployed_edges r JOIN edges e USING (src,dst)
+        LEFT JOIN keeper_current_deployment d ON d.key=e.dst AND d.disposition='deployed'
+        WHERE e.src=NEW.key AND d.key IS NULL
+    ) THEN
+        RAISE check_violation USING MESSAGE = 'unfinished deployed dependency';
+    END IF;
+    RETURN NEW;
+END;
+$body$;
+CREATE TRIGGER keeper_fence_deployed_claim BEFORE UPDATE OF state ON items
+    FOR EACH ROW WHEN (OLD.state='open' AND NEW.state='claimed')
+    EXECUTE FUNCTION keeper_fence_deployed_claim();
+CREATE FUNCTION keeper_reconcile_deployed_edge() RETURNS trigger LANGUAGE plpgsql
+    SET search_path FROM CURRENT AS $body$
+BEGIN
+    IF TG_OP='UPDATE' THEN
+        UPDATE keeper_deployed_edges SET src=NEW.src,dst=NEW.dst
+        WHERE src=OLD.src AND dst=OLD.dst;
+    ELSIF NOT EXISTS (SELECT 1 FROM edges WHERE src=OLD.src AND dst=OLD.dst) THEN
+        DELETE FROM keeper_deployed_edges WHERE src=OLD.src AND dst=OLD.dst;
+    END IF;
+    RETURN NULL;
+END;
+$body$;
+CREATE TRIGGER keeper_remap_deployed_edge AFTER UPDATE OF src,dst ON edges
+    FOR EACH ROW EXECUTE FUNCTION keeper_reconcile_deployed_edge();
+CREATE CONSTRAINT TRIGGER keeper_cleanup_deployed_edge AFTER DELETE ON edges
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION keeper_reconcile_deployed_edge();
+WITH backfill AS (
+    INSERT INTO keeper_deployment (key, epoch, close_seq, disposition, reason)
+    SELECT i.key, i.epoch, COALESCE(e.seq, 0), 'unknown', 'historical'
+    FROM items i LEFT JOIN LATERAL (
+        SELECT seq FROM events WHERE key = i.key
+        AND type IN ('review_passed', 'closed_on_decision', 'answered', 'state_set', 'legacy_state_set')
+        ORDER BY seq DESC LIMIT 1
+    ) e ON TRUE
+    WHERE i.state = 'done'
+    RETURNING key, close_seq
+)
+INSERT INTO keeper_deployment_audit (key, event_seq, kind, detail)
+SELECT key, close_seq, 'backfill', '{"disposition":"unknown"}'::jsonb FROM backfill;
+"#;
+
+/// Run native migration administration in the Keeper unit's environment.
+#[cfg(unix)]
+pub fn migrate(
+    config: &std::path::Path,
+    dsn: &std::path::Path,
+    checkout: &std::path::Path,
+    go: &[String],
+    backup: &std::path::Path,
+) -> Result<serde_json::Value, String> {
+    crate::keeper_policy::refresh_preview::deployment::migrate(config, dsn, checkout, go, backup)
+}
+
+/// Filter projected duties in caller scope before reporting pair and item counts.
+pub const OUTSTANDING: &str = r#"
+            WITH filters AS (
+                SELECT ?::text::jsonb scope, ?::text project, ?::text host, ?::text unit
+            ), pairs AS (
+                SELECT i.project, d.key, pair->>'host' host, pair->>'unit' unit,
+                       COALESCE(pair->>'disposition', 'pending') disposition,
+                       pair->>'hold' hold
+                FROM keeper_current_deployment d JOIN items i USING (key)
+                CROSS JOIN filters f CROSS JOIN LATERAL jsonb_array_elements(d.duties) pair
+                WHERE d.disposition='pending' AND (f.scope IS NULL OR jsonb_exists(f.scope, i.project))
+                  AND (f.project IS NULL OR f.project=i.project)
+                  AND (f.host IS NULL OR f.host=pair->>'host')
+                  AND (f.unit IS NULL OR f.unit=pair->>'unit')
+            ), outstanding AS (
+                SELECT project,key,host,unit FROM pairs WHERE disposition='pending'
+            ), held AS (
+                SELECT project,key,host,unit,hold FROM pairs WHERE disposition='held'
+            )
+            SELECT jsonb_build_object(
+                'items', (SELECT count(DISTINCT key) FROM outstanding),
+                'pair_count', (SELECT count(*) FROM outstanding),
+                'pairs', (SELECT COALESCE(jsonb_agg(to_jsonb(o) ORDER BY project,key,host,unit),'[]') FROM outstanding o),
+                'holds', (SELECT COALESCE(jsonb_agg(to_jsonb(h) ORDER BY project,key,host,unit),'[]') FROM held h)
+            )::text"#;
