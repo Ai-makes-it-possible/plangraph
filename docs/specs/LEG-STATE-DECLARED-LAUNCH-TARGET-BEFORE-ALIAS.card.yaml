@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LEG-STATE-DECLARED-LAUNCH-TARGET-BEFORE-ALIAS": {
+      "outcome": "Resolve the effective launch pool once and use it consistently for provider state and quota admission.",
+      "read_set": [
+        "docs/specs/PLACEMENT-R\u00311-ROUTING-PORT.md",
+        "src/plangraph/routing_support/opencode_overlay.py",
+        "src/plangraph/routing_support/opencode_render.py",
+        "src/plangraph/routing_support/leg_state.py",
+        "src/plangraph/routing_support/quota_snapshots.py",
+        "src/plangraph/routing_support/leg_state_flag.py",
+        "src/plangraph/routing_support/catalog_seed.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "rust/pg-spawnd/src/gateway_witness.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "docs/specs/SNAPSHOT-RECOVERY-BY-REVISION.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/gateway_pool.rs",
+        "rust/pg-spawnd/src/quota_snapshot.rs",
+        "rust/pg-spawnd/src/route_planner.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/tests/recorded_route_health.rs",
+        "docs/spawner-leg-state.md",
+        "docs/SPAWNER.md",
+        "docs-map.d/<fragment>.map",
+        "docs-map.d/<health-test-fragment>.map",
+        "changelog.d/declared-launch-pool-before-alias.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "tools/affected_tests.py",
+        "tools/preflight.py"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test recorded_route_health",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 31000
+    }
+  }
+}

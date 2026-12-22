@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SNAPSHOT-RECOVERY-BY-REVISION": {
+      "outcome": "Let an authorized recovery probe clear only the current exhausted quota observation it proved healthy.",
+      "read_set": [
+        "docs/specs/CODEX-BOOKING-RECOVERY.md",
+        "docs/specs/PLACEMENT-R\u00311-ROUTING-PORT.md",
+        "docs/specs/LEG-STATE-REPROBED-SO-NO-LEG-STAYS-DOWN-ON-OLD-EVIDENCE.md",
+        "src/plangraph/routing_support/quota_snapshots.py",
+        "src/plangraph/routing_support/leg_state_flag.py",
+        "src/plangraph/routing_support/leg_state.py",
+        "src/plangraph/spawner/leg_probe.py",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/spawner/launch_spec.py",
+        "tests/test_spawner_quota_failfast.py",
+        "rust/pg-spawnd/src/placement.rs",
+        "deploy/systemd/plangraph-review-probe.service",
+        "docs/specs/LEG-STATE-DECLARED-LAUNCH-TARGET-BEFORE-ALIAS.md",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/quota_snapshot.rs",
+        "rust/pg-spawnd/src/quota_snapshot_recovery.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/probe_state.rs",
+        "rust/pg-spawnd/src/route_planner.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/probe_leg.rs",
+        "rust/pg-spawnd/tests/codex_quota.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock",
+        "docs/spawner-leg-state.md",
+        "docs/SPAWNER.md",
+        "docs-map.d/<fragment>.map",
+        "docs-map.d/<quota-test-fragment>.map",
+        "changelog.d/quota-snapshot-revision-recovery.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "tools/affected_tests.py",
+        "tools/preflight.py"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test codex_quota",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 42000
+    }
+  }
+}

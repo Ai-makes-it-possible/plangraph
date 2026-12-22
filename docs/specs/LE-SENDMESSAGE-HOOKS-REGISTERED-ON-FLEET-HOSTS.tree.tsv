@@ -1,0 +1,6 @@
+rust/pg-spawnd/tests/fixtures/fleet-launch/ops-settings.json	write	22	fleet profile fixture	changed
+rust/pg-spawnd/tests/fleet_launch/dry_run.rs	write	80	E1 fleet_launch_preserves_sendmessage_route_profile	changed
+rust/pg-spawnd/tests/fleet_launch_parity.rs	write	20	register focused fleet launch fixture	changed
+docs/rust-hooks.md	write	24	fleet profile and live probe procedure	changed
+docs/spawner-sessions.md	write	12	fleet settings propagation and rollout ordering	changed
+changelog.d/fleet-sendmessage-profile.md	write	5	changelog	new
