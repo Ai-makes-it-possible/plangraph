@@ -122,8 +122,8 @@ The keep report can include active Cargo allocations beyond the shallow cache sc
 The cleanup CLI tests plant an idle cache in a separate writer checkout and
 verify that a fixture run reclaims its own idle target while leaving the
 inherited writer root untouched.
-Linux disk hygiene reads the current user's observable process references by
-default. Any readable cwd, executable, descriptor, mapped file or Cargo
+Linux disk hygiene, target trimming, worktree sweeping and reaping share the
+same observable process inventory. Any readable cwd, executable, descriptor, mapped file or Cargo
 allocation keeps its tree. The report records unreadable tasks by PID and
 process name in `unreadable_processes`, with the total in
 `unreadable_process_count`. The service rechecks process evidence, leases, pins
@@ -133,16 +133,22 @@ references.
 Host-sync installs `pg-process-cwds` with the other user binaries. Its
 `--hygiene-references` reply preserves absolute paths as byte arrays in the
 version 1 JSON object. The legacy cwd and `--references` modes provide paths,
-the build flag and the count of unreadable processes. Callers that require
-complete evidence reject a reply with missing processes. `PG_PROCESS_CWD_READER`
-can select an equivalent absolute path for explicit reader mode.
+the build flag and the count of unreadable processes. Each unreadable PID
+leaves the observations from other PIDs usable. A failure to read the proc
+filesystem or decode an explicitly configured helper response still prevents
+cleanup that needs this evidence. `PG_PROCESS_CWD_READER` can select an
+equivalent absolute path for explicit reader mode.
 
 ### Temporary filesystem quota cleanup
 
 Hygiene checks the account's temporary directory and literal `/tmp`. Test layouts
 under `pg-affected-*`, `pgtest-*`, `pytest-*`, `.tmp*` and `tmp*` can be reclaimed
-when the tree has a recognizable producer artifact or pytest layout. Selector
-scratch with a lease must pass the producer's lease checks. Every scheduled
+when the tree has a recognizable producer artifact or pytest layout. Legacy
+scratch families include `pg-*`, `memgraph-*`, `native-writer-e2e-*`,
+`alphafix-*`, `tmp.*` and `run-*`. A legacy entry that also matches a test
+family needs the test layout. The scratch walk keeps Git repositories,
+including nested ones. Selector scratch with a lease must pass the producer's
+lease checks. Every scheduled
 removal has a 24-hour minimum idle window, measured across the removal tree.
 The built-in project protections include `basic-analysis`.
 
@@ -153,7 +159,8 @@ directory. It lists paths and estimated bytes in descending size order, and
 the ordinary report gives the total as `would_free_bytes`. Review the list
 before setting `PG_DISK_HYGIENE_DELETE=1` in the host's
 `disk-hygiene-service.env`. Deletion requires this setting, an existing preview
-and the unit's `--apply`. While awaiting release, a normal preview exits zero.
+and the unit's `--apply`. A normal preview exits zero and routes any disk
+pressure alerts for the affected mounts.
 
 Every invocation with a usable state destination replaces
 `~/.local/state/plangraph/disk-hygiene.json` and appends `disk-hygiene.ndjson`.
@@ -163,7 +170,8 @@ state directory is a hard error. `--apply --dry-run` is refused.
 The report lists active remote receipts and local runs with no checkout in
 `skipped`. A pathless local run still protects its own run directory.
 A missing run record is counted in `missing_run_records` and its directory stays,
-including any delivery marker. An unreadable or malformed existing record
+including any delivery marker. Symlinked run directories contribute their live
+records, and dangling run-directory links are reported as missing records. An unreadable or malformed existing record
 stops cleanup.
 Per-run Cargo targets inside a pool participate in the existing idle sweep.
 A live run, a lease, readable process references or a young target keeps the
@@ -176,7 +184,7 @@ in the target, the target stays for the next idle sweep. Recognized legacy
 home cache are eligible after 24 hours idle even
 when the disk is above its cleanup floor. The synchronous post-run cap pass
 defers shared-target eviction while any build runs on the host or a process
-references the target. [Shared-cache busy check](../rust/worker-core/src/disk_runtime.rs#L406-L413).
+references the target. [Shared-cache busy check](../rust/worker-core/src/disk_runtime.rs#L296).
 Removing a disposable target leaves its sibling lock file in place so clients
 that opened it continue to coordinate on the same inode.
 

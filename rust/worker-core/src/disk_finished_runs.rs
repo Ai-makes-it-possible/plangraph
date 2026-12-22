@@ -170,9 +170,7 @@ pub fn sweep_finished_runs_with_units(
             if referenced_by_unit(&worktree)? {
                 return Err(io::Error::other("unit references run worktree"));
             }
-            let processes = inventory(end)
-                .and_then(HygieneInventory::require_complete)
-                .inspect_err(|_| reader_failed = true)?;
+            let processes = inventory(end).inspect_err(|_| reader_failed = true)?;
             if processes.blocks(&worktree) || Instant::now() >= end {
                 return Err(io::Error::other(
                     "process inventory or cleanup budget protects run",

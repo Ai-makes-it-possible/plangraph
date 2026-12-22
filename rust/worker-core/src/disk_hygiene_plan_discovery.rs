@@ -477,7 +477,7 @@ impl Layout<'_> {
         {
             return Ok(Some("unrecognized"));
         }
-        if item.legacy_scratch && item.fixtures && !site_roots::test_scratch_layout(&item.path) {
+        if item.legacy_scratch && site_roots::scratch_age(&item.path).is_none() {
             return Ok(Some("unrecognized"));
         }
         if item.cap.is_some() {

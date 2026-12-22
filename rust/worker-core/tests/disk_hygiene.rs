@@ -22,6 +22,44 @@ macro_rules! isolated_fixture {
 
 const CARGO_FIXTURE: &str = env!("CARGO_BIN_EXE_live_probe_child");
 
+/// A real service-account proc scan publishes its preview with no fixture reader.
+#[test]
+fn real_proc_hygiene_publishes_a_preview_as_an_unprivileged_user() {
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let (fixture, repo, roots) = fixture();
+    let target = aged_rust_target(&roots.join("clean"), 8192);
+    let mut command = pressure_cli(
+        fixture.path(),
+        &repo,
+        &roots,
+        Path::new("unused"),
+        "state",
+        "--dry-run",
+    );
+    command
+        .env_remove("PG_PROCESS_CWD_READER")
+        .env_remove("PG_PROCESS_INVENTORY");
+    let witness = fixture.path().join("unreadable-process");
+    fs::write(&witness, "").unwrap();
+    let report = support::with_unreadable_proc(CARGO_FIXTURE, &witness, |pid| {
+        let report = support::successful_report(&support::capture(&mut command));
+        assert_eq!(report["unreadable_processes"][pid.to_string()], "cargo");
+        report
+    });
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(report["error"], serde_json::Value::Null);
+    assert!(!report["devices"].as_array().unwrap().is_empty());
+    assert!(report["would_free_bytes"].as_u64().unwrap() > 0);
+    assert!(target.is_dir());
+    assert!(fixture
+        .path()
+        .join("state/disk-hygiene-delete-preview.json")
+        .is_file());
+}
+
 /// The real CLI protects the busy checkout and private target and reclaims the idle sibling.
 #[test]
 fn active_build_in_a_keeps_only_a() {
@@ -170,10 +208,6 @@ if [ -e "$0.seen" ]; then echo '{busy}'; else touch "$0.seen"; echo '{empty}'; f
                 row["path"] == path.to_str().unwrap() && row["reason"] == reason));
         }
         let outbox = state.join("watchdog/outbox");
-        if mode == "--dry-run" {
-            assert!(!outbox.exists());
-            continue;
-        }
         let entries: Vec<_> = fs::read_dir(outbox).unwrap().map(Result::unwrap).collect();
         assert_eq!(entries.len(), 1);
         let event = read(entries[0].path());
@@ -191,6 +225,8 @@ if [ -e "$0.seen" ]; then echo '{busy}'; else touch "$0.seen"; echo '{empty}'; f
         }
         if old {
             assert_eq!(report["error"], report["process_reader"]);
+        } else if mode == "--dry-run" {
+            assert!(report["error"].is_null());
         } else {
             assert_eq!(
                 report["error"],

@@ -154,6 +154,9 @@ pub(super) fn legacy_scratch(
             continue;
         };
         let path = entry.path();
+        if existing.contains(&path) || excluded.iter().any(|root| path.starts_with(root)) {
+            continue;
+        }
         let Some(age) = scratch_age(&path) else {
             if !crate::affected_scratch::has_lease(&path)
                 && path.is_dir()
@@ -166,13 +169,9 @@ pub(super) fn legacy_scratch(
             }
             continue;
         };
-        if existing.contains(&path) || excluded.iter().any(|root| path.starts_with(root)) {
-            continue;
-        }
         let item = Candidate::new(path.clone(), boundary.to_owned(), now - age);
         if let Some(mut item) = discovery_probe(item, &path, &mut keep)? {
             item.legacy_scratch = true;
-            item.fixtures = test_scratch_layout(&path);
             item.maintenance = true;
             found.push(item);
         }
@@ -181,7 +180,7 @@ pub(super) fn legacy_scratch(
 }
 
 /// Recognize generated basetemp layouts or explicit producer files in the scratch tree.
-pub(super) fn test_scratch_layout(path: &Path) -> bool {
+fn test_scratch_layout(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     let Ok(meta) = path.symlink_metadata() else {
         return false;

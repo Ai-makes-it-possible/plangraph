@@ -23,7 +23,7 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
         .unwrap();
     };
     git(&["init", "-q"]);
-    fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+    fs::write(repo.join(".gitignore"), "target/\nnode_modules/\n").unwrap();
     git(&["add", ".gitignore"]);
     git(&["commit", "-qm", "fixture"]);
     let mut expected = Vec::new();
@@ -35,23 +35,17 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
     for tree in siblings.iter().chain([&stranded]) {
         fs::create_dir_all(tree.parent().unwrap()).unwrap();
         git(&["worktree", "add", "--detach", tree.to_str().unwrap()]);
-        let target = tree.join("target");
-        fs::create_dir(&target).unwrap();
-        fs::write(target.join("cache"), "cached").unwrap();
-        let past = SystemTime::now() - Duration::from_secs(25 * 3600);
-        for file in [
-            tree,
-            &tree.join(".git"),
-            &tree.join(".gitignore"),
-            &target,
-            &target.join("cache"),
-        ] {
-            fs::File::open(file).unwrap().set_modified(past).unwrap();
+        for name in ["target", "node_modules"] {
+            let cache = tree.join(name);
+            fs::create_dir(&cache).unwrap();
+            fs::write(cache.join("cache"), "cached").unwrap();
+            if tree != &stranded {
+                expected.push(cache);
+            }
         }
-        if tree != &stranded {
-            expected.push(target);
-        }
+        pressure_tests::age_tree(tree, SystemTime::now() - Duration::from_secs(25 * 3600));
     }
+    fs::write(&stamp, &head).unwrap();
     let pins = path("pins.json");
     fs::write(&pins, "[]").unwrap();
     let offline = path("offline");
@@ -89,16 +83,22 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
     .unwrap();
     assert!(report.summary.alarm);
     assert!(report.kept.iter().any(|row| row.path.starts_with(&offline)));
-    for target in expected {
+    for target in &expected {
         assert!(report
             .summary
             .actions
             .iter()
             .any(|message| message.contains(target.to_str().unwrap())));
         assert!(target.is_dir());
-        fs::remove_dir_all(target).unwrap();
     }
-    fs::write(&stamp, &head).unwrap();
+    assert!(report
+        .summary
+        .projected
+        .preview()
+        .0
+        .iter()
+        .any(|row| row["path"] == stranded.to_str().unwrap()));
+    assert!(stranded.is_dir());
     let mut args = args;
     *args.last_mut().unwrap() = "--apply".into();
     let report = execute_with(
@@ -118,6 +118,7 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
     )
     .unwrap();
     assert!(!stranded.exists(), "{report:?}");
+    assert!(expected.iter().all(|target| !target.exists()), "{report:?}");
     assert!(report.time_to_first_removal.is_some() && !report.first_removal_deadline_missed);
     assert_eq!(fs::read_to_string(&stamp).unwrap(), head);
     let listing = disk_hygiene::git(&repo, &["worktree", "list", "--porcelain"]).unwrap();
@@ -272,6 +273,8 @@ fn delivery_only_run_does_not_abort_hygiene() {
     fs::create_dir_all(&run).unwrap();
     fs::create_dir(&repo).unwrap();
     fs::write(run.join("attempt.delivered"), "delivered").unwrap();
+    let dangling = root.join("runs/run-dangling");
+    std::os::unix::fs::symlink(root.join("gone"), &dangling).unwrap();
     fs::write(&pins, "[]").unwrap();
     assert!(pg_worker_core::git_test_support::command(&repo)
         .args(["init", "--quiet"])
@@ -304,11 +307,17 @@ fn delivery_only_run_does_not_abort_hygiene() {
         Default::default(),
     )
     .unwrap();
-    assert!(report
-        .summary
-        .skipped
-        .iter()
-        .any(|line| line.contains("run-delivery-only")));
+    for name in ["run-delivery-only", "run-dangling"] {
+        assert!(
+            report
+                .summary
+                .skipped
+                .iter()
+                .any(|line| line.contains(name)),
+            "{report:?}"
+        );
+    }
+    assert!(dangling.is_symlink());
     assert_eq!(
         fs::read_to_string(run.join("attempt.delivered")).unwrap(),
         "delivered"

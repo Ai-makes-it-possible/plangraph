@@ -115,6 +115,7 @@ fn refresh_with_lease(rows: &mut [(Candidate, Ranked)], budget: &Budget<'_>, hel
 }
 
 impl HygieneReport {
+    /// Detect and route real pressure regardless of the filesystem mutation policy.
     pub(crate) fn pressure_events(&mut self) -> Vec<Value> {
         let mut alerts = vec![];
         for row in self.devices.values() {
@@ -144,12 +145,9 @@ impl HygieneReport {
                 });
                 kept = self.kept.last().into_iter().collect();
             }
-            if self.summary.dry_run {
-                continue;
-            }
             if let Some((rule, floor)) = rule {
                 self.summary.alarm = true;
-                if rule == DISK_HYGIENE_ZERO_PROGRESS {
+                if rule == DISK_HYGIENE_ZERO_PROGRESS && !self.summary.dry_run {
                     self.summary.error.get_or_insert_with(|| {
                         self.process_reader.clone().unwrap_or_else(|| {
                             format!("disk hygiene zero progress on {}", display_path(&row.mount))

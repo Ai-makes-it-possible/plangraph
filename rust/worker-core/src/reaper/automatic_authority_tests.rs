@@ -341,21 +341,21 @@ fn hand_writer_gate_protection_refuses_error_and_empty() {
     }
 }
 
-/// The production process reader must provide a usable inventory before a cache is measured.
+/// A usable partial inventory lets a hand-writer candidate reach the remaining guards.
 #[test]
-fn hand_writer_gate_process_refuses_error_and_empty() {
+fn hand_writer_gate_process_refuses_source_errors_but_accepts_partial_replies() {
     const CHILD: &str = "PG_TEST_HAND_WRITER_PROCESS_ERRORS";
     if env::var_os(CHILD).is_none() {
         let temp = tempfile::tempdir().unwrap();
         let reader = temp.path().join("reader");
-        for evidence in [
-            "#!/bin/sh\nexit 1\n",
-            "#!/bin/sh\nprintf '%s' '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
+        for (fails, evidence) in [
+            ("1", "#!/bin/sh\nexit 1\n"),
+            ("0", "#!/bin/sh\nprintf '%s' '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[],\"unreadable_processes\":{\"17\":\"fixture\"}}'\n"),
         ] {
             crate::executable_test_support::write_executable(&reader, evidence);
             let output = Command::new(env::current_exe().unwrap())
-                .args(["--exact", "automatic_reap::tests::authority_cases::hand_writer_gate_process_refuses_error_and_empty", "--nocapture"])
-                .env(CHILD, "1")
+                .args(["--exact", "automatic_reap::tests::authority_cases::hand_writer_gate_process_refuses_source_errors_but_accepts_partial_replies", "--nocapture"])
+                .env(CHILD, fails)
                 .env("PLANGRAPH_HAND_WRITER_APPLY", "1")
                 .env("PG_PROCESS_INVENTORY", "reader")
                 .env("PG_PROCESS_CWD_READER", &reader)
@@ -385,6 +385,16 @@ fn hand_writer_gate_process_refuses_error_and_empty() {
         );
     })
     .unwrap();
-    assert!(target.exists(), "{report:?}");
-    kept(&report, &target, "process inventory unavailable");
+    if env::var(CHILD).as_deref() == Ok("1") {
+        assert!(target.exists(), "{report:?}");
+        kept(&report, &target, "process inventory unavailable");
+    } else {
+        assert!(
+            !report
+                .skipped
+                .iter()
+                .any(|row| row.contains("process inventory unavailable")),
+            "{report:?}"
+        );
+    }
 }

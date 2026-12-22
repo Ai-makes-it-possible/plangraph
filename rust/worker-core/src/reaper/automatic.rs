@@ -62,15 +62,8 @@ pub(crate) fn with_cleanup(
     budget: Duration,
     inspect: impl FnOnce(&Cleanup<'_>, &mut Report),
 ) -> io::Result<Report> {
-    let in_use = |path: &Path, end| {
-        let inventory = disk_runtime::hygiene_references(end)?.require_complete()?;
-        if inventory.cwds.is_empty() {
-            return Err(io::Error::other(
-                "empty process inventory (no working directories)",
-            ));
-        }
-        Ok(inventory.blocks(path))
-    };
+    let in_use =
+        |path: &Path, end| disk_runtime::hygiene_references(end).map(|rows| rows.blocks(path));
     with_cleanup_using(budget, &in_use, inspect)
 }
 

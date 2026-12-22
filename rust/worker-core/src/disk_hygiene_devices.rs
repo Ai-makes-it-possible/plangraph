@@ -39,6 +39,7 @@ impl Layout<'_> {
             .unwrap_or_default();
         let table = fs::read("/proc/self/mountinfo").unwrap_or_default();
         let mounts = proc_mounts::mount_filesystems(&table).unwrap_or_default();
+        let shm = self.shm.and_then(|root| root.canonicalize().ok());
         owned_devices.extend(
             found
                 .iter()
@@ -99,7 +100,7 @@ impl Layout<'_> {
                 report.keep_boundary(root, "root_unavailable");
                 continue;
             }
-            let limits = if self.shm.is_some_and(|shm| root.starts_with(shm)) {
+            let limits = if shm.as_ref().is_some_and(|shm| root.starts_with(shm)) {
                 Thresholds {
                     alarm_free_bytes: 0,
                     cleanup_free_bytes: 0,

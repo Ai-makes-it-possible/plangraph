@@ -334,7 +334,7 @@ fn tmp_scratch_uses_family_age_and_keeps_unknown_entries() {
         ("tmp.old", 24 * 60 + 2, false, false),
         ("pg-affected-legacy", 25 * 60, true, true),
         ("run-recent", 24 * 60 - 2, true, true),
-        ("pg-recent", 6 * 60 - 2, true, true),
+        ("pg-recent", 24 * 60 - 2, true, true),
         ("unrelated", 30 * 60, true, true),
     ]
     .map(|(name, minutes, directory, remains)| {

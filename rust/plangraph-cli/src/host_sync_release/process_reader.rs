@@ -45,7 +45,7 @@ mod tests {
         for (payload, valid) in [
             ("[[],false]", false),
             (
-                r#"{"version":1,"cwds":[],"open_paths":[],"cargo_targets":[],"skipped_processes":2}"#,
+                r#"{"version":1,"cwds":[],"open_paths":[],"cargo_targets":[],"unreadable_processes":{"17":"fixture"}}"#,
                 true,
             ),
         ] {

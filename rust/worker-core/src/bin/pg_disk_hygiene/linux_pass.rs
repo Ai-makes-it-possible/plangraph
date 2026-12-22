@@ -106,30 +106,13 @@ pub(super) fn execute_with(
     };
     // Report incomplete process evidence once per run.
     let reader_fault = std::cell::RefCell::new(None);
-    let reader_notice = std::cell::RefCell::new(None);
     let unreadable = std::cell::RefCell::new(std::collections::BTreeMap::new());
-    let unreadable_own_processes = std::cell::Cell::new(0);
     let inventory = |end| {
         inventory(end)
             .inspect(|rows| {
                 unreadable
                     .borrow_mut()
                     .extend(rows.unreadable_processes.clone());
-                unreadable_own_processes.set(
-                    unreadable_own_processes
-                        .get()
-                        .max(rows.unreadable_own_processes),
-                );
-                if let Some(fault) = &rows.degraded {
-                    reader_fault
-                        .borrow_mut()
-                        .get_or_insert_with(|| fault.clone());
-                }
-                if let Some(notice) = &rows.reader_notice {
-                    reader_notice
-                        .borrow_mut()
-                        .get_or_insert_with(|| notice.clone());
-                }
             })
             .inspect_err(|error| {
                 *reader_fault.borrow_mut() = Some(error.to_string());
@@ -339,15 +322,6 @@ pub(super) fn execute_with(
     }
     report.sync_timing(budget);
     report.unreadable_processes = unreadable.into_inner();
-    let unreadable_own_processes = unreadable_own_processes.get();
-    if unreadable_own_processes != 0 {
-        report.summary.skipped.push(format!(
-            "{unreadable_own_processes} unreadable processes owned by the hygiene user"
-        ));
-    }
-    if let Some(notice) = reader_notice.take() {
-        report.summary.skipped.push(notice);
-    }
     if let Some(fault) = reader_fault.take() {
         report.summary.alarm = true;
         if apply {
@@ -371,6 +345,8 @@ pub(super) fn execute_with(
     report
         .stage_durations
         .insert("diagnostics", elapsed.as_secs_f64());
-    release.persist_preview(state, &report)?;
+    if let Err(error) = release.persist_preview(state, &report) {
+        report.summary.error = Some(format!("deletion preview unavailable: {error}"));
+    }
     Ok(report)
 }

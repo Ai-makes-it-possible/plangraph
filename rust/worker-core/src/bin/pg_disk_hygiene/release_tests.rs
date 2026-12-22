@@ -37,7 +37,7 @@ fn release_preview_and_apply_use_observable_processes() {
         .unwrap()
         .success());
     let idle = scratch(&temp, "pgtest-idle", 8192, false);
-    let cargo = temp.join("cargo-target-idle");
+    let cargo = temp.join("tmp-cargo-target");
     pg_worker_core::private_targets::seed_cargo_fixture(
         &cargo,
         SystemTime::now() - Duration::from_secs(25 * 3600),
@@ -59,9 +59,35 @@ fn release_preview_and_apply_use_observable_processes() {
     let protected = scratch(&main_component, "pgtest-protected", 256, false);
     let unknown = temp.join("tmp-unknown");
     fs::create_dir(&unknown).unwrap();
+    let stale = SystemTime::now() - Duration::from_secs(25 * 3600);
+    let unsupported = temp.join(".tmp-project");
+    fs::create_dir_all(unsupported.join(".git")).unwrap();
+    fs::write(unsupported.join("affected_outcomes.py"), "").unwrap();
+    let nested_repo = scratch(&temp, "tmp-with-checkout", 128, false);
+    let checkout = nested_repo.join("checkout");
+    fs::create_dir(&checkout).unwrap();
+    pressure_tests::support::git(&checkout, &["init", "--quiet"]);
+    fs::write(checkout.join("work.txt"), "unpublished work").unwrap();
+    pressure_tests::support::git(&checkout, &["add", "work.txt"]);
+    pressure_tests::support::git(&checkout, &["commit", "-qm", "local work"]);
+    let nested_project = scratch(&temp, "tmp-with-protected-entry", 128, false);
+    fs::write(nested_project.join("notes-basic-analysis"), "keep").unwrap();
+    for path in [&unknown, &unsupported, &nested_repo, &nested_project] {
+        pressure_tests::age_tree(path, stale);
+    }
+    let spawnd = temp.join(".tmp-spawnd");
+    fs::create_dir(&spawnd).unwrap();
+    fs::write(spawnd.join("pg-spawnd"), "fixture").unwrap();
+    let pytest = temp.join("tmp-pytest");
+    fs::create_dir_all(pytest.join("pytest-0")).unwrap();
+    for path in [&spawnd, &pytest] {
+        pressure_tests::age_tree(path, stale);
+    }
     fs::write(&pins, serde_json::to_vec(&[&pinned]).unwrap()).unwrap();
-    let live_run = state.join("runs/run-live");
+    let live_run = state.join("recorded-live");
     fs::create_dir_all(&live_run).unwrap();
+    fs::create_dir(state.join("runs")).unwrap();
+    symlink(&live_run, state.join("runs/run-live")).unwrap();
     fs::write(
         live_run.join("record.json"),
         serde_json::to_vec(&serde_json::json!({"status":"running","cwd":live})).unwrap(),
@@ -144,10 +170,14 @@ fn release_preview_and_apply_use_observable_processes() {
     let preview = fs::read_to_string(state.join("disk-hygiene-delete-preview.json")).unwrap();
     let preview: serde_json::Value = serde_json::from_str(&preview).unwrap();
     let rows = preview["paths"].as_array().unwrap();
-    assert_eq!(rows.len(), 5, "{preview:#}");
+    assert_eq!(rows.len(), 7, "{preview:#}");
     assert!(rows
         .iter()
         .any(|row| row["path"] == cargo.to_str().unwrap()));
+    assert!(!first
+        .kept
+        .iter()
+        .any(|row| row.path == cargo && row.reason == "unrecognized"));
     let sizes: Vec<_> = rows
         .iter()
         .map(|row| row["bytes"].as_u64().unwrap())
@@ -163,11 +193,22 @@ fn release_preview_and_apply_use_observable_processes() {
         !applied.summary.dry_run && applied.summary.error.is_none(),
         "{applied:?}"
     );
-    for path in [idle, cargo, small, affected, basetemp] {
+    for path in [idle, cargo, small, affected, basetemp, spawnd, pytest] {
         assert!(!path.exists(), "{} survived: {applied:?}", path.display());
     }
     for path in [
-        fresh, mapped, cwd, exe, fd, pinned, live, protected, unknown,
+        fresh,
+        mapped,
+        cwd,
+        exe,
+        fd,
+        pinned,
+        live,
+        protected,
+        unknown,
+        unsupported,
+        nested_repo,
+        nested_project,
     ] {
         assert!(path.exists(), "{} was removed: {applied:?}", path.display());
     }
@@ -175,6 +216,15 @@ fn release_preview_and_apply_use_observable_processes() {
     let record = applied.report_json().unwrap();
     assert_eq!(record["unreadable_process_count"], 2);
     assert_eq!(record["unreadable_processes"]["302"], "fixture");
+
+    let preview = state.join("disk-hygiene-delete-preview.json");
+    fs::remove_file(&preview).unwrap();
+    fs::create_dir(preview).unwrap();
+    let failed = pass("--apply", true);
+    assert!(failed.summary.dry_run);
+    assert!(failed.summary.error.as_deref().unwrap().contains("preview"));
+    assert!(!failed.devices.is_empty());
+    assert!(!failed.kept.is_empty());
 }
 
 /// An empty tmpfs contributes neither the lowest free reading nor its pressure alarm.
@@ -184,6 +234,8 @@ fn release_preview_samples_tmpfs_only_when_it_has_cleanup_trees() {
     let root = fixture.path().canonicalize().unwrap();
     let mounted_fixture = tempfile::tempdir_in("/dev/shm").unwrap();
     let scratch_root = mounted_fixture.path().canonicalize().unwrap();
+    let alias = root.join("shm-alias");
+    symlink(&scratch_root, &alias).unwrap();
     let repo = root.join("repo");
     let proc = root.join("proc");
     let pins = root.join("pins.json");
@@ -203,6 +255,8 @@ fn release_preview_samples_tmpfs_only_when_it_has_cleanup_trees() {
         "--pins",
         pins.to_str().unwrap(),
         "--apply",
+        "--shm-root",
+        alias.to_str().unwrap(),
     ]
     .map(str::to_owned);
     let pass = || {
@@ -224,25 +278,43 @@ fn release_preview_samples_tmpfs_only_when_it_has_cleanup_trees() {
                     } else {
                         100 << 30
                     },
-                    total: 160 << 30,
+                    total: if path.starts_with(&scratch_root) {
+                        1 << 30
+                    } else {
+                        160 << 30
+                    },
                 })
             },
             || Ok((vec![scratch_root.clone()], vec![], None)),
             Default::default(),
         )
         .unwrap();
-        let (receipt, alerts) = report.persist(&root, || panic!("dry runs do not enqueue alerts"));
+        let (receipt, alerts) = report.persist(&root, || Ok("fixture".into()));
         alerts.unwrap();
         serde_json::from_slice::<serde_json::Value>(&receipt.unwrap()).unwrap()
     };
     let empty = pass();
     assert_eq!(empty["alarm"], false);
     assert_eq!(empty["free_bytes"], 100u64 << 30);
+    assert!(!root.join("watchdog/outbox").exists());
     let tree = scratch(&scratch_root, "pgtest-eligible", 512, false);
     let with_tree = pass();
     assert_eq!(with_tree["alarm"], true);
     assert_eq!(with_tree["free_bytes"], 1);
     assert_eq!(with_tree["free_bytes_mount"], "/dev/shm");
+    assert_eq!(with_tree["error"], serde_json::Value::Null);
+    let rows = with_tree["devices"].as_array().unwrap();
+    let device = rows.iter().find(|row| row["mount"] == "/dev/shm").unwrap();
+    assert_eq!(device["cleanup_floor_bytes"], (1u64 << 30) / 5 + 1);
+    let event = fs::read_dir(root.join("watchdog/outbox"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let event: serde_json::Value =
+        serde_json::from_slice(&fs::read(event.path()).unwrap()).unwrap();
+    assert_eq!(event["rule"], "disk-hygiene-zero-progress");
+    assert_eq!(event["mount"], "/dev/shm");
     assert!(with_tree["would_free_bytes"].as_u64().unwrap() >= 512);
     assert!(tree.is_dir());
 }

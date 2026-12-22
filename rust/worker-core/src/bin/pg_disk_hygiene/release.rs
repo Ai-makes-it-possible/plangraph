@@ -1,7 +1,7 @@
 //! Require a persisted preview and an explicit host release before deletion.
 use pg_worker_core::{disk_hygiene::HygieneReport, run::record_io};
 use serde_json::json;
-use std::{io, path::Path};
+use std::{fs, io, path::Path};
 
 const PREVIEW: &str = "disk-hygiene-delete-preview.json";
 
@@ -21,7 +21,12 @@ impl ReleasePolicy {
     /// A new state directory must complete its first pass in preview mode.
     pub(super) fn permits_delete(self, state: &Path) -> io::Result<bool> {
         match self {
-            Self::Host(enabled) => Ok(enabled && state.join(PREVIEW).try_exists()?),
+            Self::Host(false) => Ok(false),
+            Self::Host(true) => match fs::symlink_metadata(state.join(PREVIEW)) {
+                Ok(metadata) => Ok(metadata.is_file()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(error),
+            },
             #[cfg(test)]
             Self::Unrestricted => Ok(true),
         }

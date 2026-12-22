@@ -168,6 +168,36 @@ fn cargo_descriptor(stdout: &mut std::process::ChildStdout) -> std::io::Result<i
     Ok(i32::from_ne_bytes(bytes))
 }
 
+/// Hold a non-dumpable process in the real proc table while the CLI reads it.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+pub fn with_unreadable_proc<T>(binary: &str, path: &Path, run: impl FnOnce(u32) -> T) -> T {
+    use std::process::Stdio;
+
+    let mut child = FixtureChild(
+        Command::new(binary)
+            .arg("unreadable-cargo")
+            .arg(path)
+            .current_dir(path.parent().unwrap())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    cargo_descriptor(child.0.stdout.as_mut().unwrap()).unwrap();
+    let pid = child.0.id();
+    assert_eq!(
+        fs::read_link(format!("/proc/{pid}/cwd"))
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let result = run(pid);
+    drop(child.0.stdin.take());
+    assert!(child.finish().unwrap().success());
+    result
+}
+
 /// Start a named Cargo leader and give the sweep access to its observed kernel evidence.
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]

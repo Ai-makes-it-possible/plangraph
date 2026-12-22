@@ -344,7 +344,7 @@ impl Step<'_> {
         invocation_id(unit, |argv| self.sys.run(argv).map(|(_, stdout)| stdout))
     }
 
-    /// Read unit state or verify release identity and any reported current reader.
+    /// Read unit state or verify the installed release identity.
     pub fn read(&self, unit: &str) -> Result<RunRead, String> {
         if let Some(bin) = unit.strip_prefix("bin:") {
             let installed = match self.require_landed() {
@@ -355,9 +355,6 @@ impl Step<'_> {
                     let (ok, out) = self.sys.run(&argv)?;
                     let receipt: serde_json::Value =
                         serde_json::from_str(out.trim()).unwrap_or_default();
-                    if bin == "pg-process-cwds" && receipt["process_reader_current"] == false {
-                        return Ok(binary_status(false));
-                    }
                     ok && parse_release_receipt(&receipt, bin, Some(&head))
                 }
                 Err(_) => false,

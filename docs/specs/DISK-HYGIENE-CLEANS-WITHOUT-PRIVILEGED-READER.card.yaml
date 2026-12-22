@@ -5,7 +5,14 @@
       "outcome": "Preview and reclaim idle rebuildable trees with observable Linux process evidence and a per-host deletion release.",
       "read_set": [
         "deploy/systemd/pg-disk-hygiene.service",
-        "rust/worker-core/src/cleanup_policy.rs"
+        "rust/plangraph-cli/tests/deploy_host_check.rs",
+        "rust/worker-core/src/cleanup_policy.rs",
+        "rust/worker-core/src/idle_targets.rs",
+        "rust/worker-core/src/main_target.rs",
+        "rust/worker-core/src/merged_sweep.rs",
+        "rust/worker-core/src/private_targets.rs",
+        "rust/worker-core/src/reaper.rs",
+        "rust/worker-core/src/sweep_facts.rs"
       ],
       "write_set": [
         "capabilities.toml",
@@ -68,17 +75,23 @@
         "rust/worker-core/src/disk_hygiene_plan_site_roots.rs",
         "rust/worker-core/src/disk_runtime.rs",
         "rust/worker-core/src/disk_runtime_cwds.rs",
+        "rust/worker-core/src/disk_runtime_fallback_tests.rs",
         "rust/worker-core/src/disk_runtime_inventory.rs",
         "rust/worker-core/src/disk_runtime_inventory_paths.rs",
         "rust/worker-core/src/disk_runtime_observable.rs",
+        "rust/worker-core/src/disk_runtime_tests.rs",
         "rust/worker-core/src/disk_runtime_uid_tests.rs",
         "rust/worker-core/src/disk_watermark.rs",
         "rust/worker-core/src/proc_mounts.rs",
+        "rust/worker-core/src/reaper/automatic.rs",
+        "rust/worker-core/src/reaper/automatic_authority_tests.rs",
         "rust/worker-core/src/work_copies/reap.rs",
+        "rust/worker-core/src/work_copies/reap_tests.rs",
         "rust/worker-core/tests/disk_hygiene.rs",
         "rust/worker-core/tests/disk_hygiene/protected_projects.rs",
         "rust/worker-core/tests/disk_hygiene/ws.rs",
-        "rust/worker-core/tests/support/disk_hygiene.rs"
+        "rust/worker-core/tests/support/disk_hygiene.rs",
+        "rust/worker-core/tests/support/live_probe_child.rs"
       ],
       "exports": [
         "disk_runtime::hygiene_cleanup_references_from",

@@ -1,1 +1,1 @@
-- Disk hygiene uses observable Linux process references, reports unreadable tasks and mount pressure, and previews eligible idle trees before a host can release deletion.
+- Disk hygiene uses observable Linux process references, shares them with reaping and cache cleanup, and routes mount-pressure alerts while deletion awaits host release.

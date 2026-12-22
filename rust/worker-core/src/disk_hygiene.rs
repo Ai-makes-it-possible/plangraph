@@ -316,12 +316,13 @@ impl Thresholds {
         }
     }
 }
+/// Probe Git without refreshing the index or its timestamps.
 pub fn git(repo: &Path, args: &[&str]) -> io::Result<String> {
     let bytes = host_command::output(
         Command::new("git")
             .arg("-C")
             .arg(repo)
-            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(["--no-optional-locks", "-c", "core.hooksPath=/dev/null"])
             .args(args),
         Duration::from_secs(30),
     )?;
@@ -357,7 +358,15 @@ impl Guards {
         };
         for entry in entries {
             let entry = entry?;
-            if !entry.file_type()?.is_dir() {
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                match fs::metadata(entry.path()) {
+                    Ok(meta) if !meta.is_dir() => continue,
+                    Ok(_) => (),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                    Err(error) => return Err(error),
+                }
+            } else if !kind.is_dir() {
                 continue;
             }
             let path = entry.path().join("record.json");
@@ -460,9 +469,9 @@ pub(crate) fn scan_hygiene_tree(
 /// Protect built-in project names within a bounded walk as well as at its root.
 #[cfg(target_os = "linux")]
 pub(crate) fn reserved_component(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(crate::cleanup_policy::Policy::contains_reserved_project_name)
+    path.file_name().is_some_and(|name| {
+        crate::cleanup_policy::Policy::contains_reserved_project_name(&name.to_string_lossy())
+    })
 }
 
 pub fn scan(path: &Path) -> io::Result<(u64, SystemTime)> {

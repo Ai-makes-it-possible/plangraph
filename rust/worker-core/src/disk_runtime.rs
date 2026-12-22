@@ -133,7 +133,7 @@ pub use cwds::{
     processes_direct,
 };
 #[cfg(target_os = "linux")]
-use cwds::{process_dirs, process_reader, process_reader_command, reader_only};
+use cwds::{process_dirs, process_reader, process_reader_command, reader_only, BUILD_TOOLS};
 
 #[cfg(target_os = "linux")]
 pub use hygiene::{
@@ -491,15 +491,6 @@ fn remove_cache_entry(
     Some(credit)
 }
 
-fn resolve_processes<T>(
-    direct: io::Result<T>,
-    reader: impl FnOnce() -> io::Result<T>,
-) -> io::Result<T> {
-    match direct {
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => reader(),
-        other => other,
-    }
-}
 #[cfg(all(test, target_os = "linux"))]
 #[path = "disk_runtime_fallback_tests.rs"]
 mod fallback_tests;

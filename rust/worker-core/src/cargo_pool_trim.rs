@@ -145,7 +145,7 @@ fn process_inventory(deadline: Instant) -> io::Result<HygieneInventory> {
     crate::disk_runtime::hygiene_references(deadline)
 }
 
-/// Require complete evidence, retrying a failed probe within its original deadline.
+/// Use observable evidence, retrying a failed probe within its original deadline.
 #[cfg(unix)]
 pub(crate) fn finished_review_target_is_idle(path: &Path) -> bool {
     #[cfg(target_os = "linux")]
@@ -159,7 +159,6 @@ pub(crate) fn finished_review_target_is_idle(path: &Path) -> bool {
                     Err(error)
                 }
             })
-            .and_then(HygieneInventory::require_complete)
             .is_ok_and(|inventory| !inventory.blocks(path))
     }
     #[cfg(not(target_os = "linux"))]

@@ -3,13 +3,9 @@ use super::{paths, remaining, HygieneInventory};
 use std::{cell::Cell, ffi::OsStr, fs, io, os::unix::ffi::OsStrExt, path::Path, time::Instant};
 
 /// Keep collecting other process fields after a local read failure.
-pub(super) fn observe<T>(
-    result: io::Result<T>,
-    partial: bool,
-    unreadable: &Cell<bool>,
-) -> io::Result<Option<T>> {
+pub(super) fn observe<T>(result: io::Result<T>, unreadable: &Cell<bool>) -> io::Result<Option<T>> {
     match result {
-        Err(error) if partial && error.kind() != io::ErrorKind::TimedOut => {
+        Err(error) if error.kind() != io::ErrorKind::TimedOut => {
             unreadable.set(true);
             Ok(None)
         }
@@ -18,9 +14,9 @@ pub(super) fn observe<T>(
 }
 
 /// Record the PID and the kernel's short process name, if either name source is readable.
-pub(super) fn record_unreadable(pid: &Path, row: &mut HygieneInventory) {
+pub(super) fn record_unreadable(pid: &Path, name: Option<String>, row: &mut HygieneInventory) {
     if let Some(id) = pid.file_name().and_then(OsStr::to_str) {
-        let name = fs::read_to_string(pid.join("comm")).ok().or_else(|| {
+        let name = name.or_else(|| {
             let stat = fs::read_to_string(pid.join("stat")).ok()?;
             let (_, after_open) = stat.split_once('(')?;
             Some(after_open.rsplit_once(')')?.0.to_owned())

@@ -180,9 +180,17 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
         Some(base) => verify_published_clone(repo, path, base)?,
         None => verify_empty_clone(path)?,
     }
-    if !git(path, &["status", "--porcelain=v1", "--untracked-files=all"])
-        .map_err(io::Error::other)?
-        .is_empty()
+    if !git(
+        path,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+        ],
+    )
+    .map_err(io::Error::other)?
+    .is_empty()
     {
         return Err(io::Error::other("checkout has working changes"));
     }

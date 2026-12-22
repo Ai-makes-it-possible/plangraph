@@ -1,5 +1,5 @@
 //! Unprivileged process evidence exercises the normal per-tree removal boundary.
-use super::{hygiene_cleanup_references_from, scan_processes, ScanScope};
+use super::{hygiene_cleanup_references_from, scan_hygiene_processes};
 use crate::disk_hygiene::{
     reclaim_with_final_protection, Budget, Candidate, Device, HygieneReport, ReclaimChecks,
     Thresholds,
@@ -87,7 +87,7 @@ fn single_user_inventory_reclaims_idle_sibling() {
     disk.cleanup_floor_bytes = 10;
     report.devices.insert(device, disk);
     let start = Instant::now();
-    let inventory = |deadline| scan_processes(&proc, deadline, ScanScope::Observable);
+    let inventory = |deadline| scan_hygiene_processes(&proc, deadline);
     let protection = |_: &Candidate, _: Instant| Ok(None);
     let checks = ReclaimChecks {
         inventory: &inventory,
@@ -95,7 +95,6 @@ fn single_user_inventory_reclaims_idle_sibling() {
         space: &|_| Ok(1),
     };
     let rows = inventory(start + Duration::from_secs(3)).unwrap();
-    assert!(rows.degraded.is_none());
     assert!(rows.unreadable_processes.contains_key("2") || uid == 0);
     let usable = reclaim_with_final_protection(
         &mut report,
@@ -130,19 +129,15 @@ fn observable_inventory_counts_denied_own_processes() {
     let temp = tempfile::tempdir().unwrap();
     let task = fixture_process(temp.path(), "1", uid, temp.path());
     fs::set_permissions(task.join("fd"), fs::Permissions::from_mode(0o000)).unwrap();
-    let rows = scan_processes(
-        temp.path(),
-        Instant::now() + Duration::from_secs(3),
-        ScanScope::Observable,
-    )
-    .unwrap();
+    let rows =
+        scan_hygiene_processes(temp.path(), Instant::now() + Duration::from_secs(3)).unwrap();
     assert_eq!(
         rows.unreadable_processes.get("1").map(String::as_str),
         Some("fixture")
     );
 }
 
-/// Exercise the service environment selection with both strict and unavailable-reader policies.
+/// Exercise the service environment selection without an installed reader.
 #[test]
 fn observable_inventory_is_the_service_default() {
     const PROC: &str = "PG_TEST_HYGIENE_PROC_FIXTURE";
@@ -195,13 +190,10 @@ fn scoped_inventory_ignores_kernel_threads_without_ignoring_userspace() {
         .unwrap();
     };
     fs::remove_file(pid.join("environ")).unwrap();
+    let scan =
+        || scan_hygiene_processes(root.path(), Instant::now() + Duration::from_secs(1)).unwrap();
     stat(0x0020_0000);
-    assert!(
-        super::scan_hygiene_processes(root.path(), Instant::now() + Duration::from_secs(1)).is_ok()
-    );
+    assert!(scan().unreadable_processes.is_empty());
     stat(0);
-    assert!(
-        super::scan_hygiene_processes(root.path(), Instant::now() + Duration::from_secs(1))
-            .is_err()
-    );
+    assert_eq!(scan().unreadable_processes["1"], "kernel");
 }

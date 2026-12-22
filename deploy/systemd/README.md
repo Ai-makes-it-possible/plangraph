@@ -374,7 +374,10 @@ successful exit and a matching release receipt.
 
 On Linux, host-sync publishes the process reader in `~/.local/bin` with
 disk hygiene. `host-sync --check-release` verifies its user artifact digest and
-reports the live protocol result in `process_reader_current`. Inspect the first
+reports the live protocol result in `process_reader_current`. After verifying
+the user release, an operator of a previously enrolled host should remove the
+old capability-bearing executable at `/usr/local/libexec/pg-process-cwds`.
+Inspect the first
 hygiene preview and authorize deletion through the host configuration before
 expecting the timer to reclaim files.
 The controller's `host-sync --release-receipts` verifies artifacts concurrently

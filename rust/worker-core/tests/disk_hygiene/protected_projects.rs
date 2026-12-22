@@ -363,7 +363,7 @@ fn scheduled_run_reaper_preserves_a_checkout_with_corrupt_restore_objects() {
     );
 }
 
-/// A reader outage stops the sweep. With complete evidence, only the idle merged tip is removed.
+/// A reader outage stops the sweep. Readable evidence protects referenced siblings while the idle merged tip is removed.
 #[test]
 fn unavailable_process_reader_keeps_live_and_unmerged_runs_but_sweeps_merged_runs() {
     let (tmp, repo, _) = isolated_fixture!();
@@ -432,15 +432,8 @@ fn unavailable_process_reader_keeps_live_and_unmerged_runs_but_sweeps_merged_run
     assert_eq!(calls.get(), 1);
     assert!(merged.exists() && busy.exists(), "{report:?}");
     let report = sweep(&|_| {
-        let mut rows = pg_worker_core::disk_hygiene::HygieneInventory::default();
-        rows.degraded = Some("process reader incomplete".into());
-        Ok(rows)
-    });
-    assert!(merged.exists() && busy.exists(), "{report:?}");
-
-    let report = sweep(&|_| {
         let rows = serde_json::json!({"version": 1, "cwds": [busy.as_os_str().as_encoded_bytes()],
-            "open_paths": [], "cargo_targets": []});
+            "open_paths": [], "cargo_targets": [], "unreadable_processes": {"17": "fixture"}});
         pg_worker_core::disk_hygiene::HygieneInventory::decode(rows.to_string().as_bytes())
     });
     assert!(!merged.exists(), "{report:?}");

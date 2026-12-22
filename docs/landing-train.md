@@ -508,8 +508,9 @@ whose files do not ship in a deployed unit or binary. When `PG_LANDING_HOSTS` or
 Binary install and readback retry briefly when a host command is still open
 for writing. Other startup errors retain their normal handling.
 The Linux process reader ships as a user binary in the host release.
-Landed deployment readback checks its receipted digest and hygiene inventory
-protocol through the site user's host-sync command.
+Landed deployment readback uses the verified binary receipt for installation
+status. Host-sync separately reports the live hygiene inventory protocol result
+in `process_reader_current`.
 The host command runner test holds the executable open in a separate
 process and releases it from the first retry callback. The deployment
 integration test starts the CLI with a busy executable for both install
