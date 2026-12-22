@@ -222,53 +222,55 @@ window.probeFixtureControls = async ({click, key, inside, ready, error, cy, ui, 
 };
 "#;
 
-/// Wrong startup selection and an off-screen or unreadably small startup fit must fail.
+/// Reject wrong startup selection, unreadable fits and missing dependency ghosts.
 #[test]
 #[ignore = "requires Chromium headless shell and the Python renderer"]
-fn probe_rejects_wrong_open_project_and_unreadable_or_offscreen_fit() {
+fn probe_rejects_startup_fit_and_dependency_faults() {
     let scratch = pg_page_check::Scratch::new().unwrap();
-    for (mutation, expected) in [
+    for (mutation, (stage, expected)) in [
         (
             "cy.pan({ x: -100000, y: -100000 });",
-            "children inside canvas",
+            ("start", "children inside canvas"),
         ),
         (
             "cy.viewport({zoom: 0.02, pan: {x: 600, y: 350}});",
-            "children inside canvas",
+            ("start", "children inside canvas"),
         ),
         (
             "cy.nodes('.project-compound').data('project', 'another');",
-            "expected exactly one open project",
+            ("start", "expected exactly one open project"),
         ),
         (
             "cy.add({data: {id: 'extra', project: 'extra'}, classes: 'project-compound'});",
-            "expected exactly one open project",
+            ("start", "expected exactly one open project"),
+        ),
+        (
+            "const ghost = cy.getElementById('g:sample:A>peer:C');
+             if (!ghost.length || !cy.getElementById('p:peer').length) return false;
+             cy.remove(ghost);",
+            ("sample|Main", "missing cross-project ghost"),
         ),
     ] {
         let page = render(
             &scratch,
             json!({"items": [
-                {"key":"sample:A", "project":"sample", "phase":"Main", "state":"open", "title":"First"},
-                {"key":"sample:B", "project":"sample", "phase":"Other", "state":"open", "title":"Second"}
+                {"key":"sample:A", "project":"sample", "phase":"Main", "state":"open", "title":"First", "depends_on":["peer:C"]},
+                {"key":"sample:B", "project":"sample", "phase":"Other", "state":"open", "title":"Second"},
+                {"key":"peer:C", "project":"peer", "phase":"Peer", "state":"open", "title":"Dependency"}
             ]}),
         );
-        append_probe(
-            &page,
-            &format!(
-                r#"
+        let script = format!(
+            r#"
 const idle = window.__pgLayoutIdle;
-let mutate = true;
 window.__pgLayoutIdle = async () => {{
     await idle();
-    if (!mutate || sessionStorage.getItem('mutation-ran')) return;
-    mutate = false;
-    sessionStorage.setItem('mutation-ran', '1');
+    if (sessionStorage.getItem('mutation-ran')) return;
     const cy = PlanUI.GraphView.getCy();
-    {mutation}
+    if ((() => {{ {mutation} }})() !== false) sessionStorage.setItem('mutation-ran', '1');
 }};
 "#
-            ),
         );
+        append_probe(&page, &script);
         let faults = pg_page_check::check_with_options(
             &page,
             &pg_page_check::browser(None).unwrap(),
@@ -283,7 +285,7 @@ window.__pgLayoutIdle = async () => {{
         assert!(
             faults
                 .iter()
-                .any(|fault| fault.starts_with("start") && fault.contains(expected)),
+                .any(|fault| fault.starts_with(stage) && fault.contains(expected)),
             "{mutation}: {faults:?}"
         );
     }

@@ -130,6 +130,11 @@ pub const SCRIPT: &str = r#"
             if (cross ? settings.showCross === false :
                 !settings.showAllEdges && dep.state === 'done' && item.state === 'done') continue;
             const from = cross ? 'g:' + item.key + '>' + key : representation(dep, true);
+            if (cross && to === 't:' + item.key && descendants.has(to) &&
+                !cy.getElementById(from).length && cy.getElementById('p:' + dep.project).visible()) {
+              error(label + ': missing cross-project ghost from ' + key + ' to ' + to);
+              return;
+            }
             // A cross-project arrow starts at its visible ghost in the consumer phase.
             if (from && visible.has(from) && from !== to &&
                 (descendants.has(from) || descendants.has(to)) && !arrows.has(from + '->' + to)) {
