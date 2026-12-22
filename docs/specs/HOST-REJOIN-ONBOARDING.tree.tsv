@@ -1,20 +1,31 @@
-path	write	budget	entry points	new or changed
-rust/pg-spawnd/src/cli.rs	write	800	rejoin CLI	changed
-rust/pg-spawnd/src/lib.rs	write	800	rejoin module	changed
-rust/pg-spawnd/src/worker_rejoin.rs	write	390	coordinator gate	new
-rust/pg-spawnd/src/worker_rejoin_checks.rs	write	450	sync, install, floors, sweep and legs	new
-rust/pg-spawnd/src/worker_liveness.rs	write	450	canonical inventory entry	changed
-rust/worker-core/src/worker_host.rs	write	380	phase and admission	changed
-rust/worker-core/src/worker_host_liveness.rs	write	420	outage observations	changed
-rust/worker-core/src/worker_host_rejoin.rs	write	430	episode and receipt publication	new
-rust/pg-spawnd/src/session/placement.rs	write	620	automatic and named hold	changed
-rust/pg-spawnd/src/session/remote.rs	write	570	forward admission	changed
-rust/pg-spawnd/tests/worker_rejoin.rs	write	600	gate and placement fixtures	new
-rust/worker-core/tests/worker_host_liveness.rs	write	360	phase boundary fixtures	changed
-docs/host-tools.md	write	1200	rejoin gate and receipt interface	changed
-rust/plangraph-cli/src/host_sync_release.rs	write	800	route rejoin readback and invocation receipt	changed
-rust/plangraph-cli/src/host_sync_release/rejoin_readback.rs	write	520	produce and read per-checkout receipts	new
-rust/plangraph-cli/tests/host_sync_rejoin_readback.rs	write	650	sync invocation and saved checkout proof	new
-rust/worker-core/src/worker_host_rejoin_wire.rs	write	330	shared version-one request and response	new
-rust/plangraph-cli/src/host_sync.rs	write	800	dispatch rejoin-readback	changed
-rust/plangraph-cli/src/host_sync_release/rollout_cli.rs	write	750	tie checkout receipt to invoked rollout	changed
+path	disposition	required	row IDs	label
+rust/worker-core/src/lib.rs	write	yes	E2	F changed +2: wire module public
+rust/worker-core/src/worker_host.rs	write	yes	E2 X1	F changed: latch, episode, phase
+rust/worker-core/src/worker_host_liveness.rs	write	yes	E2 X1	F changed: outage duration
+rust/worker-core/src/worker_host_rejoin.rs	write	yes	E2 X4	F new 300: record, report types, publication
+rust/worker-core/src/worker_host_rejoin_wire.rs	write	yes	E1 X4	F new 90: version 1 request and response
+rust/worker-core/tests/worker_host_liveness.rs	write	yes	X1	F changed +120
+docs/host-tools.md	write	yes	E1 E2	F G changed: gate, record, adapter
+docs-map.d/736450d6b2fdee66c091ccf768d4efe951b5c5983bdf61850236aabb5aa36637.map	write	yes	E2	F new 1
+changelog.d/HOST-REJOIN-ONBOARDING.md	write	yes	E2	F new
+rust/pg-spawnd/src/cli.rs	write	yes	E1	G changed +8: dispatch and usage
+rust/pg-spawnd/src/main.rs	write	yes	E1	G changed +1: module
+rust/pg-spawnd/src/worker_rejoin.rs	write	yes	E1 X2 X3 X4	G new 320: gate
+rust/pg-spawnd/src/worker_rejoin_checks.rs	write	yes	E1 X2 X3	G new 280: remote steps
+rust/pg-spawnd/src/worker_liveness.rs	write	yes	E1	G changed: share registry, inventory and transport
+rust/pg-spawnd/src/session/placement.rs	write	yes	E3 X5	G changed +12
+rust/pg-spawnd/src/session/remote.rs	write	yes	E3 X5	G changed +12
+rust/pg-spawnd/tests/worker_rejoin.rs	write	yes	X2 X3 X4 X5	G new 500
+capabilities.toml	write	yes	E1	G changed +2: command entry
+docs-map.d/ba6e5accca1c4ba724bc5c18653512519bd14c1d1c43db6b0f7e80eaafd122c7.map	write	yes	E1	G new 1
+docs-map.d/8f14542a085fb98f16a063864d738d6ca01e09e325b28cfae17365041591d34f.map	write	yes	E1	G new 1
+changelog.d/HOST-REJOIN-ONBOARDING-2.md	write	yes	E1	G new
+rust/worker-core/src/package_placement.rs	read	yes	E3	existing reader
+rust/worker-core/src/host_launch.rs	read	yes	E3	existing reader
+rust/worker-core/src/host_command.rs	read	yes	E1	bounds and SSH route
+rust/worker-core/src/hosts.rs	read	yes	E1	registry entry
+src/plangraph/spawner/overflow.py	read	yes	E3	existing reader, unchanged
+deploy/systemd/plangraph-host-sync.service	read	yes	E1	unit, unchanged
+deploy/systemd/pg-worktree-sweep.service	read	yes	E1	unit, unchanged
+docs/specs/HOST-REJOIN-ONBOARDING-RUNS-LIVE.md	read	yes	E2	follow-up names
+docs/specs/HOST-REJOIN-RUN-AUTHORITY.md	read	yes	E1	adapter owner

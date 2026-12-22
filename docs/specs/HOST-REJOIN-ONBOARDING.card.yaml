@@ -1,57 +1,73 @@
 {
   "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "item",
+      "key": "plangraph:AUTOOS-OUT-S6-INSTALLER"
+    },
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
   "cards": {
     "HOST-REJOIN-ONBOARDING": {
-      "outcome": "Hold a returning worker out of placement after an outage exceeding ten minutes until its coordinator records successful onboarding.",
+      "outcome": "Hold a worker that returns after more than ten minutes away out of placement until its coordinator records a successful onboarding.",
       "read_set": [
-        "rust/pg-spawnd/src/worker_liveness.rs",
-        "rust/worker-core/src/worker_host_liveness.rs",
-        "rust/pg-spawnd/src/install_check.rs",
-        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/worker-core/src/host_launch.rs",
+        "rust/worker-core/src/host_command.rs",
+        "rust/worker-core/src/hosts.rs",
+        "src/plangraph/spawner/overflow.py",
         "deploy/systemd/plangraph-host-sync.service",
         "deploy/systemd/pg-worktree-sweep.service",
-        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
-        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs"
+        "docs/specs/HOST-REJOIN-ONBOARDING-RUNS-LIVE.md",
+        "docs/specs/HOST-REJOIN-RUN-AUTHORITY.md"
       ],
       "write_set": [
-        "rust/pg-spawnd/src/cli.rs",
-        "rust/pg-spawnd/src/lib.rs",
-        "rust/pg-spawnd/src/worker_rejoin.rs",
-        "rust/pg-spawnd/src/worker_rejoin_checks.rs",
-        "rust/pg-spawnd/src/worker_liveness.rs",
+        "rust/worker-core/src/lib.rs",
         "rust/worker-core/src/worker_host.rs",
         "rust/worker-core/src/worker_host_liveness.rs",
         "rust/worker-core/src/worker_host_rejoin.rs",
+        "rust/worker-core/src/worker_host_rejoin_wire.rs",
+        "rust/worker-core/tests/worker_host_liveness.rs",
+        "docs/host-tools.md",
+        "docs-map.d/736450d6b2fdee66c091ccf768d4efe951b5c5983bdf61850236aabb5aa36637.map",
+        "changelog.d/HOST-REJOIN-ONBOARDING.md",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/worker_rejoin.rs",
+        "rust/pg-spawnd/src/worker_rejoin_checks.rs",
+        "rust/pg-spawnd/src/worker_liveness.rs",
         "rust/pg-spawnd/src/session/placement.rs",
         "rust/pg-spawnd/src/session/remote.rs",
         "rust/pg-spawnd/tests/worker_rejoin.rs",
-        "rust/worker-core/tests/worker_host_liveness.rs",
-        "docs/host-tools.md",
-        "rust/plangraph-cli/src/host_sync_release.rs",
-        "rust/plangraph-cli/src/host_sync_release/rejoin_readback.rs",
-        "rust/plangraph-cli/tests/host_sync_rejoin_readback.rs",
-        "rust/worker-core/src/worker_host_rejoin_wire.rs",
-        "rust/plangraph-cli/src/host_sync.rs",
-        "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs"
+        "capabilities.toml",
+        "docs-map.d/ba6e5accca1c4ba724bc5c18653512519bd14c1d1c43db6b0f7e80eaafd122c7.map",
+        "docs-map.d/8f14542a085fb98f16a063864d738d6ca01e09e325b28cfae17365041591d34f.map",
+        "changelog.d/HOST-REJOIN-ONBOARDING-2.md"
       ],
       "exports": [
         "pg-spawnd rejoin HOST",
-        "plangraph host-sync rejoin-readback",
         "PG_REJOIN_RUN_RECONCILER",
-        "worker_host::placement_refusal"
+        "PG_REJOIN_LEG_PROBES"
       ],
       "forbid_paths": [
-        "tools/new_code_allowlist.txt"
+        ".github/",
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/"
       ],
-      "smoke_checks": [],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test worker_host_liveness && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_rejoin && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rejoin_readback",
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test worker_host_liveness && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_rejoin",
       "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_launch",
-      "window_class": "128k",
+      "window_class": "256k",
       "risk_tags": [
-        "live-step",
-        "public-contract"
+        "public-contract",
+        "live-step"
       ],
-      "estimate_tokens": 28000
+      "estimate_tokens": 180000
     }
   }
 }
