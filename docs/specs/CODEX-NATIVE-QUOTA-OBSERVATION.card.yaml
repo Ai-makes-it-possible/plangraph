@@ -30,7 +30,7 @@
       ],
       "exports": [
         "E1 plangraph quota native-observe",
-        "E2 plangraph quota native-merge for the site-managed pg-quota-facts-push envelope built via fetch_snapshot_rows",
+        "E2 plangraph quota native-merge for the site-managed pg-quota-facts-push envelope built via fetch_snapshot_rows, with recipient observation limits for same-account window omission",
         "E3 center quota observed_at and rows envelope"
       ],
       "forbid_paths": [".github/", "deploy/", "src/", "tools/"],
