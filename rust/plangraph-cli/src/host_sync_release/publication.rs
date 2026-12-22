@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, fs, io, io::Write, path::Path};
 
 pub(super) struct InstallHost<'a> {
     pub(super) home: &'a Path,
+    pub(super) name: &'a str,
     #[cfg(target_os = "linux")]
     pub(super) sys: &'a dyn Sys,
 }
@@ -26,10 +27,11 @@ impl<'a> InstallHost<'a> {
         }
     }
 
-    /// Use the local host's user manager.
-    pub(super) fn local(home: &'a Path) -> Self {
+    /// Use the local host's commands with the caller's rollout identity.
+    pub(super) fn local(home: &'a Path, name: &'a str) -> Self {
         Self {
             home,
+            name,
             #[cfg(target_os = "linux")]
             sys: &RealSys,
         }

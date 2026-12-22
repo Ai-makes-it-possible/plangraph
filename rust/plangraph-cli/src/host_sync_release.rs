@@ -32,6 +32,8 @@ pub(super) use readback::check;
 use readback::{readback, Readback};
 #[path = "host_sync_release/rollout_artifacts.rs"]
 mod rollout_artifacts;
+#[path = "host_sync_release/rollout_handoff.rs"]
+pub(super) mod rollout_handoff;
 #[path = "host_sync_release/unit_files.rs"]
 mod unit_files;
 #[path = "host_sync_release/unit_plan.rs"]
@@ -99,22 +101,31 @@ pub(crate) fn binary_dir(home: &Path) -> PathBuf {
     home.join(".local/bin")
 }
 
-/// Build or reuse a local release with the ordinary host installer.
+/// Stage the candidate for direct installation and preserve binary-only release support.
 fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
-    let host = InstallHost::local(home);
+    let env = Env::from_process();
+    let repo = repo.canonicalize()?;
+    let head = git(&repo, &["rev-parse", "HEAD"])?;
+    let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
+    if rollout_handoff::has_candidate(&repo, &head)? {
+        return rollout_handoff::install_current(
+            &repo,
+            home,
+            env.xdg_config_home.as_deref(),
+            keeper,
+            host.name,
+        );
+    }
     install_with(
-        repo,
+        &repo,
         &host,
         keeper,
         plan::plan,
         None,
         units::Changes::default(),
-        || {
-            let head = git(repo, &["rev-parse", "HEAD"])?;
-            claude_hooks::install(repo, &head, home, None, |_| Ok(()))
-        },
+        || claude_hooks::install(&repo, &head, home, None, |_| Ok(())),
     )?;
-    super::host_profile::observe_local_release(repo, home, |_| Ok(()))
+    super::host_profile::observe_local_release(&repo, home, |_| Ok(()))
 }
 
 fn release_inputs_clean(repo: &Path) -> io::Result<bool> {

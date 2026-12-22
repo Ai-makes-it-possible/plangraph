@@ -1,8 +1,7 @@
 //! Gate and activate the exact landed release on one host.
 use super::units;
 use super::{
-    binary_dir, git, install_with, plan, readback, rollout_artifacts::BuildRelease, stamp_path,
-    state_path, InstallHost,
+    binary_dir, git, readback, rollout_artifacts::BuildRelease, stamp_path, state_path, InstallHost,
 };
 use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
@@ -18,7 +17,8 @@ mod health_checks;
 mod mirrors;
 #[path = "rollout_restore.rs"]
 pub(super) mod restore;
-use health_checks::{binary_health, health, retry, spawn_health, UnitBaseline};
+pub(super) use health_checks::UnitBaseline;
+use health_checks::{binary_health, health, retry, spawn_health};
 #[path = "rollout_cli.rs"]
 mod cli;
 #[path = "rollout_markers.rs"]
@@ -29,8 +29,12 @@ mod preflight;
 mod preview;
 #[path = "rollout_revert.rs"]
 mod revert;
+#[path = "rollout_unit_evidence.rs"]
+mod unit_evidence;
 #[path = "rollout_unit_owner.rs"]
-mod unit_owner;
+pub(super) mod unit_owner;
+#[path = "rollout_unit_retry.rs"]
+mod unit_retry;
 pub(in crate::host_sync) use cli::run;
 
 #[path = "rollout_config.rs"]
@@ -59,6 +63,7 @@ struct Cycle<'a> {
     sha: String,
     step: &'static str,
     dry_run: bool,
+    unit_health: unit_evidence::UnitHealth,
 }
 
 const UNIT_FAILURE_STEP: &str = "newly-failed-units";
@@ -75,9 +80,13 @@ impl Cycle<'_> {
         }
         mirrors::sync(self)?;
         let reader_current = receipt["process_reader_current"] == true;
-        if let Err(error) =
-            oversight::release_recovered(self.home, &self.config.host, reader_current)
-        {
+        if let Err(error) = oversight::release_recovered(
+            self.home,
+            &self.config.host,
+            reader_current,
+            &self.sha,
+            &self.unit_health.recovered,
+        ) {
             eprintln!("FAIL host-sync inbox: {error}");
         }
         tree(receipt).map(Some)
@@ -89,31 +98,20 @@ impl Cycle<'_> {
         snapshot: &mut restore::Snapshot,
         bin: &Path,
         source: Option<BuildRelease<'_>>,
+        carryover: &std::collections::BTreeMap<String, String>,
     ) -> Result<serde_json::Value, String> {
         let config = self.config;
         let repo = &config.repo;
-        self.step = "install-hooks";
-        super::claude_hooks::install(repo, &self.sha, self.home, source.as_ref(), |paths| {
-            snapshot.capture_paths(paths).map_err(io::Error::other)
-        })
-        .map_err(|e| e.to_string())?;
-        self.step = "advance";
-        git(repo, &["merge", "--ff-only", &self.sha]).map_err(|e| e.to_string())?;
-        if git(repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())? != self.sha {
-            return Err("checkout HEAD differs from the release".into());
-        }
-        self.step = "install";
-        let (names, failed_before) = install_with(
+        let (names, failed_before) = super::rollout_handoff::publish_release(
             repo,
-            &InstallHost::local(self.home),
+            &self.sha,
+            &InstallHost::local(self.home, &config.host),
             config.with_keeper_backup,
-            plan::plan,
             source.as_ref(),
-            units::Changes {
-                explicit: &config.units,
-                snapshot: Some(snapshot),
-            },
-            || UnitBaseline::capture(repo).map_err(io::Error::other),
+            &config.units,
+            snapshot,
+            |stage| self.step = stage,
+            || UnitBaseline::capture(repo, carryover).map_err(io::Error::other),
         )
         .map_err(|e| e.to_string())?;
         drop(source);
@@ -126,8 +124,22 @@ impl Cycle<'_> {
             super::Readback::Full,
         )
         .map_err(|e| e.to_string())?;
+        self.activation_health(bin, &names, &release, failed_before)?;
+        Ok(release)
+    }
+
+    /// Check the same release health after activation by either installed CLI version.
+    fn activation_health(
+        &mut self,
+        bin: &Path,
+        names: &[String],
+        release: &serde_json::Value,
+        failed_before: UnitBaseline,
+    ) -> Result<(), String> {
+        let config = self.config;
+        let repo = &config.repo;
         self.step = "binary-health";
-        binary_health(repo, bin, &names)?;
+        binary_health(repo, bin, names)?;
         self.step = "keeper-whoami";
         retry(self.step, || health(repo, &config.whoami))?;
         self.step = "dry-run-spawn";
@@ -138,13 +150,20 @@ impl Cycle<'_> {
                 .non_release_health_units
                 .iter()
                 .any(|entry| entry == unit)
-                || units::withheld(&release, unit)
+                || units::withheld(release, unit)
         })?;
-        if !newly_failed.is_empty() {
+        self.observe_reruns(&newly_failed);
+        if !self.unit_health.failures.is_empty() {
             self.step = UNIT_FAILURE_STEP;
-            return Err(format!("{UNIT_FAILURE_PREFIX}{}", newly_failed.join(", ")));
+            let failures: Vec<_> = self
+                .unit_health
+                .failures
+                .keys()
+                .map(String::as_str)
+                .collect();
+            return Err(format!("{UNIT_FAILURE_PREFIX}{}", failures.join(", ")));
         }
-        Ok(release)
+        Ok(())
     }
 
     /// Resolve a pending journal before evaluating another release.
@@ -191,6 +210,7 @@ impl Cycle<'_> {
         gh: &mut Gh,
         error: &str,
         prior_good: Option<&str>,
+        candidate: Option<&super::rollout_handoff::Candidate>,
     ) {
         let mut fenced = false;
         if let Some(base) = prior_good.filter(|_| {
@@ -202,7 +222,14 @@ impl Cycle<'_> {
             let reason = format!("{}: {error}", self.step);
             let unit_base = (self.step == UNIT_FAILURE_STEP).then_some(base);
             match markers::record_failure(shared, &self.sha, &reason, unit_base) {
-                Ok(bad) => fenced = bad,
+                Ok((bad, generation)) => {
+                    fenced = bad;
+                    if let Some(generation) = generation {
+                        if let Err(error) = self.remember_unit_failure(base, generation) {
+                            eprintln!("WARN host-sync unit evidence: {error}");
+                        }
+                    }
+                }
                 Err(error) => self.finding("record-health-failure", &error),
             }
         }
@@ -211,16 +238,21 @@ impl Cycle<'_> {
             if let Err(error) = markers::clear_pending(shared, &self.sha) {
                 self.finding("clear-pending", &error);
             }
-            self.request_revert(shared, gh);
+            self.request_revert(shared, gh, candidate);
         }
     }
 
     /// Reconcile the revert against the landing that owns the recorded failure.
-    fn request_revert(&self, shared: &Path, gh: &mut Gh) {
+    fn request_revert(
+        &self,
+        shared: &Path,
+        gh: &mut Gh,
+        candidate: Option<&super::rollout_handoff::Candidate>,
+    ) {
         let result = fs::read_to_string(shared.join(format!("{}.bad", self.sha)))
             .map_err(|error| error.to_string())
             .and_then(|reason| {
-                unit_owner::revert_revision(&self.config.repo, &self.sha, &reason)
+                unit_owner::resolve(self, shared, &reason, candidate)
                     .map_err(|error| format!("revert withheld: {error}"))
             })
             .and_then(|owner| {

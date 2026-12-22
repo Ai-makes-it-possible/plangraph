@@ -2,6 +2,9 @@
 use super::finding::{Severity, Signal};
 use super::{inbox, Clock, Store, SystemClock};
 use std::path::Path;
+use std::time::Duration;
+
+const HOST_SYNC_WAIT: Duration = Duration::from_secs(10);
 
 /// Deliver one release finding per host, revision and step, counting repeat observations.
 pub(crate) fn release_failure(
@@ -14,7 +17,7 @@ pub(crate) fn release_failure(
     let subject = format!("{sha}:{step}");
     let mut signal = Signal::new(&subject, Severity::Warn, &format!("{sha} {step}: {error}"));
     signal.evidence = serde_json::json!({"host": host, "sha": sha, "step": step, "error": error});
-    release_observation(home, host, "host-sync", vec![signal], false)
+    release_observation(home, host, "host-sync", vec![signal], false, true)
 }
 
 /// Close release failure findings and close any prior reader finding on verified readback.
@@ -22,10 +25,32 @@ pub(crate) fn release_recovered(
     home: &Path,
     host: &str,
     reader_current: bool,
+    sha: &str,
+    recovered_units: &[String],
 ) -> Result<(), String> {
-    release_observation(home, host, "host-sync", Vec::new(), true)?;
+    let signals = recovered_units
+        .iter()
+        .map(|unit| {
+            let unit = pg_worker_core::redact::redact(unit);
+            let mut signal = Signal::new(
+                &format!("{sha}:unit-recovered:{unit}"),
+                Severity::Warn,
+                &format!("{unit} recovered on its single rerun"),
+            );
+            signal.evidence = serde_json::json!({"host":host,"sha":sha,"unit":unit});
+            signal
+        })
+        .collect();
+    release_observation(home, host, "host-sync", signals, true, true)?;
     if reader_current {
-        release_observation(home, host, "host-sync.process-reader", Vec::new(), true)?;
+        release_observation(
+            home,
+            host,
+            "host-sync.process-reader",
+            Vec::new(),
+            true,
+            true,
+        )?;
     }
     Ok(())
 }
@@ -44,7 +69,89 @@ pub fn host_profile_observation(
             Signal::new(&subject, Severity::Warn, &message)
         })
         .collect();
-    release_observation(home, host, "host-profile", signals, true)
+    release_observation(home, host, "host-profile", signals, true, false)
+}
+
+/// Evidence for one exact candidate and unit, independently of the release-health rows.
+pub(crate) struct ReprobeObservation {
+    candidate: String,
+    unit: String,
+    message: Option<String>,
+}
+
+impl ReprobeObservation {
+    /// Keep an unresolved row with a sanitized diagnostic.
+    pub(crate) fn unverified(candidate: &str, unit: &str, reason: &str) -> Self {
+        let unit = pg_worker_core::redact::redact(unit);
+        Self {
+            candidate: candidate.into(),
+            message: Some(format!(
+                "NOT VERIFIED {unit}: {}",
+                pg_worker_core::redact::redact(reason)
+            )),
+            unit,
+        }
+    }
+
+    /// Clear the scoped row on verified recovery.
+    pub(crate) fn recovered(candidate: &str, unit: &str) -> Self {
+        Self {
+            candidate: candidate.into(),
+            unit: pg_worker_core::redact::redact(unit),
+            message: None,
+        }
+    }
+
+    /// Replace the unresolved row with a verified post-activation health failure.
+    pub(crate) fn failed(candidate: &str, unit: &str) -> Self {
+        let unit = pg_worker_core::redact::redact(unit);
+        Self {
+            candidate: candidate.into(),
+            message: Some(format!("{unit} failed after release activation")),
+            unit,
+        }
+    }
+}
+
+/// Apply the whole re-probe batch in one budgeted edit with a separate scope for every row.
+pub(crate) fn release_reprobe(
+    home: &Path,
+    host: &str,
+    results: &[ReprobeObservation],
+) -> Result<(), String> {
+    let store = Store::new(&home.join(".local/state/plangraph/oversight"));
+    store.edit_for(HOST_SYNC_WAIT, |inbox| {
+        let now = SystemClock.now();
+        let to = &["attended-impl".into()];
+        for result in results {
+            let selector = format!(
+                "host-sync.unit-reprobe:{}:{}",
+                result.candidate, result.unit
+            );
+            let reading = inbox::Reading {
+                host,
+                check: "host-sync.unit-reprobe",
+                probe: Some(&selector),
+                dedup: "<host>:<check>:<normalized reason>",
+                to,
+                now,
+                period: 0,
+                clear_after: 1,
+            };
+            let signals = result
+                .message
+                .iter()
+                .map(|message| {
+                    let mut signal = Signal::new(&result.unit, Severity::Warn, message);
+                    signal.evidence =
+                        serde_json::json!({"host":host,"sha":result.candidate,"unit":result.unit});
+                    signal
+                })
+                .collect();
+            inbox.observe_with_coverage(&reading, signals, true);
+        }
+        Ok(())
+    })
 }
 
 /// Apply a release observation through the shared finding lifecycle.
@@ -54,6 +161,7 @@ fn release_observation(
     check: &str,
     signals: Vec<Signal>,
     complete: bool,
+    host_sync: bool,
 ) -> Result<(), String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
     let reading = inbox::Reading {
@@ -66,8 +174,13 @@ fn release_observation(
         period: 0,
         clear_after: 1,
     };
-    store.edit(|inbox| {
+    let edit = |inbox: &mut inbox::Inbox| {
         inbox.observe_with_coverage(&reading, signals, complete);
         Ok(())
-    })
+    };
+    if host_sync {
+        store.edit_for(HOST_SYNC_WAIT, edit)
+    } else {
+        store.edit(edit)
+    }
 }

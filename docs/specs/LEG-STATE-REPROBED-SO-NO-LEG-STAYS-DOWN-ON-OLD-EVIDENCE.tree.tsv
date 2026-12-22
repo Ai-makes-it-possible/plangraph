@@ -1,8 +1,42 @@
-path	access	changed_lines_budget	entry_points	status
-rust/plangraph-cli/src/routing_policy.rs	write	24	dispatch state fold and probe plan	changed
-rust/plangraph-cli/src/routing_policy/leg_liveness.rs	write	270	event fold and recovery selection	new
-src/plangraph/routing_support/leg_state.py	write	53	LegStateStore.leg_status fold only, 52 deletions and one call	changed
-src/plangraph/spawner/leg_probe.py	write	11	probe_many disposition only, 10 deletions and one call	changed
-deploy/systemd/plangraph-review-probe.service	write	17	scheduled native probe command	changed
-rust/plangraph-cli/tests/routing_policy.rs	write	190	clock-controlled leg state tests	changed
-rust/pg-spawnd/tests/probe_cli.rs	write	230	sweep, spawn profile and concurrent probe fixtures	changed
+path	disposition	required	row IDs	label
+docs/SPAWNER.md	write	yes	E1 E2	changed file, Document service and native launch probe admission
+rust/plangraph-cli/src/routing_policy.rs	write	yes	E1 E2	changed file, Dispatch typed liveness and probe action requests
+rust/plangraph-cli/src/routing_policy/leg_liveness.rs	write	yes	E1 E2	new file, Fold evidence and choose scoped gateway, schedule and admission outcomes
+rust/plangraph-cli/src/routing_policy/leg_liveness_attempt.rs	write	yes	E1 E2	new file, Own the bounded exact-profile attempt lease
+rust/plangraph-cli/src/routing_policy/leg_liveness_acp.rs	write	yes	E1 E2	new file, Bound AGY ACP probe and validate served selection
+src/plangraph/routing_support/leg_state.py	write	yes	E1 E2 X2	changed file, Replace status fold and final healthy-gateway composition with direct native calls, Read scoped AGY pool bookings through the existing store
+src/plangraph/routing_support/leg_state_flag.py	write	yes	E1 E2	changed file, Carry structured reason and age through service_plan via native annotation
+src/plangraph/spawner/leg_probe.py	write	yes	E1 E2 X2	changed file, Replace scheduling and launch dispositions with native calls while preserving scheduled AGY recovery and repeat-outage reporting
+src/plangraph/spawner/runner.py	write	yes	E1 E2	changed file, Use forced probe at the service runner boundary, preserving MiMo payload admission
+src/plangraph/spawner/launch_spec.py	write	yes	E1 E2	changed file, Honor the same forced disposition after pinned native launch host admission
+deploy/systemd/plangraph-review-probe.service	write	yes	E1 E2 X2	changed file, Select both sweep roles on the existing scheduled service
+rust/pg-spawnd/tests/review_probe_path.rs	write	yes	E1 E2	changed file, Register the liveness fixtures and adapt existing shipped-argv harness fixture
+rust/pg-spawnd/tests/review_probe_path/liveness.rs	write	yes	X1 X2 X3 X4	new file, new expired_gateway_leg_forces_fresh_review_probe, new scheduled_service_probes_registered_profiles, new route_retains_fresh_provider_booking, new parallel_routes_share_due_probe
+docs/routing.md	write	yes	E1 E2	changed file, Document disposition, age and route readback
+docs/spawner-leg-state.md	write	yes	E1 E2	changed file, Document scope, expiry, probe transport and legacy rows
+capabilities.toml	write	yes	E1 E2	changed file, Register the native routing-policy behavior
+changelog.d/leg-expiry-reprobe.md	write	yes	E1 E2	new file, Record the recovery paths
+docs-map.d/<leg-liveness>.map	write	yes	E1 E2	new file, Map rust/plangraph-cli/src/routing_policy/leg_liveness.rs to docs/spawner-leg-state.md
+docs-map.d/<leg-liveness-attempt>.map	write	yes	E1 E2	new file, Map rust/plangraph-cli/src/routing_policy/leg_liveness_attempt.rs to docs/spawner-leg-state.md
+docs-map.d/<leg-liveness-acp>.map	write	yes	E1 E2	new file, Map rust/plangraph-cli/src/routing_policy/leg_liveness_acp.rs to docs/spawner-leg-state.md
+docs-map.d/<leg-liveness-tests>.map	write	yes	E1 E2	new file, Map rust/pg-spawnd/tests/review_probe_path/liveness.rs to docs/spawner-leg-state.md
+src/plangraph/spawner/service.py	write	yes	E1 E2	changed file, Carry card-scoped liveness inputs through the pinned and disposable launch path
+rust/test_support/python.rs	read	yes	E1 E2	Base reference
+rust/pg-spawnd/tests/review_route_policy.rs	read	yes	E1 E2	Base reference
+src/plangraph/planner/legs.py	read	yes	E1 E2	Base reference
+src/plangraph/planner/routing.py	read	yes	E1 E2	Base reference
+src/plangraph/routing_support/clients.py	read	yes	E1 E2	Base reference
+src/plangraph/routing_support/liveness.py	read	yes	E1 E2	Base reference
+src/plangraph/routing_support/quota_snapshots.py	read	yes	E1 E2	Base reference
+src/plangraph/spawner/service.py	read	yes	E1 E2	Base reference
+src/plangraph/spawner/cli.py	read	yes	E1 E2	Base reference
+src/plangraph/spawner/doctor.py	read	yes	E1 E2	Base reference
+src/plangraph/spawner/mcp.py	read	yes	E1 E2	Base reference
+src/plangraph/spawner/resolver.py	read	yes	E1 E2	Base reference
+src/plangraph/spawner/target.py	read	yes	E1 E2	Base reference
+deploy/systemd/plangraph-review-probe.timer	read	yes	E1 E2	Base reference
+rust/worker-core/src/host_command.rs	read	yes	E1 E2	Base reference
+rust/worker-core/src/lockfile.rs	read	yes	E1 E2	Base reference
+docs/specs/HARNESS-HEALTH-CHECKED-ON-EVERY-HOST.md	read	yes	E1 E2	Base reference
+docs/specs/AGY-ARGON-LEGS-OUT-OF-THE-REVIEW-ORDER.md	read	yes	E1 E2	Base reference
+CONTRIBUTING.md	read	yes	E1 E2	Base reference
