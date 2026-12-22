@@ -44,7 +44,8 @@ impl Report {
             } else {
                 String::new()
             };
-            eprintln!("lane-cleanup: {}{facts}", cause.replace('\n', " "));
+            let line = format!("{cause}{facts}").replace(['\n', '\r'], " ");
+            eprintln!("lane-cleanup: {line}");
         }
         if let Some(after) = after {
             eprintln!("lane-cleanup: {after}");

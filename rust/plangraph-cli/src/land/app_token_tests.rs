@@ -1,4 +1,5 @@
 use super::*;
+use pg_worker_core::executable_test_support::write_executable_with_mode;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -64,7 +65,7 @@ fn unsafe_key_files_are_refused_without_their_content() {
     std::os::unix::fs::symlink(&good, &link).unwrap();
     assert!(refusal(&link).contains("is a symbolic link"));
     for mode in [0o640, 0o604] {
-        fs::set_permissions(&good, fs::Permissions::from_mode(mode)).unwrap();
+        write_executable_with_mode(&good, fs::read(&good).unwrap(), mode);
         let text = refusal(&good);
         assert!(text.contains("readable by group or others"), "{text}");
         assert!(!text.contains(&secret), "{text}");

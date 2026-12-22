@@ -139,16 +139,27 @@ REMOTE REF SHA` repeats those checks and the site's protected names. `pg-worktre
 Each delete first pins the commit as `refs/plangraph/restore/<sha>` and syncs a row to
 `<state>/sweep/<ts>.tsv` (repo, `-`, ref, sha).
 
-The way back by hand, from the checkout the sweep ran in (`--repo`), where the pin lives:
-- an ordinary branch: `git push <remote> refs/plangraph/restore/<sha>:refs/heads/<name>`;
+The way back by hand, from the checkout the sweep ran in (`--repo`), where the pin lives.
+
+A checkout that uses the legacy hook directly (`core.hooksPath tools/hooks`, as CONTRIBUTING.md sets
+it up) first installs the managed hooks with `commit-msg --install-managed '<checkout>'`. A plangraph
+checkout is a managed repository: a lane, batch or spec push there needs the protected policy that
+only the managed `pre-push` prepares (`rust/pg-hook/src/pre_push.rs`), else it is refused.
+
+Both pushes carry an empty lease for the branch, so they create it or do nothing: a branch that
+somebody made again is not moved.
+- an ordinary branch:
+  `git push '--force-with-lease=refs/heads/<name>:' '<remote>' 'refs/plangraph/restore/<sha>:refs/heads/<name>'`;
 - a `lane/*` ref: with a green receipt of exactly that head in the same push, else the pre-push hook
   refuses it. Make the receipt anew: the remote still holds the old receipt ref, and a ref it already
-  has is no part of a push.
+  has is no part of a push. That ref takes no empty lease, because it is there; `--atomic` keeps it
+  when the branch is refused.
   ```sh
-  git worktree add --detach <dir> refs/plangraph/restore/<sha>
-  (cd <dir> && plangraph fast-checks --owned-worktree)
-  git push --atomic <remote> refs/plangraph/restore/<sha>:refs/heads/lane/<name> \
-    +refs/plangraph/receipts/<sha>:"$(plangraph fast-checks --receipt-ref refs/heads/lane/<name>)"
+  git worktree add --detach '<dir>' 'refs/plangraph/restore/<sha>'
+  (cd '<dir>' && plangraph fast-checks --owned-worktree)
+  receipt="$(plangraph fast-checks --receipt-ref 'refs/heads/lane/<name>')"
+  git push --atomic '--force-with-lease=refs/heads/lane/<name>:' '<remote>' \
+    'refs/plangraph/restore/<sha>:refs/heads/lane/<name>' "+refs/plangraph/receipts/<sha>:$receipt"
   ```
 
 The delete push uses `--force-with-lease=<ref>:<sha>`. Outcomes: deleted and absent are done; moved

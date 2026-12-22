@@ -1,10 +1,23 @@
 //! A bare fixture remote with lane heads, a clone that runs the repository's pre-push hook,
 //! and a fake `gh` that serves canned JSON and logs closes.
 #![allow(dead_code)]
+#[path = "../support/fast_check_paths.rs"]
+mod runtime_paths;
 use pg_worker_core::executable_test_support::write_script;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+/// The binary of this test run, also when a test archive was relocated.
+pub fn plangraph() -> PathBuf {
+    runtime_paths::plangraph_binary()
+}
+
+/// The `tools` directory of the checkout this test run reads; the runner names the crate.
+pub fn tools() -> PathBuf {
+    let crate_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("the test runner sets it");
+    PathBuf::from(crate_dir).join("../../tools")
+}
 
 pub struct Fixture {
     pub root: tempfile::TempDir,
@@ -155,8 +168,7 @@ esac
 
     /// From here on every push of the clone runs the repository's own pre-push hook.
     pub fn hook_on(&self, app_remote: bool) {
-        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/hooks");
-        let hooks = hooks.canonicalize().unwrap();
+        let hooks = tools().join("hooks").canonicalize().unwrap();
         let config = |k: &str, v: &str| {
             Command::new("git")
                 .current_dir(&self.work)
@@ -221,7 +233,7 @@ esac
 
     /// `plangraph` with a clean environment over the fixture.
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        let mut command = Command::new(plangraph());
         command
             .env_clear()
             .env("HOME", self.root.path())

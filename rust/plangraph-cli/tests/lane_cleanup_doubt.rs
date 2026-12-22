@@ -7,7 +7,6 @@ use lane_support::{git, Fixture};
 use pg_worker_core::executable_test_support::write_script;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn has(f: &Fixture, name: &str) -> bool {
@@ -249,7 +248,7 @@ fn hook(f: &Fixture, gate: Option<&str>) -> (bool, String) {
     if let Some(script) = gate {
         write_script(&bin, "plangraph", &format!("#!/bin/sh\n{script}\n"));
     }
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/hooks/pre-push");
+    let script = lane_support::tools().join("hooks/pre-push");
     let mut child = Command::new("python3")
         .arg(script)
         .args(["origin", "url"])
