@@ -10,11 +10,6 @@ pub(super) const BUILD_TOOLS: [&str; 11] = [
     "cargo", "rustc", "rustdoc", "cc", "gcc", "clang", "ld", "npm", "make", "cmake", "ninja",
 ];
 
-/// Read the observable working directories and build flag.
-pub fn processes_direct() -> io::Result<(Vec<PathBuf>, bool)> {
-    observable_process_paths(false).map(|(paths, building, _)| (paths, building))
-}
-
 /// Read the observable working directories, held files and allocated targets.
 pub fn process_references_direct() -> io::Result<(Vec<PathBuf>, bool)> {
     observable_process_paths(true).map(|(paths, building, _)| (paths, building))

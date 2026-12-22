@@ -15,6 +15,9 @@
         "rust/worker-core/src/merged_sweep.rs",
         "rust/worker-core/src/private_targets.rs",
         "rust/worker-core/src/reaper.rs",
+        "rust/worker-core/src/reaper/automatic_tests.rs",
+        "rust/worker-core/src/reaper/finished_targets.rs",
+        "rust/worker-core/src/reaper/hand_writer.rs",
         "rust/worker-core/src/sweep_facts.rs"
       ],
       "write_set": [
@@ -94,6 +97,7 @@
         "rust/worker-core/tests/disk_hygiene.rs",
         "rust/worker-core/tests/disk_hygiene/protected_projects.rs",
         "rust/worker-core/tests/disk_hygiene/ws.rs",
+        "rust/worker-core/tests/main_target_cli.rs",
         "rust/worker-core/tests/support/disk_hygiene.rs",
         "rust/worker-core/tests/support/live_probe_child.rs"
       ],

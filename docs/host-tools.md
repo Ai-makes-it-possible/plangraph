@@ -183,8 +183,9 @@ in the target, the target stays for the next idle sweep. Recognized legacy
 `fc-*` targets directly under the configured Plangraph cache and the legacy
 home cache are eligible after 24 hours idle even
 when the disk is above its cleanup floor. The synchronous post-run cap pass
-defers shared-target eviction while any build runs on the host or a process
-references the target. [Shared-cache busy check](../rust/worker-core/src/disk_runtime.rs#L296).
+defers shared-target eviction when a readable process name identifies a build
+tool, even if its paths are unreadable, or when a process references the target.
+[Shared-cache busy check](../rust/worker-core/src/disk_runtime.rs#L295).
 Removing a disposable target leaves its sibling lock file in place so clients
 that opened it continue to coordinate on the same inode.
 
@@ -203,8 +204,9 @@ well as the configured spelling. A protected Git owner keeps linked worktrees
 at other locations. A protected repository in a run record keeps its per-run
 Cargo target after the run ends. Invalid site protection data blocks cleanup.
 
-The hand-writer reaper requires the site list for both clones and Cargo
-caches. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+The hand-writer reaper requires the site list and at least one observed process
+working directory for both clones and Cargo caches.
+See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
 Ended-run process cleanup uses this policy to reject protected enrollment roots
 and candidate paths. See [ended run processes](operations/worker-disks.md#ended-run-processes).
 

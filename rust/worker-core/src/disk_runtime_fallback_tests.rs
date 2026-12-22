@@ -81,12 +81,16 @@ fn observable_scan_retains_readable_foreign_paths_with_denied_descriptors() {
     assert!(!rows.blocks(&idle));
     if uid != 0 {
         assert_eq!(rows.unreadable_processes["200"], "rustc");
-        fs::write(proc.join("100/comm"), "fixture").unwrap();
-        let rows = scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(10)).unwrap();
-        assert!(!rows.building);
-        assert!(rows.blocks(&foreign_tree));
-        fs::set_permissions(proc.join("200/fd"), fs::Permissions::from_mode(0o700)).unwrap();
     }
+    // Reading a directory as a maps file fails even for a privileged test runner.
+    fs::create_dir(proc.join("200/maps")).unwrap();
+    fs::write(proc.join("100/comm"), "fixture").unwrap();
+    let rows = scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(10)).unwrap();
+    assert_eq!(rows.unreadable_processes["200"], "rustc");
+    assert!(rows.building);
+    assert!(rows.blocks(&foreign_tree));
+    assert!(!rows.blocks(&idle));
+    fs::set_permissions(proc.join("200/fd"), fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 #[test]

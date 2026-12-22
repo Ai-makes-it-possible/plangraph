@@ -64,10 +64,10 @@ rust/worker-core/src/disk_hygiene_inventory.rs	write	yes	E1	new
 rust/worker-core/src/disk_hygiene_plan.rs	write	yes	E1	changed
 rust/worker-core/src/disk_hygiene_plan_discovery.rs	write	yes	E1	changed
 rust/worker-core/src/disk_hygiene_plan_site_roots.rs	write	yes	E1	changed
-rust/worker-core/src/disk_runtime.rs	write	yes	E1	changed
+rust/worker-core/src/disk_runtime.rs	write	yes	E6	changed
 rust/worker-core/src/disk_runtime_cwds.rs	write	yes	E1	new
-rust/worker-core/src/disk_runtime_fallback_tests.rs	write	yes	E1	changed
-rust/worker-core/src/disk_runtime_inventory.rs	write	yes	E1	changed
+rust/worker-core/src/disk_runtime_fallback_tests.rs	write	yes	E6	changed
+rust/worker-core/src/disk_runtime_inventory.rs	write	yes	E6	changed
 rust/worker-core/src/disk_runtime_inventory_paths.rs	write	yes	E1	changed
 rust/worker-core/src/disk_runtime_observable.rs	write	yes	E1	new
 rust/worker-core/src/disk_runtime_tests.rs	write	yes	E1	changed
@@ -79,13 +79,17 @@ rust/worker-core/src/merged_sweep.rs	read	yes	E1	production contract
 rust/worker-core/src/private_targets.rs	read	yes	E1	production contract
 rust/worker-core/src/proc_mounts.rs	write	yes	E1	changed
 rust/worker-core/src/reaper.rs	read	yes	E1	production contract
-rust/worker-core/src/reaper/automatic.rs	write	yes	E1	changed
-rust/worker-core/src/reaper/automatic_authority_tests.rs	write	yes	E1	changed
+rust/worker-core/src/reaper/automatic.rs	write	yes	E5	changed
+rust/worker-core/src/reaper/automatic_authority_tests.rs	write	yes	E5	changed
+rust/worker-core/src/reaper/automatic_tests.rs	read	yes	E5	production contract
+rust/worker-core/src/reaper/finished_targets.rs	read	yes	E5	production contract
+rust/worker-core/src/reaper/hand_writer.rs	read	yes	E5	production contract
 rust/worker-core/src/sweep_facts.rs	read	yes	E1	production contract
 rust/worker-core/src/work_copies/reap.rs	write	yes	E1	changed
 rust/worker-core/src/work_copies/reap_tests.rs	write	yes	E1	changed
 rust/worker-core/tests/disk_hygiene.rs	write	yes	E1	changed
 rust/worker-core/tests/disk_hygiene/protected_projects.rs	write	yes	E1	changed
 rust/worker-core/tests/disk_hygiene/ws.rs	write	yes	E1	changed
+rust/worker-core/tests/main_target_cli.rs	write	yes	E1	changed
 rust/worker-core/tests/support/disk_hygiene.rs	write	yes	E1	changed
 rust/worker-core/tests/support/live_probe_child.rs	write	yes	E1	changed

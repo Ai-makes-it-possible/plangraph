@@ -85,14 +85,11 @@ impl HygieneInventory {
         paths(&self.cwds)
     }
 
-    /// Report missing observations for callers that return a path-only result.
+    /// Summarize unreadable processes for callers that repeatedly probe paths.
     pub(crate) fn report_unreadable(&self) {
-        if !self.unreadable_processes.is_empty() {
-            eprintln!(
-                "process inventory: {} unreadable processes {:?}",
-                self.unreadable_processes.len(),
-                self.unreadable_processes
-            );
+        let count = self.unreadable_processes.len();
+        if count != 0 {
+            eprintln!("process inventory: {count} unreadable processes");
         }
     }
 

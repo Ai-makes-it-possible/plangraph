@@ -201,7 +201,8 @@ The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
 command and stops the approval report for that timer run. The pass uses GitHub
 authentication for each clone's origin and the shared observable Linux process
-inventory for local evidence.
+inventory for local evidence. A usable inventory includes at least one working
+directory. Read failures for individual processes leave the remaining evidence usable.
 
 Hand-writer cleanup starts in report-only mode for both the scheduled reaper
 and the host-sync cache pass.

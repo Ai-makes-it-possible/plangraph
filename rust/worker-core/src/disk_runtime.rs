@@ -130,7 +130,6 @@ mod cwds;
 use cwds::scan_process_paths;
 pub use cwds::{
     observable_process_paths, process_references, process_references_direct, processes,
-    processes_direct,
 };
 #[cfg(target_os = "linux")]
 use cwds::{process_dirs, process_reader, process_reader_command, reader_only, BUILD_TOOLS};

@@ -230,12 +230,11 @@ fn scan_pid(pid: &Path, deadline: Instant) -> io::Result<Option<HygieneInventory
         (Ok(Some(time)), _) if start.is_some() && time != start => Ok(None),
         (_, Err(error)) | (Err(error), _) => Err(error),
         (Ok(_), Ok(())) => {
+            row.building = name
+                .as_ref()
+                .is_some_and(|name| BUILD_TOOLS.contains(&name.trim()));
             if unreadable.get() {
                 record_unreadable(pid, name, &mut row);
-            } else {
-                row.building = name
-                    .as_ref()
-                    .is_some_and(|name| BUILD_TOOLS.contains(&name.trim()));
             }
             Ok(Some(row))
         }
