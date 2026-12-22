@@ -123,7 +123,15 @@ class WriterPlaceUnavailable(SpawnRefused):
 
 def native_writer_profile(registry, name):
     """Read writer places from the host's profile in the trusted product checkout."""
-    return live_native_writers(dict(registry=registry, name=name, checkout=str(Path(__file__).resolve().parents[3])), 'host-profile')
+    row = host_config(registry, name)
+    key = row.get('id') or name
+    if not isinstance(key, str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', key):
+        return row
+    local = host_config(registry, registry.get('self'))
+    repo = local.get('repos', {}).get('plangraph', {}).get('root')
+    root = Path(repo).expanduser() if repo else Path(__file__).resolve().parents[3]
+    path = root / 'configuration' / 'hosts' / (key + '.toml')
+    return live_native_writers(dict(path=str(path), profile=row), 'profile')
 
 
 def local_writer_hardware():
@@ -140,7 +148,14 @@ def local_writer_hardware():
 
 def writer_places(profile, cores=None, total_mb=None):
     """Use the host's explicit limit first, then hardware for worker hosts."""
-    return live_native_writers(dict(profile=profile, cores=cores, total_mb=total_mb), 'places')
+    if 'writer_places' in profile:
+        value = profile['writer_places']
+        return max(0, value) if type(value) is int else 0
+    if profile.get('orchestration_only') is True:
+        return 0
+    if type(cores) is not int or type(total_mb) is not int:
+        return None
+    return live_native_writers(dict(cores=cores, total_mb=total_mb), 'writer-places')
 
 
 def local_writer_places(profile):

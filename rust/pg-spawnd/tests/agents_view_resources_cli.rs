@@ -66,7 +66,7 @@ fn view(home: &Path, search: &str, args: &[&str]) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-/// One answer of the policy command that native writer admission asks.
+/// One answer of the writer policy command.
 fn admission(home: &Path, action: &str, request: Value) -> Value {
     let mut child = command(home, "")
         .args(["native-writer-policy", action])
@@ -114,7 +114,7 @@ fn a_host_reports_the_limits_that_admission_applies() {
     let data = view(path, "", &["--json", "--write", "--local"]);
     let resources = &data["hosts"][0]["resources"];
 
-    // The places are what the questions of native writer admission answer.
+    // The places are the verbs' limit, counted as native writer admission counts.
     let profile = admission(
         path,
         "host-profile",
