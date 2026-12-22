@@ -431,7 +431,6 @@
   "rust/pg-spawnd/tests/batch_steps_cli.rs",
   "rust/pg-spawnd/tests/batch_steps_cli_fixture/mod.rs",
   "rust/pg-spawnd/tests/benchmark_rows.rs",
-  "rust/pg-spawnd/tests/ci_merge_policy.rs",
   "rust/pg-spawnd/tests/ci_resolution_test_removal.rs",
   "rust/pg-spawnd/tests/ci_step_timeout.rs",
   "rust/pg-spawnd/tests/codex_effort.rs",
