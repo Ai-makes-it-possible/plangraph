@@ -15,6 +15,8 @@ Report each phase with its proof line. A step marked `NOT AUTOMATED YET` is done
 Read `references/windows.md` when the computer runs Windows; `references/linux.md` for every
 host (Ubuntu or WSL); `references/register.md` when the software is in place, when the host
 disappears, or when it leaves.
+On a computer with several administrators or other users (class `restricted`) also read the
+section "Shared machine" in `references/windows.md` first: its rules win.
 
 ## Operator steps
 

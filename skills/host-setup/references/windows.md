@@ -3,7 +3,7 @@
 ## Contents
 
 W1 WSL features, W2 `.wslconfig`, W2b WSL priority, W3 Ubuntu, W3b work drive, W4 tailscale,
-W5 systemd and keep-alive, W6 OpenSSH server, W7 power, W8 scanner exclusions.
+W5 systemd and keep-alive, W6 OpenSSH server, W7 power, W8 scanner exclusions, Shared machine.
 
 Not tested on a fresh machine. "Admin" blocks run in an elevated PowerShell (operator: block 1
 and, after the restart, the rest). Every block can be repeated. The Claude Code session on
@@ -39,10 +39,12 @@ keys of `[wsl2]`; `memory` takes a size such as `12GB`.
 
 ```powershell
 $class = 'worker'   # or 'restricted'
+$div = 2            # 3 on a shared machine (Shared machine, below)
+$swapLine = ''      # shared machine: swapFile=<drive>:\\wsl\\swap.vhdx
 $cfg = "$env:USERPROFILE\.wslconfig"
 $ram = [math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
 $cpu = [Environment]::ProcessorCount
-if ($class -eq 'restricted') { $mem = [math]::Floor($ram / 2); $proc = [math]::Max(1, [math]::Floor($cpu / 2)) }
+if ($class -eq 'restricted') { $mem = [math]::Floor($ram / $div); $proc = [math]::Max(1, [math]::Floor($cpu / $div)) }
 else { $reserve = if ($ram -ge 64) { 16 } else { 8 }; $mem = $ram - $reserve; $proc = [math]::Max(2, $cpu - 2) }
 if (Test-Path $cfg) { Copy-Item $cfg "$cfg.bak-$(Get-Date -Format yyyyMMddHHmm)" }
 @"
@@ -50,6 +52,7 @@ if (Test-Path $cfg) { Copy-Item $cfg "$cfg.bak-$(Get-Date -Format yyyyMMddHHmm)"
 memory=${mem}GB
 processors=$proc
 swap=8GB
+$swapLine
 
 [experimental]
 autoMemoryReclaim=gradual
@@ -122,6 +125,8 @@ takes 80 percent of the free space; it stops below 40 GB.
 & {
 $v = Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter } | Sort-Object SizeRemaining -Descending | Select-Object -First 1
 $gb = [math]::Floor($v.SizeRemaining / 1GB * 0.8)
+$max = 0   # shared machine: 400 (Shared machine, below)
+if ($max -gt 0) { $gb = [math]::Min($gb, $max) }
 if ($gb -lt 40) { throw "only $gb GB usable on $($v.DriveLetter):, 40 needed" }
 $img = "$($v.DriveLetter):\wsl\pgwork.vhdx"
 if (Test-Path $img) { "image exists, not touched: $img"; return }
@@ -310,3 +315,45 @@ Add-MpPreference -ExclusionPath $base
 Add-MpPreference -ExclusionProcess "vmmemWSL","wslhost.exe"
 (Get-MpPreference).ExclusionPath
 ```
+
+## Shared machine (several administrators or other users, class `restricted`)
+
+Applies when other people use the computer or hold administrator rights. Every rule below adds
+to the steps above; where it differs, it wins.
+
+1. **No restart by the agent.** Never run `Restart-Computer` or `shutdown`; skip that line of W1.
+   Where a step needs a restart, print `RESTART NEEDED: <step>` and stop. The owner restarts. After
+   it, W1 passes its check (`wsl --status` succeeds).
+2. **Limits are a third.** In W2 set `$class = 'restricted'` and `$div = 3`: processors and memory
+   are the logical processors and the memory in GB divided by 3, rounded down, at least 1
+   processor. Example: 36 logical processors and 128 GB give `processors=12` and `memory=42GB`.
+   Read back as in W2: `nproc` prints `12`.
+3. **Work image at most 400 GB.** In W3b set `$max = 400`, also when more is free. Read back:
+   `(Get-Item "<drive>:\wsl\pgwork.vhdx").Length / 1GB` prints a size well under 400 (the file
+   is sparse), and `wsl -d Ubuntu-24.04 --exec df -BG /mnt/wsl/pgwork` shows at most `400G`.
+4. **The distribution is not on C:.** Pick the fixed drive other than C: with the most free space.
+   Install there (`--location` is an option of `wsl --install`; `wsl --manage` needs WSL 2.5 or
+   newer, check `wsl --version`):
+
+```powershell
+$d = (Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter -and $_.DriveLetter -ne 'C' } |
+  Sort-Object SizeRemaining -Descending | Select-Object -First 1).DriveLetter
+$dir = "${d}:\wsl\Ubuntu-24.04"
+New-Item -ItemType Directory -Force $dir | Out-Null
+wsl --install -d Ubuntu-24.04 --location $dir        # new distribution (replaces the W3 install line)
+# wsl --manage Ubuntu-24.04 --move $dir              # distribution already installed on C:
+```
+
+   Read back: `(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | Where-Object { $_.GetValue("DistributionName") -eq "Ubuntu-24.04" }).GetValue("BasePath")`
+   prints a path that starts with `\\?\<d>:\wsl`, not `C:`. Then set the swap file to the same
+   drive: in the W2 block set `$swapLine = "swapFile=${d}:\\wsl\\swap.vhdx"` (backslashes escaped
+   as the `.wslconfig` format requires) and run W2 again. Read back: `Select-String swapFile $env:USERPROFILE\.wslconfig`
+   prints `swapFile=<d>:\\wsl\\swap.vhdx`.
+5. **W7 and W8 only after the owner's yes.** Ask once, in the block with the other admin steps;
+   without a yes skip both and report them as skipped. W6 (SSH, firewall) keeps its own OK.
+6. **No logins, tokens or keys before the owner decides about the other administrators.** An
+   administrator of Windows can read every file in the distribution, including login state, token
+   files and keys. Ask the owner first whether the other administrators are trusted. Until he
+   answers, do not do the tailscale sign-in (W4), the SSH key (W6), the logins of linux.md L4 and
+   L10, or the tokens of register.md R2; report them as waiting. If he declines, stop and
+   report the host as not registered.
