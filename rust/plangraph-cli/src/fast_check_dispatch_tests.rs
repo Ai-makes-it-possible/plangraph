@@ -216,6 +216,13 @@ fn loaded_host_exit_is_busy_without_a_reason_line() {
         classify(&Outcome::from_exit(Some(code), true, String::new())),
         Verdict::HostBusy
     );
+    for code in [8, 77, 78, 79] {
+        assert_eq!(
+            classify(&Outcome::from_exit(Some(code), true, String::new())),
+            Verdict::TestFailure,
+            "arbitrary command exit {code}"
+        );
+    }
 }
 
 /// A slot timeout has its own exit status before any check ran, so it can be retried elsewhere.

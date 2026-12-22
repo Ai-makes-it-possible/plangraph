@@ -21,15 +21,22 @@ const MAX_ADAPTER_BYTES: usize = 16 * 1024 * 1024;
 #[cfg(unix)]
 #[path = "launch_io.rs"]
 mod io;
+#[path = "launch_opencode.rs"]
+mod opencode;
+#[cfg(all(test, unix))]
+#[path = "launch_opencode_tests.rs"]
+mod opencode_tests;
 #[path = "launch_writers.rs"]
 mod writers;
 use writers::prepare_writers;
+pub(crate) use writers::with_head_writers;
 #[cfg(all(test, unix))]
-use writers::{with_head_writers, RepoMap};
+use writers::RepoMap;
 
 pub(crate) struct LaunchAdapter {
     program: Option<std::ffi::OsString>,
     python: std::ffi::OsString,
+    opencode_config_dirs: Vec<PathBuf>,
     #[cfg(unix)]
     cargo_mounts: std::io::Result<bool>,
 }
@@ -194,8 +201,25 @@ impl LaunchAdapter {
             program,
             python: lookup("PG_SPAWND_PYTHON")
                 .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into()),
+            opencode_config_dirs: opencode::global_config_dirs(lookup),
         }
     }
+    /// Find a review run that needs an isolated target on a mount-managed host.
+    #[cfg(unix)]
+    fn private_review_run<'a>(&self, request: &'a Value) -> Result<Option<&'a str>, ToolError> {
+        if request["role"] != "review"
+            || !*self.cargo_mounts.as_ref().map_err(|error| {
+                internal(&format!("review Cargo mount configuration failed: {error}"))
+            })?
+        {
+            return Ok(None);
+        }
+        request["run_id"]
+            .as_str()
+            .map(Some)
+            .ok_or_else(|| internal("missing review run ID"))
+    }
+
     /// Exercise the adapter directly without retaining the resolved launch inputs.
     #[cfg(all(test, unix))]
     pub(crate) fn request(
@@ -233,6 +257,30 @@ impl LaunchAdapter {
                 original["card"]["diff_ref"]["head"] = head.into();
             }
         }
+        if crate::muse::is_muse(&request["leg"]) {
+            let role = request["role"].as_str().unwrap_or("implement");
+            if !crate::muse::role_allowed(role) {
+                return Err(spawn_refused(
+                    "the route policy pauses the Muse harness for this role",
+                ));
+            }
+            let executable = crate::muse::executable().ok_or_else(crate::muse::missing)?;
+            let launch = crate::muse::launch(state, &request, executable)?;
+            #[cfg(unix)]
+            if let Some(run_id) = self.private_review_run(&request)? {
+                return crate::review_cargo::prepare_native(
+                    state,
+                    run_id,
+                    launch,
+                    request["dry_run"] == true,
+                )
+                .map_err(|error| {
+                    internal(&format!("review Cargo target preparation failed: {error}"))
+                });
+            }
+            return Ok(launch.into());
+        }
+        let python = crate::placement::split_review_python(state, &request["card"])?;
         let defer_inline = request
             .as_object_mut()
             .and_then(|object| object.remove("defer_inline_diff"));
@@ -251,20 +299,25 @@ impl LaunchAdapter {
             }
             Command::new(program)
         } else {
-            let mut cmd = Command::new(&self.python);
+            let program = python
+                .as_ref()
+                .map_or(self.python.as_os_str(), |pin| pin.program.as_os_str());
+            let mut cmd = Command::new(program);
+            if python.is_some()
+                || pg_worker_core::writer_families::inherited_python_env(&mut cmd, program)
+            {
+                cmd.args(["-P", "-s"]);
+            }
             cmd.args(["-m", "plangraph.spawner.cli", "--state"])
                 .arg(state)
                 .arg("launch-spec");
             cmd
         };
+        if let Some(python) = &python {
+            python.apply(&mut cmd);
+        }
         #[cfg(unix)]
-        let review_target = if request["role"] == "review"
-            && *self.cargo_mounts.as_ref().map_err(|error| {
-                internal(&format!("review Cargo mount configuration failed: {error}"))
-            })? {
-            let run_id = request["run_id"]
-                .as_str()
-                .ok_or_else(|| internal("missing review run ID"))?;
+        let review_target = if let Some(run_id) = self.private_review_run(&request)? {
             let scratch =
                 crate::review_cargo::prepare(state, run_id, &mut cmd).map_err(|error| {
                     internal(&format!("review Cargo target preparation failed: {error}"))
@@ -273,7 +326,7 @@ impl LaunchAdapter {
         } else {
             None
         };
-        cmd.stdin(Stdio::piped())
+        pg_worker_core::host_command::child_stdin(&mut cmd, Some(Stdio::piped()))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         #[cfg(unix)]
@@ -303,6 +356,14 @@ impl LaunchAdapter {
             0 if stdout.len() <= MAX_ADAPTER_BYTES => {
                 #[allow(unused_mut)]
                 let mut launch = PreparedLaunch::from(parse(&stdout)?);
+                if request["role"] == "review" && request["leg"]["harness"] == "opencode" {
+                    let managed = opencode::managed_config_dir(&launch.spec.env);
+                    opencode::prepare(&mut launch.spec, &self.opencode_config_dirs, &managed)
+                        .map_err(|error| {
+                            spawn_refused(&format!("OpenCode review MCP config: {error}"))
+                        })?;
+                }
+
                 #[cfg(unix)]
                 if let Some((run_id, scratch)) = review_target {
                     launch.cargo_target = crate::review_cargo::handoff(

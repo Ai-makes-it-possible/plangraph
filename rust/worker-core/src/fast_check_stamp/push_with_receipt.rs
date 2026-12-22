@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256};
 
 /// The native Git runner observed a failed pre-push hook before any ref update.
 pub const LOCAL_HOOK_DECLINED: &str = "pre-push hook declined before sending refs:\n";
+/// The owning adapter failed to prepare or spawn Git, so no ref update was sent.
+pub const PUSH_NOT_STARTED: &str = "git push did not start:\n";
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Pending {
@@ -191,17 +193,16 @@ impl Pending {
             ])
             .map(|_| ())
         };
-        let declined = push
-            .as_ref()
-            .is_err_and(|error| error.starts_with(LOCAL_HOOK_DECLINED));
-        if declined {
-            // The parent Git process stopped at the local hook, even if the endpoint is offline.
+        let unsent = push.as_ref().is_err_and(|error| {
+            error.starts_with(LOCAL_HOOK_DECLINED) || error.starts_with(PUSH_NOT_STARTED)
+        });
+        if unsent {
             self.entered_git = false;
             save(self).map_err(park)?;
         }
         match self.observe(repo, head, target, &mut run) {
             Ok(after) if after == self.desired => Ok(()),
-            Ok(after) if after == before && declined => push,
+            Ok(after) if after == before && unsent => push,
             _ => Err(push.err().map_or_else(
                 || "publication pending: remote refs did not confirm the push".into(),
                 |error| format!("publication pending: {error}"),

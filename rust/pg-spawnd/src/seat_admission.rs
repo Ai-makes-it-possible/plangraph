@@ -1,41 +1,25 @@
-//! Admission of review seats per leg: at most N seats run on one leg (route policy
-//! `review_seat_admission`), the rest queue, and a leg that gets limited while they queue is dropped
-//! at once because every pass routes again and reads the quota state.
+//! Review admission by provider plan or model, with bounded waits and quota-aware rerouting.
 use crate::errors::ToolError;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, path::Path, path::PathBuf, time::Duration};
+use std::{path::Path, path::PathBuf, time::Duration};
+
+#[path = "seat_catalog.rs"]
+mod catalog;
+#[path = "seat_occupancy.rs"]
+mod occupancy;
+#[path = "seat_slots.rs"]
+mod slots;
+use catalog::Policy;
 
 /// A reservation covers the gap between admission and the run record; past this it is stale.
 const LOCK_NAME: &str = "admission.lock";
-const LOCK_WAIT_WITHOUT_QUEUE: Duration = Duration::from_secs(30);
 const RESERVATION_TTL: f64 = 120.0;
 /// The run-record field that names the reservation a seat was admitted under.
 pub(crate) const TOKEN_FIELD: &str = "seat_reservation";
 
-pub(crate) struct Policy {
-    limits: BTreeMap<String, usize>,
-    wait: Duration,
-    poll: Duration,
-}
-
-impl Policy {
-    /// The policy a route plan carries; `None` when it bounds no leg.
-    pub(crate) fn from_plan(plan: &Value) -> Option<Self> {
-        let doc = plan.get("seat_admission")?;
-        let limits: BTreeMap<_, _> = doc["legs"]
-            .as_object()?
-            .iter()
-            .filter_map(|(leg, n)| Some((leg.clone(), usize::try_from(n.as_u64()?).ok()?.max(1))))
-            .collect();
-        let seconds = |key: &str, default: f64| {
-            Duration::from_secs_f64(doc[key].as_f64().filter(|s| *s >= 0.0).unwrap_or(default))
-        };
-        (!limits.is_empty()).then(|| Self {
-            limits,
-            wait: seconds("queue_wait_seconds", 900.0),
-            poll: seconds("poll_seconds", 15.0).max(Duration::from_millis(10)),
-        })
-    }
+/// Add serving-provider counts to the route's admission evidence.
+pub(crate) fn report_usage(plan: &mut Value, records: &[Value]) {
+    plan["seat_admission"]["in_use_by_provider"] = json!(slots::provider_usage(records));
 }
 
 /// What admission needs from the outside, so the queue can be tested without clocks or a router.
@@ -148,68 +132,6 @@ fn refused(message: String) -> ToolError {
     }
 }
 
-/// The leg a review run occupies: the leg that served it, else the leg of its running attempt (a
-/// quota retry moves a run to a later leg of its plan), else the plan's first leg.
-fn leg_of(record: &Value) -> Option<&str> {
-    record["chosen_leg"]["id"]
-        .as_str()
-        .or_else(|| {
-            record["attempts"]
-                .as_array()?
-                .iter()
-                .rev()
-                .find(|attempt| attempt["status"] == "running")?["leg"]["id"]
-                .as_str()
-        })
-        .or_else(|| record["plan"]["first_leg"]["id"].as_str())
-}
-
-#[path = "seat_occupancy.rs"]
-mod occupancy;
-use occupancy::occupied;
-
-fn slot_dir(state: &Path, leg: &str) -> PathBuf {
-    let safe: String = leg
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    state.join("seat-slots").join(safe)
-}
-
-/// Wait for a contended leg lock, returning the queue refusal when its budget expires.
-fn lock_leg(
-    state: &Path,
-    leg: &str,
-    began: f64,
-    budget: Duration,
-    ports: &mut impl Ports,
-) -> Result<pg_worker_core::lockfile::LockGuard, ToolError> {
-    let dir = slot_dir(state, leg);
-    std::fs::create_dir_all(&dir).map_err(|e| ToolError::Internal(e.to_string()))?;
-    let path = dir.join(LOCK_NAME);
-    loop {
-        match pg_worker_core::lockfile::try_lock(&path) {
-            Ok(Some(guard)) => return Ok(guard),
-            Ok(None) => {}
-            Err(e) => return Err(ToolError::Internal(e.to_string())),
-        }
-        let waited = Duration::from_secs_f64((ports.monotonic() - began).max(0.0));
-        let left = budget.saturating_sub(waited);
-        if left.is_zero() {
-            return Err(refused(format!(
-                "seat_queue_timeout: {leg} admission lock remained held after {waited:.1?}. Use the fallback seats."
-            )));
-        }
-        ports.sleep(left.min(Duration::from_millis(50)));
-    }
-}
-
 /// A slot on `leg` now or a refusal, never a wait: for a run that moves to a later leg on its own.
 /// `policy` is the `seat_admission` document of the run's route plan.
 pub(crate) fn reserve_now(
@@ -217,10 +139,9 @@ pub(crate) fn reserve_now(
     leg: &Value,
     policy: &Value,
 ) -> Result<Option<Reservation>, ToolError> {
-    let mut plan = json!({"first_leg": leg, "legs": [leg], "seat_admission": policy});
-    if let Some(doc) = plan["seat_admission"].as_object_mut() {
-        doc.insert("queue_wait_seconds".into(), json!(0));
-    }
+    let mut policy = policy.as_object().cloned().unwrap_or_default();
+    policy.insert("queue_wait_seconds".into(), json!(0));
+    let plan = json!({"first_leg": leg, "legs": [leg], "seat_admission": policy});
     Ok(admit(state, plan.clone(), &mut Fixed(plan))?.1)
 }
 
@@ -232,6 +153,7 @@ pub(crate) enum ReviewRoute {
 pub(crate) fn automatic_review(args: &crate::placement::Args) -> bool {
     args.get("no_fallthrough") != Some(&json!(true))
         && args.get("leg").is_none_or(Value::is_null)
+        && !crate::muse::pinned(args)
         && args.get(crate::seat_fallback::FLAG) != Some(&json!(true))
 }
 
@@ -265,11 +187,7 @@ pub(crate) fn admit_review_route(
     }
 }
 
-/// Takes a slot for the plan's first leg. A full leg queues the seat: it waits and routes again each
-/// poll (a limited leg drops out of the route at once). The seat never falls through to another leg
-/// of the queued leg's harness: past the wait bound it is refused `seat_queue_timeout`, and a route
-/// that drops the leg for a sibling of the same harness is refused `seat_leg_limited`, so the caller
-/// applies its fallback seats. A route that moves to another harness is that fallback and is taken.
+/// Take a slot for the routed first leg and use fresh route order after a queue poll.
 pub(crate) fn admit<P: Ports>(
     state: &Path,
     mut plan: Value,
@@ -287,37 +205,24 @@ pub(crate) fn admit<P: Ports>(
                 )));
             }
         }
-        let Some(policy) = Policy::from_plan(&plan) else {
+        let policy = Policy::from_plan(&plan);
+        let Some(bucket) = policy.bucket(&leg) else {
             return Ok((plan, None));
         };
-        let Some(limit) = policy.limits.get(&id).copied() else {
-            return Ok((plan, None));
-        };
-        // A no-queue route still needs to serialize the slot count and reservation.
-        let lock_wait = match policy.wait {
-            Duration::ZERO => LOCK_WAIT_WITHOUT_QUEUE,
-            wait => wait,
-        };
-        let lock = lock_leg(state, &id, began, lock_wait, ports)?;
-        let records = crate::records::run_record_paths(state)
-            .filter_map(|path| crate::records::read_local_record_at(state, &path).ok())
-            .filter(|record| record["run_id"].is_string());
-        let (count, stale) = occupied(state, records, &id, ports.now());
-        stale.iter().for_each(|p| {
-            let _ = std::fs::remove_file(p);
-        });
-        // Read after the lock and the occupancy scan, which can take long: the budget is checked
-        // against the time the slot would actually be taken.
-        let waited = ports.monotonic() - began;
-        // A seat that queued past its budget goes to the fallback even when a slot just freed.
-        let expired = queued.is_some() && waited >= policy.wait.as_secs_f64();
-        if count < limit && !expired {
-            let path = slot_dir(state, &id).join(format!("{}-{}", std::process::id(), nonce()));
-            std::fs::write(&path, format!("{}\n", ports.now()))
-                .map_err(|e| ToolError::Internal(e.to_string()))?;
-            return Ok((plan, Some(Reservation(path))));
+        let (count, slot) = slots::take(
+            state,
+            &bucket,
+            &id,
+            ports,
+            began,
+            policy.wait,
+            queued.is_some(),
+        )?;
+        if let Some(slot) = slot {
+            return Ok((plan, Some(slot)));
         }
-        drop(lock);
+        let waited = ports.monotonic() - began;
+        let limit = bucket.limit;
         if waited >= policy.wait.as_secs_f64() {
             return Err(queue_timeout(&id, count, limit, waited));
         }
@@ -361,12 +266,30 @@ fn queue_timeout(id: &str, count: usize, limit: usize, waited: f64) -> ToolError
     ))
 }
 
-/// Unique within the process: two seats admitted in the same instant never share a slot file.
-fn nonce() -> u64 {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-}
-
 #[cfg(test)]
 #[path = "seat_admission_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "seat_admission_catalog_tests.rs"]
+mod catalog_tests;
+
+/// Inspect existing per-leg reservation fixtures through the same bucket scanner.
+#[cfg(test)]
+fn occupied(
+    state: &Path,
+    records: impl IntoIterator<Item = impl std::borrow::Borrow<Value>>,
+    id: &str,
+    now: f64,
+) -> (usize, Vec<PathBuf>) {
+    occupancy::occupied(
+        state,
+        records,
+        &catalog::Bucket {
+            key: id.into(),
+            limit: 1,
+            provider: None,
+        },
+        now,
+    )
+}

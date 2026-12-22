@@ -12,6 +12,12 @@ The local Windows replay reads the candidate workflow through `pg-spawnd windows
 It replays the cargo test steps from both Windows jobs when both are present, including the
 `plangraph-cli` setup contract in the spawner job. It refuses empty legs, malformed
 steps, and Cargo arguments that require quoting in the remote PowerShell script.
+The parser accepts bare `cargo test` and treats ASCII whitespace as argument
+separators. Other Cargo subcommands do not become replay commands.
+
+Review queue retries keep the original review entry point. A follow-up that
+supplies `--previous-head` resolves that commit and the new head before fetching
+and refuses a range with no new commits.
 
 - **Registrar rules** (`registrar.rs`): every observed head is pinned under `land/seen/<pr>/<head>`, a READY head also
   under `land/ready/<pr>/<head>`. A pull request whose base ref is another open pull request's head branch is its child:
@@ -643,7 +649,9 @@ the repository, head and counting policy. Dispatch it with
 with the same seat settings. Dispatch rechecks the head and seat policy.
 A successful retry writes the exact-head joined review receipt under `--accept-dir`.
 The paired acceptance and GO checks recognize distinct serving families from the
-[required review seat chain](routing.md#required-review-seat-chain). The GO
+[required review seat chain](routing.md#required-review-seat-chain). Native Muse
+and the Meta-key Muse transport share retry state. Required train votes use
+only the configured chain legs. The GO
 verifier binds each declared chain leg to its serving family and excludes the
 writer. Additional review seats can appear in the GO row alongside the required
 pair, with the same review-file and independence requirements.

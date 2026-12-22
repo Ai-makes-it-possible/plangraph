@@ -13,7 +13,7 @@ case "$(cat)" in
     *'"review_parts":true'*) split=true ;;
     *) split=false ;;
 esac
-printf '{"argv":["/bin/true"],"cwd":"%s","stdin":"review","prompt":"review","split_inline_diff":%s,"env":{"CARGO_TARGET_DIR":"%s"}}\n' "${0%/*}" "$split" "$CARGO_TARGET_DIR"
+printf '{"argv":["/bin/true"],"cwd":"%s","stdin":"review","prompt":"review","split_inline_diff":%s,"env":{"CARGO_TARGET_DIR":"%s","OPENCODE_CONFIG_DIR":"%s"}}\n' "${0%/*}" "$split" "$CARGO_TARGET_DIR" "${CARGO_TARGET_DIR%/*}"
 "#,
     );
     crate::launch::LaunchAdapter::from_lookup(&|key| match key {

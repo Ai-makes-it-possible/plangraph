@@ -1,6 +1,8 @@
 //! Provision the managed Git hooks and enforce protected native publishing.
 use super::*;
 
+pub(super) const POLICY_REFUSED: &str = "protected writer publication refused: ";
+
 #[cfg(test)]
 /// Run a publication fixture with its own home, Cargo and Git inputs.
 pub(crate) fn isolate_publication_fixture() -> bool {
@@ -66,36 +68,6 @@ pub(crate) fn install_publication_fixture(repo: &Path, tools: &Path) {
 }
 
 impl Host {
-    /// Push `head` to `target` with its receipt in one push (a lane gets its designated receipt
-    /// ref, any other branch is pushed alone). The caller holds the mutation guard.
-    pub(super) fn publish_head(&mut self, head: &str, target: &str) -> Result<(), String> {
-        // Writer work is done. Host reclamation takes its own exclusive lease.
-        self.end_cargo_target(false);
-        // Resolve the target on the owning host, outside the Codex .git masks.
-        if !cfg!(test)
-            || commands::read_record(&self.record_path)
-                .is_ok_and(|record| record.get("cargo_build").is_some())
-        {
-            let pin = self
-                .cargo_build()
-                .map_err(|error| format!("cargo push preflight: {error}"))?;
-            pg_worker_core::disk_runtime::pre_push_cargo(&self.cwd, &pin)
-                .map_err(|error| format!("cargo push preflight: {error}"))?;
-        }
-        self.check_publication(head)?;
-        pg_worker_core::fast_check_stamp::push_with_receipt(&self.cwd, head, target, |args| {
-            let mut command = self.command("git");
-            self.apply_cargo_target(&mut command)?;
-            output(
-                command
-                    .arg("-C")
-                    .arg(&self.cwd)
-                    .args(args)
-                    .env("PLANGRAPH_NATIVE_PUSH_RECORD", "1"),
-            )
-        })
-    }
-
     /// Require protected publication policy on the outgoing commit before transport.
     pub(super) fn check_publication(&self, head: &str) -> Result<(), String> {
         use pg_worker_core::writer_publish;

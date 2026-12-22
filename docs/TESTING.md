@@ -1,5 +1,9 @@
 # Fast writer, L2 and PR checks
 
+`pg-spawnd postgres-tests HEAD` reads the committed Postgres test inventory.
+The Rust fixture modifies a tracked test and adds an untracked one after
+committing the test inputs to verify that selection follows the named revision.
+
 Install `requirements-ci.txt` in a virtual environment (includes pytest-xdist),
 activate it, then use bounded selection for writer and L2 checks:
 
@@ -53,7 +57,10 @@ running the fast-check integration tests.
 The fast-check plan tests verify the selected steps and whether affected pytest
 already includes the bare-Python subprocess guard.
 For an owned checkout with a CI selector, a refused build mount leaves no check
-state or slot lease.
+state or slot lease. The integration fixture checks the 900-second default in
+the actual Cargo child with a zero-second slot queue, then sets
+`PG_FAST_CHECK_PREPARE_MILLIS` to verify a preparation timeout before
+any harness starts. `PG_FAST_CHECK_SLOT_WAIT_S` controls the queue separately.
 
 The hermetic landing fixture uses `plangraph ci executable --spawnd` to find the
 dispatcher staged beside its fixture CLI, so the test can keep its stub-only `PATH`.
@@ -177,10 +184,13 @@ export. Local selection stops at re-export boundaries. The selector reports
 additional files deferred to CI. Workflow-only changes select CI regression
 tests in local preflight and the affected PR tier. GitHub merge groups use
 [the docs-only exception or the full suite](specs/CI-RUNS-ONCE-PER-TREE.md)
-on the queue candidate. Train and `ci-full` pull requests
-targeting main can also run full CI or reuse a verified dispatch.
-Bounded `plangraph fast-checks` also selects Rust tests that name a changed
-Python input, including the Keeper priority fixture for `store_input.py`.
+on the queue candidate.
+A same-repository PR targeting the default branch can reuse a verified full
+dispatch. Otherwise, `land/train-*` or `ci-full` PRs targeting `main` request full
+coverage, with `land-part` taking precedence. [Workflow selector](../.github/workflows/tests.yml#L144-L181)
+and [PR tier policy](../rust/plangraph-cli/src/ci_select/gate.rs#L148-L159).
+Bounded `plangraph fast-checks` selects Rust tests that name changed Python inputs,
+such as the Keeper priority fixture for `store_input.py`.
 The `ci_workflow_rules` suite uses the checkout-built selector to verify that
 each Python input to native review routing, GO verification, and apply-batch
 is registered and independently selects Rust CI.
@@ -188,9 +198,7 @@ Outside file-only local preflight, conftest/shared helpers, config, and deleted 
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.
 
-The full CI jobs on the **merge candidate into main** use the full runner
-invocation described in [CI gate](ci-gate.md).
-
+Use the [CI runner](ci-gate.md) to run the full Python suite locally.
 ```sh
 python3 tools/affected_tests.py --full --run -n auto --maxfail 10
 ```

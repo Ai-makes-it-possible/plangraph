@@ -165,14 +165,15 @@ mod part_acceptance;
 pub use part_acceptance::{
     compact_receipt, evaluate_review_join, joined_part_verdict, publish_review_join,
     read_review_history, read_review_join, required_review_leg, reusable_part_receipts,
-    save_review_history, validate_review_join, validate_review_join_with_families, PartVote,
-    ReviewJoin, REQUIRED_LEGS, REQUIRED_PART_FAMILIES, REQUIRED_SEATS,
+    review_retry_slot, save_review_history, validate_review_join,
+    validate_review_join_with_families, PartVote, ReviewJoin, MUSE_REVIEW_ALTERNATES,
+    REQUIRED_LEGS, REQUIRED_PART_FAMILIES, REQUIRED_SEATS,
 };
 
 #[path = "review_part_client.rs"]
 mod part_client;
 pub use part_client::{
-    configured_review_parts, dispatch_prelaunch, dispatch_review_parts,
+    configured_review_parts, dispatch_deadline, dispatch_prelaunch, dispatch_review_parts,
     dispatch_review_parts_typed, dispatch_review_seats, needs_review_parts, preview_limits,
     supervisor_review_route, ReviewPartsError,
 };

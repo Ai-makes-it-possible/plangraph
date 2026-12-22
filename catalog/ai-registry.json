@@ -1832,6 +1832,35 @@
     }
   },
   "policy": {
+    "spawner_review_order": [
+      "agy-gemini-4-hydrogen-high",
+      "opencode-go-muse-ember",
+      "opencode-meta-muse-ember",
+      "opencode-go-subq-savant",
+      "opencode-go-deepseek-v4-flash",
+      { "harness": "codex" },
+      "mimo-v2.6-pro",
+      "opencode-deepseek-v4.1-flash-free",
+      "agy-gemini-4-neon-medium",
+      "agy-claude-sonnet-5-5-high",
+      "agy-claude-opus-5-5-high",
+      "claude-sonnet-5-5-high",
+      "mimo-v2.6-flash",
+      "agy-gemini-4-argon-low",
+      "agy-gemini-4-argon-medium"
+    ],
+    "spawner_review_late": [
+      "agy-gemini-4-argon-low",
+      "agy-gemini-4-argon-medium"
+    ],
+    "spawner_seats": {
+      "opencode-go-kimi-k3.1-pro": {
+        "model": "opencode-go/kimi-k3.1-pro",
+        "harness": "opencode",
+        "roles": ["review", "research", "implement"],
+        "web_access": true
+      }
+    },
     "brief_tokens": {
       "S0": {
         "source": "default",
@@ -2022,13 +2051,43 @@
         "opencode/mimo-v2.6-flash-free"
       ]
     },
-    "free_concurrency": {
-      "$comment": [
-        "SPAWNFREE (S2) item 2: how many workers a free provider leg may serve at once on this host, keyed by the provider prefix of the free model id (tools/autoos-agent.py free_concurrency_cap). A run at or above its cap waits instead of starting into a 429.",
-        "Why: 3 Muse free workers started together on one account and all died on 'Rate limit exceeded' (L1-backlog lanes lstby2e, hx4m, rv3, measured 2026-09-27). Zen publishes no rpm for its free tier, so 1 is the measured-safe default until the vendor says more."
-      ],
-      "opencode": 1
-    },
+    "review_concurrency": [
+      {
+        "provider": "opencode-go",
+        "harness": "opencode",
+        "model_namespace": "opencode-go",
+        "tier": "subscription",
+        "scope": "plan",
+        "seats": 4,
+        "source": "The production route policy allowed four Muse and four SubQ reviews separately (cdc392e1d). Four is the initial shared subscription limit. The retained local sample only verifies one successful overlapping request, so the shared cap still needs a live burst measurement."
+      },
+      {
+        "provider": "opencode-go",
+        "harness": "opencode",
+        "model_namespace": "opencode-go",
+        "tier": "free",
+        "scope": "model",
+        "seats": 1,
+        "source": "Conservative keyless-model default from SPAWNFREE S2 (three simultaneous free Muse requests hit 429 on 2026-09-27)."
+      },
+      {
+        "provider": "opencode",
+        "harness": "opencode",
+        "model_namespace": "opencode",
+        "tier": "free",
+        "scope": "model",
+        "seats": 1,
+        "source": "SPAWNFREE S2: three simultaneous free Muse requests hit 429 on 2026-09-27."
+      },
+      {
+        "provider": "agy",
+        "harness": "agy",
+        "tier": "subscription",
+        "scope": "plan",
+        "seats": 3,
+        "source": "LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG: a burst of 15 drained Hydrogen; preserve the existing concurrency bound of three."
+      }
+    ],
     "handoff_caps": {
       "claude-opus-1m": {
         "cap_fraction": 0.5,

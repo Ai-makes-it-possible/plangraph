@@ -1,4 +1,8 @@
 //! Review-result diagnostics for routing and reporting. A verdict here is not an approval.
+#[path = "review_silence.rs"]
+mod silence;
+pub(crate) use silence::suppress as suppress_silent;
+
 use pg_worker_core::review_split::SeatVerdict;
 use pg_worker_core::review_text::{answer_verdict, completed_seat, record_answer};
 use serde_json::{json, Value};
@@ -11,7 +15,7 @@ pub(crate) fn timeout(record: &Value) -> bool {
         || record["exit_code"] == 124
         || matches!(
             record["reason"].as_str(),
-            Some("timeout" | "max_time" | "max_s")
+            Some("timeout" | "max_time" | "max_s" | "muse_timeout")
         )
 }
 
@@ -105,11 +109,7 @@ fn samples<'a>(state: &Path, records: &'a [Value]) -> BTreeMap<&'a str, Vec<Samp
         {
             continue;
         }
-        let leg = record["attempts"]
-            .as_array()
-            .and_then(|attempts| attempts.last())
-            .and_then(|attempt| attempt["leg"]["id"].as_str())
-            .or_else(|| record["chosen_leg"]["id"].as_str());
+        let leg = silence::leg(record);
         let (Some(leg), Some(id), Some(ended)) =
             (leg, record["run_id"].as_str(), record["ended"].as_f64())
         else {
@@ -213,18 +213,35 @@ pub(crate) fn demote(state: &Path, plan: &mut Value, records: &[Value]) {
         });
         if let Some(first) = legs.first().cloned() {
             if smart.is_some() {
-                plan["review_seats"] = json!([first.clone()]);
-                if let Some(coverage) = plan["seat_coverage"]
-                    .as_array_mut()
-                    .and_then(|v| v.first_mut())
-                {
-                    coverage["leg"] = first["id"].clone();
-                }
+                rebind_healthy_seat(plan, &first);
             }
             plan["first_leg"] = first;
         }
     }
     plan["review_health_alerts"] = json!(alerts.into_values().collect::<Vec<_>>());
+}
+
+/// Move the selected smart seat and its coverage without dropping any other seat.
+fn rebind_healthy_seat(plan: &mut Value, first: &Value) {
+    let previous = plan["first_leg"]["id"].clone();
+    let Some(seats) = plan["review_seats"].as_array_mut() else {
+        return;
+    };
+    let Some(index) = seats
+        .iter()
+        .position(|seat| seat["id"] == first["id"])
+        .or_else(|| seats.iter().position(|seat| seat["id"] == previous))
+    else {
+        return;
+    };
+    let old = std::mem::replace(&mut seats[index], first.clone());
+    seats[..=index].rotate_right(1);
+    if let Some(coverage) = plan["seat_coverage"].as_array_mut() {
+        if let Some(index) = coverage.iter().position(|row| row["leg"] == old["id"]) {
+            coverage[index]["leg"] = first["id"].clone();
+            coverage[..=index].rotate_right(1);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -323,4 +340,38 @@ mod tests {
         assert_eq!(plan["first_leg"]["id"], "a");
         assert_eq!(plan["review_health_alerts"], json!([]));
     }
+
+    /// A smart retry may replace the first seat while the Muse seat retains its coverage.
+    #[test]
+    fn demotion_preserves_the_muse_seat_and_its_coverage() {
+        let smart = json!({"id":"hydrogen", "family":"gemini"});
+        let alternate = json!({"id":"sonnet", "family":"claude"});
+        let muse = json!({"id":"opencode-go-muse-ember", "family":"muse"});
+        let muse_coverage = json!({"leg":muse["id"], "covers":["openai"]});
+        let records: Vec<_> = (0..WINDOW)
+            .map(|i| {
+                json!({"role":"review", "status":"completed", "ended":i + 1,
+                "run_id":format!("run-{i}"), "chosen_leg":smart, "stdout_tail":""})
+            })
+            .collect();
+        let mut plan = json!({
+            "first_leg":smart, "legs":[smart,muse,alternate], "review_seats":[smart,muse],
+            "seat_coverage":[{"leg":smart["id"], "covers":["anthropic"]},muse_coverage],
+            "smart_review_candidates":[smart["id"],alternate["id"]],
+            "reasons":["smart_review_muse_seat"]
+        });
+        demote(Path::new(""), &mut plan, &records);
+        assert_eq!(plan["first_leg"], alternate);
+        assert_eq!(plan["review_seats"], json!([alternate, muse]));
+        assert_eq!(
+            plan["seat_coverage"],
+            json!([
+                {"leg":alternate["id"], "covers":["anthropic"]}, muse_coverage
+            ])
+        );
+    }
 }
+
+#[cfg(test)]
+#[path = "review_silence_tests.rs"]
+mod silence_tests;

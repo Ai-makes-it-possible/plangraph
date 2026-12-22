@@ -94,13 +94,15 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     let leg = match sonnet_harness {
         Some("agy") => agy_sonnet.clone(),
         Some("claude") => claude_sonnet.clone(),
-        None if retry => agy_sonnet.clone(),
+        None if retry => {
+            json!({"id":"agy-gemini-4-neon-high", "model":"gemini-4-neon-high", "harness":"agy", "family":"gemini"})
+        }
         None => hydrogen.clone(),
         Some(harness) => panic!("unexpected Sonnet harness {harness}"),
     };
     let legs = if retry && subscription {
         vec![
-            json!({"id":"free", "model":"free", "harness":"free", "family":"deepseek"}),
+            json!({"id":"free", "model":"free", "harness":"free", "family":"deepseek", "effort":"max"}),
             leg.clone(),
         ]
     } else if retry {
@@ -173,7 +175,7 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     client.initialize();
     let mut request = json!({"name":"plangraph_agent_spawn", "arguments":{
         "role":"review", "writer_families":["openai"], "prompt":"review",
-        "card":{"item_key":"demo:AGY", "item_keys":["demo:AGY", "demo:SECOND"], "estimate_tokens":1000, "cwd":repo, "diff_ref":{"repo":repo, "base":"HEAD~1", "head":head}}, "wait_seconds":20, "verbose":true
+        "card":{"item_key":"demo:AGY", "item_keys":["demo:AGY", "demo:SECOND"], "estimate_tokens":1000, "cwd":repo, "diff_ref":{"repo":repo, "base":"HEAD~1", "head":head}, "effort_decision":"D-42"}, "wait_seconds":20, "verbose":true
     }});
     if subscription {
         request["arguments"]["card"]
@@ -222,6 +224,24 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     }
     let attempts = record["attempts"].as_array().unwrap();
     assert_eq!(attempts.len(), if retry { 2 } else { 1 });
+    if retry {
+        let primary = if subscription {
+            "free"
+        } else {
+            "agy-gemini-4-hydrogen-high"
+        };
+        assert_eq!(record["plan"]["first_leg"]["id"], primary, "{record}");
+        assert_eq!(attempts[0]["leg"]["id"], primary, "{record}");
+        assert!(
+            attempts[0]["skip_reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("RESOURCE_EXHAUSTED")),
+            "{record}"
+        );
+        if subscription {
+            assert_eq!(attempts[0]["leg"]["effort"], "max", "{record}");
+        }
+    }
     let final_attempt = attempts.last().unwrap();
     assert_eq!(final_attempt["status"], "completed");
     assert_eq!(final_attempt["leg"]["id"], leg["id"]);
@@ -244,6 +264,8 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     assert_eq!(saved["head_sha"], head);
     assert_eq!(saved["item_key"], "demo:AGY");
     assert_eq!(saved["item_keys"], json!(["demo:AGY", "demo:SECOND"]));
+    assert_eq!(saved["given_writer_families"], json!(["openai"]));
+    assert_eq!(saved["effort_decision"], "D-42");
     let prompt = std::fs::read_to_string(run_dir.join("prompt.txt")).unwrap();
     assert!(prompt.contains(&format!("Read-only repository review of HEAD {head}")));
     let live_log = std::fs::read_to_string(run_dir.join("live.log")).unwrap();

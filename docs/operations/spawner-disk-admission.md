@@ -174,6 +174,15 @@ two hours without writes, including on disks above the cleanup threshold.
 It checks process references again before removing a tree and requires its
 commit to remain reachable from a Git ref.
 
+### Native writer disk-floor watchdog
+
+The supervisor rechecks a low reading on the named path before stopping the writer.
+After a recovered reading it samples the writer's filesystems again and confirms
+any new low reading on its named path. A confirmation above 20 GB counts toward
+the host's one-hour watchdog window, at most once per floor check. On the third
+such observation, the supervisor emits `DISK-LOW-CONTRADICTION` with the run ID,
+limiting path and both byte counts.
+
 ### Review attempt Cargo cleanup
 
 The native supervisor can reclaim an adapter's private `cargo-target` once it
@@ -338,6 +347,52 @@ Seeding a run uses a shared lease on the primary target while Cargo's own
 locks protect active build output. The copy is capped at 4 GiB and admission
 also checks the space above the writer's start floor.
 
-Checks that do not invoke Cargo can record a legacy placement without
-allocating a target directory. Relocated pool directories still require
-ownership, mount, and write-access checks.
+Fast-check dispatch rejects hosts when the sampled one-minute load per available
+processor meets or exceeds the host's `cpu_load_threshold`. The dispatch log records each
+attempt's host, attempt number and verdict.
+
+## Native writer capacity waits
+
+Native writer turns and local Cargo checks share the existing host build slots.
+Slot count follows the configured CPU, RAM and measured work-drive capacity.
+The run keeps its private Cargo target between turns and releases its build
+slot when the active command finishes. The batch runner saves the terminal
+record before reclaiming the target. A failed final worktree check is saved
+with the diagnostic and the run still releases its target.
+
+The batch checks disk headroom before preparing its worktree and again before
+it records admission. Managed hook installation runs during preparation and
+builds the hook in the run's reserved Cargo target. Retryable disk probe errors
+stay with their batch step attempt. A terminal target refusal also records its
+reason on the run.
+
+When a slot, target lease, review seat or exact-head CI result is pending, the
+supervisor keeps the current head and waits. The run record's `capacity_wait`
+contains the phase, reason, start time and retry number. The owner remains
+running and cancellable during the wait, retaining its item claims. Parking
+sets `writer_place_released`, so the feeder excludes the run from writer-place
+occupancy until the wait clears. A successful admission records the finished
+wait. A cooperative writer stop interrupts the next retry boundary.
+
+- CI pending keeps the same head until CI settles or the writer is stopped.
+- Review pending retains the review's own deadline. Polling seat capacity
+  has no repeat cap and remains cancellable.
+- A full Cargo pool, held target or lease, and a measured disk shortfall keep
+  the head and wait for capacity on the selected host. A remote capacity
+  refusal can switch once to the eligible writer host before waiting there.
+  When an earlier host-busy refusal excluded the writer, the replacement
+  host keeps the check and waits. Older fast-check binaries' measured
+  free-space, device hold, and pinned-floor reports also retain this behavior.
+- An invalid target, missing build mount or missing build-drive configuration
+  ends the run with exit 8 and the admission reason.
+- A pool with no dedicated slot uses the writer once if the writer is an
+  eligible fallback. Without that fallback the head ends as unavailable,
+  since waiting cannot change the pool configuration.
+- An affected-test timeout under load can run once on a different eligible host.
+  If none qualifies or the replacement also times out under load, the check
+  ends as unavailable. An expired local preparation or overall check budget
+  ends as unavailable with the exact head and the timeout diagnostic. A
+  gate-only recheck can resume that head without a writer fix turn.
+
+[Writer-place record](../../rust/pg-spawnd/src/native_writer_stage.rs#L51-L55)
+and [feeder occupancy](../../rust/plangraph-cli/src/feeder/sources.rs#L256-L262).

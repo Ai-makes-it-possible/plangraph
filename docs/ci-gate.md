@@ -1,5 +1,9 @@
 # CI gate
 
+Rust selection includes the native writer templates, effort ladder, and review
+order projection. The repository-input test verifies that changing each input
+selects its Rust consumers.
+
 `tests.yml` runs on every pull request to `main`, every push to `main`, a merge queue event and manual dispatch; there is no scheduled run.
 
 Opening, synchronizing, reopening, or labeling a pull request starts `tests.yml`.
@@ -48,7 +52,8 @@ GitHub merge groups outside the docs-only path select the full suite with
 `plangraph ci select --full` against the queue candidate. The required
 `ci-gate` verifies the job rollup with the comparison-base policy and
 requires a fresh, full-workspace selection. Rust tests replay a real Git diff
-to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
+to verify those outputs. [Workflow selector](../.github/workflows/tests.yml#L190-L191),
+[merge-group gate](../.github/workflows/tests.yml#L1835-L1840), and [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
 
 ### Docs-only workflow selection
 
@@ -88,7 +93,8 @@ The affected tier uses the PR diff or the push to `main` from
 to the packages named by `rust-packages`. The `rust` job replays affected
 tests or builds the full-run nextest archive. An empty package list uses the
 whole workspace. Historical bases retain separate Windows jobs for
-`pg-spawnd` and `pg-worker-core`.
+`pg-spawnd` and `pg-worker-core`. See
+[the event policy](../rust/plangraph-cli/src/ci_select/gate.rs#L148-L159).
 
 The Omnigraph deployment tests embed `deploy/bootstrap.sh` and
 `deploy/bootstrap.ps1`. The selector registers both scripts as Rust inputs.
@@ -255,7 +261,11 @@ running the standalone checks. A workspace used only to exclude standalone
 crates skips the policy prebuild. Cached policy reads use a read lease. Cargo
 formatting and inspection run without compiler admission even with global Cargo
 options. A compiler child with an inherited target pin still checks the host's
-disk-pressure hold before using that pin. Managed compilers use the checkout's
+disk-pressure hold before using that pin.
+An invalid Cargo target or missing build mount ends native fast checks with exit
+8 and the admission reason. A measured disk shortfall reports the required
+free bytes and can be retried once capacity recovers.
+Managed compilers use the checkout's
 Rust toolchain pin when the caller has no override. Ordinary Windows checks run
 in a job that terminates the tree when its supervisor exits.
 Private records are written atomically through the worker-core record helper. A
@@ -513,7 +523,8 @@ including standalone crates nested under workspace members. A Python tool change
 can also select the Rust integration tests that reference it. Changes to
 `tools/merge_batch_plan.py` select Rust because the entry replay calls that tool.
 The selector also tracks the documentation and routing data checked by Rust
-integration tests.
+integration tests. Changes to `deploy/omniroute/README.md` select Rust because
+the central gateway cutover fixture reads the guide.
 
 Python CI callers use a configured CLI when one is supplied. Otherwise Cargo
 validates the CLI for the current checkout before serving policy requests. The

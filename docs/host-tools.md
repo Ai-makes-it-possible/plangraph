@@ -451,7 +451,9 @@ can then review the bwrap AppArmor profile or the user namespace sysctl.
 Use `hosts.json` as the source for placement. Give each target its own host
 entry, current main checkout in `repos.plangraph.root`, role-specific
 reservations, and memory floor. List the repository IDs approved for SSH
-transport in the registry's `public_repos` field. A workstation WSL entry uses
+transport in the registry's `public_repos` field. Host projection and writer
+memory default to `plangraph` when the field is absent. Set an empty list to
+disable public repository placement and project memory. A workstation WSL entry uses
 `os: linux`, the Windows SSH endpoint in `ssh_target`, and the distribution in
 `wsl_distro`. Set `env.PATH` to the guest's Linux tool path, including the
 directory where `pg-spawnd` is installed. Placement, readiness and status
@@ -619,6 +621,8 @@ Owned fast checks wait up to 900 seconds for a warm slot by default. Set
 without a wait setting can use a temporary target when warm slots are busy.
 The shared Cargo pool uses CPU, memory and disk capacity. Admission records
 name the lock, holder PID and run. Final records include milliseconds waited.
+A slot timeout prints the holders and ends with a `check_slot_timeout`
+diagnostic and exit 75.
 Dispatch applies each host's memory floor and load threshold, ranks eligible
 hosts by CPU load and pressure, and records the placement reason. Exit 75 or a
 completed `host_busy` result can retry on another eligible host. Exit 76

@@ -1,6 +1,6 @@
 //! Run independent family slots through the ordinary spawner and the part executor.
 use crate::{
-    errors::ToolError,
+    errors::{RefusalKind, ToolError},
     placement::{parameter, Args},
     review_part_scope::ScopePlan,
     review_split::SeatVerdict,
@@ -22,12 +22,8 @@ pub(crate) fn dispatch(
 ) -> Result<Value, ToolError> {
     use pg_worker_core::review_split as core;
     let deadline = std::time::Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
-    let seat_plans = repository_seat_plans(route).map_err(|error| {
-        parameter(format!(
-            "verdict=MISSING second family: {}",
-            error.into_error_data().message
-        ))
-    })?;
+    let seat_plans =
+        repository_seat_plans(route).map_err(|error| required_family_refusal(route, error))?;
     let (primary, spares) = seat_plans.split_at(REQUIRED_SEATS);
     let dry = args.get("dry_run") == Some(&json!(true));
     let fallback = !dry && args.get("no_fallthrough") != Some(&json!(true));
@@ -38,7 +34,18 @@ pub(crate) fn dispatch(
         } else {
             primary.len()
         })
-        .map(|plan| plan["first_leg"].clone())
+        .flat_map(|plan| {
+            plan["legs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(if args.get("no_fallthrough") == Some(&json!(true)) {
+                    1
+                } else {
+                    usize::MAX
+                })
+                .cloned()
+        })
         .collect();
     let mut scopes = crate::review_part_scope::joint_plan(args, &legs)?;
     let mut prior_manifest = Value::Null;
@@ -207,6 +214,32 @@ pub(crate) fn dispatch(
     Ok(result)
 }
 
+/// Attach stable policy evidence only when a valid route misses a required family.
+fn required_family_refusal(route: &Value, error: ToolError) -> ToolError {
+    use pg_worker_core::batch_steps::{ReviewRouteCause, ReviewRouteKind, ReviewRouteStage};
+    let message = format!(
+        "verdict=MISSING second family: {}",
+        error.into_error_data().message
+    );
+    if !route["legs"]
+        .as_array()
+        .is_some_and(|legs| legs.iter().all(|leg| leg["id"].is_string()))
+    {
+        return parameter(message);
+    }
+    let mut cause = ReviewRouteCause::new(
+        ReviewRouteKind::Policy,
+        ReviewRouteStage::SplitDispatch,
+        "required_review_family_unavailable",
+    );
+    cause.reasons.push(json!({"diagnostic":message}));
+    ToolError::Refused {
+        kind: RefusalKind::ReviewRoute(cause),
+        message,
+        legs: Vec::new(),
+    }
+}
+
 /// Project the chain onto admitted repository-capable legs for both preview and execution.
 fn repository_seat_plans(route: &Value) -> Result<Vec<Value>, ToolError> {
     let mut tools_route = route.clone();
@@ -214,7 +247,11 @@ fn repository_seat_plans(route: &Value) -> Result<Vec<Value>, ToolError> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|leg| leg["tool_mode"] == "tools")
+        .filter(|leg| leg["tool_mode"] == "tools"
+            && leg["id"]
+                .as_str()
+                .and_then(pg_worker_core::review_split::required_review_leg)
+                .is_some())
         .collect::<Vec<_>>());
     crate::seat_fallback::seat_plans(&tools_route)
 }

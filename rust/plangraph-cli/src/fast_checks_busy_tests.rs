@@ -4,7 +4,10 @@ use pg_worker_core::{git::git, worktree::fast_check_stamp};
 
 #[test]
 fn busy_error_exits_75_and_other_errors_exit_1() {
-    assert_eq!(exit_code(&Err(format!("{POOL_BUSY}: no slot"))), 75);
+    assert_eq!(
+        exit_code(&Err(target::refuse_without_check_slot(1).unwrap_err())),
+        75
+    );
     assert_eq!(exit_code(&Err("failed: x".into())), 1);
     assert_eq!(exit_code(&Ok(())), 0);
 }
@@ -29,7 +32,10 @@ fn busy_child_publishes_no_receipt() {
             std::process::ExitStatus::from_raw(rc << 8),
         )
     };
-    assert!(settle(75).unwrap_err().starts_with(POOL_BUSY));
+    assert_eq!(
+        stamp::refusal::Refusal::classify(&settle(75).unwrap_err()),
+        Some(stamp::refusal::Refusal::PrepareTimeout)
+    );
     assert!(!stamp.exists());
     assert!(git(root, &["rev-parse", "--verify", &reference]).is_err());
     assert!(settle(1).is_err());

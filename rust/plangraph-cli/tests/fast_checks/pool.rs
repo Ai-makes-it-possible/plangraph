@@ -221,7 +221,7 @@ fn a_busy_pool_exits_75_and_prints_the_holders() {
         .lines()
         .last()
         .unwrap()
-        .starts_with("fast-checks: cargo pool busy: nothing checked"));
+        .starts_with("fast-checks: check_slot_timeout: nothing checked"));
     let stamp = pg_worker_core::worktree::fast_check_stamp(root, &head).unwrap();
     let reference = pg_worker_core::fast_check_stamp::local_receipt_ref(&head);
     assert!(!stamp.exists());
@@ -252,11 +252,18 @@ fn a_busy_pool_exits_75_and_prints_the_holders() {
     let direct = run("0", &[], None);
     assert_eq!(direct.status.code(), Some(75), "{direct:?}");
     assert!(String::from_utf8_lossy(&direct.stdout).contains("fast-checks slot wait seconds:"));
-    assert!(String::from_utf8_lossy(&direct.stderr)
+    let stderr = String::from_utf8_lossy(&direct.stderr);
+    assert!(stderr
         .lines()
         .last()
         .unwrap()
-        .starts_with("fast-checks: cargo pool busy"));
+        .starts_with("fast-checks: check_slot_timeout:"));
+    for i in 0..count {
+        assert!(
+            stderr.contains(&format!("slot {i} held by busy-{i} pid=")),
+            "{stderr}"
+        );
+    }
     let invalid = run("99999", &[], None);
     assert_eq!(invalid.status.code(), Some(1), "{invalid:?}");
     assert!(String::from_utf8_lossy(&invalid.stderr)

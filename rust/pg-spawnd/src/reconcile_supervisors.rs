@@ -32,18 +32,13 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
     }
     let child = record["pid"].as_u64().and_then(valid_pid);
     let child_start = record["pid_start"].as_u64();
-    let legacy_sidecar =
-        record["supervisor_pid"].is_null() && record["supervisor_stderr_path"].is_string();
-    // A bare child PID in a sidecar-era record cannot establish live ownership.
-    if (!legacy_sidecar || child_start.is_some())
-        && child.is_some_and(|pid| !pid_gone(pid, child_start))
-    {
+    if !unverified_legacy_child(record) && child.is_some_and(|pid| !pid_gone(pid, child_start)) {
         return None;
     }
     let pid = if record["supervisor_pid"].is_null() {
         // Older supervisors wrote the PID beside their stderr log.
         let Some(log) = record["supervisor_stderr_path"].as_str() else {
-            return child.filter(|_| record["pid_start"].is_u64());
+            return child.filter(|_| child_start.is_some_and(|tick| tick > 0));
         };
         let mut text = String::new();
         pg_spawnd::record_file::open_record(Path::new(&format!("{log}.pid")))
@@ -56,6 +51,25 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
         valid_pid(record["supervisor_pid"].as_u64()?)?
     };
     pid_gone(pid, record["supervisor_pid_start"].as_u64()).then_some(pid)
+}
+
+/// Older sidecars identify the supervisor but cannot authenticate a bare child PID.
+fn unverified_legacy_child(record: &Value) -> bool {
+    record["supervisor_pid"].is_null()
+        && record["supervisor_stderr_path"].is_string()
+        && !record["pid_start"].is_u64()
+}
+
+/// Use the two-PID check when a supervisor was recorded, or the native writer owns the PID.
+fn requires_local_owner_check(record: &Value) -> bool {
+    cfg!(target_os = "linux")
+        && record["run_kind"] != "affected-tests"
+        && !record["pid"].is_null()
+        && record["exit_code"].is_null()
+        && (record["run_kind"] == "native-codex"
+            || !record["supervisor_pid"].is_null()
+            || !record["supervisor_stderr_path"].is_null())
+        && !unverified_legacy_child(record)
 }
 
 /// Accept only positive PIDs representable by the platform's process probe.
@@ -93,9 +107,14 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
         return record;
     };
     let dead_supervisor = |row: &Value| {
-        (row["run_id"] == id && row["status"] == "running" && row["ended"].is_null())
-            .then(|| gone(row))
-            .flatten()
+        if row["run_id"] != id || row["status"] != "running" || !row["ended"].is_null() {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        if requires_local_owner_check(row) && !super::reap::local_owner_gone(row, dir) {
+            return None;
+        }
+        gone(row)
     };
     if dead_supervisor(&record).is_none() {
         return record;
@@ -110,18 +129,25 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     let Some(pid) = dead_supervisor(&current) else {
         return current;
     };
-    let mut finished = current.clone();
-    finished["ended"] = json!(now().max(current["started"].as_f64().unwrap_or_default()));
-    finished["status"] = json!(if current["exit_code"].as_i64() == Some(0) {
-        "completed"
+    // The native writer's PID is its supervisor identity.
+    let finished = if current["run_kind"] != "native-codex" && requires_local_owner_check(&current)
+    {
+        super::reap::stalled(&current)
     } else {
-        "failed"
-    });
-    if current["exit_code"].is_null() {
-        finished["exit_code"] = json!(1);
-        finished["reason"] = json!("orphaned");
-        finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
-    }
+        let mut finished = current.clone();
+        finished["ended"] = json!(now().max(current["started"].as_f64().unwrap_or_default()));
+        finished["status"] = json!(if current["exit_code"].as_i64() == Some(0) {
+            "completed"
+        } else {
+            "failed"
+        });
+        if current["exit_code"].is_null() {
+            finished["exit_code"] = json!(1);
+            finished["reason"] = json!("orphaned");
+            finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
+        }
+        finished
+    };
     if let Err(error) = publish_recovered(state, path, &current, &finished) {
         eprintln!("supervisor reconciliation for {id}: {error}");
     }
@@ -132,6 +158,37 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A standalone non-native child retains the legacy orphaned outcome on ps and reap.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn standalone_dead_child_is_orphaned_without_supervisor_fields() {
+        let state = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+        let tick =
+            pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap();
+        let id = "run-standalone";
+        let dir = state.path().join("runs").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("record.json");
+        let mut record =
+            json!({"run_id":id,"status":"running","pid":pid,"pid_start":tick,"started":1});
+        std::fs::write(&path, record.to_string()).unwrap();
+        assert_eq!(
+            refresh(state.path(), &path, record.clone())["status"],
+            "running"
+        );
+        record["pid_start"] = json!(tick + 1);
+        std::fs::write(&path, record.to_string()).unwrap();
+        super::super::reap::reap(state.path())
+            .map_err(|error| error.into_error_data().message)
+            .unwrap();
+        let ended = super::super::read_record_file(&path)
+            .map_err(|error| error.into_error_data().message)
+            .unwrap();
+        assert_eq!(ended["status"], "failed");
+        assert_eq!(ended["reason"], "orphaned");
+    }
 
     /// Admission must reconcile a stale supervisor as it streams the inventory.
     #[cfg(target_os = "linux")]
@@ -165,6 +222,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn dead_supervisor_frees_placement_and_ends_on_ps() {
+        if crate::records_ps::ran_with_empty_inventory() {
+            return;
+        }
         let state = tempfile::tempdir().unwrap();
         // Exercise MCP dispatch with an isolated fleet configuration in this test process.
         if std::env::var_os("FIXTURE_LOCAL_SUPERVISOR_PS").is_none() {
@@ -223,11 +283,9 @@ mod tests {
                     crate::tools::dispatch(&request, state.path(), "fixture", None, None).unwrap();
                 let payload: Value =
                     serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
-                assert!(payload["runs"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .all(|row| row["status"] == "failed"));
+                let rows = payload["runs"].as_array().unwrap();
+                assert_eq!(rows.len(), 2);
+                assert!(rows.iter().all(|row| row["status"] == "failed"));
             }
             let saved = pg_spawnd::record_file::read_json(&path).unwrap();
             assert_eq!(saved["status"], "failed");

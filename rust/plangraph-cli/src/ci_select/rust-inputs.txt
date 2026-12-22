@@ -241,3 +241,7 @@ tools/preflight_private_scrub.py
 deploy/omniroute/lib/invoke-go-gate.ps1
 deploy/omniroute/clients/*.jsonc
 deploy/omniroute/clients/models.md
+
+# Native writer and review policy inputs used by the spawner.
+configuration/native_writer_efforts.json
+src/plangraph/config/spawner-review-order.json

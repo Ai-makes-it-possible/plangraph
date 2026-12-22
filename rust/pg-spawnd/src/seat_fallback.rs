@@ -113,21 +113,45 @@ pub(crate) fn seat_plans(open_route: &Value) -> Result<Vec<Value>, ToolError> {
     let plans: Vec<_> = REQUIRED_LEGS
         .iter()
         .filter_map(|seat| {
-            let mut leg = legs
-                .iter()
-                .find(|leg| {
-                    leg["id"] == seat.id
+            let find = |id: &str| {
+                legs.iter().find(|leg| {
+                    leg["id"] == id
                         && leg["family"]
                             .as_str()
                             .is_some_and(|family| seat.matches_family(family))
-                })?
-                .clone();
+                })
+            };
+            let primary = find(seat.id);
+            let mut candidates = Vec::new();
+            if seat.family == "muse" {
+                candidates.extend(
+                    legs.iter()
+                        .find(|leg| {
+                            crate::muse::is_muse(leg)
+                                && leg["family"]
+                                    .as_str()
+                                    .is_some_and(|family| seat.matches_family(family))
+                        })
+                        .cloned(),
+                );
+            }
+            candidates.extend(primary.cloned());
+            if seat.family == "muse" && !candidates.is_empty() {
+                candidates.extend(
+                    pg_worker_core::review_split::MUSE_REVIEW_ALTERNATES
+                        .iter()
+                        .filter_map(|id| find(id))
+                        .cloned(),
+                );
+            }
             if let Some(effort) = seat.effort {
-                leg["effort"] = json!(effort);
+                for candidate in &mut candidates {
+                    candidate["effort"] = json!(effort);
+                }
             }
             let mut plan = open_route.clone();
-            plan["first_leg"] = leg.clone();
-            plan["legs"] = json!([leg]);
+            plan["first_leg"] = candidates.first()?.clone();
+            plan["legs"] = json!(candidates);
             Some(plan)
         })
         .collect();

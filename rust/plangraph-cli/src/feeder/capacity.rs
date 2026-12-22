@@ -223,16 +223,17 @@ fn waiting_for_build(run: &Run) -> bool {
             Some("cargo" | "fast-checks" | "pre-review-checks")
         )
         && run.capacity_wait["reason"].as_str().is_some_and(|reason| {
-            reason.starts_with("fast_checks_busy")
-                || matches!(
-                    reason,
-                    "cargo pool slots are busy"
-                        | "cargo lease unavailable"
-                        | "CargoLeaseTimeout"
-                        | "cache lease held"
+            use pg_worker_core::fast_check_stamp::refusal::Refusal;
+            matches!(
+                Refusal::classify(reason),
+                Some(
+                    Refusal::PoolBusy
+                        | Refusal::SlotTimeout
+                        | Refusal::PrepareTimeout
+                        | Refusal::LeaseBusy
+                        | Refusal::TargetHeld
                 )
-                || reason.contains("cargo_lease_timeout")
-                || reason.contains("the run's cargo target is held by another process")
+            )
         })
 }
 

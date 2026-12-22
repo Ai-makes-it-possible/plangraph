@@ -12,14 +12,18 @@ use std::path::{Path, PathBuf};
 
 #[path = "round_replan_plan.rs"]
 mod plan;
-pub(crate) use plan::{counted, group_files, strongest_leg};
+#[cfg(test)]
+use plan::group_files;
+pub(super) use plan::shared_test_runner;
+pub(crate) use plan::Attempt;
+pub(crate) use plan::{counted, strongest_leg};
 
 #[path = "round_replan_report.rs"]
 mod report;
 #[path = "round_replan_return.rs"]
 mod returns;
 pub(super) use report::TOO_LARGE;
-pub(crate) use returns::enqueue_return;
+pub(crate) use returns::{enqueue_native_return, enqueue_return};
 
 #[cfg(test)]
 #[path = "round_replan_tests.rs"]
@@ -28,7 +32,12 @@ pub(crate) mod tests;
 /// Rule 3.35: the target size of one slice in changed lines; a target, not a gate.
 pub(crate) const SLICE_TARGET_LINES: u64 = 1500;
 /// Refusal reasons of the admission that start a replan.
-pub(crate) const TRIGGERS: [&str; 3] = ["no_progress", "slow_progress", "round_cap"];
+pub(crate) const TRIGGERS: [&str; 4] = [
+    "no_progress",
+    "slow_progress",
+    "round_cap",
+    crate::round_progress::HIGH_FILE_CHURN,
+];
 
 /// One leg of the spawner route as the job sees it.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,16 +55,18 @@ pub(crate) struct FileChange {
     pub lines: u64,
 }
 
-/// What the planning leg is given. The production planner adopts `proposal`; a leg-backed one
-/// reads the rest.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Evidence and changed files supplied to the selected planning leg.
 pub(crate) struct PlanInput<'a> {
     pub item: &'a str,
+    pub ledger: &'a str,
+    pub pr: &'a str,
+    pub reason: &'a str,
     pub item_text: &'a str,
     pub files: &'a [FileChange],
     pub findings: &'a [String],
     pub target_lines: u64,
-    /// The deterministic grouping of `files`; a leg may return a better one.
+    /// The synthetic grouping used by the pure job fixtures.
+    #[cfg(test)]
     pub proposal: &'a [Vec<String>],
 }
 
@@ -76,7 +87,12 @@ pub(crate) trait Ports {
     fn pr_files(&self, pr: &str) -> Result<Vec<FileChange>, ToolError>;
     fn item_text(&self, item: &str) -> Result<String, ToolError>;
     fn open_findings(&self, item: &str, pr: &str) -> Result<Vec<String>, ToolError>;
-    fn plan(&self, leg: &Leg, input: &PlanInput) -> Result<Vec<Vec<String>>, ToolError>;
+    fn plan(
+        &self,
+        leg: &Leg,
+        input: &PlanInput,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Vec<Vec<String>>, ToolError>;
     fn define_slice(&self, slice: &Slice) -> Result<(), ToolError>;
     fn close_pr_unmerged(&self, pr: &str) -> Result<(), ToolError>;
     /// Settle only the given epoch. An already absent or replaced claim is settled.
@@ -104,6 +120,12 @@ fn load(path: &Path) -> Result<Value, ToolError> {
         .ok_or_else(|| parameter("replan_state_invalid: job file unreadable"))
 }
 
+/// Queue a job without replacing its progress if another trigger already created it.
+fn create(path: &Path, job: &Value) -> Result<bool, ToolError> {
+    plan::create_job(path, job)
+        .map_err(|_| parameter("replan_state_unavailable: job file not written"))
+}
+
 /// Queue the terminal replan of `pr` of batch `batch` after a refusal with `reason`; `item` keeps
 /// the Keeper item used for the plan text. The job is keyed by the batch ledger, so members of one
 /// batch share a single terminal job per PR. Returns true when this call created the job; a
@@ -121,13 +143,9 @@ pub(crate) fn enqueue(
     std::fs::create_dir_all(job_dir(state))
         .map_err(|_| parameter("replan_state_unavailable: job directory missing"))?;
     let path = job_path(state, batch, pr);
-    if path.exists() {
-        return Ok(false);
-    }
     let job = json!({"item":item, "batch_key":batch, "pr":pr, "reason":reason, "plan":null,
         "defined":[], "closed":false, "report":"pending", "error":null});
-    save(&path, &job)?;
-    Ok(true)
+    create(&path, &job)
 }
 
 fn stall_path(state: &Path, batch: &str, pr: &str, level: u64) -> PathBuf {
@@ -146,6 +164,9 @@ pub(crate) fn stall_status(
         Ok(false) => Ok(None),
         Ok(true) => {
             let job = load(&path)?;
+            if job["plan_exhausted"] == true {
+                return Err(parameter(job["error"].as_str().unwrap_or(plan::EXHAUSTED)));
+            }
             Ok(Some(job["report"] == "sent" && job["plan"].is_object()))
         }
         Err(_) => Err(parameter(
@@ -166,37 +187,56 @@ pub(crate) fn enqueue_stall(
     let path = stall_path(state, batch, pr, level);
     std::fs::create_dir_all(job_dir(state))
         .map_err(|_| parameter("replan_state_unavailable: job directory missing"))?;
-    save(
+    create(
         &path,
         &json!({"item":item,"batch_key":batch,"pr":pr,"level":level,
         "kind":"stall","reason":reason,"queued_at":pg_worker_core::run::finalize::now(),
         "plan":null,"defined":[],"closed":false,"report":"pending","error":null}),
     )
+    .map(|_| ())
 }
 
-fn plan_step(job: &mut Value, ports: &dyn Ports) -> Result<(), ToolError> {
+/// Save a planning leg's partition only after it accounts for the complete counted diff.
+fn plan_step(attempt: &mut Attempt<'_>, ports: &dyn Ports) -> Result<(), ToolError> {
+    let job = &attempt.job;
     let (item, pr) = (
         job["item"].as_str().unwrap_or("").to_string(),
         job["pr"].as_str().unwrap_or("").to_string(),
     );
-    let legs = ports.legs()?;
-    let leg = strongest_leg(&legs)
-        .ok_or_else(|| parameter("replan_no_planning_leg: no available planning leg"))?;
+    let leg = if let Some((_, name, _)) = attempt.submitted() {
+        Leg {
+            name: name.to_owned(),
+            intelligence: 0.0,
+            planning: true,
+            available: true,
+        }
+    } else {
+        strongest_leg(&ports.legs()?)
+            .cloned()
+            .ok_or_else(|| parameter("replan_no_planning_leg: no available planning leg"))?
+    };
     let files = counted(&ports.pr_files(&pr)?);
-    let ledger = job["batch_key"].as_str().unwrap_or(&item);
-    let findings = ports.open_findings(ledger, &pr)?;
+    let ledger = job["batch_key"].as_str().unwrap_or(&item).to_owned();
+    let reason = job["reason"].as_str().unwrap_or("").to_owned();
+    let findings = ports.open_findings(&ledger, &pr)?;
     let text = ports.item_text(&item)?;
+    #[cfg(test)]
     let proposal = group_files(&files, SLICE_TARGET_LINES);
     let groups = ports.plan(
-        leg,
+        &leg,
         &PlanInput {
             item: &item,
+            ledger: &ledger,
+            pr: &pr,
+            reason: &reason,
             item_text: &text,
             files: &files,
             findings: &findings,
             target_lines: SLICE_TARGET_LINES,
+            #[cfg(test)]
             proposal: &proposal,
         },
+        attempt,
     )?;
     let mut seen: Vec<&String> = groups.iter().flatten().collect();
     seen.sort();
@@ -221,7 +261,7 @@ fn plan_step(job: &mut Value, ports: &dyn Ports) -> Result<(), ToolError> {
                 "lines":group.iter().map(lines).sum::<u64>(), "findings":findings})
         })
         .collect();
-    job["plan"] = json!({"leg":leg.name, "slices":slices});
+    attempt.job["plan"] = json!({"leg":leg.name, "slices":slices});
     Ok(())
 }
 
@@ -269,8 +309,7 @@ fn drive(state: &Path, path: &Path, job: &mut Value, ports: &dyn Ports) -> Resul
         return returns::drive(state, path, job, ports);
     }
     if job["plan"].is_null() {
-        plan_step(job, ports)?;
-        save(path, job)?;
+        plan::attempt(path, job, ports)?;
     }
     let slices: Vec<Value> = job["plan"]["slices"]
         .as_array()
@@ -322,8 +361,13 @@ fn run_job(state: &Path, path: &Path, ports: &dyn Ports) -> String {
         Ok(job) => job,
         Err(e) => return message(e),
     };
+    report::try_prelaunch_notice(path, &mut job, ports);
     if job["report"] == "sent" && (job["kind"] != "return" || job["release_verified"] == true) {
         return "done".into();
+    }
+    if job["plan_exhausted"] == true {
+        report::try_block_notice(path, &mut job, ports);
+        return "exhausted".into();
     }
     let outcome = drive(state, path, &mut job, ports);
     let text = outcome.err().map(message);
@@ -347,6 +391,8 @@ pub(crate) fn run_pending(state: &Path, ports: &dyn Ports) -> Vec<(String, Strin
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .collect();
     paths.sort();
+    // Settle queued claim returns before waiting for a planning seat.
+    paths.sort_by_cached_key(|path| !load(path).is_ok_and(|job| job["kind"] == "return"));
     paths
         .iter()
         .map(|path| {

@@ -7,7 +7,7 @@
 use crate::adapter::{run_command, Adapter};
 use crate::errors::ToolError;
 use crate::placement::parameter;
-use crate::round_replan::{self as replan, FileChange, Leg, PlanInput, Ports, Slice};
+use crate::round_replan::{self as replan, Attempt, FileChange, Leg, PlanInput, Ports, Slice};
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -15,9 +15,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+#[path = "round_replan_findings.rs"]
+mod findings;
+pub(crate) use findings::last_round_findings;
+
+#[path = "round_replan_planner.rs"]
+mod planner;
+
 #[cfg(test)]
 #[path = "round_replan_ports_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// Pause between two passes over the queued jobs.
 const PASS_INTERVAL: Duration = Duration::from_secs(30);
@@ -49,6 +56,7 @@ fn python() -> Command {
 }
 
 impl Exec for SystemExec<'_> {
+    /// Allow a planning turn its own deadline while keeping metadata queries short.
     fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
         let module = |name: &str| {
             let mut cmd = python();
@@ -56,7 +64,23 @@ impl Exec for SystemExec<'_> {
             cmd
         };
         let (code, stdout, stderr) = match tool {
-            Tool::Spawner => Adapter(self.0).run(args, COMMAND_TIMEOUT)?,
+            Tool::Spawner => {
+                let timeout = match args.first().map(String::as_str) {
+                    Some("spawn") => {
+                        Duration::from_secs_f64(crate::placement::SPAWN_ADMISSION_TIMEOUT_SECS)
+                    }
+                    Some("wait") => {
+                        let seconds = args
+                            .last()
+                            .and_then(|arg| arg.parse().ok())
+                            .unwrap_or(planner::WAIT_SECONDS)
+                            .min(planner::WAIT_SECONDS);
+                        Duration::from_secs(seconds + 30)
+                    }
+                    _ => COMMAND_TIMEOUT,
+                };
+                Adapter(self.0).run(args, timeout)?
+            }
             Tool::Gh => {
                 let mut cmd = Command::new("gh");
                 cmd.args(args);
@@ -76,8 +100,29 @@ impl Exec for SystemExec<'_> {
             }
             Tool::Bus => run_command(module("plangraph.fleet_bus.client"), COMMAND_TIMEOUT)?,
         };
-        if code != 0 {
+        let receipt = tool == Tool::Spawner
+            && matches!(
+                args.first().map(String::as_str),
+                Some("spawn" | "wait" | "result" | "cancel")
+            )
+            && serde_json::from_slice::<Value>(&stdout).is_ok_and(|row| {
+                row["status"].is_string()
+                    && row["run_id"]
+                        .as_str()
+                        .is_some_and(pg_worker_core::run::record::valid_run_id)
+            });
+        if code != 0 && !receipt {
             let name = format!("{tool:?}").to_lowercase();
+            // The spawn CLI uses exit 2 for admission refusals and 3 for benchmark
+            // preflight errors. Other errors can arrive after a detached worker starts.
+            if tool == Tool::Spawner
+                && args.first().is_some_and(|arg| arg == "spawn")
+                && !matches!(code, 2 | 3)
+            {
+                return Err(ToolError::Internal(format!(
+                    "replan_{name}_receipt_lost: {stderr}"
+                )));
+            }
             return Err(parameter(format!("replan_{name}_failed: {stderr}")));
         }
         Ok(String::from_utf8_lossy(&stdout).into_owned())
@@ -105,55 +150,6 @@ impl CommandPorts<'_> {
             "keeper",
         )
     }
-}
-
-/// The confirmed findings of the latest validated review round of `item` on `pr`, verbatim,
-/// `<SEVERITY> <text>`. The rounds are the admission's own history (voided and refused attempts
-/// left out); a round whose verdict is missing or invalid is skipped for the one before it.
-pub(crate) fn last_round_findings(
-    state: &Path,
-    item: &str,
-    pr: Option<&str>,
-) -> Result<Vec<String>, ToolError> {
-    let history = crate::round_progress::round_history(state, item)?;
-    let pr_value = json!(pr);
-    for record in history.iter().rev().filter(|r| r["round_pr"] == pr_value) {
-        let run = record["run_id"].as_str().unwrap_or("");
-        let Ok(dir) = pg_worker_core::run::record::run_dir(state, run) else {
-            continue;
-        };
-        let snapshot = dir.join("round-verdict.json");
-        let verdict = if snapshot.exists() {
-            crate::round_progress::read_json(&snapshot).map(|saved| saved["verdict"].clone())
-        } else {
-            crate::round_progress::read_json(Path::new(
-                record["round_verdict_file"].as_str().unwrap_or(""),
-            ))
-        };
-        let Ok(verdict) = verdict else { continue };
-        let Some(review_item) = crate::round_progress::recorded_item(record) else {
-            continue;
-        };
-        if crate::round_progress::summarize(&verdict, run, review_item, &pr_value).is_err() {
-            continue;
-        }
-        return Ok(verdict["findings"]
-            .as_array()
-            .map(|all| {
-                all.iter()
-                    .filter(|f| f["confirmed"] == true)
-                    .filter_map(|f| {
-                        Some(format!(
-                            "{} {}",
-                            f["severity"].as_str()?,
-                            f["text"].as_str()?
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default());
-    }
-    Ok(vec![])
 }
 
 impl Ports for CommandPorts<'_> {
@@ -227,12 +223,17 @@ impl Ports for CommandPorts<'_> {
         last_round_findings(self.state, item, Some(pr))
     }
 
-    /// The deterministic grouping stands in for the leg's own: it already honours the line
-    /// target and covers every counted file once.
-    fn plan(&self, _leg: &Leg, input: &PlanInput) -> Result<Vec<Vec<String>>, ToolError> {
-        Ok(input.proposal.to_vec())
+    /// Start the selected planner and translate its answer into the job's slice paths.
+    fn plan(
+        &self,
+        leg: &Leg,
+        input: &PlanInput,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Vec<Vec<String>>, ToolError> {
+        planner::run(self, leg, input, attempt)
     }
 
+    /// Define the Keeper slice with the explicit write set consumed by feeder launch cards.
     fn define_slice(&self, slice: &Slice) -> Result<(), ToolError> {
         // A slice the keeper already knows is defined: a retry after a crash adds nothing.
         if self.show(&slice.key).is_ok() {
@@ -254,6 +255,7 @@ impl Ports for CommandPorts<'_> {
             // The parent depends on its slices, so they reach the goal through it.
             "under":slice.parent,
             "slice_parent":slice.parent,
+            "files":slice.files,
             "done_criteria":format!("Slice of {}: {} changed lines in {} files; every finding below fixed",
                 slice.parent, slice.lines, slice.files.len()),
             "evidence_kinds":["any"],
@@ -373,7 +375,7 @@ pub(crate) fn start(state: PathBuf, rss: std::sync::Arc<crate::serve::rss::Watch
     std::thread::spawn(move || loop {
         if let Some(_admission) = rss.enter() {
             for (job, outcome) in pass(&state, &SystemExec(&state)) {
-                if outcome != "done" && outcome != "busy" {
+                if !matches!(outcome.as_str(), "done" | "busy" | "exhausted") {
                     eprintln!("replan {job}: {outcome}");
                 }
             }

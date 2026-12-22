@@ -283,6 +283,22 @@ fn a_registered_repository_review_adds_the_head_writer_trailer_families() {
     assert_eq!(ok(with_head_writers(&out, &repos)), out);
 }
 
+/// A pinned head whose Writer trailer names the Muse model excludes its native seat.
+#[test]
+fn registered_muse_model_writer_excludes_the_muse_seat() {
+    let (_dir, repos, request) = repo_with_writer_trailer(Some("muse-ember-1.1 run-1 (writer)"));
+    let request = ok(with_head_writers(&request, &repos));
+    let other = json!({"id":"fixture-subq","family":"subq","harness":"opencode"});
+    let mut plan = json!({"first_leg":other,"legs":[other],"review_seats":[other]});
+    crate::muse::extend_route(&mut plan, request.as_object().unwrap(), true);
+    assert_eq!(plan["legs"], json!([other]));
+    assert_eq!(plan["review_seats"], json!([other]));
+    assert_eq!(
+        plan["skipped"],
+        json!([{"leg":crate::muse::leg()["id"],"reason":"excluded_family"}])
+    );
+}
+
 #[test]
 fn a_head_without_trailer_or_a_card_without_registered_ref_is_unchanged() {
     let (_dir, repos, request) = repo_with_writer_trailer(None);
@@ -545,7 +561,7 @@ fn review_route_mimo_not_served_on_host_advances_to_next_seat() {
         "card":{"estimate_tokens":1000,"diff_ref":{"repo":dir.0,"base":refs["base_sha"],"head":refs["head_sha"]}}});
     std::fs::write(dir.join("args"), args.to_string()).unwrap();
     let mimo = json!({"id":"mimo-v2.6-pro","model":"mimo/mimo-v2.6-pro","harness":"opencode","family":"mimo","tool_mode":"inline-only"});
-    let next = json!({"id":"next","model":"fixture/next","harness":"opencode","family":"deepseek","tool_mode":"tools"});
+    let next = json!({"id":"next","model":"fixture/next","harness":"claude","family":"deepseek","tool_mode":"tools"});
     let plan = json!({"first_leg":mimo,"legs":[mimo,next],"skipped":[],
         "seat_admission":{"legs":{"mimo-v2.6-pro":1,"next":1}}});
     std::fs::write(dir.join("plan"), plan.to_string()).unwrap();

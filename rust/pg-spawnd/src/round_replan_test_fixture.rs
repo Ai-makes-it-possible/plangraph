@@ -51,7 +51,15 @@ impl Ports for Fixture {
             "MED b/three.rs: two".into(),
         ])
     }
-    fn plan(&self, leg: &Leg, input: &PlanInput) -> Result<Vec<Vec<String>>, ToolError> {
+    fn plan(
+        &self,
+        leg: &Leg,
+        input: &PlanInput,
+        attempt: &mut Attempt<'_>,
+    ) -> Result<Vec<Vec<String>>, ToolError> {
+        attempt.bind("run-fixture", &leg.name, 1.0)?;
+        attempt.started()?;
+        attempt.settled();
         self.calls.borrow_mut().push(format!(
             "plan {} {} files={} findings={} target={} text={}",
             leg.name,

@@ -109,6 +109,9 @@ git before reporting the failure.
 When a Rust compile check fails in the shared target, preflight logs the clean target and reruns there once.
 It keeps the clean target for the remaining Rust checks. Fast checks report a Cargo
 preparation timeout as `host_busy` with the step label and zero tests started.
+Cargo preparation starts after slot acquisition and defaults to 900 seconds.
+For a shorter check or a test fixture, set `PG_FAST_CHECK_PREPARE_MILLIS` to
+1 through 900000 milliseconds. The slot queue has its own timeout.
 
 The commit policy reads its exemptions from the base commit and checks the entire
 stack against `origin/main`.

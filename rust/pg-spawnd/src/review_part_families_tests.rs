@@ -296,6 +296,8 @@ fn review_part_chain_skips_non_repository_legs() {
     let mut route = json!({"legs":[
         leg(MUSE, "muse", "tools"),
         leg(SUBQ, "subq", "inline"),
+        leg("opencode-meta-muse-ember", "muse", "tools"),
+        crate::muse::leg(),
         leg(DEEPSEEK, "deepseek", "tools"),
         sonnet,
     ]});

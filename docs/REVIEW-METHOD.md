@@ -6,6 +6,10 @@ Recovery defers MiMo Pro until the other eligible legs have been tried,
 including when the route lists MiMo Pro before those legs. A review with no
 valid answers reports `NOREVIEW`.
 
+Native review receipts require a verdict bound to the requested head.
+`REQUEST_CHANGES` also requires a cited, actionable finding. A no-verdict
+receipt preserves the seat outcome and cannot authorize publication.
+
 Review policy lives in `plangraph.settings`, never in the keeper database.
 Defaults: `mode = "batch"`, seats `{standard: 1, high: 2}`,
 `distinct_families = true`, `family_source = "D-1704"`, `max_rounds = 8` (the ceiling of the writer round stop rule, owned by `rust/pg-spawnd/src/round_progress.rs`)
@@ -179,6 +183,8 @@ These sources inform the planning defaults. They give no runtime measurement
 for this implementation.
 [Cisco and SmartBear case study](https://static0.smartbear.co/support/media/resources/cc/book/code-review-cisco-case-study.pdf), [Magistrate, Appendix B](https://openreview.net/attachment?id=V9pJJy2uRc&name=pdf), [Context Length Alone Hurts LLM Performance Despite Perfect Retrieval](https://aclanthology.org/2025.findings-emnlp.1264/)
 
+Native and Meta-key Muse transports share the Muse retry budget. Only the
+configured required review chain legs can supply a counted split vote.
 Counted split review requires two distinct serving families on each exact
 manifest scope. Different scopes may receive different pairs from the
 [required review seat chain](routing.md#required-review-seat-chain).
@@ -253,6 +259,8 @@ against the pinned code.
 For a native writer, a seat admission refusal or the writer's review deadline
 ends its attached wait as `review_unseated`. The committed head remains the
 unit of review and goes to alpha intake independently of the writer place.
+In a native batch, an expired supervisor deadline defers the same checked head
+and preserves its review checkpoint for a restart.
 
 A join requires authenticated serving witnesses. For OpenCode Go, Zen, or
 MiMo through OmniRoute, the Rust supervisor ties the gateway response to the

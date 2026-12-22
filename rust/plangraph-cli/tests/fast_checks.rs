@@ -750,6 +750,7 @@ if [ "$1" = metadata ]; then
 fi
 case " $* " in
   *" test "*" --no-run "*)
+    printf 'fixture preparation budget: %s ms\n' "$PG_FAST_CHECK_PREPARE_MILLIS" >&2
     if test "${FIXTURE_COMPILE_HANG:-}" = 1; then exec sleep 30; fi
     if test "${FIXTURE_COMPILE_FAIL:-}" = 1; then
       printf '%s\n' "$*" >> "$FIXTURE_EVENTS"
@@ -773,9 +774,15 @@ esac
         .env("PATH", path)
         .env("CARGO_HOME", bin.path())
         .env("HOME", bin.path())
-        .env("PG_FAST_CHECK_SLOT_WAIT_S", "90");
+        .env("PG_FAST_CHECK_SLOT_WAIT_S", "0")
+        .env_remove("PG_FAST_CHECK_PREPARE_MILLIS");
     let output = launch.output().unwrap();
     assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("fixture preparation budget: 900000 ms"),
+        "{stderr}"
+    );
     let text = String::from_utf8(output.stdout).unwrap();
     let rows: Vec<serde_json::Value> = text
         .lines()
@@ -822,11 +829,16 @@ esac
     let timeout = launch
         .env_remove("FIXTURE_COMPILE_FAIL")
         .env("FIXTURE_COMPILE_HANG", "1")
-        .env("PG_FAST_CHECK_SLOT_WAIT_S", "2")
+        .env("PG_FAST_CHECK_SLOT_WAIT_S", "60")
+        .env("PG_FAST_CHECK_PREPARE_MILLIS", "2000")
         .output()
         .unwrap();
     assert_eq!(timeout.status.code(), Some(75), "{timeout:?}");
     let stderr = String::from_utf8_lossy(&timeout.stderr);
+    assert!(
+        stderr.contains("fixture preparation budget: 2000 ms"),
+        "{stderr}"
+    );
     let reason = stderr
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())

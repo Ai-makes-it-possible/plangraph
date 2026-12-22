@@ -6,7 +6,7 @@ const HYDROGEN: &str = "agy-gemini-4-hydrogen-high";
 
 fn leg(id: &str) -> Value {
     json!({"id": id, "harness": if id.starts_with("opencode") {"opencode"} else {"agy"},
-        "model": id, "family": pg_worker_core::review_split::required_review_leg(id).map_or("x", |leg| leg.family)})
+        "model": id, "family": pg_worker_core::review_split::review_retry_slot(id).map_or("x", |leg| leg.family)})
 }
 fn route(ids: &[&str]) -> Value {
     json!({"first_leg": leg(ids[0]), "legs": ids.iter().map(|i| leg(i)).collect::<Vec<_>>(),

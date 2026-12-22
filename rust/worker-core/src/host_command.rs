@@ -240,19 +240,44 @@ fn capture_output(
     command
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
-    run_bounded(command, timeout, window, &mut false, false, |status| {
-        Ok(Output {
-            status,
-            stdout: read_output(stdout, stdout_limit)?,
-            stderr: read_output(
-                stderr,
-                match stdout_limit {
-                    CaptureLimit::Exact(_) => CaptureLimit::Exact(1024 * 1024),
-                    other => other,
-                },
-            )?,
-        })
+    let status = run_bounded(command, timeout, window, &mut false, false, Ok).map_err(|error| {
+        if error.kind() == io::ErrorKind::TimedOut
+            && matches!(stdout_limit, CaptureLimit::Unlimited)
+        {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "{error}\nstdout:\n{}\nstderr:\n{}",
+                    timeout_tail(&stdout),
+                    timeout_tail(&stderr)
+                ),
+            )
+        } else {
+            error
+        }
+    })?;
+    Ok(Output {
+        status,
+        stdout: read_output(stdout, stdout_limit)?,
+        stderr: read_output(
+            stderr,
+            match stdout_limit {
+                CaptureLimit::Exact(_) => CaptureLimit::Exact(1024 * 1024),
+                other => other,
+            },
+        )?,
     })
+}
+
+/// Retain a bounded, scrubbed tail of each stream after terminating the timed-out group.
+fn timeout_tail(file: &File) -> String {
+    // Omit oversized streams rather than starting at an offset inside a secret.
+    file.try_clone()
+        .and_then(|file| read_output(file, CaptureLimit::Exact(4 * 1024 * 1024)))
+        .map(|bytes| {
+            crate::redact::redacted_tail(&String::from_utf8_lossy(&bytes), usize::MAX, 16 * 1024)
+        })
+        .unwrap_or_else(|error| format!("output unavailable: {error}"))
 }
 
 /// Read the command output up to its declared limit, if any.

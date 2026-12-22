@@ -59,7 +59,43 @@ pub(crate) fn prepare(
     run_id: &str,
     command: &mut Command,
 ) -> io::Result<tempfile::TempDir> {
-    use pg_worker_core::{cargo_build_target, run::record_io};
+    use pg_worker_core::cargo_build_target;
+
+    let (scratch, pin) = reserve(state, run_id)?;
+    command
+        .env_remove(cargo_build_target::BUILD_MOUNTS)
+        .envs(cargo_build_target::pinned_environment(&pin)?);
+    Ok(scratch)
+}
+
+/// Reserve and track the private target directly for a native harness.
+#[cfg(unix)]
+pub(crate) fn prepare_native(
+    state: &Path,
+    run_id: &str,
+    spec: LaunchSpec,
+    dry_run: bool,
+) -> io::Result<PreparedLaunch> {
+    let (scratch, pin) = reserve(state, run_id)?;
+    let mut launch = PreparedLaunch::from(spec);
+    launch.spec.env.extend(
+        pg_worker_core::cargo_build_target::pinned_environment(&pin)?
+            .map(|(key, value)| (key.into(), value)),
+    );
+    launch.cargo_target = handoff(state, run_id, scratch, &mut launch.spec.env, dry_run)?;
+    Ok(launch)
+}
+
+/// Create an isolated target inside the run-owned launch boundary.
+#[cfg(unix)]
+fn reserve(
+    state: &Path,
+    run_id: &str,
+) -> io::Result<(
+    tempfile::TempDir,
+    pg_worker_core::cargo_build_target::Placement,
+)> {
+    use pg_worker_core::{cargo_build_target::Placement, run::record_io};
 
     if !pg_worker_core::run::record::valid_run_id(run_id) {
         return Err(io::Error::other("invalid review run ID"));
@@ -83,10 +119,7 @@ pub(crate) fn prepare(
         .tempdir_in(boundary)?;
     let target = scratch.path().join("cargo-target");
     record_io::create_private_dir(&target)?;
-    command.env_remove(cargo_build_target::BUILD_MOUNTS).envs(
-        cargo_build_target::pinned_environment(&cargo_build_target::Placement::legacy(target))?,
-    );
-    Ok(scratch)
+    Ok((scratch, Placement::legacy(target)))
 }
 
 /// Track the rendered target until supervision begins, dropping unused and dry-run targets.
@@ -211,6 +244,35 @@ mod tests {
         let owned = private_target(&state, run_id, &env).unwrap();
         assert!(owned.reclaim_before_launch().unwrap());
         assert!(!target.exists());
+    }
+
+    /// A native review owns its private target until the launch is discarded.
+    #[test]
+    fn native_review_target_lifetime_matches_legacy_adapter_handoff() {
+        let state = tempfile::tempdir().unwrap();
+        for dry_run in [false, true] {
+            let spec = LaunchSpec {
+                argv: vec![],
+                cwd: state.path().into(),
+                env: BTreeMap::from([(TARGET.into(), "/legacy-target".into())]),
+                stdin: None,
+                prompt: None,
+                warnings: None,
+                events: None,
+                max_request_tokens: None,
+                split_inline_diff: false,
+            };
+            let launch = prepare_native(state.path(), "run-fixture", spec, dry_run).unwrap();
+            let target = std::path::PathBuf::from(&launch.spec.env[TARGET]);
+            assert_eq!(
+                launch.spec.env[TARGET],
+                launch.spec.env["CARGO_BUILD_BUILD_DIR"]
+            );
+            assert!(target.starts_with(state.path().canonicalize().unwrap()));
+            assert_eq!(target.exists(), !dry_run);
+            drop(launch);
+            assert!(!target.exists());
+        }
     }
 
     /// A relative, external, or redirected target never belongs to this review.

@@ -11,6 +11,20 @@ use std::{
 
 /// A check without a caller-specified wait may use a temporary slot, within this prep limit.
 pub(super) const DEFAULT_PREPARE_BUDGET: Duration = Duration::from_secs(900);
+pub(super) const PREPARE_MILLIS: &str = "PG_FAST_CHECK_PREPARE_MILLIS";
+
+/// Read an optional shorter preparation budget for both the parent and its check child.
+pub(super) fn preparation_budget() -> super::Result<Duration> {
+    let Some(value) = std::env::var_os(PREPARE_MILLIS) else {
+        return Ok(DEFAULT_PREPARE_BUDGET);
+    };
+    value
+        .to_str()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .filter(|budget| !budget.is_zero() && *budget <= DEFAULT_PREPARE_BUDGET)
+        .ok_or_else(|| format!("{PREPARE_MILLIS} must be whole milliseconds from 1 to 900000"))
+}
 
 /// Describe a phase using the same shape for lease, cache, compile and harness observations.
 pub(super) fn phase(
@@ -175,7 +189,8 @@ pub(super) fn prepare(
 fn preparation_timeout(label: &str) -> (Value, String) {
     (
         json!({"reason": "host_busy", "stage": "cargo_prepare", "tests_started": 0, "step": label}),
-        format!("{}: preparation timed out for {label}", super::POOL_BUSY),
+        pg_worker_core::fast_check_stamp::refusal::Refusal::PrepareTimeout
+            .diagnostic(format_args!("preparation timed out for {label}")),
     )
 }
 

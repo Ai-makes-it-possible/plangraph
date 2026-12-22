@@ -248,7 +248,10 @@ pub(crate) fn review_host_refusal(error: &ToolError) -> Option<&str> {
         .strip_prefix("unavailable: ")
         .or_else(|| message.strip_prefix("render_refused: "))
         .unwrap_or(message);
-    (reason == "not_served_on_host" || reason.starts_with("not_served_on_host:")).then_some(reason)
+    (reason == "not_served_on_host"
+        || reason.starts_with("not_served_on_host:")
+        || reason.starts_with(pg_worker_core::host_readiness::SANDBOX_UNAVAILABLE))
+    .then_some(reason)
 }
 
 /// The fallback pair over `paths` next to the runs already `started` (see `seat_fallback::cover`).
@@ -301,6 +304,7 @@ pub(crate) fn spawn(
         return placement::native_spawn(state, args);
     }
     if args.get("role").is_none_or(|role| role == "implement")
+        && !crate::muse::pinned(args)
         && (args
             .get("card")
             .and_then(|card| card.get("cwd"))
@@ -342,6 +346,13 @@ pub(crate) fn spawn(
         return crate::review_part_families::dispatch(state, args, host, runs, &plan);
     }
     if args.get("seats") == Some(&json!(true)) {
+        if plan["muse_pair_slots"].is_array()
+            || plan["review_seats"]
+                .as_array()
+                .is_some_and(|seats| seats.iter().any(crate::muse::is_muse))
+        {
+            return crate::muse::dispatch_seats(state, args, host, runs, &plan);
+        }
         return crate::seat_fallback::selected_pair(state, host, args, &plan, |seat, plan| {
             if seat.get("dry_run") == Some(&json!(true)) {
                 return runs.spawn(state, seat, host, role.clone(), plan);

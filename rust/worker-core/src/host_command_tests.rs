@@ -1,5 +1,17 @@
 use super::*;
 
+/// The timeout log redacts credentials crossing the former byte cutoff.
+#[test]
+fn timeout_tail_redacts_before_cutting_the_stream() {
+    use std::io::Write;
+    let mut stream = tempfile::tempfile().unwrap();
+    let body = "fixture-".repeat(15);
+    write!(stream, "Bearer {body}\n{}", "x".repeat(16 * 1024 - 64)).unwrap();
+    let output = timeout_tail(&stream);
+    assert!(output.contains("[REDACTED]"));
+    assert!(!output.contains("fixture-"));
+}
+
 #[test]
 fn wsl_hop_sets_path() {
     let base = ["wsl.exe", "--distribution", "Ubuntu-24.04", "--exec"];

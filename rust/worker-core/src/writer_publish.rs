@@ -152,6 +152,15 @@ pub type Lease = Option<Box<dyn std::any::Any>>;
 pub type Checks = (String, Vec<crate::fast_check_stamp::Check>);
 type Environment = Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>;
 
+/// Stage the same policy executable for fixtures that run outside a policy checkout.
+#[cfg(feature = "test-support")]
+pub fn stage_test_policy(
+    cargo: &mut Command,
+    checkout: &Path,
+) -> Result<tempfile::TempPath, String> {
+    build_policy(cargo, checkout)
+}
+
 /// Lease the host's shared Cargo target while the checkout's policy is prepared.
 pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, String> {
     #[cfg(target_os = "linux")]

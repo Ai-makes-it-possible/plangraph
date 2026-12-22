@@ -193,6 +193,14 @@ Standalone Antigravity launches use role-specific headless permissions. A
 review can use the plan-mode model's read tools, while an implementation
 receives the write permission needed for its workspace.
 
+## Route utility shadow log
+
+Routes through the spawner daemon append the live leg order, the same legs
+ranked by descending `u_core`, and whether both rankings pick the same first
+leg to `route-utility-shadow.jsonl` in the spawner state directory. Unmeasured
+legs are recorded separately. The log retains the current and one rotated
+generation. The catalog replay command and its inputs are described above.
+
 ## DeepSeek review identity (D-5641, D-5643)
 
 The `omniroute-deepseek-flash` subscription leg requests
@@ -245,8 +253,9 @@ on whole-suite runs; no test was skipped or weakened to hide those failures.
 Every Gemini Flash version is retired. Requests and stored target overrides fail
 with `gemini_flash_retired: model retired by operator order 2026-11-14; use
 agy-gemini-4-hydrogen (medium: agy-gemini-4-hydrogen-medium)`.
-D-5903 enables `agy-gemini-4-hydrogen-high` for implement after Sol and
-`agy-gemini-4-hydrogen-medium` for read-only tools review (agy plan mode) in the retired Flash slot.
+D-5903 originally used `agy-gemini-4-hydrogen-high` for implement after Sol and
+Hydrogen medium for read-only tools review. The native review selector now
+admits Hydrogen high for read-only plan mode.
 Both use subscription tier, no training on data, windows 128k/256k/1m and
 max_request_tokens 900000 from the existing agy Claude 5.5 legs (same Antigravity
 subscription and harness). `clients.build_standalone_fallback_command` uses an
@@ -259,8 +268,8 @@ reviews returned verdicts for PR #878 (three heads) and #886 that day; see
 `75c5bd2f`, Hydrogen text files). Both seats remain **unwitnessed** (rule 3.26):
 AGY emits no served-model telemetry; the runner retains `served_model` and
 `served_family` as `unwitnessed`. A declaration or successful verdict is no witness.
-Standard-tier ordering still starts at MiMo under D-5706; opt-in high review puts
-Hydrogen medium in its fixed table position after any admitted Sol/Terra seats.
+The earlier D-5706 tier order placed MiMo first for standard reviews and
+Hydrogen medium after any admitted Sol/Terra seats for opt-in high reviews.
 Terra, Ember and Fable declarations remain disabled. No Flash fallback is retained.
 Earlier reconciliation notes above describe historical behavior, not current admission.
 
@@ -341,9 +350,18 @@ When both are unavailable, Antigravity Sonnet and Opus precede the direct Claude
 subscription. For hard implementation cards, the direct subscription tries
 Sonnet xhigh before Sonnet high. A booked Codex quota remains visible as
 `codex_limited` when a Claude writer enters the plan. Reviews exclude every
-writer family regardless of the serving subscription. `opencode-go-subq-savant`
+writer family regardless of the serving subscription. The default route policy
+pauses the native Muse CLI. When the configured policy permits a role and the
+client is installed, the native spawner can offer `muse-ember-1.1` ahead of the
+corresponding OpenCode Muse legs. Authentication and quota refusals can move
+the review to the next eligible leg on the same stamped comparison. D-7192
+sets Muse Ember and SubQ Savant as the protected review seats outside every
+writer family. `opencode-go-deepseek-v4-flash` can substitute for SubQ.
+The route ranks `opencode-meta-muse-ember` (`meta/muse-ember-1.1`) after
+`opencode-go-muse-ember`. The default review tools policy excludes the Meta leg
+with `opencode_tools_denied`. `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
-routes `research` and `review` only (never `implement` or `REVIEW_REQUIRED`); cards whose
+serves research and review and participates in the D-7340 required chain. Cards whose
 estimate exceeds the `1m` window class prefer it first while smaller cards do not. Rule 3.66(f10), D-6738 and D-6787,
 route ordinary Claude heads to Hydrogen-high and use eligible smart legs for other heads.
 When the preferred smart seat is limited or its native admission slots are full, the
@@ -363,6 +381,8 @@ uses stream JSON on stdin and stdout for sandboxed implementation runs.
 Both Sonnet seats bind their review to the checked head and require test evidence
 for a passing verdict. Antigravity Sonnet runs in plan mode in a disposable
 checkout and records the served model as Anthropic.
+`plangraph routing-policy agy-argv` selects plan mode from the Antigravity
+model for standalone review launches.
 `plangraph router go-row` accepts a part only with two seats that each ACCEPT its head with a
 `FILES READ` line naming files, and the keeper reads a required-seat record without
 `FILES READ` as no seat.
@@ -382,9 +402,13 @@ invalid limit refuses that leg. Launch preparation checks the provider file agai
 passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
-After the required OpenCode seats, the standard review order prefers
-`agy-gemini-4-hydrogen-high` and then `gpt-6.2-sol-medium` in Codex. The Mimo and OpenCode legs remain
-available in their configured order, and the Argon review legs stay last. Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
+The Rust catalog projection publishes native, required and probe ranks from
+the registry. Live selection keeps the admitted route order. The Python
+planner uses the D-7192 Muse-first seat order and applies its protected
+review rules before handing the route to the native spawner.
+Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
+A retry clears the previous attempt's reviewer attribution before starting the next leg.
+The retry unit tests cover fallback order, transport retries, and seat reservations.
 A missing verdict or a diff-only acceptance cannot complete a repository review. The reviewer's family differs from the writer's (a gpt writer skips the gpt leg, a gemini writer skips argon).
 `opencode-flint-40b-free`, `opencode-big-pickle`, and `opencode-go-beam-free` are restricted
 to low-risk job routes (`low_risk_only` otherwise, never HIGH reviews). `opencode/glm-5.3-flash-free`
@@ -516,7 +540,42 @@ A card whose `sandbox` is not absent, `null` or `workspace-write` is refused wit
 
 A worker card claimed against an accepted landing-train part receives the train head in `base_sha`. A retry of the same live lease uses the pinned SHA. Ordinary claims use the phase branch tip when one is available, otherwise the configured base branch tip.
 
-Review seats per leg are bounded by `route_policy.json` `review_seat_admission`; the review route carries it as `seat_admission` and the native spawner queues seats beyond the bound: [seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md).
+## Review seat concurrency
+
+The native spawner matches the provider plan in the registry's
+`policy.review_concurrency`. OpenCode Go subscription models share a limit
+even when a promotional model name ends in `-free`. Keyless OpenCode limits
+apply per model so saturation on one model leaves other models eligible.
+The native route reports active review records in
+`seat_admission.in_use_by_provider`.
+
+When a catalog bucket fills, a queued review reserves only the first leg of
+the current route and asks the planner again at each poll. If the planner
+moves the review to another leg on the same harness, admission returns
+`seat_leg_limited` for the existing fallback path. A smart review with no
+available slot goes to the weak pair. `route_policy.json` supplies the
+queue timing and limits for legs outside the catalog rules. A contended bucket
+lock uses the remaining admission budget and returns `seat_queue_timeout` when
+it expires. Seats with a zero queue budget get up to 30 seconds to acquire the
+lock for the occupancy scan. [Seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md)
+
+Admission streams local run records under the bucket lock and reconciles stale
+supervisors before counting seats. Remote receipt mirrors do not consume local
+review capacity.
+
+## Review quota fallback
+
+When a native review hits a quota, the spawner records the refusal on the
+attempt and prefers the same upstream model at another admitted provider.
+An OpenCode Go monthly cap also makes the admitted free Muse or SubQ variant
+eligible for priority. Further attempts skip the capped Go subscription
+models and use the remaining admitted legs in route order.
+The chosen leg records the effective catalog ceilings in `review_limits`, even
+when a quota refusal sent the run to a fallback.
+A review already bound to an isolated checkout keeps its pinned head across
+fallbacks and same-leg retries. Each attempt gets a fresh clone from the
+source checkout and completion verifies the attempt's clone.
+The journal records the start of an attempt even when it exits on the first poll.
 
 ## Planner pack order
 

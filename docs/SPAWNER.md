@@ -73,8 +73,9 @@ family to a single owner. A route with fewer than two eligible families refuses
 before booking, and a failed seat in the initial group prevents approval.
 
 A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)).
+An expired local fast-check deadline keeps the tested head and records an unavailable gate.
 The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check. Standalone native preflight uses the mount settings carried by its request when it has no launcher pin.
-The writer passes its previous named fast-check failures to that host for replay before the affected suite and retries on its own host when the remote check times out under load.
+The writer passes its previous named fast-check failures to that host for replay before the affected suite. It can switch once to its eligible writer host when the remote lacks Cargo capacity or times out during preparation.
 
 Python spawn identity removes repeated copies of the same project prefix before launching (for example, `demo:demo:KEY` becomes `demo:KEY`); other colon-qualified IDs remain intact. Record-derived completion SHAs must be exactly 40 hex characters, without trailing newlines; malformed heads refuse immediately rather than entering the persistence retry budget.
 The `evidence.json` manual path also refuses any supplied `item_key` or `key` that differs from `--key`, including null or conflicting aliases, before reading reviewer tokens or posting. Missing-seat events are deduplicated against launch events and remain persisted on dry runs and queue refusals.
@@ -126,8 +127,11 @@ Native Codex writers and reviews with a `diff_ref` compare ready hosts. A review
 when its explicit cwd names the diff source. An enabled registry worker then checks
 freshness and launches from a disposable checkout at the reviewed head with no Git remotes.
 Native reviews that need a private freshness proof stay on the owning writer's host.
-Each candidate must meet its memory floor and role reservation. The most free RAM above
-the floor wins, with `placement_fallback` hosts considered after the ready workers.
+Legacy overflow checks the memory floor and role reservation, considers ready workers before
+`placement_fallback` hosts, and ranks by free RAM above the floor. A healthy local shortcut
+can precede comparison. Local admission uses a bounded memory queue when its launch mode
+allows it. The Rust fleet session launcher checks memory and disk for an explicit host and
+compares live CPU headroom and pressure for automatic worker placement.
 A host whose `roles` list no development role, or whose `max_runs` is zero,
 orchestrates: it takes an implement, review, research, judge or check role only
 after every connected worker refuses. That local fallback is recorded with
@@ -173,6 +177,12 @@ An implement run can place an explicit cwd on a ready registry worker when the c
 ### Installed run queries
 
 See [installed spawner run queries](operations/spawner-run-queries.md) for the launcher, owner receipts, bounded waits, and the release fixture.
+
+`pg-spawnd writer start` and `pg-spawnd seat start` launch a plan-order part from a prepared card and prompt.
+See [remote placement](operations/spawner-remote-placement.md#start-a-writer-or-review-seats) for required card fields and exact-head binding.
+
+Native review routing reads seat order, concurrency and fallback policy from the registry.
+See [review seat concurrency](routing.md#review-seat-concurrency), [launch isolation](lean-review-harness.md), and [native receipts](native-codex-writer.md).
 
 A queued admission is rechecked for cancellation before placement, removed when a host accepts it, and finalized as failed if admission raises an exception. A native writer waiting for a build host records each worker refusal in its queue entry.
 An acceptance needs a `FILES READ:` line naming an opened repository file. Missing file evidence advances to the next leg in the same run, as do quota refusals, including zero-exit CLI refusals. `--no-fallthrough` stops after the failed leg and retains its reason. See [review quota fallthrough](review-quota-fallthrough.md).
@@ -257,9 +267,9 @@ chosen leg, served model/family with witness kind (a structured claude `system/i
 attempts with provider stop details, job id, pid, and stdout tail. The watchdog recovers the host lifecycle journal before delivering one Keeper attempt per terminal run ID, including runs without a routed leg. Fleet sessions and hand-run harnesses register with the same journal. See [daily attempt coverage](stall-watchdog.md#daily-attempt-coverage) for fleet-wide reporting. Rust review seat evidence exports `tested` from the standalone `TESTS:` report.
 These records are the only source for `--review-of`; unknown ids refuse. Supervisors start in their own systemd user scope (`cli.scope_argv`; `PLANGRAPH_SUPERVISOR_SCOPE=0` opts out) so a caller's handoff does not end the run, and record `supervisor_pid`; a gone supervisor whose record holds the child's exit keeps that real exit instead of `orphaned`; a route refusal keeps its skip list in `skipped`, not `error`. A run is settled when its saved record has `ended`; `spawn --wait` and `wait RUN_ID` both exit by that record (completed 0; failed, refused, stopped and cancelled the nonzero `exit_code`, else 1) and a bounded spawn returns the running acknowledgement only for `--wait 0` or when the bound ends first. The supervisor reloads the exact saved run (the `run_id` the refusal exception carries), logs one `SPAWN <run> <STATUS>` line (`ALERT` when refused) and sends no second notification: a forwarded native refusal (`origin_receipt`) is announced by the target host only. Linux supervisors record their process start-time token; non-Linux supervisor startup skips the `/proc` import and lookup. POSIX orphan checks attempt the `/proc` lookup when a recorded start-time token is present, even on non-Linux hosts. A reused supervisor pid ends the run as `orphaned` before signaling; matching or unreadable start-time evidence retains the POSIX missing-process check (permission denied means alive). Windows orphan checks return before importing process-stat helpers or signaling.
 
-The local supervisor scan also settles Linux `affected-tests` records using
-the runner PID and its recorded start tick. These records do not represent
-writer or reviewer seats.
+The local supervisor scan marks standalone Linux `affected-tests` records
+`failed` with reason `orphaned` when the runner PID and start tick prove the
+original process exited. These records have no separate supervisor or seat.
 
 A dry run records its plan or refusal without publishing a completion.
 A Keeper seat admission refusal includes the HTTP status and masked error.
@@ -312,22 +322,19 @@ refuse binary evidence, including raw Git binary patches. An inline-only seat
 also refuses an oversized patch line and names the file. Inline prompts obey
 the request limit after applying the card's paths, escaping the patch and
 adding context.
-Eligible repository-tool reviews with no split request read their pinned checkout. An inline
-attachment uses the request cap of the prepared launch.
+Eligible repository-tool reviews read their pinned checkout when the diff fits the leg's
+limits. An oversized diff is split even if the card leaves `review_parts` off.
+An inline attachment uses the request cap of the prepared launch.
 
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
 saves attempt identities before launch and keeps a usable verdict for each part.
-The review client previews the supervisor's route through `pg-spawnd review-route`; its Unix
-fixture hosts the socket in a private `plangraph` directory under `XDG_RUNTIME_DIR` and checks
-that the client calls `plangraph_agent_route` and returns the route the supervisor supplied.
-Paired native launches use the compatibility slot allocator. Each slot owns its spare families
-and records a refusal once its launch options run out. The receipt names the current attempt's
-leg and canonical family, also after a retry, keeps the slot's original family reservation, and
-leaves the other slot's run and outcome unchanged.
-The shared split-review client sends its pinned request to `pg-spawnd review-parts`
-on standard input and passes the supervisor diagnostic to the caller.
-It reads patch entries in one Git diff and keeps each rename with both paths.
+The Unix fixture verifies that `pg-spawnd review-route` calls `plangraph_agent_route` through a private socket under `XDG_RUNTIME_DIR/plangraph` and returns the supervisor's route.
+Ordinary paired native launches use the compatibility slot allocator. Each slot owns its spare families and records a refusal if it exhausts them.
+The receipt records the current leg and canonical family after a retry and preserves both slots' family reservations and the peer's run and outcome.
+The shared split-review client sends its pinned request to `pg-spawnd review-parts` on standard input and returns supervisor diagnostics.
+An expired supervisor deadline defers the native batch review. The client reads patch entries in one Git diff and keeps both paths for each rename.
+Native Muse routing excludes its registered model ID from reviewer eligibility when it appears in a Writer trailer. An explicit Muse writer checkout must be an existing absolute directory.
 Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.
 Live dispatch uses the selected legs' limits. Each seat receives its assigned
@@ -353,7 +360,9 @@ Writer trailer leaves the part eligible for another attempt.
 The group ends with the launch error after three consecutive launch failures
 outside parameter validation. Adapter exits report the last line of the first
 8 KiB of stderr. Joint integration scopes honor requested paths, with one
-90-second budget for index, text and dependency lookups.
+90-second budget for index, text and dependency lookups. With no discovered
+contract edges, these scopes bind the changed files so each integration review
+can provide file citations for its exact scope.
 Concurrent dispatches wait for a contended leg lock within the seat admission
 budget. Routes with seat queueing disabled allow 30 seconds for the lock.
 Binary files and files above the inline byte limit receive their own
@@ -615,53 +624,45 @@ so `tools/hooks/bash_guard.py` denies every non-resume `claude --bg` /
 The Rust fleet launcher's `--respawn` with positional `writer-NNNN` or `--session writer-NNNN` requires a saved record on the selected host for the exact writer name and worktree. Forwarded dry runs check that same destination record.
 The launcher passes the saved ID and name to the harness and retains the ID when a successful resume returns none.
 
-Cancellation waits for an in-flight worktree creation thread before returning;
-new unlaunched attempts are removed, and normal Git branch deletion removes the
-new lane only when it is unoccupied and merged into the fetched origin/main.
-Continuation evidence remains protected from automatic removal.
-
-Launch-admission refusals apply the same safe branch cleanup to owned new
-attempts, so a named lane can retry after origin advances during creation.
+Cancellation waits for in-flight worktree creation and removes unlaunched new attempts.
+Normal Git branch deletion removes a new lane only when it is unoccupied and merged into fetched
+`origin/main`. Launch-admission refusals apply the same cleanup to owned new attempts so named
+lanes can retry after origin advances during creation. Automatic cleanup preserves continuation evidence.
 
 Spawner startup checkout identity reads decode Git output explicitly as UTF-8 with replacement for invalid bytes, matching the other spawner subprocess reads; the Python compatibility callers of Rust commands decode their output the same way.
 
 Gemini Flash retirement (operator 2026-11-14): all versions and effort variants
 are refused with `gemini_flash_retired` before dispatch, including card targets,
 CLI overrides and MCP requests. The model list filters retired rows even from
-older databases. D-5903 enables Hydrogen high for implement after Sol and medium for read-only tools review (agy plan mode).
-Both inherit the agy Claude capability bounds and remain unwitnessed: AGY emits no served-model telemetry.
+older databases. Hydrogen high serves implementation and admitted native agy reviews in read-only plan mode.
+Hydrogen reviews are unwitnessed because AGY emits no served-model telemetry for them.
 Historical records remain readable; the retired benchmark model row exists only
 for benchmark foreign keys and never appears in the model list.
 Native Codex writer and review worker placement: [run contract](native-codex-writer.md). Before checking a head, the native writer rebases it onto advancing main. A conflict keeps the original head and gives its owning review the base recorded at admission. An orchestration-only flag in either the host registry or placement policy excludes the host from build-capable review admission. Admission refuses missing cargo/git/codex with `tool_missing` and failed workspace-write startup with `sandbox_unavailable`; admission uses the shared harness PATH fallback before resolving tools, and the writer and final gates reuse the recorded effective PATH. Inline-only native reviews receive shared item context and the inline change. Tools-capable reviews also receive the original writer brief and repository instructions. See [host tools](host-tools.md) for the shared compiler cache and [disk admission](operations/spawner-disk-admission.md) for its host-configured cap. Native Codex review launches resolve `PLANGRAPH_CODEX_BIN`, the user install, then PATH. Missing clients return exit 10 with `REVIEW <tag> FAIL client_missing <path searched>`. A native writer turn that hits the Codex usage limit ends the run at once (exit 11, result `QUOTA`, status `QUOTA <reset>`): booked with `quota-result --harness codex`. Review fix commits stay in their worktree until the fix turn completes. `overflow.native_spawn` (the launch boundary of MCP, CLI and a forwarded target) calls `pg-spawnd lane-admit` against the state of the host that runs the writer and refuses an item key a live writer run there holds (status not released by the shared ownership rule, `stopped`, `limited`, `needs_input`, `orphaned` and surviving processes included; the key is the typed `items[].key` of a versioned batch, the statement lines of a plain brief, or a card key, `PLANGRAPH_SPAWN_ITEM` included), naming the run, with reason `lane_collision`. A run record whose liveness cannot be decided (unreadable, not an object, missing or unknown status or role) refuses every keyed launch with reason `lane_unreadable`; more than 50 keys refuse as `lane_too_many_keys`. Only that verb sets `lane_admitted`, which makes the run's `item_keys` its whole membership. The verb first refuses a `push_ref`, effort or review override the supervisor would refuse. A queued launch has its options checked and its keys admitted before its `queued` record is saved (the record carries the admitted keys) and is checked again at launch; a target host's lane refusal keeps its reason and holder through forwarding and into the final refusal when no host accepts. Check only: concurrent dispatches and `resume` are not covered. A fix-round resume prompt accepts literal `\0` text and rejects a NUL byte before invoking the transport.
 
 Implement and native writer cards with an explicit batch roster pass through `plangraph batch admit` before placement (see [writer feeder](writer-feeder.md#batch-roster-admission)).
-Native agy CLI reviews (D-6054) use a disposable `git clone --shared` at the
-stamped HEAD with origin removed. Commands are pre-approved inside that checkout
-so headless plan mode can inspect callers and run bounded tests without a
-permission prompt. This is checkout isolation, not a command security sandbox.
-The original checkout remains the provenance source and is rechecked when the
-review ends. The clone lives through completion and quota fallthrough setup.
-If the supervisor reports surviving processes, it keeps the clone registered
-as live until the process group drains, then removes it and records completion.
-Empty or whitespace-only agy responses produce an explicit
-`VERDICT: FAIL` with available tool frames and stderr diagnostics; they never
-gain a served-model witness or count as a passing seat. No empty-output retry
-can replace the required repository-access review.
+Native agy CLI reviews (D-6054) use a disposable `git clone --shared` at stamped HEAD with origin
+removed. Pre-approved commands have checkout isolation only and let headless plan mode inspect callers
+and run bounded tests without permission prompts. The original checkout supplies provenance and is
+rechecked at completion. The clone lasts through completion and quota fallthrough setup. If processes
+survive, the supervisor keeps the clone registered as live until the process group drains, then
+removes it and records completion. Empty or whitespace-only agy output gives `VERDICT: FAIL` with
+available tool frames and stderr diagnostics, without a served-model witness or seat pass. An
+empty-output retry cannot satisfy the required repository-access review.
 
 Review hard walls default to 25 minutes and implement/fix to 90 minutes; progressing runs retain these prior budgets (`opencode-go-subq-savant` raises the stall/max watchdog thresholds to 60/90 minutes for long-context first tokens). Daily-cap and `HTTP 429` refusals book via the standard leg-state store and fall through to the next eligible leg. Read-only git status/diff/log and GitHub run/status polling do not count as tool loops. Queue expiry preserves records owned by live or unobservable supervisors.
 
 Every emitted context pack includes this rule within its size cap: new code is Rust with Rust tests; no new Python or shell file; an allowlist line needs an operator D-id. The planner brief template carries the same rule (D-5912).
 
-Review routes use rule 3.66(f10) for eligible ordinary heads and D-6652 for its protected and separate GPT-head paths. An unpinned native review starts the complete weak pair if its preferred smart reservation is full. If a smart run and its alternates return no verdict, the original run records the replacement group and its child run IDs in `seat_fallback`. The Python detached supervisor keeps its original task alive through fallback and writes both replacement run IDs to the original seat group. Waiting parents read the same finalized group receipt before reporting its effective seats. Implement keeps Codex first; Sonnet high (xhigh for a `hard` card) is routed only while Codex is limited, run record `route_reason: codex_limited`. CLI quota responses retain the harness and card account. Antigravity quota keys use agy:<model> without effort and each model resets independently, including for account-scoped quota reports. Route JSON exposes all three agy_quota_states with reset_at evidence and the last probe attempt. Rust Git fixtures isolate inherited hook redirects, keep repositories in temp directories, and guard source config plus fixture-owned registrations. Rust review kinds `agy-cli` and `claude-cli` select admitted review legs; Python MCP rejects these native kinds. Hydrogen and Argon use agy plan mode with preallowed read tools. Hydrogen reviews start with a private AGY home containing only account state, so global MCP configuration cannot delay startup. Writer aliases (codex, gpt/openai) share review.family.writer_key across route, spawn admission and seats; registered leg/model families take precedence. Unknown writers fail with accepted names. Python seats and native initial/quota-retry launches carry the resolved gateway family (gpt for OpenAI) in X-OmniRoute-Author-Model and X-OmniRoute-Exclude-Family; missing or placeholder writers refuse launch. The resolved writer families are excluded. Every run record carries `harness`, `harness_version`, `harness_fallback` and `host` (written at launch; `unknown` when unreadable), and `spawn harness-report [--hours 24]` lists runs, failures and no-verdict reviews per harness (details: routing.md, own harness first). MiMo Pro follows Hydrogen-high for exact GPT-head diffs with the [bounded repository review tools](operations/spawner-mimo-seats.md#mimo-pro-inline-reviews).
+Review routes use rule 3.66(f10) for eligible ordinary heads and D-6652 for its protected and separate GPT-head paths. An unpinned native review starts the complete weak pair if its preferred smart reservation is full. If a smart run and its alternates return no verdict, the original run records the replacement group and its child run IDs in `seat_fallback`. The Python detached supervisor keeps its original task alive through fallback and writes both replacement run IDs to the original seat group. Waiting parents read the same finalized group receipt before reporting its effective seats. Implement keeps Codex first; Sonnet high (xhigh for a `hard` card) is routed only while Codex is limited, run record `route_reason: codex_limited`. CLI quota responses retain the harness and card account. Antigravity quota keys use agy:<model> without effort and each model resets independently, including for account-scoped quota reports. Route JSON exposes all three agy_quota_states with reset_at evidence and the last probe attempt. Rust Git fixtures isolate inherited hook redirects, keep repositories in temp directories, and guard source config plus fixture-owned registrations. Rust review kinds `agy-cli` and `claude-cli` select admitted review legs; Python MCP rejects these native kinds. Hydrogen high uses agy plan mode with preallowed read tools. The native review route filters retired Argon legs before launch. Hydrogen reviews start with a private AGY home containing only account state, so global MCP configuration cannot delay startup. Writer aliases (codex, gpt/openai) share review.family.writer_key across route, spawn admission and seats; registered leg/model families take precedence. Unknown writers fail with accepted names. Python seats and native initial/quota-retry launches carry the resolved gateway family (gpt for OpenAI) in X-OmniRoute-Author-Model and X-OmniRoute-Exclude-Family; missing or placeholder writers refuse launch. The resolved writer families are excluded. Every run record carries `harness`, `harness_version`, `harness_fallback` and `host` (written at launch; `unknown` when unreadable), and `spawn harness-report [--hours 24]` lists runs, failures and no-verdict reviews per harness (details: routing.md, own harness first). MiMo Pro follows Hydrogen-high for exact GPT-head diffs with the [bounded repository review tools](operations/spawner-mimo-seats.md#mimo-pro-inline-reviews).
 Sonnet uses Claude restricted review tools and high effort. The seat receives the bound diff and can use Read, Grep and Glob. Sandboxed Bash allows scoped pytest, crate-level Cargo tests and fast checks in the review checkout. A counted pass needs a standalone `TESTS:` report with the command and its summary. When the host sandbox is unavailable, the run records `sandbox_unavailable` and retains file tools. CLI reviews require a clean checkout and an exact HEAD fast-checks stamp. Rust binds the review verdict and findings to the checked head. Agy keeps the selected model as request metadata and reports the served model as unwitnessed when authenticated telemetry is unavailable. Claude must report a single Sonnet model for CLI-reported provenance. Repository HEAD and tracked cleanliness are rechecked at completion. Failed/quota streams never count. When tests share a Cargo target across worktrees, verify that `CARGO_BIN_EXE_pg-spawnd` belongs to the intended revision: a stale main executable can reject branch-only CLI kinds or misinterpret checkout diff_ref. A controlled main/branch comparison reproduced stale executable and unit-test inventory reuse. Use the inherited host shared Cargo target; private diagnostic targets are forbidden. See [disk admission and cleanup](operations/spawner-disk-admission.md) for leases and target limits. The Unix keeper integration uses production modules with stdlib setup; its direct Python inputs in `tools/ci_select.py` select Rust CI. The writer-family regression imports the checkout's table through the Rust test helper. Record/provenance assertions also run on Windows. Initial launch and quota fallthrough share Rust review preparation: select transport before interpreting diff_ref. CLI checkout refs avoid the inline SHA validator; inline-only legs retain strict validation. Each native CLI retry requires the same stamped HEAD. Keeper counts the final serving attempt after quota refusals, preserving cli_reported trust for Sonnet. Native CLI reviews use card.cwd or legacy diff_ref.repo, then the daemon checkout if neither is supplied. Symbolic diff heads resolve there and must equal its stamped HEAD. Rust paired fallback follows the [required review seat chain](routing.md#required-review-seat-chain).
 
 A review card can request pre-launch Rust test evidence with `expected_test` containing `package`, `binary_id` and `test_name`. Admission requires the normal green stamp and verifies the clean isolated checkout at the review head before and after nextest. It checks the inventory for one runnable exact match and verifies one passing case in a report written for this attempt. The run record stores the head, tuple, count and timings in `review_check_receipt`. Retry uses the original tuple and head with a fresh report. A dry run validates the tuple without running nextest.
 
-Seat-pool cleanup tests create their initial commit with Git plumbing in an
-isolated fixture environment, without signing, hooks, index updates or automatic
-maintenance. Fixture Git failures retain stderr; Windows fixture subprocesses
-use CREATE_NO_WINDOW. The cache-survival assertion also runs in a 50-iteration
-stress test. Windows CI and recorded reruns provide platform evidence.
+Seat-pool cleanup tests create the initial commit with Git plumbing in isolated fixtures, with
+signing, hooks, index updates and automatic maintenance disabled. Git failures retain stderr.
+Windows fixture subprocesses use `CREATE_NO_WINDOW`. The cache-survival assertion also runs
+in a 50-iteration stress test. Windows CI and recorded reruns provide platform evidence.
 
 Native writer progress admission: [run contract](native-writer-progress-admission.md). Restart reclaims a pre-launch slot only with proven owner death, a matching queued record and evidence that no launch scope started. The Linux supervisor writes sampled `peak_rss_mb` and `cpu_seconds` to the terminal run record when measurements are available. The `plangraph_agent_health` tool reports the serve daemon's sampled `rss` and `rss_over_cap` through one dispatcher for daemon and standalone requests; tests that dispatch tools without a daemon pass no sample. Review seat admission per leg: [seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md). Disk floor guards, allocated Cargo cap accounting and cleanup-before-refusal: [disk admission](operations/spawner-disk-admission.md).
 
