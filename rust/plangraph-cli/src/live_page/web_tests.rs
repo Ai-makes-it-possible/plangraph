@@ -5,9 +5,9 @@ use std::{cell::RefCell, os::unix::fs::symlink};
 #[path = "../../../test_support/jail.rs"]
 mod host;
 #[path = "web_stub_tests.rs"]
-mod stubs;
+pub(in crate::live_page) mod stubs;
 use host::jail_starts;
-use stubs::{install_npm, NPM, SPAWND};
+use stubs::{install_npm, make_read_only, open_folder, NPM, SPAWND};
 
 #[path = "web_build_tests.rs"]
 mod build;

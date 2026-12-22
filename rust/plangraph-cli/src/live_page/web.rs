@@ -277,4 +277,4 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
 
 #[cfg(test)]
 #[path = "web_tests.rs"]
-mod tests;
+pub(super) mod tests;

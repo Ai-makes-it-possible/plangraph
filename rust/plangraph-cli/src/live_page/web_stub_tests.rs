@@ -1,6 +1,20 @@
-//! The stand-ins for the programs the publisher starts.
+//! The stand-ins for the programs the publisher starts, and the folder modes of its tests.
 
-use std::{fs, os::unix::fs::symlink, path::Path};
+use std::{
+    fs,
+    os::unix::fs::{symlink, PermissionsExt},
+    path::Path,
+};
+
+/// Give the owner all rights on a folder.
+pub(crate) fn open_folder(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// Take the right to write into a folder away.
+pub(crate) fn make_read_only(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o500)).unwrap();
+}
 
 /// Stands in for npm on PATH. The files of the ui/ fixture steer it; it names the bundle by its
 /// content, as the real build does. It keeps its records in its package cache.

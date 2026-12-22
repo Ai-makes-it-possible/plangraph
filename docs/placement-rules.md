@@ -432,3 +432,9 @@ An explicit fixture request with no assigned keys uses the same root to find
 the checkout interpreter. Only requests with assigned keys need a pinned tree.
 An invalid launch roster or unavailable trusted tree refuses the request
 before host selection or lane admission.
+
+## Home folders
+
+The worker library's `user_database` module reads home folders from the host's user
+database: a named user's for the shared Cargo cache path, and the publisher's own
+account's for the jail of its interface build.

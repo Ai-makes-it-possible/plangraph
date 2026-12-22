@@ -73,7 +73,7 @@ pub(super) fn sweep(bwrap: &Path, cache: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::live_page::web::tests::stubs::{make_read_only, open_folder};
 
     #[test]
     fn a_folder_of_another_account_is_refused() {
@@ -94,9 +94,9 @@ mod tests {
         );
         let parent = scratch.path().join("parent");
         fs::create_dir_all(parent.join("open")).unwrap();
-        fs::set_permissions(&parent, fs::Permissions::from_mode(0o500)).unwrap();
+        make_read_only(&parent);
         let outcome = discard(&bwrap, &parent.join("open"));
-        fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+        open_folder(&parent);
         assert_eq!(
             outcome.unwrap_err().to_string(),
             "the folder cannot be removed (permission denied); \

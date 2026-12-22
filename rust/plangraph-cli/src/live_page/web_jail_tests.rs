@@ -17,7 +17,7 @@ fn with_bwrap(site: &Fixture, name: &str) -> Web {
 fn outside(site: &Fixture) -> PathBuf {
     let path = site.path("outside");
     fs::create_dir(&path).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o500)).unwrap();
+    make_read_only(&path);
     path
 }
 
@@ -176,7 +176,7 @@ fn rights_are_given_back_only_inside_the_jail() {
     assert_eq!(site.publish_with(&web, "one"), 0);
     assert_eq!(site.served("plan.json").unwrap(), plan("one"));
     let kept = mode(&sealed);
-    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o700)).unwrap();
+    open_folder(&sealed);
     assert_eq!(kept, 0, "without the jail nothing is given back");
     let rights = &starts(&site)[0];
     let folder = left.display();
@@ -226,8 +226,11 @@ fn a_linked_npm_folder_is_refused_as_a_fault_of_the_host() {
 #[test]
 fn a_node_outside_the_installation_and_usr_is_refused() {
     let mut site = Fixture::new();
-    site.write("stray/node", "#!/bin/sh\n");
-    fs::set_permissions(site.path("stray/node"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir(site.path("stray")).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        site.path("stray/node"),
+        "#!/bin/sh\n",
+    );
     let path = ["stray", "node/bin"].map(|name| site.path(name).display().to_string());
     site.env.insert(
         "PATH".into(),
@@ -377,7 +380,7 @@ fn a_folder_the_jail_cannot_open_is_reported_with_the_jails_reason() {
     pg_worker_core::executable_test_support::write_executable(site.path("broken-bwrap"), BROKEN);
     let web = with_bwrap(&site, "broken-bwrap");
     let code = site.publish_with(&web, "one");
-    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o700)).unwrap();
+    open_folder(&sealed);
     assert_eq!(code, 1);
     assert!(!site.path("private/web-builds/failed").exists());
     let alert = &site.alerts()[0];
