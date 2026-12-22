@@ -12,6 +12,8 @@ const USAGE: &str =
     "usage: plangraph review --gate --repo <path> --head <sha> [--base origin/main] \
 [--families 2] [--max-fix-lines 300] [--post-status <owner/repo>]";
 
+const MAX_FIX_LINES: u64 = 300;
+
 /// The reviewed ancestor a head passes on.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Pass {
@@ -257,13 +259,21 @@ fn check(
     })
 }
 
+/// The reviewed head (this one or an ancestor) whose stored approval passes `head` against
+/// `base`, with one reviewer family outside the writers.
+pub(crate) fn approved(repo: &Path, head: &str, base: &str) -> Option<String> {
+    check(repo, head, base, 1, MAX_FIX_LINES)
+        .ok()
+        .map(|pass| pass.reviewed)
+}
+
 fn parse(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
         repo: PathBuf::from("."),
         head: String::new(),
         base: "origin/main".into(),
         families: 2,
-        max_fix_lines: 300,
+        max_fix_lines: MAX_FIX_LINES,
         post_status: None,
     };
     let mut rest = args;

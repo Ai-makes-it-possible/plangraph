@@ -71,6 +71,9 @@ That command recomputes classification and checks the coordinates and always-on 
 existing `plangraph ci gate` command. A failed build or verdict from a base with the new command fails the gate.
 PR commit trailers are checked in `new-code-lang` with a fallback in `ci-gate`.
 
+The tests of `plangraph pull-requests` embed `deploy/systemd/plangraph-pull-requests.service` and its `.timer`,
+so both units are registered inputs and a change to one of them selects Rust.
+
 ### Event-based suite selection
 
 For a same-repository pull request targeting the default branch, `select`

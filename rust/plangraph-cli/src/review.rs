@@ -22,13 +22,13 @@ mod dispatch;
 #[path = "review_fallback.rs"]
 mod fallback;
 #[path = "review_gate.rs"]
-mod gate;
+pub(crate) mod gate;
 #[path = "review_no_verdict.rs"]
 mod no_verdict;
 #[path = "review_outcome.rs"]
 mod outcome;
 #[path = "review_part_report.rs"]
-mod part_report;
+pub(crate) mod part_report;
 use dispatch::{all_seats_passed, recover_initial_dispatch, spawn_one_seat};
 use outcome::print_seat;
 
