@@ -17,12 +17,12 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 
 ## Paths
 
-| Request | Body | Success |
+| Request below `/next/api/` | Body | Success |
 | --- | --- | --- |
-| `GET /next/api/state` | | `{can_write, login, answers: {key: {options, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}` |
-| `POST /next/api/answer` | `{request_id, key, options, text, replaces, shown}` | `{saved: true, value: {options, text}, login, at, seq, to, delivery}` |
-| `POST /next/api/order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
-| `POST /next/api/undo` | `{request_id, replaces}` | as for the order |
+| `GET state` | | `{can_write, login, answers: {key: {options, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}` |
+| `POST answer` | `{request_id, key, options, text, replaces, shown}` | `{saved: true, value: {options, text}, login, at, seq, to, delivery}` |
+| `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
+| `POST undo` | `{request_id, replaces}` | as for the order |
 
 The service takes one write at a time, so a repeat waits for the request it repeats; run one service per keeper.
 
