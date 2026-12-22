@@ -48,8 +48,14 @@ impl Host {
 
     /// Write the stat line of `pid` as the process now holding it.
     fn stat(&mut self, pid: u32, parent: u32, nice: i32, start: u32, command: &str) {
-        let zeros = "0 ".repeat(14);
-        let line = format!("{pid} ({command}) S {parent} {zeros}{nice} 0 0 {start}");
+        self.line(pid, parent, nice, start, command, libc::SCHED_OTHER);
+    }
+
+    /// Fields 1 to 41 of a stat line, the last one the scheduling policy.
+    fn line(&mut self, pid: u32, parent: u32, nice: i32, start: u32, command: &str, policy: i32) {
+        let (before, after) = ("0 ".repeat(14), "0 ".repeat(18));
+        let line =
+            format!("{pid} ({command}) S {parent} {before}{nice} 0 0 {start} {after}{policy}");
         self.probe.file(format!("/proc/{pid}/stat"), 1, 0, line);
     }
 
@@ -144,6 +150,31 @@ fn a_running_run_is_reported_with_its_run_id_for_itself_and_its_descendants() {
                 "run run-c stands above agent priority: codex (pid 31, nice 10, io none 0)"
             ),
         ]
+    );
+}
+
+#[test]
+fn a_realtime_or_deadline_task_is_above_agent_priority_whatever_its_nice_value() {
+    let mut host = Host::new();
+    host.record("run-a", &spawned("run-a", 11));
+    host.process(11, 1, 10, LOWERED, "node");
+    for (pid, command, policy) in [
+        (12, "fifo", libc::SCHED_FIFO),
+        (13, "rr", libc::SCHED_RR),
+        (14, "deadline", libc::SCHED_DEADLINE),
+        (15, "batch", libc::SCHED_BATCH),
+    ] {
+        host.process(pid, 11, 10, LOWERED, command);
+        host.line(pid, 11, 10, pid * 100, command, policy);
+    }
+    assert_eq!(
+        found(&host.observe()),
+        [(
+            "run-a",
+            "run run-a stands above agent priority: fifo (pid 12, nice -20, io best-effort 7), \
+             rr (pid 13, nice -20, io best-effort 7), \
+             deadline (pid 14, nice -20, io best-effort 7)"
+        )]
     );
 }
 

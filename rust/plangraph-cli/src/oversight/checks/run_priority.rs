@@ -31,7 +31,11 @@ mod linux {
         run::group_unix::{parse_stat, scope_members},
     };
     use serde_json::{json, Value};
-    use std::{collections::BTreeSet, ffi::c_long, path::Path};
+    use std::{
+        collections::BTreeSet,
+        ffi::{c_int, c_long},
+        path::Path,
+    };
 
     /// The process a running record names and its start time. A fleet session is interactive.
     fn identity(record: &Value) -> Option<(u32, u64)> {
@@ -59,11 +63,16 @@ mod linux {
         let (state, _, start) = parse_stat(stat)?;
         let (head, fields) = stat.rsplit_once(')')?;
         let mut fields = fields.split_whitespace();
+        // Fields 4, 19 and 41 of the line; the state after the name is field 3.
+        let parent = fields.nth(1)?.parse().ok()?;
+        let nice = fields.nth(14)?.parse().ok()?;
+        let policy: c_int = fields.nth(21)?.parse().ok()?;
+        // A realtime or deadline task's nice value does not count: it is listed as -20.
+        let realtime = [libc::SCHED_FIFO, libc::SCHED_RR, libc::SCHED_DEADLINE].contains(&policy);
         Some(Line {
             state,
-            // Fields 4 and 19 of the line; the state after the name is field 3.
-            parent: fields.nth(1)?.parse().ok()?,
-            nice: fields.nth(14)?.parse().ok()?,
+            parent,
+            nice: if realtime { -20 } else { nice },
             start,
             command: head.split_once('(')?.1.to_owned(),
         })
@@ -142,6 +151,7 @@ mod linux {
             };
             let belongs = match parent {
                 None => found.line.start == start,
+                // Limit: a child a subreaper adopted since `ps` listed it is missed this pass.
                 Some(parent) => found.line.parent == parent,
             };
             if belongs && seen.insert(pid) {
