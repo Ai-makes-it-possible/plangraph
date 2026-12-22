@@ -1,0 +1,76 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-INCIDENT-ON-DONE-ITEM-CREATES-REGRESSION-CHILD": {
+      "outcome": "Record an incident against a done keeper item on a linked open regression item while leaving the original done.",
+      "read_set": [
+        "src/plangraph/keeper/store_cards.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/events.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/cli_verbs.py",
+        "rust/plangraph-cli/src/ci_watch/keeper/incident.rs",
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/store.py",
+        "docs/SPEC.md",
+        "src/plangraph/views.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
+        "docs/contract/keeper-contract-v1.json",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py",
+        "docs/contract/keeper-contract-v1-routes.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/incident.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/keeper_as/incident.rs",
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper/incident.rs",
+        "rust/plangraph-cli/tests/keeper_incident.rs",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/KEEPER.md",
+        "capabilities.toml",
+        "changelog.d/keeper-incident-on-done-item-creates-regression-child.md",
+        "docs-map.d/<keeper-incident-rs-fragment>.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "docs/contract/keeper-contract-v1.json",
+        "CONTRIBUTING.md",
+        "docs/keeper-operations.md",
+        "docs/site-config.md"
+      ],
+      "exports": [
+        "POST /v1/incident",
+        "plangraph keeper --as l1 incident",
+        "regression_of",
+        "X1 done_incident_creates_open_linked_regression (rust/plangraph-cli/tests/keeper_incident.rs; new)",
+        "X2 second_incident_appends_to_open_regression (rust/plangraph-cli/tests/keeper_incident.rs; new)",
+        "X3 closed_regression_allocates_new_suffix (rust/plangraph-cli/tests/keeper_incident.rs; new)",
+        "X4 concurrent_done_incidents_converge (rust/plangraph-cli/tests/keeper_incident.rs; new)",
+        "X5 incident_preserves_existing_http_refusals (rust/plangraph-cli/tests/keeper_incident.rs; new)"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_incident -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 40000
+    }
+  }
+}

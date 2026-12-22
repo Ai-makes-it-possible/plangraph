@@ -1,0 +1,92 @@
+name: CI queue runner support
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Canary one slot or refresh the verified pool
+        type: choice
+        required: true
+        options: [canary, refresh]
+      slot:
+        description: Enrollment slot from CI_QUEUE_CANARY_LABELS (canary only)
+        type: string
+  schedule:
+    - cron: '4,14,24,34,44,54 * * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  resolve-canary:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.operation == 'canary' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event.repository.id == github.repository_id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      runner-label: ${{ steps.slot.outputs.runner-label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          configure-cache: 'false'
+      - name: Resolve exactly one configured label
+        id: slot
+        env:
+          CI_QUEUE_CANARY_LABELS: ${{ vars.CI_QUEUE_CANARY_LABELS }}
+          SLOT: ${{ inputs.slot }}
+        run: |
+          set -euo pipefail
+          label=$(cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- runner canary-label "$SLOT")
+          printf 'runner-label=%s\n' "$label" >> "$GITHUB_OUTPUT"
+
+  runner-canary:
+    name: Queue Linux runner canary
+    needs: resolve-canary
+    if: needs.resolve-canary.result == 'success' && needs.resolve-canary.outputs.runner-label != ''
+    runs-on: ${{ needs.resolve-canary.outputs.runner-label }}
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Confirm the Linux listener runs unprivileged
+        run: |
+          test "$RUNNER_OS" = Linux
+          test "$(id -u)" -ne 0
+
+  refresh-pool:
+    if: >-
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'refresh')) &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event.repository.id == github.repository_id &&
+      vars.CI_QUEUE_POOL_LABEL != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: ci-queue-runner-admin
+    concurrency:
+      group: ci-queue-pool-refresh
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          configure-cache: 'false'
+      - name: Build the protected pool reader
+        run: cargo build --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph
+      - name: Reconcile verified enrollments and publish the short-lived pool
+        env:
+          GH_TOKEN: ${{ secrets.CI_QUEUE_RUNNER_ADMIN_TOKEN }}
+          CI_SELF_HOSTED: ${{ vars.CI_SELF_HOSTED }}
+          CI_QUEUE_CANARY_LABELS: ${{ vars.CI_QUEUE_CANARY_LABELS }}
+          CI_QUEUE_CANARY_RUNS: ${{ vars.CI_QUEUE_CANARY_RUNS }}
+          CI_QUEUE_POOL_LABEL: ${{ vars.CI_QUEUE_POOL_LABEL }}
+        run: |
+          test -n "$GH_TOKEN"
+          rust/target/debug/plangraph runner refresh-pool

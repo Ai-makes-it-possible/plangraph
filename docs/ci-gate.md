@@ -363,7 +363,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
-| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test | none |
+| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. Merge groups use the [canary-qualified Linux pool](operations/ci-runners.md#merge-queue-canary-and-pool) when eligible and GitHub-hosted Linux otherwise. | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
 
 

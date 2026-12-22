@@ -1,0 +1,15 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/fast_check_selector.rs	write	yes	E1	changed
+rust/plangraph-cli/src/fast_check_python_inputs.tsv	write	yes	E2	new
+docs/TESTING.md	write	yes	E1 E2	changed
+docs/native-codex-writer.md	write	yes	E1	changed
+rust/plangraph-cli/tests/fast_checks/paths.rs	write	yes	E1 B1 X1	changed | X1 new python_tool_change_selects_its_rust_landing_consumer
+rust/plangraph-cli/src/fast_check_affected.rs	write	yes	E2 B2 X2	changed | X2 new python_launch_inventory_rejects_unaccounted_dynamic_paths
+changelog.d/LE-AFFECTED-TESTS-MISS-RUST-TESTS-OF-PYTHON-TOOLS.md	write	yes	E1	new
+docs-map.d/*.map	write	yes	E1	new
+tools/preflight.py	read	yes	E1	base input
+tools/affected_tests.py	read	yes	E1	base input
+tools/merge_batch_util.py	read	yes	E1	base input
+rust/plangraph-cli/tests/landing_report.rs	read	yes	E1	base input
+rust/plangraph-cli/src/ci_select/affected.rs	read	yes	E1	base input
+rust/plangraph-cli/tests/fast_checks.rs	read	yes	E1	base input
