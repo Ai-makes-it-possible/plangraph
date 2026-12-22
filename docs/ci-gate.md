@@ -217,35 +217,6 @@ A matching sibling leaves that guard in the ordinary shards. The dedicated proce
 Use `verify-tree-guard-receipt` to validate the artifact against the checked-out commit. Gate and workflow edits also
 trigger the matrix, workflow name, and draft lane checks in PR policy and local fast checks.
 
-### Python test removal parity
-
-The native language and writer gates require case-level parity once the base contains `python_ports/test_removal.rs`.
-Keep the `Test-Removal` trailer. Any commit in the range can add the row and replacement, which must both survive at its head.
-Place the eight-column TSV at `docs/test-parity/<ITEM-KEY>.tsv` using [the parity spec](specs/PORT-DELETED-TESTS-NEED-A-PARITY-TABLE.md#state-and-ownership).
-Use `-` for a plain case and dot-joined source-order decorator indices for a parametrized case. Use the common-base index
-for a conflicted case present there, or prefix a parent-only index with `p1:` or `p2:`. An unresolved collection needs one
-`UNREADABLE` case row with an active Rust target, and ignored or unproven conditional targets fail validation.
-Name the adjacent `// parity-case: LABEL` and record the decision and reason. An `UNREACHABLE` row uses `-` in the Rust test
-and case columns and gives the former decision and concrete invariant. The gate verifies references and reviewers
-verify equivalent assertions.
-
-The [PR #1604 audit](test-parity/history/pr-1604.tsv) compares base
-`d328aed20348854d64b6652bd334877fe68eace4` with landed head
-`a782cffbfd8988db4769a8875d6973dadbdf3b6f`. The diff removes one function and
-its two `legacy` cases. The historical tables are audit records.
-The [PR #1606 audit](test-parity/history/pr-1606.tsv) compares
-`7b6d3fa19` with merge `1dd68d979`. It inventories 308 cases across 60
-removed functions. The 285 linked rows name the native assertions located
-for those cases. The 23 gap rows describe a changed assertion or a case
-without a proven replacement in that landed tree. These counts use the
-removed-case inventory for `tests/test_merge_gate.py` and
-`tests/test_merge_gate_fail_closed.py` between those revisions.
-The supplied audit counted 72 weaker cases and 24 dropped cases, including 22
-fail-closed cases. The archive counts links to named Rust assertions even when
-the fixture differs, so its 23 unlinked cases do not measure all weaker coverage.
-For example, the malformed finding values in `test_wrong_record_value_types`
-have exact native rows, while Python-only integer mapping keys lack one.
-
 ## Changelog and documentation policy
 
 The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate.
@@ -409,7 +380,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `scrub` | Public scrub: no private names or secrets | scrub tool | none |
 | `file-size` | File size limit (1,000 lines) | `tools/check_file_size.py` | none |
 | `new-code-lang` | New code is Rust | `tools/check_new_code_lang.py` | none |
-| `changelog-docs` | Changelog fragment and docs | Native changelog and skill-link checks for docs-only PRs and merge groups. Repository Cargo guards on regular PRs. | none |
+| `changelog-docs` | Changelog fragment and docs | Native changelog and skill-link checks for docs-only PRs and merge groups. Repository Cargo guards on regular PRs. `pg-policy --check-changelog-docs` on regular merge groups, pushes, and dispatches. | none |
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |

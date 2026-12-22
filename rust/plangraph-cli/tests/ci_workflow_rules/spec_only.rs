@@ -128,6 +128,7 @@ fn spec_only_gate_builds_pg_policy_only_when_base_owns_it() {
 fn failed_selector_keeps_its_verdict_diagnostic() {
     let workflow = workflow();
     let gate = super::step_named(&workflow["jobs"]["ci-gate"], "Gate").unwrap();
+    assert_eq!(gate["env"]["SELECT_RESULT"], "${{ needs.select.result }}");
     let dir = tempfile::tempdir().unwrap();
     for event in ["pull_request", "merge_group"] {
         let out = Command::new("bash")

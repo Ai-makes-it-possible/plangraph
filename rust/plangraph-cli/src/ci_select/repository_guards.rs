@@ -231,14 +231,39 @@ fn repository_guards_run_the_early_gate_edit_checks() {
     let cargo = pg_worker_core::executable_test_support::write_ready_script(
         fixture.path(),
         "cargo",
-        "#!/bin/sh\nprintf 'test result: ok. 1 passed; 0 failed\\n'\n",
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$(dirname "$0")/calls"
+printf 'test result: ok. 1 passed; 0 failed\n'
+"#,
     );
+    let calls_path = fixture.path().join("calls");
+    std::fs::write(&calls_path, "").unwrap();
+    repository_guards_with(&cargo, false).unwrap();
+    let regular_calls = std::fs::read_to_string(&calls_path).unwrap();
+    std::fs::remove_file(&calls_path).unwrap();
     repository_guards_with(&cargo, true).unwrap();
-    let checks: Vec<_> = early_commands(&[".github/workflows/tests.yml".into()]).collect();
-    assert_eq!(
-        checks.len(),
-        REPOSITORY_GUARDS.len() + EARLY_CI_GUARDS.len()
-    );
-    assert!(checks.iter().any(|args| args.last() == Some(&"draft_lane")));
+    let calls = std::fs::read_to_string(calls_path).unwrap();
+    let early = [
+        "test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::main_gh_tests::the_matrix_file_names_every_job_of_the_workflow",
+        "test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_workflow_rules every_job_has_a_distinct_name_and_every_pinned_name_exists",
+        "test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test ci_merge_policy draft_lane",
+    ];
+    assert!(calls.starts_with(&regular_calls), "{calls}");
+    let invoked: Vec<_> = calls
+        .lines()
+        .map(|call| {
+            if call.starts_with("test ") {
+                call.strip_suffix(" -- --color never")
+                    .expect("repository guards request uncolored libtest output")
+            } else {
+                call
+            }
+        })
+        .collect();
+    assert_eq!(&invoked[regular_calls.lines().count()..], early);
+    let planned: Vec<_> = early_commands(&[".github/workflows/tests.yml".into()])
+        .map(|args| cargo_args(args).join(" "))
+        .collect();
+    assert_eq!(invoked, planned);
     assert_eq!(early_commands(&["changelog.d/CHANGE.md".into()]).count(), 0);
 }

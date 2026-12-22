@@ -25,15 +25,8 @@ fn replay_omitted_guard(path: &str, content: &str, imports: bool) {
     super::write(root, path, content);
     super::git(root, &["add", "."]);
     super::git(root, &["commit", "-qm", "candidate"]);
-    let rev = |name| {
-        let out = pg_worker_core::git_test_support::command(root)
-            .args(["rev-parse", name])
-            .output()
-            .unwrap();
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    };
-    let base = rev("HEAD^");
-    let head = rev("HEAD");
+    let rev = |name| pg_worker_core::git::git(root, &["rev-parse", name]).unwrap();
+    let (base, head) = (rev("HEAD^"), rev("HEAD"));
     let rows = [
         ("test_spawner_utf8", "test_spawner_ast"),
         (
@@ -101,19 +94,16 @@ fn replay_omitted_guard(path: &str, content: &str, imports: bool) {
     assert!(!run("verify-tree-guard-receipt", "").status.success());
 }
 
-/// A guarded affected path cannot pass if its suites otherwise select no tests.
-#[test]
-fn tree_guard_zero_suite_needs_pytest_result() {
-    let fixture = tempfile::tempdir().unwrap();
-    let root = fixture.path();
+/// Commit a candidate and build its gate input from the real selector.
+fn select_guard_candidate(
+    root: &std::path::Path,
+    path: &str,
+) -> (String, String, serde_json::Value) {
     super::git(root, &["init", "-q"]);
     super::git(root, &["commit", "--allow-empty", "-qm", "base"]);
-    super::write(root, "docs/fixture.txt", "fixture\n");
+    super::write(root, path, "fixture\n");
     super::git(root, &["add", "."]);
-    super::git(
-        root,
-        &["commit", "-qm", "non-text candidate with no suites"],
-    );
+    super::git(root, &["commit", "-qm", "candidate"]);
     let sha = |rev| pg_worker_core::git::git(root, &["rev-parse", rev]).unwrap();
     let (base, head) = (sha("HEAD^"), sha("HEAD"));
     let selector = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
@@ -133,10 +123,6 @@ fn tree_guard_zero_suite_needs_pytest_result() {
         .unwrap();
     assert!(selector.status.success(), "{selector:?}");
     let out = String::from_utf8(selector.stdout).unwrap();
-    assert!(
-        out.contains("tree-guard-mode=required\n") && out.contains("pytest=true\n"),
-        "{out}"
-    );
     let flags = out
         .lines()
         .map(|line| {
@@ -144,13 +130,24 @@ fn tree_guard_zero_suite_needs_pytest_result() {
             (key.to_owned(), serde_json::json!(value))
         })
         .collect::<serde_json::Map<_, _>>();
-    let mut needs = serde_json::json!({
+    let needs = serde_json::json!({
         "select": {"result":"success", "outputs":flags},
         "scrub": {"result":"success"},
         "file-size": {"result":"success"},
         "new-code-lang": {"result":"success"},
         "changelog-docs": {"result":"success"}
     });
+    (base, head, needs)
+}
+
+/// A guarded affected path cannot pass if its suites otherwise select no tests.
+#[test]
+fn tree_guard_zero_suite_needs_pytest_result() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let (base, head, mut needs) = select_guard_candidate(root, "docs/fixture.txt");
+    assert_eq!(needs["select"]["outputs"]["tree-guard-mode"], "required");
+    assert_eq!(needs["select"]["outputs"]["pytest"], "true");
     let gate = |event: &str, needs: &serde_json::Value| {
         std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .current_dir(root)
@@ -195,6 +192,37 @@ fn tree_guard_zero_suite_needs_pytest_result() {
         !queue.status.success() && String::from_utf8_lossy(&queue.stderr).contains("cannot reuse"),
         "{queue:?}"
     );
+}
+
+/// The workflow supplies the normal gate's committed range through the environment.
+#[test]
+fn tree_guard_gate_reads_workflow_coordinates_for_text_only_pr() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (base, head, needs) = select_guard_candidate(fixture.path(), "docs/fixture.md");
+    assert_eq!(needs["select"]["outputs"]["tree-guard-mode"], "text-only");
+    for (workflow_base, workflow_head, verdict) in [
+        (&base[..], &head[..], "ci-gate: ok"),
+        ("", &head, "expected required"),
+        (&base, "", "expected required"),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .current_dir(fixture.path())
+            .env("CI_TREE_GUARD_BASE", workflow_base)
+            .env("CI_TREE_GUARD_HEAD", workflow_head)
+            .args(["ci", "gate", "--event", "pull_request", "--needs"])
+            .arg(needs.to_string())
+            .output()
+            .unwrap();
+        let success = !workflow_base.is_empty() && !workflow_head.is_empty();
+        assert_eq!(output.status.success(), success, "{output:?}");
+        let diagnostic = if success {
+            output.stdout
+        } else {
+            output.stderr
+        };
+        let diagnostic = String::from_utf8_lossy(&diagnostic);
+        assert!(diagnostic.contains(verdict), "{diagnostic}");
+    }
 }
 
 /// The dedicated process ignores job sharding and the real wrapper still runs siblings.
@@ -242,7 +270,11 @@ def pytest_collection_modifyitems(config, items):
         config.hook.pytest_deselected(items=[item for item in items if item not in selected])
         items[:] = selected
     else:
-        assert not any(key.startswith("PYTEST_SHARD") for key in os.environ)
+        inherited = sorted(key for key in os.environ if key.startswith("PYTEST_SHARD"))
+        assert not inherited, inherited
+        if report := os.environ.get("FIXTURE_GUARD_COLLECTION"):
+            with open(report, "w") as collection:
+                collection.write("\n".join(item.nodeid for item in items))
 "#;
     let conftest = std::fs::read_to_string(repo.join("tests/conftest.py"))
         .unwrap()
@@ -270,8 +302,10 @@ def pytest_collection_modifyitems(config, items):
             .args(["ci", verb, "--base", &base, "--head", &head]);
         command
     };
-    let receipt = fixture.path().join("receipt.json");
+    let receipt = root.join("receipt.json");
+    let collection = root.join("unsharded-collection");
     let probe = cli("run-tree-guards")
+        .env("FIXTURE_GUARD_COLLECTION", &collection)
         .env("PYTEST_SHARD", "0/4")
         .env("PYTEST_SHARD_WORKERS", "4")
         .env("PYTEST_SHARD_DURATIONS_FILE", "missing-durations.json")
@@ -293,13 +327,14 @@ def pytest_collection_modifyitems(config, items):
         .output()
         .unwrap();
     assert!(probe.status.success(), "{probe:?}");
-    assert!(!fixture.path().join("unexpected-slowest").exists());
     let result: serde_json::Value =
         serde_json::from_slice(&std::fs::read(receipt).unwrap()).unwrap();
-    assert_eq!(result["observed"].as_object().unwrap().len(), guards.len());
-    assert!(result["observed"]
-        .get("tests/test_spawner_utf8.py::test_spawner_ast_more")
-        .is_none());
+    let observed = result["observed"].as_object().unwrap();
+    assert_eq!(observed.len(), guards.len());
+    let collection = std::fs::read_to_string(collection).unwrap();
+    let collected: std::collections::BTreeSet<_> = collection.lines().collect();
+    assert_eq!(collected, observed.keys().map(String::as_str).collect());
+    assert!(!observed.contains_key("tests/test_spawner_utf8.py::test_spawner_ast_more"));
     let opts = cli("tree-guard-ids")
         .arg("--deselect-options")
         .output()
