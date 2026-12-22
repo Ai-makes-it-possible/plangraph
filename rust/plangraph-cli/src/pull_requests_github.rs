@@ -36,12 +36,16 @@ const QUEUE: &str = concat!(
     "pageInfo{hasNextPage endCursor} nodes{position pullRequest{number}}}}}}"
 );
 
+/// A check run's place among the runs of its name: the creation of its check suite, whether it
+/// has no start yet, its start and its `databaseId`.
+type Age = (String, bool, String, u64);
+
 /// The newest check run and the newest commit status of one name, and whether each failed
 /// (`None`: running).
 #[derive(Default)]
 pub(super) struct Report {
-    /// The run's number, its time and its outcome.
-    run: Option<(u64, String, Option<bool>)>,
+    /// The run's place, its time against a commit status and its outcome.
+    run: Option<(Age, String, Option<bool>)>,
     status: Option<(String, Option<bool>)>,
 }
 
@@ -132,9 +136,10 @@ fn connection(
 
 /// Keep the newest check run and the newest commit status per name.
 ///
-/// Check runs of one name are ordered by the run's number (`databaseId`, documented as its
-/// database primary key), which a queued run has before it has any time; against a commit status
-/// a run stands at its completion, else its start, else the creation of its check suite.
+/// Check runs of one name are ordered by the creation of their check suite; within one suite a
+/// run without a start is the newest (the attempt that waits), else the later start; last the
+/// `databaseId`, 0 when missing. Against a commit status a run stands at its completion, else its
+/// start, else the creation of its suite.
 fn add(reports: &mut Reports, contexts: &Value) -> Option<Option<String>> {
     for node in contexts["nodes"].as_array()? {
         let text = |key: &str| node[key].as_str();
@@ -147,14 +152,21 @@ fn add(reports: &mut Reports, contexts: &Value) -> Option<Option<String>> {
                             .any(|word| word.eq_ignore_ascii_case(conclusion))
                     })
                 });
-                let id = node["databaseId"].as_u64()?;
+                let suite = node["checkSuite"]["createdAt"].as_str();
+                let started = text("startedAt");
+                let age = (
+                    suite.unwrap_or_default().to_owned(),
+                    started.is_none(),
+                    started.unwrap_or_default().to_owned(),
+                    node["databaseId"].as_u64().unwrap_or_default(),
+                );
                 let time = text("completedAt")
-                    .or(text("startedAt"))
-                    .or(node["checkSuite"]["createdAt"].as_str())
+                    .or(started)
+                    .or(suite)
                     .unwrap_or_default();
                 let report = reports.entry(text("name")?.to_owned()).or_default();
-                if report.run.as_ref().is_none_or(|(seen, ..)| *seen <= id) {
-                    report.run = Some((id, time.to_owned(), failed));
+                if report.run.as_ref().is_none_or(|(seen, ..)| *seen <= age) {
+                    report.run = Some((age, time.to_owned(), failed));
                 }
             }
             "StatusContext" => {

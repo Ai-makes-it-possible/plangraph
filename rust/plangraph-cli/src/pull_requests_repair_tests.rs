@@ -156,7 +156,9 @@ fn a_queued_check_run_is_not_the_newest_for_want_of_a_time() {
     let queued = |id| run(id, "QUEUED", Value::Null, Value::Null);
     let done = json!("2026-12-02T01:00:00Z");
     let finished = run(2, "COMPLETED", json!("SUCCESS"), done);
-    for checks in [json!([queued(1), finished]), json!([finished, queued(1)])] {
+    let mut earlier = queued(1);
+    earlier["checkSuite"]["createdAt"] = json!("2026-12-01T00:00:00Z");
+    for checks in [json!([earlier, finished]), json!([finished, earlier])] {
         world.checks(checks);
         expect(&world, "decision_missing", Value::Null);
     }
@@ -268,4 +270,68 @@ fn a_damaged_record_is_charged_by_its_head_sha_alone() {
         .collect();
     assert_eq!(waits, ["review_missing", "unknown", "review_missing"]);
     assert_eq!(listing.skipped, 2);
+}
+
+#[test]
+fn check_runs_of_one_name_are_ordered_by_suite_then_start_then_number() {
+    let mut world = World::new();
+    world.accept(HEAD);
+    let run = |id: Option<u64>, suite: &str, started: Option<&str>, conclusion: Option<&str>| {
+        let status = if conclusion.is_some() {
+            "COMPLETED"
+        } else {
+            "QUEUED"
+        };
+        json!({"__typename":"CheckRun","databaseId":id,"name":"ci-gate","status":status,
+            "conclusion":conclusion,"startedAt":started,"completedAt":conclusion.and(started),
+            "checkSuite":{"createdAt":suite}})
+    };
+    let (first, second) = ("2026-12-02T00:00:00Z", "2026-12-02T01:00:00Z");
+    let (early, late) = (Some("2026-12-02T02:00:00Z"), Some("2026-12-02T03:00:00Z"));
+    let (red, green) = (Some("FAILURE"), Some("SUCCESS"));
+    let ready = ("decision_missing", Value::Null);
+    let waiting = ("checks_running", json!("0 of 1"));
+    for (older, newer, expected) in [
+        // The later suite, whatever the numbers say.
+        (
+            run(Some(9), first, early, red),
+            run(Some(2), second, late, green),
+            &ready,
+        ),
+        // A run without a number counts.
+        (
+            run(Some(5), first, early, red),
+            run(None, second, late, green),
+            &ready,
+        ),
+        // A queued run of an earlier suite is over.
+        (
+            run(Some(7), first, None, None),
+            run(Some(3), second, late, green),
+            &ready,
+        ),
+        // The attempt that waits in the same suite.
+        (
+            run(Some(8), second, late, green),
+            run(Some(4), second, None, None),
+            &waiting,
+        ),
+        // Else the later start, and last the number.
+        (
+            run(Some(9), second, early, red),
+            run(Some(2), second, late, green),
+            &ready,
+        ),
+        (
+            run(None, second, late, red),
+            run(Some(1), second, late, green),
+            &ready,
+        ),
+    ] {
+        for checks in [json!([older, newer]), json!([newer, older])] {
+            world.checks(checks.clone());
+            let (code, detail) = expected.clone();
+            assert_eq!(world.waits(), (code.to_owned(), detail), "{checks}");
+        }
+    }
 }
