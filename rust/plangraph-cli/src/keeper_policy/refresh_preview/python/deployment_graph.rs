@@ -7,6 +7,7 @@ use super::{
 };
 use crate::keeper_policy::refresh_preview::deployment_graph::{unsatisfied, Requirements};
 use serde_json::Value;
+mod alerts;
 mod client;
 mod write;
 use std::{cell::RefCell, collections::BTreeSet};
@@ -15,7 +16,6 @@ const FIELD: &str = "depends_on_deployed";
 const UNMET: &str = " AND NOT EXISTS (SELECT 1 FROM keeper_current_deployment d WHERE d.key=e.dst AND d.disposition='deployed')";
 static CLAIM: super::MethodDef = method(c"native_deployed_claim", claim);
 static FACTS: super::MethodDef = method(c"native_deployed_claim_facts", claim_facts);
-static ALERTS: super::MethodDef = method(c"native_deployed_alerts", alerts);
 static READY: super::MethodDef = keywords(c"native_deployed_ready", ready);
 static TRAIN: super::MethodDef = method(c"native_deployed_train", train);
 static CRITICAL: super::MethodDef = keywords(c"native_deployed_critical", critical_path);
@@ -54,7 +54,6 @@ pub(super) fn install(py: &Python) -> Result<()> {
         (&context, "_not_open_facts", &FACTS),
         (&read, "blocked", &BLOCKED),
         (&read, "critical_path", &CRITICAL),
-        (&read, "_alerts", &ALERTS),
         (&create, "_normalise_create", &NORMALISE),
         (&create, "_insert_item", &INSERT),
         (&create, "_edit", &EDIT),
@@ -62,6 +61,7 @@ pub(super) fn install(py: &Python) -> Result<()> {
     ] {
         py.bind_method(class, name, method)?;
     }
+    alerts::install(py, &read)?;
     let original = workers.attr("_claim_train")?;
     let callback = py.scoped_callable(&TRAIN, &original)?;
     let descriptor = py
@@ -149,50 +149,6 @@ unsafe extern "C" fn claim_facts(original: Raw, args: Raw) -> Raw {
             facts.push_str(&format!("dep {target} requires deployed"));
         }
         Ok(Some(py.text(&facts)?))
-    })
-}
-
-/// Count an open goal as stalled when its only ready items wait on deployment.
-unsafe extern "C" fn alerts(original: Raw, args: Raw) -> Raw {
-    invoke(original, args, |py, original, args| {
-        let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
-            return Ok(None);
-        };
-        let store = args.tuple_at(0)?;
-        let edges = requirements(py, &store, true, None)?;
-        if edges.is_empty() || get(py, &reply, "stalled")?.truth()? {
-            return Ok(Some(reply));
-        }
-        let project = args.tuple_at(2)?;
-        let filter: Option<String> = project.decode_json()?;
-        let items = store.method("_all_items", &[])?;
-        let graph: Vec<Value> = items.decode_json()?;
-        let scoped = || {
-            graph.iter().filter(|row| {
-                filter
-                    .as_deref()
-                    .is_none_or(|name| row["project"].as_str() == Some(name))
-            })
-        };
-        let goal = scoped().any(|row| {
-            row["kind"] == "goal" && !matches!(row["state"].as_str(), Some("done" | "cancelled"))
-        });
-        let in_flight =
-            scoped().any(|row| matches!(row["state"].as_str(), Some("claimed" | "in_review")));
-        if goal && !in_flight {
-            let ready: Vec<Value> = py
-                .module("plangraph.views")?
-                .method("ready", &[&items, &project])?
-                .decode_json()?;
-            if ready.iter().all(|row| {
-                row["key"]
-                    .as_str()
-                    .is_some_and(|key| edges.contains_key(key))
-            }) {
-                put(py, &reply, "stalled", &py.module("builtins")?.attr("True")?)?;
-            }
-        }
-        Ok(Some(reply))
     })
 }
 

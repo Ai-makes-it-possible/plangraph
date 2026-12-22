@@ -1,5 +1,5 @@
 //! Classify concrete duties using a pinned manifest and an enrolled registry.
-use super::{Classification, Duty, HostScope};
+use super::{duty_units, Classification, Duty, HostScope, Index};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,7 +25,8 @@ fn classification_uses_concrete_units_and_complete_canonical_host_scope() {
         r#"
 [[unit]]
 name = "fixture"
-files = ["fixture.service"]
+files = ["fixture.service", "fixture-health.service"]
+enable = "fixture.service"
 hosts = ["keeper"]
 first_run = "start fixture"
 
@@ -56,12 +57,17 @@ not_deployed = "fixture wait"
         .remove("plangraph");
     let second = data["hosts"][1]["id"].as_str().unwrap().to_owned();
     fs::write(&registry, data.to_string()).unwrap();
-    let changed = |unit: &str| ("M".into(), format!("deploy/systemd/{unit}"));
+    let changed = |unit: &str| ("M".to_owned(), format!("deploy/systemd/{unit}"));
     let paths = [
         changed("fixture.service"),
         changed("fixture@.service"),
         changed("skipped.service"),
     ];
+    let skipped = &Index::at(path, "HEAD")
+        .unwrap()
+        .families_for(&paths[2].0, &paths[2].1)[0];
+    assert_eq!(skipped.units, ["skipped.service"]);
+    assert!(duty_units(skipped).next().is_none());
     let classify = |scope: &HostScope, live, non_runtime| {
         Classification::read(
             (path, "HEAD"),
@@ -78,7 +84,7 @@ not_deployed = "fixture wait"
         parts: BTreeMap::new(),
     };
     let one = classify(&scope, false, false);
-    assert_eq!(one.disposition, "pending");
+    assert_eq!(one.disposition, "pending", "{one:?}");
     assert_eq!(
         one.duties,
         BTreeSet::from([Duty {
@@ -87,7 +93,7 @@ not_deployed = "fixture wait"
         }])
     );
     assert_eq!(one.reason, None);
-    scope.named.push(second);
+    scope.named.push(second.clone());
     assert_eq!(
         classify(&scope, false, false).reason,
         Some("deployment_hosts_unresolved")
@@ -101,4 +107,20 @@ not_deployed = "fixture wait"
     assert!(docs.duties.is_empty());
     scope.named = vec!["no-such-host".into()];
     assert_eq!(classify(&scope, false, false).disposition, "unknown");
+
+    scope.named.clear();
+    scope
+        .parts
+        .insert("fixture-health.service".into(), vec![second]);
+    let side_service = Classification::read(
+        (path, "HEAD"),
+        "plangraph",
+        &[changed("fixture-health.service")],
+        false,
+        false,
+        Some(&registry),
+        &scope,
+    );
+    assert!(side_service.duties.is_empty());
+    assert_eq!(side_service.reason, Some("deployment_hosts_unresolved"));
 }

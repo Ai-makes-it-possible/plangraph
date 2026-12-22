@@ -1,5 +1,5 @@
 //! Preserve deployed edges in the native client's YAML and offline graph views.
-use super::{get, invoke, keywords, method, put, requirements, Python, Raw, Result, FIELD};
+use super::{get, invoke, keywords, method, put, requirements, Object, Python, Raw, Result, FIELD};
 use crate::keeper_policy::refresh_preview::deployment_graph::{waiting_on_deploy, Requirements};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -144,17 +144,26 @@ unsafe extern "C" fn ready(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         };
         let items: Vec<Value> = args.tuple_at(0)?.decode_json()?;
         let edges = unmet(&items);
-        if edges.is_empty() {
-            return Ok(Some(rows));
-        }
-        let mut ready: Vec<Value> = rows.decode_json()?;
-        ready.retain(|row| {
-            !row["key"]
-                .as_str()
-                .is_some_and(|key| edges.contains_key(key))
-        });
-        Ok(Some(py.json(&ready)?))
+        Ok(Some(filter_ready(py, rows, &edges)?))
     })
+}
+
+/// Remove candidates with an unmet deployment edge without changing their ordering.
+pub(super) fn filter_ready<'py>(
+    py: &'py Python,
+    rows: Object<'py>,
+    edges: &Requirements,
+) -> Result<Object<'py>> {
+    if edges.is_empty() {
+        return Ok(rows);
+    }
+    let mut ready: Vec<Value> = rows.decode_json()?;
+    ready.retain(|row| {
+        !row["key"]
+            .as_str()
+            .is_some_and(|key| edges.contains_key(key))
+    });
+    py.json(&ready)
 }
 
 unsafe extern "C" fn blocked(original: Raw, args: Raw, kwargs: Raw) -> Raw {

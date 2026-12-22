@@ -1,13 +1,12 @@
 //! Classify install duties against the pinned delivery tree and enrolled hosts.
 use crate::{
     deploy_manifest::{on_roles, retired_unit, roles::registry_host_roles},
-    land::deploy_derive::{duty_units, Index},
+    land::deploy_derive::{deploy_scope_key, duty_units, Index},
 };
 use pg_worker_core::hosts::HostRegistry;
 use serde::{Deserialize, Serialize};
 mod admin;
 mod rehearsal;
-pub(super) use admin::configured_python;
 pub(crate) use admin::migrate;
 pub(super) use admin::verify_startup;
 pub(crate) use rehearsal::rehearse;
@@ -36,16 +35,27 @@ pub(super) struct HostScope {
 }
 
 impl HostScope {
-    /// An item-level host declaration takes precedence over a part's scoped host declaration.
-    fn for_unit(&self, unit: &str) -> Option<&[String]> {
-        (!self.named.is_empty())
-            .then_some(self.named.as_slice())
-            .or_else(|| {
-                self.parts
-                    .get(unit)
-                    .filter(|hosts| !hosts.is_empty())
-                    .map(Vec::as_slice)
-            })
+    /// Resolve path scopes before mapping changed files to concrete installed units.
+    fn by_unit<'a>(
+        &'a self,
+        index: &Index,
+        paths: &[(String, String)],
+    ) -> BTreeMap<String, (Vec<String>, BTreeSet<&'a String>)> {
+        let mut installed = BTreeMap::<_, (Vec<_>, BTreeSet<_>)>::new();
+        for (status, path) in paths {
+            let names = self.parts.get(deploy_scope_key(status, path).as_ref());
+            for family in index.families_for(status, path) {
+                if retired_unit(&family.name) || family.roles.is_empty() {
+                    continue;
+                }
+                for unit in duty_units(&family) {
+                    let (roles, part_hosts) = installed.entry(unit.clone()).or_default();
+                    roles.extend(family.roles.iter().cloned());
+                    part_hosts.extend(names.into_iter().flatten());
+                }
+            }
+        }
+        installed
     }
 }
 
@@ -110,43 +120,32 @@ impl Classification {
             }
         }
         let mut covered = BTreeSet::new();
-        for (status, path) in paths {
-            for family in index.families_for(status, path) {
-                if retired_unit(&family.name) || family.roles.is_empty() {
-                    continue;
-                }
-                for unit in duty_units(&family) {
-                    let scoped = scope.for_unit(unit);
-                    let mut allowed = BTreeSet::new();
-                    for name in scoped.into_iter().flatten() {
-                        match hosts.resolve(name) {
-                            Some(host) => {
-                                allowed.insert(&host.id);
-                            }
-                            None => unresolved = true,
+        for (unit, (unit_roles, part_hosts)) in scope.by_unit(&index, paths) {
+            let scoped = !scope.named.is_empty() || !part_hosts.is_empty();
+            let mut allowed = declared.clone();
+            if scope.named.is_empty() {
+                for name in part_hosts {
+                    match hosts.resolve(name) {
+                        Some(host) => {
+                            allowed.insert(&host.id);
                         }
-                    }
-                    let mut matched = false;
-                    let mut unit_covered = BTreeSet::new();
-                    for (host, roles) in &roles {
-                        if on_roles(&family.roles, roles)
-                            && (scoped.is_none() || allowed.contains(host))
-                        {
-                            matched = true;
-                            covered.insert(*host);
-                            unit_covered.insert(*host);
-                            duties.insert(Duty {
-                                host: (*host).clone(),
-                                unit: unit.clone(),
-                            });
-                        }
-                    }
-                    unresolved |= !matched;
-                    if scoped.is_some() && scope.named.is_empty() {
-                        unresolved |= !allowed.is_subset(&unit_covered);
+                        None => unresolved = true,
                     }
                 }
             }
+            let mut unit_covered = BTreeSet::new();
+            for (host, roles) in &roles {
+                if on_roles(&unit_roles, roles) && (!scoped || allowed.contains(host)) {
+                    covered.insert(*host);
+                    unit_covered.insert(*host);
+                    duties.insert(Duty {
+                        host: (*host).clone(),
+                        unit: unit.clone(),
+                    });
+                }
+            }
+            unresolved |= unit_covered.is_empty()
+                || (scope.named.is_empty() && !allowed.is_subset(&unit_covered));
         }
         unresolved |= !declared.is_subset(&covered);
         if !duties.is_empty() {

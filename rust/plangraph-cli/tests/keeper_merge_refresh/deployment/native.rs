@@ -1,4 +1,6 @@
 //! Native daemon contract against the frozen Keeper schema and additive deployment state.
+#[path = "native/client.rs"]
+mod client;
 #[path = "native/close.rs"]
 mod close;
 #[path = "../../../../test_support/keeper_postgres.rs"]
@@ -377,6 +379,14 @@ fn undeployed_view_uses_scoped_obligations_native_contract() {
         )
         .unwrap();
     let route = "/v1/undeployed?host=fixture&unit=fixture.service";
+    assert_eq!(
+        keeper.get("/v1/undeployed?host=absent&unit=fixture.service")["items"],
+        0
+    );
+    assert_eq!(
+        keeper.get("/v1/undeployed?host=fixture&unit=absent.service")["items"],
+        0
+    );
     let all = keeper.get(route);
     assert_eq!(
         (all["items"].as_u64(), all["pair_count"].as_u64()),

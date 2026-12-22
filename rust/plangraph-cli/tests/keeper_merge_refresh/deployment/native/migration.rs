@@ -56,7 +56,8 @@ fn migration_tools(root: &Path, checkout: &Path, config: &Path) -> std::path::Pa
                 config,
                 "--cursor-state",
                 root.join("cursor.json")
-            ]
+            ],
+            []
         ]])),
         property(json!([])),
         property(json!([])),

@@ -71,6 +71,13 @@ pub(super) fn binary_of(status: &str, path: &str) -> Option<String> {
     (!bin.contains('/')).then(|| format!("bin:{bin}"))
 }
 
+/// Key a train part's host declaration by the changed artifact used by the legacy gate.
+pub(crate) fn deploy_scope_key<'a>(status: &str, path: &'a str) -> std::borrow::Cow<'a, str> {
+    family_of("M", path)
+        .or_else(|| binary_of(status, path))
+        .map_or(std::borrow::Cow::Borrowed(path), std::borrow::Cow::Owned)
+}
+
 /// Values of the `name:` trailer lines of a commit message, comma separated.
 pub(super) fn trailers(message: &str, name: &str) -> Vec<String> {
     let want = format!("{}:", name.to_ascii_lowercase());

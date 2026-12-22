@@ -585,6 +585,6 @@ schema in the Keeper unit after the live migration.
 
 On Unix, `plangraph keeper --as ROLE show KEY` displays a completed item's
 deployment disposition. The same launcher uses explicit deployed edges in
-offline ready, blocked, critical and alerts reads. For local administration,
+offline ready, blocked, critical, alerts and digest reads. For local administration,
 `plangraph keeper-policy client --config FILE admin export DIR` and the
 corresponding `admin import` preserve deployed edges in YAML.

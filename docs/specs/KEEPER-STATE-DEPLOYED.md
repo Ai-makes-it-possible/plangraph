@@ -2,8 +2,8 @@
 
 - plan_source. pipeline-plan-1112 and D-7457, revised by pipeline-plan-1116. Source identity SHA-256 289a0bb016fd96e0acd13090fcae77456032c5c2e715056648859fece0257c6c.
 - base commit. b1c4eeed2d161168bef9beb39fb09daee0485c49
-- card SHA-256. 938fec19c3e5413fea6b0c61e66fd675ccbb21bc9e855ead882d8fe6c04865ab
-- tree SHA-256. fc13a90887cdb666ae2f13525ebec1af149a9f8def7f840b577e01badf85e47e
+- card SHA-256. da62f3909bf2d867700c844e08f5d30a690d5f798091f551f5ffa6d7bb2996ec
+- tree SHA-256. 0cc418de0928558a02d573b9979a75573b274c1cf242cf149d4f6519ed6b8261
 - evidence_after_deploy. Retain copy-of-live counts and key lists, backup and startup/restore evidence, verified reaper requirements and the approved first named-close report.
 
 ## Objective
@@ -97,6 +97,14 @@ Use item-scoped delivery and the Keeper event transaction already used by named 
 | X5 | `rust/plangraph-cli/tests/keeper_storage_schema/deployment.rs`, `rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/migration.rs` | legacy read, archive restore and protected apply |
 
 The PostgreSQL apply contract runs only when the scratch test DSN is set. The native HTTP contract exercises the preceding schema, then checks deployment route authentication, methods, result and scope on the additive schema.
+
+The held close fixture passes the Keeper source checkout to rehearsal and uses
+its synthetic delivery checkout only for merge evidence. The apply fixture
+supplies the systemd argument flags even when the flags list is empty. The
+native train fixture runs the existing deployment gate with the host scope of
+a changed service file in a manifest family. Client tests cover UTF-8 output
+under the C locale, read fallback without a matching library, and deployment
+edges in offline alerts and digest.
 
 ## Non-goals
 

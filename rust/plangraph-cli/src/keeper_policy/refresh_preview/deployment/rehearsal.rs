@@ -32,7 +32,7 @@ pub(crate) fn rehearse(
     .map_err(|_| "invalid rehearsal Keeper configuration")?;
     let scratch = tempfile::tempdir().map_err(|_| "cannot create rehearsal Git workspace")?;
     repos::Repositories::new(scratch.path()).project(&mut raw)?;
-    let py = admin_python(config_path)?;
+    let py = admin_python()?;
     migration_dsn(&py, dsn_file)?;
     py.bind_claim_landings()?;
     py.bind_delivery_gate()?;

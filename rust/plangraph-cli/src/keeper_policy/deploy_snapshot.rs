@@ -2,12 +2,12 @@
 pub(super) mod objects;
 pub(super) mod topology;
 
-use crate::land::deploy_derive::{duty_units, Index};
+use crate::land::deploy_derive::deploy_scope_key;
 use objects::{Change, Objects, Read};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
@@ -47,7 +47,6 @@ struct Scan<'a> {
     topology: Topology<'a>,
     tagged: BTreeMap<&'a str, Vec<&'a str>>,
     ranges: RefCell<RangeCache<'a>>,
-    deploy_index: OnceCell<Result<Index, String>>,
 }
 
 impl Request {
@@ -65,7 +64,6 @@ impl Request {
             topology: Topology::new(&self.history, &self.head, deadline)?,
             tagged: BTreeMap::new(),
             ranges: RefCell::default(),
-            deploy_index: OnceCell::new(),
         };
         for (sha, names) in &self.trailed {
             if self.history.contains_key(sha) {
@@ -188,7 +186,7 @@ impl<'a> Scan<'a> {
         let hosts = if explicit_hosts {
             BTreeMap::new()
         } else {
-            self.part_hosts(objects, &parts)?
+            Self::part_hosts(objects, &parts)?
         };
         Ok(json!([[self.request.head, tagged, hosts], paths]))
     }
@@ -338,9 +336,8 @@ impl<'a> Scan<'a> {
         Ok(false)
     }
 
-    /// Attach a part's declared hosts to the concrete units identified by its landed diff.
+    /// Attach declared hosts to their changed paths without opening another repository reader.
     fn part_hosts(
-        &self,
         objects: &mut Objects,
         parts: &BTreeMap<&str, (&str, Paths)>,
     ) -> Read<BTreeMap<String, BTreeSet<String>>> {
@@ -353,20 +350,11 @@ impl<'a> Scan<'a> {
             if hosts.is_empty() {
                 continue;
             }
-            let index = self
-                .deploy_index
-                .get_or_init(|| Index::at(&self.request.repo, &self.request.head))
-                .as_ref()
-                .map_err(|_| "cannot derive deployment scope from the pinned manifest")?;
             for (status, path) in paths {
-                for family in index.families_for(status.encode_utf8(&mut [0; 4]), path) {
-                    for target in duty_units(&family) {
-                        per_unit
-                            .entry(target.clone())
-                            .or_default()
-                            .extend(hosts.iter().cloned());
-                    }
-                }
+                per_unit
+                    .entry(deploy_scope_key(status.encode_utf8(&mut [0; 4]), path).into_owned())
+                    .or_default()
+                    .extend(hosts.iter().cloned());
             }
         }
         Ok(per_unit)

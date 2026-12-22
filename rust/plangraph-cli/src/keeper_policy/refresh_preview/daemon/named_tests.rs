@@ -1,4 +1,5 @@
 //! Exercise the named pass through the installed Keeper control.
+mod deploy_scope;
 mod fixture;
 use super::{named, test_support::interpreter_for, Object, Python};
 use serde_json::{json, Value};

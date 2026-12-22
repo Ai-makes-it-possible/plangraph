@@ -170,7 +170,7 @@ pub fn plan(
     let (program, args, cwd) = if let Some(preview) = preview_args(&args) {
         let binary = std::env::current_exe().map_err(|error| error.to_string())?;
         (binary.to_string_lossy().into_owned(), preview, cwd.into())
-    } else if cfg!(unix) && deployment_verb(client_verb(&args).0) {
+    } else if cfg!(unix) && deployment_verb(&args) {
         let binary = std::env::current_exe().map_err(|error| error.to_string())?;
         let mut full = vec![
             "keeper-policy".into(),
@@ -198,15 +198,17 @@ pub fn plan(
     })
 }
 
+/// Recognize verbs that use native deployment adapters when their interpreter supports it.
 fn deployment_verb(args: &[String]) -> bool {
-    match args {
-        [admin, verb, ..] if admin == "admin" => matches!(verb.as_str(), "import" | "export"),
-        [verb, ..] => matches!(
-            verb.as_str(),
-            "show" | "ready" | "blocked" | "critical" | "alerts"
-        ),
-        [] => false,
-    }
+    deployment_read_verb(args)
+        || matches!(client_verb(args).0, [admin, verb, ..]
+            if admin == "admin" && matches!(verb.as_str(), "import" | "export"))
+}
+
+/// Identify reads that can safely run through the compatibility client.
+pub(crate) fn deployment_read_verb(args: &[String]) -> bool {
+    matches!(client_verb(args).0, [verb, ..]
+        if matches!(verb.as_str(), "show" | "ready" | "blocked" | "critical" | "alerts" | "digest"))
 }
 
 /// Run with inherited stdio; kill at the timeout.

@@ -17,13 +17,11 @@ mod reconcile;
 pub(super) mod reconcile_tests;
 mod release;
 pub(super) mod request_rss;
+mod startup;
 mod trace;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
-use std::{
-    ffi::CString, marker::PhantomData, os::unix::ffi::OsStrExt, path::Path, ptr, rc::Rc,
-    sync::OnceLock,
-};
+use std::{ffi::CString, marker::PhantomData, ptr, rc::Rc, sync::OnceLock};
 
 pub(super) type Result<T> = std::result::Result<T, String>;
 type Raw = *mut c_void;
@@ -88,6 +86,9 @@ macro_rules! python_api {
 
 python_api! {
     initialize: "Py_InitializeEx" => unsafe extern "C" fn(c_int),
+    preconfig: "PyPreConfig_InitPythonConfig" => unsafe extern "C" fn(*mut pyo3::ffi::PyPreConfig),
+    preinitialize: "Py_PreInitialize" => unsafe extern "C" fn(*const pyo3::ffi::PyPreConfig) -> pyo3::ffi::PyStatus,
+    status_exception: "PyStatus_Exception" => unsafe extern "C" fn(pyo3::ffi::PyStatus) -> c_int,
     release_gil: "PyEval_SaveThread" => unsafe extern "C" fn() -> Raw,
     restore_gil: "PyEval_RestoreThread" => unsafe extern "C" fn(Raw),
     decode_locale: "Py_DecodeLocale" => unsafe extern "C" fn(*const c_char, *mut usize) -> *mut wchar_t,
@@ -132,28 +133,6 @@ pub(super) struct Object<'py> {
 }
 
 impl Python {
-    /// Initialize the configured interpreter on the CLI's main thread, retaining its library.
-    pub(super) fn new(library: &Path, executable: &Path) -> Result<Self> {
-        let path = cstr(library.as_os_str().as_bytes())?;
-        let executable = cstr(executable.as_os_str().as_bytes())?;
-        // Extension modules resolve Python symbols globally, as they do under the interpreter.
-        let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
-        if handle.is_null() {
-            return Err("cannot load the installed Keeper Python shared library".into());
-        }
-        let api = Api::load(handle)?;
-        let name = unsafe { (api.decode_locale)(executable.as_ptr(), ptr::null_mut()) };
-        if name.is_null() {
-            return Err("cannot initialize Keeper Python program name".into());
-        }
-        // The runtime retains its program name and library until this CLI process exits.
-        unsafe {
-            (api.set_program)(name);
-            (api.initialize)(0);
-        }
-        Ok(Self(api, PhantomData))
-    }
-
     /// Import a module using the configured interpreter's installed packages.
     pub(super) fn module(&self, name: &str) -> Result<Object<'_>> {
         self.object(unsafe { (self.0.import)(cstr(name)?.as_ptr()) }, name)

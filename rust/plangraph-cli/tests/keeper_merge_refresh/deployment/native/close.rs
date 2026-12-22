@@ -1,11 +1,11 @@
 //! The exact named pass, rehearsal, and legacy event history on a held Keeper.
-use super::{fs, json, Command, Keeper, Path, PathBuf, PermissionsExt, Value};
+use super::{fs, json, Command, Keeper, Path, PermissionsExt, Value};
 
 fn git(repo: &Path, args: &[&str]) -> String {
     crate::git(repo, args)
 }
 
-fn fixture_repos(keeper: &Keeper) -> PathBuf {
+fn fixture_repos(keeper: &Keeper) {
     let source = keeper.root.path().join("repo");
     let mirror = keeper.root.path().join("mirror");
     fs::create_dir(&source).unwrap();
@@ -53,7 +53,6 @@ fn fixture_repos(keeper: &Keeper) -> PathBuf {
         "repos":{"demo":{"path":&mirror,"ref":"origin/main"}},
         "decisions_file":mirror.join("DECISIONS.md"),"ci":{"demo":"none"}
     }));
-    mirror
 }
 
 fn state(keeper: &Keeper, key: &str) -> Value {
@@ -65,7 +64,8 @@ fn verified_merge_closes_without_live_deploy_proof() {
     let Some(mut keeper) = Keeper::new() else {
         return;
     };
-    let checkout = fixture_repos(&keeper);
+    fixture_repos(&keeper);
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     keeper.db.batch_execute(super::INSTALL).unwrap();
     keeper.start();
     keeper.post("/v1/create_items", json!({"items":[

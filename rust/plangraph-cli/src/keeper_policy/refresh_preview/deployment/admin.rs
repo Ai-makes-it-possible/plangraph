@@ -3,29 +3,9 @@ use super::super as refresh;
 use std::{collections::BTreeMap, path::Path};
 
 /// Use the same configured interpreter for native administration as for the Keeper daemon.
-pub(super) fn admin_python(config: &Path) -> refresh::Result<refresh::Python> {
-    configured_python(config, None)
-}
-
-pub(in super::super) fn configured_python(
-    config: &Path,
-    executable: Option<std::path::PathBuf>,
-) -> refresh::Result<refresh::Python> {
-    use refresh::{installation, Options, Python};
-    let options = Options {
-        project: String::new(),
-        store: config.to_owned(),
-        python: executable,
-        cursors: Default::default(),
-        retry_keys: Default::default(),
-        full: false,
-        cursor_state: None,
-        bootstrap: false,
-    };
-    let executable = installation::interpreter(&options)?;
-    let py = Python::new(&installation::shared_library(&executable)?, &executable)?;
-    installation::validate_prefix(&py, &py.module("sys")?, &executable)?;
-    Ok(py)
+pub(super) fn admin_python() -> refresh::Result<refresh::Python> {
+    let executable = refresh::installation::executable(None)?;
+    refresh::installation::load(&executable)
 }
 
 /// Keep migration credentials off command lines and out of errors.
@@ -87,7 +67,7 @@ pub(crate) fn migrate(
     {
         return Err("candidate Keeper source tree must match protected main".into());
     }
-    let py = admin_python(config)?;
+    let py = admin_python()?;
     let cfg = py.module("plangraph.keeper.config")?.method(
         "load_config",
         &[&py.text(config.to_str().ok_or("invalid Keeper config path")?)?],

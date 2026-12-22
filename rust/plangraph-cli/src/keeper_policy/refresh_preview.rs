@@ -158,7 +158,21 @@ pub(super) fn client(args: &[String]) -> Result<i32> {
         [separator, rest @ ..] if separator == "--" => (None, rest),
         _ => (None, args),
     };
-    let py = deployment::configured_python(Path::new(""), executable)?;
+    let executable = installation::executable(executable)?;
+    let py = match installation::load(&executable) {
+        Ok(py) => py,
+        Err(reason) if crate::site::keeper_as::deployment_read_verb(rest) => {
+            use std::os::unix::process::CommandExt;
+            let error = std::process::Command::new(executable)
+                .args(["-m", "plangraph.keeper.cli"])
+                .args(rest)
+                .exec();
+            return Err(format!(
+                "{reason}. Cannot start the Keeper compatibility client: {error}"
+            ));
+        }
+        Err(reason) => return Err(reason),
+    };
     let status = py.deployment_client(rest)?;
     let sys = py.module("sys")?;
     for stream in ["stdout", "stderr"] {
