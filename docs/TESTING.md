@@ -464,7 +464,8 @@ starting the daemon. Checked split verdict fixtures supply the exact reviewed
 head and terminal serving metadata through the harness stream.
 The checked owner and routed Keeper fixtures create an owner-only socket
 directory within their temporary root. When startup fails, the connection
-wait reports the daemon's captured stderr.
+wait reports the daemon's captured stderr. The fixtures also print it if a
+later assertion fails, including Keeper assertions after the daemon stops.
 
 ## Replay a Rust test failure
 

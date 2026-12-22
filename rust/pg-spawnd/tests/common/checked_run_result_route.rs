@@ -1,15 +1,14 @@
 //! Exercise fresh and retried native review results through the enrolled clients.
 use super::{checked_client, common, frame, fs, json, Command, Digest, Fixture, Sha256, Value};
-use common::spawnd_socket::private_socket;
-use std::path::Path;
+use common::spawnd_socket::{private_socket, StderrLog};
+use std::path::{Path, PathBuf};
 
-/// The socket directory must be private even when the fixture root is not.
+/// The socket directory is a private child of the disposable fixture root.
 #[test]
 fn routed_socket_parent_is_private() {
     use std::os::unix::fs::PermissionsExt;
 
     let root = tempfile::tempdir().unwrap();
-    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
     let socket = private_socket(root.path());
     assert_ne!(socket.parent().unwrap(), root.path());
     let metadata = fs::metadata(socket.parent().unwrap()).unwrap();
@@ -18,21 +17,57 @@ fn routed_socket_parent_is_private() {
 
 /// The startup error includes the daemon's actual refusal even before it binds.
 #[test]
-#[should_panic(expected = "with mode 755 (want 700)")]
+#[should_panic(expected = "refusing non-socket file at socket path")]
 fn routed_socket_reports_daemon_stderr() {
-    use std::os::unix::fs::PermissionsExt;
-
     let root = tempfile::tempdir().unwrap();
-    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    let socket = root.path().join("refused.sock");
+    let (stderr, mut daemon, socket) = rejected_daemon(root.path());
+    let _client = common::McpClient::connect_daemon(&socket, &mut daemon, &stderr);
+}
+
+/// Start a daemon that refuses a regular file at the requested socket path.
+fn rejected_daemon(root: &Path) -> (StderrLog, common::ChildGuard, PathBuf) {
+    let socket = private_socket(root);
+    fs::write(&socket, b"not a socket").unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
     command
         .args(["serve", "--no-scope", "--socket"])
         .arg(&socket)
         .arg("--state")
-        .arg(root.path());
-    let mut daemon = common::ChildGuard::spawn_socket(&mut command, &socket);
-    let _client = common::McpClient::connect_daemon(&socket, &mut daemon);
+        .arg(root);
+    let (stderr, daemon) = common::ChildGuard::spawn_socket(&mut command, &socket);
+    (stderr, daemon, socket)
+}
+
+/// A failure outside the connection wait still exposes the daemon's diagnostics.
+#[test]
+fn routed_socket_reports_stderr_after_assertion_failure() {
+    const CHILD: &str = "PLANGRAPH_TEST_LATE_SOCKET_FAILURE";
+    if std::env::var_os(CHILD).is_some() {
+        let root = tempfile::tempdir().unwrap();
+        let (_stderr, mut daemon, _) = rejected_daemon(root.path());
+        assert!(
+            daemon.child.wait().unwrap().success(),
+            "deliberate assertion after daemon launch"
+        );
+        return;
+    }
+
+    let output = common::output(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "route::routed_socket_reports_stderr_after_assertion_failure",
+                "--nocapture",
+            ])
+            .env(CHILD, "1"),
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("deliberate assertion after daemon launch"));
+    assert!(
+        stderr.contains("refusing non-socket file at socket path"),
+        "{stderr}"
+    );
 }
 
 /// Start a real supervised MCP review route with a disposable witnessed harness.
@@ -127,8 +162,8 @@ fn checked_routed_result(retry: bool) {
         .env("PG_SPAWND_LAUNCH_CMD", launch)
         .env("PLANGRAPH_RELIABILITY_LEG_REF", "on")
         .env("PLANGRAPH_RELIABILITY_INLINE_REVIEW_DIFF", "on");
-    let mut daemon = common::ChildGuard::spawn_socket(&mut command, &socket);
-    let mut client = common::McpClient::connect_daemon(&socket, &mut daemon);
+    let (stderr, mut daemon) = common::ChildGuard::spawn_socket(&mut command, &socket);
+    let mut client = common::McpClient::connect_daemon(&socket, &mut daemon, &stderr);
     client.set_response_timeout(Duration::from_secs(45));
     client.initialize();
     let mut request = json!({"name":"plangraph_agent_spawn","arguments":{

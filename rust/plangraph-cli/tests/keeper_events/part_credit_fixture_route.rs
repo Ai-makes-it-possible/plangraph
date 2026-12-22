@@ -105,7 +105,12 @@ fn gateway(state: PathBuf) -> Gateway {
 }
 
 /// Start a real spawner configured to use only disposable harnesses and the test dispatcher.
-fn route(keeper: &Keeper, state: &Path, checkout: &Path, gateway: &Gateway) -> (Daemon, PathBuf) {
+fn route(
+    keeper: &Keeper,
+    state: &Path,
+    checkout: &Path,
+    gateway: &Gateway,
+) -> (spawnd_socket::StderrLog, Daemon, PathBuf) {
     let root = keeper.root.path();
     let config = root.join("route-config/plangraph");
     review_registry::write(config.parent().unwrap(), "owner", state, checkout);
@@ -175,9 +180,8 @@ fn route(keeper: &Keeper, state: &Path, checkout: &Path, gateway: &Gateway) -> (
     .unwrap();
     let socket = spawnd_socket::private_socket(root);
     let mut command = Command::new(binary);
-    spawnd_socket::capture_stderr(&mut command, &socket);
     copy_runtime(&python, &mut command);
-    let child = command
+    command
         .args(["serve", "--no-scope", "--host-id", "owner", "--socket"])
         .arg(&socket)
         .arg("--state")
@@ -195,15 +199,24 @@ fn route(keeper: &Keeper, state: &Path, checkout: &Path, gateway: &Gateway) -> (
         .env("OMNIROUTE_BASE_URL", &gateway.url)
         .env("PLANGRAPH_GATEWAY_LOG_TOKEN", "fixture")
         .env_remove("PLANGRAPH_BUILD_MOUNTS")
-        .env_remove("PG_SPAWND_INSTALLED_LAUNCHER")
-        .spawn()
-        .expect("build the pg-spawnd fixture binary alongside the CLI");
-    (Daemon(child), socket)
+        .env_remove("PG_SPAWND_INSTALLED_LAUNCHER");
+    let (stderr, child) = spawnd_socket::spawn(&mut command, &socket);
+    (stderr, Daemon(child), socket)
 }
 
 /// Call the daemon over its production MCP socket with a bounded response wait.
-fn split(socket: &Path, daemon: &mut Daemon, checkout: &Path, keeper: &Keeper) -> Value {
-    let stream = spawnd_socket::wait_connect(socket, Duration::from_secs(10), Some(&mut daemon.0));
+fn split(
+    socket: &Path,
+    daemon: &mut Daemon,
+    stderr: &spawnd_socket::StderrLog,
+    checkout: &Path,
+    keeper: &Keeper,
+) -> Value {
+    let stream = spawnd_socket::wait_connect(
+        socket,
+        Duration::from_secs(10),
+        Some((&mut daemon.0, stderr)),
+    );
     stream
         .set_read_timeout(Some(Duration::from_secs(120)))
         .unwrap();
@@ -259,8 +272,8 @@ pub(super) fn records_two_scoped_decisions() {
     let state = root.join("route-state");
     fs::create_dir(&state).unwrap();
     let gateway = gateway(state.clone());
-    let (mut daemon, socket) = route(&keeper, &state, &checkout, &gateway);
-    let joined = split(&socket, &mut daemon, &checkout, &keeper);
+    let (stderr, mut daemon, socket) = route(&keeper, &state, &checkout, &gateway);
+    let joined = split(&socket, &mut daemon, &stderr, &checkout, &keeper);
     assert!(joined["part_credit_gap"].is_null(), "{joined}");
     let key = joined["part_credit_history"]["key"]
         .as_str()

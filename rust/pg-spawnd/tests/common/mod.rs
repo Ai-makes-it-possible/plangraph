@@ -32,12 +32,13 @@ pub(crate) struct ChildGuard {
 }
 
 impl ChildGuard {
-    /// Start a daemon with file-backed stderr for the socket startup wait.
-    pub(crate) fn spawn_socket(command: &mut std::process::Command, socket: &Path) -> Self {
-        spawnd_socket::capture_stderr(command, socket);
-        Self {
-            child: command.spawn().expect("spawn socket server"),
-        }
+    /// Start a daemon with a stderr guard that the fixture keeps through its assertions.
+    pub(crate) fn spawn_socket(
+        command: &mut std::process::Command,
+        socket: &Path,
+    ) -> (spawnd_socket::StderrLog, Self) {
+        let (stderr, child) = spawnd_socket::spawn(command, socket);
+        (stderr, Self { child })
     }
 
     pub(crate) fn spawn(bin: &str, args: &[&std::ffi::OsStr]) -> ChildGuard {
@@ -191,11 +192,15 @@ impl McpClient {
     }
 
     /// Connect to a process started with captured socket diagnostics.
-    pub(crate) fn connect_daemon(socket: &Path, daemon: &mut ChildGuard) -> Self {
+    pub(crate) fn connect_daemon(
+        socket: &Path,
+        daemon: &mut ChildGuard,
+        stderr: &spawnd_socket::StderrLog,
+    ) -> Self {
         Self::from_stream(spawnd_socket::wait_connect(
             socket,
             Duration::from_secs(5),
-            Some(&mut daemon.child),
+            Some((&mut daemon.child, stderr)),
         ))
     }
 
