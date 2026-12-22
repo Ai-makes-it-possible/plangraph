@@ -640,6 +640,7 @@ jobs:
           "$PLANGRAPH_CI_BIN" ci verify-tree-guard-receipt --base "$BASE_SHA" --head "$CANDIDATE_SHA" --receipt "$receipt"
           echo "receipt=$receipt" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        timeout-minutes: 3
         if: steps.tree-guards.outputs.receipt != ''
         with:
           name: tree-guard-receipt-${{ github.run_attempt }}
