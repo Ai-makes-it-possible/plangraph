@@ -247,3 +247,15 @@ deploy/omniroute/clients/models.md
 deploy/keeper-proxy/docker-compose.yml
 deploy/keeper-proxy/nginx.conf
 deploy/systemd/owner-web.toml.example
+deploy/nginx/plan-page.conf.example
+deploy/systemd/plangraph-render.service.d/live-tree.conf.example
+deploy/systemd/render.env.example
+docs/keeper-operations.md
+src/plangraph/web/page_boot.js
+src/plangraph/web/page_graph_ext.js
+src/plangraph/web/page_store.js
+src/plangraph/web/page_template.html
+tests/browser/assets/elk.bundled.js
+vendor/cytoscape.min.js
+tests/browser/assets/LICENSE.md
+vendor/LICENSE.cytoscape

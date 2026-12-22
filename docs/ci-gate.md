@@ -63,14 +63,18 @@ including changelog-only heads. Writer fast checks run both. Regular PRs run the
 Before setting up Rust, the selector compares the PR merge base to the PR head or the queue base to the group head.
 Rename detection is disabled so both names count. The shortcut requires shared file rules and the `rust-inputs.txt`
 registry at the base. The workflow reads the registry the Rust selector embeds. Rust tests that embed files,
-including spec cards read with `include_str!`, must register those inputs. The owner web tests
-read the keeper proxy files and the example configuration this way, so a change to them selects Rust. Entries support literal paths, one `*`,
+including spec cards read with `include_str!`, must register those inputs. The tests of the plan
+page and its publisher read page files, graph libraries with their licences, the render examples and
+`docs/keeper-operations.md` this way, so a change to one of them selects Rust. Entries support literal paths, one `*`,
 or a literal prefix ending in `/**`. Entries prefixed with `worker ` use literal paths.
 
 The verdict builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.
 That command recomputes classification and checks the coordinates and always-on results. Older bases use their
 existing `plangraph ci gate` command. A failed build or verdict from a base with the new command fails the gate.
 PR commit trailers are checked in `new-code-lang` with a fallback in `ci-gate`.
+
+The owner web tests read `deploy/keeper-proxy/nginx.conf`, its `docker-compose.yml` and
+`deploy/systemd/owner-web.toml.example`; these files are registered inputs too.
 
 ### Event-based suite selection
 
