@@ -1,12 +1,14 @@
-//! The capability registry: fragment merge, refusals, the old single file and the gate's output.
+//! The capability registry: fragment merge, refusals, the removed single file and the gate's output.
 use pg_policy::capability_registry::load;
 use std::{
     fs,
     io::Write,
+    path::Path,
     process::{Command, Stdio},
 };
 
 const HOME: &str = "capabilities.d/B9A-CAPABILITY-GATE-AND-DECISIVE-DUPLICATES.toml";
+const TOOLS: &str = "[mcp_tools]\nnames = []\n";
 
 fn sources(files: &[(&str, &str)]) -> Vec<(String, String)> {
     files
@@ -20,53 +22,43 @@ fn table(name: &str, documentation: &str) -> String {
 }
 
 fn refusals(files: &[(&str, &str)]) -> String {
-    load(sources(files)).unwrap_err().refusals.join("\n")
+    load(sources(files)).unwrap_err().join("\n")
 }
 
 #[test]
-fn fragments_and_unclaimed_legacy_tables_merge_in_any_input_order() {
-    let (one, two, old) = (
-        table("one", "a.md"),
-        table("two", "b.md"),
-        table("three", "c.md"),
-    );
+fn fragments_merge_in_any_input_order() {
+    let (one, two) = (table("one", "a.md"), table("two", "b.md"));
     let files = [
-        ("capabilities.toml", old.as_str()),
         ("capabilities.d/B.toml", two.as_str()),
         ("capabilities.d/A.toml", one.as_str()),
     ];
-    let registry = load(sources(&files)).unwrap();
-    let whole: toml::Table = toml::from_str(&format!("{one}{two}{old}")).unwrap();
-    assert_eq!(registry.tables, whole);
-    assert_eq!(registry.legacy, ["three"]);
+    let tables = load(sources(&files)).unwrap();
+    let whole: toml::Table = toml::from_str(&format!("{one}{two}")).unwrap();
+    assert_eq!(tables, whole);
 }
 
 #[test]
 fn a_second_declaration_names_both_files() {
     let same = table("cmd", "a.md");
     let changed = table("cmd", "b.md");
-    let (a, b, old) = (
-        "capabilities.d/A.toml",
-        "capabilities.d/B.toml",
-        "capabilities.toml",
-    );
-    for (second, text, advice) in [
-        (b, &same, ""),
-        (b, &changed, ""),
-        (old, &same, " (same content)"),
-        (
-            old,
-            &changed,
-            " and differ: carry the newer text into capabilities.d/A.toml",
-        ),
-    ] {
+    let (a, b) = ("capabilities.d/A.toml", "capabilities.d/B.toml");
+    for text in [&same, &changed] {
         assert_eq!(
-            refusals(&[(second, text), (a, &same)]),
-            format!("{a} and {second} both declare `cmd`{advice}")
+            refusals(&[(b, text), (a, &same)]),
+            format!("{a} and {b} both declare `cmd`")
         );
     }
     let message = refusals(&[(a, "key = 1\n"), (b, "key = 2\n")]);
     assert!(message.contains("both declare `key`"), "{message}");
+    assert_eq!(
+        refusals(&[(HOME, TOOLS), (a, TOOLS)]),
+        format!("{a}: [mcp_tools] belongs in {HOME}\n{a} and {HOME} both declare `mcp_tools`")
+    );
+    let message = refusals(&[(a, TOOLS), (b, TOOLS)]);
+    assert!(
+        message.ends_with(&format!("{a} and {b} both declare `mcp_tools`")),
+        "{message}"
+    );
 }
 
 #[test]
@@ -89,11 +81,9 @@ fn unreadable_and_misplaced_sources_are_refused_by_path() {
 
 #[test]
 fn mcp_tools_has_one_home_fragment() {
-    let tools = "[mcp_tools]\nnames = []\n";
-    assert!(load(sources(&[(HOME, tools)])).is_ok());
-    assert!(load(sources(&[("capabilities.toml", tools)])).is_ok());
+    assert!(load(sources(&[(HOME, TOOLS)])).is_ok());
     assert_eq!(
-        refusals(&[("capabilities.d/A.toml", tools)]),
+        refusals(&[("capabilities.d/A.toml", TOOLS)]),
         format!("capabilities.d/A.toml: [mcp_tools] belongs in {HOME}")
     );
 }
@@ -219,93 +209,39 @@ impl Run {
 }
 
 const TWICE: &str = "capabilities.d/A.toml and capabilities.d/B.toml both declare `one`";
+const GONE: &str = "capabilities.toml is gone: put each table of your change into \
+                    capabilities.d/<ITEM>.toml and delete the file (docs/ci-gate.md)";
 
 #[test]
-fn a_returning_legacy_table_passes_and_names_its_fragment() {
-    let repo = Repo::new();
-    repo.write("capabilities.toml", table("two", "docs/guide.md"));
-    repo.commit("Declare two\n\nPlan-Item: plangraph:NEW-ITEM");
-    let run = repo.check();
-    run.passes();
-    run.says("move `two` to capabilities.d/NEW-ITEM.toml\n");
-    run.says("delete capabilities.toml (git rm capabilities.toml)");
-}
-
-#[test]
-fn a_commit_without_one_item_is_named_for_the_reader() {
-    let repo = Repo::new();
-    repo.write("capabilities.toml", table("two", "docs/guide.md"));
-    repo.commit("Declare two");
-    let sha = repo.git(&["rev-parse", "--short=8", "HEAD"]);
-    let run = repo.check();
-    run.passes();
-    run.says(&format!(
-        "move `two` to capabilities.d/<ITEM>.toml, <ITEM> being the keeper item of commit {sha}"
-    ));
-    repo.write("capabilities.toml", table("three", "docs/guide.md"));
-    repo.commit("Declare three\n\nPlan-Item: plangraph:FIRST\nPlan-Item: plangraph:SECOND");
-    repo.check().says("(it names FIRST, SECOND)\n");
-}
-
-#[test]
-fn a_merge_of_main_names_the_item_that_added_each_row() {
-    let repo = Repo::new();
-    let names = ["kept", "one", "three", "two"];
-    let old: String = names.iter().map(|name| table(name, "a.md")).collect();
-    repo.git(&["rm", "-rq", "capabilities.d"]);
-    repo.write("capabilities.toml", &old);
-    repo.commit("Old single file");
-    repo.git(&["checkout", "-qb", "split"]);
-    repo.git(&["rm", "-q", "capabilities.toml"]);
-    // One fragment per table, as in the real split: a single copy would be seen as a rename.
-    for (name, file) in names.iter().zip(["K", "A", "C", "B"]) {
-        repo.write(&format!("capabilities.d/{file}.toml"), table(name, "a.md"));
+fn a_returning_old_file_is_refused_whatever_it_holds() {
+    let new = table("two", "docs/guide.md");
+    let repeated = table("one", "docs/guide.md");
+    for content in [new.as_str(), &repeated, "", "[\"open\n"] {
+        let repo = Repo::new();
+        repo.write("capabilities.toml", content);
+        repo.commit("Bring the file back\n\nPlan-Item: plangraph:NEW-ITEM");
+        let run = repo.check();
+        run.refuses(&[GONE]);
+        run.says(&format!("FAIL: {GONE}\n"));
+        let run = repo.run("HEAD~1", "", &["--warn-only"], &[]);
+        run.passes();
+        run.says(&format!("warning: {GONE}\n"));
     }
-    repo.commit("Split\n\nPlan-Item: plangraph:SPLIT");
-    repo.git(&["checkout", "-q", "main"]);
-    let edited = old.replace(&table("kept", "a.md"), &table("kept", "b.md"));
-    repo.write(
-        "capabilities.toml",
-        format!("{edited}{}", table("new", "n.md")),
-    );
-    repo.commit("Declare new\n\nPlan-Item: plangraph:MAIN-ITEM");
-    repo.git(&["checkout", "-q", "split"]);
-    let merge = repo.command().args(["merge", "main"]).output().unwrap();
-    assert!(!merge.status.success(), "the deleted file must conflict");
-    repo.commit("Merge main");
-    let run = repo.run("main", "", &[], &[]);
-    run.refuses(&[
-        "capabilities.d/K.toml and capabilities.toml both declare `kept` and differ",
-        "capabilities.d/A.toml and capabilities.toml both declare `one` (same content)",
-        "capabilities.d/C.toml and capabilities.toml both declare `three` (same content)",
-        "capabilities.d/B.toml and capabilities.toml both declare `two` (same content)",
-    ]);
-    run.says("move `new` to capabilities.d/MAIN-ITEM.toml\n");
+    let repo = Repo::new();
+    let target = repo.blob("capabilities.d/A.toml");
+    repo.commit_entry("120000", &target, "capabilities.toml");
+    repo.check().refuses(&[GONE]);
 }
 
 #[test]
-fn an_empty_or_repeating_legacy_file_fails_only_for_the_repeat() {
+fn deleting_the_returned_file_passes() {
     let repo = Repo::new();
-    repo.write("capabilities.toml", "");
-    repo.commit("Empty file");
-    let run = repo.check();
-    run.passes();
-    run.says("declares no table of its own: delete it");
-    repo.write("capabilities.toml", table("one", "docs/guide.md"));
-    repo.commit("Repeat one");
-    let run = repo.check();
-    run.refuses(&["capabilities.d/A.toml and capabilities.toml both declare `one`"]);
-    run.says("declares no table of its own: delete it");
-}
-
-#[test]
-fn an_unreadable_legacy_file_is_never_advised_away() {
-    let repo = Repo::new();
-    repo.write("capabilities.toml", "[\"open\n");
-    repo.commit("Broken file");
-    let run = repo.check();
-    run.refuses(&["capabilities.toml: "]);
-    assert!(!run.stdout.contains("git rm"), "{}", run.stdout);
+    repo.write("capabilities.toml", table("two", "docs/guide.md"));
+    repo.commit("Bring the file back");
+    repo.git(&["rm", "-q", "capabilities.toml"]);
+    repo.commit("Delete it");
+    let run = repo.run("HEAD~2", "", &[], &[]);
+    assert!(!run.passes().contains("is gone"), "{}", run.stdout);
 }
 
 #[test]
@@ -346,13 +282,18 @@ fn links_and_submodules_are_refused_without_being_read() {
 }
 
 #[test]
-fn a_subdirectory_reads_the_same_history_and_tree() {
+fn a_subdirectory_reads_the_same_tree() {
     let repo = Repo::new();
-    repo.write("capabilities.toml", table("two", "docs/guide.md"));
-    repo.commit("Declare two\n\nPlan-Item: plangraph:NEW-ITEM");
-    let run = repo.run("HEAD~1", "docs", &[], &[]);
-    run.passes();
-    run.says("move `two` to capabilities.d/NEW-ITEM.toml\n");
+    repo.write("capabilities.d/B.toml", table("one", "docs/guide.md"));
+    repo.write("capabilities.toml", "");
+    repo.commit("Declare one again and bring the file back");
+    repo.run("HEAD~1", "docs", &[], &[]).refuses(&[GONE, TWICE]);
+}
+
+#[test]
+fn a_git_call_without_arguments_is_an_error() {
+    let result = pg_worker_core::changelog_docs::git_bytes(Path::new("."), &[]);
+    assert!(result.is_err());
 }
 
 #[test]

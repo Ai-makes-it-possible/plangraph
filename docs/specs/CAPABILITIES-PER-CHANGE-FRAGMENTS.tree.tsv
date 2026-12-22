@@ -11,9 +11,9 @@ capabilities.d/	write	yes	I1	one fragment per table owner
 AGENTS.md	write	yes	B3	authoring rule
 skills/attended-implementer/SKILL.md	write	yes	B3	names the new place
 skills/coding-principles/SKILL.md	write	yes	B3	names the new place
-docs/ci-gate.md	write	yes	B1 B3 B5	capability registry section
-docs/SPAWNER.md	write	yes	B7	shared Git call of the changelog gate
+docs/ci-gate.md	write	yes	B1 B2 B3 B4	capability registry section
+docs/SPAWNER.md	write	yes	B6	shared Git call of the changelog gate
 docs-map.d/	write	yes	B1	source to documentation mappings
 changelog.d/CAPABILITIES-PER-CHANGE-FRAGMENTS.md	write	yes	B1	release fragment
-rust/worker-core/src/workspace_resolver.rs	read	yes	B7	git_command removes inherited Git variables
-rust/worker-core/src/run/record.rs	read	yes	B5	valid_item_key is the item name rule
+rust/worker-core/src/workspace_resolver.rs	read	yes	B6	git_command removes inherited Git variables
+rust/worker-core/src/run/record.rs	read	yes	B4	valid_item_key is the item name rule

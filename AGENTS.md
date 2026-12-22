@@ -66,8 +66,8 @@ run in parallel and merge automatically when the queue's required checks are gre
   attribute (PR #1456 reported `CONFLICTING` when a local merge was clean). Resolve the
   conflict on the pull request branch until mappings live in per-change fragments.
 - Declare a capability in `capabilities.d/<ITEM>.toml`, named after the keeper item. A branch
-  that still has `capabilities.toml` moves its new or changed tables into fragments when it
-  merges `main` (`docs/ci-gate.md`, "Capability registry").
+  that still has `capabilities.toml` moves only the rows it added or changed itself into
+  fragments, before it commits a merge of `main` (`docs/ci-gate.md`, "Capability registry").
 - Follow `skills/attended-implementer/references/operating-model.md`, "Integration and landing",
   for landing authority and procedure.
 

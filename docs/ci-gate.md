@@ -242,29 +242,31 @@ not start with a dot. `[mcp_tools]`, the one table without a command of its own,
 lives only in `capabilities.d/B9A-CAPABILITY-GATE-AND-DECISIVE-DUPLICATES.toml`.
 
 `pg_policy::capability_registry::load` is the one loader: it merges the fragments
-in path order and refuses a table or key declared twice (naming both files), any
-other file name in the directory, and unreadable TOML. `pg-policy
---check-changelog-docs` loads the registry of the committed head, so every run of
-that policy checks it. It reads regular UTF-8 files only and refuses links and
-submodules, and it runs Git from the top of the tree without inherited `GIT_*`
-variables or replacement objects, as the changelog check does. `--warn-only` prints
-a refusal and passes.
+in path order and refuses a table or key declared twice (naming both files,
+`mcp_tools` included), any other file name in the directory, and unreadable TOML.
+`pg-policy --check-changelog-docs` loads the registry of the committed head, so
+every run of that policy checks it. It reads regular UTF-8 files only and refuses
+links and submodules, and it runs Git without inherited `GIT_*` variables or
+replacement objects, as the changelog check does. `--warn-only` prints a refusal
+and passes.
 
-`capabilities.toml` is the old single file. A branch that started before the
-fragments may still bring it: the gate accepts the tables that no fragment
-declares and prints, for each, the fragment to move it to, named from the
-`Plan-Item` or `Plan-Item-Part` trailer of the commit that last wrote the table's
-header line; when that commit names no item or several, the line names the commit
-and its items. A table that a fragment already declares is refused, and the message
-says whether the two copies differ.
+`capabilities.toml` does not exist; when a commit range brings it back, the gate
+refuses with "capabilities.toml is gone: put each table of your change into
+capabilities.d/<ITEM>.toml and delete the file (docs/ci-gate.md)".
 
-When a merge of `main` reports the file as deleted on one side and modified on the
-other, keep the modified file, commit the merge, run the check and follow its
-lines: move each named table, carry each differing edit into the named fragment,
-then `git rm capabilities.toml`. The check cannot see a table that the modifying
-side removed or renamed: find those with
-`git diff <merge-base> <that side> -- capabilities.toml` and remove them from
-their fragments.
+A branch that still has the old file:
+
+1. Fetch `main`, and before you commit a merge of it run
+   `git diff $(git merge-base origin/main HEAD) HEAD -- capabilities.toml`. Its
+   added and removed lines are your own changes; the context lines around them
+   name the table. Once the merge is committed, the merge base is `main`, which
+   has no such file, and this command shows every row as yours. While the merge
+   commit is still the tip, use `HEAD^1` in place of both `HEAD`s.
+2. Write only these rows into the fragments: a table you added goes into your
+   `capabilities.d/<ITEM>.toml`; a table you changed or removed is changed or
+   removed in the fragment that holds it. Copy no other row from the old file,
+   because `main` may have changed it since.
+3. `git rm capabilities.toml` and commit.
 
 ### Preflight compiler admission
 

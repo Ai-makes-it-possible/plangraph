@@ -76,9 +76,6 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
             return Ok(i32::from(!warn));
         }
     };
-    for note in &registry.notes {
-        println!("note: {note}");
-    }
     for note in &report.notes {
         println!("{note}");
     }
@@ -86,7 +83,7 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
         .problems
         .iter()
         .chain(&report.docs_errors)
-        .chain(&registry.refusals);
+        .chain(&registry);
     let (prefix, warnings, errors) = if warn {
         (
             "warning",
@@ -105,7 +102,7 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
     if let Some(count) = report.unmapped_sources {
         println!("docs-map coverage: {count} existing unmapped source path(s)");
     }
-    let blocked = !report.problems.is_empty() || !registry.refusals.is_empty();
+    let blocked = !report.problems.is_empty() || !registry.is_empty();
     let fail = !warn && (blocked || errors > 0);
     let verdict = if fail { "FAIL" } else { "ok" };
     println!(
