@@ -6,6 +6,9 @@ rust/pg-spawnd/src/main.rs	write	8	module declaration	changed
 rust/pg-spawnd/tests/recorded_route_health.rs	write	145	E1 declared_xai_target_precedes_live_grok_alias; E2 declared_spark_target_uses_meta_pool; E3 alias_only_leg_uses_its_pool	changed
 docs/spawner-leg-state.md	write	25	shared provider-resolution rule	changed
 docs/SPAWNER.md	write	14	native route and launch provider source	changed
+docs/routing.md	write	12	route and launch pool precedence	changed
+docs/spawner/ROUTING-PORT.md	write	12	native planner and launch integration after routing prerequisite	changed
 docs-map.d/<fragment>.map	write	8	map rust/pg-spawnd/src/gateway_pool.rs to docs/spawner-leg-state.md	new
 docs-map.d/<health-test-fragment>.map	write	8	map rust/pg-spawnd/tests/recorded_route_health.rs to docs/spawner-leg-state.md if absent after the native cut	new
+docs-map.d/unmapped.json	write	2	remove recorded_route_health.rs when mapping the fixture	changed
 changelog.d/declared-launch-pool-before-alias.md	write	5	changelog	new

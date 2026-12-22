@@ -4,7 +4,6 @@
     "LEG-STATE-DECLARED-LAUNCH-TARGET-BEFORE-ALIAS": {
       "outcome": "Resolve the effective launch pool once and use it consistently for provider state and quota admission.",
       "read_set": [
-        "docs/specs/PLACEMENT-R\u00311-ROUTING-PORT.md",
         "src/plangraph/routing_support/opencode_overlay.py",
         "src/plangraph/routing_support/opencode_render.py",
         "src/plangraph/routing_support/leg_state.py",
@@ -26,8 +25,11 @@
         "rust/pg-spawnd/tests/recorded_route_health.rs",
         "docs/spawner-leg-state.md",
         "docs/SPAWNER.md",
+        "docs/routing.md",
+        "docs/spawner/ROUTING-PORT.md",
         "docs-map.d/<fragment>.map",
         "docs-map.d/<health-test-fragment>.map",
+        "docs-map.d/unmapped.json",
         "changelog.d/declared-launch-pool-before-alias.md"
       ],
       "exports": [],

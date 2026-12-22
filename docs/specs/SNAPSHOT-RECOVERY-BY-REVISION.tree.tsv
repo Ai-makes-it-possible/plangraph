@@ -1,15 +1,25 @@
-rust/pg-spawnd/src/quota_snapshot.rs	write	140	revision-bearing authoritative snapshot and route/launch recovery readback	new
-rust/pg-spawnd/src/quota_snapshot_recovery.rs	write	180	scope proof, capture and persistence	new
-rust/pg-spawnd/src/main.rs	write	8	snapshot recovery module registration	changed
-rust/pg-spawnd/src/probe_state.rs	write	65	native probe capture and settlement (routing port prerequisite)	changed
-rust/pg-spawnd/src/route_planner.rs	write	50	wire shared quota readback at native route decision (routing port prerequisite)	changed
-rust/pg-spawnd/src/launch.rs	write	55	wire shared quota readback at native launch decision	changed
-rust/pg-spawnd/src/probe_leg.rs	write	65	pre-provider observation capture (routing port prerequisite)	changed
-rust/pg-spawnd/tests/codex_quota.rs	write	175	E1 test_historical_pass_cannot_clear_later_undated_exhaustion; E2 test_verified_undated_revision_recovers_across_gate_instances; E3 test_new_snapshot_arriving_during_probe_remains_limited; E4 route_and_launch_follow_verified_snapshot_revision	changed
-rust/pg-spawnd/Cargo.toml	write	6	shared workspace SQLite library used by native reader and recovery store	changed
-rust/Cargo.lock	write	6	workspace dependency record	changed
-docs/spawner-leg-state.md	write	40	revision recovery and compatibility	changed
-docs/SPAWNER.md	write	14	native route and launch admissions	changed
-docs-map.d/<fragment>.map	write	8	map rust/pg-spawnd/src/quota_snapshot*.rs to docs/spawner-leg-state.md	new
-docs-map.d/<quota-test-fragment>.map	write	8	map rust/pg-spawnd/tests/codex_quota.rs to docs/spawner-leg-state.md if absent after the native cut	new
+rust/worker-core/src/quota_snapshot.rs	write	260	shared read-only view, revision readback and caller-transaction settlement API	new
+rust/worker-core/src/lib.rs	write	5	expose the feature-gated quota snapshot API	changed
+rust/worker-core/Cargo.toml	write	8	declare opt-in bundled SQLite support	changed
+rust/plangraph-cli/src/codex_booking/probe.rs	write	85	capture exact exhausted revision from the verified scheduled attempt	changed
+rust/plangraph-cli/src/codex_booking.rs	write	70	one booking settlement transaction writes snapshot recovery evidence	changed
+rust/plangraph-cli/tests/codex_booking.rs	write	145	E2 test_verified_undated_revision_recovers_across_gate_instances; E3 test_new_snapshot_arriving_during_probe_remains_limited	changed
+rust/plangraph-cli/Cargo.toml	write	5	enable the shared snapshot module for the booking command	changed
+rust/pg-spawnd/src/quota_snapshot.rs	write	140	shared gate for native route and launch using the common revision reader	new
+rust/pg-spawnd/src/main.rs	write	6	declare the native quota gate	changed
+rust/pg-spawnd/src/route_planner.rs	write	50	wire the quota reader at native route decision after routing prerequisite	changed
+rust/pg-spawnd/src/launch.rs	write	55	wire the quota reader at native launch decision	changed
+rust/pg-spawnd/tests/codex_quota.rs	write	145	E1 test_historical_pass_cannot_clear_later_undated_exhaustion; E4 route_and_launch_follow_verified_snapshot_revision	changed
+rust/pg-spawnd/Cargo.toml	write	6	enable shared SQLite snapshot support and fixture SQLite	changed
+rust/Cargo.lock	write	10	workspace dependency records	changed
+rust/worker/Cargo.lock	write	10	standalone worker lock if workspace dependency resolution changes	changed
+docs/spawner-leg-state.md	write	40	revision recovery and schema compatibility	changed
+docs/SPAWNER.md	write	18	booking command and native route and launch admissions	changed
+docs/routing.md	write	15	native routing decision and scope	changed
+docs/spawner/ROUTING-PORT.md	write	16	native routing and scheduled booking handoff after routing prerequisite	changed
+docs/host-tools.md	write	8	shared SQLite dependency and release compatibility	changed
+docs-map.d/<fragment>.map	write	8	map rust/pg-spawnd/src/quota_snapshot.rs to docs/spawner-leg-state.md	new
+docs-map.d/<shared-quota-fragment>.map	write	8	map rust/worker-core/src/quota_snapshot.rs to docs/spawner-leg-state.md	new
+docs-map.d/<quota-test-fragment>.map	write	8	map rust/pg-spawnd/tests/codex_quota.rs if still unmapped	new
+docs-map.d/unmapped.json	write	2	remove codex_quota.rs when mapping the fixture	changed
 changelog.d/quota-snapshot-revision-recovery.md	write	7	release step and changelog	new

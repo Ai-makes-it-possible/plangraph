@@ -29,7 +29,7 @@ Use pinned project settings plus manifest extraction, the existing binary build 
 ## Tests
 
 - E1, changed file `rust/plangraph-cli/tests/host_sync_rollout/hooks.rs`, new test `release_installs_message_route_once_and_reports_drift`. Through direct install and release readback, merge a real-shaped candidate hook into fixture user settings twice. Assert exactly one blocking entry, unrelated settings and commands preserved, and refusal for malformed settings. Remove just the entry, restore it, then remove just the executable. Check a distinct failing readback for each and a pass when both are present. Base only installs and checks the executable.
-- E2, changed file `rust/plangraph-cli/tests/host_sync_rollout/hooks.rs`, new test `rollout_restores_message_route_user_settings`. Drive the release rollout with a failure after publication, including prior user settings present and absent cases. Assert the former bytes or absence return and the previous executable returns. Base publishes no settings during this path.
+- E2, changed file `rust/plangraph-cli/tests/host_sync_rollout/hooks.rs`, new test `rollout_restores_message_route_user_settings`. In both prior-settings cases, have the injected post-install health check parse the live user file and attest that exactly one blocking candidate SendMessage entry and the candidate executable are visible before returning its intended failure. Record the observation outside the rollback journal. Assert the observation and the intended failure were both reached, then assert restoration of the prior bytes or absence and of the previous executable. The existing executable-only rollback fixture at `rust/plangraph-cli/tests/host_sync_rollout/hooks.rs:223` cannot satisfy the settings observation on base.
 
 ## Non-goals
 

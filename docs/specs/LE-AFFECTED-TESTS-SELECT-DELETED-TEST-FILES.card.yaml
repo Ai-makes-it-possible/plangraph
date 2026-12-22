@@ -7,7 +7,8 @@
         "tools/hooks/pre-push",
         "tools/preflight.py",
         "tools/affected_tests.py",
-        "rust/plangraph-cli/src/ci_select/facts.rs"
+        "rust/plangraph-cli/src/ci_select/facts.rs",
+        "rust/plangraph-cli/tests/pre_push_open_pr/preflight_context.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/ci_select/preflight_session.rs",

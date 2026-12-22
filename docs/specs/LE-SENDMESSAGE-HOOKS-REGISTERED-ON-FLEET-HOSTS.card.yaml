@@ -2,7 +2,7 @@
   "project": "plangraph",
   "cards": {
     "LE-SENDMESSAGE-HOOKS-REGISTERED-ON-FLEET-HOSTS": {
-      "outcome": "Activate the blocking SendMessage route hook for fleet sessions outside the project checkout.",
+      "outcome": "Verify the approved fleet profile activates the blocking SendMessage route hook outside the project checkout.",
       "read_set": [
         ".claude/settings.json",
         "deploy/manifest.toml",
