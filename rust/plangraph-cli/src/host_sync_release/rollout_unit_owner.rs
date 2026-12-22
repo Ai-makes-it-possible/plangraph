@@ -1,5 +1,5 @@
 //! Attribute unit regressions to a first-parent change since the receipted release.
-use super::{git, RECEIPTED_BASE_PREFIX, UNIT_FAILURE_PREFIX, UNIT_FAILURE_STEP};
+use super::{git, Cycle, RECEIPTED_BASE_PREFIX, UNIT_FAILURE_PREFIX, UNIT_FAILURE_STEP};
 use crate::deploy_manifest::{
     scan,
     stamp::{committed_blob, object_id},
@@ -8,8 +8,60 @@ use crate::deploy_manifest::{
 use serde::Deserialize;
 use std::{collections::BTreeSet, path::Path};
 
+#[derive(serde::Serialize, Deserialize)]
+struct OwnerEvidence {
+    candidate: String,
+    marker_digest: String,
+    owner: String,
+}
+
+/// Retain the candidate decoder's owning revision for retries after the verified artifact is gone.
+pub(super) fn resolve(
+    cycle: &Cycle<'_>,
+    shared: &Path,
+    marker: &str,
+    candidate: Option<&super::super::rollout_handoff::Candidate>,
+) -> Result<String, String> {
+    let path = shared.join(format!("{}.verified-unit-owner.json", cycle.sha));
+    let marker_digest = crate::deploy_manifest::stamp::sha256_bytes(marker.as_bytes());
+    let repo = &cycle.config.repo;
+    if let Some(candidate) = candidate {
+        let owner = candidate
+            .owner(repo, cycle.home, cycle.config.with_keeper_backup, marker)
+            .map_err(|error| error.to_string())?;
+        let evidence = OwnerEvidence {
+            candidate: cycle.sha.clone(),
+            marker_digest,
+            owner: owner.clone(),
+        };
+        let bytes = serde_json::to_vec(&evidence).map_err(|error| error.to_string())?;
+        crate::atomic::write(&path, &bytes).map_err(|error| error.to_string())?;
+        return Ok(owner);
+    }
+    if let Ok(bytes) = std::fs::read(path) {
+        let evidence: OwnerEvidence =
+            serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        if evidence.candidate == cycle.sha
+            && evidence.marker_digest == marker_digest
+            && object_id(&evidence.owner)
+            && git(
+                repo,
+                &["merge-base", "--is-ancestor", &evidence.owner, &cycle.sha],
+            )
+            .is_ok()
+        {
+            return Ok(evidence.owner);
+        }
+    }
+    revert_revision(repo, &cycle.sha, marker)
+}
+
 /// Resolve one owning landing across both failed cycles, or withhold the revert.
-pub(super) fn revert_revision(repo: &Path, tip: &str, reason: &str) -> Result<String, String> {
+pub(in crate::host_sync::release) fn revert_revision(
+    repo: &Path,
+    tip: &str,
+    reason: &str,
+) -> Result<String, String> {
     let cycles: Vec<_> = if let Some(first) = reason.strip_prefix("first cycle: ") {
         let (first, second) = first
             .split_once("\nsecond cycle: ")

@@ -217,6 +217,11 @@ the worktree, so moving a worktree preserves its hooks. No-editor commits keep
 comment lines under Git's default cleanup; editor `auto` prefixes are inferred
 from Git's generated comment block when no scissors line exists.
 
+Managed worktrees use `commit-msg --install-managed CHECKOUT`. The Rust pre-push
+shim prepares protected policy before delegating to the existing hook.
+The launcher's identity supplies the managed Writer trailer after Git message
+cleanup and staged validation. Independent commits supply explicit attribution.
+
 The commit-msg binary reads the installed validator's trailer block and value
 violations through a JSON bridge. It accepts policy trailers followed by a separate
 attribution paragraph, using the same maximal trailing trailer-shaped paragraphs

@@ -296,7 +296,9 @@ if [ "$3" = "--state=failed" ] && [ -x "$HOME/.local/bin/fixture-bin" ]; then
 fi
 "#,
     );
+    super::unit_health::persistent_manager(&fixture);
     let output = fixture.run();
+    super::unit_health::assert_rerun(&fixture, None);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
@@ -316,12 +318,13 @@ fn rollout_reverts_the_unit_change_instead_of_the_candidate_tip() {
 case "$3" in
     --state=active) printf 'fixture.service loaded active running Previous release\n' ;;
     --state=failed)
-        if [ -x "$HOME/.local/bin/fixture-bin" ]; then
+        if [ -x "$HOME/.local/bin/fixture-bin" ] || [ -e "$HOME/reruns" ]; then
             printf 'fixture.service loaded failed failed Candidate release\n'
         fi ;;
 esac
 "#,
     );
+    super::unit_health::persistent_manager(&fixture);
     let gh = fixture.tools.join("gh");
     let script = fs::read_to_string(&gh).unwrap().replace(
         "    printf 'revert\\n' >> \"$HOME/requests\"",
@@ -349,7 +352,7 @@ esac
     )
     .unwrap();
     let mut runs = Vec::new();
-    for _ in 0..2 {
+    for cycle in 0..2 {
         let output = fixture.run();
         assert!(!output.status.success(), "{output:?}");
         assert!(
@@ -357,7 +360,22 @@ esac
             "{output:?}"
         );
         runs.push(output);
+        if cycle == 0 {
+            let marker =
+                fs::read_to_string(super::false_alarm::marker(&fixture, "pending")).unwrap();
+            let generations: Vec<_> = marker
+                .lines()
+                .filter_map(|line| line.strip_prefix("pending generation: "))
+                .collect();
+            assert_eq!(generations.len(), 1);
+            assert_eq!(generations[0].len(), 32);
+            assert!(generations[0].bytes().all(|byte| byte.is_ascii_hexdigit()));
+        }
     }
+    assert_eq!(
+        fs::read_to_string(fixture.home.join("reruns")).unwrap(),
+        "fixture.service\nfixture.service\n"
+    );
     let request = fs::read_to_string(fixture.home.join("requests"))
         .unwrap_or_else(|error| panic!("revert was not requested: {error}: {runs:?}"));
     assert!(request.contains("id=unit-owner"), "{request}");

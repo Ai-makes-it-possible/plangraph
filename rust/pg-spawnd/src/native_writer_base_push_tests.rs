@@ -1,5 +1,29 @@
 use super::*;
 
+/// A refusal from protected policy returns before the native push writes a remote ref.
+#[test]
+fn writer_provenance_native_push_refuses_before_transport() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = local_base_fixture(directory.path());
+    let head = host.prepare().unwrap();
+    assert!(host.push_ref.is_some());
+    for name in ["tools/hooks/pre-push", "rust/pg-spawnd/Cargo.toml"] {
+        let path = host.repo.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, []).unwrap();
+    }
+    let error = host.push(&head).unwrap_err();
+    assert!(
+        error.contains("missing protected rust/pg-policy/Cargo.toml"),
+        "{error}"
+    );
+    let refs = git_in(
+        &directory.path().join("origin.git"),
+        &["for-each-ref", "--format=%(refname)"],
+    );
+    assert_eq!(refs, "refs/heads/main");
+}
+
 /// The owning host reclaims its admitted cache before pushing the recorded head.
 #[test]
 fn host_push_reclaims_cargo_after_the_other_build_releases_its_lease() {

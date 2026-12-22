@@ -6,7 +6,7 @@ fn shared(fixture: &Fixture) -> PathBuf {
 }
 
 /// Marker for the candidate under test.
-fn marker(fixture: &Fixture, suffix: &str) -> PathBuf {
+pub(super) fn marker(fixture: &Fixture, suffix: &str) -> PathBuf {
     shared(fixture).join(format!("{}.{suffix}", fixture.tip))
 }
 
@@ -86,7 +86,9 @@ else
 fi
 "#,
         );
+        super::unit_health::persistent_manager(&fixture);
         let result = fixture.run();
+        super::unit_health::assert_rerun(&fixture, newly_failed.then_some("newly-failed.service"));
         if newly_failed {
             assert_eq!(result.status.code(), Some(1), "{result:?}");
             assert!(
@@ -141,8 +143,10 @@ printf '%s\n' '{history}'
 "#,
             ),
         );
-        let result = fixture.run();
         let previously_failed = last_result == Some("be02cf6855d2428ba40df7e9d022f03d");
+        super::unit_health::persistent_manager(&fixture);
+        let result = fixture.run();
+        super::unit_health::assert_rerun(&fixture, (!previously_failed).then_some("retry.service"));
         assert_eq!(result.status.success(), previously_failed, "{result:?}");
         assert_eq!(marker(&fixture, "pending").exists(), !previously_failed);
         assert_eq!(marker(&fixture, "first.good").exists(), previously_failed);
@@ -180,7 +184,9 @@ case " $* " in
 esac
 "#,
     );
+    super::unit_health::persistent_manager(&fixture);
     let result = fixture.run();
+    super::unit_health::assert_rerun(&fixture, Some("fixture.service"));
     assert_eq!(result.status.code(), Some(1), "{result:?}");
     assert!(
         String::from_utf8_lossy(&result.stderr).contains("units newly failed: fixture.service"),
@@ -253,7 +259,12 @@ elif [ "$3" = "--state=failed" ] && [ -x "$HOME/.local/bin/fixture-bin" ]; then
 fi
 "#,
         );
+        super::unit_health::persistent_manager(&fixture);
         let result = fixture.run();
+        super::unit_health::assert_rerun(
+            &fixture,
+            strictly_monitored.then_some("plangraph-review-probe.service"),
+        );
         assert_eq!(result.status.success(), !strictly_monitored, "{result:?}");
         assert_eq!(marker(&fixture, "pending").exists(), strictly_monitored);
         assert_eq!(marker(&fixture, "first.good").exists(), !strictly_monitored);

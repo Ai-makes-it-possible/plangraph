@@ -49,6 +49,33 @@ pub(in crate::host_sync::release) struct Snapshot {
 }
 
 impl Snapshot {
+    /// Match the existing journal to the exact checkout transition.
+    pub(in crate::host_sync::release) fn verify_candidate(
+        &self,
+        repo: &Path,
+        base: &str,
+        candidate: &str,
+    ) -> io::Result<()> {
+        if self.repo != repo
+            || self.base != base
+            || self.sha != candidate
+            || git(repo, &["rev-parse", "HEAD"])? != base
+        {
+            return Err(io::Error::other(
+                "candidate activation does not match the restore journal",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Refresh rollback state from the journal after the staged CLI's return.
+    pub(in crate::host_sync::release) fn reload(&mut self) -> io::Result<()> {
+        *self = Self::load(&self.path)
+            .map_err(io::Error::other)?
+            .ok_or_else(|| io::Error::other("candidate activation lost its restore journal"))?;
+        Ok(())
+    }
+
     /// Record the checkout and all files that can change before advancing main.
     pub(super) fn start(
         path: &Path,

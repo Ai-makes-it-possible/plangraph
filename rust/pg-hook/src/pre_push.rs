@@ -4,13 +4,60 @@ mod parts;
 mod snapshot;
 
 use pg_worker_core::host_command::capture_until;
+use pg_worker_core::writer_publish;
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
     io,
+    path::Path,
     process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
+
+pub const MANAGED_REMOTE: &str = "PLANGRAPH_MANAGED_PUSH_REMOTE";
+pub const MANAGED_POLICY: &str = "PLANGRAPH_MANAGED_PUSH_POLICY";
+
+/// Classify a full outgoing branch update against the same protected pin used by the check.
+pub fn needs_managed_policy(
+    repo: &Path,
+    destination: &str,
+    base: &str,
+    head: &str,
+) -> Result<bool, String> {
+    let Some(branch) = destination.strip_prefix("refs/heads/") else {
+        return Ok(false);
+    };
+    if matches!(branch, "alpha" | "beta" | "main") || branch.starts_with("land/") {
+        return Ok(false);
+    }
+    if base.len() != head.len() || !valid_git_oid(base) || !valid_git_oid(head) {
+        return Err("invalid writer publication range".into());
+    }
+    if branch.starts_with("lane/")
+        || branch.split('/').any(|part| part.starts_with("batch-"))
+        || std::env::var_os("PLANGRAPH_WRITER_LAUNCH_BASE").is_some()
+        || std::env::var_os(writer_publish::WRITER_MODEL).is_some()
+        || std::env::var_os(writer_publish::WRITER_RUN_ID).is_some()
+    {
+        return Ok(true);
+    }
+    let output = pg_worker_core::host_command::capture_with_environment(
+        writer_publish::publication_git(repo).args([
+            "log",
+            "-1",
+            "--format=%H",
+            &format!("{base}..{head}"),
+            "--",
+            "docs/specs/",
+        ]),
+        Duration::from_secs(10),
+    )
+    .map_err(|_| "cannot classify spec publication")?;
+    if !output.status.success() {
+        return Err("cannot classify spec publication".into());
+    }
+    Ok(!output.stdout.is_empty())
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +99,10 @@ pub fn run_with_prior_ci(
     prior_ci: impl Fn(&str, &str) -> Result<(), String>,
 ) -> i32 {
     let args = match args {
+        [mode] if mode == "--managed-policy-version" => {
+            println!("{}", writer_publish::MANAGED_HOOK_VERSION);
+            return 0;
+        }
         [mode, rest @ ..] if mode == "--snapshot" => return snapshot::run(rest),
         // Older hook checkouts pass the interpreter and gate path to the same entry point.
         [remote, oid, _, _, base, head] => return run_push(remote, oid, base, head, &prior_ci),
@@ -94,6 +145,24 @@ fn check(
 ) -> Result<i32, String> {
     if base.len() != head.len() || !valid_git_oid(base) || !valid_git_oid(head) {
         return Err("invalid open PR check range".into());
+    }
+    let repo = std::env::current_dir().map_err(|_| "cannot locate publication checkout")?;
+    if (writer_publish::is_managed_repository(&repo) || std::env::var_os(MANAGED_REMOTE).is_some())
+        && needs_managed_policy(&repo, remote_ref, base, head)?
+    {
+        let remote = std::env::var(MANAGED_REMOTE)
+            .map_err(|_| "install managed hooks with commit-msg --install-managed CHECKOUT")?;
+        let preparation = std::env::var_os(MANAGED_POLICY)
+            .ok_or("missing protected policy; retry with the managed pre-push hook")?;
+        let python = writer_publish::python_interpreter(&repo, None)?;
+        writer_publish::check_prepared(
+            &repo,
+            base,
+            head,
+            &remote,
+            &python,
+            Path::new(&preparation),
+        )?;
     }
     let branch = remote_ref.strip_prefix("refs/heads/").unwrap_or_default();
     let launch = std::env::var_os("PLANGRAPH_WRITER_LAUNCH_BASE");

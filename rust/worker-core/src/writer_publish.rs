@@ -1,0 +1,283 @@
+//! Shared execution of writer checks and staging of the language-policy executable.
+use serde_json::Value;
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+#[path = "writer_publish_protected.rs"]
+mod protected;
+pub use protected::{
+    check, check_prepared, is_managed_repository, prepare_publication, publication_git,
+    python_interpreter, resolve_protected_base,
+};
+
+pub const WRITER_MODEL: &str = "PG_WRITER_MODEL";
+pub const WRITER_RUN_ID: &str = "PG_WRITER_RUN_ID";
+pub const MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/1";
+
+/// A declared model is a single launcher-selected token.
+pub fn valid_writer_model(model: &str) -> bool {
+    !model.is_empty()
+        && model
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-_".contains(&byte))
+}
+
+/// Require the effective Git hooks to be the installed managed pair before a writer runs.
+pub fn verify_managed_hooks(repository: &Path) -> Result<(), String> {
+    let output = publication_git(repository)
+        .args(["rev-parse", "--path-format=absolute", "--git-path", "hooks"])
+        .output()
+        .map_err(|_| "cannot resolve writer hooks")?;
+    let instruction = "install managed hooks with commit-msg --install-managed CHECKOUT";
+    if !output.status.success() {
+        return Err(instruction.into());
+    }
+    let directory = repository.join(
+        std::str::from_utf8(&output.stdout)
+            .map_err(|_| instruction)?
+            .trim_end(),
+    );
+    if fs::read_to_string(directory.join(".managed-version"))
+        .ok()
+        .as_deref()
+        != Some(MANAGED_HOOK_VERSION)
+    {
+        return Err(instruction.into());
+    }
+    let commit = directory.join("commit-msg");
+    let push = directory.join("pre-push");
+    let contents = fs::read(&commit).map_err(|_| instruction)?;
+    if fs::read(&push).map_err(|_| instruction)? != contents
+        || !contents
+            .windows(MANAGED_HOOK_VERSION.len())
+            .any(|window| window == MANAGED_HOOK_VERSION.as_bytes())
+    {
+        return Err(instruction.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for hook in [commit, push] {
+            if fs::metadata(hook)
+                .map_err(|_| instruction)?
+                .permissions()
+                .mode()
+                & 0o111
+                == 0
+            {
+                return Err(instruction.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub const MANIFEST: &str = "rust/pg-policy/Cargo.toml";
+
+/// Build and stage the Cargo-reported executable before invoking the policy wrapper.
+fn build_policy(cargo: &mut Command, cwd: &Path) -> Result<tempfile::TempPath, String> {
+    crate::rust_build::configure_policy_probe(cargo);
+    let output = crate::host_command::capture(
+        cargo.current_dir(cwd).args([
+            "build",
+            "--quiet",
+            "--locked",
+            "--manifest-path",
+            MANIFEST,
+            "--bin",
+            "pg-policy",
+            "--message-format=json",
+        ]),
+        Duration::from_secs(540),
+    )
+    .map_err(|e| format!("build pg-policy: {e}"))?;
+    let messages = || {
+        output
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+    };
+    if !output.status.success() {
+        let diagnostics: String = messages()
+            .filter(|row| row["reason"] == "compiler-message")
+            .filter_map(|row| row["message"]["rendered"].as_str().map(str::to_owned))
+            .collect();
+        return Err(format!(
+            "build pg-policy ({}):\n{diagnostics}{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let executable = messages()
+        .find(|row| {
+            row["reason"] == "compiler-artifact"
+                && row["target"]["name"] == "pg-policy"
+                && row["target"]["kind"]
+                    .as_array()
+                    .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
+                && row["executable"].is_string()
+        })
+        .ok_or("Cargo did not report the pg-policy executable")?;
+    let source = Path::new(
+        executable["executable"]
+            .as_str()
+            .expect("checked executable"),
+    );
+    let staged = tempfile::Builder::new()
+        .prefix("head-gate-policy-")
+        .suffix(std::env::consts::EXE_SUFFIX)
+        .tempfile()
+        .map_err(|e| format!("stage pg-policy: {e}"))?
+        .into_temp_path();
+    fs::copy(source, &staged).map_err(|e| format!("stage pg-policy: {e}"))?;
+    Ok(staged)
+}
+
+pub type Lease = Option<Box<dyn std::any::Any>>;
+pub type Checks = (String, Vec<crate::fast_check_stamp::Check>);
+type Environment = Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>;
+
+/// Lease the host's shared Cargo target while the checkout's policy is prepared.
+pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, String> {
+    #[cfg(target_os = "linux")]
+    if checkout.join(MANIFEST).is_file() {
+        use crate::{cargo_build_target, cargo_cache};
+        let build = cargo_build_target::resolve(None).map_err(|error| error.to_string())?;
+        command
+            .env("CARGO_TARGET_DIR", &build.primary)
+            .env("CARGO_BUILD_BUILD_DIR", &build.primary);
+        return cargo_cache::build_writer_lease(&build, &build.primary)
+            .map(|lease| Some(Box::new(lease) as Box<dyn std::any::Any>))
+            .map_err(|error| error.to_string());
+    }
+    let _ = (checkout, command);
+    Ok(None)
+}
+
+/// Carry configured Cargo inputs from policy staging to every policy consumer.
+fn apply_env(command: &mut Command, environment: &Environment) {
+    for (key, value) in environment {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+}
+
+/// Snapshot the caller's explicit environment changes for the Cargo build and gate commands.
+fn configured_env(command: &Command) -> Environment {
+    command
+        .get_envs()
+        .map(|(key, value)| (key.to_owned(), value.map(std::ffi::OsStr::to_owned)))
+        .collect()
+}
+
+/// Identify steps that consume the policy, with new-code releasing the turn's lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Policy {
+    None,
+    Docs,
+    NewCode,
+}
+
+/// Own policy preparation and ordered receipts for one gate run.
+pub struct CheckRunner<'a> {
+    checkout: &'a Path,
+    staged: Option<tempfile::TempPath>,
+    prepared: Option<&'a Path>,
+    lease: Lease,
+    environment: Environment,
+    checks: Checks,
+}
+
+impl<'a> CheckRunner<'a> {
+    /// Start a turn using the checkout's policy inputs.
+    pub fn new(checkout: &'a Path) -> Self {
+        Self {
+            checkout,
+            staged: None,
+            prepared: None,
+            lease: None,
+            environment: Vec::new(),
+            checks: (String::new(), Vec::new()),
+        }
+    }
+
+    /// Borrow protected policy which already holds its own preparation lease.
+    fn prepared(checkout: &'a Path, binary: &'a Path) -> Self {
+        Self {
+            prepared: Some(binary),
+            ..Self::new(checkout)
+        }
+    }
+
+    /// Run one ordered gate, staging policy on first use and preserving its environment.
+    pub fn run_step(
+        &mut self,
+        name: &str,
+        child: &mut Command,
+        policy: Policy,
+        cargo: impl FnOnce() -> Command,
+        lease: impl FnOnce(&mut Command) -> Result<Lease, String>,
+        deadline: Option<Instant>,
+    ) -> Result<(), String> {
+        let started = Instant::now();
+        if policy != Policy::None {
+            if self.staged.is_none()
+                && self.prepared.is_none()
+                && self.checkout.join(MANIFEST).is_file()
+            {
+                self.lease = lease(child)?;
+                self.environment = configured_env(child);
+                let mut cargo = cargo();
+                apply_env(&mut cargo, &self.environment);
+                self.staged = Some(
+                    build_policy(&mut cargo, self.checkout)
+                        .map_err(|error| format!("{name}: {error}"))?,
+                );
+            }
+            let executable = self.prepared.or(self.staged.as_deref());
+            if let Some(executable) = executable {
+                apply_env(child, &self.environment);
+                child.env("PG_POLICY_BIN", executable);
+            }
+        }
+        let output = crate::host_command::capture_with_environment_until(
+            child.stdin(Stdio::null()),
+            deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(120)),
+        );
+        if policy == Policy::NewCode {
+            drop(self.lease.take());
+        }
+        let output = output.map_err(|error| format!("{name}: {error}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            return Err(format!(
+                "{name}: command failed ({}):\nstdout: {}\nstderr: {}",
+                output.status,
+                stdout.trim(),
+                stderr.trim()
+            ));
+        }
+        self.checks.0.push_str(&format!(
+            "== {name} ({})\n{stdout}{stderr}\n",
+            output.status
+        ));
+        self.checks.1.push(crate::fast_check_stamp::Check {
+            label: name.trim_end_matches(".py").replace('_', "-"),
+            rc: 0,
+            seconds: started.elapsed().as_secs_f64(),
+        });
+        Ok(())
+    }
+
+    /// Return the ordered gate log and receipt rows, dropping any remaining lease.
+    pub fn finish(self) -> Checks {
+        self.checks
+    }
+}

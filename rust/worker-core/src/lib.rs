@@ -165,6 +165,7 @@ pub mod writer_docs_map;
 mod writer_docs_map_snapshot;
 pub mod writer_families;
 pub mod writer_prompt;
+pub mod writer_publish;
 pub mod writer_result;
 pub mod writer_salvage;
 pub mod writer_sanitize;

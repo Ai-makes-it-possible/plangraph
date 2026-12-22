@@ -1,12 +1,12 @@
 //! Gate a candidate revision and choose its activation source.
-use super::super::{object_id, refresh_main::fetch_main, unit_plan, ReleaseStamp};
+use super::super::{object_id, refresh_main::fetch_main, rollout_handoff, unit_plan, ReleaseStamp};
 use super::health_checks::failed_units;
 use super::{
     atomic, binary_dir, defer, git, markers, preview, readback, receipt, receipt_path, restore,
     state_path, Cycle, Gh,
 };
 use crate::{land::keeper_schema, oversight::release_gate};
-use std::{fs, io, path::Path, process::Command};
+use std::{fs, io, process::Command};
 
 impl Cycle<'_> {
     /// Serialize changes to the host and shared release state for the whole cycle.
@@ -36,6 +36,17 @@ impl Cycle<'_> {
         let (fleet_available, _fleet) = self.lock(&shared, "rollout")?;
         if !fleet_available {
             return defer("another fleet rollout is running");
+        }
+        if self.dry_run {
+            self.trace(
+                "PLAN unit re-probe",
+                "observe outstanding reruns read-only before activation",
+            );
+        } else {
+            let active = git(repo, &["rev-parse", "HEAD"]).map_err(|error| error.to_string())?;
+            if let Err(error) = self.reprobe_units(&active, &shared) {
+                eprintln!("WARN host-sync unit re-probe: {error}");
+            }
         }
         let mut gh = Gh {
             repo: config.github_repo.clone(),
@@ -70,7 +81,7 @@ impl Cycle<'_> {
                         ),
                     );
                 } else {
-                    self.request_revert(&shared, &mut gh);
+                    self.request_revert(&shared, &mut gh, None);
                 }
                 return Err("fleet has marked this release bad".into());
             }
@@ -175,7 +186,7 @@ impl Cycle<'_> {
         let bin = binary_dir(self.home);
         let local_receipt = receipt_path(&shared, &self.sha, &config.host);
         self.step = "host-receipts";
-        let prior_good = last_good_receipt(repo, &shared, &config.host, &self.sha)?;
+        let prior_good = markers::last_good_receipt(repo, &shared, &config.host, &self.sha)?;
         self.trace(
             "OK host-receipts",
             format!(
@@ -215,14 +226,18 @@ impl Cycle<'_> {
             }
         }
         self.step = "unit-preflight";
-        unit_plan::preflight(repo, &self.sha, self.home, &config.units)
-            .map_err(|error| error.to_string())?;
-        self.trace("OK unit-preflight", "planned candidate units for this host");
-        if already_receipted && !self.dry_run {
-            fs::remove_file(&local_receipt).map_err(|error| error.to_string())?;
+        let has_candidate =
+            rollout_handoff::has_candidate(repo, &self.sha).map_err(|e| e.to_string())?;
+        if !has_candidate {
+            unit_plan::preflight(repo, &self.sha, self.home, &config.units)
+                .map_err(|error| error.to_string())?;
+            self.trace("OK unit-preflight", "planned candidate units for this host");
+        } else if self.dry_run {
+            self.trace(
+                "PLAN unit-preflight",
+                "stage the verified candidate before checking its manifest, hooks or unit plan",
+            );
         }
-        self.observe_profile();
-
         self.step = "build-host-release";
         let source = config
             .build_host
@@ -255,7 +270,21 @@ impl Cycle<'_> {
             )?;
             return Ok(None);
         }
+        let candidate = rollout_handoff::Candidate::stage(
+            repo,
+            self.home,
+            &self.sha,
+            config.with_keeper_backup,
+            &config.units,
+            source.as_ref(),
+        )
+        .map_err(|error| format!("prepare candidate release: {error}"))?;
+        self.observe_profile();
+        if already_receipted {
+            fs::remove_file(&local_receipt).map_err(|error| error.to_string())?;
+        }
         self.step = "snapshot";
+        let carryover = self.carryover(&shared, &base, prior_good.as_deref());
         let mut snapshot = restore::Snapshot::start(
             &pending,
             config,
@@ -264,11 +293,42 @@ impl Cycle<'_> {
             &self.sha,
             &local_receipt,
         )?;
-        let release = self
-            .activate(&mut snapshot, &bin, source)
-            .inspect_err(|error| {
-                self.fail_install(&snapshot, &shared, &mut gh, error, prior_good.as_deref())
-            })?;
+        let installed = if let Some(candidate) = &candidate {
+            self.step = "candidate-activation";
+            let activation = candidate
+                .activate(
+                    repo,
+                    self.home,
+                    config.with_keeper_backup,
+                    &config.units,
+                    &pending,
+                    &base,
+                    &config.host,
+                    Some(carryover.clone()),
+                    false,
+                )
+                .map_err(|error| error.to_string());
+            snapshot.reload().map_err(|error| error.to_string())?;
+            activation.and_then(|activation| {
+                let baseline = activation
+                    .baseline
+                    .ok_or("candidate did not return the unit baseline")?;
+                self.activation_health(&bin, &activation.binaries, &activation.receipt, baseline)?;
+                Ok(activation.receipt)
+            })
+        } else {
+            self.activate(&mut snapshot, &bin, source, &carryover)
+        };
+        let release = installed.inspect_err(|error| {
+            self.fail_install(
+                &snapshot,
+                &shared,
+                &mut gh,
+                error,
+                prior_good.as_deref(),
+                candidate.as_ref(),
+            )
+        })?;
         self.step = "publish-receipt";
         // Clear the failed health cycle before the receipt commits this activation.
         let publish = markers::clear_pending(&shared, &self.sha)
@@ -278,7 +338,14 @@ impl Cycle<'_> {
                     .map_err(|error| error.to_string())
             });
         if let Err(error) = publish {
-            self.fail_install(&snapshot, &shared, &mut gh, &error, prior_good.as_deref());
+            self.fail_install(
+                &snapshot,
+                &shared,
+                &mut gh,
+                &error,
+                prior_good.as_deref(),
+                candidate.as_ref(),
+            );
             return Err(error);
         }
         snapshot.finish()?;
@@ -296,42 +363,4 @@ impl Cycle<'_> {
             );
         }
     }
-}
-
-/// Select the newest earlier receipted revision on the candidate's first-parent history.
-fn last_good_receipt(
-    repo: &Path,
-    shared: &Path,
-    host: &str,
-    candidate: &str,
-) -> Result<Option<String>, String> {
-    let entries = match fs::read_dir(shared) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.to_string()),
-    };
-    let suffix = format!(".{host}.good");
-    let mut valid = std::collections::BTreeSet::new();
-    for entry in entries {
-        let name = entry.map_err(|error| error.to_string())?.file_name();
-        let Some(sha) = name
-            .to_str()
-            .and_then(|name| name.strip_suffix(&suffix))
-            .filter(|sha| object_id(sha))
-        else {
-            continue;
-        };
-        if sha != candidate && receipt(shared, sha, host)? {
-            valid.insert(sha.to_owned());
-        }
-    }
-    if valid.is_empty() {
-        return Ok(None);
-    }
-    let history =
-        git(repo, &["rev-list", "--first-parent", candidate]).map_err(|error| error.to_string())?;
-    Ok(history
-        .lines()
-        .find(|sha| valid.contains(*sha))
-        .map(str::to_owned))
 }

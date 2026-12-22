@@ -6,6 +6,236 @@ mod test_python;
 use std::path::Path;
 use std::process::{Command, Output};
 
+/// The managed shim preserves the Git remote and stdin and propagates the legacy result.
+#[test]
+fn writer_provenance_managed_hook_forwards_git_remote() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    assert!(git(root, &["init", "-b", "main"]).status.success());
+    fs_setup_managed_hook_fixture(root);
+    let base = git(root, &["commit", "--allow-empty", "-m", "fixture"]);
+    assert!(base.status.success(), "{base:?}");
+    let output = Command::new(env!("CARGO_BIN_EXE_commit-msg"))
+        .arg("--install-managed")
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    pg_worker_core::writer_publish::verify_managed_hooks(root).unwrap();
+    let hook = git(
+        root,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "hooks/pre-push",
+        ],
+    );
+    let hook = String::from_utf8(hook.stdout).unwrap();
+    let input = b"refs/tags/fixture aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/tags/fixture 0000000000000000000000000000000000000000\n";
+    let mut child = Command::new(hook.trim_end())
+        .current_dir(root)
+        .args(["fixture-remote", "fixture-destination"])
+        .env("PLANGRAPH_MANAGED_PUSH_REMOTE", "inherited")
+        .env("PLANGRAPH_MANAGED_PUSH_POLICY", "inherited")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(42));
+    let mut expected = b"fixture-remote fixture-destination fixture-remote \n".to_vec();
+    expected.extend_from_slice(input);
+    assert_eq!(output.stdout, expected);
+}
+
+/// A cold managed push prepares once before invoking the legacy delegate for all refs.
+#[test]
+fn writer_provenance_managed_hook_prepares_policy_before_delegation() {
+    use std::{fs, io::Write, process::Stdio};
+
+    if let Some(target) = std::env::var_os("PG_FIXTURE_DELEGATE_TARGET") {
+        let record = std::env::var_os(pg_hook::pre_push::MANAGED_POLICY).unwrap();
+        let policy: serde_json::Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+        assert!(Path::new(policy["executable"].as_str().unwrap()).is_file());
+        #[cfg(target_os = "linux")]
+        assert!(
+            pg_worker_core::cargo_cache::try_exclusive_lease(Path::new(&target))
+                .unwrap()
+                .is_none()
+        );
+        let _ = target;
+        return;
+    }
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    assert!(git(&root, &["init", "-b", "main"]).status.success());
+    fs_setup_managed_hook_fixture(&root);
+    for name in [
+        "rust/pg-policy/Cargo.toml",
+        "tools/ci_commit_exempt.txt",
+        "tools/check_new_code_lang.py",
+        "tools/split/scrub_check.py",
+        "tools/split/manifest.toml",
+        "tools/split/scrub_ci.toml",
+    ] {
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, []).unwrap();
+    }
+    assert!(git(&root, &["add", "."]).status.success());
+    assert!(git(&root, &["commit", "-qm", "base"]).status.success());
+    let head = String::from_utf8(git(&root, &["rev-parse", "HEAD"]).stdout).unwrap();
+    assert!(git(
+        &root,
+        &["update-ref", "refs/remotes/origin/main", head.trim()]
+    )
+    .status
+    .success());
+    let installed = Command::new(env!("CARGO_BIN_EXE_commit-msg"))
+        .arg("--install-managed")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(installed.status.success(), "{installed:?}");
+    let hook = String::from_utf8(
+        git(
+            &root,
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                "hooks/pre-push",
+            ],
+        )
+        .stdout,
+    )
+    .unwrap();
+    let tools = fixture.path().join("tools");
+    fs::create_dir(&tools).unwrap();
+    let write = |path, body: &[u8]| {
+        pg_worker_core::executable_test_support::write_ready_executable(path, body);
+    };
+    write(
+        tools.join("plangraph"),
+        b"#!/bin/sh\nprintf 'plangraph-managed-writer-hooks/1\\n'\n",
+    );
+    write(
+        tools.join("cargo"),
+        br#"#!/bin/sh
+set -eu
+[ "$CARGO_TARGET_DIR" = "$PG_FIXTURE_TARGET" ]
+[ "$CARGO_BUILD_BUILD_DIR" = "$PG_FIXTURE_TARGET" ]
+[ "$PWD" != "$PG_FIXTURE_REPO" ]
+printf 'build\n' >> "$PG_FIXTURE_EVENTS"
+[ "${PG_FIXTURE_FAIL_BUILD:-0}" = 0 ]
+printf '{"reason":"compiler-artifact","target":{"name":"pg-policy","kind":["bin"]},"executable":"%s"}\n' "$PG_FIXTURE_POLICY"
+"#,
+    );
+    write(
+        tools.join("delegate"),
+        br#"#!/bin/sh
+set -eu
+[ "${4##*/}" = pre-push ]
+[ "$PLANGRAPH_MANAGED_PUSH_REMOTE" = fixture-remote ]
+printf 'delegate\n' >> "$PG_FIXTURE_EVENTS"
+cat > "$PG_FIXTURE_UPDATES"
+PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" exec "$PG_FIXTURE_TEST" --exact writer_provenance_managed_hook_prepares_policy_before_delegation
+"#,
+    );
+    let input = ["lane/one", "batch-two"]
+        .map(|name| {
+            format!(
+                "HEAD {} refs/heads/{name} {}\n",
+                head.trim(),
+                "0".repeat(40)
+            )
+        })
+        .concat();
+    let target = fixture.path().join("target");
+    let events = fixture.path().join("events");
+    let updates = fixture.path().join("updates");
+    let run = |fail_build: bool| {
+        let mut child = Command::new(hook.trim_end())
+            .current_dir(&root)
+            .args(["fixture-remote", "fixture-url"])
+            .env(
+                "PATH",
+                std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
+                    .unwrap(),
+            )
+            .env("XDG_CONFIG_HOME", fixture.path().join("config"))
+            .env_remove("PLANGRAPH_BUILD_MOUNTS")
+            .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
+            .env_remove("PG_TEST_BUILD_MOUNT")
+            .env("PLANGRAPH_CARGO_TARGET_DIR", &target)
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_BUILD_BUILD_DIR", &target)
+            .env("PREFLIGHT_PYTHON", tools.join("delegate"))
+            .env("PG_FIXTURE_REPO", &root)
+            .env("PG_FIXTURE_TARGET", &target)
+            .env("PG_FIXTURE_POLICY", tools.join("plangraph"))
+            .env("PG_FIXTURE_TEST", std::env::current_exe().unwrap())
+            .env("PG_FIXTURE_EVENTS", &events)
+            .env("PG_FIXTURE_UPDATES", &updates)
+            .env("PG_FIXTURE_FAIL_BUILD", if fail_build { "1" } else { "0" })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let output = run(false);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(&events).unwrap(), "build\ndelegate\n");
+    assert_eq!(fs::read_to_string(&updates).unwrap(), input);
+    let output = run(true);
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(&events).unwrap(),
+        "build\ndelegate\nbuild\n"
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let _lease = pg_worker_core::cargo_cache::try_exclusive_lease(&target)
+            .unwrap()
+            .unwrap();
+        let output = run(false);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(!String::from_utf8_lossy(&output.stderr).is_empty());
+        assert_eq!(
+            fs::read_to_string(events).unwrap(),
+            "build\ndelegate\nbuild\n"
+        );
+    }
+}
+
+/// Use the real validator and a legacy delegate which echoes its received hook inputs.
+fn fs_setup_managed_hook_fixture(root: &Path) {
+    std::fs::create_dir_all(root.join("tools/hooks")).unwrap();
+    std::fs::write(
+        root.join("tools/ci_commit_gate.py"),
+        include_bytes!("../../../tools/ci_commit_gate.py"),
+    )
+    .unwrap();
+    pg_worker_core::executable_test_support::write_ready_executable(
+        root.join("tools/hooks/pre-push"),
+        b"#!/bin/sh\nprintf '%s %s %s %s\n' \"$1\" \"$2\" \"$PLANGRAPH_MANAGED_PUSH_REMOTE\" \"${PLANGRAPH_MANAGED_PUSH_POLICY-}\"\ncat\nexit 42\n",
+    );
+}
+
 fn git(root: &Path, args: &[&str]) -> Output {
     pg_worker_core::git_test_support::command(root)
         .args(args)

@@ -23,3 +23,24 @@ review. The seat card names the source checkout, base and exact head in
 the writer families recorded across the full review range. Both commands
 forward the part roster to the spawner. The caller
 can supply `--state DIR` and `--parent-session NAME`.
+
+## Managed Git hooks
+
+The native launcher installs managed hooks into the writer worktree's Git
+directory. A hand writer or driver uses `commit-msg --install-managed CHECKOUT`
+from the Rust hook build. Launch a hand writer with
+`pg-spawnd hand-run --writer-model MODEL -- PROGRAM [ARGS ...]`. A detached hand
+writer passes the same declaration before `--unit`. The launcher binds its
+declared model and registered run ID to the writer child. Review children clear
+inherited writer attribution.
+
+The commit hook writes one final `Writer: MODEL RUN_ID` trailer after validation.
+Host Git settings supply the author and committer. Drivers making their own
+commits supply their explicit trailer.
+
+Managed writer, batch and spec branch pushes run the trailer checker, new-code
+policy and public scrub from a pinned `origin/main` against the outgoing commit.
+The shim prepares protected policy before the bounded hook check, then passes the
+Git remote and original ref records to the existing hook. A refusal names the
+failed gate in the originating run or Git output. Retry with updated inputs and
+a fresh preparation for the current protected base.

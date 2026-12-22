@@ -83,10 +83,19 @@ pub fn parse_args(args: &[OsString]) -> Result<Options, String> {
 /// Identify read-only rollout invocations before the outer command logger runs.
 pub fn is_rollout_preview(args: &[OsString]) -> bool {
     matches!(args, [verb, rest @ ..] if verb == "run" && rest.iter().any(|arg| arg == "--dry-run"))
+        || args
+            .first()
+            .is_some_and(|flag| flag == release::rollout_handoff::ARG)
 }
 
 /// Dispatch host setup, rollout, and release state operations.
 pub fn run_cli(args: &[OsString]) -> i32 {
+    if args
+        .first()
+        .is_some_and(|flag| flag == release::rollout_handoff::ARG)
+    {
+        return release::rollout_handoff::run(&args[1..]);
+    }
     if matches!(args.first(), Some(flag) if flag == "run" || flag == "--clear-bad") {
         return release::rollout::run(args);
     }

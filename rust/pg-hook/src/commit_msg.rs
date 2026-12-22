@@ -1,9 +1,15 @@
 //! Git entry point. Trailer block parsing and value policy live in ci_commit_gate.py.
+#[path = "managed_git_hooks.rs"]
+mod managed_hooks;
 mod writer_commit;
+#[path = "writer_message.rs"]
+mod writer_message;
+use pg_worker_core::writer_publish::{WRITER_MODEL, WRITER_RUN_ID};
+use writer_message::{add_writer, clean_message, validate_message};
 
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 
 const GATE_SNAPSHOT: &str = ".commit-msg-gate";
 const TRAILER_POLICY_ERROR: &str = "cannot read commit trailer policy";
@@ -86,6 +92,9 @@ fn config_value(key: &str) -> Result<Option<String>, Box<dyn std::error::Error>>
 
 /// Apply staged checks or validate the commit message, depending on the hook invocation.
 fn run() -> Result<i32, Box<dyn std::error::Error>> {
+    if managed_hooks::invoked_as("pre-push") {
+        return managed_hooks::push();
+    }
     if std::env::args_os()
         .next()
         .as_deref()
@@ -99,6 +108,14 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         return Ok(0);
     }
     let message = std::env::args_os().nth(1).ok_or("missing message file")?;
+    if message == "--managed-version" {
+        println!("{}", pg_worker_core::writer_publish::MANAGED_HOOK_VERSION);
+        return Ok(0);
+    }
+    if message == "--install-managed" {
+        let root = std::env::args_os().nth(2).ok_or("missing checkout path")?;
+        return managed_hooks::install(Path::new(&root));
+    }
     if message == "--install" {
         let root = std::env::args_os().nth(2).ok_or("missing checkout path")?;
         return install(Path::new(&root));
@@ -110,15 +127,17 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         return Err("cannot locate checkout".into());
     }
     let root = Path::new(std::str::from_utf8(&root.stdout)?.trim_end());
+    managed_hooks::custom_commit()?;
     // MERGE_HEAD is worktree-specific. Git also invokes commit-msg for merges.
     let merge = Command::new("git")
         .args(["rev-parse", "--verify", "-q", "MERGE_HEAD"])
         .output()?;
-    if merge.status.success() {
+    let writer = writer_identity()?;
+    if merge.status.success() && writer.is_none() {
         writer_commit::check_staged_docs(root)?;
         return Ok(0);
     }
-    if merge.status.code() != Some(1) {
+    if !merge.status.success() && merge.status.code() != Some(1) {
         return Err("cannot inspect merge state".into());
     }
     // Install snapshots the single validator source so a branch switch cannot
@@ -136,143 +155,81 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     };
     // Git removes editor comments after this hook runs. Validate that same
     // message, honoring core.commentChar, without rewriting the user's file.
-    let raw = std::fs::read(message)?;
-    // Git sets GIT_EDITOR=: when no editor is used (-m/-F/--no-edit).
-    // Its default cleanup then preserves comments, unlike editor commits.
-    let editor = std::env::var_os("GIT_EDITOR").as_deref() != Some(std::ffi::OsStr::new(":"));
-    let strip_comments = match config_value("commit.cleanup")?.as_deref() {
-        Some("strip" | "scissors") => true,
-        Some("whitespace" | "verbatim") => false,
-        _ => editor,
-    };
-    // Git chooses the prefix for commentString/auto. The scissors suffix is
-    // fixed; do not second-guess its choice by reading only commentChar.
-    let scissors = b" ------------------------ >8 ------------------------";
-    let marker = raw
-        .split_inclusive(|b| *b == b'\n')
-        .scan(0, |offset, line| {
-            let start = *offset;
-            *offset += line.len();
-            Some((start, line))
-        })
-        .find(|(_, line)| line.strip_suffix(b"\n").unwrap_or(line).ends_with(scissors))
-        .filter(|_| strip_comments);
-    let cut = marker.map_or(raw.len(), |(offset, _)| offset);
-    let mut command = Command::new("git");
-    let marker_prefix = marker.map(|(_, line)| {
-        let line = line.strip_suffix(b"\n").unwrap_or(line);
-        &line[..line.len() - scissors.len()]
-    });
-    let configured = config_value("core.commentString")?.or(config_value("core.commentChar")?);
-    // With auto and no verbose diff, Git's generated comment block includes
-    // standalone prefix lines. The last such line identifies its chosen char.
-    let auto_prefix = if strip_comments && configured.as_deref() == Some("auto") {
-        raw.split(|b| *b == b'\n')
-            .rev()
-            .find(|line| line.len() == 1 && b"#;@!$%^&|:".contains(&line[0]))
-    } else {
-        None
-    };
-    if let Some(prefix) = marker_prefix.or(auto_prefix) {
-        let prefix = std::str::from_utf8(prefix)?;
-        if !prefix.is_empty() {
-            command
-                .arg("-c")
-                .arg(format!("core.commentString={prefix}"));
-            if prefix.len() == 1 {
-                command.arg("-c").arg(format!("core.commentChar={prefix}"));
-            }
+    let raw = std::fs::read(&message)?;
+    let mut cleaned = clean_message(&raw)?;
+    let (mut block, mut violations) = validate_message(&gate_script, &cleaned.bytes)?;
+    let mut proposed = None;
+    if let Some(writer) = writer {
+        violations.retain(|error| error != "missing Writer trailer");
+        if violations.is_empty() {
+            let rewritten = add_writer(
+                &raw,
+                cleaned.cut,
+                cleaned.comment.as_deref(),
+                block.len(),
+                &writer,
+            )?;
+            cleaned = clean_message(&rewritten)?;
+            (block, violations) = validate_message(&gate_script, &cleaned.bytes)?;
+            proposed = Some(rewritten);
         }
-    }
-    command.arg("stripspace");
-    if strip_comments {
-        command.arg("--strip-comments");
-    }
-    let mut cleaner = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let input = cleaner.stdin.take().ok_or("missing cleaner stdin")?;
-    let cleaned = std::thread::scope(|scope| -> Result<_, std::io::Error> {
-        let writer = scope.spawn(move || {
-            let mut input = input;
-            input.write_all(&raw[..cut])
-        });
-        let output = cleaner.wait_with_output();
-        writer
-            .join()
-            .map_err(|_| std::io::Error::other("message writer panicked"))??;
-        output
-    })?;
-    if !cleaned.status.success() {
-        return Err("cannot clean commit message".into());
-    }
-    let mut gate = Command::new("python3")
-        // This bridge exposes the installed reader without maintaining another
-        // paragraph parser. All placement checks and diagnostics stay in Rust.
-        .arg("-c")
-        .arg(concat!(
-            "import json, runpy, sys; ",
-            "gate = runpy.run_path(sys.argv[1]); message = sys.stdin.read(); ",
-            "print(json.dumps([gate['_trailer_block_lines'](message), ",
-            "gate['message_violations'](message)]))"
-        ))
-        .arg(&gate_script)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    gate.stdin
-        .take()
-        .ok_or("missing gate stdin")?
-        .write_all(&cleaned.stdout)?;
-    let output = gate.wait_with_output()?;
-    if !output.status.success() {
-        return Err(TRAILER_POLICY_ERROR.into());
-    }
-    let (block, mut violations): (Vec<String>, Vec<String>) =
-        serde_json::from_slice(&output.stdout)?;
-    let message = std::str::from_utf8(&cleaned.stdout)?;
-    let mut remaining = message
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .count();
-    for (index, line) in message.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        if remaining > block.len() {
-            if let Some((key, _)) = line.trim_start().split_once(':') {
-                if ["Plan-Item", "Writer", "Hand-Edit", "Changelog", "Gate-Edit"]
-                    .iter()
-                    .any(|known| key.trim_end().eq_ignore_ascii_case(known))
-                {
-                    violations.push(format!(
-                        "line {}: {} outside trailing trailer block",
-                        index + 1,
-                        key.trim_end()
-                    ));
-                }
-            }
-        }
-        remaining -= 1;
     }
     for violation in &violations {
         eprintln!("commit-msg: {violation}");
     }
-    if violations.is_empty() {
-        if let Some(allowed) = std::env::var_os(writer_commit::ITEMS) {
-            let allowed = allowed.to_str().ok_or("invalid writer item list")?;
-            writer_commit::check(root, &gate_script, &cleaned.stdout, &block, allowed)?;
-        } else {
-            writer_commit::check_staged_docs(root)?;
-        }
+    if !violations.is_empty() {
+        return Ok(1);
     }
-    Ok(i32::from(!violations.is_empty()))
+    if let Some(allowed) =
+        std::env::var_os(writer_commit::ITEMS).filter(|_| !merge.status.success())
+    {
+        let allowed = allowed.to_str().ok_or("invalid writer item list")?;
+        writer_commit::check(root, &gate_script, &cleaned.bytes, &block, allowed)?;
+    } else {
+        writer_commit::check_staged_docs(root)?;
+    }
+    if let Some(proposed) = proposed {
+        let path = Path::new(&message);
+        let parent = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let permissions = std::fs::metadata(path)?.permissions();
+        let mut edit = tempfile::NamedTempFile::new_in(parent)?;
+        edit.as_file().set_permissions(permissions)?;
+        edit.write_all(&proposed)?;
+        edit.persist(path)?;
+    }
+    Ok(0)
+}
+
+/// Read the launcher-owned model and supervisor run ID together.
+fn writer_identity() -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let (model, run) = match (
+        std::env::var_os(WRITER_MODEL),
+        std::env::var_os(WRITER_RUN_ID),
+    ) {
+        (None, None) => return Ok(None),
+        (Some(model), Some(run)) => (model, run),
+        _ => return Err("managed writer identity requires both model and run ID".into()),
+    };
+    let model = model
+        .to_str()
+        .filter(|model| pg_worker_core::writer_publish::valid_writer_model(model))
+        .ok_or("invalid managed writer model")?;
+    let run = run
+        .to_str()
+        .filter(|run| pg_worker_core::run::record::valid_run_id(run))
+        .ok_or("invalid managed writer run ID")?;
+    Ok(Some(format!("Writer: {model} {run}")))
 }
 
 fn main() -> ExitCode {
     match run() {
         Ok(0) => ExitCode::SUCCESS,
+        Ok(code) if managed_hooks::invoked_as("pre-push") => {
+            ExitCode::from(u8::try_from(code).unwrap_or(1))
+        }
         Ok(_) => ExitCode::FAILURE,
         Err(error) => {
             eprintln!("commit-msg: {error}");

@@ -61,6 +61,39 @@ pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) 
 }
 
 #[test]
+/// Fresh and resumed turns carry the model sent to Codex and the owner run ID.
+fn writer_provenance_native_launch_binds_run_identity() {
+    use pg_worker_core::writer_publish::{WRITER_MODEL as MODEL_ENV, WRITER_RUN_ID as RUN_ENV};
+    let directory = tempfile::tempdir().unwrap();
+    let (host, repo, _) = fixture_host(&directory);
+    for session in [None, Some("session-fixture")] {
+        let command = host
+            .writer_command("codex", session, directory.path())
+            .unwrap();
+        let environment: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        let arguments: Vec<_> = command.get_args().collect();
+        let model = arguments.windows(2).find(|pair| pair[0] == "-m").unwrap()[1];
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new(MODEL_ENV)),
+            Some(&Some(model))
+        );
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new(RUN_ENV)),
+            Some(&Some(host.run_id.as_ref()))
+        );
+    }
+    for path in ["tools/hooks/pre-push", "rust/pg-spawnd/Cargo.toml"] {
+        let path = repo.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, []).unwrap();
+    }
+    let refusal = host
+        .writer_command("codex", None, directory.path())
+        .unwrap_err();
+    assert!(refusal.contains("--install-managed"), "{refusal}");
+}
+
+#[test]
 fn writer_and_fast_checks_use_admitted_build_target() {
     use pg_worker_core::cargo_build_target::{Placement, BUILD_MOUNTS, PIN_ENV};
     let dir = tempfile::tempdir().unwrap();

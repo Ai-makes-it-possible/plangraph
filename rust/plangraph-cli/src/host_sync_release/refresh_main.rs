@@ -100,6 +100,19 @@ fn refresh(
     let expected = fetch_main(repo)?;
     let base = git(repo, &["rev-parse", "HEAD"])?;
     git(repo, &["merge-base", "--is-ancestor", &base, &expected])?;
+    let env = Env::from_process();
+    if let Some(tree) = super::rollout_handoff::manual_activate(
+        repo,
+        home,
+        &base,
+        &expected,
+        keeper,
+        env.host_name.as_deref().unwrap_or("local"),
+        &pending,
+        || verify_current(repo, &expected),
+    )? {
+        return Ok((expected, tree));
+    }
     super::unit_plan::preflight(repo, &expected, home, &[])?;
     let mut snapshot =
         Snapshot::start_release(&pending, repo, home, keeper, &base, &expected, None)

@@ -84,6 +84,61 @@ fn real_commits_share_the_ci_trailer_rules() {
 }
 
 #[test]
+/// A managed launch supplies one canonical Writer trailer to real Git commits.
+fn writer_provenance_commit_adds_run_owned_trailer() {
+    let dir = repo();
+    let run = pg_worker_core::run::record::new_run_id();
+    let commit = |args: &[&str], run: &str| {
+        pg_worker_core::git_test_support::command(dir.path())
+            .args(args)
+            .env("PG_WRITER_MODEL", "claude-sonnet-5-5")
+            .env("PG_WRITER_RUN_ID", run)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .unwrap()
+    };
+    for message in [
+        "spec\n\nSpec-For: plangraph:EXAMPLE",
+        "code\n\nPlan-Item: plangraph:EXAMPLE\nWriter: codex\nWriter: another",
+    ] {
+        let output = commit(&["commit", "--allow-empty", "-m", message], &run);
+        assert!(output.status.success(), "{output:?}");
+        let output = git(dir.path(), &["log", "-1", "--format=%B"]);
+        let message = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(message.matches("Writer:").count(), 1);
+        assert!(message
+            .trim_end()
+            .ends_with(&format!("Writer: claude-sonnet-5-5 {run}")));
+    }
+    let amend = commit(&["commit", "--amend", "--no-edit", "--allow-empty"], &run);
+    assert!(amend.status.success(), "{amend:?}");
+    assert!(
+        !commit(&["commit", "--allow-empty", "-m", "invalid"], "invalid")
+            .status
+            .success()
+    );
+    assert!(git(dir.path(), &["branch", "other", "HEAD^"])
+        .status
+        .success());
+    assert!(git(dir.path(), &["checkout", "other"]).status.success());
+    assert!(git(
+        dir.path(),
+        &["commit", "--allow-empty", "-m", "other\n\nWriter: codex"]
+    )
+    .status
+    .success());
+    assert!(git(dir.path(), &["checkout", "main"]).status.success());
+    let merged = commit(&["merge", "--no-ff", "other", "-m", "managed merge"], &run);
+    assert!(merged.status.success(), "{merged:?}");
+    let output = git(dir.path(), &["log", "-1", "--format=%B"]);
+    assert!(String::from_utf8_lossy(&output.stdout)
+        .contains(&format!("Writer: claude-sonnet-5-5 {run}")));
+}
+
+#[test]
 fn actual_merge_commit_needs_no_trailers() {
     let dir = repo();
     for args in [

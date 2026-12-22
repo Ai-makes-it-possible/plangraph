@@ -255,7 +255,8 @@ parts, a remerge can use a first-parent commit of main as its second parent. Use
 a dropped part.
 
 Run a hand-started train resolver from its worktree with
-`pg-spawnd hand-run -- PROGRAM [ARGS ...]`. Export `CARGO_TARGET_DIR` with the
+`pg-spawnd hand-run --writer-model MODEL -- PROGRAM [ARGS ...]`. Install the
+managed Git hooks with `commit-msg --install-managed CHECKOUT`. Export `CARGO_TARGET_DIR` with the
 host's configured shared target before launching it. The launcher validates
 that setting before it starts the writer.
 

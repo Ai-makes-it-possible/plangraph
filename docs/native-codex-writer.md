@@ -91,6 +91,10 @@ in those blocks. The run record names the line and problem before review starts.
 Once the batch is written, the worker runs the repository's seconds-fast gates,
 including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
+The launcher supplies the commit hook with the selected model and the same run
+ID across fresh, resumed and lab turns. Before pushing an accepted revision, the
+native worker checks the outgoing head with protected main policy while it holds
+the mutation guard.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
 Each Clippy invocation uses the 540-second Rust build limit so it can compile
