@@ -303,6 +303,9 @@ A cancelled or pending rerun leaves a preceding failed attempt in force.
 If an attempt failed before any job failed, replay records that attempt with
 an empty job list and checks earlier attempts for unresolved failures.
 
+The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
+answer that carries `errors` although `gh` exits non-zero for it.
+
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses
 admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.

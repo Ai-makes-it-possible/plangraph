@@ -481,6 +481,10 @@ first-parent commits on main. Its membership report keeps the merged PR's
 original head and landed commit separately. A single-parent landing requires
 a forge-proved single-commit PR to attribute that commit to the PR.
 
+`plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
+`plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the
+[spec](specs/WEB-DATA-PULL-REQUESTS-WAIT-REASON.md).
+
 Keeper counts a landing for an item when a contributing commit carries the item's
 own `Plan-Item` trailer and changes a path outside `docs/specs/`, `changelog.d/` and
 the direct `.map` files in `docs-map.d/`. A deletion qualifies. In a merged PR,
