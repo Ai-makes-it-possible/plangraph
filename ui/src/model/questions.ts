@@ -92,15 +92,16 @@ export const isOver = (deadline: string, now: number) => deadline < new Date(now
 
 /**
  * What happens when the owner does not answer, as a sentence and shorter for the list; null when the
- * question does not say. `known`: the saved answers have been read and hold none for it.
+ * question does not say. `readAt`: when the saved answers, which hold none for it, were last read.
+ * Only a read made after the deadline shows that no answer came by then.
  */
-export function unanswered({ item, parts }: Question, known: boolean, now: number): { sentence: string; short: string } | null {
+export function unanswered({ item, parts }: Question, readAt: number | null): { sentence: string; short: string } | null {
   const { choices } = item
   const taken = choices?.options.find((option) => option.id === choices.default)?.label
   if (!taken) return parts.noDefault ? { sentence: `Without your answer this waits: ${parts.noDefault}`, short: "If you do not answer: it waits" } : null
   const by = choices!.deadline
   if (!by) return { sentence: `Without your answer: ${taken}.`, short: `If you do not answer: ${taken}` }
-  if (known && isOver(by, now)) {
+  if (readAt !== null && isOver(by, readAt)) {
     return { sentence: `No answer came by ${by}, so this was taken: ${taken}. You can still change it.`, short: `Taken after ${by}: ${taken}` }
   }
   return { sentence: `Without your answer by ${by}: ${taken}.`, short: `If you do not answer by ${by}: ${taken}` }

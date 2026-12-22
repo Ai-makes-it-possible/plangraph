@@ -15,14 +15,7 @@ const DONE: Option = { id: "done", label: "Done", consequence: "" }
 const EMPTY: Pick<Answer, "options" | "text"> = { options: [], text: "" }
 const FIELD = "w-full rounded-lg border bg-card p-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
 
-interface Props {
-  question: Question
-  owner: Owner
-  answers: Answers
-  now: number
-}
-
-export function AnswerForm({ question, owner, answers, now }: Props) {
+export function AnswerForm({ question, owner, answers }: { question: Question; owner: Owner; answers: Answers }) {
   const { item, parts } = question
   const { key } = item
   const answer = owner.state?.answers.get(key)
@@ -32,7 +25,7 @@ export function AnswerForm({ question, owner, answers, now }: Props) {
   const status: AnswerStatus | undefined = answers.status(key) ?? (draft?.request ? { kind: "unconfirmed" } : undefined)
   const open = answerable(item)
   // An answer to the question as it is now leaves nothing to happen without one.
-  const otherwise = answer && !answer.itemChanged ? null : unanswered(question, owner.state !== null && !answer, now)
+  const otherwise = answer && !answer.itemChanged ? null : unanswered(question, answer ? null : owner.readAt)
   const own = item.choices?.options ?? []
   const task = item.kind === "operator_task" && !own.length
   const offered = task ? [DONE] : own

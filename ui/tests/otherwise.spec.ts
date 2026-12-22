@@ -52,6 +52,27 @@ test("the question says it above the options, and no more once it is answered", 
   await expect(short(page, COLOUR)).toHaveCount(0)
 })
 
+test("what was taken is said only after a read of the answers that was made after the deadline", async ({ app, page }) => {
+  await page.clock.install({ time: new Date("2030-01-05T23:59:00Z") })
+  ;(file.find((i) => i.key === COLOUR)!.choices as { deadline: string }).deadline = "2030-01-05"
+  app.files["plan.json"] = plan(file, extra)
+  await app.open(`#/questions/${COLOUR}`)
+  const sentence = page.getByTestId("otherwise")
+  await expect(sentence).toHaveText("Without your answer by 2030-01-05: Blue.")
+  service.unread = 500
+  await page.clock.fastForward(121_000)
+  await expect(page.getByTestId("question-view")).toContainText("Deadline 2030-01-05, over")
+  await expect(sentence).toHaveText("Without your answer by 2030-01-05: Blue.")
+  await page.getByRole("link", { name: "All questions" }).click()
+  await expect(short(page, COLOUR)).toHaveText("If you do not answer by 2030-01-05: Blue")
+
+  service.unread = null
+  await page.evaluate(() => dispatchEvent(new Event("focus")))
+  await expect(short(page, COLOUR)).toHaveText("Taken after 2030-01-05: Blue")
+  await row(page, COLOUR).getByRole("link").click()
+  await expect(sentence).toHaveText("No answer came by 2030-01-05, so this was taken: Blue. You can still change it.")
+})
+
 test("the reason for no default stands there too", async ({ app, page }) => {
   await app.open("#/questions/harbour:Q-DAYS")
   await expect(page.getByTestId("otherwise")).toHaveText("Without your answer this waits: the tides decide.")

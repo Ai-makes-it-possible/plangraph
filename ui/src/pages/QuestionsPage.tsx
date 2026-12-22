@@ -29,7 +29,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
     <ul aria-label={label} className="flex flex-col gap-2">
       {found.map((question) => {
         const answer = owner.state?.answers.get(question.item.key)
-        const otherwise = answer && !answer.itemChanged ? null : unanswered(question, owner.state !== null && !answer, now)
+        const otherwise = answer && !answer.itemChanged ? null : unanswered(question, answer ? null : owner.readAt)
         return <Row key={question.item.key} question={question} groups={groups} now={now} otherwise={otherwise?.short} line={line?.(question)} />
       })}
     </ul>

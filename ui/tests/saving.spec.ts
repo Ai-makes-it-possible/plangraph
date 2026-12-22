@@ -6,7 +6,6 @@ import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.t
 
 const COLOUR = "harbour:Q-COLOUR"
 const SAVED = "Saved under your login, alex, 2030-01-02 10:00 UTC"
-const STORED = `plangraph-ui.answer:${COLOUR}`
 
 let service: Stub
 
@@ -26,6 +25,7 @@ test.afterEach(() => {
 const status = (page: Page) => page.getByTestId("answer-status")
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 const radio = (page: Page, name: string) => page.getByRole("radio", { name: new RegExp(`^${name}`) })
+const title = (page: Page) => page.getByRole("heading", { level: 1 })
 const words = (page: Page) => page.getByLabel("In your own words")
 const focus = async (page: Page) => {
   const read = page.waitForResponse(/next\/api\/state/)
@@ -78,29 +78,7 @@ test("a late confirmation does not replace a newer answer", async ({ page }) => 
   await expect(page.getByTestId("your-answer")).toHaveText("Your answer: Green; from the phone")
 })
 
-test("a confirmed save removes only the draft it has sent", async ({ page }) => {
-  const release = hold()
-  await radio(page, "Blue").click()
-  await button(page, "Save answer").click()
-  await expect(status(page)).toHaveText("Saving…")
-  // Another tab of the same browser types while the reply is under way.
-  const green = { id: "green", label: "Green", consequence: "It matches the sheds." }
-  const other = { options: [green], text: "typed in another tab", base: 0, request: null }
-  await page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [STORED, JSON.stringify(other)])
-  release()
-  await expect(words(page)).toHaveValue("typed in another tab")
-  await expect(radio(page, "Green")).toBeChecked()
-  expect(await page.evaluate((key) => localStorage.getItem(key), STORED)).toContain("typed in another tab")
-})
-
-test("a second tab repeats the pending request without writing over a newer draft", async ({ app, page, context }) => {
-  service.fail = ["unsent", "unsent", "unsent", "unsent"]
-  await radio(page, "Blue").click()
-  await button(page, "Save answer").click()
-  await expect(button(page, "Try again")).toBeEnabled({ timeout: 15_000 })
-
-  // The second tab has read the pending request; it cannot send it before it has read the state.
-  service.unread = 500
+test("two tabs keep their own drafts for one question, and the later save meets the 409 of the earlier one", async ({ app, page, context }) => {
   const second = await context.newPage()
   await second.route("**/*.json", (route) => {
     const content = app.files[new URL(route.request().url()).pathname.split("/").at(-1)!]
@@ -108,15 +86,67 @@ test("a second tab repeats the pending request without writing over a newer draf
   })
   await service.attach(second)
   await second.goto(`${app.base}#/questions/${COLOUR}`)
-  await expect(button(second, "Copy answer")).toBeVisible()
 
-  await words(page).fill("typed in the first tab")
-  service.unread = null
-  await focus(second)
-  await expect(words(second)).toHaveValue("typed in the first tab")
-  expect(service.posts).toHaveLength(5)
-  expect(service.posts[4]!.text).toBe(service.posts[0]!.text)
-  expect(await page.evaluate((key) => localStorage.getItem(key), STORED)).toContain("typed in the first tab")
+  await radio(page, "Blue").click()
+  await words(page).fill("from the first tab")
+  await expect(words(second)).toHaveValue("")
+  await radio(second, "Green").click()
+  await words(second).fill("from the second tab")
+  await page.reload()
+  await expect(words(page)).toHaveValue("from the first tab")
+  await expect(radio(page, "Blue")).toBeChecked()
+  await button(page, "Save answer").click()
+  await expect(status(page)).toHaveText(SAVED)
+
+  await expect(words(second)).toHaveValue("from the second tab")
+  await button(second, "Save answer").click()
+  await expect(status(second)).toContainText("A newer answer is saved.")
+  await expect(status(second)).toContainText("Blue; from the first tab")
+  await expect(words(second)).toHaveValue("from the second tab")
+  expect(service.posts[1]!.body).toMatchObject({ options: ["green"], replaces: 0 })
+})
+
+test("a reload keeps the draft, the pending answer, the pending undo and the notice, all of them in the tab", async ({ page }) => {
+  service.saveElsewhere(["harbour", "orchard"])
+  service.saveElsewhere(["orchard", "harbour"])
+  await focus(page)
+  service.items.find((i) => i.key === COLOUR)!.title = "Which colour should the new signs have?"
+  await words(page).fill("a dark one")
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText("The question has changed.")
+
+  service.fail = ["unsent", "unsent", "unsent", "unsent"]
+  await page.getByRole("link", { name: "All questions" }).click()
+  await page.getByRole("link", { name: /On which days/ }).click()
+  await page.getByRole("checkbox", { name: /^Monday/ }).click()
+  await button(page, "Save answer").click()
+  await expect(button(page, "Try again")).toBeEnabled({ timeout: 15_000 })
+  const answer = service.posts.at(-1)!.text
+
+  service.fail = ["unsent", "unsent", "unsent", "unsent"]
+  await page.getByRole("link", { name: /^Projects/ }).filter({ visible: true }).click()
+  await button(page, "Undo").click()
+  await expect(button(page, "Undo")).toBeEnabled({ timeout: 15_000 })
+  const undo = service.posts.at(-1)!.text
+
+  await page.getByRole("link", { name: /^Questions/ }).filter({ visible: true }).click()
+  await page.getByRole("button", { name: /^Not ready to answer/ }).click()
+  await page.getByRole("link", { name: /old ladder/ }).click()
+  await words(page).fill("not sent")
+  expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([])
+
+  const sent = service.posts.length
+  await page.reload()
+  await expect(words(page)).toHaveValue("not sent")
+  await expect.poll(() => service.posts.length).toBe(sent + 1)
+  expect(service.posts.at(-1)!.text).toBe(answer)
+  await page.goto(page.url().replace("orchard:Q-OLD", COLOUR))
+  await expect(status(page)).toContainText("The question has changed.")
+  await expect(title(page)).toHaveText("Which colour should the new signs have?")
+  await page.getByRole("link", { name: /^Projects/ }).filter({ visible: true }).click()
+  await button(page, "Undo").click()
+  await expect.poll(() => service.posts.length).toBe(sent + 2)
+  expect(service.posts.at(-1)!.text).toBe(undo)
 })
 
 test("the one choice can be taken back, so that words alone are saved", async ({ page }) => {

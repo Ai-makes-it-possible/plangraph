@@ -159,20 +159,22 @@ describe("what a question lacks to be ready", () => {
 })
 
 describe("what happens without an answer", () => {
-  const says = (over: Record<string, unknown>, lines: string[] = [], known = true) =>
-    unanswered(list([item("Q", "open", { ...ready, choices: { ...choices, ...over }, description: parts(...lines) })])[0]!, known, NOW)
+  const says = (over: Record<string, unknown>, lines: string[] = [], readAt: number | null = NOW) =>
+    unanswered(list([item("Q", "open", { ...ready, choices: { ...choices, ...over }, description: parts(...lines) })])[0]!, readAt)
 
   test("the default, with the day until which an answer counts", () => {
     expect(says({ deadline: "2030-01-10" })).toEqual({ sentence: "Without your answer by 2030-01-10: Blue.", short: "If you do not answer by 2030-01-10: Blue" })
     expect(says({})).toEqual({ sentence: "Without your answer: Blue.", short: "If you do not answer: Blue" })
   })
 
-  test("after the day it says what was taken, but only once it is known that no answer came", () => {
+  test("after the day it says what was taken, but only after a read of the answers made after it", () => {
     expect(says({ deadline: "2030-01-09" })).toEqual({
       sentence: "No answer came by 2030-01-09, so this was taken: Blue. You can still change it.",
       short: "Taken after 2030-01-09: Blue",
     })
-    expect(says({ deadline: "2030-01-09" }, [], false)?.sentence).toBe("Without your answer by 2030-01-09: Blue.")
+    for (const readAt of [null, Date.parse("2030-01-09T23:59:00Z")]) {
+      expect(says({ deadline: "2030-01-09" }, [], readAt)?.sentence).toBe("Without your answer by 2030-01-09: Blue.")
+    }
   })
 
   test("the reason for no default, and nothing where there is neither", () => {

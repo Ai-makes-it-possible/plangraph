@@ -7,7 +7,7 @@ import type { Owner } from "./useOwner"
 
 const PREFIX = "plangraph-ui.answer:"
 
-/** What is chosen and typed and not confirmed yet; the only thing of an answer the browser keeps. */
+/** What is chosen and typed and not confirmed yet; the only thing of an answer the tab keeps. */
 export interface Draft {
   /** The chosen ones as they read when they were chosen. */
   options: Option[]
@@ -21,7 +21,8 @@ export interface Draft {
   /** The description on the page when "Save" was pressed. */
   description: string
   /** The service has said that the question changed; kept until a save is confirmed or the draft is dropped. */
-  changed: { description: boolean } | null
+  /** `before`: the description it replaced; null while the description is the same. */
+  changed: { before: string | null } | null
 }
 
 export type AnswerStatus =
@@ -62,7 +63,7 @@ function readDraft(key: string): Draft | null {
     request,
     unsure: value.unsure === true,
     description: String(value.description ?? ""),
-    changed: isRaw(value.changed) ? { description: value.changed.description === true } : null,
+    changed: isRaw(value.changed) ? { before: typeof value.changed.before === "string" ? value.changed.before : null } : null,
   }
 }
 
@@ -100,12 +101,6 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     else dropStored(PREFIX + key)
     update((next) => (draft ? next.drafts.set(key, draft) : next.drafts.delete(key)))
   }
-  /** Writes only over the draft that holds the request `sent`; what another tab has stored since stays. */
-  const settle = (key: string, sent: string, draft: Draft | null) => {
-    const stored = readDraft(key)
-    if (stored?.request?.request_id === sent) put(key, draft)
-    else update((next) => (stored ? next.drafts.set(key, stored) : next.drafts.delete(key)))
-  }
   const mark = (key: string, status: AnswerStatus | null, busy = false) =>
     update((next) => {
       if (status) next.statuses.set(key, status)
@@ -122,16 +117,13 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
       draft.request ??
       { request_id: crypto.randomUUID(), key, options: page!.options, text: draft.text, replaces: draft.base, shown: await digest(page!.shown) }
     const sent: Draft = { ...draft, request, unsure: true, description: draft.request ? draft.description : page!.description }
-    const id = request.request_id
-    // A repeat of a pending request writes nothing; a refused one sent again is pending from here on.
-    if (!draft.request) put(key, sent)
-    else if (!draft.unsure) settle(key, id, sent)
+    put(key, sent)
     const outcome = await saveAnswer(request, { unsure: draft.unsure, onUnknown: () => mark(key, { kind: "unconfirmed" }, true) })
     if (outcome.kind === "saved") {
       const { login, at, seq, to, delivery } = outcome
       const answer = { options: request.options, text: request.text, login, at, seq, to, delivery, itemChanged: false }
       note((state) => noteAnswer(state, key, answer))
-      settle(key, id, null)
+      put(key, null)
       mark(key, null)
       void read()
     } else if (outcome.kind === "conflict") {
@@ -140,20 +132,20 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
         const { value, login, at, seq, to, delivery } = held
         const newer = { options: strings(value.options), text: String(value.text ?? ""), login, at, seq, to, delivery, itemChanged: false }
         note((state) => noteAnswer(state, key, newer))
-        settle(key, id, { ...sent, unsure: false })
+        put(key, { ...sent, unsure: false })
         return mark(key, { kind: "conflict", answer: newer })
       }
-      settle(key, id, { ...draft, base: held?.seq ?? draft.base, request: null, unsure: false })
+      put(key, { ...draft, base: held?.seq ?? draft.base, request: null, unsure: false })
       mark(key, { kind: "refused", reason: outcome.reason })
     } else if (outcome.kind === "changed") {
       learn(key, outcome.question)
       const differs = (str(outcome.question.description) ?? "") !== sent.description
-      const changed = { description: differs || draft.changed?.description === true }
+      const changed = { before: draft.changed?.before ?? (differs ? sent.description : null) }
       // What was chosen may not mean the same now, so it is chosen anew.
-      settle(key, id, { ...sent, options: [], request: null, unsure: false, changed })
+      put(key, { ...sent, options: [], request: null, unsure: false, changed })
       mark(key, null)
     } else if (outcome.kind === "refused") {
-      settle(key, id, { ...sent, unsure: false })
+      put(key, { ...sent, unsure: false })
       mark(key, { kind: "refused", reason: outcome.reason })
     } else {
       mark(key, { kind: "unconfirmed" })
