@@ -6,6 +6,7 @@
       "read_set": [
         "docs/specs/CODEX-BOOKING-RECOVERY.md",
         "docs/specs/CODEX-BOOKING-RECOVERY.card.yaml",
+        "rust/plangraph-cli/tests/codex_booking/bridge.rs",
         "docs/specs/LEG-STATE-REPROBED-SO-NO-LEG-STAYS-DOWN-ON-OLD-EVIDENCE.md",
         "src/plangraph/routing_support/quota_snapshots.py",
         "src/plangraph/routing_support/leg_state_flag.py",

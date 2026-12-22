@@ -2,7 +2,8 @@ path	disposition	budget	entry points	new or changed
 rust/plangraph-cli/src/main.rs	write	9	Codex booking compatibility dispatch	changed
 rust/plangraph-cli/src/codex_booking.rs	write	260	SQLite status, reserve and settle	new
 rust/plangraph-cli/src/codex_booking/probe.rs	write	210	scheduled Codex candidate, proof and null or probe-row response	new
-rust/plangraph-cli/tests/codex_booking.rs	write	380	command ownership, transaction and scheduled-service CLI bridge coverage	new
+rust/plangraph-cli/tests/codex_booking.rs	write	300	command ownership and transaction coverage, register service test module	new
+rust/plangraph-cli/tests/codex_booking/bridge.rs	write	180	shared service fixture, scheduled handoff and override or protocol failures	new
 src/plangraph/routing_support/leg_state.py	write	20	Codex status call and deletions	changed
 src/plangraph/spawner/leg_probe.py	write	45	one scheduled Codex call before legacy status and deletion of Codex recovery branch	changed
 tests/test_spawner_leg_state.py	write	95	delete only cases ported to Rust	changed
@@ -12,6 +13,7 @@ capabilities.toml	write	8	Codex booking CLI capability entries	changed
 docs-map.d/<booking-command-fragment>.map	write	1	map rust/plangraph-cli/src/codex_booking.rs to docs/SPAWNER.md	new
 docs-map.d/<booking-probe-fragment>.map	write	1	map rust/plangraph-cli/src/codex_booking/probe.rs to docs/SPAWNER.md	new
 docs-map.d/<booking-test-fragment>.map	write	1	map rust/plangraph-cli/tests/codex_booking.rs to docs/SPAWNER.md	new
+docs-map.d/<booking-bridge-test-fragment>.map	write	1	map rust/plangraph-cli/tests/codex_booking/bridge.rs to docs/SPAWNER.md	new
 docs-map.d/<codex-quota-classifier-fragment>.map	write	1	map rust/worker-core/src/codex_quota.rs to docs/SPAWNER.md	new
 changelog.d/codex-booking-recovery.md	write	6	release entry	new
 rust/worker-core/src/review_text.rs	write	25	strict Codex JSON turn parser reuse	changed

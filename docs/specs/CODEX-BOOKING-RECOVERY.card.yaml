@@ -28,6 +28,7 @@
         "rust/plangraph-cli/src/codex_booking.rs",
         "rust/plangraph-cli/src/codex_booking/probe.rs",
         "rust/plangraph-cli/tests/codex_booking.rs",
+        "rust/plangraph-cli/tests/codex_booking/bridge.rs",
         "src/plangraph/routing_support/leg_state.py",
         "src/plangraph/spawner/leg_probe.py",
         "tests/test_spawner_leg_state.py",
@@ -37,6 +38,7 @@
         "docs-map.d/<booking-command-fragment>.map",
         "docs-map.d/<booking-probe-fragment>.map",
         "docs-map.d/<booking-test-fragment>.map",
+        "docs-map.d/<booking-bridge-test-fragment>.map",
         "docs-map.d/<codex-quota-classifier-fragment>.map",
         "changelog.d/codex-booking-recovery.md",
         "rust/worker-core/src/review_text.rs",
@@ -54,7 +56,7 @@
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test codex_booking && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib codex_quota && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_quota",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test codex_booking && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib codex_quota && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_quota && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_probe_path && PYTHONPATH=src python3 -m pytest -q tests/test_spawner_probe_host_not_ready.py tests/test_review_probe_codex_limit.py tests/test_review_probe_own_harness.py",
       "risk_tags": [
         "migration",
         "public-contract",

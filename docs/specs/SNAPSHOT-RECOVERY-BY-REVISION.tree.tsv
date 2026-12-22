@@ -4,7 +4,7 @@ rust/worker-core/Cargo.toml	write	8	declare opt-in bundled SQLite support	change
 rust/plangraph-cli/src/codex_booking/probe.rs	write	85	admit snapshot-only scheduled probes and capture exact exhausted revisions	changed
 rust/plangraph-cli/src/codex_booking.rs	write	70	shared booking attempt and retry floor, atomic revision settlement	changed
 rust/plangraph-cli/tests/codex_booking.rs	write	8	register snapshot tests under the prerequisite's booking test target	changed
-rust/plangraph-cli/tests/codex_booking/snapshot.rs	write	190	E2 service entry and snapshot-only recovery; E3 newer revision; E5 retry floor, scope and settlement	new
+rust/plangraph-cli/tests/codex_booking/snapshot.rs	write	240	E2 service recovery and unverified skips, E3 newer revision, E5 all dispositions and settlement controls	new
 rust/plangraph-cli/Cargo.toml	write	5	enable the shared snapshot module for the booking command	changed
 rust/pg-spawnd/src/quota_snapshot.rs	write	140	shared gate for native route and launch using the common revision reader	new
 rust/pg-spawnd/src/main.rs	write	6	declare the native quota gate	changed
