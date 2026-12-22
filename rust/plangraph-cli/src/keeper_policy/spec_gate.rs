@@ -1,8 +1,9 @@
 //! Is there a valid spec packet for an item on its project's main? (PLAN-CLAIM-GATE)
 //! The one answer every writer start gets: nothing about age, no comparison of code paths.
 
+use crate::spec::prerequisite_git::Inventory;
 use serde_json::{json, Map, Value};
-use std::{path::Path, process::Command, time::Duration};
+use std::{path::Path, time::Instant};
 
 /// The packet of one item at one commit of main.
 #[derive(Debug, PartialEq)]
@@ -25,51 +26,39 @@ impl Answer {
     }
 }
 
-/// Answer for `key` (`project:ID`) from the tree of `rev` in `repo`.
-pub(crate) fn packet(repo: &Path, rev: &str, key: &str) -> Answer {
+/// Answer for `key` (`project:ID`) from the tree of the commit `rev` in `repo`.
+pub(crate) fn packet(repo: &Path, rev: &str, key: &str, deadline: Instant) -> Answer {
     let id = key.split_once(':').map_or(key, |(_, id)| id);
-    if !crate::spec::safe_stem(id) {
-        return Answer::NeedsSpec("the key cannot name a spec set".into());
-    }
-    let files = ["md", "card.yaml", "tree.tsv"].map(|kind| format!("docs/specs/{id}.{kind}"));
-    let mut list = vec!["ls-tree", "--name-only", rev, "--"];
-    list.extend(files.iter().map(String::as_str));
-    let listed = match git(repo, &list) {
-        Ok(listed) => listed,
+    let card = match Inventory::read(repo, rev, deadline).and_then(|tree| tree.whole_set_card(id)) {
         Err(error) => return Answer::Unknown(error),
+        Ok(Err(missing)) => return Answer::NeedsSpec(missing),
+        Ok(Ok(card)) => card,
     };
-    if let Some(file) = files
-        .iter()
-        .find(|file| !listed.lines().any(|l| l == *file))
-    {
-        return Answer::NeedsSpec(format!("{file} is not on main"));
+    match crate::spec::load_card(&card) {
+        Ok(()) => Answer::Ok,
+        Err(error) => {
+            Answer::NeedsSpec(format!("docs/specs/{id}.card.yaml does not parse: {error}"))
+        }
     }
-    match git(repo, &["cat-file", "blob", &format!("{rev}:{}", files[1])]) {
-        Err(error) => Answer::Unknown(error),
-        Ok(card) => match crate::spec::load_card(&card) {
-            Ok(_) => Answer::Ok,
-            Err(error) => Answer::NeedsSpec(format!("{} does not parse: {error}", files[1])),
-        },
-    }
-}
-
-/// Read one object of the repository; a failure names the command.
-fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(repo).args(args);
-    let failed = || format!("git {} of the main tree failed", args[0]);
-    let output = pg_worker_core::host_command::capture(&mut command, Duration::from_secs(10))
-        .map_err(|_| failed())?;
-    if !output.status.success() {
-        return Err(failed());
-    }
-    String::from_utf8(output.stdout).map_err(|_| failed())
 }
 
 /// Whether the project refuses such a start: `repos.<project>.spec_gate` of the Keeper config is
 /// `refuse`. Absent and every other value are `notice`.
 pub(crate) fn refuses(config: &Value, project: &str) -> bool {
     config["repos"][project]["spec_gate"] == "refuse"
+}
+
+/// The projects whose `spec_gate` setting is neither of the two words.
+pub(crate) fn odd_modes(config: &Value) -> Vec<&str> {
+    let repos = config["repos"].as_object().into_iter().flatten();
+    repos
+        .filter(|(_, entry)| {
+            entry
+                .get("spec_gate")
+                .is_some_and(|mode| mode != "notice" && mode != "refuse")
+        })
+        .map(|(project, _)| project.as_str())
+        .collect()
 }
 
 /// Group the records `(key, word)` per project and word, with the number of starts and the keys.
@@ -95,12 +84,19 @@ pub(crate) fn report(rows: &[(String, String)]) -> Value {
 mod tests {
     use super::*;
     use pg_worker_core::git_test_support;
-    use std::fs;
+    use std::{fs, time::Duration};
 
     /// Run Git in an isolated fixture checkout.
-    fn git(repo: &Path, args: &[&str]) {
+    fn git(repo: &Path, args: &[&str]) -> String {
         let output = git_test_support::command(repo).args(args).output().unwrap();
         assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    /// The packet answer at the commit `main` names.
+    fn at_main(repo: &Path, key: &str) -> Answer {
+        let head = git(repo, &["rev-parse", "main"]);
+        packet(repo, &head, key, Instant::now() + Duration::from_secs(10))
     }
 
     /// Commit `files` as the whole packet directory of `main`.
@@ -125,7 +121,7 @@ mod tests {
     #[test]
     fn a_packet_needs_all_three_files_on_main_and_a_card_that_parses() {
         let whole = land(&PACKET);
-        assert_eq!(packet(whole.path(), "main", "demo:A"), Answer::Ok);
+        assert_eq!(at_main(whole.path(), "demo:A"), Answer::Ok);
         for missing in 0..3 {
             let mut files = PACKET.to_vec();
             let (name, _) = files.remove(missing);
@@ -133,26 +129,40 @@ mod tests {
             // Working-tree text is not on main.
             fs::write(dir.path().join("docs/specs").join(name), "x\n").unwrap();
             assert_eq!(
-                packet(dir.path(), "main", "demo:A"),
+                at_main(dir.path(), "demo:A"),
                 Answer::NeedsSpec(format!("docs/specs/{name} is not on main"))
             );
         }
         let broken = land(&[PACKET[0], ("A.card.yaml", "{\"cards\": [\n"), PACKET[2]]);
-        let Answer::NeedsSpec(detail) = packet(broken.path(), "main", "demo:A") else {
+        let Answer::NeedsSpec(detail) = at_main(broken.path(), "demo:A") else {
             panic!("a card that does not parse is no packet");
         };
         assert!(
             detail.starts_with("docs/specs/A.card.yaml does not parse: "),
             "{detail}"
         );
+        let soon = Instant::now() + Duration::from_secs(10);
         assert!(matches!(
-            packet(whole.path(), "no-such-main", "demo:A"),
+            packet(whole.path(), &"0".repeat(40), "demo:A", soon),
             Answer::Unknown(_)
         ));
         assert!(matches!(
-            packet(whole.path(), "main", "demo:../A"),
+            at_main(whole.path(), "demo:../A"),
             Answer::NeedsSpec(_)
         ));
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(whole.path().join("docs/specs/A.md")).unwrap();
+            std::os::unix::fs::symlink("A.tree.tsv", whole.path().join("docs/specs/A.md")).unwrap();
+            git(
+                whole.path(),
+                &["commit", "-qam", "a link is no packet file"],
+            );
+            assert_eq!(
+                at_main(whole.path(), "demo:A"),
+                Answer::NeedsSpec("docs/specs/A.md is not on main".into())
+            );
+        }
     }
 
     #[test]
@@ -164,6 +174,12 @@ mod tests {
             assert!(!refuses(&config, project), "{project}");
         }
         assert!(refuses(&config, "strict"));
+        assert!(odd_modes(&config).is_empty());
+        for odd in [json!(true), json!(1), json!(null), json!("Refuse")] {
+            let config = json!({"repos": {"odd": {"path": "/srv/a", "spec_gate": odd}}});
+            assert_eq!(odd_modes(&config), ["odd"], "{config}");
+            assert!(!refuses(&config, "odd"));
+        }
     }
 
     #[test]

@@ -21,11 +21,15 @@ const ADMITTED_FIELDS: [&str; 5] = [
 
 /// Read the initial launch input in the target checkout and pin its typed base.
 pub(super) fn fresh_prompt(prompt: &Path, cwd: &Path) -> io::Result<(String, Value)> {
-    // A restart rechecks its lanes alone: only the first launch asks the spec gate.
-    fresh_prompt_with(prompt, cwd, |cwd, keys, reason| {
-        check_writer_lanes(cwd, keys, reason)?;
-        pg_worker_core::spec_gate::admit(keys, "fleet").map_err(io::Error::other)
-    })
+    fresh_prompt_with(prompt, cwd, check_writer_lanes)
+}
+
+/// Ask the spec gate for the members of a typed batch whose new session is about to start.
+pub(super) fn ask_spec(admitted: &Value) -> io::Result<()> {
+    let keys = pg_worker_core::spec_gate::start_keys(admitted, None);
+    crate::lane_keeper::spec_admit(&keys, "fleet")
+        .map(drop)
+        .map_err(|refusal| io::Error::other(refusal.message))
 }
 
 /// Validate typed membership before handing out the writer brief.

@@ -1,6 +1,7 @@
 //! The Keeper's side of the spec gate (PLAN-CLAIM-GATE): the claim asks here, every other writer
 //! start asks over `POST /v1/spec_gate`, and each start without a packet leaves one record in the
 //! audit log.
+mod route;
 #[cfg(test)]
 mod tests;
 
@@ -11,16 +12,17 @@ use super::super::{
 };
 use super::direct::pin_default;
 use crate::keeper_policy::spec_gate::{self, Answer};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
     path::Path,
+    time::{Duration, Instant},
 };
 
 static PREPARE: MethodDef = method(c"native_spec_prepare_claim", prepare);
 static COMMIT: MethodDef = method(c"native_spec_commit_claim", commit);
-static ROUTE: MethodDef = method(c"native_spec_gate_route", route);
+static ROUTE: MethodDef = method(c"native_spec_gate_route", route::route);
 
 thread_local! {
     /// The starts this request's preflight let pass in notice mode; the committed claim records them.
@@ -38,36 +40,22 @@ struct Start {
 }
 
 impl Python {
-    /// Wrap the Store's claim and register the route of the other writer starts. `settings` is the
-    /// Keeper config, read on every question.
+    /// Wrap the claim of the Store class and register the route of the other writer starts, before
+    /// the Keeper serves a request. `settings` is the Keeper config, read on every question.
     pub(in super::super::super) fn bind_spec_gate(
         &self,
-        store: &Object<'_>,
+        class: &Object<'_>,
         settings: &Object<'_>,
     ) -> Result<()> {
         let config: Value = settings.decode_json()?;
-        for (project, entry) in config["repos"].as_object().into_iter().flatten() {
-            if !matches!(
-                entry["spec_gate"].as_str(),
-                None | Some("notice" | "refuse")
-            ) {
-                eprintln!("keeper: spec_gate of {project} is not notice or refuse; using notice");
-            }
+        for project in spec_gate::odd_modes(&config) {
+            eprintln!("keeper: spec_gate of {project} is not notice or refuse; using notice");
         }
-        let class = store.attr("__class__")?;
-        let claims = self
-            .module("builtins")?
-            .method("hasattr", &[&class, &self.text("_prepare_claim")?])?
-            .truth()?;
-        if claims {
-            let descriptor = self.module("functools")?.attr("partialmethod")?;
-            for (name, callback) in [("_prepare_claim", &PREPARE), ("_commit_claim", &COMMIT)] {
-                let payload = self.arguments(&[&class.attr(name)?, settings])?;
-                let native = self.scoped_callable(callback, &payload)?;
-                class.set(name, &descriptor.call(&[&native], &[])?)?;
-            }
-        } else {
-            eprintln!("keeper: the store has no claim step; claims are not gated on a spec");
+        let descriptor = self.module("functools")?.attr("partialmethod")?;
+        for (name, callback) in [("_prepare_claim", &PREPARE), ("_commit_claim", &COMMIT)] {
+            let payload = self.arguments(&[&class.attr(name)?, settings])?;
+            let native = self.scoped_callable(callback, &payload)?;
+            class.set(name, &descriptor.call(&[&native], &[])?)?;
         }
         let name = self.text("spec_gate")?;
         let routes = self.module("plangraph.keeper.api_routes")?;
@@ -85,6 +73,16 @@ impl Python {
     }
 }
 
+/// Call a method of a Keeper object. `None` leaves its Python exception pending with its type, so
+/// a refusal and a lost database connection go the Keeper's normal way.
+fn keeper<'py>(
+    object: &Object<'py>,
+    name: &str,
+    args: &[&Object<'py>],
+) -> Result<Option<Object<'py>>> {
+    object.attr(name)?.call_preserving_error(args, || Ok(()))
+}
+
 /// The one question of every writer start: nothing for an item without a writer, a running item
 /// or a whole packet.
 fn judge<'py>(
@@ -93,24 +91,27 @@ fn judge<'py>(
     key: &str,
     settings: &Object<'py>,
     path: &str,
-) -> Result<Option<Start>> {
-    let item: Value = store.method("_item", &[&py.text(key)?])?.decode_json()?;
-    if !item.is_null() && (item["kind"] != "lane" || item["state"] != "open") {
+) -> Result<Option<Option<Start>>> {
+    let Some(item) = keeper(store, "_item", &[&py.text(key)?])? else {
         return Ok(None);
+    };
+    let item: Value = item.decode_json()?;
+    if !item.is_null() && (item["kind"] != "lane" || item["state"] != "open") {
+        return Ok(Some(None));
     }
     let Some((project, _)) = key.split_once(':') else {
-        return Ok(None);
+        return Ok(Some(None));
     };
     let answer = read_packet(py, store, project, key)?;
     let Some((word, detail)) = answer.problem() else {
-        return Ok(None);
+        return Ok(Some(None));
     };
-    Ok(Some(Start {
+    Ok(Some(Some(Start {
         word,
         detail: detail.to_owned(),
         path: path.to_owned(),
         refuse: spec_gate::refuses(&settings.decode_json()?, project),
-    }))
+    })))
 }
 
 /// Read the packet at the tip of main of the repository Keeper has for the project.
@@ -139,21 +140,27 @@ fn read_packet<'py>(
             return unknown("main of the project's repository is unreadable");
         };
         let (repo, head) = (py.decode(&repo)?, py.decode(&head)?);
-        Ok(py.native(|| spec_gate::packet(Path::new(&repo), &head, key)))
+        // What the running claim or start has left of its budget, ten seconds at most.
+        let left: f64 = timing
+            .method("io_timeout", &[&py.json(&10.0)?])?
+            .decode_json()?;
+        let deadline = Instant::now() + Duration::from_secs_f64(left);
+        Ok(py.native(|| spec_gate::packet(Path::new(&repo), &head, key, deadline)))
     })
 }
 
 /// Keep the one record of a start without a packet; the caller holds the write transaction.
-fn record<'py>(
+fn audit<'py>(
     py: &'py Python,
     store: &Object<'py>,
     principal: &Object<'py>,
     key: &str,
     start: &Start,
-) -> Result<()> {
+) -> Result<Option<()>> {
     let mode = if start.refuse { "refuse" } else { "notice" };
     let message = format!("path={} mode={mode} {}", start.path, start.detail);
-    store.method(
+    let row = keeper(
+        store,
         "_audit",
         &[
             principal,
@@ -164,7 +171,43 @@ fn record<'py>(
             &py.text(&message)?,
         ],
     )?;
-    Ok(())
+    Ok(row.map(drop))
+}
+
+/// Keep the records of `starts` in one write transaction of the Store; an exception rolls it back.
+fn record<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    principal: &Object<'py>,
+    starts: &[(String, Start)],
+) -> Result<Option<()>> {
+    if starts.is_empty() {
+        return Ok(Some(()));
+    }
+    let stack = py.module("contextlib")?.method("ExitStack", &[])?;
+    let exit = stack.attr("__exit__")?;
+    let builtins = py.module("builtins")?;
+    let none = builtins.attr("None")?;
+    let abort = builtins.attr("RuntimeError")?;
+    let commit = py.arguments(&[&none, &none, &none])?;
+    let rollback = py.arguments(&[&abort, &abort.call(&[], &[])?, &none])?;
+    let Some(transaction) = keeper(store, "_write", &[])? else {
+        return Ok(None);
+    };
+    if keeper(&stack, "enter_context", &[&transaction])?.is_none() {
+        return Ok(None);
+    }
+    for (key, start) in starts {
+        match audit(py, store, principal, key, start) {
+            Ok(Some(())) => {}
+            Ok(None) => return py.unwind_error(&exit, &rollback).map(|_| None),
+            Err(error) => {
+                py.rollback(&exit, &rollback);
+                return Err(error);
+            }
+        }
+    }
+    Ok(exit.forward_preserving_error(&commit, || Ok(()))?.map(drop))
 }
 
 /// `_prepare_claim(self, principal, key, ...)` runs before the write lock for every claim: a
@@ -182,18 +225,22 @@ unsafe extern "C" fn prepare(payload: Raw, args: Raw) -> Raw {
             return Ok(Some(found));
         }
         let store = args.tuple_at(0)?;
-        let Some(start) = judge(py, &store, &key, &payload.tuple_at(1)?, "claim")? else {
+        let Some(judged) = judge(py, &store, &key, &payload.tuple_at(1)?, "claim")? else {
+            return Ok(None);
+        };
+        let Some(start) = judged else {
             return Ok(Some(found));
         };
         if !start.refuse {
             PENDING.with_borrow_mut(|pending| pending.insert(key, start));
             return Ok(Some(found));
         }
-        let principal = args.tuple_at(1)?;
-        py.with(&store.method("_write", &[])?, |_| {
-            record(py, &store, &principal, &key, &start)
-        })?;
-        refused(py, start.word, &format!("{key}: {}", start.detail))
+        let refusal = format!("{key}: {}", start.detail);
+        let word = start.word;
+        if record(py, &store, &args.tuple_at(1)?, &[(key, start)])?.is_none() {
+            return Ok(None);
+        }
+        refused(py, word, &refusal)
     })
 }
 
@@ -206,105 +253,10 @@ unsafe extern "C" fn commit(payload: Raw, args: Raw) -> Raw {
         };
         let key = py.decode(&args.tuple_at(2)?)?;
         if let Some(start) = PENDING.with_borrow_mut(|pending| pending.remove(&key)) {
-            record(py, &args.tuple_at(0)?, &args.tuple_at(1)?, &key, &start)?;
+            if audit(py, &args.tuple_at(0)?, &args.tuple_at(1)?, &key, &start)?.is_none() {
+                return Ok(None);
+            }
         }
         Ok(Some(reply))
     })
-}
-
-/// `POST /v1/spec_gate` as `(store, principal, body, need)`: `keys` and `path` ask for a writer
-/// start, `claim_for_spec` claims to write a spec, `report_hours` counts the records.
-unsafe extern "C" fn route(settings: Raw, args: Raw) -> Raw {
-    invoke(settings, args, |py, settings, args| {
-        let (store, principal) = (args.tuple_at(0)?, args.tuple_at(1)?);
-        let request: Value = args.tuple_at(2)?.decode_json()?;
-        let mut roles = vec![principal.owned()];
-        for role in ["l1", "worker", "phase-worker", "spawner", "router"] {
-            roles.push(py.text(role)?);
-        }
-        let allowed = store.attr("_require_role")?;
-        let roles: Vec<&Object<'_>> = roles.iter().collect();
-        if allowed.call_preserving_error(&roles, || Ok(()))?.is_none() {
-            return Ok(None);
-        }
-        if let Some(key) = request["claim_for_spec"].as_str() {
-            let claim = store.attr("claim")?;
-            let key = store.method("resolve_key", &[&py.text(key)?])?;
-            FOR_SPEC.set(true);
-            let reply = claim.call_preserving_error(&[&principal, &key], || Ok(()));
-            FOR_SPEC.set(false);
-            return reply;
-        }
-        let router = py.decode(&principal.attr("role")?)? == "router";
-        if let Some(hours) = request["report_hours"].as_u64() {
-            let visible: Vec<String> = principal.attr("projects")?.decode_json()?;
-            let mut rows = records(py, &store, hours)?;
-            rows.retain(|(key, _)| {
-                router
-                    || key
-                        .split_once(':')
-                        .is_some_and(|(project, _)| visible.iter().any(|seen| seen == project))
-            });
-            return py.json(&spec_gate::report(&rows)).map(Some);
-        }
-        let keys: Vec<String> = serde_json::from_value(request["keys"].clone())
-            .map_err(|_| "spec_gate needs keys, claim_for_spec or report_hours")?;
-        let path = request["path"].as_str().unwrap_or("unnamed");
-        let mut starts = Vec::new();
-        for key in keys {
-            let key = py.decode(&store.method("resolve_key", &[&py.text(&key)?])?)?;
-            if !router {
-                let project = key.split_once(':').map_or("", |(project, _)| project);
-                let own = store.attr("_require_project")?;
-                if own
-                    .call_preserving_error(&[&principal, &py.text(project)?], || Ok(()))?
-                    .is_none()
-                {
-                    return Ok(None);
-                }
-            }
-            if let Some(start) = judge(py, &store, &key, &settings, path)? {
-                starts.push((key, start));
-            }
-        }
-        py.with(&store.method("_write", &[])?, |_| {
-            starts
-                .iter()
-                .try_for_each(|(key, start)| record(py, &store, &principal, key, start))
-        })?;
-        let (refusals, notices): (Vec<_>, Vec<_>) =
-            starts.iter().partition(|(_, start)| start.refuse);
-        let line =
-            |(key, start): &&(String, Start)| format!("{}: {key}: {}", start.word, start.detail);
-        let refused = refusals.iter().map(line).collect::<Vec<_>>().join("; ");
-        py.json(&json!({
-            "refused": (!refused.is_empty()).then_some(refused),
-            "notices": notices.iter().map(line).collect::<Vec<_>>(),
-        }))
-        .map(Some)
-    })
-}
-
-/// The `(key, word)` of every record of the last `hours`.
-fn records<'py>(py: &'py Python, store: &Object<'py>, hours: u64) -> Result<Vec<(String, String)>> {
-    let now: f64 = store.method("now", &[])?.decode_json()?;
-    let since = now - hours.min(24 * 366) as f64 * 3600.0;
-    let since = store.method("_iso", &[&py.json(&since)?])?;
-    let sql = "SELECT key || ' ' || code FROM audit_log \
-               WHERE action='spec_gate' AND ts>=? ORDER BY id";
-    let rows = store
-        .attr("conn")?
-        .method("execute", &[&py.text(sql)?, &py.arguments(&[&since])?])?
-        .method("fetchall", &[])?;
-    let first = py
-        .module("operator")?
-        .method("itemgetter", &[&py.int(0)?])?;
-    let builtins = py.module("builtins")?;
-    let texts = builtins.method("map", &[&first, &rows])?;
-    let texts: Vec<String> = builtins.method("list", &[&texts])?.decode_json()?;
-    Ok(texts
-        .iter()
-        .filter_map(|text| text.rsplit_once(' '))
-        .map(|(key, word)| (key.to_owned(), word.to_owned()))
-        .collect())
 }

@@ -149,9 +149,11 @@ fn show(
     })
 }
 
-/// The spec gate's answer for a writer start on `path`, as a refusal of the launch.
-pub fn spec_admit(keys: &[String], path: &str) -> Result<(), Refusal> {
-    pg_worker_core::spec_gate::admit(keys, path).map_err(|message| Refusal {
+/// The spec gate's answer for a writer start on `path`: the lines for its launcher, else a
+/// refusal of the launch.
+pub fn spec_admit(keys: &[String], path: &str) -> Result<Vec<String>, Refusal> {
+    let settings = |name: &str| std::env::var_os(name);
+    pg_worker_core::spec_gate::admit(settings, keys, path).map_err(|message| Refusal {
         code: if message.starts_with("unknown:") {
             "unknown"
         } else {

@@ -6,9 +6,9 @@ mod common;
 #[path = "../../test_support/spec_gate_keeper.rs"]
 mod keeper;
 use common::{ChildGuard, McpClient, TempDir};
-use keeper::{refusing_keeper, REFUSAL};
+use keeper::{gate_keeper, REFUSAL};
 use serde_json::{json, Value};
-use std::{io::Write, path::Path, process::Command, process::Stdio};
+use std::{io::Write, path::Path, process::Command, process::Output, process::Stdio};
 
 /// A spawner command that reaches only the fake Keeper and no host configuration.
 fn spawner(dir: &Path, url: &str) -> Command {
@@ -30,29 +30,51 @@ fn question(asked: &std::sync::Mutex<Vec<String>>) -> Value {
     serde_json::from_str(&asked[0]).unwrap()
 }
 
-#[test]
-fn lane_admission_of_a_native_writer_asks_the_gate() {
-    let dir = TempDir::new();
-    let (url, asked) = refusing_keeper();
-    let mut child = spawner(dir.path(), &url)
-        .args(["lane-admit", "--state"])
-        .arg(dir.path().join("state"))
+/// Run `verb` of the spawner with `request` on stdin.
+fn answer(dir: &Path, url: &str, verb: &[&str], request: &Value) -> Output {
+    let mut child = spawner(dir, url)
+        .args(verb)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let request = json!({"prompt":"Plan item: demo:BARE\n","card":{}});
     child
         .stdin
         .take()
         .unwrap()
         .write_all(request.to_string().as_bytes())
         .unwrap();
-    let output = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// Native lane admission of `card` for a brief that names `demo:BARE`.
+fn lane_admit(dir: &Path, url: &str, card: Value) -> Output {
+    let state = dir.join("state");
+    let verb = ["lane-admit", "--state", state.to_str().unwrap()];
+    let request = json!({"prompt":"Plan item: demo:BARE\n", "card":card});
+    answer(dir, url, &verb, &request)
+}
+
+/// Record a finished writer round of `demo:BARE`, so the next request is a fix round.
+fn earlier_round(state: &Path) {
+    let run = state.join("runs/run-earlier");
+    std::fs::create_dir_all(&run).unwrap();
+    let record = json!({"run_id":"run-earlier", "role":"implement", "item_key":"demo:BARE",
+        "writer_round":1, "status":"completed", "ended":1.0});
+    std::fs::write(run.join("record.json"), record.to_string()).unwrap();
+}
+
+#[test]
+fn lane_admission_of_a_native_writer_asks_the_gate() {
+    let dir = TempDir::new();
+    let (url, asked) = gate_keeper(true);
+    let card = json!({"item_key":"demo:BARE", "item":"demo:UNUSED"});
+    let output = lane_admit(dir.path(), &url, card);
     assert!(!output.status.success(), "{output:?}");
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains(REFUSAL), "{error}");
+    // The unused alias is never asked.
     assert_eq!(
         question(&asked),
         json!({"keys":["demo:BARE"],"path":"spawner"})
@@ -60,9 +82,43 @@ fn lane_admission_of_a_native_writer_asks_the_gate() {
 }
 
 #[test]
+fn a_native_launch_receipt_carries_the_notice() {
+    let dir = TempDir::new();
+    let (url, _asked) = gate_keeper(false);
+    let output = lane_admit(dir.path(), &url, json!({"spec_gate_notice":["forged"]}));
+    let line = format!("spec gate notice: {REFUSAL}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && error.contains(&line),
+        "{output:?}"
+    );
+    let card: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(card["spec_gate_notice"], json!([line]));
+    let request = json!({"profile":{}, "card":card, "places":1});
+    let output = answer(
+        dir.path(),
+        &url,
+        &["native-writer-policy", "record"],
+        &request,
+    );
+    let fields: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(fields["spec_gate_notice"], json!([line]), "{output:?}");
+}
+
+#[test]
+fn a_native_fix_round_is_not_asked() {
+    let dir = TempDir::new();
+    let (url, asked) = gate_keeper(true);
+    earlier_round(&dir.path().join("state"));
+    let output = lane_admit(dir.path(), &url, json!({"item_key":"demo:BARE"}));
+    assert!(output.status.success(), "{output:?}");
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[test]
 fn an_mcp_writer_spawn_asks_the_gate_before_route_and_launch() {
     let state = TempDir::new();
-    let (url, asked) = refusing_keeper();
+    let (url, asked) = gate_keeper(true);
     let socket = state.path().join("socket");
     let routed = state.path().join("routed");
     let route = state.path().join("route");
@@ -81,19 +137,40 @@ fn an_mcp_writer_spawn_asks_the_gate_before_route_and_launch() {
     let _guard = ChildGuard { child };
     let mut client = McpClient::connect(&socket);
     client.initialize();
-    let reply: Value = client.request(
-        "tools/call",
-        json!({"name": "plangraph_agent_spawn", "arguments": {
-            "role": "implement", "prompt": "Plan item: demo:BARE\n",
-            "card": {"estimate_tokens": 1000}, "wait_seconds": 1}}),
-    );
-    let message = reply["error"]["message"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{reply}"));
-    assert!(message.starts_with(REFUSAL), "{reply}");
-    assert!(!routed.exists(), "no route may run");
-    assert_eq!(
-        question(&asked),
-        json!({"keys":["demo:BARE"],"path":"spawner"})
-    );
+    let mut spawn = |extra: Value| -> Value {
+        let mut arguments = json!({"role":"implement", "prompt":"Plan item: demo:BARE\n",
+            "card":{"estimate_tokens":1000}, "wait_seconds":1});
+        for (name, value) in extra.as_object().unwrap() {
+            arguments[name] = value.clone();
+        }
+        client.request(
+            "tools/call",
+            json!({"name":"plangraph_agent_spawn", "arguments":arguments}),
+        )
+    };
+    // A refused parameter and a preview ask nothing.
+    let reply = spawn(json!({"override_reason":"unsupported here"}));
+    assert!(reply.to_string().contains("override_reason"), "{reply}");
+    spawn(json!({"dry_run":true}));
+    assert!(asked.lock().unwrap().is_empty());
+    let _ = std::fs::remove_file(&routed);
+    for extra in [json!({}), json!({"cwd":state.path()})] {
+        asked.lock().unwrap().clear();
+        let reply = spawn(extra);
+        let message = reply["error"]["message"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{reply}"));
+        assert!(message.starts_with(REFUSAL), "{reply}");
+        assert!(!routed.exists(), "no route may run");
+        assert_eq!(
+            question(&asked),
+            json!({"keys":["demo:BARE"],"path":"spawner"})
+        );
+    }
+    // A fix round of recorded work goes to its route without a question.
+    earlier_round(state.path());
+    asked.lock().unwrap().clear();
+    let reply = spawn(json!({"card":{"estimate_tokens":1000, "item_key":"demo:BARE"}}));
+    assert!(!reply.to_string().contains(REFUSAL), "{reply}");
+    assert!(asked.lock().unwrap().is_empty());
 }

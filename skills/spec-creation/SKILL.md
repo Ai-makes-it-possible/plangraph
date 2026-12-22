@@ -10,7 +10,8 @@ and 4; this skill is how a spec is made and checked.
 An item may be defined and planned before its spec lands. A writer start then asks whether the
 three files are on main and the card parses: the project records the start (`notice`) or refuses
 it (`refuse`). Claim an item to write or refresh its spec with `plangraph spec claim PROJECT:KEY`,
-which is never refused ([the gate](../../docs/spec-tools.md#require-a-spec-on-main-before-a-writer-starts)).
+which the gate never refuses (the ordinary claim checks still apply;
+[the gate](../../docs/spec-tools.md#require-a-spec-on-main-before-a-writer-starts)).
 
 ## Before you write
 

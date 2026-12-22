@@ -1,6 +1,7 @@
 //! The question of every writer start outside a claim: may these items start? The Keeper answers,
 //! counts and applies the project's mode (PLAN-CLAIM-GATE); this is the one call to it.
 
+use crate::run::record::valid_item_key;
 use serde_json::{json, Value};
 use std::{
     ffi::{OsStr, OsString},
@@ -10,41 +11,77 @@ use std::{
     time::Duration,
 };
 
-/// Leaves room for the lane guard inside the launch boundary's 60-second limit.
+/// Leaves room for the lane guard inside the launch boundary's 60-second limit, and is longer
+/// than the Keeper's own deadline for a start.
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// The claim budget of a Keeper that names none, and the margin for the write after it.
+const CLAIM_BUDGET_S: f64 = 30.0;
+const CLAIM_MARGIN_S: f64 = 15.0;
 
-/// Ask for a writer start of `keys` on `path`; `Err` is the refusal of the Keeper. A Keeper that
-/// cannot answer (unreachable or without the gate) is `unknown` and the start goes on: the mode of
-/// the project is known to the Keeper alone. Without `PG_URL` there is no Keeper to ask, which the
-/// lane guard reports.
-pub fn admit(keys: &[String], path: &str) -> Result<(), String> {
-    if keys.is_empty() || std::env::var_os("PG_URL").is_none() {
-        return Ok(());
-    }
-    let env = |name: &str| std::env::var_os(name);
-    match call(env, &json!({"keys": keys, "path": path})) {
-        Ok(reply) => {
-            let notices = reply["notices"].as_array().into_iter().flatten();
-            for notice in notices.filter_map(Value::as_str) {
-                eprintln!("spec gate notice: {notice}");
-            }
-            reply["refused"]
-                .as_str()
-                .map_or(Ok(()), |refused| Err(refused.to_owned()))
-        }
-        Err(why) => {
-            eprintln!("spec gate: unknown ({why}); the start goes on");
-            Ok(())
+/// The item keys of a writer start, by the rule its run record takes: one key of its own
+/// (`item_key`, else `item`, else `inherited` from `PLANGRAPH_SPAWN_ITEM`) and the members of a
+/// batch card. An alias the start does not use is never asked.
+pub fn start_keys(card: &Value, inherited: Option<String>) -> Vec<String> {
+    let own = [&card["item_key"], &card["item"]]
+        .into_iter()
+        .find(|value| !value.is_null() && value.as_str() != Some(""))
+        .map_or(inherited, |value| value.as_str().map(str::to_owned));
+    let members = card["item_keys"].as_array().into_iter().flatten();
+    let mut keys = Vec::new();
+    for key in own
+        .into_iter()
+        .chain(members.filter_map(Value::as_str).map(str::to_owned))
+    {
+        if valid_item_key(&key) && !keys.contains(&key) {
+            keys.push(key);
         }
     }
+    keys
 }
 
-/// POST `body` to the gate of the Keeper that `PG_URL` of `env` names.
-pub fn call(env: impl Fn(&str) -> Option<OsString>, body: &Value) -> Result<Value, String> {
-    let url = env("PG_URL")
+/// Ask for a writer start of `keys` on `path` with the Keeper settings the program runs with;
+/// `Err` is the refusal of the Keeper. A start that goes on returns, and prints, the lines its
+/// launcher has to see. A Keeper that cannot answer (unreachable or without the gate) is
+/// `unknown`: the mode of the project is known to the Keeper alone. Without `PG_URL` there is
+/// no Keeper to ask, which the lane guard reports.
+pub fn admit(
+    settings: impl Fn(&str) -> Option<OsString>,
+    keys: &[String],
+    path: &str,
+) -> Result<Vec<String>, String> {
+    if keys.is_empty() || settings("PG_URL").is_none() {
+        return Ok(Vec::new());
+    }
+    let (lines, refused): (Vec<String>, _) =
+        match call(settings, &json!({"keys": keys, "path": path})) {
+            Ok(reply) => {
+                let notices = reply["notices"].as_array().into_iter().flatten();
+                let lines = notices
+                    .filter_map(Value::as_str)
+                    .map(|notice| format!("spec gate notice: {notice}"))
+                    .collect();
+                (lines, reply["refused"].as_str().map(str::to_owned))
+            }
+            Err(why) => (
+                vec![format!("spec gate: unknown ({why}); the start goes on")],
+                None,
+            ),
+        };
+    lines.iter().for_each(|line| eprintln!("{line}"));
+    refused.map_or(Ok(lines), Err)
+}
+
+/// POST `body` to the gate of the Keeper that `PG_URL` of `settings` names. A claim for spec
+/// work waits as long as any claim does.
+pub fn call(settings: impl Fn(&str) -> Option<OsString>, body: &Value) -> Result<Value, String> {
+    let url = settings("PG_URL")
         .and_then(|url| url.into_string().ok())
         .ok_or("PG_URL unset")?;
-    let token = env("PG_TOKEN_FILE").ok_or("PG_TOKEN_FILE unset")?;
+    let url = url.trim_end_matches('/');
+    let token = settings("PG_TOKEN_FILE").ok_or("PG_TOKEN_FILE unset")?;
+    let limit = time_limit(body, || {
+        request(&token, &[], &format!("{url}/v1/health"), TIMEOUT).ok()
+    });
     let body = body.to_string();
     let args = [
         "--fail-with-body",
@@ -53,8 +90,24 @@ pub fn call(env: impl Fn(&str) -> Option<OsString>, body: &Value) -> Result<Valu
         "--data-raw",
         &body,
     ];
-    let endpoint = format!("{}/v1/spec_gate?fmt=json", url.trim_end_matches('/'));
-    request(&token, &args, &endpoint, TIMEOUT)
+    request(
+        &token,
+        &args,
+        &format!("{url}/v1/spec_gate?fmt=json"),
+        limit,
+    )
+}
+
+/// The client's wait for `body`: a claim takes the claim budget the Keeper's health names.
+fn time_limit(body: &Value, health: impl FnOnce() -> Option<Value>) -> Duration {
+    if body.get("claim_for_spec").is_none() {
+        return TIMEOUT;
+    }
+    let budget = health()
+        .and_then(|health| health["claim_preflight_s"].as_f64())
+        .filter(|seconds| *seconds > 0.0)
+        .unwrap_or(CLAIM_BUDGET_S);
+    Duration::from_secs_f64(budget.min(86_400.0) + CLAIM_MARGIN_S)
 }
 
 /// One Keeper request with `curl`, the authorization header carried on stdin. The error is the
@@ -105,4 +158,42 @@ pub fn request(
         return Err(message.unwrap_or_else(|| "keeper unreachable".into()));
     }
     reply.map_err(|_| "keeper returned invalid JSON".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_asks_its_one_key_and_its_batch_members() {
+        let inherited = || Some("demo:ENV".to_owned());
+        for (card, expected) in [
+            (json!({}), vec!["demo:ENV"]),
+            (json!({"item_key":"", "item":null}), vec!["demo:ENV"]),
+            (
+                json!({"item_key":"demo:A", "item":"demo:OLD"}),
+                vec!["demo:A"],
+            ),
+            (json!({"item":"demo:OLD"}), vec!["demo:OLD"]),
+            (json!({"item_key":"not a key"}), vec![]),
+            (
+                json!({"item_key":"demo:A", "item_keys":["demo:A", "demo:B"]}),
+                vec!["demo:A", "demo:B"],
+            ),
+        ] {
+            assert_eq!(start_keys(&card, inherited()), expected, "{card}");
+        }
+    }
+
+    #[test]
+    fn a_claim_for_spec_waits_the_claim_budget_and_a_start_ten_seconds() {
+        let claim = json!({"claim_for_spec":"demo:A"});
+        let named = || Some(json!({"claim_preflight_s": 60}));
+        assert_eq!(time_limit(&claim, named), Duration::from_secs(75));
+        assert_eq!(time_limit(&claim, || None), Duration::from_secs(45));
+        assert_eq!(
+            time_limit(&json!({"keys":["demo:A"]}), named),
+            Duration::from_secs(10)
+        );
+    }
 }

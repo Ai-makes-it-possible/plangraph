@@ -1,15 +1,65 @@
 //! Drive the gate through the production bindings over the Store's claim verbs and real Git. With
 //! a test database the scenario runs on the real Store, else on its real verbs over two tables.
-use super::super::super::super::daemon::test_support::interpreter_with;
-use super::super::tests::keeper_postgres;
-use pg_worker_core::git_test_support;
-use serde_json::json;
-use std::{fs, path::Path};
+use super::super::super::super::daemon::test_support::{interpreter_for, interpreter_with};
+use super::super::super::{Object, Python};
+use super::super::tests::{git, keeper_postgres};
+use serde_json::{json, Value};
+use std::{fs, os::unix::fs::PermissionsExt as _};
 
-/// Run Git in an isolated fixture checkout.
-fn git(repo: &Path, args: &[&str]) {
-    let output = git_test_support::command(repo).args(args).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
+/// A repository whose main holds the packet of `READY` alone, and the namespace of a fixture.
+fn repository(py: &Python) -> (tempfile::TempDir, Object<'_>) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(repo.join("docs/specs")).unwrap();
+    git(&repo, &["init", "-qb", "main"]);
+    for (file, text) in [
+        ("md", "# READY\n"),
+        ("card.yaml", "{}\n"),
+        ("tree.tsv", "\n"),
+    ] {
+        fs::write(repo.join(format!("docs/specs/READY.{file}")), text).unwrap();
+    }
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-qm", "packet"]);
+    let namespace = py.json(&json!({"repo":repo, "state":dir.path()})).unwrap();
+    (dir, namespace)
+}
+
+/// Execute one of the fixture scripts in the namespace.
+fn run(py: &Python, namespace: &Object<'_>, script: &str) {
+    py.module("builtins")
+        .unwrap()
+        .method("exec", &[&py.text(script).unwrap(), namespace])
+        .unwrap();
+}
+
+/// A name of the fixture namespace.
+fn get<'py>(py: &'py Python, namespace: &Object<'py>, name: &str) -> Object<'py> {
+    namespace
+        .method("__getitem__", &[&py.text(name).unwrap()])
+        .unwrap()
+}
+
+/// The registered route as the daemon calls it; `Err` names the exception it left pending.
+fn ask(py: &Python, namespace: &Object<'_>, body: Value) -> Result<Value, String> {
+    let route = py
+        .module("plangraph.keeper.api_routes")
+        .unwrap()
+        .attr("ROUTER_VERBS")
+        .unwrap()
+        .method("__getitem__", &[&py.text("spec_gate").unwrap()])
+        .unwrap();
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    let args = [
+        &get(py, namespace, "store"),
+        &get(py, namespace, "lead"),
+        &py.json(&body).unwrap(),
+        &none,
+    ];
+    match route.call_preserving_error(&args, || Ok(())).unwrap() {
+        Some(reply) => Ok(reply.decode_json().unwrap()),
+        None => Err(py.exception_summary().unwrap()),
+    }
 }
 
 #[test]
@@ -35,38 +85,142 @@ fn claims_and_starts_ask_for_the_packet_and_leave_one_record() {
     ) else {
         return;
     };
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("repo");
-    fs::create_dir_all(repo.join("docs/specs")).unwrap();
-    git(&repo, &["init", "-qb", "main"]);
-    for (file, text) in [
-        ("md", "# READY\n"),
-        ("card.yaml", "{}\n"),
-        ("tree.tsv", "\n"),
-    ] {
-        fs::write(repo.join(format!("docs/specs/READY.{file}")), text).unwrap();
-    }
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-qm", "packet"]);
-    let namespace = py.json(&json!({"repo":repo, "state":dir.path()})).unwrap();
+    let (_dir, namespace) = repository(&py);
+    run(
+        &py,
+        &namespace,
+        if std::env::var_os(DB).is_some() {
+            STORE
+        } else {
+            VERBS
+        },
+    );
+    let class = get(&py, &namespace, "store").attr("__class__").unwrap();
+    py.bind_spec_gate(&class, &get(&py, &namespace, "settings"))
+        .unwrap();
+    run(&py, &namespace, SCENARIO);
+    lost_connection_and_deadline(&py, &namespace);
+}
+
+/// What the scenario leaves behind: `HAND` is open and main is unreadable.
+fn lost_connection_and_deadline(py: &Python, namespace: &Object<'_>) {
+    let store = get(py, namespace, "store");
+    let hand = json!({"keys":["demo:HAND"], "path":"hand"});
+    // A connection lost under the record keeps its type, so the Keeper's handler takes it.
+    let lost = py
+        .module("plangraph.keeper.errors")
+        .unwrap()
+        .method("ConnectionLost", &[])
+        .unwrap();
+    let audit = py
+        .module("unittest.mock")
+        .unwrap()
+        .attr("Mock")
+        .unwrap()
+        .call(&[], &[("side_effect", &lost)])
+        .unwrap();
+    store.set("_audit", &audit).unwrap();
+    assert_eq!(
+        ask(py, namespace, hand.clone()),
+        Err("ConnectionLost: statement".to_owned())
+    );
+    store.delete("_audit").unwrap();
+
+    // A request that arrived 9 seconds ago is past the deadline: unknown, and no record.
+    let recorded = ask(py, namespace, json!({"report_hours":48})).unwrap();
+    let timing = py.module("plangraph.keeper.timing").unwrap();
+    let now: f64 = timing.method("clock", &[]).unwrap().decode_json().unwrap();
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    let timer = py
+        .module("types")
+        .unwrap()
+        .attr("SimpleNamespace")
+        .unwrap()
+        .call(
+            &[],
+            &[("start", &py.json(&(now - 9.0)).unwrap()), ("lock", &none)],
+        )
+        .unwrap();
+    timing
+        .attr("_request_timer")
+        .unwrap()
+        .method("set", &[&timer])
+        .unwrap();
+    assert_eq!(
+        ask(py, namespace, hand).unwrap(),
+        json!({"refused":null,
+            "notices":["unknown: demo:HAND: the Keeper's deadline passed"]})
+    );
+    assert_eq!(
+        ask(py, namespace, json!({"report_hours":48})).unwrap(),
+        recorded
+    );
+}
+
+/// Only the serving loop is replaced: what is installed when it starts is what the first
+/// request meets, with the mode of the config file.
+#[test]
+fn the_daemon_installs_the_gate_before_it_serves() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "the_daemon_installs_the_gate_before_it_serves",
+    ) else {
+        return;
+    };
+    let (dir, namespace) = repository(&py);
+    let file = dir.path().join("keeper.json");
+    let config = json!({"repos":{"demo":{
+        "path":dir.path().join("repo"), "ref":"main", "spec_gate":"refuse"}}});
+    fs::write(&file, config.to_string()).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let config = py
+        .module("plangraph.keeper.config")
+        .unwrap()
+        .method("load_config", &[&py.text(file.to_str().unwrap()).unwrap()])
+        .unwrap();
+    let serve = py
+        .module("unittest.mock")
+        .unwrap()
+        .attr("Mock")
+        .unwrap()
+        .call(&[], &[("return_value", &py.int(0).unwrap())])
+        .unwrap();
+    py.module("plangraph.keeper.daemon")
+        .unwrap()
+        .set("run", &serve)
+        .unwrap();
+    assert_eq!(py.run_daemon(&config, &py.dict().unwrap()), Ok(0));
+
     let builtins = py.module("builtins").unwrap();
-    let run = |script: &str| {
-        builtins
-            .method("exec", &[&py.text(script).unwrap(), &namespace])
-            .unwrap();
-    };
-    let get = |name: &str| {
-        namespace
-            .method("__getitem__", &[&py.text(name).unwrap()])
-            .unwrap()
-    };
-    run(if std::env::var_os(DB).is_some() {
-        STORE
-    } else {
-        VERBS
-    });
-    py.bind_spec_gate(&get("store"), &get("settings")).unwrap();
-    run(SCENARIO);
+    let wrapped = py
+        .module("functools")
+        .unwrap()
+        .attr("partialmethod")
+        .unwrap();
+    let methods = py
+        .module("plangraph.keeper.store")
+        .unwrap()
+        .attr("Store")
+        .unwrap()
+        .attr("__dict__")
+        .unwrap();
+    for name in ["_prepare_claim", "_commit_claim"] {
+        let method = methods.method("get", &[&py.text(name).unwrap()]).unwrap();
+        let bound = builtins.method("isinstance", &[&method, &wrapped]).unwrap();
+        assert!(bound.truth().unwrap(), "{name} is not gated");
+    }
+    run(&py, &namespace, VERBS);
+    assert_eq!(
+        ask(
+            &py,
+            &namespace,
+            json!({"keys":["demo:BARE"], "path":"hand"})
+        ),
+        Ok(
+            json!({"refused":"needs_spec: demo:BARE: docs/specs/BARE.md is not on main",
+            "notices":[]})
+        )
+    );
 }
 
 /// The real Store on the test database.

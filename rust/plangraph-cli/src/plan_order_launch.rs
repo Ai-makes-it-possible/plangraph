@@ -10,12 +10,12 @@ const USAGE: &str =
     "usage: plangraph launch <writer|seat> --card FILE --prompt-file FILE [--state DIR] [--parent-session NAME]";
 
 /// Return the spawner's exit status and print an input error if dispatch could not start.
-pub fn run(args: &[String]) -> i32 {
+pub fn run(env: &std::collections::BTreeMap<String, String>, args: &[String]) -> i32 {
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
         println!("{USAGE}");
         return 0;
     }
-    match launch(args) {
+    match launch(env, args) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("plangraph launch: {error}");
@@ -25,7 +25,10 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// Forward the exact part roster without pinning a host, leg, or review checkout.
-fn launch(args: &[String]) -> Result<i32, String> {
+fn launch(
+    env: &std::collections::BTreeMap<String, String>,
+    args: &[String],
+) -> Result<i32, String> {
     let (role, options) = match args {
         [kind, options @ ..] if kind == "writer" => ("implement", options),
         [kind, options @ ..] if kind == "seat" => ("review", options),
@@ -89,9 +92,9 @@ fn launch(args: &[String]) -> Result<i32, String> {
 
     // A native writer is asked by the spawner's `lane-admit`.
     if !seat && !native {
-        let keys: Vec<String> = serde_json::from_value(card["item_keys"].clone())
-            .map_err(|_| "item_keys must contain strings")?;
-        pg_worker_core::spec_gate::admit(&keys, "hand")?;
+        // `normalize_part` put the start's own key on the card.
+        let keys = pg_worker_core::spec_gate::start_keys(&card, None);
+        pg_worker_core::spec_gate::admit(|name| env.get(name).map(Into::into), &keys, "hand")?;
     }
 
     // The spawner reads the same card that passed validation even if the caller changes its file.

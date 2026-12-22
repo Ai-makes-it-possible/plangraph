@@ -45,6 +45,9 @@ mod shadow;
 #[cfg(target_os = "linux")]
 mod spawn_attempt_delivery;
 #[cfg(target_os = "linux")]
+#[path = "fleet_launch/spec_gate.rs"]
+mod spec_gate;
+#[cfg(target_os = "linux")]
 #[path = "fleet_launch/watchdog.rs"]
 mod watchdog;
 
@@ -143,6 +146,7 @@ fn check(launcher: &sandbox::Launcher) {
         refusals::check_cargo_target_reaches_the_child(launcher);
         records::check_router_prompt(launcher);
         records::check_batch_prompt(launcher);
+        spec_gate::check(launcher);
         check_leading_dash_prompt(launcher);
         check_failed_before_init(launcher);
     }

@@ -20,19 +20,20 @@ A writer does not start on an item whose spec is not on main without the project
 
 - Keeper owns the answer, the mode and the record. Callers outside a claim carry the refusal.
 - A packet is valid when `docs/specs/ID.md`, `ID.card.yaml` and `ID.tree.tsv` are in the tree at the tip of the main reference Keeper has for the project and the card parses as one YAML document. The answer is ok, `needs_spec` with the first missing file or the parse error, or `unknown` when the tip or tree cannot be read.
-- The mode is `repos.<project>.spec_gate` of Keeper's config, `notice` or `refuse`, read at start. Absent and every other value mean `notice`; Keeper warns about another value.
+- The mode is `repos.<project>.spec_gate` of Keeper's config, `notice` or `refuse`, read at start. Absent and every other value mean `notice`; Keeper warns about another value. The gate is installed before Keeper serves a request.
 - A record is one `audit_log` row with action `spec_gate`: item key (which names the project), word as code, `path=`, `mode=`, detail, actor and time. A claim records with its committed lease; a refusal records before it is raised.
 - Asked: an open item of kind `lane`, or a key Keeper does not know yet. Not asked: a live claim (no new claim is prepared), a resume or fix round, a claim through `plangraph spec claim`, every other kind, define and plan.
-- A start outside a claim that gets no answer from a configured Keeper is `unknown` on stderr and goes on, without a record, in every project: the mode is known to Keeper only. Without `PG_URL` there is no Keeper to ask.
+- The keys asked are the one the start takes (`item_key`, else `item`, else `PLANGRAPH_SPAWN_ITEM`) and the members of a batch.
+- Keeper answers a start within 8 seconds of its request, else `unknown` without a record. A start outside a claim that gets no answer from a configured Keeper is `unknown` on stderr and goes on, in every project: the mode is known to Keeper only. Without `PG_URL` there is no Keeper to ask.
 
 ## Call paths
 
 - E1. `rust/plangraph-cli/src/keeper_policy/spec_gate.rs::packet` is the one answer, `refuses` the mode and `report` the grouping. The card loader is `rust/plangraph-cli/src/spec/packet.rs::load_card`.
 - E2. The claim door: `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs::bind_spec_gate` wraps `_prepare_claim` and `_commit_claim` of `src/plangraph/keeper/store_verbs.py:192` and `:211`, bound in `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs`. Claim, batch claim and phase-worker claim pass it; the feeder and the native batch claim before they launch. A refused member of a batch claim gets its own error row.
 - E3. `POST /v1/spec_gate` answers the starts below and takes `claim_for_spec` for `plangraph spec claim KEY` in `rust/plangraph-cli/src/spec/mod.rs`. The caller is `rust/worker-core/src/spec_gate.rs`.
-- E4. Native writer: `pg-spawnd lane-admit`, which `src/plangraph/spawner/overflow.py:884` runs, asks in `rust/pg-spawnd/src/lane_admit.rs::admit_lane` through `lane_keeper.rs::spec_admit` (path `spawner`).
-- E5. MCP `plangraph_agent_spawn`: `rust/pg-spawnd/src/spawn.rs` calls `lane_admit.rs::admit_spec` for a writer that is not native (path `spawner`).
-- E6. Typed-batch session: `rust/pg-spawnd/src/session/external_run.rs::fresh_prompt` (path `fleet`). Restart and recheck of a session are not asked.
+- E4. Native writer: `pg-spawnd lane-admit`, which `src/plangraph/spawner/overflow.py:884` runs, asks in `rust/pg-spawnd/src/lane_admit.rs::admit_spec` through `lane_keeper.rs::spec_admit` (path `spawner`); the notice goes on the card and into the run record.
+- E5. MCP `plangraph_agent_spawn`: `rust/pg-spawnd/src/spawn.rs` and `placement.rs::checkout_spawn` call `lane_admit.rs::admit_spec` for a writer that is not native, after the request is validated (path `spawner`).
+- E6. Typed-batch session: `rust/pg-spawnd/src/session/mod.rs` calls `external_run.rs::ask_spec` right before a new session starts (path `fleet`). A dry run, a resume and a restart are not asked.
 - E7. Hand launch: `rust/plangraph-cli/src/writer_launch.rs` and `plan_order_launch.rs` ask before the spawner runs (path `hand`); a native writer is asked at E4 and a review seat is not asked.
 - E8. `plangraph spec starts [--hours N]` reads the records of the caller's projects.
 
@@ -56,7 +57,7 @@ The card loader of the spec tools, Keeper's Git adapter and pinned main tip, `au
 - X6. E6, changed. cargo target pg-spawnd::session::lane_tests::a_fleet_writer_batch_asks_the_spec_gate. Asserts B3's refusal of a typed-batch session.
 - X7. E7, changed. cargo target plangraph-cli::writer_launch::a_hand_launch_without_a_packet_is_refused_before_the_spawner. Asserts B3's refusal before the spawner runs.
 - X8. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::claims_and_starts_ask_for_the_packet_and_leave_one_record. Asserts B4's exempt starts that leave no record.
-- X9. E3, changed. cargo target plangraph-cli::writer_launch::spec_starts_and_spec_claim_ask_the_gate. Asserts B4's the claim for spec work.
+- X9. E3, changed. cargo target plangraph-cli::writer_launch::spec_starts_and_spec_claim_ask_the_gate. Asserts B4's request of the claim for spec work; that the claim is not refused is X8's scenario.
 - X10. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::claims_and_starts_ask_for_the_packet_and_leave_one_record. Asserts B5's one record per start and unknown.
 - X11. E8, changed. cargo target plangraph-cli::keeper_policy::spec_gate::tests::the_report_counts_starts_per_project_and_keeps_unknown_apart. Asserts B5's counts and keys per project and word.
 - X12. E8, changed. cargo target plangraph-cli::writer_launch::spec_starts_and_spec_claim_ask_the_gate. Asserts B5's the report request and its 24-hour default.

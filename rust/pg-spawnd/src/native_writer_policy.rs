@@ -115,7 +115,15 @@ fn decision(request: &Value, action: &str) -> Result<Value, String> {
             let places = limit(profile, project, &request["places"]);
             match action {
                 "limit" => places,
-                "record" => json!({"writer_places":places,"writer_capacity_scope":project}),
+                "record" => {
+                    let mut fields =
+                        json!({"writer_places":places,"writer_capacity_scope":project});
+                    // The launch receipt carries what the spec gate said at lane admission.
+                    if let Some(notice) = request["card"].get("spec_gate_notice") {
+                        fields["spec_gate_notice"] = notice.clone();
+                    }
+                    fields
+                }
                 _ => {
                     let rows = request["state"]
                         .as_str()

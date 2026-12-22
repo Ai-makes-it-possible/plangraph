@@ -305,7 +305,8 @@ pub(crate) fn checkout_spawn(state: &Path, args: &Args) -> Result<Value, ToolErr
     ] {
         boolean(&args, key, flag, &mut flags)?;
     }
-    spawn_adapter(state, &args, flags)
+    let notices = crate::lane_admit::admit_spec(state, &args)?;
+    spawn_adapter(state, &args, flags).map(|record| crate::lane_admit::noticed(record, notices))
 }
 
 /// Admit through the compatibility adapter and then wait on the dispatcher owner view.

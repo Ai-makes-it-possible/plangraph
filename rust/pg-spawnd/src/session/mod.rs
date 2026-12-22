@@ -370,7 +370,11 @@ fn local(
     let recheck = if args.respawn {
         Ok(())
     } else {
-        external_run::recheck(Path::new(&args.cwd), &admitted)
+        // Asked last, so a preview and a refused request ask nothing; a resume is no new start.
+        external_run::recheck(Path::new(&args.cwd), &admitted).and_then(|()| match resume {
+            None => external_run::ask_spec(&admitted),
+            Some(_) => Ok(()),
+        })
     };
     if let Err(error) = recheck {
         log("refused", None);

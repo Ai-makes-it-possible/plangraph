@@ -74,13 +74,8 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
             "load_config",
             &[&py.text(&settings.config.to_string_lossy())?],
         )?;
-        let ready = py.daemon_ready(&py.json(&settings)?)?;
-        let result = py
-            .module("plangraph.keeper.daemon")?
-            .attr("run")?
-            .call(&[&config], &[("ready", &ready)])?
-            .decode_json::<i32>();
-        result
+        let settings = py.json(&settings)?;
+        py.run_daemon(&config, &settings)
     })();
     result.unwrap_or_else(|error| {
         eprintln!("keeper-policy serve-merge-refresh: {error}");

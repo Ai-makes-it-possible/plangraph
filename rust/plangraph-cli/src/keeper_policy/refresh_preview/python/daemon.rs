@@ -21,6 +21,22 @@ impl Python {
         self.scoped_callable(&READY, settings)
     }
 
+    /// Run the Keeper with the spec gate on its Store class, installed here because the daemon
+    /// serves requests before it calls `ready`.
+    pub(in super::super) fn run_daemon(
+        &self,
+        config: &Object<'_>,
+        settings: &Object<'_>,
+    ) -> Result<i32> {
+        let store = self.module("plangraph.keeper.store")?.attr("Store")?;
+        self.bind_spec_gate(&store, &config.attr("_data")?)?;
+        let ready = self.daemon_ready(settings)?;
+        self.module("plangraph.keeper.daemon")?
+            .attr("run")?
+            .call(&[config], &[("ready", &ready)])?
+            .decode_json()
+    }
+
     /// Save the caught scan exception before Keeper publishes the failed generation.
     pub(in super::super) fn capture_scan_failures(
         &self,
@@ -102,7 +118,6 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
         let raw = builtins.method("getattr", &[&config, &py.text("_data")?, &py.dict()?])?;
         py.bind_plain_merge_projects(&store, &raw.decode_json()?)?;
-        py.bind_spec_gate(&store, &raw)?;
         super::super::release::install_gate(py, &store)?;
         let refresh = server.attr("merge_refresh")?;
         let original = refresh.attr("control")?;

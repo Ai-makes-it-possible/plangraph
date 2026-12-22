@@ -96,6 +96,25 @@ pub(crate) struct Admission {
     _lock: Option<LockGuard>,
     pub fields: Value,
 }
+/// Whether this request is a fix round: a writer run of its batch is on record here, by the
+/// ledger identity `admit` counts it under.
+pub(crate) fn continues(state: &Path, args: &Args) -> bool {
+    let card = args.get("card").unwrap_or(&Value::Null);
+    let mut identity = json!({"role":"implement"});
+    if identify_writer(args, &mut identity).is_err() {
+        return false;
+    }
+    let batch = card["batch_key"]
+        .as_str()
+        .or_else(|| identity["item_key"].as_str());
+    batch
+        .and_then(|batch| batch_runs(state, batch).ok())
+        .is_some_and(|runs| {
+            runs.iter()
+                .any(|run| run["round_cause"] == INITIAL || run["writer_round"].is_u64())
+        })
+}
+
 pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
     let untracked = || Admission {
         _lock: None,

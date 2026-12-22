@@ -59,14 +59,16 @@ fn writer_brief_checks_host_lanes_and_requires_an_explicit_keeper_lane_override(
     assert!(error.contains("demo:FIXTURE is held by live lane writer-fixture"));
 }
 
-/// The prompt of the child process that launches through the production entry.
+/// The prompt of the child process that prepares the brief and asks, as a launch does.
 const GATED_PROMPT: &str = "PG_TEST_EXTERNAL_SPEC_PROMPT";
 
 #[test]
 fn a_fleet_writer_batch_asks_the_spec_gate() {
     if let Some(prompt) = std::env::var_os(GATED_PROMPT).map(std::path::PathBuf::from) {
-        match external_run::fresh_prompt(&prompt, prompt.parent().unwrap()) {
-            Ok(_) => println!("spec-admitted"),
+        match external_run::fresh_prompt(&prompt, prompt.parent().unwrap())
+            .and_then(|(_, admitted)| external_run::ask_spec(&admitted))
+        {
+            Ok(()) => println!("spec-admitted"),
             Err(error) => println!("spec-refused {error}"),
         }
         return;
@@ -84,7 +86,7 @@ fn a_fleet_writer_batch_asks_the_spec_gate() {
     std::fs::write(&prompt, format!("{header}\n{input}")).unwrap();
     let token = cwd.join("token");
     std::fs::write(&token, "fixture-token").unwrap();
-    let (url, asked) = keeper::refusing_keeper();
+    let (url, asked) = keeper::gate_keeper(true);
     let (_, module) = module_path!().split_once("::").unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
@@ -102,5 +104,6 @@ fn a_fleet_writer_batch_asks_the_spec_gate() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let refused = format!("spec-refused {}", keeper::REFUSAL);
     assert!(stdout.contains(&refused), "{stdout}");
-    assert!(asked.lock().unwrap()[0].contains("\"path\":\"fleet\""));
+    let asked: Value = serde_json::from_str(&asked.lock().unwrap()[0]).unwrap();
+    assert_eq!(asked, json!({"keys":["demo:FIXTURE"], "path":"fleet"}));
 }

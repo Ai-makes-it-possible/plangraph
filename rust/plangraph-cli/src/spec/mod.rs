@@ -133,7 +133,7 @@ pub(crate) fn load_card(card: &str) -> Result<(), String> {
 }
 
 /// Accept a simple item ID that names exactly one spec set.
-pub(crate) fn safe_stem(id: &str) -> bool {
+fn safe_stem(id: &str) -> bool {
     !matches!(id, "" | "." | "..")
         && id.len() <= 180
         && id
