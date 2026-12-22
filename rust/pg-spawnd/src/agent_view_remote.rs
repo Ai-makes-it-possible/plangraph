@@ -1,18 +1,25 @@
 //! The configured other hosts: their collection over SSH and the rows kept for a silent one.
 use super::agent_view::{clock, read, stamp, why};
+use super::agent_view_journal::{last_line, lines, report};
 use super::agent_view_projection::{
     config_broken, failed_sources, project, unavailable, HOST_CONFIG,
 };
-use pg_worker_core::hosts::HostRegistry;
+use pg_worker_core::{
+    host_command::{self, wsl_exec},
+    hosts::HostRegistry,
+};
 use serde_json::{json, Value};
 use std::{
-    io::{self, Read},
+    io::{self, Read, Write},
     path::Path,
     process::{Command, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
+
+/// How long the last lines of a failed program are waited for after it ended.
+const STDERR_WAIT: Duration = Duration::from_millis(500);
 
 /// One shell word for the remote command line.
 pub(super) fn quote(s: &str) -> String {
@@ -58,40 +65,77 @@ fn dated(mut entry: Value) -> Value {
     }
     entry
 }
+/// The command that asks one host for its inventory, and what it reads on stdin. A host behind
+/// a Windows SSH server (`wsl_distro`) has no POSIX shell there: as for the status probes,
+/// `wsl.exe --exec` starts the step runner of the guest, which takes the directory, the
+/// environment file and the arguments as a JSON plan. Any other host gets one shell line.
+fn request(ssh: &str, config: &Value, timeout: Duration) -> io::Result<(Command, Option<String>)> {
+    let Some(src) = config["spawner_src"].as_str() else {
+        return Err(io::Error::other("no spawner_src"));
+    };
+    let env_file = config["env_file"].as_str();
+    let state = config["state_dir"].as_str().filter(|s| !s.is_empty());
+    // The other host keeps its measurement within the time that this collector waits.
+    let waits = timeout.as_secs().to_string();
+    let mut command = host_command::ssh(ssh)?;
+    if config["wsl_distro"].is_null() {
+        let mut line = format!("cd {} && ", quote(src));
+        if let Some(env) = env_file {
+            line += &format!("set -a && . {} && set +a && ", quote(env));
+        }
+        line += &format!("PLANGRAPH_AGENTS_TIMEOUT_S={waits} ");
+        line += "pg-spawnd agents-view --json --local";
+        if let Some(state) = state {
+            line += &format!(" --state {}", quote(state));
+        }
+        command.arg(line);
+        return Ok((command, None));
+    }
+    // A value of the wrong type becomes the empty text, which the helper refuses.
+    let distro = config["wsl_distro"].as_str().unwrap_or_default();
+    let path = Some(&config["env"]["PATH"])
+        .filter(|path| !path.is_null())
+        .map(|path| path.as_str().unwrap_or_default());
+    command
+        .args(wsl_exec(distro, path)?)
+        .args(["pg-spawnd", "steps"]);
+    let mut argv = vec!["pg-spawnd", "agents-view", "--json", "--local"];
+    argv.extend(state.into_iter().flat_map(|state| ["--state", state]));
+    let plan = json!({"cwd":src,"env_file":env_file,"host_env_defaults":path.is_some(),
+        "steps":[{"argv":argv,"env":{"PLANGRAPH_AGENTS_TIMEOUT_S":waits}}]});
+    Ok((command, Some(plan.to_string())))
+}
 /// Ask one host for its local inventory over SSH, in the state directory configured for it.
 pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
     let Some(ssh) = config["ssh"].as_str().filter(|s| !s.is_empty()) else {
         return unavailable(host, "no_route");
     };
-    let Some(src) = config["spawner_src"].as_str() else {
-        return unavailable(host, "invalid_response");
+    let (mut command, input) = match request(ssh, config, timeout) {
+        Ok(request) => request,
+        Err(error) => {
+            report(host, "no command for it", &error.to_string());
+            return unavailable(host, "invalid_response");
+        }
     };
-    let mut command = format!("cd {} && ", quote(src));
-    if let Some(env) = config["env_file"].as_str() {
-        command += &format!("set -a && . {} && set +a && ", quote(env));
-    }
-    // The other host keeps its measurement within the time that this collector waits.
-    command += &format!("PLANGRAPH_AGENTS_TIMEOUT_S={} ", timeout.as_secs());
-    command += "pg-spawnd agents-view --json --local";
-    if let Some(state) = config["state_dir"].as_str().filter(|s| !s.is_empty()) {
-        command += &format!(" --state {}", quote(state));
-    }
-    let Ok(mut child) = Command::new("ssh")
-        .args([
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=10",
-            "--",
-            ssh,
-            &command,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return unavailable(host, "ssh_failed");
+    let stdin = match input {
+        Some(_) => Stdio::piped(),
+        None => Stdio::null(),
     };
+    command.stdin(stdin).stdout(Stdio::piped());
+    let mut child = match command.stderr(Stdio::piped()).spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            report(host, "ssh did not start", &error.to_string());
+            return unavailable(host, "ssh_failed");
+        }
+    };
+    if let (Some(plan), Some(mut pipe)) = (input, child.stdin.take()) {
+        // A host that stops reading must not outlast the time limit: write from a thread.
+        thread::spawn(move || {
+            let _ = pipe.write_all(plan.as_bytes());
+        });
+    }
+    let stderr = lines(child.stderr.take().expect("piped stderr"));
     let mut stdout = child.stdout.take().expect("piped stdout");
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -104,7 +148,14 @@ pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
-                    return unavailable(host, "ssh_failed");
+                    // 255 is the failure of ssh itself; other codes are the remote program's.
+                    let reason = match status.code() {
+                        Some(255) => "ssh_failed",
+                        _ => "invalid_response",
+                    };
+                    let wait = timeout.saturating_sub(start.elapsed()).min(STDERR_WAIT);
+                    report(host, &status.to_string(), &last_line(&stderr, wait));
+                    return unavailable(host, reason);
                 }
                 return match rx.recv_timeout(timeout.saturating_sub(start.elapsed())) {
                     Ok((Ok(_), bytes)) => dated(response(host, &bytes)),

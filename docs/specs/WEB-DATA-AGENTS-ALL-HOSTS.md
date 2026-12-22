@@ -22,6 +22,8 @@ The batch brief. Decisions taken by the writer:
 - This computer is listed under the name the registry `hosts.json` beside the hosts file gives it (`self`), else under its host name, and a hosts-file entry or earlier row that means it is not listed a second time.
 - A process that has exited and is not reaped (state `Z` in `/proc`) is dead.
 - A host configured with `state_dir` is read there with `pg-spawnd agents-view --state`.
+- A host with `wsl_distro` is reached as the status probes reach it: `wsl.exe --exec` (with the entry's `env.PATH`) starts `pg-spawnd steps`, which gets the directory, the environment file, the state directory and the time limit as a JSON plan on stdin. Any other host gets one shell line. A distribution or guest PATH that `host_command::wsl_exec` refuses, such as a PATH with a space, starts no ssh and gives `invalid_response`.
+- `ssh_failed` is only the exit code 255 of ssh or an ssh that does not start. A remote program that ends with another error code gives `invalid_response`. The journal of the collector gets the host and the last line of stderr, redacted and cut to 300 characters; the file and the page never hold it.
 - A broken host configuration keeps the hosts of the last written file with their rows: `readable: false`, `stale: true` and the failed source `host-config`. Without an earlier file it is one `unknown` entry naming that source. A configuration that is gone while the last written file names other hosts counts as broken, with the source word `missing`; only without such a host does a missing file mean there are none (to remove them all, write `{"hosts":{}}`).
 - Mirrors of another host's run (`is_origin_copy`) are left to the host that runs them.
 - Row fields added by this item are listed in the schema's `data_fields`, apart from `fields`: the frozen Python renderer and its tests compare the `fields` set exactly, so the old page is unchanged.
@@ -46,6 +48,7 @@ E1. `rust/pg-spawnd/src/agent_view.rs::local` collects one host. E2. `rust/pg-sp
 - `agent_view::tests::a_silent_host_keeps_its_last_rows_with_their_time_and_its_reason` (E2, new).
 - `agents_view_cli::the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data` (E2, new, drives the built command).
 - `agent_view::tests::repairs` and `agents_view_remote_cli` (roster form, exited process, remote `state_dir`, broken host configuration).
+- `agents_view_route_cli` (the ssh arguments with and without `wsl_distro`, the answer through the real step runner, both reasons and the journal line).
 
 ## Non-goals
 

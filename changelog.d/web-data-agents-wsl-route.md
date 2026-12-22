@@ -1,0 +1,1 @@
+The agent inventory reaches a computer that runs inside WSL behind a Windows SSH server. `ssh_failed` now means only that SSH itself failed; a remote program that fails gives `invalid_response`, and the collector's journal names its last error line.
