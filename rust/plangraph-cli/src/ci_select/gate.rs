@@ -46,12 +46,9 @@ pub(super) fn problems(needs: &Value, require_full: bool) -> Vec<String> {
     }
     let outputs = &select["outputs"];
     let required_guards = outputs["tree-guard-mode"] == "required";
-    if required_guards && needs["pytest"]["result"] != "success" {
-        return vec![failure("pytest", &needs["pytest"])];
-    }
     if require_full {
         match outputs["duplicate"].as_str() {
-            Some("success") => return vec![],
+            Some("success") if !required_guards => return vec![],
             Some("failure") => {
                 return vec![
                     "ci-gate: the completed full run of this pull request and head failed".into(),
@@ -145,30 +142,45 @@ fn check_guard_mode(
         .as_str()
         .filter(|mode| !mode.is_empty());
     let guarded_event = matches!(args.get("event"), "pull_request" | "merge_group");
-    if mode.is_none() && (!guarded_event || !args.has("base") || !args.has("head")) {
+    if args.get("event") == "merge_group"
+        && (reused(outputs)
+            || outputs["tested"] == "true"
+            || outputs["duplicate"]
+                .as_str()
+                .is_some_and(|value| !value.is_empty()))
+    {
+        return Err("select: a merge group cannot reuse previous test coverage".into());
+    }
+    let workflow_base = env::var("CI_TREE_GUARD_BASE").unwrap_or_default();
+    let workflow_head = env::var("CI_TREE_GUARD_HEAD").unwrap_or_default();
+    let base = if args.has("base") {
+        args.get("base")
+    } else {
+        &workflow_base
+    };
+    let head = if args.has("head") {
+        args.get("head")
+    } else {
+        &workflow_head
+    };
+    if mode.is_none() && (!guarded_event || base.is_empty() || head.is_empty()) {
         return Ok(());
     }
     let expected = if reused(outputs) {
         "reused"
     } else {
-        guards::mode(
-            root,
-            args.get("event"),
-            args.get("base"),
-            args.get("head"),
-            !candidate,
-        )
+        guards::mode(root, args.get("event"), base, head, !candidate)
     };
     if mode != Some(expected) || (expected == "required" && outputs["pytest"] != "true") {
         return Err(format!(
             "select: tree-guard-mode {mode:?}, expected {expected} for {}",
-            args.get("head")
+            head
         ));
     }
-    if expected == "required" && args.has("base") && outputs["base"] != args.get("base") {
+    if expected == "required" && !base.is_empty() && outputs["base"] != base {
         return Err(format!(
             "select: tree guards used a different base from {}",
-            args.get("base")
+            base
         ));
     }
     Ok(())

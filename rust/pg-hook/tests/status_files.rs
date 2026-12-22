@@ -81,10 +81,11 @@ fn dispatch_changelog_checks_the_whole_lane() {
     )));
     assert!(job.lines().any(|line| line
         == concat!(
-            "          CHANGELOG_BASE: ${{ github.event_name == 'push' && ",
-            "github.event.before != '0000000000000000000000000000000000000000' && ",
-            "github.event.before || github.event.merge_group.base_sha || '' }}"
-        )));
+        "          CHANGELOG_BASE: ${{ github.event_name == 'workflow_dispatch' && ",
+        "github.ref_name == 'main' && needs.select.outputs.base || github.event_name == 'push' && ",
+        "github.event.before != '0000000000000000000000000000000000000000' && ",
+        "github.event.before || github.event.merge_group.base_sha || '' }}"
+    )));
 
     for has_fragment in [true, false] {
         let dir = tempfile::tempdir().unwrap();
@@ -146,9 +147,7 @@ fn workflow_job(name: &str) -> &'static str {
 /// Keep the always-on jobs gated by select and preserve the file-size ratchet.
 #[test]
 fn test_workflow_gate_needs_every_always_job() {
-    let selector = include_str!("../../plangraph-cli/src/ci_select/gate.rs");
-    let constants = selector.split_once("ALWAYS: [&str; 4] = [").unwrap().1;
-    let always = constants.split_once(']').unwrap().0;
+    let always = pg_worker_core::ci_docs_only::ALWAYS;
     let gate = workflow_job("ci-gate");
     let dependencies = gate
         .lines()
@@ -156,7 +155,7 @@ fn test_workflow_gate_needs_every_always_job() {
         .unwrap()
         .strip_suffix(']')
         .unwrap();
-    for name in always.split(", ").map(|name| name.trim_matches('"')) {
+    for name in always {
         assert!(dependencies.split(", ").any(|item| item == name), "{name}");
         let job = workflow_job(name);
         assert!(
@@ -192,7 +191,9 @@ fn test_workflow_gate_needs_every_always_job() {
     let size = workflow_job("file-size");
     assert!(size.lines().any(|line| line
         == concat!(
-        "          FILESIZE_REQUIRE_BASE: ${{ github.event_name == 'push' && ",
+            "          FILESIZE_REQUIRE_BASE: ${{ github.event.merge_group.base_sha || ",
+            "github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && ",
+            "needs.select.outputs.base || github.event_name == 'push' && ",
         "github.event.before != '0000000000000000000000000000000000000000' && ",
         "github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1' }}"
     )));

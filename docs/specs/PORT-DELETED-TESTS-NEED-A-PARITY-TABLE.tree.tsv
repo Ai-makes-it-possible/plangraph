@@ -5,13 +5,18 @@ rust/pg-policy/src/python_ports/test_removal.rs	write	300	Pin Git range, attribu
 rust/pg-policy/src/python_ports/test_removal/cases.rs	write	350	Inventory Python identities and supported pytest case bindings	new
 rust/pg-policy/src/python_ports/test_removal/table.rs	write	220	Decode committed TSV rows and validate identity and dispositions	new
 rust/pg-policy/src/python_ports/test_removal/rust_tests.rs	write	180	Check existing Rust tests and case markers using syntax and source spans	new
-rust/pg-policy/tests/python_ports.rs	write	145	E1 new python_test_removal_accepts_complete_parity_table / B1 new python_test_removal_refuses_missing_parity_row / B2 new python_test_removal_requires_every_parametrized_case / B3 new python_test_removal_refuses_missing_rust_test_or_case / B4 new python_test_removal_refuses_unreachable_without_reason	changed
-rust/pg-spawnd/Cargo.toml	write	1	Add the pg-policy dev dependency	changed
-rust/Cargo.lock	write	1	Record the dev dependency edge	changed
-rust/pg-spawnd/tests/ci_resolution_test_removal.rs	write	100	X1 new resolution_requires_parity_for_the_tests_it_drops	changed
+rust/pg-spawnd/Cargo.toml	write	1	Remove the pg-policy dev dependency	changed
+rust/Cargo.lock	write	1	Remove the spawnd dev dependency edge	changed
+rust/pg-spawnd/tests/ci_resolution_test_removal.rs	write	100	Keep the legacy trailer tests and move native assertions to pg-policy	changed
 docs/ci-gate.md	write	35	Port gate contract, table format, activation and historical audit provenance	changed
 docs/test-parity/history/pr-1606.tsv	write	325	Historical offline merge-gate case inventory and observed gaps	new
 docs/test-parity/history/pr-1604.tsv	write	30	Historical Keeper messages case inventory	new
 docs-map.d/<fragment-resolution-test>.map	write	1	Map the existing merge-resolution test to docs/ci-gate.md	new
 docs-map.d/unmapped.json	write	1	Remove the mapped merge-resolution test from frozen inventory	changed
 changelog.d/PORT-DELETED-TESTS-NEED-A-PARITY-TABLE.md	write	3	Release note	new
+rust/pg-policy/src/python_ports/test_removal/collect.rs	write	400	Record Python collection definitions and committed bindings	new
+rust/pg-policy/src/python_ports/test_removal/collection.rs	write	350	Resolve collection dependencies and opaque fingerprints	new
+rust/pg-policy/src/python_ports/test_removal/git_history.rs	write	320	Discover affected Python consumers and diagnose unreadable Git objects	changed
+rust/pg-policy/src/python_ports/test_removal/strings.rs	write	160	Decode Python literal spellings for parity	new
+rust/pg-policy/tests/python_ports/parity.rs	write	350	Exercise E1 and B1 through B4, including missing or disabled Rust targets	changed
+rust/pg-policy/tests/python_ports/parity_merges.rs	write	180	Exercise X1 with native replay, conflicts and inherited sync	new

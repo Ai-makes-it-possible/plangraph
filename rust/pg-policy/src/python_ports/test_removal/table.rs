@@ -1,5 +1,5 @@
 //! Load live, committed test-parity rows and validate their Rust targets.
-use super::{read_blob, rust_tests, tree_entries};
+use super::{changes, read_blob, rust_tests, Range, Removed, UNREADABLE};
 use std::{collections::BTreeMap, path::Path};
 
 const DIRECTORY: &str = "docs/test-parity/";
@@ -82,44 +82,84 @@ fn parse(path: &str, source: &str, tables: &mut Tables) -> Result<(), String> {
     Ok(())
 }
 
-/// Read live tables from ordinary Git files, excluding the historical directory.
-pub(super) fn read(root: &Path, revision: &str) -> Result<Tables, String> {
+/// Read one live table, if present in this immutable tree.
+fn load(root: &Path, revision: &str, path: &str) -> Result<Tables, String> {
     let mut tables = BTreeMap::new();
-    for (_, path) in tree_entries(root, revision, DIRECTORY)? {
-        let Some(name) = path.strip_prefix(DIRECTORY) else {
-            continue;
-        };
-        if !name.contains('/') && name.ends_with(".tsv") {
-            let item = name.trim_end_matches(".tsv");
-            if item.is_empty()
-                || !item
-                    .bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
-            {
-                return Err(format!("{path}: invalid parity item key"));
-            }
-            let source = read_blob(root, revision, &path)?
-                .ok_or_else(|| format!("{revision}: cannot read {path}"))?;
-            parse(&path, &source, &mut tables)?;
-        }
+    if let Some(source) = read_blob(root, revision, path)? {
+        parse(path, &source, &mut tables)?;
     }
     Ok(tables)
 }
 
-/// Resolve the disposition in both committed trees that must retain the Rust assertion.
-pub(super) fn verify(root: &Path, revisions: [&str; 2], row: &Row) -> Result<(), String> {
+/// Read only added or edited direct-child tables, once for the whole range.
+pub(super) fn changed(root: &Path, base: &str, head: &str) -> Result<Tables, String> {
+    let mut result = Tables::new();
+    for change in changes(root, base, head)? {
+        let Some(item) = change
+            .new
+            .strip_prefix(DIRECTORY)
+            .and_then(|path| path.strip_suffix(".tsv"))
+            .filter(|name| !name.contains('/'))
+        else {
+            continue;
+        };
+        let tip = load(root, head, &change.new)?;
+        if tip.is_empty() {
+            continue;
+        }
+        if item.is_empty()
+            || !item
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err(format!("{}: invalid parity item key", change.new));
+        }
+        let prior = load(root, base, &change.old)?;
+        result.extend(
+            tip.into_iter()
+                .filter(|(identity, row)| prior.get(identity) != Some(row)),
+        );
+    }
+    Ok(result)
+}
+
+/// Resolve the disposition against the same head that owns the committed row.
+pub(super) fn verify(root: &Path, revision: &str, key: &Key, row: &Row) -> Result<(), String> {
     if row.rust_path == "UNREACHABLE" {
+        if key.case == UNREADABLE {
+            return Err("UNREADABLE requires an active Rust test target".into());
+        }
         return if row.rust_test == "-" && row.rust_case == "-" {
             Ok(())
         } else {
             Err("UNREACHABLE needs '-' test and case fields".into())
         };
     }
-    for revision in revisions {
-        let source = read_blob(root, revision, &row.rust_path)?
-            .ok_or_else(|| format!("{revision}: missing Rust file {}", row.rust_path))?;
-        rust_tests::verify(&source, &row.rust_test, &row.rust_case)
-            .map_err(|error| format!("{revision}: {}: {error}", row.rust_path))?;
+    let source = read_blob(root, revision, &row.rust_path)?
+        .ok_or_else(|| format!("{revision}: missing Rust file {}", row.rust_path))?;
+    rust_tests::enclosing_modules(root, revision, &row.rust_path)?;
+    rust_tests::verify(&source, &row.rust_test, &row.rust_case)
+        .map_err(|error| format!("{revision}: {}: {error}", row.rust_path))
+}
+/// Check attributed removals against the evidence committed at the range tip.
+pub(super) fn validate(range: &Range<'_>, mut removed: Removed) -> Result<Vec<String>, String> {
+    let mut diagnostics = Vec::new();
+    for ((path, key), row) in changed(range.root, range.base, range.head)? {
+        let Some(removal) = removed.remove(&key) else {
+            diagnostics.push(format!(
+                "FAIL {}: {path}: {key}: unknown or duplicate removed Python case",
+                range.head
+            ));
+            continue;
+        };
+        if let Err(error) = verify(range.root, range.head, &key, &row) {
+            diagnostics.push(format!("FAIL {}: {path}: {key}: {error}", removal.revision));
+        }
     }
-    Ok(())
+    diagnostics.extend(
+        removed.into_iter().map(|(key, removal)| {
+            format!("FAIL {}: missing parity row for {key}", removal.revision)
+        }),
+    );
+    Ok(diagnostics)
 }

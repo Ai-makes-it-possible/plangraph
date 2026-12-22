@@ -1,1 +1,1 @@
-- Require commit-bound, case-level evidence for removed Python tests at the native language and writer gates.
+- Require range-head parity evidence for removed Python cases at the native language and writer gates. Route unenumerable collection changes through one parity row with an active Rust test.

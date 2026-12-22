@@ -4,9 +4,10 @@ use pg_worker_core::ci_docs_only::{registered, registered_input};
 
 /// Match an explicit standalone worker input.
 pub(super) fn worker_input(path: &str) -> bool {
-    registered()
-        .filter_map(|line| line.strip_prefix("worker "))
-        .any(|input| path == input)
+    pg_worker_core::ci_docs_only::SOURCE_INPUTS.contains(&path)
+        || registered()
+            .filter_map(|line| line.strip_prefix("worker "))
+            .any(|input| path == input)
 }
 
 /// Match explicit Rust inputs, including glob stars that span directory separators.
@@ -52,4 +53,22 @@ fn ci_select_registry_rejects_wildcards_before_recursive_globs() {
     assert!(!registry_pattern_valid("a/*/**", false));
     assert!(!registry_pattern_valid("a/**/**", false));
     assert!(!registry_pattern_valid("a/**", true));
+}
+
+/// Both embedded inputs select every native consumer and the standalone worker.
+#[test]
+fn docs_only_input_edits_select_all_native_consumers() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for input in pg_worker_core::ci_docs_only::SOURCE_INPUTS {
+        assert!(worker_input(input), "{input}");
+        let paths = vec![input.to_owned()];
+        let packages = crate::fast_check_packages::packages(&root, &paths, false, false).unwrap();
+        for name in ["pg-worker-core", "pg-policy", "plangraph-cli"] {
+            assert!(
+                packages.iter().any(|pkg| pkg.name == name),
+                "{input}: {name}"
+            );
+        }
+        assert!(packages.iter().any(|pkg| pkg.standalone), "{input}");
+    }
 }

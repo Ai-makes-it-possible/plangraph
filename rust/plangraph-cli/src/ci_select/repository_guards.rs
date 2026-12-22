@@ -222,3 +222,23 @@ esac
         ),
     );
 }
+
+/// Gate-file changes plan the same early checks used by the coordinate-aware PR guard.
+#[cfg(unix)]
+#[test]
+fn repository_guards_run_the_early_gate_edit_checks() {
+    let fixture = tempfile::tempdir().unwrap();
+    let cargo = pg_worker_core::executable_test_support::write_ready_script(
+        fixture.path(),
+        "cargo",
+        "#!/bin/sh\nprintf 'test result: ok. 1 passed; 0 failed\\n'\n",
+    );
+    repository_guards_with(&cargo, true).unwrap();
+    let checks: Vec<_> = early_commands(&[".github/workflows/tests.yml".into()]).collect();
+    assert_eq!(
+        checks.len(),
+        REPOSITORY_GUARDS.len() + EARLY_CI_GUARDS.len()
+    );
+    assert!(checks.iter().any(|args| args.last() == Some(&"draft_lane")));
+    assert_eq!(early_commands(&["changelog.d/CHANGE.md".into()]).count(), 0);
+}

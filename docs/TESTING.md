@@ -177,9 +177,9 @@ tests in local preflight and the affected PR tier. GitHub merge groups use
 [the docs-only exception or the full suite](specs/CI-RUNS-ONCE-PER-TREE.md)
 on the queue candidate. Train and `ci-full` pull requests
 targeting main can also run full CI or reuse a verified dispatch.
-For a policy or workflow edit, the early run includes the job matrix, workflow
-name pins, and draft lane admission checks. On guarded CI runs, inspect the
-head-bound pytest receipt described in [CI gate](ci-gate.md#tree-wide-guard-evidence).
+Policy and workflow edits run the matrix, workflow-name and draft-lane checks early. Guarded CI runs upload a
+[head-bound pytest receipt](ci-gate.md#tree-wide-guard-evidence) from a probe that clears the `PYTEST_SHARD` family.
+The Rust fixture uses installed pytest and the real affected wrapper for both routes and checks a prefix-colliding sibling.
 Bounded `plangraph fast-checks` also selects Rust tests that name a changed
 Python input, including the Keeper priority fixture for `store_input.py`.
 The `ci_workflow_rules` suite uses the checkout-built selector to verify that

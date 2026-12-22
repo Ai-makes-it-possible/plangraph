@@ -363,8 +363,11 @@ jobs:
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.select.outputs.base != ''
         env:
           SPEC_BASE: ${{ needs.select.outputs.base }}
+          DOCS_ONLY_HEAD: ${{ needs.select.outputs.docs-only-head }}
         run: |
-          if git diff --quiet "$SPEC_BASE" HEAD -- docs/specs/; then exit 0; else test "$?" -eq 1; fi
+          if [ -z "$DOCS_ONLY_HEAD" ]; then
+            if git diff --quiet "$SPEC_BASE" HEAD -- docs/specs/; then exit 0; else test "$?" -eq 1; fi
+          fi
           python3 tests/test_skill_mcpsetup_split.py McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files
       - uses: ./.github/actions/setup-rust
         with:
@@ -1860,6 +1863,7 @@ jobs:
           SELECT_TREE_GUARD_MODE: ${{ needs.select.outputs.tree-guard-mode }}
           SELECT_PYTEST: ${{ needs.select.outputs.pytest }}
           SELECT_BASE: ${{ needs.select.outputs.base }}
+          SELECT_RESULT: ${{ needs.select.result }}
         run: |
           set -euo pipefail
           args=(--needs "$NEEDS_JSON" --event "$EVENT"
@@ -1877,7 +1881,8 @@ jobs:
           fi
           if [ -n "${CI_BASE_POLICY:-}" ]; then
             if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
-              case "$SELECT_TREE_GUARD_MODE" in
+              if [ "${SELECT_RESULT:-success}" = success ]; then
+                case "$SELECT_TREE_GUARD_MODE" in
                 required)
                   if [[ "$SELECT_PYTEST" != true || "$SELECT_BASE" != "$BASE_SHA" ]]; then
                     echo "ci-gate: tree guards require pytest and the event comparison base" >&2
@@ -1885,8 +1890,9 @@ jobs:
                   fi ;;
                 off|text-only|reused) test "$EVENT" = pull_request ;;
                 *) echo "ci-gate: missing or unrecognized tree guard mode" >&2; exit 1 ;;
-              esac
-              args+=(--base "$BASE_SHA" --head "$HEAD_SHA")
+                esac
+              fi
+              export CI_TREE_GUARD_BASE="$BASE_SHA" CI_TREE_GUARD_HEAD="$HEAD_SHA"
             fi
             "$CI_BASE_POLICY" ci gate "${args[@]}"
           elif [ "$EVENT" = workflow_dispatch ] || [[ "$BASE_SHA" =~ ^0+$ ]]; then

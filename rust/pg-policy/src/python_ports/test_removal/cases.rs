@@ -1,6 +1,7 @@
 //! Extract Python test names and literal pytest bindings from immutable source.
+use super::strings;
 use std::collections::{BTreeMap, BTreeSet};
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Case {
@@ -19,61 +20,27 @@ impl Case {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct Test {
-    pub definition: String,
-    pub fixtures: Vec<String>,
-    pub cases: Result<Vec<Case>, String>,
-}
-
-#[derive(Default)]
-pub(super) struct Inventory {
-    pub tests: BTreeMap<String, Test>,
-    pub dynamic_fixtures: BTreeMap<String, Vec<String>>,
-    pub dynamic_collection: bool,
-}
-
 struct Row {
     values: Vec<String>,
     id: Option<String>,
 }
 
 /// Get the source fragment covered by one syntax node.
-fn text<'s>(node: Node<'_>, source: &'s str) -> &'s str {
+pub(super) fn text<'s>(node: Node<'_>, source: &'s str) -> &'s str {
     &source[node.byte_range()]
 }
 
 /// List named syntax children without comments or punctuation.
-fn children(node: Node<'_>) -> Vec<Node<'_>> {
+pub(super) fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut node.walk())
         .filter(|n| n.kind() != "comment")
         .collect()
 }
 
-/// Decode a string used as a pytest argument name or explicit ID.
-fn string(node: Node<'_>, source: &str) -> Result<String, String> {
-    let parts = children(node);
-    if node.kind() != "string"
-        || parts
-            .first()
-            .is_none_or(|part| !matches!(text(*part, source), "'" | "\"" | "'''" | "\"\"\""))
-        || parts
-            .iter()
-            .any(|part| part.kind() == "string_content" && part.named_child_count() != 0)
-    {
-        return Err("requires a static, unescaped string literal".into());
-    }
-    Ok(parts
-        .iter()
-        .find(|part| part.kind() == "string_content")
-        .map_or("", |part| text(*part, source))
-        .to_owned())
-}
-
 /// Canonicalize supported literal values so whitespace and string quote changes preserve cases.
 fn literal(node: Node<'_>, source: &str) -> Result<String, String> {
     match node.kind() {
-        "string" => Ok(format!("{:?}", string(node, source)?)),
+        "string" | "concatenated_string" => strings::value(node, source),
         "integer" | "float" => Ok(text(node, source).replace('_', "")),
         "true" | "false" | "none" => Ok(text(node, source).to_owned()),
         "unary_operator" => {
@@ -136,7 +103,7 @@ fn row(node: Node<'_>, source: &str, columns: usize) -> Result<Row, String> {
                 .ok_or("invalid pytest.param keyword value")?;
             match text(name, source) {
                 "id" if value.kind() == "none" => {}
-                "id" => id = Some(string(value, source)?),
+                "id" => id = Some(strings::string(value, source)?),
                 "marks" => {}
                 _ => return Err("unsupported pytest.param keyword".into()),
             }
@@ -162,7 +129,11 @@ fn row(node: Node<'_>, source: &str, columns: usize) -> Result<Row, String> {
 }
 
 /// Parse one literal parametrization axis and any explicit decorator IDs.
-fn axis(call: Node<'_>, source: &str) -> Result<(Vec<String>, Vec<Row>), String> {
+fn axis<'a>(
+    call: Node<'a>,
+    source: &str,
+    constants: &BTreeMap<String, Node<'a>>,
+) -> Result<(Vec<String>, Vec<Row>), String> {
     let args = call
         .child_by_field_name("arguments")
         .ok_or("parametrize missing arguments")?;
@@ -198,14 +169,26 @@ fn axis(call: Node<'_>, source: &str) -> Result<(Vec<String>, Vec<Row>), String>
         (Some(node), None) | (None, Some(node)) => Ok(node),
         _ => Err("parametrize needs unique argnames and argvalues"),
     };
-    let names = field(0, "argnames")?;
+    let resolve = |mut node: Node<'a>| {
+        for _ in 0..constants.len() {
+            let Some(value) = constants
+                .get(text(node, source))
+                .filter(|_| node.kind() == "identifier")
+            else {
+                break;
+            };
+            node = *value;
+        }
+        node
+    };
+    let names = resolve(field(0, "argnames")?);
     let labels: Vec<String> = if matches!(names.kind(), "list" | "tuple") {
         children(names)
             .into_iter()
-            .map(|name| string(name, source))
+            .map(|name| strings::string(name, source))
             .collect::<Result<_, _>>()?
     } else {
-        string(names, source)?
+        strings::string(names, source)?
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -215,7 +198,7 @@ fn axis(call: Node<'_>, source: &str) -> Result<(Vec<String>, Vec<Row>), String>
     if labels.is_empty() || labels.iter().collect::<BTreeSet<_>>().len() != labels.len() {
         return Err("invalid pytest argument names".into());
     }
-    let values = field(1, "argvalues")?;
+    let values = resolve(field(1, "argvalues")?);
     if !matches!(values.kind(), "list" | "tuple") {
         return Err("requires a static pytest argument list or tuple".into());
     }
@@ -223,14 +206,19 @@ fn axis(call: Node<'_>, source: &str) -> Result<(Vec<String>, Vec<Row>), String>
         .into_iter()
         .map(|part| row(part, source, labels.len()))
         .collect::<Result<Vec<_>, _>>()?;
-    if let Some(ids) = keywords.get("ids").filter(|ids| ids.kind() != "none") {
-        let ids_rows = children(*ids);
+    if let Some(ids) = keywords
+        .get("ids")
+        .copied()
+        .map(resolve)
+        .filter(|ids| ids.kind() != "none")
+    {
+        let ids_rows = children(ids);
         if !matches!(ids.kind(), "list" | "tuple") || ids_rows.len() != rows.len() {
             return Err("requires static pytest IDs matching the argument rows".into());
         }
         for (row, id) in rows.iter_mut().zip(ids_rows) {
             if row.id.is_none() && id.kind() != "none" {
-                row.id = Some(string(id, source)?);
+                row.id = Some(strings::string(id, source)?);
             }
         }
     }
@@ -238,7 +226,11 @@ fn axis(call: Node<'_>, source: &str) -> Result<(Vec<String>, Vec<Row>), String>
 }
 
 /// Build the cartesian product in source decorator order, bounded against oversized input.
-fn expand(decorators: &[Node<'_>], source: &str) -> Result<Vec<Case>, String> {
+pub(super) fn expand<'a>(
+    decorators: &[Node<'a>],
+    source: &str,
+    constants: &BTreeMap<String, Node<'a>>,
+) -> Result<Vec<Case>, String> {
     let mut cases = vec![Case {
         index: "-".into(),
         binding: vec![],
@@ -247,12 +239,12 @@ fn expand(decorators: &[Node<'_>], source: &str) -> Result<Vec<Case>, String> {
     }];
     let mut bound_names = BTreeSet::new();
     for call in decorators {
-        let (labels, rows) = axis(*call, source)?;
+        let (labels, rows) = axis(*call, source, constants)?;
         if labels.iter().any(|name| !bound_names.insert(name.clone())) {
             return Err("repeated pytest argument across decorators".into());
         }
-        if rows.is_empty() || cases.len().saturating_mul(rows.len()) > 10_000 {
-            return Err("empty or oversized pytest parameter inventory".into());
+        if cases.len().saturating_mul(rows.len()) > 10_000 {
+            return Err("oversized pytest parameter inventory".into());
         }
         let mut combined = Vec::with_capacity(cases.len() * rows.len());
         for prior in &cases {
@@ -279,121 +271,4 @@ fn expand(decorators: &[Node<'_>], source: &str) -> Result<Vec<Case>, String> {
         *n += 1;
     }
     Ok(cases)
-}
-
-/// Identify names supplied to a test or fixture through ordinary Python parameters.
-fn arguments(function: Node<'_>, source: &str) -> Vec<String> {
-    function
-        .child_by_field_name("parameters")
-        .into_iter()
-        .flat_map(children)
-        .filter_map(|arg| {
-            let name = if arg.kind() == "identifier" {
-                arg
-            } else {
-                arg.child_by_field_name("name")
-                    .or_else(|| arg.named_child(0))?
-            };
-            (name.kind() == "identifier" && text(name, source) != "self")
-                .then(|| text(name, source).to_owned())
-        })
-        .collect()
-}
-
-/// Visit top-level and class test definitions without interpreting their bodies.
-fn scan(
-    scope: Node<'_>,
-    prefix: &str,
-    inherited: &[Node<'_>],
-    source: &str,
-    inventory: &mut Inventory,
-) -> Result<(), String> {
-    for definition in children(scope) {
-        let (item, decorators) = if definition.kind() == "decorated_definition" {
-            let item = definition
-                .child_by_field_name("definition")
-                .ok_or("invalid decorated definition")?;
-            let decorators = children(definition)
-                .into_iter()
-                .filter(|n| n.kind() == "decorator")
-                .filter_map(|node| node.named_child(0))
-                .collect::<Vec<_>>();
-            (item, decorators)
-        } else {
-            (definition, vec![])
-        };
-        let Some(name) = item.child_by_field_name("name").map(|n| text(n, source)) else {
-            continue;
-        };
-        let Some(body) = item.child_by_field_name("body") else {
-            continue;
-        };
-        let known = |decorator: &Node<'_>, suffix: &str| {
-            let value = decorator
-                .child_by_field_name("function")
-                .unwrap_or(*decorator);
-            let value = text(value, source);
-            value == suffix || value.ends_with(&format!(".{suffix}"))
-        };
-        let axes = inherited
-            .iter()
-            .chain(&decorators)
-            .copied()
-            .filter(|d| known(d, "parametrize"))
-            .collect::<Vec<_>>();
-        if item.kind() == "class_definition" {
-            let qualified = format!("{prefix}{name}::");
-            scan(body, &qualified, &axes, source, inventory)?;
-        } else if item.kind() == "function_definition" {
-            if matches!(
-                name,
-                "pytest_generate_tests" | "pytest_pycollect_makeitem" | "pytest_collect_file"
-            ) {
-                inventory.dynamic_collection = true;
-            }
-            if decorators.iter().any(|decorator| {
-                known(decorator, "fixture") && text(*decorator, source).contains("params")
-            }) {
-                inventory
-                    .dynamic_fixtures
-                    .insert(name.into(), arguments(item, source));
-            }
-            if name.starts_with("test_") {
-                let key = format!("{prefix}{name}");
-                let cases = expand(&axes, source);
-                let definition = axes
-                    .iter()
-                    .map(|axis| text(*axis, source))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let test = Test {
-                    definition,
-                    fixtures: arguments(item, source),
-                    cases,
-                };
-                if inventory.tests.insert(key.clone(), test).is_some() {
-                    return Err(format!("ambiguous Python test definition {key}"));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Parse one Python blob without importing it or executing collection hooks.
-pub(super) fn inventory(source: &str) -> Result<Inventory, String> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_python::LANGUAGE.into())
-        .map_err(|error| error.to_string())?;
-    let tree = parser
-        .parse(source, None)
-        .ok_or("Python test source could not be parsed")?;
-    let mut inventory = Inventory::default();
-    let root = tree.root_node();
-    if root.has_error() {
-        return Err("Python test source contains a syntax error".into());
-    }
-    scan(root, "", &[], source, &mut inventory)?;
-    Ok(inventory)
 }

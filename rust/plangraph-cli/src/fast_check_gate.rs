@@ -186,7 +186,9 @@ impl Gate {
                     argv.extend(cargo_args(guard));
                     steps.push(step(&format!("early-ci/{name}/test"), &argv));
                 }
-                if paths.iter().any(|path| path.starts_with("docs/specs/")) {
+                if pg_worker_core::ci_docs_only::spec_only_paths(paths)
+                    || paths.iter().any(|path| path.starts_with("docs/specs/"))
+                {
                     steps.push(step(
                         "spec-skill-links",
                         &[
@@ -248,27 +250,50 @@ fn spec_changes_run_the_skill_link_guard_in_local_fast_checks() {
     let selector = root.path().join(CI_POLICY_SOURCE);
     std::fs::create_dir_all(selector.parent().unwrap()).unwrap();
     std::fs::write(selector, "").unwrap();
+    for path in ["docs/specs/example.card.yaml", "changelog.d/EXAMPLE.md"] {
+        let plan = Gate::Selector
+            .plan(root.path(), "base", &[path.into()], false)
+            .unwrap();
+        let guard = plan
+            .steps
+            .iter()
+            .find(|step| step.label == "spec-skill-links");
+        assert_eq!(
+            guard.unwrap().args,
+            [
+                "python3",
+                "tests/test_skill_mcpsetup_split.py",
+                "McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files",
+            ]
+        );
+        assert!(plan.steps.iter().any(|step| step.label == "changelog-docs"));
+        assert!(!plan.steps.iter().any(Step::is_test));
+        assert!(!plan.steps.iter().any(|step| step.label == "affected-tests"));
+    }
+}
+
+/// Gate-file edits get the named matrix, pin and draft-lane checks in the writer plan.
+#[test]
+fn gate_edits_plan_the_early_repository_guards() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let plan = Gate::Selector
         .plan(
-            root.path(),
-            "base",
-            &["docs/specs/example.card.yaml".into()],
+            &root,
+            "HEAD^",
+            &[".github/workflows/tests.yml".into()],
             false,
         )
         .unwrap();
-    let guard = plan
-        .steps
-        .iter()
-        .find(|step| step.label == "spec-skill-links");
-    assert_eq!(
-        guard.unwrap().args,
-        [
-            "python3",
-            "tests/test_skill_mcpsetup_split.py",
-            "McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files",
-        ]
-    );
-    assert!(plan.steps.iter().any(|step| step.label == "changelog-docs"));
-    assert!(!plan.steps.iter().any(Step::is_test));
-    assert!(!plan.steps.iter().any(|step| step.label == "affected-tests"));
+    for test in [
+        "land::main_gh_tests::the_matrix_file_names_every_job_of_the_workflow",
+        "every_job_has_a_distinct_name_and_every_pinned_name_exists",
+        "draft_lane",
+    ] {
+        assert!(
+            plan.steps
+                .iter()
+                .any(|step| step.label == format!("early-ci/{test}/test")),
+            "{test}"
+        );
+    }
 }

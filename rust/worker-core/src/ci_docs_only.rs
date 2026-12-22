@@ -96,6 +96,12 @@ static DOCS_ONLY: LazyLock<(Regex, Regex)> = LazyLock::new(|| {
     (Regex::new(allowed).unwrap(), Regex::new(denied).unwrap())
 });
 
+/// Files embedded by the docs-only rules and the Rust selector.
+pub const SOURCE_INPUTS: [&str; 2] = [
+    "rust/plangraph-cli/src/ci_select/docs-only.patterns",
+    "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
+];
+
 /// Match the nonempty spec and changelog class in both CI and writer fast checks.
 pub fn spec_only_paths(paths: &[String]) -> bool {
     let (allowed, denied) = &*DOCS_ONLY;

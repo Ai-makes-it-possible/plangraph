@@ -77,8 +77,12 @@ fn queue_gate_requires_fresh_full_coverage() {
             succeeds,
             "{event} {outputs}: {stderr}"
         );
-        assert!(String::from_utf8_lossy(&result.stdout).contains("ci-gate: ok"));
-        if !succeeds {
+        if outputs["tested"] == "true" || outputs["duplicate"] == "success" {
+            assert!(stderr.contains("merge group cannot reuse"), "{stderr}");
+        } else {
+            assert!(String::from_utf8_lossy(&result.stdout).contains("ci-gate: ok"));
+        }
+        if !succeeds && outputs["tested"] != "true" && outputs["duplicate"] != "success" {
             assert!(stderr.contains("Wrong CI tier for merge_group"), "{stderr}");
         }
     }
@@ -339,11 +343,12 @@ fn base_policy_controls_the_required_verdict() {
         .unwrap();
     let policy = r#"
         fixture_policy() {
-          suffix=
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
-            suffix=" --base base --head head"
+            [ "$CI_TREE_GUARD_BASE:$CI_TREE_GUARD_HEAD" = base:head ] || return 22
+          else
+            [ -z "${CI_TREE_GUARD_BASE:-}${CI_TREE_GUARD_HEAD:-}" ] || return 22
           fi
-          [ "$*" = "ci gate --needs fixture --event $EVENT --base-ref main --head-ref land/train-fixture --labels []$suffix" ] || return 23
+          [ "$*" = "ci gate --needs fixture --event $EVENT --base-ref main --head-ref land/train-fixture --labels []" ] || return 23
           return "$GATE_STATUS"
         }
     "#;

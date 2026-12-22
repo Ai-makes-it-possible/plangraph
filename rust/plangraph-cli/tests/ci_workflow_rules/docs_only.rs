@@ -121,6 +121,20 @@ fn main_dispatch_pins_the_policy_guard_ranges() {
     }
 }
 
+/// The language gate consumes the exact comparison base in a merge group.
+#[test]
+fn merge_group_pins_new_code_language_range() {
+    let workflow = workflow();
+    let base = super::steps(&workflow["jobs"]["new-code-lang"])
+        .into_iter()
+        .find_map(|step| step["env"]["NEWCODE_BASE"].as_str())
+        .unwrap();
+    assert!(
+        base.starts_with("${{ github.event.merge_group.base_sha || "),
+        "{base}"
+    );
+}
+
 /// Every selection mode preserves the explicit base in the Actions output file.
 #[test]
 fn selector_publishes_the_explicit_base_across_output_paths() {

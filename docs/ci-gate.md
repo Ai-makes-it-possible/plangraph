@@ -54,27 +54,22 @@ to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
 
 ### Docs-only workflow selection
 
-A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml`
-files under `docs/specs/` and direct Markdown fragments under `changelog.d/`
-runs `scrub`, `file-size`, `new-code-lang`, `changelog-docs` and `ci-gate`.
-`changelog.d/README.md` falls outside the fragment class. Registered Rust
-inputs, including `.docs-map` and `docs-map.d/`, take the regular suite path.
-The selector uses Git before setting up Rust,
-comparing the PR merge base to the PR head or the queue base to the group
-head. Rename detection is disabled so both the old and new paths count.
-The base must contain the shared file rules and `rust-inputs.txt` registry
-before the shortcut is available. The workflow reads the registry that the
-Rust selector embeds. The Rust input inventory test requires registration
-for files embedded by Rust sources, including spec cards that a test reads
-with `include_str!`.
-Registry entries support literal paths, one `*`, or a literal prefix ending
-in `/**`. Entries prefixed with `worker ` use literal paths.
-The docs-only verdict builds `pg-policy` from the event base and calls
-`--docs-only-gate EVENT BASE HEAD NEEDS_JSON`. The command recomputes the
-classification and checks the selector coordinates and always-on results.
-Older bases use their existing `plangraph ci gate` command. A failed build
-or verdict from a base with the new command fails the gate. PR commit trailers
-are checked in `new-code-lang` with a fallback in `ci-gate`.
+A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` under `docs/specs/` and direct Markdown
+fragments under `changelog.d/` runs `scrub`, `file-size`, `new-code-lang`, `changelog-docs` and `ci-gate`.
+Under D-7453 (A), its changelog job runs only `pg-policy --check-changelog-docs` and the spec skill-link check,
+including changelog-only heads. Writer fast checks run both. Regular PRs run the Cargo-test repository guards.
+`changelog.d/README.md` and registered Rust inputs, including `.docs-map` and `docs-map.d/`, take the regular suite path.
+
+Before setting up Rust, the selector compares the PR merge base to the PR head or the queue base to the group head.
+Rename detection is disabled so both names count. The shortcut requires shared file rules and the `rust-inputs.txt`
+registry at the base. The workflow reads the registry the Rust selector embeds. Rust tests that embed files,
+including spec cards read with `include_str!`, must register those inputs. Entries support literal paths, one `*`,
+or a literal prefix ending in `/**`. Entries prefixed with `worker ` use literal paths.
+
+The verdict builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.
+That command recomputes classification and checks the coordinates and always-on results. Older bases use their
+existing `plangraph ci gate` command. A failed build or verdict from a base with the new command fails the gate.
+PR commit trailers are checked in `new-code-lang` with a fallback in `ci-gate`.
 
 ### Event-based suite selection
 
@@ -203,30 +198,24 @@ and base edits leave the existing gate result in place.
 
 ### Tree-wide guard evidence
 
-Affected code PRs and full merge groups run the independently listed pytest
-nodes on shard zero, which verifies and uploads the version 1 receipt for the
-candidate checkout and exact base. The gate verifies the selector mode and
-requires the pytest job result for guarded routes. Ordinary shard invocations
-use the node options from `plangraph ci tree-guard-ids --deselect-options`,
-preserving sibling tests. Use `verify-tree-guard-receipt` to validate the
-artifact separately against the checked-out commit. Gate or workflow edits
-also trigger the matrix, workflow name, and draft lane checks in PR policy
-and local fast checks.
+Affected code PRs and full merge groups run the independently listed pytest nodes on shard zero, which verifies
+and uploads the version 1 receipt for the candidate checkout and exact base. The gate verifies the selector mode
+and requires the pytest result. Ordinary shards use prefix-safe options from `plangraph ci tree-guard-ids --deselect-options`.
+A matching sibling leaves that guard in the ordinary shards. The dedicated process clears inherited pytest shard variables.
+Use `verify-tree-guard-receipt` to validate the artifact against the checked-out commit. Gate and workflow edits also
+trigger the matrix, workflow name, and draft lane checks in PR policy and local fast checks.
 
 ### Python test removal parity
 
-The native language and writer gates require case-level parity once the
-comparison base contains `python_ports/test_removal.rs`. Keep the
-`Test-Removal` trailer and add the rows in the commit that removes the cases.
-Place the eight-column TSV at `docs/test-parity/<ITEM-KEY>.tsv`. Use the
-column order in [the parity spec](specs/PORT-DELETED-TESTS-NEED-A-PARITY-TABLE.md#state-and-ownership).
-Use `-` for a plain case and source-order zero-based decorator row indices
-joined with dots for a parametrized case. A replacement row names a Rust test
-and its `// parity-case: LABEL` marker beside the assertion or table row.
-Record its decision and reason. An `UNREACHABLE` row uses `-` in the Rust
-test and case columns and gives the former decision and the concrete invariant.
-The row and target must survive at the range head. The gate verifies the
-references and reviewers verify that the assertions are equivalent.
+The native language and writer gates require case-level parity once the base contains `python_ports/test_removal.rs`.
+Keep the `Test-Removal` trailer. Any commit in the range can add the row and replacement, which must both survive at its head.
+Place the eight-column TSV at `docs/test-parity/<ITEM-KEY>.tsv` using [the parity spec](specs/PORT-DELETED-TESTS-NEED-A-PARITY-TABLE.md#state-and-ownership).
+Use `-` for a plain case and dot-joined source-order decorator indices for a parametrized case. Use the common-base index
+for a conflicted case present there, or prefix a parent-only index with `p1:` or `p2:`. An unresolved collection needs one
+`UNREADABLE` case row with an active Rust target, and ignored or unproven conditional targets fail validation.
+Name the adjacent `// parity-case: LABEL` and record the decision and reason. An `UNREACHABLE` row uses `-` in the Rust test
+and case columns and gives the former decision and concrete invariant. The gate verifies references and reviewers
+verify equivalent assertions.
 
 The [PR #1604 audit](test-parity/history/pr-1604.tsv) compares base
 `d328aed20348854d64b6652bd334877fe68eace4` with landed head
@@ -237,7 +226,13 @@ The [PR #1606 audit](test-parity/history/pr-1606.tsv) compares
 removed functions. The 285 linked rows name the native assertions located
 for those cases. The 23 gap rows describe a changed assertion or a case
 without a proven replacement in that landed tree. These counts use the
-repository's static case inventory and the Rust tests available at the merge.
+removed-case inventory for `tests/test_merge_gate.py` and
+`tests/test_merge_gate_fail_closed.py` between those revisions.
+The supplied audit counted 72 weaker cases and 24 dropped cases, including 22
+fail-closed cases. The archive counts links to named Rust assertions even when
+the fixture differs, so its 23 unlinked cases do not measure all weaker coverage.
+For example, the malformed finding values in `test_wrong_record_value_types`
+have exact native rows, while Python-only integer mapping keys lack one.
 
 ## Changelog and documentation policy
 
@@ -402,7 +397,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `scrub` | Public scrub: no private names or secrets | scrub tool | none |
 | `file-size` | File size limit (1,000 lines) | `tools/check_file_size.py` | none |
 | `new-code-lang` | New code is Rust | `tools/check_new_code_lang.py` | none |
-| `changelog-docs` | Changelog fragment and docs | `plangraph ci repository-guards` on PRs, `pg-policy --check-changelog-docs` elsewhere | none |
+| `changelog-docs` | Changelog fragment and docs | Native changelog and skill-link checks for docs-only PRs and merge groups. Repository Cargo guards on regular PRs. | none |
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |

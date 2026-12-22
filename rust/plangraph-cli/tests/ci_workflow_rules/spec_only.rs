@@ -30,6 +30,22 @@ fn replay_changelog(event: &str) {
     assert_eq!(String::from_utf8(out.stdout).unwrap(),
             "spec-base|run --locked --quiet --manifest-path rust/Cargo.toml -p pg-policy -- --check-changelog-docs\n",
             "{event}");
+    let links = super::step_named(
+        &workflow["jobs"]["changelog-docs"],
+        "Check spec skill links",
+    )
+    .unwrap();
+    let check = links["run"].as_str().unwrap();
+    let script = format!("git() {{ return 0; }}; python3() {{ printf '%s\\n' \"$*\"; }}\n{check}");
+    for (docs_head, expected) in [
+        ("fragment-only-head", "tests/test_skill_mcpsetup_split.py McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files\n"),
+        ("", ""),
+    ] {
+        let out = Command::new("bash").args(["-ec", &script])
+            .env("SPEC_BASE", "base").env("DOCS_ONLY_HEAD", docs_head).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{event}");
+    }
 }
 
 /// Spec-only pull requests do not restore the broad Rust test cache.
@@ -104,5 +120,37 @@ fn spec_only_gate_builds_pg_policy_only_when_base_owns_it() {
                 && environment.ends_with(&format!("/{binary}\n")),
             "{environment}"
         );
+    }
+}
+
+/// A failed selection reaches the pinned verdict without a spurious mode error.
+#[test]
+fn failed_selector_keeps_its_verdict_diagnostic() {
+    let workflow = workflow();
+    let gate = super::step_named(&workflow["jobs"]["ci-gate"], "Gate").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for event in ["pull_request", "merge_group"] {
+        let out = Command::new("bash")
+            .current_dir(dir.path())
+            .args(["-ec", gate["run"].as_str().unwrap()])
+            .env("CI_BASE_POLICY", env!("CARGO_BIN_EXE_plangraph"))
+            .env("EVENT", event)
+            .env("BASE_SHA", "base")
+            .env("HEAD_SHA", "head")
+            .env("PR_BASE_REF", "main")
+            .env("PR_HEAD_REF", "fixture")
+            .env("PR_LABELS", "[]")
+            .env("SELECT_RESULT", "failure")
+            .env("SELECT_TREE_GUARD_MODE", "")
+            .env("SELECT_DOCS_ONLY_HEAD", "")
+            .env("NEEDS_JSON", r#"{"select":{"result":"failure"}}"#)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains("select: failure"),
+            "{out:?}"
+        );
+        assert!(!stderr.contains("unrecognized tree guard mode"), "{out:?}");
     }
 }

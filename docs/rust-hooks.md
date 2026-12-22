@@ -340,12 +340,12 @@ Report a credential print as `SECRET-PRINTED <file>` using only the file name.
 
 ## CI changelog regression fixture
 
-The changelog job fetches `origin/main` on manual dispatch and lets the checker
-resolve the merge base. The Rust fixture exercises a multi-commit lane after
+The changelog job uses the first parent on a main dispatch. A lane dispatch
+fetches `origin/main` and lets the checker resolve the merge base. The Rust fixture exercises a multi-commit lane after
 main advances, with and without a changelog fragment in its first commit.
 The same test target checks the required jobs and the file-size ratchet.
-Pull requests run the [repository guards](ci-gate.md#pr-repository-guards)
-even when CI reuses a full result.
+Regular pull requests run the [repository guards](ci-gate.md#pr-repository-guards) even on full-result reuse.
+Classified docs-only heads use the native changelog and spec skill-link checks on both workflow events.
 
 The ready test fixtures generate their handoff with the checkout-built Rust CLI.
 The Rust integration test runs the hook directly with an isolated tool path.

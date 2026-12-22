@@ -91,11 +91,11 @@ For a cross-worktree trial, prepare two clean checkouts of the same head on the
 build drive. Set `PG_CACHE_CHECKOUT_FIRST` and `PG_CACHE_CHECKOUT_SECOND` to
 their absolute paths, then from `rust/` run
 `cargo test -p plangraph-cli --test sccache measure_sccache_across_worktrees -- --ignored --nocapture`.
+Keep the output with both build exit statuses, times, target sizes and cache
+counter differences. Run on an idle host to attribute those differences to the trial.
 
 The CLI workflow fixtures use `shlex` as a dev dependency to verify the
 quoting of pytest node IDs in `PYTEST_ADDOPTS`.
-Keep the output with both build exit statuses, times, target sizes and cache
-counter differences. Run on an idle host to attribute those differences to the trial.
 
 The shared target cap defaults to 32 GiB per root. A valid
 `PLANGRAPH_CARGO_TARGET_CAP_GB` value takes precedence over the host file

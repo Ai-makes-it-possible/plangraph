@@ -197,6 +197,11 @@ fn run(root: &Path, python: &str, receipt: &Path, mut record: Receipt) -> Result
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let report = dir.path().join("report.xml");
     let mut command = Command::new(python);
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("PYTEST_SHARD") {
+            command.env_remove(name);
+        }
+    }
     command
         .current_dir(root)
         .env_remove("PYTEST_ADDOPTS")
@@ -248,7 +253,8 @@ pub(super) fn command(root: &Path, command: &str, argv: &[String]) -> Result<(),
     let expected = expected(root, base, head)?;
     if command == "tree-guard-ids" {
         if args.has("deselect-options") {
-            println!("{}", deselect_options(&expected));
+            let safe = prefix_safe_ids(root, expected)?;
+            println!("{}", deselect_options(&safe));
         } else {
             println!("{}", expected.join("\n"));
         }
@@ -283,6 +289,23 @@ pub(super) fn command(root: &Path, command: &str, argv: &[String]) -> Result<(),
         record.expected.len()
     );
     Ok(())
+}
+
+/// Pytest uses a prefix match, so leave both tests in the ordinary run on a collision.
+fn prefix_safe_ids(root: &Path, guards: Vec<String>) -> Result<Vec<String>, String> {
+    let mut safe = Vec::new();
+    for id in guards {
+        let (file, qualified) = id.split_once("::").ok_or("invalid guard ID")?;
+        let name = qualified.rsplit("::").next().ok_or("missing guard name")?;
+        let source = std::fs::read_to_string(root.join(file))
+            .map_err(|error| format!("tree guards: {file}: {error}"))?;
+        let sibling = regex::Regex::new(&format!(r"\b{}\w+", regex::escape(name)))
+            .map_err(|error| error.to_string())?;
+        if !sibling.is_match(&source) {
+            safe.push(id);
+        }
+    }
+    Ok(safe)
 }
 
 /// Encode every exact node ID as one argument for pytest's shlex reader.
