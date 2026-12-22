@@ -175,6 +175,7 @@ fn no_runtime_invocation() {
     for source in [
         include_str!("agent_view.rs"),
         include_str!("agent_view_projection.rs"),
+        include_str!("agent_view_liveness.rs"),
     ] {
         assert!(!collector_guard(source).invalid, "unsafe collector command");
     }

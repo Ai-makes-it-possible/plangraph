@@ -1,12 +1,15 @@
 [Unit]
-Description=Local agent inventory for plangraph render
+Description=Agent inventory of the fleet hosts for plangraph render
 Before=plangraph-render.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/pg-spawnd agents-view --write --local
+ExecStart=%h/.local/bin/pg-spawnd agents-view --write
+TimeoutStartSec=90s
 Nice=10
 NoNewPrivileges=true
 PrivateTmp=true
-RestrictAddressFamilies=AF_UNIX
+# The other hosts are read over SSH: private and tailnet addresses only, nothing public.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 IPAddressDeny=any
+IPAddressAllow=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
