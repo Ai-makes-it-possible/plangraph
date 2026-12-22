@@ -8,7 +8,7 @@
   ],
   "cards": {
     "AUTOOS-OUT-S6-INSTALLER": {
-      "outcome": "Slice A: the plangraph host-setup command with its step contract, log and saved values brings the low priority, package, work disk and linger steps to the wanted state, check first.",
+      "outcome": "Slice A: the plangraph host-setup command with its step contract, log and saved values brings the low priority, package, work disk and linger steps to the wanted state, check first; placement refuses a readiness record with drive drift.",
       "read_set": [
         "rust/plangraph-cli/src/runner/steps.rs",
         "rust/plangraph-cli/src/atomic.rs",
@@ -19,6 +19,8 @@
         "skills/host-setup/references/linux.md"
       ],
       "write_set": [
+        "rust/worker-core/src/host_readiness.rs",
+        "rust/worker-core/tests/host_readiness.rs",
         "rust/plangraph-cli/src/main.rs",
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/runner/mod.rs",
@@ -53,7 +55,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test cli --test host_setup",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test cli --test host_setup && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_readiness",
       "heldout_check": "sh -ec '\nh=$(sed -n \"s/^host = \\\"\\(.*\\)\\\"$/\\1/p\" /etc/plangraph/host-setup.toml 2>/dev/null || true)\nu=$(id -un)\n[ \"$u\" != root ] || u=nobody\nrun() { cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- host-setup \"$@\"; }\nout=$(run plan --host \"${h:-heldout}\" --user \"$u\" --only priority,packages,workdisk,linger)\nfor step in priority packages workdisk linger; do printf \"%s\\n\" \"$out\" | grep -qw \"$step\"; done\nrc=0; run plan --user \"$u\" >/dev/null 2>&1 || rc=$?; test \"$rc\" -eq 2\nrc=0; run plan --host \"${h:-heldout}\" --user \"$u\" --only no-such-step >/dev/null 2>&1 || rc=$?; test \"$rc\" -eq 2\nrc=0; run plan --host \"${h:-heldout}\" --user \"$u\" --no-such-flag >/dev/null 2>&1 || rc=$?; test \"$rc\" -eq 2\n'",
       "window_class": "256k",
       "risk_tags": [

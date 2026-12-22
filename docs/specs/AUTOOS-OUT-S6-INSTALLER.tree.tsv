@@ -1,4 +1,6 @@
 path	disposition	required	row IDs	label
+rust/worker-core/src/host_readiness.rs	write	yes	E7 X26	A changed +3: refusal refuses drive drift
+rust/worker-core/tests/host_readiness.rs	write	yes	X26	A changed +10
 rust/plangraph-cli/src/main.rs	write	yes	E1 X1	A changed +10: host-setup dispatch and usage
 rust/plangraph-cli/src/lib.rs	write	yes	E2	A changed +1: module
 rust/plangraph-cli/src/runner/mod.rs	write	yes	E2	A changed 2: steps and download public
