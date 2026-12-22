@@ -43,8 +43,8 @@ integration does not change the Rust placement-rule rollout gates below.
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
 the hardware default. Set it to zero to disable native writer admission.
 Existing profiles can spell it `max_writers`. When both keys are present,
-`writer_places` takes precedence. A registry
-entry can set `writer_places` for a host whose profile leaves the limit unset.
+`writer_places` takes precedence. A registry entry can set `writer_places` where the profile leaves the limit
+unset. `pg-spawnd native-writer-policy` owns this rule (`host-profile`, `places`); admission and `agents-view` call it.
 A worker's default is the lower of one place per eight CPU cores and one place
 per 12 GiB of total memory. An orchestration-only host defaults to zero and is
 considered after workers when it has places. The target host counts its running

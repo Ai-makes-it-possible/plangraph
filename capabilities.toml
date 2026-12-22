@@ -447,3 +447,6 @@ documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
 
 ["plangraph runner select-pool"]
 documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
+
+["pg-spawnd agents-view host resources"]
+documentation = "docs/specs/WEB-DATA-AGENTS-ALL-HOSTS.md#hardware-numbers-per-computer"

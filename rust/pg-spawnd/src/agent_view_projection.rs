@@ -207,6 +207,7 @@ pub(super) fn project(
         .map(|(project, _)| project));
     row
 }
+/// The stored and published form of an inventory: known fields only, in their own shapes.
 pub(super) fn project_view(data: &Value) -> Value {
     let hosts: Vec<_> = data["hosts"]
         .as_array()
@@ -232,10 +233,47 @@ pub(super) fn project_view(data: &Value) -> Value {
             view["failed_sources"] = failed_sources(entry);
             view["collected_at"] = json!(collected);
             view["stale"] = json!(entry["stale"] == true);
+            view["last_contact_at"] =
+                json!(entry["last_contact_at"].as_str().filter(|s| valid_stamp(s)));
+            view["resources"] = entry["resources"].clone();
             view
         })
         .collect();
-    json!({"generated_at":data["generated_at"].as_str().filter(|s| valid_stamp(s)),"hosts":hosts})
+    let mut view = json!({"generated_at":data["generated_at"].as_str().filter(|s| valid_stamp(s)),
+        "hosts":hosts});
+    complete(&mut view);
+    view
+}
+/// The numbers of the schema's resources; a missing, negative or non-numeric one is null.
+fn resources(found: &Value) -> Value {
+    let schema = schema();
+    let shape = schema["resource_fields"].as_object().into_iter().flatten();
+    Value::Object(
+        shape
+            .map(|(name, fields)| {
+                let numbers = fields
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|field| {
+                        let number = &found[name.as_str()][field];
+                        let known = number.as_f64().is_some_and(|n| n >= 0.0);
+                        (field.to_owned(), known.then(|| number.clone()).into())
+                    })
+                    .collect();
+                (name.clone(), Value::Object(numbers))
+            })
+            .collect(),
+    )
+}
+/// Give every entry the whole per-host form that the web interface reads.
+pub(super) fn complete(data: &mut Value) {
+    for entry in data["hosts"].as_array_mut().into_iter().flatten() {
+        entry["host_id"] = entry["host"].clone();
+        entry["last_contact_at"] = entry["last_contact_at"].clone();
+        entry["resources"] = resources(&entry["resources"]);
+    }
 }
 /// The failed source that names a broken host configuration.
 pub(super) const HOST_CONFIG: &str = "host-config";
@@ -254,8 +292,12 @@ pub(super) fn config_broken(entry: &Value) -> bool {
 pub(super) fn mark_stale(data: &mut Value, now: f64) {
     for entry in data["hosts"].as_array_mut().into_iter().flatten() {
         let collected = entry["collected_at"].clone();
-        let old =
-            !collected.is_null() && epoch(&collected).is_none_or(|at| now - at > STALE_S as f64);
+        // A host that never gave rows is dated by its last answer.
+        let dated = match &collected {
+            Value::Null => &entry["last_contact_at"],
+            stamp => stamp,
+        };
+        let old = !dated.is_null() && epoch(dated).is_none_or(|at| now - at > STALE_S as f64);
         let stale = old || config_broken(entry);
         entry["stale"] = json!(stale);
         for row in entry["agents"].as_array_mut().into_iter().flatten() {

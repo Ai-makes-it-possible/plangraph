@@ -54,3 +54,24 @@ The new web interface; serving the files; interactive sessions that have no job 
 ## Acceptance
 
 The card's `check_cmd` passes. On the controller the three hosts are listed, a host that is switched off shows its reason with `collected_at`, and ended runs are gone.
+
+## Hardware numbers per computer
+
+Second part of the item, for the page "Now". Every host entry carries `host_id` (the value of `host`), `last_contact_at` and `resources`, in the collected output, the stored file and the `--publish` output:
+
+`resources: {cores, memory_gb, disk_gb: {used, allowed, total}, places: {used, allowed}}`
+
+Each host measures itself, so the numbers of another host are what that host's own `pg-spawnd` answered. A number that cannot be measured or looked up is `null`, never 0. Memory and disk are GiB with one decimal.
+
+| Number | `used` | `allowed` |
+|---|---|---|
+| `cores` | one-minute load | CPUs times `HostProfile::placement_cpu_threshold`, the cutoff of the check dispatcher |
+| `memory_gb` | total minus available | total minus the registry's `caps.mem_floor_mb` |
+| `disk_gb` (filesystem of the registry's `worktrees_root`, else the state directory) | total minus free | total minus the native writer's 5 GiB start floor, or the higher `min_free_gb` of the profiled worktree drive that holds it |
+| `places` | fleet writer places counted by `native-writer-policy capacity` | the limit of `native-writer-policy places` on the profile of `host-profile` |
+
+- Places are the fleet places. Writers of a project listed in `project_writer_places` count against that project's own limit and are not shown.
+- Without a registry row there is no cores or memory limit (`null`). Without a known product checkout there is no place limit (`null`). A runs directory that cannot be listed gives `places.used: null`.
+- `last_contact_at` is the time of the last answer of the host, in whole seconds. An answer whose agent sources cannot be read still counts. A silent host keeps its last numbers and their time, and is `stale` once they are older than 900 seconds. A file from before these fields dates a silent host by `collected_at`.
+- The rule that chooses a host's writer places and the lookup of its profile are Rust (`native-writer-policy places` and `host-profile`), called by admission in `overflow.py` and by the inventory. The new `pg-spawnd` must be installed together with the checkout: an older one refuses both actions, and native writer admission with it.
+- Tests: `agents_view_resources_cli` (limits below the machine, equality with admission, unknown numbers, silent and answering hosts, publication) and the `native_writer_policy` unit tests.

@@ -27,9 +27,15 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
     if !entry.is_object() {
         return unavailable(host, "invalid_response");
     }
+    // Whatever it can read of its agents, a host that answered has given its current numbers.
+    let resources = match &entry["resources"] {
+        found @ Value::Object(_) => found.clone(),
+        _ => json!({}),
+    };
     if entry["readable"] != true {
         let mut unread = unavailable(host, "source_unreadable");
         unread["failed_sources"] = failed_sources(entry);
+        unread["resources"] = resources;
         return unread;
     }
     let Some(rows) = entry["agents"]
@@ -40,7 +46,8 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
     };
     json!({"host":host,"readable":true,"reason":null,
         "agents":rows.iter().map(|r| project(r,host,None,None)).collect::<Vec<_>>(),
-        "failed_sources":failed_sources(entry),"collected_at":null,"stale":false})
+        "failed_sources":failed_sources(entry),"collected_at":null,"stale":false,
+        "resources":resources})
 }
 /// Ask one host for its local inventory over SSH, in the state directory configured for it.
 pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
@@ -269,20 +276,35 @@ pub(super) fn keep_hosts(data: &mut Value, previous: &Value, missing: bool, me: 
     }
     true
 }
-/// A host that did not answer keeps the rows and the data time of its last good answer.
+/// A host that did not answer keeps the rows, the numbers and their times of its last good
+/// answer.
 pub(super) fn carry(data: &mut Value, previous: &Value) {
     for entry in data["hosts"].as_array_mut().into_iter().flatten() {
         if entry["readable"] != false || entry["reason"] == "scrub_words_unavailable" {
             continue;
         }
+        let dated =
+            |old: &&Value| old["collected_at"].is_string() || old["last_contact_at"].is_string();
         let Some(old) = previous["hosts"]
             .as_array()
             .into_iter()
             .flatten()
-            .find(|old| old["host"] == entry["host"] && old["collected_at"].is_string())
+            .find(|old| old["host"] == entry["host"] && dated(old))
         else {
             continue;
         };
+        // A host that answered, whatever it could read, has newer numbers than the file.
+        if entry["resources"].is_null() {
+            entry["resources"] = old["resources"].clone();
+            // A file from before `last_contact_at` dates the answer by its rows.
+            entry["last_contact_at"] = match &old["last_contact_at"] {
+                Value::Null => old["collected_at"].clone(),
+                stamp => stamp.clone(),
+            };
+        }
+        if !old["collected_at"].is_string() {
+            continue;
+        }
         let host = entry["host"].as_str().unwrap_or("unknown").to_owned();
         entry["agents"] = old["agents"]
             .as_array()

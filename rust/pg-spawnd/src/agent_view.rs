@@ -1,6 +1,6 @@
 //! File-only local inventory and bounded SSH collection. Never starts agent runtimes.
 use super::agent_view_liveness::{ended, life, Life, Roster, Source};
-use super::agent_view_projection::{mark_stale, project, project_view};
+use super::agent_view_projection::{complete, mark_stale, project, project_view};
 use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
 use serde_json::{json, Value};
 use std::{
@@ -215,8 +215,10 @@ fn publish(home: &Path, words: &Path, out: &mut dyn Write) -> Result<(), String>
     let mut view = project_view(&stored);
     mark_stale(&mut view, clock()?);
     super::agent_view_projection::mask_words(&mut view, words);
+    complete(&mut view);
     writeln!(out, "{view}").map_err(|e| e.to_string())
 }
+/// `agents-view`: collect, mask and print or store the inventory, or publish the stored one.
 pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), String> {
     if args.first().is_some_and(|s| s == "--help" || s == "-h") {
         return writeln!(
@@ -259,6 +261,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         .unwrap_or_else(|| home.join(".config/plangraph/overflow-hosts.json"));
     let me = Computer::read(&config, host);
     let mut hosts = vec![local(&home, &state, &me.name, now)];
+    hosts[0]["resources"] = super::agent_view_resources::measure(&home, &state);
     // Only a run that lists the configured hosts reads the configuration, once.
     let listed = if !seen.contains("--local") {
         Some(configured_hosts(&config, &me))
@@ -272,8 +275,15 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         .ok_or("system clock out of range")?
         .format("%Y-%m-%dT%H:%M:%SZ")
         .to_string();
-    for entry in hosts.iter_mut().filter(|entry| entry["readable"] == true) {
-        entry["collected_at"] = json!(stamp);
+    for entry in hosts.iter_mut() {
+        let readable = entry["readable"] == true;
+        if readable {
+            entry["collected_at"] = json!(stamp);
+        }
+        // Only a host that answered carries rows or numbers of its own.
+        if readable || entry["resources"].is_object() {
+            entry["last_contact_at"] = json!(stamp);
+        }
     }
     let words = scrub_words(&home);
     let stored = home.join(".local/state/plangraph/agents-view.json");
@@ -286,6 +296,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     }
     mark_stale(&mut data, now);
     super::agent_view_projection::mask_words(&mut data, &words);
+    complete(&mut data);
     if seen.contains("--write") {
         fs::create_dir_all(home.join(".local/state/plangraph")).map_err(|e| e.to_string())?;
         pg_worker_core::run::record_io::atomic_write_private(

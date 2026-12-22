@@ -139,7 +139,7 @@ Dry runs launch nothing; a workspace review's dry run still records the `placeme
 Repository-required reviews that use the existing checkout apply orchestration fallback
 health thresholds. In-worker native reviews with a disposable checkout can run locally
 without host registration if worker placement is allowed and the host meets disk and RAM limits.
-Native writer capacity and its queue are described in [placement rules](placement-rules.md).
+Native writer capacity and its queue are described in [placement rules](placement-rules.md). The place limit and the host-profile lookup are `pg-spawnd native-writer-policy places` and `host-profile`, which `overflow.py` calls; `agents-view` shows the same numbers per computer ([inventory](specs/WEB-DATA-AGENTS-ALL-HOSTS.md#hardware-numbers-per-computer)).
 An explicit checkout launch validates the requested leg before forwarding it.
 A null checkout field uses normal spawn admission.
 Overflow placements carry the transferred checkout ref when one exists. The launch
