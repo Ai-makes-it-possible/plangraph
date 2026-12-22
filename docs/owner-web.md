@@ -65,7 +65,8 @@ plangraph owner order [--json]
 ```
 
 `--take` prints the answer with `item_changed` and then acknowledges it; the keeper accepts that only from
-the addressee. `delivery` is `confirmed` after this take and means nothing else. When `item_changed` is true,
+the addressee. `delivery` is `confirmed` once the addressee has acknowledged the message, by `owner answers --take` or by
+`fleet-msg ack`; it means nothing else. When `item_changed` is true,
 read the item again before acting. `--take` of an answer that a newer one replaced is refused and names the
 answer to take. The decision row and the close of the item stay a step of the receiver
 (D-1013).

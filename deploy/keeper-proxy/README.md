@@ -45,13 +45,15 @@ The 192.0.2.x placeholder addresses in `nginx.conf` fail closed (no real peer ma
 The same sidecar passes `/next/api/` to `pg-owner-web.service` over its unix socket (`docs/owner-web.md`).
 
 On this host, in this order:
-1. Put the page's host in `nginx.conf` (`$http_host`), the same as `origin` in `owner-web.toml`.
-2. Start `pg-owner-web.service`; it creates the socket folder. A folder that docker creates first belongs to root.
-3. `docker compose -f deploy/keeper-proxy/docker-compose.yml up -d`, with `OWNER_WEB_SOCKET_DIR` set when `socket`
+1. Find the user id under which the sidecar's nginx worker really runs on this host:
+   `docker top plangraph-keeper-proxy -eo pid,uid,cmd`, line `nginx: worker process`. With user remapping it is
+   neither the id inside the container nor the one of the example. `getent passwd <that id>` on the host must name
+   no account that can reach the socket folder.
+2. Write it as `proxy_uid` into `owner-web.toml`, with the other settings. The token file has mode 0600.
+3. Put the page's host in `nginx.conf` (`$http_host`), the same as `origin` in `owner-web.toml`.
+4. Start `pg-owner-web.service`; it creates the socket folder. A folder that docker creates first belongs to root.
+5. `docker compose -f deploy/keeper-proxy/docker-compose.yml up -d`, with `OWNER_WEB_SOCKET_DIR` set when `socket`
    is not in the default folder; then `docker exec plangraph-keeper-proxy ls -l /run/owner-web` shows the socket.
-4. `proxy_uid` in `owner-web.toml` is the user id of nginx's worker as this host sees it
-   (`docker exec plangraph-keeper-proxy id -u nginx`, shifted when docker remaps user ids).
-   `getent passwd <that id>` on the host must name no account that can reach the socket folder.
 
 Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
 - Send exactly `GET /next/api/state`, `POST /next/api/answer`, `POST /next/api/order` and `POST /next/api/undo`
@@ -61,12 +63,20 @@ Request to the owner of the login proxy, for the vhost of the page (`plan.exampl
 - Answer 404 for every other path below `/next/api/`.
 - On the vhost of the keeper's address, answer 404 for every path below `/next/api/`.
 
-Live checks after the step. Each of these writes must be refused, and `plangraph owner answers` shows no new row:
+Live checks after the step. Each of these writes must be refused:
 1. without a login;
 2. with another login than `owner_login`;
 3. with a header `Remote-User` sent by the browser, without a login;
 4. by the keeper's address;
 5. by the clear-text port of the static page;
-6. with a foreign `Origin`.
+6. with a foreign `Origin`;
+7. by a signed-in guest who sends a `Remote-User` header with the owner's name themselves. The guest is answered
+   as the guest: `GET /next/api/state` names the guest with `can_write: false`, and the write gets 403.
 
-Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`.
+Evidence that nothing was written is the keeper's raw message list, the same before and after:
+`GET /v1/messages?trace_id=owner-answer` and `GET /v1/messages?trace_id=owner-order` (past 1000 rows go on with
+`since=`). `plangraph owner answers` shows only the answers in effect and is no such evidence.
+
+The last step is one real request through the proxy: save one real answer as the owner and have its receiver run
+`plangraph owner answers --take SEQ`. When the save fails and the service's journal says
+`closed a peer that is not the proxy`, `proxy_uid` is wrong.
