@@ -194,7 +194,7 @@ test("UI-FLOW-NAV: search finds by id and title and jumps to the item", async ({
   await page.keyboard.press("ArrowDown")
   await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/open=interface&phase=SCREENS&item=SCREEN-2$/)
-  await expect(page.getByTestId("panel").locator('[aria-current="true"]')).toContainText("SCREEN-2")
+  await expect(page.getByTestId("details")).toContainText("harbour:SCREEN-2")
   await expect(page.getByTestId("path")).toContainText("Projects›harbour›Interface›SCREENS›SCREEN-2")
   await page.getByTestId("path").getByRole("link", { name: "harbour" }).click()
   await expect(page.getByTestId("panel")).toHaveCount(0)

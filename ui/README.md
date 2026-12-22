@@ -22,7 +22,7 @@ The page reads files that lie beside its `index.html`:
 | `plan.json` | the published plan | the page says that there is no plan data |
 | `groups.json` | groups of phases, project order and paused projects | every phase stands in "Other" |
 | `agents.json` | agents per host | the older `agents_view` of the plan is shown |
-| `pull-requests.json` | open pull requests | the page says that there is no data |
+| `pull-requests.json` | open pull requests; the item details use its repository for links | the page says that there is no data |
 
 Each file is read and checked by one module in `src/data/`; no other code touches raw JSON.
 

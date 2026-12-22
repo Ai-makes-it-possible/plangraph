@@ -3,11 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
+import type { PullsFile } from "@/data/pulls"
 import { Canvas, nodeTypesOf, type CanvasNode } from "@/graph/Canvas"
 import { GroupList } from "@/graph/GroupList"
 import { PHASE_VIEWS } from "@/graph/nodes"
 import { PhasePanel } from "@/graph/PhasePanel"
 import { useScene } from "@/graph/useScene"
+import { indexItems, repositoryOf } from "@/model/details"
 import { warmUp } from "@/model/engine"
 import { plural } from "@/lib/format"
 import { navigate, type ProjectRoute } from "@/lib/route"
@@ -16,10 +18,19 @@ import { useSize } from "@/lib/useSize"
 import { groupBox, linkPath, linksOf, phaseBox, type Link } from "@/model/scene"
 import { buildTree, type PhaseNode } from "@/model/tree"
 import { Note } from "@/shell/Note"
+import { ItemDetails } from "./ItemDetails"
 
 const nodeTypes = nodeTypesOf(PHASE_VIEWS)
 
-export function ProjectPage({ items, groups, route }: { items: Item[]; groups: GroupsFile; route: ProjectRoute }) {
+interface Props {
+  items: Item[]
+  groups: GroupsFile
+  route: ProjectRoute
+  pulls: PullsFile | null
+}
+
+export function ProjectPage({ items, groups, route, pulls }: Props) {
+  const index = useMemo(() => indexItems(items), [items])
   const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
   const phase = useMemo(
     () => tree.groups.flatMap((g) => g.phases).find((p) => p.name === route.phase),
@@ -59,9 +70,12 @@ export function ProjectPage({ items, groups, route }: { items: Item[]; groups: G
   }
   const closeAll = () => go({ open: [], phase: null, item: null, graph: false })
 
+  const closeItem = () => go({ item: null })
+
   const escape = useRef(() => {})
   escape.current = () => {
-    if (route.phase !== null) closePanel()
+    if (marked !== null && !route.graph) closeItem()
+    else if (route.phase !== null) closePanel()
     else if (open.size) closeAll()
   }
   useEffect(() => {
@@ -97,7 +111,20 @@ export function ProjectPage({ items, groups, route }: { items: Item[]; groups: G
   const path = useCallback((link: Link) => linkPath(scene!, rects, link), [scene, rects])
   const arrowsOf = useCallback((box: string) => linksOf(tree, shown?.open ?? new Set(), box), [tree, shown])
 
-  if (!tree.groups.length) return <Note>There is nothing to show for this project in the plan.</Note>
+  const details = marked !== null && (
+    <ItemDetails key={marked} itemKey={marked} index={index} repository={repositoryOf(route.project, pulls)} groups={groups} route={route} />
+  )
+  // A cancelled item has no box and no phase panel; its details stand alone.
+  const alone = !phase && marked !== null && (
+    <aside data-testid="panel" aria-label="Item" className="absolute inset-0 z-10 flex flex-col bg-card sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]">
+      <Button variant="ghost" size="icon-lg" className="mt-1 mr-2 self-end" aria-label="Close the item" onClick={closeItem}>
+        <X />
+      </Button>
+      <div className="min-h-0 flex-1 overflow-auto">{details}</div>
+    </aside>
+  )
+
+  if (!tree.groups.length && marked === null) return <Note>There is nothing to show for this project in the plan.</Note>
 
   // Only a step of the reader narrows the view; an address shows all of what it holds.
   const fitTo = lastOpened.current !== null && open.has(lastOpened.current) ? lastOpened.current : null
@@ -106,7 +133,7 @@ export function ProjectPage({ items, groups, route }: { items: Item[]; groups: G
   return (
     <div className="flex h-full flex-col">
       {/* On the phone an opened phase is a page of its own. */}
-      <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && phase ? "hidden" : ""}`}>
+      <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone) ? "hidden" : ""}`}>
         <h1 className="sr-only">{route.project}</h1>
         <p className="text-xs text-muted-foreground">
           {plural(tree.groups.length, "group")}
@@ -160,10 +187,13 @@ export function ProjectPage({ items, groups, route }: { items: Item[]; groups: G
             marked={marked}
             graph={route.graph}
             setGraph={(graph) => go({ graph })}
-            mark={(item) => go({ item: item.id })}
+            mark={(item) => go({ item: item.id, graph: false })}
+            details={details}
+            unmark={closeItem}
             close={closePanel}
           />
         )}
+        {alone}
       </div>
     </div>
   )

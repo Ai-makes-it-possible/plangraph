@@ -1,0 +1,216 @@
+import { Hand } from "lucide-react"
+import { useState, type ReactNode } from "react"
+import { Button } from "@/components/ui/button"
+import type { GroupsFile } from "@/data/groups"
+import type { Item } from "@/data/plan"
+import { STATE } from "@/graph/states"
+import { day } from "@/lib/format"
+import { hrefOf, type ProjectRoute } from "@/lib/route"
+import { dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
+import { jumpTo } from "@/model/jump"
+import { placeOf } from "@/model/tree"
+
+const SHOWN = 30
+const TEXT = "text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
+
+function Section({ title, id, children }: { title: string; id?: string; children: ReactNode }) {
+  return (
+    <section data-testid={id} className="flex flex-col gap-1">
+      <h4 className="text-xs font-bold tracking-wide text-muted-foreground uppercase">{title}</h4>
+      {children}
+    </section>
+  )
+}
+
+interface LinkContext {
+  groups: GroupsFile
+  route: ProjectRoute
+}
+
+function ItemLinks({ deps, groups, route }: { deps: Dependency[] } & LinkContext) {
+  const [all, setAll] = useState(false)
+  return (
+    <>
+      <ul className="flex flex-col gap-1">
+        {(all ? deps : deps.slice(0, SHOWN)).map(({ key, item }) => (
+          <li key={key}>
+            {item ? (
+              <a
+                href={hrefOf(jumpTo(item, groups, route))}
+                className="flex min-h-11 flex-col justify-center rounded-lg border px-2.5 py-1.5 outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring"
+              >
+                <span className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span className={`size-2 shrink-0 rounded-full ${STATE[item.state].dot}`} />
+                  <span className="shrink-0">{STATE[item.state].label}</span>
+                  <span className="min-w-0 truncate font-mono">
+                    {item.project === route.project ? item.id : `${item.project} · ${item.id}`}
+                  </span>
+                </span>
+                <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{item.title}</span>
+              </a>
+            ) : (
+              <span className="block rounded-lg border border-dashed px-2.5 py-1.5 text-sm [overflow-wrap:anywhere]">
+                {key} (not in the plan)
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {!all && deps.length > SHOWN && (
+        <Button variant="outline" className="h-10" onClick={() => setAll(true)}>
+          Show all {deps.length}
+        </Button>
+      )}
+    </>
+  )
+}
+
+/** One line that says why an item is not done, when nothing is listed. */
+const IDLE: Record<Item["state"], string> = {
+  open: "Nothing: it can start.",
+  claimed: "Nothing: it is being worked on.",
+  in_review: "Its review.",
+  done: "Nothing: it is done.",
+  cancelled: "Nothing: it was cancelled.",
+}
+
+const unfinishedFirst = (deps: Dependency[]) =>
+  [...deps].sort((a, b) => Number(a.item?.state === "done") - Number(b.item?.state === "done"))
+
+export function ItemDetails({
+  itemKey,
+  index,
+  repository,
+  groups,
+  route,
+}: {
+  itemKey: string
+  index: ItemIndex
+  repository: string | null
+} & LinkContext) {
+  const item = index.byKey.get(itemKey)
+  if (!item) {
+    return (
+      <p data-testid="details" className="p-3 text-sm [overflow-wrap:anywhere]">
+        There is no item {itemKey} in the plan.
+      </p>
+    )
+  }
+  const state = STATE[item.state]
+  const wait = waitsFor(item, index)
+  const needs = unfinishedFirst(dependenciesOf(item, index))
+  const neededBy = unfinishedFirst((index.dependents.get(item.key) ?? []).map((i) => ({ key: i.key, item: i })))
+  const rows = evidenceRows(item.evidence, repository)
+  const facts = [
+    ["Priority", String(item.priority)],
+    ["Phase", placeOf(item, groups).phase],
+    ["Role", item.role],
+    ["Claimed by", item.claimedBy],
+    ["Created", day(item.createdAt)],
+    ["Changed", day(item.updatedAt)],
+    ["Done", day(item.doneAt)],
+  ].filter((f): f is [string, string] => Boolean(f[1]))
+
+  return (
+    <article data-testid="details" data-key={item.key} className="flex flex-col gap-4 px-3 py-3">
+      <header className="flex flex-col gap-1.5">
+        <h3 className="text-base font-bold [overflow-wrap:anywhere]">{item.title || item.id}</h3>
+        <p className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{item.key}</p>
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          <span data-testid="state" className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-medium ${state.tint}`}>
+            <span className={`size-2 rounded-full ${state.dot}`} />
+            {state.label}
+          </span>
+          {wait.owner && (
+            <span className="flex items-center gap-1 font-medium text-destructive">
+              <Hand className="size-3.5" aria-hidden /> needs the owner
+            </span>
+          )}
+        </p>
+      </header>
+
+      <Section title="Waits for" id="waits">
+        {wait.on.length > 0 && <ItemLinks deps={wait.on} groups={groups} route={route} />}
+        {wait.owner && <p className="text-sm">A decision of the owner.</p>}
+        {!wait.on.length && !wait.owner && <p className="text-sm">{IDLE[item.state]}</p>}
+      </Section>
+
+      {item.description && (
+        <Section title="Description">
+          <p className={TEXT}>{item.description}</p>
+        </Section>
+      )}
+      {item.doneCriteria && (
+        <Section title="Done when">
+          <p className={TEXT}>{item.doneCriteria}</p>
+        </Section>
+      )}
+
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        {facts.map(([name, value]) => (
+          <div key={name} className="contents">
+            <dt className="text-muted-foreground">{name}</dt>
+            <dd className="[overflow-wrap:anywhere]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {needs.length > 0 && (
+        <Section title={`Depends on (${needs.length})`} id="depends-on">
+          <ItemLinks deps={needs} groups={groups} route={route} />
+        </Section>
+      )}
+      {neededBy.length > 0 && (
+        <Section title={`Needed by (${neededBy.length})`} id="needed-by">
+          <ItemLinks deps={neededBy} groups={groups} route={route} />
+        </Section>
+      )}
+
+      {rows.length > 0 && (
+        <Section title="Evidence" id="evidence">
+          <ul className="flex flex-col divide-y">
+            {rows.map((row, i) => (
+              <li key={i} className="flex flex-col py-1 text-sm [overflow-wrap:anywhere]">
+                <span className="text-xs text-muted-foreground">
+                  {[row.kind, day(row.at), row.verified ? "verified" : null].filter(Boolean).join(" · ")}
+                </span>
+                {row.parts.length > 0 && (
+                  <span className="flex flex-wrap items-center gap-x-3">
+                    {row.parts.map((part) =>
+                      part.href ? (
+                        <a
+                          key={part.text}
+                          href={part.href}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex min-h-10 min-w-10 items-center rounded-md underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+                        >
+                          {part.text}
+                        </a>
+                      ) : (
+                        <span key={part.text}>{part.text}</span>
+                      ),
+                    )}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {item.reviews.length > 0 && (
+        <Section title="Reviews">
+          <ul className="text-sm">
+            {item.reviews.map((review, i) => (
+              <li key={i} className="[overflow-wrap:anywhere]">
+                {review.reviewer}
+                {review.family && <span className="text-muted-foreground"> · {review.family}</span>}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+    </article>
+  )
+}

@@ -1,5 +1,5 @@
-import { Hand, List, Network, X } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { ArrowLeft, Hand, List, Network, X } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import type { Item } from "@/data/plan"
 import { listOrder } from "@/model/items"
@@ -19,18 +19,28 @@ export interface PanelProps {
   graph: boolean
   setGraph: (graph: boolean) => void
   mark: (item: Item) => void
+  /** Shown in place of the list while an item is addressed. */
+  details: ReactNode
+  unmark: () => void
   close: () => void
 }
 
-export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mark, close }: PanelProps) {
+export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mark, details, unmark, close }: PanelProps) {
   const ordered = useMemo(() => listOrder(phase.items), [phase.items])
-  const markedAt = marked === null ? -1 : ordered.findIndex((i) => i.key === marked)
+  // The list keeps showing where the reader was after the details.
+  const last = useRef(marked)
+  last.current = marked ?? last.current
+  const at = last.current
+  const markedAt = at === null ? -1 : ordered.findIndex((i) => i.key === at)
   const [more, setMore] = useState(PAGE)
   const length = Math.max(more, markedAt + 1)
   const current = useRef<HTMLButtonElement>(null)
 
+  const reading = !graph && marked !== null
+  const body = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    current.current?.scrollIntoView({ block: "nearest" })
+    if (reading) body.current?.scrollTo(0, 0)
+    else current.current?.scrollIntoView({ block: "nearest" })
   }, [marked, graph])
 
   return (
@@ -54,21 +64,28 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
           <X />
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div ref={body} className="min-h-0 flex-1 overflow-auto">
         {graph ? (
           <ItemGraph items={phase.items} marked={marked} mark={mark} />
+        ) : reading ? (
+          <>
+            <Button variant="ghost" className="mx-1 mt-1 h-10" onClick={unmark}>
+              <ArrowLeft /> All items of the phase
+            </Button>
+            {details}
+          </>
         ) : (
           <>
             <ul data-testid="item-list" className="divide-y">
               {ordered.slice(0, length).map((item) => (
                 <li key={item.key}>
                   <button
-                    ref={item.key === marked ? current : undefined}
+                    ref={item.key === at ? current : undefined}
                     type="button"
                     data-testid="item-row"
                     data-key={item.key}
                     data-state={item.state}
-                    aria-current={item.key === marked || undefined}
+                    aria-current={item.key === at || undefined}
                     onClick={() => mark(item)}
                     className="flex min-h-12 w-full flex-col gap-0.5 px-3 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset aria-[current=true]:bg-ring/15"
                   >

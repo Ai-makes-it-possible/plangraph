@@ -1,8 +1,8 @@
-import { useMemo } from "react"
+import { useEffect, useMemo } from "react"
 import { noGroups, phaseKey, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import { useData } from "@/data/useData"
-import { navigate, parseHash, projectRoute, useHash, type Route } from "@/lib/route"
+import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
 import { jumpTo } from "@/model/jump"
 import { OTHER } from "@/model/tree"
 import { ProjectList } from "@/pages/ProjectList"
@@ -39,6 +39,14 @@ export function App() {
   const data = useData()
   const plan = data.plan?.ok ? data.plan.data : null
   const groups = useMemo(() => (data.groups?.ok ? data.groups.data : noGroups()), [data.groups])
+  // The old page's address becomes the address of the item in its project.
+  const oldKey = route.page === "item" ? route.key : null
+  useEffect(() => {
+    if (oldKey === null || !plan || !data.groups) return
+    const item = plan.items.find((i) => i.key === oldKey)
+    if (item) redirect(jumpTo(item, groups, { page: "projects" }))
+  }, [oldKey, plan, data.groups])
+  const pulls = data.pulls?.ok ? data.pulls.data : null
   return (
     <Shell
       route={route}
@@ -63,7 +71,9 @@ export function App() {
           {data.plan.data.unreadable > 0 && <Note>{data.plan.data.unreadable} entries of the plan could not be read and are not shown.</Note>}
           <div className="min-h-0 flex-1 overflow-auto">
           {route.page === "project" ? (
-            <ProjectPage key={route.project} items={data.plan.data.items} groups={groups} route={route} />
+            <ProjectPage key={route.project} items={data.plan.data.items} groups={groups} route={route} pulls={pulls} />
+          ) : route.page === "item" ? (
+            !data.plan.data.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
           ) : (
             <ProjectList items={data.plan.data.items} groups={groups} />
           )}
