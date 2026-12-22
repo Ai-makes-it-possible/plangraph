@@ -155,12 +155,11 @@ run-state and existing Cargo target filesystems. Linux and WSL count host CPUs
 from `/proc/stat`, independent of service affinity and CPU quota. The identity
 comes from `PLANGRAPH_HOST_NAME` or the host registry.
 
-On WSL, the available RAM sample is the lower of WSL's MemAvailable and Windows'
-free physical memory after the Windows floor (6 GB by default). The 15-second
-PowerShell probe resolves the executable under `/mnt/c/Windows/System32` and
-uses the newest listening socket in `/run/WSL` when `WSL_INTEROP` is absent.
-On failure it reports `windows_ram_live_probe` in `notices` and uses WSL
-`MemAvailable` above the normal floor. A fresh cache entry remains visible for readback.
+On WSL, Windows free physical memory above its floor caps `MemAvailable`. The
+15-second probe prefers PowerShell in `PATH`. The stock executable under
+`/mnt/c/Windows/System32` uses the newest listening socket in `/run/WSL` when
+`WSL_INTEROP` is absent. A failed probe emits `windows_ram_live_probe` and uses
+WSL memory above its normal floor. Fresh cached Windows RAM stays visible in readback.
 
 Live hosts admit by free RAM above `ram_floor_bytes`, divided by
 `ram_per_run_bytes` to measure `slots_by_ram`. The host profile's
@@ -233,9 +232,10 @@ directory. Set `PLANGRAPH_QUOTA_FACTS` to use another path. The file holds an
 `observed_at` Unix timestamp in seconds and a `rows` array in the quota reader's
 format. The worker applies its own `quota_facts_max_age_seconds` (default 900) to
 the envelope and `quota_max_age_seconds` to observations. Missing, unreadable or
-stale quota adds `quota_stale` to `notices` and increments its `notice_counts` entry.
-Explicit facts retain their quota fallback. Fresh headroom at or below the floor
-and active provider limit bookings still refuse as `provider_quota` (D-7462).
+stale quota adds `quota_stale`. A fresh Codex window at or below the floor refuses
+even if another window is unusable. Explicit quota facts remain a fallback. Active
+Codex 429 and 402 bookings also refuse as `provider_quota`. An unreadable booking
+store adds `quota_booking_unreadable` (D-7462).
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn
@@ -360,13 +360,14 @@ or launches work. Hosts whose registry entry has explicit roles without
 
 The dry tick records proposed keys, host, and leg, plus the first refused
 candidate and its reason. It emits one `would start <n> keys:` line on stderr.
-The scheduled tick retains these details, notices and idle slots for 30 minutes
-in `~/.local/state/plangraph/feeder/shadow.json`. The
-`plangraph oversight run --check feeder.shadow` report emits a `FEEDER-SHADOW`
-line with matching batches, shadow-only batches, actual-only placements and idle
-slots. Run the check on each feeder host. The report covers the local spawner's
-recorded placements and names a coverage gap when recent shadow samples are absent
-or some native run records are unreadable.
+The 30-minute `feeder/shadow.json` history retains decisions, notices and idle slots.
+`plangraph oversight run --check feeder.shadow` reports matches, shadow-only and
+actual-only placements, idle slots, and gaps in local placement evidence.
+Live and recorded shadow ticks accumulate `notice_counts` by host and kind in
+`feeder/notices.json`. Readback leaves the totals untouched. The `feeder.notice`
+oversight check warns after 24 hours of repeated notices. A healthy tick or a gap
+over 30 minutes resets the streak while preserving its total.
+See [Switching a feeder from shadow to live](../deploy/systemd/README.md#switching-a-feeder-from-shadow-to-live).
 
 ## Windows task samples
 

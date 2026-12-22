@@ -12,6 +12,7 @@ mod dry_decision;
 mod form;
 mod kill_switch;
 mod lanes;
+pub(crate) mod notices;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod receipts;

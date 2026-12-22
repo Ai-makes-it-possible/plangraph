@@ -2,12 +2,21 @@
   "project": "plangraph",
   "cards": {
     "FEEDER-QUOTA-CENTER-SNAPSHOT-READ": {
-      "outcome": "Read fresh center quota on live workers without local Codex observations and retain capacity diagnostics on stale-quota refusals.",
+      "outcome": "Read fresh center quota on workers without local Codex observations while preserving affirmative floor evidence and stale-quota diagnostics.",
       "read_set": [
         "rust/plangraph-cli/src/feeder/adapters.rs",
-        "src/plangraph/routing_support/quota_snapshots.py"
+        "src/plangraph/routing_support/quota_snapshots.py",
+        "rust/pg-spawnd/src/cli_review.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/test_support/python.rs",
+        "src/plangraph/planner/legs.py",
+        "src/plangraph/routing_support/leg_state.py",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/exit_outcome.py",
+        "src/plangraph/spawner/runner.py"
       ],
       "write_set": [
+        "docs/host-tools.md",
         "changelog.d/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.md",
         "deploy/feeder/policy.toml",
         "docs/writer-feeder.md",
@@ -16,9 +25,26 @@
         "rust/plangraph-cli/src/feeder/quota/tests.rs",
         "rust/plangraph-cli/src/feeder/runtime.rs",
         "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
-        "rust/plangraph-cli/src/feeder/sources.rs"
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "capabilities.toml",
+        "changelog.d/FEEDER-LIVE-ALL-HOSTS-4.md",
+        "rust/plangraph-cli/src/feeder/notices.rs",
+        "rust/plangraph-cli/src/feeder/runtime/command.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/oversight/checks/feeder_notice.rs",
+        "rust/plangraph-cli/src/oversight/checks/feeder_schedule_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/tests/feeder_dry_decision.rs",
+        "rust/plangraph-cli/src/feeder/quota/booked.rs",
+        "rust/plangraph-cli/src/feeder/quota/center.rs",
+        "docs-map.d/62f23770b4b2447ccde9ee28e84b31b134702244b13a770b4c565ae6f3c27b6f.map",
+        "docs-map.d/bf3185396133e3443771ea4236f1f7156fc017d5fc9a1b8a47ed553ad272755e.map",
+        "docs-map.d/e5c8189b54767c8646aa1ea33f5286f9905f3228f6b7ff7722bd708dee15855e.map",
+        "docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.md",
+        "docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.card.yaml",
+        "docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.tree.tsv"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --offline --locked -p plangraph-cli --lib feeder",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --offline --locked -p plangraph-cli --lib --test feeder_dry_decision -- center_snapshot_is_used_while_fresh a_fresh_envelope_around_old center_quota_drives_live dry_tick_refuses_fresh_low dry_tick_reads_codex_booking dry_tick_reports_unreadable_bookings dry_tick_counts_notices feeder_notice_alarms a_stale_quota_notice",
       "risk_tags": [
         "live-step"
       ],

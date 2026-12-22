@@ -533,18 +533,19 @@ coordinator timer for the fleet to avoid redundant SSH monitors.
 
 ### Oversight handoff
 
-The keeper host's oversight timer runs the regular checks every minute.
-See the [oversight inbox guide](operations/oversight-inbox.md) for the
-check schedule, fleet collection, acknowledgements and failed-unit baseline.
+The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md)
+covers schedules, collection, acknowledgements and the failed-unit baseline.
+On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
+counters and warns when a current host and notice kind spans 24 hours. See the
+[feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,
 missing or invalid [full host-suite receipts](spawner-seats.md#full-host-suite-evidence-for-integration), and failed user units.
 The check groups failures by normalized reason over 24 hours. Failed units stay visible until recovery.
 An unreadable source produces a blind finding.
-Unreadable native run records and quota windows report partial coverage while
-readable entries still contribute evidence. Missing session measurements also
-report partial coverage, so the inbox retains findings without a fresh reading.
+Unreadable native runs or quota windows report partial coverage while readable entries
+contribute evidence. Missing session measurements preserve findings without a fresh reading.
 The Claude census reads job state and transcripts from `CLAUDE_CONFIG_DIR`
 when it is set, defaulting to `~/.claude`.
 Unresolved forge comparisons and individual unit errors also leave their
@@ -553,8 +554,7 @@ the remaining heads or units.
 Keeper health checks the endpoint's status and compares schema versions when
 the response supplies an applied version. The quota hold check reads
 `quota-pause` from the configured spawner state directory.
-The repository checks use `PG_REPO` or the checkout
-under `~/code/plangraph`, independent of the service's working directory.
+Repository checks use `PG_REPO` or `~/code/plangraph` independently of the service directory.
 
 The keeper host's `ci.variables` check reads the GitHub Actions repository
 variable names for the checkout's `origin` every 30 minutes. The oversight

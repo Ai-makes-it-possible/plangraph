@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(super) mod booked;
+mod center;
+pub(super) use center::{rows_for_host, StaleQuota};
 /// Read the first non-null alias supplied by the producer.
 pub(crate) fn field<'a>(r: &'a Value, names: &[&str]) -> Option<&'a Value> {
     names.iter().find_map(|n| r.get(n).filter(|v| !v.is_null()))
@@ -273,76 +275,13 @@ pub(crate) fn shadow_rows(
     quota_snapshots(env, repo)
 }
 
-fn has_codex_rows(rows: &Value) -> bool {
-    rows.as_array().is_some_and(|rows| {
-        rows.iter()
-            .any(|row| identity(row).is_some_and(|(provider, _)| provider == "codex"))
-    })
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct StaleQuota(pub String);
-
-fn newest_codex_age(rows: &Value, now: i64) -> Option<i64> {
-    rows.as_array()?
-        .iter()
-        .filter(|row| identity(row).is_some_and(|(provider, _)| provider == "codex"))
-        .filter_map(|row| observed(row).and_then(stamp))
-        .max()
-        .map(|at| now.saturating_sub(at))
-}
-
-/// Read the center envelope under the worker's own envelope and observation age limits.
-fn center_rows(
-    text: Option<&str>,
-    now: i64,
-    max_age: i64,
-    observation_max_age: i64,
-) -> Result<Value, StaleQuota> {
-    let doc: Option<Value> = text.and_then(|text| serde_json::from_str(text).ok());
-    let observed_at = doc.as_ref().and_then(|doc| doc["observed_at"].as_i64());
-    let rows = doc.as_ref().map_or(&Value::Null, |doc| &doc["rows"]);
-    let snapshot_age = observed_at.map(|at| now.saturating_sub(at));
-    let problem = if doc.is_none() {
-        "no readable center quota snapshot"
-    } else if snapshot_age.is_none() {
-        "center quota snapshot has no valid observed_at"
-    } else if snapshot_age.is_some_and(|age| !(0..=max_age).contains(&age)) {
-        "center quota snapshot is outside its freshness window"
-    } else if remaining(rows, now, observation_max_age).is_none() {
-        "center quota snapshot has no usable codex observation"
-    } else {
-        return Ok(rows.clone());
-    };
-    let age_text = |age: Option<i64>| age.map_or_else(|| "unknown".into(), |age| format!("{age}s"));
-    Err(StaleQuota(format!(
-        "quota_stale: {problem}; snapshot age {} (limit {max_age}s); codex observation age {} (limit {observation_max_age}s)",
-        age_text(snapshot_age),
-        age_text(newest_codex_age(rows, now)),
-    )))
-}
-
-/// A host with its own codex observations keeps its local reader. Otherwise live
-/// admission reads the center snapshot. A quota supplied in explicit facts keeps
-/// the existing fallback for an unavailable local reader.
-pub(super) fn rows_for_host(
-    local: Option<Value>,
-    supplied: Option<f64>,
-    center: &Path,
-    now: i64,
-    max_age: i64,
-    observation_max_age: i64,
-) -> Result<Option<Value>, StaleQuota> {
-    if supplied.is_some() || local.as_ref().is_some_and(has_codex_rows) {
-        return Ok(local);
-    }
-    center_rows(
-        std::fs::read_to_string(center).ok().as_deref(),
-        now,
-        max_age,
-        observation_max_age,
-    )
-    .map(Some)
+/// Preserve affirmative floor evidence independently of the strict account view.
+pub(super) fn lowest_fresh_codex_window(rows: &Value, now: i64, max_age: i64) -> Option<f64> {
+    windows(rows, now, max_age)
+        .into_iter()
+        .filter(|window| window.provider == "codex")
+        .filter_map(|window| window.remaining)
+        .reduce(f64::min)
 }
 
 /// Print the most recent available observation for each provider, account and window;

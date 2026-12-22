@@ -70,6 +70,10 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
     if o.dry && held_on_error {
         row["kill_switch_ignored"] = json!(true);
     }
+    if let Err(error) = notices::observe(&state, &mut row, (o.clock)(), !o.dry || o.record_shadow) {
+        row["notice_state_error"] = json!(error.to_string());
+        eprintln!("cannot read or record feeder notice state: {error}");
+    }
     if o.dry {
         dry_decision::log(&row);
     }

@@ -218,8 +218,7 @@ esac
         ("l1", None, true, "live"),
         ("router", Some(0), true, "live"),
     ] {
-        let before =
-            cache_age.map(|age| json!({"free_bytes":19000000000u64,"at":now - age}).to_string());
+        let before = cache_age.map(|age| json!({"free_bytes":0,"at":now - age}).to_string());
         if let Some(contents) = &before {
             fs::write(&cache, contents).unwrap();
         } else if cache.exists() {

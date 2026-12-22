@@ -2,6 +2,8 @@
 
 #[allow(dead_code)]
 mod feeder_safety_support;
+#[path = "../../test_support/python.rs"]
+mod test_python;
 
 use feeder_safety_support::{Feeder, FIXED_FACTS, STATE};
 use pg_worker_core::executable_test_support::write_private_executable;
@@ -25,6 +27,162 @@ fn quota_output(feeder: &Feeder, output: Option<&Value>) {
         feeder.at("bin/python3"),
         format!("#!/bin/sh\ncase \"$*\" in\n*'cli ps'*) printf '{{\"runs\":[]}}' ;;\n*fetch_snapshot_rows*) {reply} ;;\n*) exit 1 ;;\nesac\n"),
     );
+}
+
+/// A partial account sample cannot hide a fresh exhausted window, from either source.
+#[test]
+fn dry_tick_refuses_fresh_low_windows_even_when_siblings_are_unusable() {
+    let feeder = Feeder::new(HOST);
+    let now = chrono::Utc::now().timestamp();
+    for sibling in [
+        json!({"provider":"codex","window_key":"week","created_at":now-20_000,"remaining_percentage":90}),
+        json!({"provider":"codex","window_key":"week","created_at":now,"remaining_percentage":"unreadable"}),
+    ] {
+        let rows = json!([
+            {"provider":"codex","window_key":"day","created_at":now,"remaining_percentage":9},
+            sibling
+        ]);
+        for use_center in [false, true] {
+            quota_output(&feeder, (!use_center).then_some(&rows));
+            if use_center {
+                feeder.write(
+                    ".config/plangraph/quota-facts.json",
+                    json!({"observed_at":now,"rows":rows}).to_string(),
+                );
+            }
+            let (row, _) = dry(&mut feeder.feed_command(), FIXED_FACTS);
+            assert_eq!(row["reason"], "provider_quota", "{row}");
+            assert_eq!(row["notice_counts"]["quota_stale"], 1, "{row}");
+        }
+    }
+}
+
+/// A damaged leg store surfaces its own notice even with a usable quota snapshot.
+#[test]
+fn dry_tick_reports_unreadable_bookings() {
+    let feeder = Feeder::new(HOST);
+    feeder.write(".local/state/plangraph/leg-state.sqlite", "not a database");
+    let (row, _) = dry(&mut feeder.feed_command(), FIXED_FACTS);
+    assert_eq!(row["decision"], "would_spawn", "{row}");
+    assert_eq!(row["notice_counts"]["quota_booking_unreadable"], 1, "{row}");
+}
+
+/// Use the actual spawner CLI writer to build the Codex key fan-out and schema.
+#[test]
+fn dry_tick_reads_codex_booking_aliases_and_applies_recovery() {
+    let feeder = Feeder::new(HOST);
+    let state_home = feeder.at(".local/state");
+    let book = |model: &str| {
+        let output = test_python::command()
+            .env("HOME", feeder.at(""))
+            .env("XDG_STATE_HOME", &state_home)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .args([
+                "-m",
+                "plangraph.spawner.cli",
+                "quota-result",
+                "--model",
+                model,
+                "--harness",
+                "codex",
+                "--error",
+                "Error: usage limit reached.",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    book("gpt-6.2-sol-medium");
+    let db = rusqlite::Connection::open(state_home.join("plangraph/leg-state.sqlite")).unwrap();
+    let mut query = db
+        .prepare("SELECT leg_key FROM leg_events WHERE source='harness-stderr' ORDER BY id")
+        .unwrap();
+    let keys = query
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(keys.iter().any(|key| key == "gpt-6.2-sol-medium"));
+    assert!(keys.iter().any(|key| key.starts_with("omniroute/cx-")));
+    assert!(!keys.iter().any(|key| key == "gpt-6.2-sol"));
+    db.execute_batch(
+        "CREATE TEMP TABLE original AS SELECT * FROM leg_events; DELETE FROM leg_events;",
+    )
+    .unwrap();
+    let tick = || dry(&mut feeder.feed_command(), FIXED_FACTS).0;
+    for key in keys {
+        db.execute("DELETE FROM leg_events", []).unwrap();
+        db.execute(
+            "INSERT INTO leg_events SELECT * FROM original WHERE leg_key=?1",
+            [&key],
+        )
+        .unwrap();
+        assert_eq!(tick()["reason"], "provider_quota", "{key}");
+    }
+    db.execute("DELETE FROM leg_events", []).unwrap();
+    book("gpt-6.2-sol");
+    db.execute("DELETE FROM leg_events WHERE leg_key != 'gpt-6.2-sol'", [])
+        .unwrap();
+    assert_eq!(tick()["reason"], "provider_quota");
+    let now = chrono::Utc::now().timestamp();
+    for (status, source, success, refused) in [
+        (402, "provider-response", None, true),
+        (429, "harness-stderr", Some("leg-probe"), true),
+        (429, "harness-stderr", Some("review-probe"), true),
+        (
+            429,
+            "harness-stderr",
+            Some("runner:gateway-response"),
+            false,
+        ),
+        (429, "recovered-provider-response", None, false),
+        (429, "recovered-harness-stderr", None, false),
+    ] {
+        db.execute("DELETE FROM leg_events", []).unwrap();
+        let harness = source.ends_with("harness-stderr");
+        let caller = if harness {
+            "spawner:harness"
+        } else {
+            "runner:gateway-response"
+        };
+        let at = now - 5;
+        let cooldown = harness.then_some(600);
+        let reset = cooldown.map(|seconds| at + seconds);
+        db.execute("INSERT INTO leg_events VALUES (NULL,'omniroute/cx-gpt-6.2-sol-high','test-account','test-combo',?1,'rate limit',?2,?3,?4,?5,?6)", rusqlite::params![status,cooldown,reset,at,caller,source]).unwrap();
+        if let Some(caller) = success {
+            db.execute("INSERT INTO leg_events VALUES (NULL,'omniroute/cx-gpt-6.2-sol-high','test-account','test-combo',200,'',NULL,NULL,?1,?2,'provider-probe')", rusqlite::params![now-2,caller]).unwrap();
+        }
+        let row = tick();
+        assert_eq!(
+            row["reason"] == "provider_quota",
+            refused,
+            "{source} {success:?}: {row}"
+        );
+    }
+    db.execute("DELETE FROM leg_events", []).unwrap();
+    db.execute("INSERT INTO leg_events VALUES (NULL,'agy/gemini-test',NULL,NULL,429,'rate limit',NULL,NULL,?1,'spawner:harness','harness-stderr')", [now-5]).unwrap();
+    assert_eq!(tick()["decision"], "would_spawn");
+}
+
+/// Scheduled ticks persist a host's totals while readback remains side effect free.
+#[test]
+fn dry_tick_counts_notices_across_recorded_ticks() {
+    let feeder = Feeder::new(HOST);
+    quota_output(&feeder, None);
+    let args = [FIXED_FACTS, &["--record-shadow"]].concat();
+    let state = feeder.at(STATE).join("notices.json");
+    for count in 1..=2 {
+        let (row, _) = dry(&mut feeder.feed_command(), &args);
+        assert_eq!(row["notice_counts"]["quota_stale"], count, "{row}");
+    }
+    let before = fs::read(&state).unwrap();
+    let (row, _) = dry(&mut feeder.feed_command(), FIXED_FACTS);
+    assert_eq!(row["notice_counts"]["quota_stale"], 2, "{row}");
+    assert_eq!(fs::read(state).unwrap(), before);
 }
 
 /// Unknown quota supplies a notice, and affirmative quota limits still stop the candidate.
@@ -118,6 +276,32 @@ fn dry_tick_falls_back_to_wsl_memory_on_a_failed_probe() {
         row["notices"][0],
         "windows_ram_live_probe: powershell.exe: command failed"
     );
+}
+
+/// The live path reaches fake spawn after a failed Windows probe with sufficient WSL RAM.
+#[test]
+fn live_tick_can_launch_after_the_windows_probe_fails() {
+    let feeder = Feeder::new(HOST);
+    write_private_executable(feeder.at("bin/powershell.exe"), "#!/bin/sh\nexit 1\n");
+    let output = feeder
+        .feed_command()
+        .env("WSL_INTEROP", "fixture")
+        .env(
+            "FIXTURE_RECEIPT",
+            r#"{"status":"queued","run_id":"run-fixture"}"#,
+        )
+        .arg("--live-facts")
+        .output()
+        .unwrap();
+    let row: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success(), "{row}");
+    assert_eq!(row["decision"], "pending", "{row}");
+    assert_eq!(row["notice_counts"]["windows_ram_live_probe"], 1, "{row}");
+    assert_eq!(
+        row["capacity"]["free_ram_bytes"],
+        row["capacity"]["wsl_free_ram_bytes"]
+    );
+    assert!(feeder.at("spawns").is_file(), "{row}");
 }
 
 /// Affinity restricted to one CPU cannot shrink the kernel's CPU count used for placement.

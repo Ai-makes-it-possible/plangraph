@@ -157,6 +157,10 @@ mod proc_fixture {
             fs::write(at("rules.md"), "rules").unwrap();
             let bin = at("bin");
             fs::create_dir_all(&bin).unwrap();
+            pg_worker_core::executable_test_support::write_executable(
+                bin.join("powershell.exe"),
+                "#!/bin/sh\nexit 1\n",
+            );
             let env = Env::from([
                 ("PLANGRAPH_HOST_NAME".into(), host.into()),
                 ("PATH".into(), bin.to_string_lossy().into()),

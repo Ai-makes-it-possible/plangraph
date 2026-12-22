@@ -85,14 +85,19 @@ pub(super) fn read_powershell(env: &Env) -> Result<u64, String> {
 /// Reconstruct Windows interop for a user service without the interactive WSL environment.
 fn powershell_command(env: &Env) -> Result<Command, String> {
     let supplied = env.get("WSL_INTEROP").filter(|path| !path.is_empty());
-    let configured_exe = supplied.and_then(|_| {
-        std::env::split_paths(env.get("PATH")?)
+    let configured_exe = env.get("PATH").and_then(|path| {
+        std::env::split_paths(path)
             .map(|path| path.join("powershell.exe"))
             .find(|path| path.is_file())
     });
-    let exe = configured_exe.as_deref().unwrap_or_else(|| {
-        Path::new("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
-    });
+    if let Some(exe) = configured_exe {
+        let mut command = Command::new(exe);
+        if let Some(path) = supplied {
+            command.env("WSL_INTEROP", path);
+        }
+        return Ok(command);
+    }
+    let exe = Path::new("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe");
     let interop = if let Some(path) = supplied {
         path.into()
     } else {
@@ -171,6 +176,19 @@ mod tests {
     use std::cell::Cell;
 
     const GB: u64 = 1_000_000_000;
+
+    /// A configured executable wins even if the unit has no interactive interop variable.
+    #[test]
+    fn configured_powershell_precedes_the_stock_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("powershell.exe");
+        fs::write(&fake, "fixture").unwrap();
+        let env = Env::from([("PATH".into(), dir.path().to_string_lossy().into_owned())]);
+        assert_eq!(
+            powershell_command(&env).unwrap().get_program(),
+            fake.as_os_str()
+        );
+    }
 
     /// Services ignore dead files and connected clients when locating the interop listener.
     #[test]

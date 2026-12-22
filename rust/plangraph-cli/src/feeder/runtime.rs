@@ -170,7 +170,11 @@ fn decide(
             .map_err(|_| "invalid host facts")?;
         (sample, None, None)
     };
-    let (outcome, windows) = sources::facts(
+    let sources::TickFacts {
+        outcome,
+        windows,
+        floor_reading,
+    } = sources::facts(
         env,
         &o.repo,
         sample,
@@ -231,9 +235,20 @@ fn decide(
             stale_quota.unwrap_or_else(|| "quota_stale: no usable local Codex observation".into()),
         );
     }
-    let booked_until = quota::booked::active_until(home, now);
+    let booked_until = match quota::booked::active_until(home, env, now) {
+        Ok(until) => until,
+        Err(error) => {
+            notices.insert(
+                "quota_booking_unreadable",
+                format!("quota_booking_unreadable: {error}"),
+            );
+            None
+        }
+    };
     let mut reasons = refusals(&facts, &policy, None);
-    if booked_until.is_some() && !reasons.iter().any(|reason| reason == "provider_quota") {
+    if (booked_until.is_some() || floor_reading.is_some_and(|q| q <= policy.quota_floor_percent))
+        && !reasons.iter().any(|reason| reason == "provider_quota")
+    {
         reasons.push("provider_quota".into());
     }
     if let Some((reason, factor)) = reasons
@@ -276,14 +291,12 @@ fn decide(
         // Every tick row names its host so the decision log line stands alone.
         row["host"] = json!(facts.host);
         row["notices"] = json!(notices.values().collect::<Vec<_>>());
-        row["notice_counts"] = json!(notices
-            .keys()
-            .map(|kind| (*kind, 1))
-            .collect::<BTreeMap<_, _>>());
+        row["notice_kinds"] = json!(notices.keys().collect::<Vec<_>>());
         row["limits"] = json!({
             "configured_writer_cap": configured_cap,
             "provider_quota_remaining_percent": facts.quota_remaining_percent,
             "provider_quota_floor_percent": policy.quota_floor_percent,
+            "provider_quota_lowest_fresh_window_percent": floor_reading,
             "provider_limit_until": booked_until,
             "landing_backlog": backlog,
         });

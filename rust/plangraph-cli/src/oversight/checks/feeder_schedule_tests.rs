@@ -27,6 +27,38 @@ fn check(id: &str, probe: &FakeProbe, now: i64, prior: Value) -> Observation {
     .unwrap()
 }
 
+/// Oversight raises and clears a notice alarm from persistent counters and timing.
+#[test]
+fn feeder_notice_alarms_at_twenty_four_hours_only_for_current_streaks() {
+    let mut probe = FakeProbe::default();
+    let path = format!("{HOME}/.local/state/plangraph/feeder/notices.json");
+    let now = 100_000;
+    let sample = |since, last_seen| {
+        serde_json::json!({
+            "fixture": {"quota_stale": {"count":721,"since":since,"last_seen":last_seen}},
+            "other-worker": {"windows_ram_live_probe": {"count":4,"since":now-120,"last_seen":now}}
+        })
+        .to_string()
+    };
+    probe.file(&path, 7, now, sample(Some(now - 86_399), now));
+    assert!(check("feeder.notice", &probe, now, Value::Null)
+        .signals
+        .is_empty());
+    probe.file(&path, 7, now, sample(Some(now - 86_400), now));
+    let observed = check("feeder.notice", &probe, now, Value::Null);
+    assert_eq!(observed.signals.len(), 1);
+    assert_eq!(observed.signals[0].subject, "fixture:quota_stale");
+    assert_eq!(observed.signals[0].evidence["count"], 721);
+    probe.file(&path, 7, now, sample(None, now));
+    assert!(check("feeder.notice", &probe, now, Value::Null)
+        .signals
+        .is_empty());
+    probe.file(&path, 7, now, sample(Some(now - 90_000), now - 1801));
+    assert!(check("feeder.notice", &probe, now, Value::Null)
+        .signals
+        .is_empty());
+}
+
 #[test]
 fn feeder_error_requires_the_error_flag_even_for_a_routine_reason() {
     let mut probe = FakeProbe::default();
