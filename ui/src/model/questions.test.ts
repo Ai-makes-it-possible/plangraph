@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import type { Answer } from "@/data/owner"
 import { readPlan } from "@/data/plan"
-import { answerable, questionsOf, sections } from "./questions"
+import { answerable, questionsOf, sections, unanswered } from "./questions"
 
 const NOW = Date.parse("2030-01-10T12:00:00Z")
 const options = [
@@ -155,5 +155,32 @@ describe("what a question lacks to be ready", () => {
     // Any other value of the field is not a yes, and the line does not stand in for it.
     expect(multiple({ choices: { ...choices, multiple: "yes" }, description: parts("Several answers: yes") })).toBe(false)
     expect(multiple({ choices: { ...choices, multiple: null }, description: parts("Several answers: yes") })).toBe(true)
+  })
+})
+
+describe("what happens without an answer", () => {
+  const says = (over: Record<string, unknown>, lines: string[] = [], known = true) =>
+    unanswered(list([item("Q", "open", { ...ready, choices: { ...choices, ...over }, description: parts(...lines) })])[0]!, known, NOW)
+
+  test("the default, with the day until which an answer counts", () => {
+    expect(says({ deadline: "2030-01-10" })).toEqual({ sentence: "Without your answer by 2030-01-10: Blue.", short: "No answer by 2030-01-10: Blue" })
+    expect(says({})).toEqual({ sentence: "Without your answer: Blue.", short: "No answer: Blue" })
+  })
+
+  test("after the day it says what was taken, but only once it is known that no answer came", () => {
+    expect(says({ deadline: "2030-01-09" })).toEqual({
+      sentence: "No answer came by 2030-01-09, so this was taken: Blue. You can still change it.",
+      short: "Taken after 2030-01-09: Blue",
+    })
+    expect(says({ deadline: "2030-01-09" }, [], false)?.sentence).toBe("Without your answer by 2030-01-09: Blue.")
+  })
+
+  test("the reason for no default, and nothing where there is neither", () => {
+    const waits = { sentence: "Without your answer this waits: both work.", short: "No answer: it waits" }
+    expect(says({ default: null }, ["No default: both work."])).toEqual(waits)
+    // A default that is no option counts as missing.
+    expect(says({ default: "z", deadline: "2030-01-09" }, ["No default: both work."])).toEqual(waits)
+    expect(says({ default: "z" })).toBeNull()
+    expect(says({ default: null, deadline: "2030-01-09" })).toBeNull()
   })
 })

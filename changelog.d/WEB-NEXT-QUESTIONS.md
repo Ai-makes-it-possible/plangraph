@@ -2,3 +2,4 @@
 - **WEB-NEXT-QUESTIONS:** A question that lacks options with their consequences, a recommendation or the reason for none, what it blocks, a reference or a current reading stands folded under "Not ready to answer" with what is missing, and is not counted in the menu.
 - **WEB-NEXT-QUESTIONS:** The mark "waits for the owner" on the Now page and in the item details leads to the question.
 - **WEB-NEXT-QUESTIONS:** An answer to a question that has changed meanwhile is not stored; the page shows the question as it is now and asks to read it again.
+- **WEB-NEXT-QUESTIONS:** Every question says what happens without an answer: which choice is taken and by which day, or that the work waits and why.
