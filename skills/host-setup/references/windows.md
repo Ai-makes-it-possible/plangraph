@@ -196,9 +196,9 @@ Formatting is NOT AUTOMATED YET (plangraph:AUTOOS-OUT-S6-INSTALLER). In the admi
 on which `sudo wipefs -n` exits 0 and prints nothing; on any other answer stop. Then `wsl --unmount <img>`. An existing
 image is never formatted: when the block below finds no ext4 in it, it is incomplete, so report it and leave it.
 
-Then mount it and register the mount task (admin). The block looks at what is mounted before it trusts the task, and
-mounts the image itself, then keeps the UUID of its file system in `<img>.uuid`. A disk on `/mnt/wsl/pgwork` with another
-UUID, without the task or without `discard` makes it stop: unmount that one (`wsl --unmount <its image>`) when no work runs, and repeat. Not tested.
+Then mount it and register the mount task (admin). The block looks at what is mounted before it trusts the task, mounts the
+image itself and keeps the UUID of its file system in `<img>.uuid`. A disk on `/mnt/wsl/pgwork` with another UUID, without
+the task or without `discard` makes it stop: unmount it (`wsl --unmount <its image>`) when no work runs, repeat. Not tested.
 
 ```powershell
 & {
@@ -215,9 +215,10 @@ if ($live) {
   if ($same -and $known -and $live -match '^ext4 +[0-9a-f-]{36} .*\bdiscard\b') { "mounted from $img, as the task does"; return }
   throw "a disk is on /mnt/wsl/pgwork: unmount it when no work runs, then repeat"
 }
-wsl --mount --vhd $img --name pgwork --options discard
-if ($LASTEXITCODE -ne 0 -or (& $fs) -notmatch '^ext4 +[0-9a-f-]{36} .*\bdiscard\b') { throw "$img is not mounted as ext4 with discard" }
-(-split (& $fs))[1] | Set-Content -Encoding ascii "$img.uuid"
+wsl --mount --vhd $img --name pgwork --options discard; if ($LASTEXITCODE -ne 0) { throw "wsl --mount $img failed" }
+$uuid = if ((& $fs) -match '^ext4 +([0-9a-f-]{36}) .*\bdiscard\b') { $Matches[1] }   # one reading
+if (-not $uuid) { throw "$img is not mounted as ext4 with discard" }
+$uuid | Set-Content -Encoding ascii "$img.uuid"
 if ($same) { "mounted again, task kept"; return }
 $a = New-ScheduledTaskAction -Execute "wsl.exe" -Argument $arg
 $t = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
@@ -321,10 +322,8 @@ skip W4 and W6 and take the way in over Ubuntu (Shared machine, rule 7).
 its `*.pub` file. It is a public key, not a secret; the private key never leaves the controller.
 
 Check (skip when all pass): the proof at the end passes from the controller; in the admin PowerShell
-`& "$env:SystemRoot\System32\OpenSSH\sshd.exe" -T -C "user=<windows-user in lower case>,host=fleet,addr=<controller-address>"`
-(with `Match` blocks applied) prints `passwordauthentication no` and `authenticationmethods publickey`;
 `(Get-NetFirewallRule -Name OpenSSH-Server-In-TCP).Enabled` prints `True` and that rule, piped to
-`Get-NetFirewallInterfaceFilter`, has `InterfaceAlias` `Tailscale`. Not tested.
+`Get-NetFirewallInterfaceFilter`, has `InterfaceAlias` `Tailscale`. Not tested. A native Linux host: linux.md L1b.
 
 Paste the block as a whole. Any error stops it before `sshd` starts. The order matters: the
 firewall rule is limited to the tailnet and login is key-only before the first start.
@@ -332,8 +331,8 @@ firewall rule is limited to the tailnet and login is key-only before the first s
 ```powershell
 & {
 $ErrorActionPreference = "Stop"
-$key = "<controller-public-key>"; $from = "<controller-address>"
-if ($key -notmatch '^(ssh-|ecdsa-)' -or $from -notmatch '\d') { throw "put the controller's public key line and address into `$key and `$from" }
+$key = "<controller-public-key>"
+if ($key -notmatch '^(ssh-|ecdsa-)') { throw "put the controller's public key line into `$key" }
 $user = $env:USERNAME.ToLower()
 if (-not (Get-NetAdapter -Name "Tailscale" -ErrorAction SilentlyContinue)) { throw "no network adapter named Tailscale: do W4 first" }
 Get-WindowsCapability -Online -Name OpenSSH.Server* | Add-WindowsCapability -Online | Out-Null
@@ -369,9 +368,9 @@ if ($LASTEXITCODE -ne 0) { throw "icacls failed on the key file: sshd was not st
 if ($LASTEXITCODE -ne 0) { throw "ssh-keygen failed: sshd was not started" }
 & "$bin\sshd.exe" -t
 if ($LASTEXITCODE -ne 0) { throw "sshd_config is invalid: sshd was not started" }
-$eff = & "$bin\sshd.exe" -T -C "user=$user,host=fleet,addr=$from"   # Match blocks applied
+$eff = & "$bin\sshd.exe" -T
 if (@($eff -match '^(passwordauthentication no|authenticationmethods publickey)$').Count -ne 2) {
-  throw "a Match block allows other logins: fix it, sshd was not (re)started" }
+  throw "the configuration allows other logins: fix it, sshd was not (re)started" }
 Set-Service sshd -StartupType Automatic
 Restart-Service sshd
 & "$bin\ssh-keygen.exe" -lf "$dir\ssh_host_ed25519_key.pub"
@@ -388,8 +387,8 @@ cat "$f" >> ~/.ssh/known_hosts; rm -f "$f"                                  # on
 ```
 
 Proof, from the controller: `ssh -o BatchMode=yes <windows-user>@<address> "wsl -d Ubuntu-24.04 --exec id -un"` prints
-`<fleet-user>`. Fails: `Permission denied` means the account is not an administrator or `AllowUsers` names another one.
-A native Linux host: linux.md L1b.
+`<fleet-user>` (`Permission denied`: not an administrator, or `AllowUsers` names another one), and the password login of
+linux.md L1b to `<windows-user>@<address>` is refused (else `Stop-Service sshd; Set-Service sshd -StartupType Disabled`).
 
 ## W6b Two Tailscale clients: packet rules (Windows and Ubuntu both run it)
 
@@ -476,13 +475,13 @@ to the steps above; where it differs, it wins.
 7. **The way in is over Ubuntu.** Windows SSH (W6) is only the second choice. Run Tailscale and the SSH server inside
    the distribution, with systemd on (W5): linux.md L1b, then W6b when Windows runs Tailscale too (tailscale sign-in
    and the key wait for rule 6). The host is then registered like a native Linux host (register.md R1 to R3):
-   `ssh_target` is `<fleet-user>@<tailnet address of the distribution>`, no `wsl_distro`, host roles `worker wsl`. Read back: the L1b check passes inside Ubuntu, and
+   `ssh_target` is `<fleet-user>@<tailnet address of the distribution>`, no `wsl_distro`, host roles `worker wsl`. Read back: the L1b check passes, and
    from the controller `ssh -o BatchMode=yes <fleet-user>@<tailnet address> true` exits 0. W4 and W6 are then skipped.
 8. **Tailscale on Windows serves every account** of the computer. Where it is installed, offer the owner two outbound
    block rules for the other accounts (admin, only with a yes; services stay exempt, so Tailscale and DNS keep working;
    local admins can remove the rules). The two ranges are the ones in the Tailscale documentation (IP address pool).
-   The block replaces both rules, so no old user filter stays. Done when both show `Enabled`, `Block`, `Outbound` and the
-   user filter names the SID that `whoami /user` prints. Not tested from another account.
+   The block adds both rules under new names, reads them back (`Enabled`, `Block`, `Outbound`, the owner's SID in the
+   user filter) and only then removes the old ones. Done when it ends without an error. Not tested.
 
 ```powershell
 & {
@@ -490,10 +489,12 @@ $ErrorActionPreference = "Stop"
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value   # the owner's account (top of this file)
 $who = "D:(D;;CC;;;$sid)(D;;CC;;;SY)(D;;CC;;;LS)(D;;CC;;;NS)(D;;CC;;;SU)(A;;CC;;;BU)(A;;CC;;;AU)"
 $common = @{ Group = 'Tailscale owner only'; Direction = 'Outbound'; Action = 'Block'; Profile = 'Any'; LocalUser = $who }
-Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop
-New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Adapter' -DisplayName 'Tailscale: block other users (adapter)' -InterfaceAlias 'Tailscale' -ErrorAction Stop
-New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Address' -DisplayName 'Tailscale: block other users (addresses)' -RemoteAddress '<tailnet IPv4 range>','<tailnet IPv6 range>' -ErrorAction Stop
-Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Format-Table Name, Enabled, Action, Direction   # two rows
-Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Get-NetFirewallSecurityFilter | Format-List LocalUser
+$run = Get-Date -Format yyyyMMddHHmmss
+New-NetFirewallRule @common -Name "TailscaleOwnerOnly-Adapter-$run" -DisplayName 'Tailscale: block other users (adapter)' -InterfaceAlias 'Tailscale' | Out-Null
+New-NetFirewallRule @common -Name "TailscaleOwnerOnly-Address-$run" -DisplayName 'Tailscale: block other users (addresses)' -RemoteAddress '<tailnet IPv4 range>','<tailnet IPv6 range>' | Out-Null
+$ok = @(Get-NetFirewallRule -Name "TailscaleOwnerOnly-*-$run" | Where-Object {
+  "$($_.Enabled) $($_.Action) $($_.Direction)" -eq 'True Block Outbound' -and ($_ | Get-NetFirewallSecurityFilter).LocalUser -like "*$sid*" })
+if ($ok.Count -ne 2) { throw "the new rules do not read back: the old ones stay" }
+Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Where-Object Name -notlike "*-$run" | Remove-NetFirewallRule
 }
 ```

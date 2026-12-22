@@ -37,11 +37,10 @@ Fails: a held `dpkg` lock means unattended upgrades run; wait. Docker is optiona
 Check: `tailscale status` shows the controller; `systemctl is-enabled ssh.service` prints `enabled`;
 `systemctl is-active ssh.service ssh.socket` prints `active`, then `inactive`; `systemctl show ssh.service -p Restart
 -p RestartUSec -p StartLimitIntervalUSec -p RestartPreventExitStatus` prints `Restart=on-failure`, `RestartUSec=5s`,
-`StartLimitIntervalUSec=0` (no start limit) and an empty `RestartPreventExitStatus=`;
-`sudo sshd -T -C user=<fleet-user>,host=fleet,addr=<controller-address>` (with `Match` blocks applied) prints
-`passwordauthentication no`, `permitrootlogin no`, `authenticationmethods publickey`, `allowusers <fleet-user>`,
-`listenaddress <tailnet address>:22`; `sudo ss -tlnH 'sport = :22'` lists that address only; `sudo ufw status` shows
-`Status: active` and `22/tcp on tailscale0`. Tailscale first, if no controller shows (operator signs in):
+`StartLimitIntervalUSec=0` (no start limit) and an empty `RestartPreventExitStatus=`; `sudo sshd -T` prints
+`permitrootlogin no`, `allowusers <fleet-user>`, `listenaddress <tailnet address>:22`; `sudo ss -tlnH 'sport = :22'` lists
+that address only; `sudo ufw status` shows `Status: active` and `22/tcp on tailscale0`; the password login at the end of
+this section is refused. Tailscale first, if no controller shows (operator signs in):
 
 ```sh
 command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
@@ -57,9 +56,8 @@ masked until the checks pass. `ufw` denies all other incoming connections too. T
 ```sh
 (
 set -eu
-key='<controller-public-key>'; from='<controller-address>'
+key='<controller-public-key>'
 case "$key" in ssh-*|ecdsa-*) ;; *) echo "set key to the controller's public key line" >&2; exit 1 ;; esac
-case "$from" in *[0-9]*) ;; *) echo "set from to the controller's tailnet address" >&2; exit 1 ;; esac
 sudo apt-get install -y -q ufw
 sudo ufw allow in on tailscale0 to any port 22 proto tcp
 sudo ufw --force enable
@@ -76,10 +74,10 @@ dpkg -s openssh-server >/dev/null 2>&1 || sudo systemctl mask ssh.service ssh.so
 sudo apt-get install -y -q openssh-server
 sudo install -d -m 0755 /run/sshd
 sudo sshd -t
-eff=$(sudo sshd -T -C "user=$USER,host=fleet,addr=$from")   # as for the controller's login, Match blocks applied
+eff=$(sudo sshd -T)
 printf '%s\n' "$eff" | grep -Ei '^(passwordauthentication|permitrootlogin|authenticationmethods|allowusers|listenaddress) '
 [ "$(printf '%s\n' "$eff" | grep -cxE 'passwordauthentication no|authenticationmethods publickey')" = 2 ] ||
-  { echo "a Match block allows other logins: fix it, sshd stays as it was" >&2; exit 1; }
+  { echo "the configuration allows other logins: fix it, sshd stays as it was" >&2; exit 1; }
 sudo systemctl unmask ssh.service ssh.socket
 sudo systemctl daemon-reload
 sudo systemctl disable --now ssh.socket || true
@@ -91,8 +89,10 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 )
 ```
 
-The controller records this host key as in windows.md W6, then `ssh -o BatchMode=yes <fleet-user>@<address> true`
-passes. When Windows runs Tailscale too, then apply the packet rules of windows.md W6b.
+The controller records this host key as in windows.md W6, then `ssh -o BatchMode=yes <fleet-user>@<address> true` passes
+and a password login is refused: `ssh -o BatchMode=yes -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive
+<fleet-user>@<address> true` must print `Permission denied (publickey).` (else `sudo systemctl disable --now ssh.service
+ssh.socket` and report). When Windows runs Tailscale too, then apply the packet rules of windows.md W6b.
 
 ## L2 toolchains
 
@@ -299,14 +299,14 @@ Fails: out of memory means too many jobs; repeat with `CARGO_BUILD_JOBS=4`.
 ## L6 Python environment
 
 The spawner and the readiness probe still import the checkout's Python sources.
-Check, in `~/code/plangraph`: `PYTHONPATH=src .venv/bin/python -c 'import plangraph, pytest, xdist'`.
+Check, in `~/code/plangraph`: the last two commands of this block pass, the first naming `pytest-xdist`.
 
 ```bash
 cd "$HOME/code/plangraph"
 [ -x .venv/bin/python ] || uv venv --seed .venv
 uv pip install --python .venv/bin/python --require-hashes -r requirements-ci.txt
-.venv/bin/python -c 'import pytest, xdist; print("python ok")' &&
-PYTHONPATH=src .venv/bin/python -c 'import plangraph; print("spawner sources ok")'
+.venv/bin/python -m pytest -VV 2>&1 | grep pytest-xdist &&
+PYTHONPATH=src .venv/bin/python -m plangraph.spawner.cli --help >/dev/null && echo "spawner sources ok"
 ```
 
 ## L7 configuration
@@ -346,7 +346,7 @@ the `plangraph-ssh` lines go above it; readiness refuses Ubuntu's umask 0002, so
 set -eu
 umask 022
 prepend() {  # file: stdin goes above its content; a link stays, its target is replaced
-  t=$(readlink -f "$1"); [ -e "$t" ] || : > "$t"
+  t=$(readlink -f "$1"); [ -e "$t" ] || : >> "$t"
   [ "$(stat -c '%h %u' "$t")" = "1 $(id -u)" ] ||   # a rename would break a hard link or change the owner
     { echo "$t has a hard link or another owner: add the lines at its top in place, then run again" >&2; exit 1; }
   new=$(mktemp "$t.XXXXXX"); cp -p "$t" "$new"   # keeps mode, group and ACL
@@ -394,12 +394,12 @@ min_free_gb = 20
 [checkouts]
 plangraph = "\$HOME/code/plangraph"
 TOML
-mv "$t" "$p"   # a full disk leaves no half profile
+ln "$t" "$p"; rm "$t"   # ln never replaces; a full disk leaves no half profile
 fi
 plangraph host-sync --install-host-profile ~/.config/plangraph/host-profile.toml
 plangraph host-sync --install-env disk-hygiene
 pins=$HOME/.config/plangraph/pins.json   # pg-disk-hygiene fails without it
-[ -e "$pins" ] || [ -L "$pins" ] || { t=$(mktemp "$pins.XXXXXX"); echo '[]' > "$t"; mv "$t" "$pins"; }   # mode 0600
+[ -e "$pins" ] || [ -L "$pins" ] || { t=$(mktemp "$pins.XXXXXX"); echo '[]' > "$t"; ln "$t" "$pins"; rm "$t"; }   # mode 0600
 plangraph host-sync --install-env worktree-sweep
 set -a; . ~/.config/plangraph/host-profile.env; set +a
 CARGO_TARGET_DIR=$(pg-spawnd host build-target | jq -er --arg m "$WORK_ROOT" \
@@ -495,6 +495,6 @@ The GitHub sign-in is in L4, Tailscale in L1b. Proof: the four checks pass. If r
 ## Test record
 
 Earlier forms of L1 to L7 ran in containers; L1b, the L4 image (drive set by hand), the release install, both hook
-steps and R5 ran on one WSL host. Not tested: a computer restart, the L1b retry drop-in, `Match` and listener checks,
-`tailscale set`, the L4 drive lookup, mount guards and `discard` steps, the pins file, the L7 startup-file block on a
+steps and R5 ran on one WSL host. Not tested: a computer restart, the L1b retry drop-in, listener and password-refusal checks,
+`tailscale set`, the L4 drive lookup, mount guards and `discard` steps, the pins file and hygiene check, the L7 startup-file block on a
 host, the current Codex config step, `agy`, `herdr`, `muse`.

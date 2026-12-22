@@ -62,6 +62,10 @@ The PR #868 slices share the CLI declaration, command dispatch, CLI tests and co
 
 The docs-map row denotes the content-derived mapping file. Resolve its canonical path from the new source rule and freeze the exact path in the dispatch card when the source grouping is settled.
 
+## Carried from skills/host-setup
+
+- A regression check for the W3b work-disk step (`skills/host-setup/references/windows.md`), untested today: it must fail when a different ext4 image with `discard` is mounted on `/mnt/wsl/pgwork`, and write no `<img>.uuid` when no UUID is read.
+
 ## Questions
 
 - Q1. Which findings export supplies the four bodies? Default: attach the original bodies before dispatch and bind them to failing assertions. Option B: obtain owner-approved substitute evidence if the archive cannot be recovered.
