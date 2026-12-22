@@ -1,0 +1,99 @@
+import { Activity, FolderKanban, GitPullRequest } from "lucide-react"
+import { Fragment, type ReactNode } from "react"
+import { hrefOf, type Route } from "@/lib/route"
+import { Stamp } from "./Stamp"
+
+export interface Crumb {
+  label: string
+  /** Shown small behind a plain title. */
+  key?: string
+  tooltip?: string
+  /** The last part of the path has none. */
+  route?: Route
+}
+
+const PAGES = [
+  { label: "Projects", route: { page: "projects" }, icon: FolderKanban },
+  { label: "Now", route: { page: "now" }, icon: Activity },
+  { label: "Pull requests", route: { page: "pulls" }, icon: GitPullRequest },
+] as const
+
+function PageLinks({ current, className, link }: { current: Route["page"]; className: string; link: string }) {
+  const active = current === "project" || current === "item" ? "projects" : current
+  return (
+    <nav aria-label="Pages" className={className}>
+      {PAGES.map(({ label, route, icon: Icon }) => (
+        <a
+          key={label}
+          href={hrefOf(route)}
+          aria-current={active === route.page ? "page" : undefined}
+          className={`${link} rounded-lg font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-muted aria-[current=page]:text-foreground`}
+        >
+          <Icon className="size-4 shrink-0 max-sm:size-5" aria-hidden />
+          {label}
+        </a>
+      ))}
+    </nav>
+  )
+}
+
+function CrumbText({ crumb }: { crumb: Crumb }) {
+  return (
+    <>
+      <span className="truncate">{crumb.label}</span>
+      {crumb.key && <span className="ml-1.5 shrink-0 font-mono text-xs font-normal text-muted-foreground">{crumb.key}</span>}
+    </>
+  )
+}
+
+export function Shell({
+  route,
+  path,
+  generated,
+  headSeq,
+  search,
+  children,
+}: {
+  route: Route
+  path: Crumb[]
+  generated: string | null
+  headSeq: number | null
+  search: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div className="flex h-dvh flex-col">
+      <header className="flex items-center gap-2 border-b bg-card px-3 py-2 sm:gap-3 sm:px-4">
+        <PageLinks current={route.page} className="flex gap-1 max-sm:hidden" link="flex h-10 items-center gap-1.5 px-3 text-sm" />
+        {search}
+        <Stamp generated={generated} headSeq={headSeq} />
+      </header>
+      <nav aria-label="Path" data-testid="path" className="flex min-w-0 items-center gap-1 overflow-x-auto border-b px-3 text-sm sm:px-4">
+        {path.map((crumb, i) => (
+          <Fragment key={i}>
+            {i > 0 && <span className="text-muted-foreground" aria-hidden>›</span>}
+            {crumb.route ? (
+              <a
+                href={hrefOf(crumb.route)}
+                title={crumb.tooltip}
+                className="flex h-10 max-w-80 min-w-10 shrink-0 items-center rounded-md px-1 text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <CrumbText crumb={crumb} />
+              </a>
+            ) : (
+              <span aria-current="location" title={crumb.tooltip} className="flex h-10 min-w-0 items-center px-1 font-semibold">
+                <CrumbText crumb={crumb} />
+              </span>
+            )}
+          </Fragment>
+        ))}
+      </nav>
+      <main className="relative min-h-0 flex-1 overflow-auto">{children}</main>
+      <PageLinks
+        current={route.page}
+        className="grid grid-cols-3 gap-1 border-t bg-card px-2 py-1 sm:hidden"
+        link="flex h-12 flex-col items-center justify-center gap-0.5 text-xs"
+      />
+    </div>
+  )
+}
