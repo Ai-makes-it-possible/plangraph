@@ -119,6 +119,13 @@ fn restart(checkout: &Path, config: &Path, migration_dsn: &Path) -> Result<(), S
     };
     checked(migrate()?.arg("--dry-run"), "migration DSN validation")?;
     checked(&mut migrate()?, "schema migration")?;
+    // A candidate without the native step has no relation to create.
+    if checkout
+        .join(plangraph_cli::land::keeper_schema::NATIVE_PATH)
+        .is_file()
+    {
+        plangraph_cli::keeper_policy::project_spec_gate::migrate::apply(&migration_dsn, None)?;
+    }
     checked(admin()?.arg("check-schema"), "runtime schema verification")?;
     checked(
         Command::new("systemctl").args(["--user", "restart", SERVICE]),

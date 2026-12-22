@@ -13,11 +13,14 @@ use std::{
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 /// The refusal reasons of the lane guard, as they open a refusal message.
-const REASONS: [&str; 4] = [
+const REASONS: [&str; 7] = [
     "lane_unreadable",
     "lane_collision",
     "lane_too_many_keys",
     "keeper_lanes_unknown",
+    "needs_spec",
+    "spec_stale",
+    "spec_gate_unavailable",
 ];
 
 /// The stable reason a refusal message opens with, when the lane guard refused.

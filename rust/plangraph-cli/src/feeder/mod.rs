@@ -11,6 +11,8 @@ mod deadline;
 mod form;
 mod kill_switch;
 mod lanes;
+mod launch;
+pub use launch::spawn;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod receipts;
@@ -309,6 +311,18 @@ pub trait Launch {
         true
     }
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError>;
+    /// The members that may start before any claim: waiting specs are refreshed once. The
+    /// default has no Keeper gate to ask.
+    fn spec_admission(
+        &mut self,
+        keys: &[String],
+        _owner_named: bool,
+    ) -> Result<crate::spec::admission::Selection, String> {
+        Ok(crate::spec::admission::Selection {
+            start: keys.to_vec(),
+            ..Default::default()
+        })
+    }
     fn start(
         &mut self,
         card: &Value,
@@ -346,27 +360,6 @@ pub trait Launch {
         _batch: &[String],
     ) -> Result<Option<String>, String> {
         Ok(None)
-    }
-}
-pub fn spawn(card: &Value, brief: &str, claim: &mut impl Launch) -> Result<Value, SpawnError> {
-    let key = card["item_key"]
-        .as_str()
-        .ok_or_else(|| SpawnError::Start("card missing item_key".into()))?;
-    let epoch = claim.claim(key).map_err(SpawnError::Claim)?;
-    let claims = BTreeMap::from([(key.to_owned(), epoch)]);
-    match claim.start_with_ownership(card, brief, &claims) {
-        Ok(run) => Ok(run),
-        Err((e, true)) => Err(SpawnError::Start(format!(
-            "spawn outcome uncertain; claims retained: {e}"
-        ))),
-        Err((e, false)) => match claim.release(key, epoch) {
-            Ok(()) => Err(SpawnError::Start(format!(
-                "spawn failed; claim released: {e}"
-            ))),
-            Err(release) => Err(SpawnError::Start(format!(
-                "spawn failed: {e}; release failed: {release}"
-            ))),
-        },
     }
 }
 

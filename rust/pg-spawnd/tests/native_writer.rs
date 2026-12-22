@@ -844,3 +844,73 @@ else:
     assert_eq!(completed, expected);
     fixture.close().unwrap();
 }
+
+#[test]
+fn fresh_native_writer_checks_spec_but_same_epoch_resume_continues() {
+    let temp = tempfile::tempdir().unwrap();
+    let run = temp.path().join("state/runs/run-specgate");
+    fs::create_dir_all(&run).unwrap();
+    let (request, record) = (run.join("native-request.json"), run.join("record.json"));
+    let (token, asked) = (temp.path().join("token"), temp.path().join("asked"));
+    fs::write(&token, "fixture-token").unwrap();
+    pg_worker_core::executable_test_support::write_ready_script(
+        temp.path(),
+        "curl",
+        "#!/bin/sh\necho asked >> \"$FIXTURE_ASKED\"\nprintf '%s' \"$FIXTURE_REPLY\"\n",
+    );
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        std::iter::once(temp.path().to_owned()).chain(std::env::split_paths(&inherited)),
+    )
+    .unwrap();
+    let reply = serde_json::json!({"spec_gate":{"mode":"enforce","admit":false,
+        "code":"needs_spec","detail":"docs/specs/A.md is not on main"}});
+    let spawnd = |verb: &str, argument: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .arg(verb)
+            .arg(argument)
+            .env("HOME", temp.path())
+            .env("XDG_CONFIG_HOME", temp.path().join("config"))
+            .env("PATH", &path)
+            .env("PG_URL", "http://127.0.0.1")
+            .env("PG_TOKEN_FILE", &token)
+            .env("FIXTURE_ASKED", &asked)
+            .env("FIXTURE_REPLY", reply.to_string())
+            .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
+            .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
+            .env("PLANGRAPH_BUILD_MOUNTS", temp.path())
+            .env("PG_TEST_BUILD_MOUNT", temp.path())
+            .output()
+            .unwrap()
+    };
+    let row =
+        serde_json::json!({"repo":temp.path(), "run_id":"run-specgate", "tool_path":"/missing"});
+    let input = serde_json::json!({"record_path":record, "prompt":"brief",
+        "card":{"item_key":"plangraph:A"}, "record":row});
+    fs::write(&request, input.to_string()).unwrap();
+    let read =
+        || -> serde_json::Value { serde_json::from_slice(&fs::read(&record).unwrap()).unwrap() };
+
+    let output = spawnd("native-writer", &request);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(read()["status"], "refused");
+    assert_eq!(
+        read()["reason"],
+        "needs_spec: plangraph:A: docs/specs/A.md is not on main"
+    );
+    assert!(!run.join("worktree").exists());
+    assert_eq!(fs::read_to_string(&asked).unwrap(), "asked\n");
+
+    // The same stopped session resumes its started claim without asking the gate again.
+    let mut stopped = row.clone();
+    stopped["status"] = serde_json::json!("stopped");
+    stopped["session_id"] = serde_json::json!("fixture-session");
+    fs::write(&record, stopped.to_string()).unwrap();
+    let mut marker = stopped.clone();
+    marker["status"] = serde_json::json!("stopped");
+    fs::write(run.join("landing-stop.json"), marker.to_string()).unwrap();
+    let output = spawnd("writer-resume", &record);
+    assert_eq!(read()["landing_resume"], true, "{output:?}");
+    assert!(!read().to_string().contains("needs_spec"), "{}", read());
+    assert_eq!(fs::read_to_string(&asked).unwrap(), "asked\n");
+}

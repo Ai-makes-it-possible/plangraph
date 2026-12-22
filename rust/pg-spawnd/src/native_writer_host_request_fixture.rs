@@ -100,8 +100,10 @@ fn reviews_rendered_from_saved_writer_records_quote_only_their_own_done_lines() 
         .enumerate()
         .map(|(n, launch)| {
             // Place the feeder's review directory and claim epoch in this test's directory.
+            // The keyless-Keeper child can start only a project without an enforced spec gate.
             let place = |text: String| {
-                text.replace("/reviews", review.to_str().unwrap())
+                text.replace("plangraph:", "demo:")
+                    .replace("/reviews", review.to_str().unwrap())
                     .replace("-eN.txt", &format!("-e{}.txt", 100 + n))
             };
             let card: Value = serde_json::from_str(&place(launch["card"].to_string())).unwrap();

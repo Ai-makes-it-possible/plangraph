@@ -187,3 +187,174 @@ fn feeder_specs_reports_unreadable_and_invalid_cards_before_claim() {
         assert!(skipped[0]["reason"].as_str().unwrap().starts_with(reason));
     }
 }
+
+/// A Keeper whose spec check holds the keys ending in `held`.
+struct SpecGate;
+impl Transport for SpecGate {
+    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        assert_eq!(verb, "spec_gate?fmt=json");
+        let rows: Vec<Value> = body.unwrap()["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|key| {
+                let code = key
+                    .as_str()
+                    .unwrap()
+                    .ends_with("held")
+                    .then_some("needs_spec");
+                let detail = match key.as_str().unwrap().ends_with("old") {
+                    true => "receipt 0123abc",
+                    false => "not on main",
+                };
+                json!({"key":key,"mode":"enforce","code":code,"detail":detail})
+            })
+            .collect();
+        Ok(json!({"items":rows}))
+    }
+}
+
+/// A launcher behind the production subset rule.
+#[derive(Default)]
+struct Gated {
+    fake: Fake,
+    refreshed: Vec<Vec<String>>,
+    refuse_claim: Option<&'static str>,
+    start_error: Option<(&'static str, bool)>,
+}
+impl Launch for Gated {
+    fn claim(&mut self, key: &str) -> Result<u64, ClaimError> {
+        if self.refuse_claim == Some(key) {
+            return Err(ClaimError::Refused("item_refused:spec_stale".into()));
+        }
+        self.fake.claim(key)
+    }
+    fn spec_admission(
+        &mut self,
+        keys: &[String],
+        owner_named: bool,
+    ) -> Result<plangraph_cli::spec::admission::Selection, String> {
+        let refreshed = &mut self.refreshed;
+        plangraph_cli::spec::admission::select(&SpecGate, keys, owner_named, &mut |due| {
+            refreshed.push(due.to_vec());
+            Ok(json!({}))
+        })
+    }
+    fn start(
+        &mut self,
+        card: &Value,
+        brief: &str,
+        claims: &std::collections::BTreeMap<String, u64>,
+    ) -> Result<Value, String> {
+        self.fake.start(card, brief, claims)
+    }
+    fn start_with_ownership(
+        &mut self,
+        card: &Value,
+        brief: &str,
+        claims: &std::collections::BTreeMap<String, u64>,
+    ) -> Result<Value, (String, bool)> {
+        match self.start_error {
+            Some((error, uncertain)) => Err((error.into(), uncertain)),
+            None => self.start(card, brief, claims).map_err(|e| (e, false)),
+        }
+    }
+    fn release(&mut self, key: &str, epoch: u64) -> Result<(), String> {
+        self.fake.release(key, epoch)
+    }
+}
+
+/// One tick over related items, which share a file and therefore form one batch.
+fn gated_tick(keys: &[&str], owner_named: bool, launch: &mut Gated) -> Value {
+    let items: Vec<Value> = keys
+        .iter()
+        .enumerate()
+        .map(|(at, key)| {
+            let mut row = item(key, 100 - at as i64);
+            row["files"] = json!(["src/shared.rs"]);
+            row["owner_named"] = json!(owner_named && at == 0);
+            row
+        })
+        .collect();
+    tick(
+        &json!({"items":items}),
+        &[],
+        &facts(),
+        &Policy::default(),
+        "rules",
+        "/repo",
+        "/reviews",
+        false,
+        launch,
+    )
+}
+
+fn claimed(launch: &Gated) -> Vec<&str> {
+    launch
+        .fake
+        .calls
+        .iter()
+        .filter_map(|call| call.strip_prefix("claim "))
+        .collect()
+}
+
+#[test]
+fn feeder_preserves_spec_refusal_and_releases_unstarted_claims() {
+    // Five ready members start past one waiting member after one refresh.
+    let keys = ["p:a-1", "p:a-2", "p:a-held", "p:a-3", "p:a-4", "p:a-5"];
+    let mut launch = Gated::default();
+    let row = gated_tick(&keys, false, &mut launch);
+    assert_eq!(
+        claimed(&launch),
+        ["p:a-1", "p:a-2", "p:a-3", "p:a-4", "p:a-5"],
+        "{row}"
+    );
+    assert_eq!(launch.refreshed, [vec!["p:a-held".to_owned()]]);
+    assert_eq!(
+        row["skipped"],
+        json!([{"item_key":"p:a-held","reason":"needs_spec: not on main"}])
+    );
+
+    // A member admitted on a receipt carries its repair in the writer brief.
+    let mut launch = Gated::default();
+    gated_tick(&["p:a-old", "p:a-1"], false, &mut launch);
+    assert!(launch.fake.briefs[0].contains("plangraph spec repair --ref 0123abc p:a-old"));
+    assert!(!launch.fake.briefs[0].contains("repair --ref 0123abc p:a-1"));
+
+    // The owner named the item: the ready subset starts below the floor.
+    let mut launch = Gated::default();
+    gated_tick(&["p:a-1", "p:a-2", "p:a-held"], true, &mut launch);
+    assert_eq!(launch.fake.cards[0]["item_keys"], json!(["p:a-1", "p:a-2"]));
+
+    // Below the floor the ready member returns to ordinary selection; the waiting one stays out.
+    let mut launch = Gated::default();
+    gated_tick(&["p:a-held", "p:a-1"], false, &mut launch);
+    assert_eq!(claimed(&launch), ["p:a-1"]);
+
+    // A refusal at claim or at start leaves no unstarted claim; an uncertain start keeps it.
+    let mut launch = Gated {
+        refuse_claim: Some("p:a-2"),
+        ..Gated::default()
+    };
+    let row = gated_tick(&["p:a-1", "p:a-2"], false, &mut launch);
+    assert_eq!(row["skipped"][0]["reason"], "item_refused:spec_stale");
+    assert_eq!(
+        launch.fake.calls,
+        ["claim p:a-1", "release p:a-1 3", "claim p:a-1",]
+    );
+    for uncertain in [false, true] {
+        let mut launch = Gated {
+            start_error: Some(("needs_spec: p:a-1", uncertain)),
+            ..Gated::default()
+        };
+        let row = gated_tick(&["p:a-1"], false, &mut launch);
+        assert!(
+            row["reason"].as_str().unwrap().contains("needs_spec"),
+            "{row}"
+        );
+        assert_eq!(
+            launch.fake.calls.contains(&"release p:a-1 3".to_owned()),
+            !uncertain
+        );
+    }
+}

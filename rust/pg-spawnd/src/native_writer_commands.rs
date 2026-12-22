@@ -184,6 +184,13 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         // No disk is selected for a card that is refused: the terminal record names the sandbox.
         return refuse_card(record, &record_path, reason);
     }
+    // Only a first start asks; a saved run resumes through `resume_saved`.
+    let mut keys = crate::lane_admit::card_keys(&request["card"], None);
+    keys.sort_unstable();
+    keys.dedup();
+    if let Err(refusal) = pg_spawnd::lane_keeper::spec_admit(&keys) {
+        return refuse_card(record, &record_path, refusal.message);
+    }
     let id = record["run_id"]
         .as_str()
         .filter(|id| valid_run_id(id))

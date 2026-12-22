@@ -100,6 +100,14 @@ as the check: a silent alarm is itself a line-7 finding.
 - The feeder takes an item only with its spec: docs/specs/<ID>.md, .card.yaml with the write set
   and .tree.tsv. A batch takes an item that meets `references/item-standard.md`; the writer gets
   its files and symbols from the item and never has to look for them.
+- Read baseline claimable lanes, post-gate claimable lanes and automatically refreshable stale
+  lanes in the difference as separate per-project counts
+  (`plangraph spec claimable-counts --keeper-url URL --json` on a copy). Report missing and stale
+  specs separately, as well as measured elapsed time for one five-key refresh run. Subtract the
+  post-gate and refreshable counts from baseline. Stop rollout if the adjusted Plangraph loss
+  exceeds one third of baseline and let the overseer decide. Other projects remain on notice until
+  their counts are reviewed. Existing live claims and qualifying same-holder continuation stay
+  eligible under the existing ownership rules.
 - An item that falls short is the planning session's work before it is handed out, not the writer's.
 - A change that starts agents (launcher, feeder, policy, host setting) goes live on one host
   first until one live run there commits (rule 3.112). A dry run or a started line proves

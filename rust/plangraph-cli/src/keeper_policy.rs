@@ -6,6 +6,7 @@ mod local;
 mod merge_refresh;
 mod merge_scope;
 pub(crate) mod merged_pr_batch;
+pub mod project_spec_gate;
 mod refresh_observations;
 #[cfg(unix)]
 mod refresh_preview;

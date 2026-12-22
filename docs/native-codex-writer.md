@@ -41,6 +41,10 @@ reservation. Stale base refusals show the refresh command
 
 ## Writer lifecycle
 
+The first start of a native writer asks Keeper's
+[spec claim gate](spec-tools.md#spec-claim-gate) for its card keys and records a
+refusal with the finding. `writer-resume` of a saved run does not ask again.
+
 The writer supervisor samples available filesystem bytes on the host at the
 worktree and any separately pinned Cargo mount. Before creating the worktree
 it samples the nearest existing ancestor. A disk-floor refusal records the

@@ -275,6 +275,15 @@ change is a `priority_set` event with `was` and `reason`. `digest` carries `prio
 items per level) and `level10_warning` when level 10 holds more open items than lanes closed in
 the last 7 days.
 
+## Spec claim gate settings
+
+`plangraph keeper-policy serve-merge-refresh` reads `spec_gate` from the Keeper
+config when it starts: a map of project to `enforce` or `notice`. A change needs
+a restart. Before enforcement is activated, run
+`plangraph spec claimable-counts --keeper-url URL --json` against a copy and hand
+the counts and the five-key refresh time to the overseer. See
+[spec tools](spec-tools.md#spec-claim-gate).
+
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch

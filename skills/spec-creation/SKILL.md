@@ -7,6 +7,17 @@ You write specs: the files a writer works from. You change only `docs/specs/` on
 The planning rules (task contract, cards) are `skills/plangraph-planning/SKILL.md` sections 3
 and 4; this skill is how a spec is made and checked.
 
+## When an item needs its spec
+
+An item can be defined or planned before its spec lands. Describe its goal, area, done criteria
+and dependencies. Keeper checks new implementation claims and first starts for lanes. A batch with
+due specs gets one automatic refresh. Start the ready members when at least five are ready or the
+owner named the item, and return waiting keys to the pool and refresh list. An old packet with
+Markdown is stale and can be repaired in that run. For unchanged design, use the receipt for up to
+24 hours unless a spec blob changes or a declared path vanishes, and carry the repaired packet in
+the implementation pull request. Changed design and keys lacking spec text require a reviewed spec
+landing first. Started work continues under the existing claim and session rules.
+
 ## Before you write
 
 1. **Reuse a reviewed spec.** Search main and every open lane first:

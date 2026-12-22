@@ -1,5 +1,7 @@
 //! Build and render the spec set for a Keeper key.
 
+pub mod admission;
+pub(crate) mod refresh;
 mod render;
 mod rows;
 mod start;
@@ -29,9 +31,15 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
             })
         }
         [verb, key, options @ ..] if verb == "render" => render::render(key, options),
+        [verb, options @ ..] if verb == "refresh" => refresh::run(env, options),
+        [verb, options @ ..] if verb == "repair" => refresh::run_repair(options),
+        [verb, options @ ..] if verb == "claimable-counts" => refresh::counts(env, options),
         _ => Err(concat!(
             "usage: plangraph spec start PROJECT:KEY PLAN_REPO PLAN_PATH [--link]\n",
-            "       plangraph spec render KEY [--head SHA] [--round N] [--findings FILE]"
+            "       plangraph spec render KEY [--head SHA] [--round N] [--findings FILE]\n",
+            "       plangraph spec refresh --batch FILE [--repo DIR] [--ref REV]\n",
+            "       plangraph spec claimable-counts --keeper-url URL --json\n",
+            "       plangraph spec repair --ref REV [--repo DIR] PROJECT:ID..."
         )
         .into()),
     };

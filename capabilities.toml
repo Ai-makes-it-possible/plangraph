@@ -337,6 +337,15 @@ documentation = "docs/spec-tools.md#start-from-a-plan"
 ["plangraph spec render"]
 documentation = "docs/spec-tools.md#validate-and-render"
 
+["plangraph spec refresh"]
+documentation = "docs/spec-tools.md#refresh-stale-specs"
+
+["plangraph spec repair"]
+documentation = "docs/spec-tools.md#carry-a-receipted-repair"
+
+["plangraph spec claimable-counts"]
+documentation = "docs/spec-tools.md#count-claimable-lanes"
+
 ["plangraph launch"]
 documentation = "docs/operations/spawner-writer-launch.md#launch-a-prepared-plan-order-part"
 

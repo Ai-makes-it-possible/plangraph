@@ -242,6 +242,16 @@ impl<T: Transport> Launch for Adapters<'_, T> {
     fn time_left(&self) -> bool {
         check_work().is_ok()
     }
+    fn spec_admission(
+        &mut self,
+        keys: &[String],
+        owner_named: bool,
+    ) -> Result<crate::spec::admission::Selection, String> {
+        let (keeper, repo) = (&self.keeper, &self.repo);
+        crate::spec::admission::select(keeper, keys, owner_named, &mut |due| {
+            crate::spec::refresh::refresh(keeper, repo, "origin/main", due, None)
+        })
+    }
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError> {
         let result = self
             .keeper

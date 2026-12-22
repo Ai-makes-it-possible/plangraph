@@ -128,3 +128,92 @@ fn no_pg_url_is_local_only() {
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("local-only"));
 }
+
+/// A lane-free `show` reply carrying `gate`.
+fn shown(gate: Value) -> String {
+    json!({"work_exists":{"lanes":[]},"spec_gate":gate}).to_string()
+}
+
+/// Run one lane admission against a Keeper that answers each key from its own reply.
+fn batch_admit(replies: &[(&str, String)], card: Value) -> Result<Value, String> {
+    let state = tempfile::tempdir().unwrap();
+    let token = state.path().join("token");
+    fs::write(&token, "fixture-token").unwrap();
+    for (key, reply) in replies {
+        fs::write(state.path().join(format!("reply-{key}")), reply).unwrap();
+    }
+    pg_worker_core::executable_test_support::write_ready_script(
+        state.path(),
+        "curl",
+        r#"#!/bin/sh
+        IFS= read -r header || exit 91
+        for arg do case "$arg" in key=*) cat "$FIXTURE_DIR/reply-${arg#key=}" || exit 22;; esac; done
+        "#,
+    );
+    lane_admit_with(state.path(), "fixture", card, |cmd| {
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let paths =
+            std::iter::once(state.path().to_owned()).chain(std::env::split_paths(&inherited));
+        cmd.env("PATH", std::env::join_paths(paths).unwrap())
+            .env("PG_URL", "http://127.0.0.1")
+            .env("PG_TOKEN_FILE", token)
+            .env("FIXTURE_DIR", state.path());
+    })
+}
+
+#[test]
+fn first_launch_refuses_each_unready_batch_member() {
+    let ready = shown(json!({"mode":"enforce","admit":true,"code":null,"detail":"current"}));
+    let held = |code: &str, detail: &str| {
+        shown(json!({"mode":"enforce","admit":false,"code":code,"detail":detail}))
+    };
+    let card = json!({"item_keys":["plangraph:READY","plangraph:HELD"],
+        "lane_override_reason":"a lane override never admits a missing spec"});
+    let pair = |reply: String| {
+        batch_admit(
+            &[
+                ("plangraph:READY", ready.clone()),
+                ("plangraph:HELD", reply),
+            ],
+            card.clone(),
+        )
+    };
+    for (code, detail) in [
+        ("needs_spec", "docs/specs/HELD.md is not on main"),
+        (
+            "spec_stale",
+            "spec_moved; changed: src/a.rs; missing: src/b.rs",
+        ),
+    ] {
+        assert_eq!(
+            pair(held(code, detail)).unwrap_err(),
+            format!("{code}: plangraph:HELD: {detail}")
+        );
+    }
+    for reply in [shown(json!({"mode":"enforce"})), "invalid JSON".into()] {
+        let error = pair(reply).unwrap_err();
+        assert!(error.starts_with("spec_gate_unavailable:"), "{error}");
+    }
+    assert!(
+        batch_admit(&[("plangraph:READY", ready.clone())], card.clone())
+            .unwrap_err()
+            .starts_with("spec_gate_unavailable:")
+    );
+
+    // Both members ready, a notice project and an older Keeper start.
+    assert!(pair(ready.clone()).is_ok());
+    assert!(pair(r#"{"work_exists":{"lanes":[]}}"#.into()).is_ok());
+    let notice = shown(json!({"mode":"notice","admit":false,"code":"needs_spec","detail":"x"}));
+    assert!(batch_admit(&[("demo:OLD", notice)], json!({"item_keys":["demo:OLD"]})).is_ok());
+}
+
+#[test]
+fn an_enforced_project_does_not_start_without_a_keeper_url() {
+    let state = tempfile::tempdir().unwrap();
+    let card = json!({"item_keys":["plangraph:ANY"]});
+    let error = super::lane_admit(state.path(), "fixture", card).unwrap_err();
+    assert_eq!(
+        error,
+        "spec_gate_unavailable: plangraph:ANY: PG_URL is unset"
+    );
+}

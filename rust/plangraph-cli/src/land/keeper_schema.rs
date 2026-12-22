@@ -17,12 +17,29 @@ use std::process::{Command, Stdio};
 /// The file whose `MIGRATIONS` registry defines the version.
 pub const SCHEMA_PATH: &str = "src/plangraph/keeper/schema_pg.py";
 
+/// The Rust file that declares the native schema step on top of the registry.
+pub const NATIVE_PATH: &str = "rust/plangraph-cli/src/keeper_policy/project_spec_gate/migrate.rs";
+
 /// The text of that file as built into this binary; only its `registry_version` function is run.
 const READER_SOURCE: &str = include_str!("../../../../src/plangraph/keeper/schema_pg.py");
 
 /// Read the schema version shipped with this binary through the registry's own reader.
 pub(crate) fn compiled_version() -> Result<u32, String> {
-    parse_latest(&|| crate::base_fresh::python_command(None), READER_SOURCE)
+    parse_latest(&|| crate::base_fresh::python_command(None), READER_SOURCE).map(|registry| {
+        registry.max(crate::keeper_policy::project_spec_gate::migrate::NATIVE_VERSION)
+    })
+}
+
+/// The version a native step file declares; 0 when the text declares none.
+fn native_version(text: &str) -> Result<u32, String> {
+    let prefix = "pub const NATIVE_VERSION: u32 = ";
+    match text.lines().find_map(|line| line.strip_prefix(prefix)) {
+        Some(value) => value
+            .trim_end_matches(';')
+            .parse()
+            .map_err(|_| "unreadable native schema version".into()),
+        None => Ok(0),
+    }
 }
 
 /// Reads `{"reader": <file text>, "text": <registry text>}` from stdin, runs `registry_version` of the first
@@ -68,16 +85,28 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
         ],
     )
     .map_err(|_| format!("{rev} is not a commit of this repository"))?;
-    let spec = format!("{rev}:{SCHEMA_PATH}");
-    if !git::run(repo, None, &["cat-file", "-e", &spec])?
-        .status
-        .success()
-    {
-        return Ok(0);
-    }
-    let text = String::from_utf8_lossy(&git::bytes(repo, &["show", &spec])?).into_owned();
-    parse_latest(python, &text)
-        .map_err(|e| format!("keeper migration version is unreadable at {rev}: {e}"))
+    let file = |path: &str| -> Result<Option<String>, String> {
+        let spec = format!("{rev}:{path}");
+        if !git::run(repo, None, &["cat-file", "-e", &spec])?
+            .status
+            .success()
+        {
+            return Ok(None);
+        }
+        Ok(Some(
+            String::from_utf8_lossy(&git::bytes(repo, &["show", &spec])?).into_owned(),
+        ))
+    };
+    let unreadable = |e| format!("keeper migration version is unreadable at {rev}: {e}");
+    let registry = match file(SCHEMA_PATH)? {
+        Some(text) => parse_latest(python, &text).map_err(unreadable)?,
+        None => 0,
+    };
+    let native = match file(NATIVE_PATH)? {
+        Some(text) => native_version(&text).map_err(unreadable)?,
+        None => 0,
+    };
+    Ok(registry.max(native))
 }
 
 /// The head version when `head` is above `base`; `None` when it is equal. A lower head is an error.

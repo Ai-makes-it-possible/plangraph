@@ -123,7 +123,12 @@ fn related_ready(
         selection::decode_task(row)?;
     }
     for item in selection::eligible(&ready, &[]).expect("validated ready response") {
-        if !keys.contains(item.key.as_str()) && selection::related(&scope(item)?, &batch) {
+        // A member the spec gate holds cannot join a writer, so it never blocks a short batch.
+        let held = item
+            .fields
+            .get("spec_gate")
+            .is_some_and(|gate| gate["mode"] == "enforce" && gate["admit"] == false);
+        if !held && !keys.contains(item.key.as_str()) && selection::related(&scope(item)?, &batch) {
             return Ok(true);
         }
     }

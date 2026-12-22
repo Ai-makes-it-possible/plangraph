@@ -2,6 +2,7 @@
 //! another host may have pushed before this checkout fetched them.
 
 use crate::lane_guard::{refuse_held, Lane, Refusal};
+use pg_worker_core::spec_gate::enforced_by_default;
 use serde_json::Value;
 use std::{
     fs,
@@ -12,7 +13,7 @@ use std::{
 };
 
 /// Reads `show` for an item key from the Keeper.
-type Fetch = Box<dyn Fn(&str) -> Result<Value, String> + Send + Sync>;
+pub(crate) type Fetch = Box<dyn Fn(&str) -> Result<Value, String> + Send + Sync>;
 
 /// The open lanes of `show`'s `work_exists.lanes`; any malformed value leaves the key unknown.
 fn lanes_of(key: &str, show: &Value) -> Result<Vec<Lane>, String> {
@@ -45,19 +46,95 @@ pub fn admit(
     if keys.is_empty() {
         return Ok(false);
     }
-    let Some(fetch) = from_env() else {
+    admit_with(from_env().as_ref(), keys, repo, override_reason)
+}
+
+/// [`admit`] over a supplied Keeper source; `None` is an unset `PG_URL`.
+pub(crate) fn admit_with(
+    fetch: Option<&Fetch>,
+    keys: &[String],
+    repo: Option<&Path>,
+    override_reason: Option<&str>,
+) -> Result<bool, Refusal> {
+    let Some(fetch) = fetch else {
+        // A missing URL is not an older Keeper: an enforcing project cannot start blind.
+        unset(keys)?;
         eprintln!("lane guard: local-only (PG_URL unset)");
         return Ok(false);
     };
     let own = repo.and_then(current_branch);
     let override_requested = override_reason.is_some_and(|reason| !reason.trim().is_empty());
-    match lanes(&fetch, keys, own.as_deref(), override_requested) {
+    match lanes(fetch, keys, own.as_deref(), override_requested) {
         Err(refusal) if override_requested && refusal.code == "lane_collision" => {
             eprintln!("lane guard: overridden {}", refusal.message);
             Ok(true)
         }
         result => result.map(|()| false),
     }
+}
+
+/// Require a current spec or started work of every key before a fresh native writer starts.
+pub fn spec_admit(keys: &[String]) -> Result<(), Refusal> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let Some(fetch) = from_env() else {
+        return unset(keys);
+    };
+    for key in keys {
+        match fetch(key) {
+            Ok(show) => spec_gate(key, &show)?,
+            Err(error) if enforced_by_default(key) => return Err(unavailable(key, &error)),
+            Err(error) => eprintln!("spec notice: {key}: gate unreadable: {error}"),
+        }
+    }
+    Ok(())
+}
+
+fn unavailable(key: &str, error: &str) -> Refusal {
+    Refusal {
+        code: "spec_gate_unavailable",
+        message: format!("spec_gate_unavailable: {key}: {error}"),
+    }
+}
+
+fn unset(keys: &[String]) -> Result<(), Refusal> {
+    keys.iter()
+        .find(|key| enforced_by_default(key))
+        .map_or(Ok(()), |key| Err(unavailable(key, "PG_URL is unset")))
+}
+
+/// Apply the gate Keeper announces on `show`. A reply without one is an older Keeper.
+fn spec_gate(key: &str, show: &Value) -> Result<(), Refusal> {
+    let Some(gate) = show.get("spec_gate") else {
+        if enforced_by_default(key) {
+            eprintln!("spec notice: {key}: Keeper announces no spec gate");
+        }
+        return Ok(());
+    };
+    let (Some(mode @ ("enforce" | "notice")), Some(admit)) =
+        (gate["mode"].as_str(), gate["admit"].as_bool())
+    else {
+        return Err(unavailable(key, "malformed spec gate reply"));
+    };
+    if admit {
+        return Ok(());
+    }
+    let code = match gate["code"].as_str() {
+        Some("needs_spec") => "needs_spec",
+        Some("spec_stale") => "spec_stale",
+        _ => "spec_gate_unavailable",
+    };
+    let detail: String = gate["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .replace(char::is_control, " ");
+    let message = format!("{code}: {key}: {detail}");
+    if mode == "notice" {
+        eprintln!("spec notice: {message}");
+        return Ok(());
+    }
+    Err(Refusal { code, message })
 }
 
 /// Only the branch checked out in the launch repository is the writer's own lane.
@@ -83,12 +160,16 @@ fn lanes(
 ) -> Result<(), Refusal> {
     let mut collision = None;
     for key in keys {
-        let remote = fetch(key)
-            .and_then(|response| lanes_of(key, &response))
-            .map_err(|error| Refusal {
-                code: "keeper_lanes_unknown",
-                message: format!("keeper_lanes_unknown: {key}: {error}"),
-            })?;
+        let unknown = |error: String| Refusal {
+            code: "keeper_lanes_unknown",
+            message: format!("keeper_lanes_unknown: {key}: {error}"),
+        };
+        let response = fetch(key).map_err(|error| match enforced_by_default(key) {
+            true => unavailable(key, &error),
+            false => unknown(error),
+        })?;
+        spec_gate(key, &response)?;
+        let remote = lanes_of(key, &response).map_err(unknown)?;
         let other: Vec<_> = remote
             .into_iter()
             .filter(|lane| {

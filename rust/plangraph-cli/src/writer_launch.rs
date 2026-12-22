@@ -1,5 +1,10 @@
 //! Repository entry point for the spawner's existing writer placement policy.
-use std::{collections::BTreeMap, ffi::OsString, path::Path, process::Stdio};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::Stdio,
+};
 
 const USAGE: &str =
     "usage: plangraph spawn-writer --card FILE --prompt-file FILE [--wait SECONDS] [--leg LEG]";
@@ -36,8 +41,10 @@ fn launch(args: &[String]) -> Result<i32, String> {
         return Err(USAGE.into());
     };
     let absolute = |path: &str| std::path::absolute(Path::new(path)).map_err(|e| e.to_string());
+    let (card, prompt) = (absolute(card)?, absolute(prompt)?);
+    let (card, prompt, _narrowed) = admit(card, prompt)?;
     let mut card_argument = OsString::from("@");
-    card_argument.push(absolute(card)?);
+    card_argument.push(card);
     let mut command = pg_worker_core::writer_families::python_command(None);
     command
         .args([
@@ -50,7 +57,7 @@ fn launch(args: &[String]) -> Result<i32, String> {
         ])
         .arg(card_argument)
         .arg("--prompt-file")
-        .arg(absolute(prompt)?)
+        .arg(prompt)
         .stdin(Stdio::null());
     for flag in ["--wait", "--leg"] {
         if let Some(value) = options.remove(flag) {
@@ -61,4 +68,38 @@ fn launch(args: &[String]) -> Result<i32, String> {
         .status()
         .map(|status| status.code().unwrap_or(1))
         .map_err(|error| format!("writer spawner unavailable: {error}"))
+}
+
+/// Refresh due specs once and launch only the admitted members; narrowed files live in the
+/// returned directory until the spawner has read them.
+fn admit(
+    card: PathBuf,
+    prompt: PathBuf,
+) -> Result<(PathBuf, PathBuf, Option<tempfile::TempDir>), String> {
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    if !env.contains_key("PG_URL") {
+        return Ok((card, prompt, None));
+    }
+    let read = |path: &Path| std::fs::read_to_string(path).map_err(|e| e.to_string());
+    // A card the launcher cannot read is left to the spawner, which names the fault.
+    let Ok(parsed) = serde_json::from_str(&read(&card)?) else {
+        return Ok((card, prompt, None));
+    };
+    let narrowed = plangraph_cli::spec::admission::admit_launch(&env, &parsed, &read(&prompt)?)?;
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let replace = |original: PathBuf, name: &str, content: Option<String>| match content {
+        Some(content) => {
+            let path = dir.path().join(name);
+            std::fs::write(&path, content).map_err(|e| e.to_string())?;
+            Ok::<_, String>(path)
+        }
+        None => Ok(original),
+    };
+    let card = replace(
+        card,
+        "card.json",
+        narrowed.card.map(|card| card.to_string()),
+    )?;
+    let prompt = replace(prompt, "prompt.txt", narrowed.prompt)?;
+    Ok((card, prompt, Some(dir)))
 }

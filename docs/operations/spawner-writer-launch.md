@@ -23,3 +23,13 @@ review. The seat card names the source checkout, base and exact head in
 the writer families recorded across the full review range. Both commands
 forward the part roster to the spawner. The caller
 can supply `--state DIR` and `--parent-session NAME`.
+
+## Spec admission
+
+With `PG_URL` set, both writer commands ask the
+[spec claim gate](../spec-tools.md#spec-claim-gate) before the spawner starts.
+They run one refresh for waiting keys, then start the ready members under the
+batch rule. The output names the started keys and each key returned to the pool.
+A narrowed launch passes a narrowed card and typed brief to the spawner; the
+files given on the command line stay as they are. A free-text brief that still
+names a returned key is refused.

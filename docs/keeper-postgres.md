@@ -165,6 +165,15 @@ the candidate schema with the runtime role through `pg admin check-schema`.
 It requests the restart only after all checks and the migration succeed. A reload, migration
 or runtime schema-check failure leaves the existing keeper process running.
 
+Native migration 31 adds `spec_gate_rows` (`kind`, `key`, `body`) to every
+Keeper schema and grants it to the roles that can update `items`.
+`plangraph keeper-restart` applies it after the registry migration, before the
+restart request. Its connection refuses DDL, so a daemon that finds no table
+refuses to start and names the command, also after a plain `admin init`. The
+rows hold the
+[spec claim gate](spec-tools.md#spec-claim-gate) confirmations, the refresh-due
+list, refresh leases and claim marks.
+
 ## Hash chain
 
 The keeper hashes canonical JSON (sorted keys, no whitespace, ASCII) over

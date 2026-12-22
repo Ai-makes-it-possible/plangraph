@@ -68,6 +68,7 @@ done
 status=200 content_type=application/json
 case "$verb" in
     ready\?*) if [ -f "$HOME/ready-status" ]; then status=$(/bin/cat "$HOME/ready-status"); fi ;;
+    spec_gate\?*) status=404 ;;
 esac
 if [ "$status" = 204 ]; then
     printf '\n204\n\n0'
@@ -77,6 +78,7 @@ body=$(
 case "$verb" in
     ready\?*) /bin/cat "$HOME/ready.json" ;;
     attempts\?*) printf '[]' ;;
+    spec_gate\?*) printf '{"error":"not_found","msg":"unknown path"}' ;;
     snapshot\?*) printf '{"items":[]}' ;;
     whoami\?*) printf '{"name":"fixture","role":"worker"}' ;;
     claim\?*)

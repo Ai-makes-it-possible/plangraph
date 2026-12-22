@@ -55,3 +55,47 @@ fn writer_brief_checks_host_lanes_and_requires_an_explicit_keeper_lane_override(
         .to_string();
     assert!(error.contains("demo:FIXTURE is held by live lane writer-fixture"));
 }
+
+#[test]
+fn external_first_launch_cannot_bypass_spec_policy() {
+    let fixture = tempfile::tempdir().unwrap();
+    let cwd = fixture.path();
+    launch_git(cwd, &["init", "-q"]);
+    launch_git(cwd, &["commit", "--allow-empty", "-qm", "fixture"]);
+    let (header, body) = include_str!("../../tests/fixtures/batch-writer-input.txt")
+        .split_once('\n')
+        .unwrap();
+    let mut input: Value = serde_json::from_str(body).unwrap();
+    input["run"]["base"] = json!("HEAD");
+    input["lane_override"] = json!("a lane override never admits a missing spec");
+    let prompt = cwd.join("prompt");
+    std::fs::write(&prompt, format!("{header}\n{input}")).unwrap();
+    let state = cwd.join("state");
+    let start = |admit: bool| {
+        external_run::fresh_prompt_with(&prompt, cwd, |repo, keys, reason| {
+            let fetch: crate::lane_keeper::Fetch = Box::new(move |_| {
+                Ok(
+                    json!({"work_exists":{"lanes":[]},"spec_gate":{"mode":"enforce",
+                    "admit":admit,"code":"spec_stale","detail":"changed: src/a.rs"}}),
+                )
+            });
+            crate::lane_launch::check_writer_lanes(
+                &state,
+                Some(repo),
+                keys,
+                reason,
+                |keys, repo, reason| {
+                    crate::lane_keeper::admit_with(Some(&fetch), keys, repo, reason)
+                },
+            )
+            .map(|_| ())
+            .map_err(|error| std::io::Error::other(error.message))
+        })
+    };
+    let error = start(false).unwrap_err().to_string();
+    assert!(
+        error.starts_with("spec_stale: ") && error.ends_with("changed: src/a.rs"),
+        "{error}"
+    );
+    start(true).unwrap();
+}

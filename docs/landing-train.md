@@ -103,6 +103,11 @@ and identifies the affected trailer. It reads local Git objects and seat records
 
 ## Deploy table and computed GO
 
+The schema version of a tree is the higher of the `schema_pg.py` registry and the
+native step `NATIVE_VERSION` in
+`rust/plangraph-cli/src/keeper_policy/project_spec_gate/migrate.rs`; the same
+`MIGRATION <version>` rule covers a rise of either.
+
 The lander and Keeper use the same Rust GO parser. Keeper requires a verifiable
 statement from the configured local binary before using a GO row to authorize
 a close. See [Keeper merge refresh readback](keeper-operations.md#merge-refresh-readback).

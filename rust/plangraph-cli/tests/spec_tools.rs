@@ -326,3 +326,16 @@ fn spec_render_rejects_invalid_rows_and_digests() {
         "{stderr}"
     );
 }
+
+#[cfg(unix)]
+#[path = "spec_gate_support/refresh.rs"]
+mod refresh_scenario;
+#[path = "spec_gate_support/mod.rs"]
+mod spec_gate_support;
+
+/// Existing Markdown with old companions is repaired under a receipt from a shallow checkout.
+#[cfg(unix)]
+#[test]
+fn refresh_existing_spec_from_a_pinned_shallow_repo() {
+    refresh_scenario::repairs_from_a_shallow_checkout();
+}

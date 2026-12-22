@@ -1,3 +1,4 @@
+use super::launch::spec_ready;
 use super::*;
 use std::fmt;
 #[derive(Debug)]
@@ -272,6 +273,12 @@ pub fn tick(
             (batch, row)
         } else {
             let mut dropped = Vec::new();
+            let (batch, repairs) = match spec_ready(batch.clone(), launch, &mut dropped) {
+                Ok(ready) => ready,
+                Err(e) => {
+                    break json!({"decision":"refused","item_key":seed.key,"reason":e,"error":true});
+                }
+            };
             let claimed = claim_batch(&batch, launch, &mut dropped);
             ready["items"]
                 .as_array_mut()
@@ -301,8 +308,11 @@ pub fn tick(
                 .iter()
                 .map(|(item, epoch)| (item.key.clone(), *epoch))
                 .collect();
-            match launch.start_with_ownership(&card, &batch_brief(&items, rules, &status), &claims)
-            {
+            let brief = crate::spec::admission::with_repairs(
+                &batch_brief(&items, rules, &status),
+                &repairs,
+            );
+            match launch.start_with_ownership(&card, &brief, &claims) {
                 Ok(run) => (items, decided(run)),
                 Err((e, true)) => {
                     let reason = format!("spawn outcome uncertain; claims retained: {e}");

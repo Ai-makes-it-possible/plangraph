@@ -193,8 +193,9 @@ impl KeeperStub {
 
     pub(super) fn verify(mut self) {
         let requests = self.stop().unwrap().unwrap();
-        assert_eq!(&requests[..2], ["lane admission", "lane admission"]);
-        verify_requests(&requests[2..]);
+        // Each of the two writers reads at lane admission and again at its first start.
+        assert_eq!(&requests[..4], ["lane admission"; 4]);
+        verify_requests(&requests[4..]);
     }
 
     fn stop(&mut self) -> Option<thread::Result<Vec<String>>> {

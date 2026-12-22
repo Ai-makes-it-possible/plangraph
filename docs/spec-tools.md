@@ -47,3 +47,88 @@ options.
 Rendering is a local check. Publication and design approval are separate
 steps. A reviewer verifies that cited decisions are still in force and
 resolves the design points before admission.
+
+## Spec claim gate
+
+A lane can be defined and planned without a spec. Keeper asks for a current spec
+on the project's protected main ref before a new implementation claim and before
+the first start of a writer. One evaluator answers every caller.
+
+| Finding | Meaning |
+| --- | --- |
+| `needs_spec` | `docs/specs/ID.md` is not on main. |
+| `spec_stale` | The Markdown exists, and the base line, card or tree is missing or old, or a declared path changed or vanished since the base commit. Changed and missing files are named. |
+| `spec_gate_unavailable` | The protected ref, the Keeper answer or `PG_URL` cannot be read. |
+
+A passing packet is confirmed for 24 hours. Within that window other code may
+move; a changed spec file or a vanished declared path ends the confirmation at
+once. A started claim of the same epoch keeps launching. The same holder can
+recover an expired lease of a started batch. Claims that are live when the gate
+is first installed count as started and keep their lease; `claimable-counts`
+lists the ones with findings.
+
+The checks run at `POST /v1/claim`, at lane admission of every spawner and
+external launch, at the first start of a native writer, in the feeder, and in
+`plangraph spawn-writer` and `plangraph launch writer`. `ready` keeps a flagged
+lane and appends `[needs spec]`, `[spec stale]` or `[spec unreadable]` to its
+title.
+
+The Keeper config holds one setting per project:
+
+```json
+{"spec_gate": {"plangraph": "enforce", "other-project": "notice"}}
+```
+
+`plangraph` enforces unless its value is `notice`. Every other project gets the
+notice and its claim passes. A lane override reason never admits a missing spec.
+
+A batch with waiting members gets one refresh. Its ready members start when at
+least five are ready or the item carries `owner_named`. Waiting keys return to
+the ready pool and stay on the refresh-due list.
+
+## Refresh stale specs
+
+```sh
+plangraph spec refresh --batch keys.json [--repo DIR] [--ref origin/main]
+```
+
+`keys.json` is a JSON list of item keys or `{"keys": [...]}`. The command needs
+`PG_URL` and `PG_TOKEN_FILE`. One run reserves the keys that no other active run
+covers, leases the three spec files of each and reports a status per key:
+
+| Status | Meaning |
+| --- | --- |
+| `current` | Nothing to repair. |
+| `receipt` | The packet is in the current form and Keeper confirmed it. `patch` carries the three files; this command writes them into `--repo` where the file still equals the refreshed one. The implementation pull request carries them. |
+| `changed_design` | A declared path vanished or the scope cannot be read. Land a reviewed spec. |
+| `needs_spec` | No Markdown spec exists. |
+| `failed` | The lease or the receipt was refused; `detail` says why. |
+
+The design counts as unchanged when no declared path vanished and the scope can
+be read from the card or the tree. Changed content under a declared path is
+confirmed by the receipt and is visible in the implementation review.
+
+## Carry a receipted repair
+
+```sh
+plangraph spec repair --ref TIP [--repo DIR] PROJECT:ID...
+```
+
+A refresh that runs during a launch writes no files. The launch adds this
+command to the writer brief for every started key that was admitted on a
+receipt. In the writer worktree it renders the three files from `TIP`, the same
+bytes Keeper confirmed, and refuses to overwrite a file that differs from `TIP`.
+It needs no Keeper access.
+
+## Count claimable lanes
+
+```sh
+plangraph spec claimable-counts --keeper-url URL --json
+```
+
+The command reads the Keeper at `URL`; aim it at a copy. Per project it reports
+`claimable_before`, `claimable_after`, `refreshable_stale`, `needs_spec`,
+`spec_stale`, `confirmed`, `refresh_due` and `live_with_findings`. `loss` is
+before minus after minus refreshable, and `stop` is true when the loss is more
+than one third of before. `five_key_refresh` is the measured time of the last
+refresh run that covered five keys.

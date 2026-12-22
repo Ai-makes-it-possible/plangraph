@@ -329,6 +329,16 @@ Implement and native writer cards with an explicit batch roster pass through
 matching as the feeder for the no-related-work exception. The spawner returns the
 admission refusal if it cannot run the CLI or verify that exception. See [writer feeder](writer-feeder.md).
 
+## Spec admission of a batch
+
+Before any claim the feeder asks the
+[spec claim gate](spec-tools.md#spec-claim-gate) for the batch. Waiting keys get
+one refresh; then the ready members start when at least five are ready or the
+item carries `owner_named`. A waiting key is reported in `skipped` with its
+finding and stays on the refresh-due list. Ready members below the floor return
+to ordinary selection. The short-batch check of the spawner does not count a row
+the gate holds as a related ready item.
+
 ## Batch brief rendering
 
 Versioned batch briefs render the item specs before the Run values block. The

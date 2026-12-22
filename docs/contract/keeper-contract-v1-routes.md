@@ -175,6 +175,28 @@ l1 or worker scoped to the project. `{key[, lease_s]}`; `lease_s` is clamped to
 (not open, or dependencies unfinished), `409 conflict` (already claimed;
 exactly one of concurrent claimers wins), `403`.
 
+With the spec claim gate installed, `claim` refuses a lane of an enforcing
+project with `needs_spec`, `spec_stale` or `spec_gate_unavailable` (409). A
+notice project gets `spec_notice` in the reply. `show` of an open or claimed lane
+carries `spec_gate` (`mode`, `admit`, `code`, `detail`), and `ready` appends the
+finding to the title of a flagged row.
+
+### `POST /v1/spec_gate`
+
+Body `{"op": ...}`; the rules are in [spec tools](../spec-tools.md#spec-claim-gate).
+Roles `l1`, `worker` and `phase-worker` use every operation; `router` uses
+`check`, `due` and `counts`. Keys are limited to the principal's projects.
+
+| `op` | Fields | Reply |
+| --- | --- | --- |
+| `check` | `keys` | `items`: `key`, `mode`, `code`, `detail`; a finding joins the refresh-due list. |
+| `reserve` | `keys` | `run`, `owned`, and `joined` keys that another active run covers. |
+| `lease` | `keys`, `run` | `paths`: the three spec files per key, purpose `spec`. |
+| `receipt` | `receipt`: `key`, `run`, `tip`, `slots`, `paths` | `confirmed` tip; needs the caller's lease and the same spec on main. |
+| `release` | `run`, `keys`, `elapsed_ms` | `released`. |
+| `due` | none | `due` findings by key. |
+| `counts` | none | `projects`, `modes`, `five_key_refresh`. |
+
 ### `POST /v1/delegate`
 The claimant. `{key, worker}` where `worker` is a worker principal scoped to the
 project (`400 validation` otherwise). `200 {key, delegate}` [Delegate].

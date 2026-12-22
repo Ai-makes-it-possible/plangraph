@@ -2,6 +2,7 @@
 pub(super) mod cache;
 mod direct;
 mod index;
+mod spec_gate;
 #[cfg(test)]
 mod tests;
 
@@ -122,7 +123,16 @@ unsafe extern "C" fn note(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let result = original.forward_preserving_error(&args, || Ok(()))?;
         if let Some(info) = &result {
-            put(py, info, "note", &lookup(py, &args.tuple_at(2)?, "note")?)?;
+            let item = args.tuple_at(2)?;
+            put(py, info, "note", &lookup(py, &item, "note")?)?;
+            if let Err(error) = spec_gate::annotate(py, &args.tuple_at(0)?, &item, info) {
+                eprintln!("keeper: spec gate unreadable: {error}");
+                let answer = serde_json::json!({
+                    "mode": "enforce", "admit": false,
+                    "code": "spec_gate_unavailable", "detail": "the Keeper gate failed",
+                });
+                put(py, info, "spec_gate", &py.json(&answer)?)?;
+            }
         }
         Ok(result)
     })

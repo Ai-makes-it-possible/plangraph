@@ -56,6 +56,21 @@ fn launch(args: &[String]) -> Result<i32, String> {
         serde_json::from_slice(&raw).map_err(|error| format!("read card: {error}"))?;
     normalize_part(&mut card)?;
     let seat = role == "review";
+    let mut prompt = prompt;
+    // Held until the spawner has read a brief that lost waiting members.
+    let mut _brief_file = None;
+    if !seat {
+        let env = std::env::vars().collect();
+        let brief = fs::read_to_string(&prompt).map_err(|error| format!("open prompt: {error}"))?;
+        let narrowed = crate::spec::admission::admit_launch(&env, &card, &brief)?;
+        card = narrowed.card.unwrap_or(card);
+        if let Some(brief) = narrowed.prompt {
+            let file = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
+            fs::write(file.path(), brief).map_err(|error| error.to_string())?;
+            prompt = file.path().to_owned();
+            _brief_file = Some(file);
+        }
+    }
     let native = !seat && card["run_kind"] == "native-codex";
     if let Some(parent) = parent {
         card["parent_session"] = json!(parent);
