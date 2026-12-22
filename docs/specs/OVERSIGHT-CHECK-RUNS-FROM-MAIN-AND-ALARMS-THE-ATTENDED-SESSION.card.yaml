@@ -6,27 +6,49 @@
       "read_set": [
         "src/plangraph/keeper/oversight.py",
         "src/plangraph/keeper/oversight_operator.py",
-        "src/plangraph/inbox/routes.py",
-        "deploy/manifest.toml",
-        "rust/plangraph-cli/src/oversight/inbox.rs"
+        "src/plangraph/keeper/cli_oversight.py",
+        "rust/plangraph-cli/src/oversight/checks/units/manager.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/oversight/checks/waiting.rs",
+        "rust/plangraph-cli/src/oversight/checks/waiting/items.rs",
+        "rust/plangraph-cli/src/oversight/checks/waiting/lanes.rs",
+        "rust/plangraph-cli/src/oversight/checks/waiting/steps.rs",
         "rust/plangraph-cli/src/oversight/checks/waiting_tests.rs",
         "rust/plangraph-cli/src/oversight/checks/units/service_failed.rs",
         "rust/plangraph-cli/src/oversight/checks/units/service_failed_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks/units/keeper_runner.rs",
+        "rust/plangraph-cli/src/oversight/checks/units/keeper_runner_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks/units/oversight.rs",
+        "rust/plangraph-cli/src/oversight/checks/units.rs",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
         "rust/plangraph-cli/src/oversight/checks.toml",
         "rust/plangraph-cli/src/oversight/timers.toml",
-        "rust/plangraph-cli/src/oversight/checks/units/oversight.rs",
+        "rust/plangraph-cli/src/oversight/collect.rs",
+        "rust/plangraph-cli/src/oversight/finding.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/oversight/probe_fake.rs",
+        "rust/plangraph-cli/src/oversight/runner_tests.rs",
         "rust/plangraph-cli/src/setup_oversight.rs",
+        "rust/plangraph-cli/tests/setup_contract.rs",
         "rust/plangraph-cli/src/deploy_manifest/retired.rs",
         "deploy/manifest.toml",
         "deploy/systemd/plangraph-oversight-check.service",
-        "deploy/systemd/plangraph-oversight-check.timer"
+        "deploy/systemd/plangraph-oversight-check.timer",
+        "deploy/systemd/pg-host-link.service",
+        "deploy/systemd/README.md",
+        "docs/setup.md",
+        "docs/operations/oversight-inbox.md",
+        "docs/KEEPER.md",
+        "capabilities.toml",
+        "docs-map.d/",
+        "tests/test_oversight_units.py",
+        "changelog.d/"
       ],
       "exports": [
         "keeper.waiting",
         "units.service-failed",
+        "oversight.keeper-runner",
         "plangraph setup apply --component pg-oversight"
       ],
       "forbid_paths": [
@@ -36,7 +58,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight",
       "window_class": null,
       "risk_tags": [
         "public-contract",

@@ -78,6 +78,9 @@ impl Transport for Http {
     fn failure_detail(&self) -> Option<String> {
         self.failure.borrow().clone()
     }
+    fn keep_failure(&self, detail: Option<String>) {
+        self.failure.replace(detail);
+    }
     fn preflight_write(&self, fact: &Envelope) -> Result<(), Error> {
         self.writer
             .as_ref()

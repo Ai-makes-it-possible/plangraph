@@ -73,14 +73,13 @@ On Linux, `plangraph setup apply --component pg-oversight` installs
 `pg-oversight.service` and its timer, enables the timer and starts the service
 once. Every minute the installed `plangraph oversight run --due` runs the due
 checks. On the keeper host the check `keeper.waiting` (every 30 minutes) reports
-the keeper's stalled, merged-open and projector alarms, questions past their
-deadline, operator items waiting over three days, and operator steps without
-probe evidence, without their wrong-host guard or holding a priority 9 item for
-a day. Its findings reach `attended-impl` and `routing`.
+the rules listed in the [oversight inbox](operations/oversight-inbox.md). Its
+findings reach `attended-impl` and `routing`.
 
-The Python `plangraph-oversight-check` unit and its digest files are retired
-(it ran a module outside the installed release and needed a driver the host
-does not have). Host-sync removes its unit files.
+The Python `plangraph-oversight-check` unit is retired (it ran a module outside
+the installed release and needed a driver the host does not have). Host-sync
+removes its unit files. No unit writes its digest files now: before a run of
+`oversight-audit`, write them by hand with `oversight-check --out-dir DIR`.
 
 The `pg define --check` compatibility entry uses the absolute native binary
 from `PLANGRAPH_KEEPER_PARSER` or the local installation, with a 30-second deadline.

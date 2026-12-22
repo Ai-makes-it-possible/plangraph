@@ -85,7 +85,8 @@ Host-sync runs `systemctl --user reset-failed` for every failed `pg-*` or
 
 Host-sync writes no site inputs. `pg-host-link`, `plangraph-prod-checkout` and
 `pg-snapshot-pull` skip (condition not met) on a host without their environment
-file or checkout instead of failing.
+file or `reader.json`. A configured host that lacks the checkout the unit runs
+from fails, and the failed-unit alarm reports it.
 
 ## 3. Paths
 

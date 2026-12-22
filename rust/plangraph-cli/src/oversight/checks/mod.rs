@@ -71,6 +71,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "keeper.health",
     "oversight.stale",
     "oversight.unit",
+    units::keeper_runner::ID,
     operational::TRAIN_AGE,
     operational::HAND_CUT,
     operational::WRITER_EARLY,
@@ -148,6 +149,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         | operational::CI_PRESSURE
         | operational::CLOSE_AGE => operational::evaluate(ctx),
         "oversight.unit" => units::oversight_health(ctx),
+        units::keeper_runner::ID => units::keeper_runner::evaluate(ctx),
         units::service_failed::ID => units::service_failed::evaluate(ctx),
         "oversight.stale" => Ok(stale(ctx.heartbeat_age)),
         id => Err(format!("{id} has no evaluator")),

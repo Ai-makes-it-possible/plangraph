@@ -84,6 +84,29 @@ fn disk_floor_names_free_and_needed_bytes() {
     assert!(matches!(available(temp.path(), NonZeroU64::new(1), 1), Ok(room) if room > 0));
 }
 
+/// A copy that outgrows the room above the reserve is a disk refusal, not a size limit.
+#[test]
+fn a_copy_larger_than_the_free_room_names_the_disk_figures() {
+    let temp = tempfile::tempdir().unwrap();
+    let room = MAX_HEADER + 1;
+    let capacity = |_: &Path, need: u64| {
+        (need <= room).then_some(room).ok_or(CopyError::DiskFloor {
+            free_bytes: room,
+            needed_bytes: need,
+        })
+    };
+    let result = pull(
+        temp.path(),
+        || 1,
+        capacity,
+        || Ok(Cursor::new(baseline("large"))),
+    );
+    assert!(matches!(
+        result,
+        Err(CopyError::DiskFloor { needed_bytes, .. }) if needed_bytes == MAX_HEADER + 2
+    ));
+}
+
 /// A fallback can only serve the graph that produced the copy.
 #[test]
 fn central_copy_is_unavailable_to_other_graphs() {

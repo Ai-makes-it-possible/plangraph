@@ -73,7 +73,19 @@ pub(super) fn write_systemctl(fixture: &Fixture) {
 printf '%s\n' "$*" >> "$HOME/commands"
 case "$*" in
   *"list-units --failed"*)
+    if [ -e "$HOME/listing-broken" ]; then exit 1; fi
     if [ -e "$HOME/failed-units" ]; then /usr/bin/cat "$HOME/failed-units"; fi
+    exit 0 ;;
+  *reset-failed*)
+    if [ -e "$HOME/reset-broken" ]; then exit 1; fi
+    /usr/bin/sed -i "/^$3 /d" "$HOME/failed-units"
+    exit 0 ;;
+  *daemon-reload*)
+    # systemd turns a removed unit into a not-found failed one only once it reloads.
+    if [ -e "$HOME/retired-installed" ] && [ ! -e "$HOME/.config/systemd/user/pg-land-train-tick.service" ]; then
+      printf 'pg-land-train-tick.service not-found failed failed x\n' >> "$HOME/failed-units"
+      /usr/bin/rm "$HOME/retired-installed"
+    fi
     exit 0 ;;
   *pg-merge-close*.timer*)
     case "$2" in
@@ -374,7 +386,7 @@ fn release_disarms_installed_retired_landing_timer() {
     for suffix in ["service", "timer"] {
         fs::write(dir.join(format!("pg-land-train-tick.{suffix}")), "retired").unwrap();
     }
-    for marker in ["retired-enabled", "retired-active"] {
+    for marker in ["retired-enabled", "retired-active", "retired-installed"] {
         fs::write(fixture.home.join(marker), "").unwrap();
     }
     fs::write(
@@ -394,10 +406,28 @@ fn release_disarms_installed_retired_landing_timer() {
     assert!(!fixture.home.join("retired-enabled").exists());
     assert!(!fixture.home.join("retired-active").exists());
     // A removed unit keeps no failed state; a unit that still has its file does.
-    assert!(
-        commands.contains("reset-failed pg-gone.service\n"),
-        "{commands}"
-    );
+    for unit in ["pg-gone", "pg-land-train-tick"] {
+        assert!(
+            commands.contains(&format!("reset-failed {unit}.service\n")),
+            "{commands}"
+        );
+    }
     assert!(!commands.contains("reset-failed pg-kept"), "{commands}");
     assert!(!commands.contains("reset-failed other"), "{commands}");
+}
+
+/// A release that cannot clear, or cannot list, a removed unit's failed state reports failure.
+#[test]
+fn release_fails_while_a_removed_unit_may_stay_failed() {
+    for broken in ["listing-broken", "reset-broken"] {
+        let fixture = with_units();
+        fs::write(fixture.home.join(broken), "").unwrap();
+        fs::write(
+            fixture.home.join("failed-units"),
+            "pg-gone.service not-found failed failed pg-gone.service\n",
+        )
+        .unwrap();
+        let output = fixture.run();
+        assert!(!output.status.success(), "{broken}: {output:?}");
+    }
 }

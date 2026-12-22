@@ -1,10 +1,10 @@
 # PROJECTOR-RECONCILE-WORKDIR-ON-KEEPER-HOST
 
-plan_source: keeper digest for plangraph:PROJECTOR-RECONCILE-WORKDIR-ON-KEEPER-HOST, writer brief fs1-1124
-base commit: f8321a75122029dd7e6daf3793fbce4662d71e07
-card SHA-256: a915232b5744393732db21e87436727d0e5535184a101bb6be430324f380633e
-tree SHA-256: d7991ebd293eda921d08ef6f7bfeaa27afa184dfa237b4730068eefabea23f03
-evidence_after_deploy: The host-sync receipt that removed the unit and `systemctl --user --failed` without it.
+- plan_source. Item text for `plangraph:PROJECTOR-RECONCILE-WORKDIR-ON-KEEPER-HOST` in writer brief fs1-1124, SHA-256 38fb33e41b79daaad8768ec629727c6074a18cddad4ec670422dfd1677624586.
+- base commit. f8321a75122029dd7e6daf3793fbce4662d71e07
+- card SHA-256. b800184da495c0eb27de54cc45486b6f31b3bc7d831ed22c05282d2bfb0bb47b
+- tree SHA-256. 8344fb93c9af33992cda7a3d6b99657bf6ff2ca38df046da664ac97c4dd976e5
+- evidence_after_deploy. The host-sync receipt that removed the unit and `systemctl --user --failed` without it.
 
 ## Objective
 
@@ -20,7 +20,7 @@ The unit named a working directory that exists on no host (exit 200/CHDIR) and r
 
 ## Call paths
 
-E1 host-sync: `rust/plangraph-cli/src/host_sync_release/units.rs::remove_retired` disarms and deletes, `reset_missing` clears the failed state.
+- E1. Host-sync: `rust/plangraph-cli/src/host_sync_release/units.rs::install` removes the retired files and clears the failed state; `verify` rejects a receipt while it may remain.
 
 ## Reuse
 
@@ -28,7 +28,8 @@ The existing retirement path of D-7331.
 
 ## Tests
 
-`tests/host_sync_rollout/manifest_units.rs::release_disarms_installed_retired_landing_timer` covers disarm and reset; `deploy_manifest` tests cover coverage of the remaining units.
+- X1. E1, changed. cargo target host_sync_rollout::manifest_units::release_disarms_installed_retired_landing_timer. Asserts B1's observable result.
+- X2. E1, changed. cargo target host_sync_rollout::manifest_units::release_fails_while_a_removed_unit_may_stay_failed. Asserts B2's observable result.
 
 ## Non-goals
 
@@ -37,3 +38,8 @@ Porting the reconcile to Rust. Changing the continuous plangraph-projector servi
 ## Acceptance
 
 After host-sync the unit is absent and not failed. `docs/projector.md` names the hand-run command.
+
+| ID | Entry point | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | The retired files are disarmed, removed and their failed state is cleared. | X1 |
+| B2 | E1 | A release that cannot list or clear a failed removed unit fails. | X2 |

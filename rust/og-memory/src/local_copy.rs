@@ -120,6 +120,10 @@ fn pull<R: Read>(
         .read_to_end(&mut bytes)
         .map_err(|_| CopyError::Incomplete)?;
     if bytes.len() as u64 > limit {
+        // A limit below the copy cap comes from the disk, so the refusal names its figures.
+        if limit < MAX_BYTES {
+            capacity(directory, MAX_HEADER + bytes.len() as u64)?;
+        }
         return Err(CopyError::SizeLimit { limit_bytes: limit });
     }
     let (commit, _, _) = parse_baseline(&bytes, None)?;

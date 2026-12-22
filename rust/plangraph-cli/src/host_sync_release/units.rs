@@ -69,7 +69,9 @@ pub(super) fn install(
         systemctl(sys, &["daemon-reload"])?;
     }
     if reload || !records.is_empty() {
-        reset_missing(sys);
+        for unit in missing_failed(sys)? {
+            systemctl(sys, &["reset-failed", &unit])?;
+        }
     }
 
     for (unit, disarm) in disarm {
@@ -166,6 +168,13 @@ pub(super) fn verify(
     }
     if activate.iter().any(|target| target.resume.is_some()) {
         return Err(io::Error::other("released timer hold needs reconciliation"));
+    }
+    if !records.is_empty() {
+        if let Some(unit) = missing_failed(&RealSys)?.first() {
+            return Err(io::Error::other(format!(
+                "{unit} has no unit file and is still failed"
+            )));
+        }
     }
     for name in disarm.keys() {
         let (_, state) = query(&RealSys, &["is-enabled", name])?;
@@ -375,19 +384,23 @@ fn remove_retired(sys: &dyn Sys, paths: &[PathBuf]) -> io::Result<()> {
     Ok(())
 }
 
-/// Clear the failed state systemd keeps for a plangraph unit whose file is gone (retired or
-/// rolled back). Best effort: a listing that cannot be read changes nothing.
-fn reset_missing(sys: &dyn Sys) {
-    let listing = query(sys, &["list-units", "--failed", "--plain", "--no-legend"]);
-    let Ok((true, listing)) = listing else {
-        return;
-    };
-    for row in listing.lines() {
-        let mut fields = row.split_whitespace();
-        if let (Some(unit), Some("not-found")) = (fields.next(), fields.next()) {
-            if unit.starts_with("pg-") || unit.starts_with("plangraph-") {
-                let _ = query(sys, &["reset-failed", unit]);
-            }
-        }
+/// Plangraph units whose file is gone (retired or rolled back) that systemd still holds as failed.
+/// An unreadable listing is an error: a release cannot then claim that none is left.
+fn missing_failed(sys: &dyn Sys) -> io::Result<Vec<String>> {
+    let args = ["list-units", "--failed", "--plain", "--no-legend"];
+    let (success, listing) = query(sys, &args)?;
+    if !success {
+        return Err(io::Error::other(
+            "systemctl --user list-units --failed failed",
+        ));
     }
+    Ok(listing
+        .lines()
+        .filter_map(|row| {
+            let mut fields = row.split_whitespace();
+            let (unit, load) = (fields.next()?, fields.next()?);
+            let ours = unit.starts_with("pg-") || unit.starts_with("plangraph-");
+            (ours && load == "not-found").then(|| unit.to_owned())
+        })
+        .collect())
 }

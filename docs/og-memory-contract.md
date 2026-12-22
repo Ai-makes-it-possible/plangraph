@@ -400,7 +400,9 @@ under `$XDG_STATE_HOME/og-memory` (default `~/.local/state/og-memory`). A failed
 keeps the previous copy. The pull caps the copy at 64 MiB and leaves 1 GiB free by
 default. `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` (in `og-memory.env`) sets another positive
 reserve in bytes. A pull that does not fit fails with
-`reason=DiskFloor { free_bytes: N, needed_bytes: M }`.
+`reason=DiskFloor { free_bytes: N, needed_bytes: M }`. The same reason
+is given when the download outgrows the room above the reserve; `needed_bytes` is
+then the least that would have held what was read.
 Run `og-memory snapshot-pull --dry-run` to plan without network or file writes.
 
 `og-memory recall` tries central access first. During an outage, the CLI can

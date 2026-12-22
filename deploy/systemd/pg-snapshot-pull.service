@@ -1,8 +1,6 @@
 [Unit]
 Description=plangraph local plan copy: pull + verify the keeper's signed snapshot (D-818)
 ConditionPathExists=%h/.config/plangraph/reader.json
-# The pull runs from the reader checkout; a host without it skips the unit.
-ConditionPathExists=%h/code/plangraph/src/plangraph/keeper/cli.py
 OnFailure=pg-snapshot-pull-health.service
 
 [Service]

@@ -5,7 +5,9 @@
 //! The job prints one line per closed item and one line per key the keeper refused or
 //! flagged, with the reason, so routing sees every merged key that stayed open.
 //! A timer runs it every ten minutes, and the batch land step calls [`run_once`].
-use crate::feeder::{request_limit, Env, SlowKeeper, Transport, MERGE_INDEX_EXPIRED};
+use crate::feeder::{
+    request_limit, Env, SlowKeeper, Transport, KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -26,6 +28,8 @@ const REFRESH_TIMEOUT: Duration = Duration::from_secs(95);
 pub(crate) const SCHEDULED_REFRESH_WAIT: Duration = Duration::from_secs(150);
 const WAIT_SWITCH: &str = "PG_MERGE_CLOSE_REFRESH_WAIT_SECS";
 const REFRESH_STILL_RUNNING: &str = "merge index refresh is still running";
+/// The scoped keeper's failure reason when another pass holds the lock and nothing was applied.
+pub(crate) const PASS_RUNNING: &str = "merge close pass already running";
 /// Consecutive scheduled passes that end on a pending refresh before the unit warns on stderr (it still exits 0).
 pub const PENDING_LIMIT: u32 = 3;
 /// A pending pass is continued only while its scan can still be read inside the 300 s index age.
@@ -706,17 +710,24 @@ pub fn reconcile(env: &Env, args: &[String]) -> i32 {
             reconcile_with(&keeper, &control, seats, state.as_ref(), wait)
         })
     });
-    let counter = std::path::Path::new(state).with_file_name("skipped-passes");
+    let counter = busy::counter(env);
     match result {
         Ok(line) => {
             println!("{line}");
-            if line.starts_with("refresh_pending") {
-                return busy::skip("reconcile-merged", Some(&counter), REFRESH_STILL_RUNNING);
+            match counter.as_deref() {
+                Some(counter) if line.starts_with("refresh_pending") => {
+                    busy::skip("reconcile-merged", Some(counter), REFRESH_STILL_RUNNING)
+                }
+                counter => {
+                    busy::ran(counter);
+                    0
+                }
             }
-            busy::ran(Some(&counter));
-            0
         }
-        Err(error) if busy::busy(&error) => busy::skip("reconcile-merged", Some(&counter), &error),
+        // The proposal run applies nothing, so a busy keeper's timeout is safe to skip.
+        Err(error) if busy::running(&error) || error == KEEPER_TIMEOUT => {
+            busy::skip("reconcile-merged", counter.as_deref(), &error)
+        }
         Err(error) => {
             eprintln!("reconcile-merged: {error}");
             1

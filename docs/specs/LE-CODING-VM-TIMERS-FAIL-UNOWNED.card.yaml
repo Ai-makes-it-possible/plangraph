@@ -5,14 +5,15 @@
       "outcome": "Give the three reported unit paths an owner and a failure that names its cause.",
       "read_set": [
         "rust/pg-spawnd/src/install_check.rs",
-        "rust/plangraph-cli/src/deploy_manifest/mod.rs"
+        "rust/plangraph-cli/src/oversight/checks/units/service_failed_tests.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/worker_liveness.rs",
         "rust/pg-spawnd/tests/worker_liveness.rs",
         "rust/plangraph-cli/src/deploy_manifest/mod.rs",
         "deploy/manifest.toml",
-        "docs/host-tools.md"
+        "docs/host-tools.md",
+        "changelog.d/LE-CODING-VM-TIMERS-FAIL-UNOWNED.md"
       ],
       "exports": [
         "deploy/manifest.toml owner"

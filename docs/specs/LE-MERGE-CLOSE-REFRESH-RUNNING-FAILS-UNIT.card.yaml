@@ -2,7 +2,7 @@
   "project": "plangraph",
   "cards": {
     "LE-MERGE-CLOSE-REFRESH-RUNNING-FAILS-UNIT": {
-      "outcome": "A running refresh or a busy keeper skips a scheduled pass with exit 0.",
+      "outcome": "A running refresh or a running pass skips a scheduled run with exit 0.",
       "read_set": [
         "rust/plangraph-cli/src/merge_close/refresh.rs",
         "rust/plangraph-cli/src/merge_close_unit.rs"
@@ -11,8 +11,13 @@
         "rust/plangraph-cli/src/merge_close/busy.rs",
         "rust/plangraph-cli/src/merge_close/daemon.rs",
         "rust/plangraph-cli/src/merge_close.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/adapters/http.rs",
         "rust/plangraph-cli/tests/merge_close_busy.rs",
-        "docs/keeper-operations.md"
+        "docs/keeper-operations.md",
+        "changelog.d/LE-MERGE-CLOSE-REFRESH-RUNNING-FAILS-UNIT.md"
       ],
       "exports": [
         "skipped-passes"

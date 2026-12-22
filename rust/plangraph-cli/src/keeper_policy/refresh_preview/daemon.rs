@@ -252,7 +252,7 @@ fn lock_pass(path: &Path) -> Result<lockfile::LockGuard> {
         .to_string_lossy();
     lockfile::try_lock(&parent.join(format!("{name}.pass.lock")))
         .map_err(|error| format!("lock merge close pass: {error}"))?
-        .ok_or_else(|| "merge close pass already running".into())
+        .ok_or_else(|| crate::merge_close::PASS_RUNNING.into())
 }
 
 /// Select applying and preview pages from the frozen merge index.

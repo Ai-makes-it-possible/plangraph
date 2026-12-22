@@ -189,6 +189,50 @@ impl crate::io::Transport for Down {
     }
 }
 
+/// Rejects the write and then reads back cleanly, which forgets the last failure.
+#[derive(Default)]
+struct Rejecting(std::cell::RefCell<Option<String>>);
+impl crate::io::Transport for Rejecting {
+    fn failure_detail(&self) -> Option<String> {
+        self.0.borrow().clone()
+    }
+    fn keep_failure(&self, detail: Option<String>) {
+        self.0.replace(detail);
+    }
+    fn read(&mut self, _: &str) -> Result<crate::io::Snapshot, crate::io::Error> {
+        self.0.replace(None);
+        Ok(crate::io::Snapshot {
+            graph_commit: "head".into(),
+            facts: vec![],
+        })
+    }
+    fn commit(
+        &mut self,
+        _: &crate::Validated,
+        _: &str,
+    ) -> Result<crate::io::Receipt, crate::io::Error> {
+        self.0.replace(Some("http=400".into()));
+        Err(crate::io::Error::Unknown)
+    }
+}
+
+/// A rejected write keeps its status although the read-back succeeded.
+#[test]
+fn a_rejected_write_names_its_status_after_the_read_back() {
+    let c = caps();
+    let p = plan("claude-auto-memory@h");
+    let input = files(&[("a.md", mem("project", "A fact."))]);
+    let candidates = prepare(&c, &p, &input);
+    let entries = apply(
+        &mut Memory::new(Rejecting::default()),
+        &c,
+        &p,
+        candidates,
+        false,
+    );
+    assert_eq!(entries[0].reason.as_deref(), Some("Unverified (http=400)"));
+}
+
 /// The sync line carries what the first failed request answered.
 #[test]
 fn a_transport_failure_names_the_status_of_the_first_failed_input() {

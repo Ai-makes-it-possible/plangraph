@@ -124,6 +124,9 @@ fn delivery_continues_past_failed_events_and_quarantines_permanent_refusals() {
     for name in &names {
         fs::write(outbox.join(name), "{}").unwrap();
     }
+    // A delivered alert that cannot be removed: a directory refuses the unlink, also for root.
+    let stuck = format!("{:020}-worker-host-stuck.json", 4);
+    fs::create_dir(outbox.join(&stuck)).unwrap();
     let bridge = root.join("plangraph-bridge");
     fs::create_dir(&bridge).unwrap();
     let executable = bridge.join("plangraph");
@@ -146,6 +149,11 @@ fn delivery_continues_past_failed_events_and_quarantines_permanent_refusals() {
     );
     assert!(stderr.contains(&retried), "{stderr}");
     assert!(stderr.contains(&format!("{} Keeper refused worker alert", names[1])));
+    let kept = format!(
+        "{stuck} could not acknowledge delivered worker alert locally \
+         (host-link-deliver exit 0: no message); cannot remove: "
+    );
+    assert!(stderr.contains(&kept), "{stderr}");
     assert!(outbox.join(&names[0]).exists());
     assert!(state.join("watchdog/rejected").join(&names[1]).exists());
     assert!(!outbox.join(&names[1]).exists());

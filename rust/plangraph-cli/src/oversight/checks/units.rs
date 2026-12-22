@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) mod keeper_runner;
 mod manager;
 mod oversight;
 pub(super) mod service_failed;
@@ -63,7 +64,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             complete: problems.is_empty(),
         });
     }
-    let (units, problems) = monitored(ctx)?;
+    let (units, problems) = monitored(ctx, &[".timer", ".service"])?;
     evaluate_units(ctx, &units, problems)
 }
 
@@ -113,8 +114,8 @@ pub(super) fn evaluate_units(
     })
 }
 
-/// Resolve manifest units and installed template instances.
-fn monitored(ctx: &Context<'_>) -> Result<(Vec<Unit>, Vec<String>), String> {
+/// Resolve the manifest units of the wanted kinds and installed template instances.
+fn monitored(ctx: &Context<'_>, kinds: &[&str]) -> Result<(Vec<Unit>, Vec<String>), String> {
     let manifest = Manifest::parse(MANIFEST)?;
     let periods = ctx.config.timer_periods();
     let mut units = Vec::new();
@@ -128,7 +129,7 @@ fn monitored(ctx: &Context<'_>) -> Result<(Vec<Unit>, Vec<String>), String> {
             .map_or(&family.files, |installer| &installer.renders);
         for name in names
             .iter()
-            .filter(|name| name.ends_with(".timer") || name.ends_with(".service"))
+            .filter(|name| kinds.iter().any(|kind| name.ends_with(kind)))
         {
             let period = periods.get(name.as_str()).copied();
             let names = if name.contains("@.") {

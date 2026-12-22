@@ -1,27 +1,35 @@
-//! A busy keeper or a running refresh is waited for, then skipped; three skips in a row fail.
-use crate::feeder::{Env, KEEPER_TIMEOUT};
-use std::{fs, path::Path, thread, time::Duration};
+//! A running refresh or pass is waited for, then skipped; three skips in a row fail.
+use crate::feeder::{Env, KEEPER_TIMEOUT, MERGE_INDEX_RUNNING};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
 
 const SKIP_LIMIT: u32 = 3;
 const RETRY_WAIT_SECS: u64 = 30;
-const RUNNING: [&str; 3] = [
-    super::REFRESH_STILL_RUNNING,
-    "merge_index_running",
-    "merge close pass already running",
-];
 
-/// Whether the failure only says that the keeper is occupied.
-pub(super) fn busy(error: &str) -> bool {
-    error.contains(KEEPER_TIMEOUT) || RUNNING.iter().any(|mark| error.contains(mark))
+/// Whether the keeper said that a refresh or pass is occupied, so nothing was applied.
+pub(super) fn running(error: &str) -> bool {
+    error == super::REFRESH_STILL_RUNNING
+        || error == super::PASS_RUNNING
+        || error.split_whitespace().next() == Some(MERGE_INDEX_RUNNING)
 }
 
-/// Retry once after a bounded wait; a timed-out request has already waited its full limit.
+/// The skip counter of a scheduled unit; a hand run has no state directory and counts nothing.
+pub(super) fn counter(env: &Env) -> Option<PathBuf> {
+    env.get("STATE_DIRECTORY")
+        .map(|directory| Path::new(directory).join("skipped-passes"))
+}
+
+/// Retry once after a bounded wait while the keeper is occupied.
 pub(super) fn retry<T>(
     env: &Env,
     mut pass: impl FnMut() -> Result<T, String>,
 ) -> Result<T, String> {
     match pass() {
-        Err(error) if busy(&error) && !error.contains(KEEPER_TIMEOUT) => {
+        Err(error) if running(&error) => {
             let seconds = env
                 .get("PG_MERGE_CLOSE_BUSY_WAIT_SECS")
                 .and_then(|value| value.parse().ok())
@@ -54,7 +62,7 @@ pub(super) fn skip(command: &str, counter: Option<&Path>, reason: &str) -> i32 {
         eprintln!("{command}: {count} passes skipped in a row: {reason}");
         return 1;
     }
-    let what = if reason.contains(KEEPER_TIMEOUT) {
+    let what = if reason == KEEPER_TIMEOUT {
         "keeper busy"
     } else {
         "refresh running"

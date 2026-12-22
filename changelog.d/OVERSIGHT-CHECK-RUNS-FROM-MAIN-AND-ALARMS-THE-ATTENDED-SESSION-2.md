@@ -1,1 +1,1 @@
-`pg-host-link`, `plangraph-prod-checkout` and `pg-snapshot-pull` skip on a host without their environment file or checkout, and host-sync clears the failed state of a plangraph unit whose file is gone.
+`pg-host-link`, `plangraph-prod-checkout` and `pg-snapshot-pull` skip on a host without their environment file or `reader.json` and fail on a configured host that lacks its checkout, and host-sync clears the failed state of a plangraph unit whose file is gone, failing the release when it cannot.

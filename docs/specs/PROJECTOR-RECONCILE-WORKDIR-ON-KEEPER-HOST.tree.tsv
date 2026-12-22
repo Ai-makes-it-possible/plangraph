@@ -1,6 +1,12 @@
-path	disposition	budget	entry points	new or changed
-rust/plangraph-cli/src/deploy_manifest/retired.rs	write	25	E1	new
-deploy/manifest.toml	write	8	E1	changed
-deploy/systemd/plangraph-projector-reconcile.service	write	delete	E1	changed
-deploy/systemd/plangraph-projector-reconcile.timer	write	delete	E1	changed
-docs/projector.md	write	8	E1	changed
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/deploy_manifest/retired.rs	write	yes	E1	new
+rust/plangraph-cli/src/host_sync_release/units.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/host_sync_rollout/manifest_units.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/deploy_manifest.rs	write	yes	E1	changed
+deploy/manifest.toml	write	yes	E1	changed
+deploy/systemd/plangraph-projector-reconcile.service	write	yes	E1	delete
+deploy/systemd/plangraph-projector-reconcile.timer	write	yes	E1	delete
+docs/projector.md	write	yes	E1	changed
+tests/test_systemd_units.py	write	yes	E1	delete with the units
+changelog.d/PROJECTOR-RECONCILE-WORKDIR-ON-KEEPER-HOST.md	write	yes	E1	new fragment
+rust/plangraph-cli/src/deploy_manifest/mod.rs	read	yes	E1	manifest

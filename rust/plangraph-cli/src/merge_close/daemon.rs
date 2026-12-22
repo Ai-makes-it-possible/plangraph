@@ -41,14 +41,15 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
         env,
         max_time_secs: if full { 1800 } else { 360 },
     };
-    let counter = env
-        .get("STATE_DIRECTORY")
-        .map(|directory| std::path::Path::new(directory).join("skipped-passes"));
+    let counter = busy::counter(env);
     let report = busy::retry(env, || {
         let report = keeper.call("close_merged_auto", Some(request.clone()))?;
         match report["scan"].as_str() {
             Some("ready") => Ok(report),
             Some("running") => Err(super::REFRESH_STILL_RUNNING.into()),
+            Some("failed") if report["reason"] == super::PASS_RUNNING => {
+                Err(super::PASS_RUNNING.into())
+            }
             _ => Err(super::refresh::refresh_error("keeper-scope", &report)),
         }
     });
@@ -58,7 +59,10 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
             print!("{}", render(&report, apply));
             0
         }
-        Err(error) if busy::busy(&error) => busy::skip("merge-close", counter.as_deref(), &error),
+        // A timed-out apply may have committed pages, so only a pass that never started is skipped.
+        Err(error) if busy::running(&error) => {
+            busy::skip("merge-close", counter.as_deref(), &error)
+        }
         Err(error) => {
             eprintln!("merge-close: {error}");
             1

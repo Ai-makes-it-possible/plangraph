@@ -4,15 +4,19 @@
     "LE-HOST-READY-REFUSES-DOTTED-LOCAL-HOST-ID-CODING-VM": {
       "outcome": "Sweep a local registry host whose id holds a dot.",
       "read_set": [
-        "src/plangraph/spawner/host_ready.py",
         "src/plangraph/spawner/host_ready_source.py",
-        "deploy/host-ready/host-ready.service"
+        "src/plangraph/spawner/launch_spec.py",
+        "src/plangraph/spawner/overflow.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/host_ready.rs",
         "rust/plangraph-cli/src/host_ready/probe.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/deploy_manifest/tests.rs",
+        "rust/plangraph-cli/tests/host_ready.rs",
         "deploy/host-ready/host-ready.service",
-        "src/plangraph/spawner/host_ready.py"
+        "src/plangraph/spawner/host_ready.py",
+        "tests/test_host_ready.py"
       ],
       "exports": [
         "plangraph host-ready"
@@ -24,7 +28,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli host_ready",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_ready",
       "window_class": null,
       "risk_tags": [
         "public-contract",

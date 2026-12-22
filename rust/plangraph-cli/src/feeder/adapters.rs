@@ -132,7 +132,7 @@ pub(crate) const KEEPER_TIMEOUT: &str = "keeper request timed out (curl_exit=28)
 const KEEPER_CALL_SECONDS: u32 = 20;
 mod http;
 use http::http_response;
-pub use http::MERGE_INDEX_EXPIRED;
+pub use http::{MERGE_INDEX_EXPIRED, MERGE_INDEX_RUNNING};
 impl Transport for Keeper<'_> {
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
         self.call_before(verb, body, work_deadline())
@@ -670,7 +670,7 @@ print(json.dumps(dict(host=decide(100,2000,3000,rows,True).host)))
     fn keeper_response_distinguishes_merge_index_conflicts() {
         for (code, expected) in [
             ("merge_index_expired", MERGE_INDEX_EXPIRED),
-            ("merge_index_running", super::http::MERGE_INDEX_RUNNING),
+            ("merge_index_running", MERGE_INDEX_RUNNING),
             ("conflict", "item_refused:conflict"),
         ] {
             let raw = format!("{}\n409", json!({"error":code,"msg":"reworded diagnostic"}));

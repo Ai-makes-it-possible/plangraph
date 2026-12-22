@@ -29,7 +29,7 @@ fn probe() -> FakeProbe {
             "--user",
             "pg-merge-close.service loaded failed failed x\nforeign.service loaded failed failed y\n",
         ),
-        ("--system", ""),
+        ("--system", "pganchor.socket loaded failed failed z\n"),
     ] {
         probe.commands.insert(
             format!("systemctl {manager} --failed --plain --no-legend --no-pager"),
@@ -40,8 +40,21 @@ fn probe() -> FakeProbe {
             (0, String::new()),
         );
     }
+    let id = "0123456789abcdef0123456789abcdef";
     probe.commands.insert(
-        "journalctl --user -u pg-merge-close.service -n 30 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager".into(),
+        "systemctl --user show pg-merge-close.service --property=InvocationID --value".into(),
+        (0, format!("{id}\n")),
+    );
+    probe.commands.insert(
+        "systemctl --system show pganchor.socket --property=InvocationID --value".into(),
+        (0, "\n".into()),
+    );
+    probe.commands.insert(
+        "journalctl --system -u pganchor.socket -n 1 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager".into(),
+        (0, "{\"MESSAGE\":\"Failed to listen.\",\"SYSLOG_IDENTIFIER\":\"systemd\"}\n".into()),
+    );
+    probe.commands.insert(
+        format!("journalctl --user _SYSTEMD_INVOCATION_ID={id} + INVOCATION_ID={id} + USER_INVOCATION_ID={id} -n 30 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager"),
         (0, "{\"MESSAGE\":\"merge-close: keeper request timed out\",\"SYSLOG_IDENTIFIER\":\"plangraph\"}\n{\"MESSAGE\":\"Failed to start.\",\"SYSLOG_IDENTIFIER\":\"systemd\"}\n".into()),
     );
     probe
@@ -53,16 +66,19 @@ fn a_failed_manifest_unit_alarms_at_the_start_and_once_a_day() {
     let probe = probe();
     let first = run(&probe, Value::Null, 1000);
     assert!(first.complete, "{:?}", first.blind);
-    assert_eq!(first.signals.len(), 1);
+    let summaries: BTreeSet<_> = first.signals.iter().map(|s| s.summary.as_str()).collect();
     assert_eq!(
-        first.signals[0].summary,
-        "pg-merge-close.service failed: merge-close: keeper request timed out"
+        summaries,
+        BTreeSet::from([
+            "pg-merge-close.service failed: merge-close: keeper request timed out",
+            "pganchor.socket failed: Failed to listen.",
+        ])
     );
     assert!(first.signals[0].remind);
-    let later = run(&probe, first.data.clone(), 1000 + DAY - 1);
+    let later = run(&probe, first.data.clone(), 1000 + 86_399);
     assert!(!later.signals[0].remind);
     assert_eq!(later.data, first.data);
-    let next_day = run(&probe, later.data, 1000 + DAY);
+    let next_day = run(&probe, later.data, 1000 + 86_400);
     assert!(next_day.signals[0].remind);
 }
 

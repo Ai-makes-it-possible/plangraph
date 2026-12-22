@@ -268,6 +268,8 @@ impl Http {
             }
         })?;
         if !response.status().is_success() {
+            let status = response.status().as_u16();
+            self.failure.replace(Some(format!("http={status}")));
             return Err(if expected.is_some() {
                 failure()
             } else {
@@ -328,12 +330,14 @@ impl Http {
     fn response_json(
         response: &mut ureq::http::Response<ureq::Body>,
     ) -> Result<Value, ureq::Error> {
-        response
-            .body_mut()
-            .with_config()
-            .limit(64 * 1024 * 1024)
-            .read_json()
+        bounded_json(response.body_mut(), 64 * 1024 * 1024)
     }
+}
+
+/// Read the whole body before parsing, so that the size limit and I/O failures keep their kind.
+fn bounded_json(body: &mut ureq::Body, limit: u64) -> Result<Value, ureq::Error> {
+    let bytes = body.with_config().limit(limit).read_to_vec()?;
+    serde_json::from_slice(&bytes).map_err(ureq::Error::Json)
 }
 
 /// Reads fail closed on refusals while connectivity and service failures can fall back.

@@ -1,10 +1,10 @@
 # OVERSIGHT-CHECK-RUNS-FROM-MAIN-AND-ALARMS-THE-ATTENDED-SESSION
 
-plan_source: keeper digest for plangraph:OVERSIGHT-CHECK-RUNS-FROM-MAIN-AND-ALARMS-THE-ATTENDED-SESSION, writer brief fs1-1124
-base commit: f8321a75122029dd7e6daf3793fbce4662d71e07
-card SHA-256: 428c9f033f8bcc7463a3da34fdee7057e03dcc8d30939f98eb8dd69f09293295
-tree SHA-256: 92757714d4305307026f7b97db143049e277ed4ddcae8fedd216d98d2b7f7de9
-evidence_after_deploy: Journal of pg-oversight.service with a keeper.waiting pass, the host-sync receipt that removed the old unit, and one delivered units.service-failed line.
+- plan_source. Item text for `plangraph:OVERSIGHT-CHECK-RUNS-FROM-MAIN-AND-ALARMS-THE-ATTENDED-SESSION` in writer brief fs1-1124, SHA-256 d0de250c4485bcdaae039adf6364c2c32bc8e77d14ccc53180b2581bdfce0f16.
+- base commit. f8321a75122029dd7e6daf3793fbce4662d71e07
+- card SHA-256. 8982d8ea880883e79bbb36aadb5bc9ee01a465428e589d66c09987f8cc2763e9
+- tree SHA-256. 274c870afae5f8ce1f7e8a0ab33457a880bd446d8b9f94471e56c102336f5000
+- evidence_after_deploy. Journal of pg-oversight.service with a keeper.waiting pass, the host-sync receipt that removed the old unit, one delivered units.service-failed line and the keeper runner heartbeat read by a worker.
 
 ## Objective
 
@@ -12,28 +12,48 @@ Run the keeper oversight checks from the installed release in pg-oversight and s
 
 ## Decision sources
 
-`rust/plangraph-cli/src/main.rs` already maps `oversight-check` to `oversight run --due`, which `deploy/systemd/pg-oversight.service` runs each minute. D-7207 freezes Python. The writer brief chooses: build the missing checks in Rust, then retire the unit. This replaces the earlier design of a separate keeper-digest command; the digest files have no reader in the tree and are dropped.
+`rust/plangraph-cli/src/main.rs` already maps `oversight-check` to `oversight run --due`, which `deploy/systemd/pg-oversight.service` runs each minute. D-7207 freezes Python. The writer brief chooses: build the missing checks in Rust, then retire the unit. No unit writes the digest files now. Their reader `src/plangraph/keeper/cli_oversight.py::read_digest` serves the hand-run `oversight-audit`, so an audit needs a hand run of `oversight-check --out-dir DIR` first (`docs/setup.md`).
 
 ## State and ownership
 
-`rust/plangraph-cli/src/oversight/inbox.rs::Inbox` owns findings. `keeper.waiting` reads the keeper and writes nothing to it. `units.service-failed` keeps the last reminder time per unit in the check data. Retired unit files are listed in `rust/plangraph-cli/src/deploy_manifest/retired.rs`.
+`rust/plangraph-cli/src/oversight/inbox.rs::Inbox` owns findings. `keeper.waiting` reads the keeper and the local lane refs and writes nothing. `units.service-failed` and `oversight.keeper-runner` keep reminder times in their check data. Retired unit files are listed in `rust/plangraph-cli/src/deploy_manifest/retired.rs`.
 
 ## Call paths
 
-E1 `keeper.waiting` (keeper, 30 min): `GET /v1/alarms`, `/v1/questions?state=open` and `/v1/snapshot`. Stalled and merged-open rows come from the keeper (`src/plangraph/keeper/stall.py`); question deadlines, the 72 h operator window and the operator-step rules are ported from `keeper/oversight.py::r5_windows` and `keeper/oversight_operator.py::r8_operator`. E2 `units.service-failed` (all hosts, 5 min): units of `deploy/manifest.toml` against `systemctl --failed`, one urgent line with the last journal error, at the start and daily. E3 `oversight.unit` watches the pg-oversight timer and service.
+- E1. `keeper.waiting` (keeper, 30 min): alarms, open questions, snapshot, projector watermark, burn index and `origin/lane/` refs. It ports the rules R3 to R8 of `keeper/oversight.py` and `keeper/oversight_operator.py` that the keeper does not raise itself.
+- E2. `units.service-failed` (all hosts, 5 min): timers, services and sockets of `deploy/manifest.toml` against `systemctl --failed`, one urgent line with the error of the failed invocation, at the start and daily.
+- E3. `oversight.unit` watches the pg-oversight timer and service on the host itself.
+- E4. `oversight.keeper-runner` (worker and WSL hosts, 5 min): the keeper runner heartbeat, so that a runner that no longer starts is reported from another host.
+- E5. `plangraph setup apply --component pg-oversight`.
 
 ## Reuse
 
-`rust/plangraph-cli/src/oversight/checks/units.rs::monitored`, `units/manager.rs::failed_in_scope`, `collect.rs::notify_transitions`, `probe.rs::Probe::http_get`.
+`oversight/checks/units/manager.rs::failed_in_scope`, `oversight/collect.rs::remote_command` and `parse_remote`, `probe.rs::Probe`.
 
 ## Tests
 
-`waiting_tests.rs::waiting_work_is_reported_and_proven_steps_are_quiet`, `an_unreadable_view_is_named`; `service_failed_tests.rs::a_failed_manifest_unit_alarms_at_the_start_and_once_a_day`; `runner_tests.rs::oversight_unit_faults_reach_routing_and_attended_session`; `tests/setup_contract.rs` for component pg-oversight.
+- X1. E1, changed. cargo target lib::oversight::checks::waiting::tests::waiting_work_is_reported_and_proven_steps_are_quiet. Asserts B1's observable result.
+- X2. E1, changed. cargo target lib::oversight::checks::waiting::tests::scheduled_rules_of_the_retired_check_are_kept. Asserts B1's observable result.
+- X3. E1, changed. cargo target lib::oversight::checks::waiting::tests::an_unreadable_view_is_named. Asserts B2's observable result.
+- X4. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::a_failed_manifest_unit_alarms_at_the_start_and_once_a_day. Asserts B3's observable result.
+- X5. E3, changed. cargo target lib::oversight::runner_tests::oversight_unit_faults_reach_routing_and_attended_session. Asserts B4's observable result.
+- X6. E4, changed. cargo target lib::oversight::checks::units::keeper_runner::tests::a_dead_keeper_runner_is_reported_from_another_host. Asserts B5's observable result.
+- X7. E4, changed. cargo target lib::oversight::checks::units::keeper_runner::tests::the_watch_runs_off_the_keeper_and_reaches_the_attended_session. Asserts B5's observable result.
+- X8. E5, changed. cargo target setup_contract::setup_oversight_enables_and_starts_installed_units. Asserts B6's observable result.
 
 ## Non-goals
 
-Deleting the Python oversight modules and their tests. Rules R3, R4 and R7 (covered by other units or retired). A second watcher for a disabled pg-oversight timer beyond the remote heartbeat check `oversight.stale`.
+Deleting the Python oversight modules, the hand-run `oversight-check` and `oversight-audit` verbs and their tests. Tests of the retired unit files are deleted with the units.
 
 ## Acceptance
 
 The card check passes. On the keeper host the old timer is gone, pg-oversight.service exits 0 and a failed manifest unit reaches the attended-impl inbox with its last error line.
+
+| ID | Entry point | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Waiting, stale and idle work is reported and proven work is quiet. | X1 X2 |
+| B2 | E1 | An unreadable view is named and the other findings stay. | X3 |
+| B3 | E2 | A failed manifest unit alarms at the start and once a day. | X4 |
+| B4 | E3 | A fault of the oversight unit reaches routing and the attended session. | X5 |
+| B5 | E4 | A stale or unreadable keeper heartbeat alarms attended-impl and routing from another host. | X6 X7 |
+| B6 | E5 | Setup installs, enables and starts the oversight units. | X8 |

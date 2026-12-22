@@ -324,6 +324,17 @@ to = ["attended-impl", "routing"]
 limit = 1
 
 [[check]]
+id = "oversight.keeper-runner"
+signal = "the keeper host's oversight heartbeat, read from another host, stale or unreadable"
+algorithm = "absence"
+period = 300
+hosts = ["worker", "wsl"]
+dedup = "oversight.keeper-runner:<subject>"
+to = ["attended-impl", "routing"]
+limit = 2
+clear_after = 1
+
+[[check]]
 id = "landing.train-age"
 signal = "ready alpha PRs without a recent verified train landing"
 algorithm = "threshold"
@@ -395,7 +406,7 @@ limit = 1
 
 [[check]]
 id = "keeper.waiting"
-signal = "keeper alarms, overdue questions and unproven or stale operator steps"
+signal = "keeper alarms, overdue questions, projector and burn limits, idle gate work and lanes, operator steps"
 algorithm = "threshold"
 period = 1800
 hosts = ["keeper"]

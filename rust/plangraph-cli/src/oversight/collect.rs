@@ -2,7 +2,7 @@ use super::config::valid_id;
 use super::finding::{one_line, Finding, Severity, Signal};
 use super::inbox::{read_json, write_json, Reading, Store};
 use pg_worker_core::host_command::{output, output_before, ssh, wsl_exec};
-use pg_worker_core::hosts::HostRegistry;
+use pg_worker_core::hosts::{HostEntry, HostRegistry};
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -28,15 +28,20 @@ pub(super) fn targets(config_dir: &Path) -> Result<Vec<Target>, String> {
         .hosts
         .iter()
         .filter(|host| host.id != inventory.self_host && !host.inventory_only())
-        .map(|host| Target {
-            id: host.id.clone(),
-            route: host.ssh_route(),
-            wsl: host
-                .wsl_distro
-                .clone()
-                .map(|distro| (distro, host.env.get("PATH").cloned())),
-        })
+        .map(target)
         .collect())
+}
+
+/// How to reach one registered host.
+pub(super) fn target(host: &HostEntry) -> Target {
+    Target {
+        id: host.id.clone(),
+        route: host.ssh_route(),
+        wsl: host
+            .wsl_distro
+            .clone()
+            .map(|distro| (distro, host.env.get("PATH").cloned())),
+    }
 }
 
 /// Refresh cached remote findings and observe stale runners.
@@ -234,7 +239,7 @@ pub(super) fn remote_ack(
 }
 
 /// Verify a remote runner summary and its role-scoped findings.
-fn parse_remote(text: &str, host: &str, role: &str) -> Result<RemoteInbox, String> {
+pub(super) fn parse_remote(text: &str, host: &str, role: &str) -> Result<RemoteInbox, String> {
     let (line, body) = text
         .split_once('\n')
         .ok_or("remote inbox lacks a runner line")?;

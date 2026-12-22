@@ -1,6 +1,7 @@
 use super::*;
 use crate::oversight::config::{self, Check};
 use crate::oversight::probe_fake::FakeProbe;
+use std::collections::BTreeSet;
 
 const NOW: i64 = 1_800_000_000;
 
@@ -10,6 +11,28 @@ fn ago(seconds: i64) -> String {
         .unwrap()
         .to_rfc3339()
 }
+
+/// Serve empty views, a fresh watermark and no lanes.
+fn quiet(probe: &mut FakeProbe) {
+    let burn = "v1/metrics?day=2027-01-15&metric=claude_burn_index";
+    for (path, body) in [
+        (ALARMS, json!({"alarms":[]})),
+        (QUESTIONS, json!({"questions":[]})),
+        (SNAPSHOT, json!({"items":[],"activity":[]})),
+        (
+            WATERMARK,
+            json!({"global":{"updated_at":ago(60),"age_s":60}}),
+        ),
+        (burn, json!({"rows":[]})),
+    ] {
+        probe
+            .http
+            .insert(path.into(), body.to_string().into_bytes());
+    }
+    probe.commands.insert(LANES.into(), (0, String::new()));
+}
+
+const LANES: &str = "git -C /fixture/code/plangraph for-each-ref --format=%(refname) %(committerdate:unix) refs/remotes/origin/lane/";
 
 /// Run the check over a fixture keeper.
 fn run(probe: &FakeProbe) -> Observation {
@@ -33,6 +56,7 @@ fn run(probe: &FakeProbe) -> Observation {
 fn waiting_work_is_reported_and_proven_steps_are_quiet() {
     let guarded = "host: ws\ntested: ws probe\n```sh\nif [ \"$(hostname -s)\" != \"ws\" ]; then\n  echo \"WRONG HOST: run this on ws\"\nelse\ntrue\nfi\n```";
     let mut probe = FakeProbe::default();
+    quiet(&mut probe);
     let mut serve = |path: &str, body: Value| {
         probe
             .http
@@ -48,8 +72,9 @@ fn waiting_work_is_reported_and_proven_steps_are_quiet() {
     serve(
         "v1/questions?state=open",
         json!({"questions":[
-            {"key":"p:Q","deadline":ago(60)},
-            {"key":"p:LATER","deadline":ago(-60)}
+            {"id":1,"key":"p:Q","deadline":ago(60)},
+            {"id":2,"key":"p:Q","deadline":ago(30)},
+            {"id":3,"key":"p:LATER","deadline":ago(-60)}
         ]}),
     );
     serve(
@@ -62,8 +87,14 @@ fn waiting_work_is_reported_and_proven_steps_are_quiet() {
             {"key":"p:TOP","kind":"lane","state":"open","priority":9,"owner":"o",
              "depends_on":["p:STEP"],"updated_at":ago(10)},
             {"key":"p:OLD","kind":"decision","state":"open","priority":1,
-             "updated_at":ago(73 * 3600)}
-        ]}),
+             "updated_at":ago(73 * 3600)},
+            {"key":"p:DROPPED","kind":"operator_task","state":"cancelled","operator":1,
+             "description":"host: ws\n$ true","updated_at":ago(90_000)},
+            {"key":"p:PROVEN","kind":"operator_task","state":"open","priority":1,
+             "updated_at":ago(90_000),"evidence":[{"at":ago(60)}]},
+            {"key":"p:AFTER","kind":"lane","state":"open","priority":9,
+             "depends_on":["p:PROVEN"],"updated_at":ago(10)}
+        ],"activity":[]}),
     );
     let observation = run(&probe);
     assert!(observation.complete);
@@ -76,7 +107,8 @@ fn waiting_work_is_reported_and_proven_steps_are_quiet() {
         subjects,
         BTreeSet::from([
             "stall_no_event:p:A",
-            "question_overdue:p:Q",
+            "question_overdue:p:Q:1",
+            "question_overdue:p:Q:2",
             "inbox_overdue:p:OLD",
             "operator_step_untested:p:STEP",
             "operator_step_no_guard:p:STEP",
@@ -89,6 +121,8 @@ fn waiting_work_is_reported_and_proven_steps_are_quiet() {
 #[test]
 fn an_unreadable_view_is_named() {
     let mut probe = FakeProbe::default();
+    quiet(&mut probe);
+    probe.http.remove(QUESTIONS);
     probe.http.insert(
         "v1/alarms".into(),
         br#"{"alarms":[],"error":"alarms unreadable"}"#.to_vec(),
@@ -98,4 +132,66 @@ fn an_unreadable_view_is_named() {
     let blind = observation.blind.unwrap();
     assert!(blind.contains("alarms unreadable"), "{blind}");
     assert!(blind.contains("questions:"), "{blind}");
+}
+
+/// A stopped projector, a high burn index, idle gate work and a quiet lane are each reported.
+#[test]
+fn scheduled_rules_of_the_retired_check_are_kept() {
+    let mut probe = FakeProbe::default();
+    quiet(&mut probe);
+    let mut serve = |path: &str, body: Value| {
+        probe
+            .http
+            .insert(path.into(), body.to_string().into_bytes());
+    };
+    serve(
+        WATERMARK,
+        json!({"global":{"updated_at":ago(1801),"age_s":1801}}),
+    );
+    serve(
+        "v1/metrics?day=2027-01-15&metric=claude_burn_index",
+        json!({"rows":[{"value":1.5}]}),
+    );
+    serve(
+        SNAPSHOT,
+        json!({"items":[
+            {"key":"p:DONE","state":"done"},
+            {"key":"p:NEXT","state":"open","depends_on":["p:DONE"],"updated_at":ago(7201)},
+            {"key":"p:BUSY","state":"open","depends_on":["p:DONE"],"updated_at":ago(7201)},
+            {"key":"p:GATE","kind":"gate","state":"open","depends_on":["p:NEXT","p:BUSY"],
+             "updated_at":ago(10)}
+        ],"activity":[{"key":"p:BUSY","ts":ago(60)}]}),
+    );
+    probe.commands.insert(
+        LANES.into(),
+        (
+            0,
+            format!(
+                "refs/remotes/origin/lane/p-next {}\nrefs/remotes/origin/lane/p-busy {0}\n",
+                NOW - 90_000
+            ),
+        ),
+    );
+    for lane in ["p-next", "p-busy"] {
+        let query = format!(
+            "git -C /fixture/code/plangraph rev-list --count origin/main..origin/lane/{lane}"
+        );
+        probe.commands.insert(query, (0, "2\n".into()));
+    }
+    let observation = run(&probe);
+    assert!(observation.complete, "{:?}", observation.blind);
+    let subjects: BTreeSet<_> = observation
+        .signals
+        .iter()
+        .map(|signal| signal.subject.as_str())
+        .collect();
+    assert_eq!(
+        subjects,
+        BTreeSet::from([
+            "watermark_stale:global",
+            "burn_over:2027-01-15",
+            "critical_idle:p:NEXT",
+            "lane_idle:p:NEXT",
+        ])
+    );
 }

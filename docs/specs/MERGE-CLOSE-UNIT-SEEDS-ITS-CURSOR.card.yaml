@@ -9,7 +9,7 @@
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/options.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs"
+        "changelog.d/MERGE-CLOSE-UNIT-SEEDS-ITS-CURSOR.md"
       ],
       "exports": [],
       "forbid_paths": [

@@ -58,10 +58,29 @@ failure starts and once a day while it lasts, until the finding is
 acknowledged. A manifest entry's `owner` names the role that answers for it;
 every owner must be a recipient of this check.
 
-On the keeper host `keeper.waiting` reports the Keeper's stalled, merged-open
-and projector alarms, questions past their deadline, operator items waiting
-over three days, and operator steps without probe evidence, without their
-wrong-host guard or holding a priority 9 item for a day.
+The check also covers failed sockets. The last error line is read from the
+failed invocation's journal.
+
+On the keeper host `keeper.waiting` reports:
+
+- the Keeper's stalled, merged-open and projector alarms;
+- open questions past their deadline, one line per question;
+- operator items in the inbox for over three days;
+- operator steps without probe evidence, without their wrong-host guard, or
+  holding a priority 9 item for a day without a keeper event;
+- work on a gate or goal path with all dependencies done and unclaimed for two
+  hours;
+- `origin/lane/` branches ahead of `origin/main` and idle for a day;
+- a projector watermark that is missing or older than 30 minutes;
+- a Claude burn index above 1.0 for the day.
+
+Cancelled items are ignored. A read that fails leaves the findings of the other
+reads in the inbox.
+
+A runner that no longer starts cannot report itself. `oversight.keeper-runner`
+runs on the worker and WSL hosts, reads the heartbeat of every registry host
+whose `env.PG_HOST_ROLES` names `keeper`, and alarms `attended-impl` and
+`routing` after two stale or unreadable samples, then daily.
 
 The Keeper liveness check reads `GET /v1/health`. The endpoint publishes
 `status` and may supply `claim_preflight_s` for claim clients. A successful

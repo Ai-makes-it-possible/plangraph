@@ -61,6 +61,8 @@ pub trait Transport {
     fn failure_detail(&self) -> Option<String> {
         None
     }
+    /// Name a lost write again after the successful read-back cleared it.
+    fn keep_failure(&self, _detail: Option<String>) {}
     fn read(&mut self, project: &str) -> Result<Snapshot, Error>;
     fn commit(&mut self, fact: &Validated, if_graph_commit: &str) -> Result<Receipt, Error>;
     /// Flag one saved fact superseded, keeping its record and receipt. Same
@@ -197,14 +199,21 @@ impl<T: Transport> Memory<T> {
                 }
             }
             attempts += 1;
+            let mut lost = None;
             let receipt = match self.transport.commit(validated, &before.graph_commit) {
                 Ok(r) => Some(r),
                 Err(Error::Conflict) => continue, // next attempt MUST re-read
-                Err(Error::Unknown) => None,
+                Err(Error::Unknown) => {
+                    lost = self.transport.failure_detail();
+                    None
+                }
                 Err(e) => return Err(e),
             };
             let after = self.transport.read(&e.project)?;
-            let verified = matching(&after, e).ok_or(Error::Unverified)?;
+            let Some(verified) = matching(&after, e) else {
+                self.transport.keep_failure(lost);
+                return Err(Error::Unverified);
+            };
             if receipt.as_ref().is_some_and(|r| r != &verified) {
                 return Err(Error::Unverified);
             }

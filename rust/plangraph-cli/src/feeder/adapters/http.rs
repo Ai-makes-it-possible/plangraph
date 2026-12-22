@@ -2,7 +2,7 @@
 use super::*;
 
 pub const MERGE_INDEX_EXPIRED: &str = "merge_index_expired";
-pub(super) const MERGE_INDEX_RUNNING: &str = "merge_index_running";
+pub const MERGE_INDEX_RUNNING: &str = "merge_index_running";
 
 fn safe_diagnostic_field(raw: &str, max: usize) -> String {
     raw.chars()

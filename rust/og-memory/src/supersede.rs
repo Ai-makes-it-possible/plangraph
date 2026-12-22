@@ -76,18 +76,23 @@ impl<T: Transport> Memory<T> {
             if fact.superseded {
                 return Ok(());
             }
+            let mut lost = None;
             match self
                 .transport
                 .mark_superseded(&fact, &snapshot.graph_commit)
             {
-                Ok(()) | Err(Error::Unknown) => {}
+                Ok(()) => {}
+                Err(Error::Unknown) => lost = self.transport.failure_detail(),
                 Err(Error::Conflict) => continue, // re-read before the next attempt
                 Err(e) => return Err(e),
             }
             let after = self.transport.read(&target.project)?;
             return match find(&after, &target) {
                 Some(f) if f.superseded => Ok(()),
-                _ => Err(Error::Unverified),
+                _ => {
+                    self.transport.keep_failure(lost);
+                    Err(Error::Unverified)
+                }
             };
         }
         Err(Error::Conflict)

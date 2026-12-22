@@ -1,6 +1,9 @@
-path	disposition	budget	entry points	new or changed
-rust/pg-spawnd/src/worker_liveness.rs	write	35	B1	changed
-rust/pg-spawnd/tests/worker_liveness.rs	write	15	B1	changed
-rust/plangraph-cli/src/deploy_manifest/mod.rs	write	8	E1 B1 X1	changed
-deploy/manifest.toml	write	5	E1 B1 X1	changed
-docs/host-tools.md	write	6	B1	changed
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/worker_liveness.rs	write	yes	E1	changed
+rust/pg-spawnd/tests/worker_liveness.rs	write	yes	E1	changed
+rust/plangraph-cli/src/deploy_manifest/mod.rs	write	yes	E2	owner field
+deploy/manifest.toml	write	yes	E2	owner values
+docs/host-tools.md	write	yes	E1	failure line
+changelog.d/LE-CODING-VM-TIMERS-FAIL-UNOWNED.md	write	yes	E1 E2	new fragment
+rust/pg-spawnd/src/install_check.rs	read	yes	E1	named error on base
+rust/plangraph-cli/src/oversight/checks/units/service_failed_tests.rs	read	yes	E2	owner test, written by the oversight item
