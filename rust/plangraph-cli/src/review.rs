@@ -2,7 +2,7 @@
 //! spawn review seats via the spawner route, parse verdicts/test-gaming, and write land approvals.
 use crate::atomic;
 use crate::review_git::{
-    measure_diff_files, review_python, with_review_range, writer_groups, ResolvedRange, WriterGroup,
+    measure_diff_files, review_python, with_review_range, writer_groups, ResolvedRange,
 };
 use pg_worker_core::review_split::{
     group_banner, plan_groups_from_measured, SeatVerdict, TestGaming,
@@ -52,6 +52,7 @@ pub struct ReviewArgs {
     pub no_fetch: bool,
     pub dry_run: bool,
     pub seats: bool,
+    pub required_review_pair: bool,
     pub writer_checkout: bool,
 }
 
@@ -167,6 +168,7 @@ fn make_card(
         "id": item.map(str::to_owned).unwrap_or_else(|| format!("REVIEW-{short_head}")),
         "title": format!("Review {short_head}"),
         "estimate_tokens": 20000,
+        "review_read_only": true,
         "diff_ref": diff_ref,
     });
     if let Some(key) = item {
@@ -202,18 +204,10 @@ fn build_base_prompt(
     head_sha: &str,
     items: &[String],
     focus_text: Option<&str>,
-    group: Option<&WriterGroup>,
 ) -> String {
     let mut lines = vec![
         format!("Review the changes in {base_sha}..{head_sha} carefully for correctness, regressions, and test integrity."),
     ];
-    if let Some(group) = group {
-        lines.push(format!(
-            "You are the seat for the commits written by {}: {}. Your family differs from theirs; judge the whole range for regressions, and report the findings in these commits.",
-            group.families.join("+"),
-            group.commits.join(" ")
-        ));
-    }
     match items {
         [] => {}
         [key] => lines.push(format!("Plan item: {key}")),
@@ -281,25 +275,27 @@ fn family_exclusions(writers: &[String], additional: &[String]) -> Vec<String> {
 }
 
 /// One review pass: route and spawn seats outside the writer and caller exclusions.
-/// `group` names the commits this pass covers when the range has several writer families.
 fn review_group(
     args: &ReviewArgs,
     resolved: &ResolvedRange,
     state_dir: Option<&Path>,
     work: &Path,
     focus_text: Option<&str>,
-    (writers, group): (&[String], Option<&WriterGroup>),
+    writers: &[String],
     reserve: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Vec<SeatOutcome>, String> {
     let exclusions = family_exclusions(writers, &args.excluded_families);
     let families = exclusions.as_slice();
-    let base_card = make_card(
+    let mut base_card = make_card(
         &resolved.repo_root,
         &resolved.base_sha,
         &resolved.head_sha,
         &args.items,
         None,
     );
+    if args.required_review_pair {
+        base_card["required_review_pair"] = json!(true);
+    }
     let route_card_path = work.join("route-card.json");
     fs::write(
         &route_card_path,
@@ -341,7 +337,6 @@ fn review_group(
         &resolved.head_sha,
         &args.items,
         focus_text,
-        group,
     );
     let measured = measure_diff_files(&resolved.repo_root, &resolved.base_sha, &resolved.head_sha)?;
     let tool_mode = first_leg["tool_mode"].as_str();
@@ -379,7 +374,10 @@ fn review_group(
             } else {
                 (base_card.clone(), base_prompt.clone())
             };
-            if !mandatory_inline && !resolved.local_seats {
+            if args.required_review_pair {
+                card["required_review_pair"] = json!(true);
+            }
+            if !native && !mandatory_inline && !resolved.local_seats {
                 place_on_worker_host(&mut card);
             }
             let state_ref = state_dir;
@@ -497,19 +495,21 @@ fn execute_range(
             &resolved.head_sha,
         )?
     {
-        let card = make_card(
+        let mut card = make_card(
             &resolved.repo_root,
             &resolved.base_sha,
             &resolved.head_sha,
             &args.items,
             None,
         );
+        if args.required_review_pair {
+            card["required_review_pair"] = json!(true);
+        }
         let prompt = build_base_prompt(
             &resolved.base_sha,
             &resolved.head_sha,
             &args.items,
             focus_text.as_deref(),
-            None,
         );
         let exclusions = family_exclusions(&families, &args.excluded_families);
         reserve()?;
@@ -535,7 +535,7 @@ fn execute_range(
         state_dir.as_deref(),
         tmp.path(),
         focus_text.as_deref(),
-        (&families, None),
+        &families,
         reserve,
     )?;
 
@@ -686,24 +686,4 @@ fn timed_review(parsed: &ReviewArgs) -> Result<i32, String> {
         }
     }
     result
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn group_prompt_names_its_commits_and_a_plain_prompt_does_not() {
-        let group = WriterGroup {
-            families: vec!["google".into()],
-            commits: vec!["c1".into(), "c2".into()],
-        };
-        let named = build_base_prompt("base", "head", &[], None, Some(&group));
-        assert!(
-            named.contains("commits written by google: c1 c2"),
-            "{named}"
-        );
-        let plain = build_base_prompt("base", "head", &[], None, None);
-        assert!(!plain.contains("commits written by"), "{plain}");
-    }
 }

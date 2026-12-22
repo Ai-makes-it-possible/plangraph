@@ -302,11 +302,15 @@ The Mimo path fence still applies to overrides. Review seats: [spawner-seats.md]
 CLI `probe --leg ID | --all-writers | --all-reviewers` and `plangraph_agent_probe`
 report [leg liveness](spawner-leg-state.md). The scheduled
 `pg-spawnd review-probe --state PATH` command runs the existing reviewer sweep
-and preserves its output and exit code. It emits a routing alarm after four
-consecutive sweeps with no serving leg, or when the last 24 hours of review
-launch records contain refusals only. The state directory holds one active
-record per cause under `alerts/`. Recovery clears that cause and permits a
-later incident to raise a new alert. The existing manage-key check runs before
+and preserves stdout, journal stderr and the exit code. It raises an alarm after
+four consecutive complete sweeps with no serving leg, or when every recorded
+launch in a nonempty 24-hour window was refused. Provider limits and host
+admission failures count as refusals. An unusable sweep leaves both alarms and
+the sweep count unchanged. An empty launch window leaves the launch alarm
+unchanged. The state directory holds one active record per cause under
+`alerts/` and queues each newly active cause for routing in `watchdog/outbox/`.
+Recovery clears that cause and permits a later incident to raise a new alert.
+The existing manage-key check runs before
 the sweep. Codex writer probes use a disposable writable checkout.
 
 Review manifests bind a base and head to ordered file and hunk scopes. The
@@ -671,7 +675,13 @@ Writer aliases share `review.family.writer_key` across routing and admission.
 The spawner passes known writer exclusions in its review headers and fails closed
 when a required writer identity is unavailable. The run record identifies its
 harness, harness version, host and any fallback used.
-Sonnet uses Claude restricted review tools and high effort. The seat receives the bound diff and can use Read, Grep and Glob. Sandboxed Bash allows scoped pytest, crate-level Cargo tests and fast checks in the review checkout. A counted pass needs a standalone `TESTS:` report with the command and its summary. When the host sandbox is unavailable, the run records `sandbox_unavailable` and retains file tools. CLI reviews require a clean checkout and an exact HEAD fast-checks stamp. Rust binds the review verdict and findings to the checked head. Agy keeps the selected model as request metadata and reports the served model as unwitnessed when authenticated telemetry is unavailable. Claude must report a single Sonnet model for CLI-reported provenance. Repository HEAD and tracked cleanliness are rechecked at completion. Failed/quota streams never count. When tests share a Cargo target across worktrees, verify that `CARGO_BIN_EXE_pg-spawnd` belongs to the intended revision: a stale main executable can reject branch-only CLI kinds or misinterpret checkout diff_ref. A controlled main/branch comparison reproduced stale executable and unit-test inventory reuse. Use the inherited host shared Cargo target; private diagnostic targets are forbidden. See [disk admission and cleanup](operations/spawner-disk-admission.md) for leases and target limits. The Unix keeper integration uses production modules with stdlib setup; its direct Python inputs in `tools/ci_select.py` select Rust CI. The writer-family regression imports the checkout's table through the Rust test helper. Record/provenance assertions also run on Windows. Initial launch and quota fallthrough share Rust review preparation: select transport before interpreting diff_ref. CLI checkout refs avoid the inline SHA validator; inline-only legs retain strict validation. Each native CLI retry requires the same stamped HEAD. Keeper counts the final serving attempt after quota refusals, preserving cli_reported trust for Sonnet. Native CLI reviews use card.cwd or legacy diff_ref.repo, then the daemon checkout if neither is supplied. Symbolic diff heads resolve there and must equal its stamped HEAD. Rust paired fallback follows the [required review seat chain](routing.md#required-review-seat-chain).
+Sonnet uses the direct Claude harness at high effort. For `plangraph review`,
+Sonnet receives the bound diff and runs with Read, Grep and Glob in a clean,
+detached checkout of the requested head. The caller can be dirty or on another
+commit. This file-only review needs no fast-checks stamp and cannot run a build
+or test. A card that requests `expected_test` uses the stamped checkout and
+test-evidence path. Other test-enabled CLI reviews retain their stamp, sandbox
+and `TESTS:` report requirements. Rust binds the review verdict and findings to the checked head. Agy keeps the selected model as request metadata and reports the served model as unwitnessed when authenticated telemetry is unavailable. Claude must report a single Sonnet model for CLI-reported provenance. Repository HEAD and tracked cleanliness are rechecked at completion. Failed/quota streams never count. When tests share a Cargo target across worktrees, verify that `CARGO_BIN_EXE_pg-spawnd` belongs to the intended revision: a stale main executable can reject branch-only CLI kinds or misinterpret checkout diff_ref. A controlled main/branch comparison reproduced stale executable and unit-test inventory reuse. Use the inherited host shared Cargo target; private diagnostic targets are forbidden. See [disk admission and cleanup](operations/spawner-disk-admission.md) for leases and target limits. The Unix keeper integration uses production modules with stdlib setup; its direct Python inputs in `tools/ci_select.py` select Rust CI. The writer-family regression imports the checkout's table through the Rust test helper. Record/provenance assertions also run on Windows. Initial launch and quota fallthrough share Rust review preparation: select transport before interpreting diff_ref. CLI checkout refs avoid the inline SHA validator; inline-only legs retain strict validation. Each native CLI retry checks the same pinned HEAD and reapplies the original tool and stamp requirements. Keeper counts the final serving attempt after quota refusals, preserving cli_reported trust for Sonnet. Native CLI reviews use card.cwd or legacy diff_ref.repo, then the daemon checkout if neither is supplied. Symbolic diff heads resolve there and must equal its stamped HEAD. Rust paired fallback follows the [required review seat chain](routing.md#required-review-seat-chain).
 
 A review card can request pre-launch Rust test evidence with `expected_test` containing `package`, `binary_id` and `test_name`. Admission requires the normal green stamp and verifies the clean isolated checkout at the review head before and after nextest. It checks the inventory for one runnable exact match and verifies one passing case in a report written for this attempt. The run record stores the head, tuple, count and timings in `review_check_receipt`. Retry uses the original tuple and head with a fresh report. A dry run validates the tuple without running nextest.
 

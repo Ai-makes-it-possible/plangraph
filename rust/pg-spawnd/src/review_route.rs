@@ -29,20 +29,6 @@ pub(crate) fn eligible(leg: &Value) -> bool {
 /// The refusal of `select` when the route has no leg of the selector's harness.
 pub(crate) const NO_LEG: &str = "no admitted CLI review leg";
 
-/// Recognize only selector refusals that mean the queued route lost its eligible leg.
-pub(crate) fn selector_unavailable(message: &str) -> bool {
-    message == NO_LEG
-        || ["agy-cli", "claude-cli"].iter().any(|selector| {
-            message.strip_prefix(selector).is_some_and(|reason| {
-                matches!(
-                    reason,
-                    " would place an unwitnessed review leg ahead of a witness-capable leg"
-                        | " would change the first leg of a protected review route"
-                )
-            })
-        })
-}
-
 /// Keep a single seat's assignment and coverage aligned after liveness reordering.
 pub(crate) fn align_single_seat(card: &Value, plan: &mut Value) {
     if card["required_review_pair"] == true || !plan["first_leg"].is_object() {
@@ -65,6 +51,15 @@ pub(crate) fn align_single_seat(card: &Value, plan: &mut Value) {
 /// Apply Rust review exclusions at the adapter boundary, then resolve a CLI selector.
 pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
     let kind = kind(args);
+    if kind.is_some()
+        && args
+            .get("card")
+            .is_some_and(|card| card["required_review_pair"] == true)
+    {
+        return Err(parameter(
+            "required_review_pair requires an unpinned review route",
+        ));
+    }
     if kind.is_none() && args.get("role").and_then(Value::as_str) != Some("review") {
         return Ok(text);
     }
@@ -167,6 +162,18 @@ mod tests {
             .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
         let selected: Value = serde_json::from_str(&selected).unwrap();
         assert_eq!(selected["first_leg"], leg);
+    }
+
+    #[test]
+    fn pinned_selector_refuses_a_card_that_requests_a_pair() {
+        for leg in ["agy-cli", "claude-cli"] {
+            let args = json!({"role":"review","leg":leg,"card":{"required_review_pair":true}});
+            let error = select(args.as_object().unwrap(), "{}".into()).unwrap_err();
+            assert_eq!(
+                error.into_error_data().message,
+                "required_review_pair requires an unpinned review route"
+            );
+        }
     }
 
     /// A route consisting solely of retired seats has no admitted leg.

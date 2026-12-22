@@ -76,18 +76,6 @@ pub(super) fn writer_run_range(
     Ok((repo, commit("base_sha")?, commit("final_head")?))
 }
 
-/// Reuse the current checkout when it is at the review head and its tracked files are clean.
-fn checkout_is_current(range: &ResolvedRange) -> Result<bool, String> {
-    if resolve_commit(&range.repo_root, "HEAD")? != range.head_sha {
-        return Ok(false);
-    }
-    Ok(git_text(
-        &range.repo_root,
-        &["status", "--porcelain", "--untracked-files=no"],
-    )?
-    .is_empty())
-}
-
 /// Use the main merge base for advisory reviews, with a local history floor for offline repos.
 pub(super) fn advisory_base(repo: &Path, head: &str) -> Result<String, String> {
     if resolve_commit(repo, "origin/main").is_ok() {
@@ -121,9 +109,6 @@ pub(super) fn with_review_range(
         freshness,
     )?;
     range.local_seats = advisory || args.writer_checkout;
-    if !range.local_seats || checkout_is_current(&range)? {
-        return review(&range);
-    }
     let checkout = Detached::add(&range.repo_root, &range.head_sha, "review")
         .map_err(|error| format!("could not prepare the review head: {error}"))?;
     range.repo_root = checkout.path().to_path_buf();

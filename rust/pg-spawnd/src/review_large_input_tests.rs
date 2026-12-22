@@ -233,8 +233,15 @@ fn large_tool_review_attaches_only_the_assigned_scope() {
         max_request_tokens: Some(400),
         split_inline_diff: false,
     };
-    crate::review_part_scope::attach(&part, &mut launch, &Value::Null, "run-fixture", true)
-        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    crate::review_part_scope::attach(
+        &part,
+        &mut launch,
+        &Value::Null,
+        &Value::Null,
+        "run-fixture",
+        true,
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     let prompt = launch.prompt.unwrap();
     assert!(prompt.contains("1/1001") && prompt.contains("a/x"));
     assert!(!prompt.contains("b/y"));

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Show review routing and attended handoff options.
 pub fn usage() -> &'static str {
-    "usage: plangraph review (--repo <path> --head <sha> [--base origin/main] | --run <writer-run>) [--previous-head <sha>] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats]\n       plangraph review --report [--state <path>] [--head <sha>]\n       plangraph review publish-seat --state <path> --run-id <id> --head <sha> --out <path>\n       plangraph review collect-fix --manifest <path> --out <path>"
+    "usage: plangraph review (--repo <path> --head <sha> [--base origin/main] | --run <writer-run>) [--previous-head <sha>] [--item <key>]... [--exclude-family FAMILY]... [--focus <file>] [--approval <path>] [--state <path>] [--wait <secs>] [--no-fetch] [--dry-run] [--seats] [--required-review-pair]\n       plangraph review --report [--state <path>] [--head <sha>]\n       plangraph review publish-seat --state <path> --run-id <id> --head <sha> --out <path>\n       plangraph review collect-fix --manifest <path> --out <path>"
 }
 
 /// Parse review options. Item-bound reviews must produce the required GO seats.
@@ -27,6 +27,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
     let mut no_fetch = false;
     let mut dry_run = false;
     let mut seats = false;
+    let mut required_review_pair = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -68,13 +69,14 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
             "--no-fetch" => no_fetch = true,
             "--dry-run" => dry_run = true,
             "--seats" => seats = true,
+            "--required-review-pair" => required_review_pair = true,
             other => return Err(format!("unknown argument: {other}\n{}", usage())),
         }
         i += 1;
     }
 
     let items = part_items(items)?;
-    let seats = seats || writer_run.is_some() || !items.is_empty();
+    let seats = seats || required_review_pair || writer_run.is_some() || !items.is_empty();
     let (repo, base, head) = if let Some(id) = &writer_run {
         if repo.is_some() || base.is_some() || head.is_some() {
             return Err("--run supplies the repository, base and head".into());
@@ -108,6 +110,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<ReviewArgs>, String> {
         no_fetch,
         dry_run,
         seats,
+        required_review_pair,
         writer_checkout: writer_run.is_some(),
     }))
 }

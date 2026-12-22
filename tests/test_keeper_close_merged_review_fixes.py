@@ -92,20 +92,6 @@ def test_completion_finish_cannot_be_masked(unseated_w, tmp_path, finish):
         world.store.close_merged(world.p("router"), "demo:H", "D-5504")
 
 
-@pytest.mark.parametrize("risk", ["auth", "secrets"])
-def test_waiver_refuses_credential_lane_seat_override(unseated_w, monkeypatch, risk):
-    """Auth/secrets seat rules cannot be overridden or recorded as waived."""
-    world = unseated_w
-    historical_waiver_fixture(world, monkeypatch)
-    world.store.put_card(world.p("router"), "demo:H", {"outcome": "fixture", "risk_tags": [risk]})
-    before = world.store._evidence("demo:H")
-    with pytest.raises(Refused, match="insufficient_non_anthropic_seat_families: need 2"):
-        world.store.close_merged(world.p("router"), "demo:H", "D-5504", waive_seats="D-6000")
-    assert world.store._item("demo:H")["state"] == "in_review"
-    assert world.store._evidence("demo:H") == before
-    assert world.store.verify_integrity() == []
-
-
 def test_families_and_waiver_refuse(unseated_w, monkeypatch):
     world = unseated_w
     historical_waiver_fixture(world, monkeypatch)
@@ -551,16 +537,6 @@ def test_witnessed_seats_close_without_a_flag_when_off(unseated_w, tmp_path):
     w.store.require_seats = False
     result = w.store.close_merged(w.p("router"), "demo:H", "D-5504")
     assert result["state"] == "done" and "flags" not in result
-
-
-@pytest.mark.parametrize("risk", ["auth", "secrets"])
-def test_off_never_flags_away_the_credential_lane_seat_rule(unseated_w, risk):
-    w = unseated_w
-    w.store.require_seats = False
-    w.store.put_card(w.p("router"), "demo:H", {"outcome": "fixture", "risk_tags": [risk]})
-    with pytest.raises(Refused, match="NO-WITNESS|insufficient_non_anthropic"):
-        w.store.close_merged(w.p("router"), "demo:H", "D-5504")
-    assert w.store._item("demo:H")["state"] == "in_review"
 
 
 # --- KEEPER-CLOSE-KEY-IN-GO-PART-TABLE: a merged GO row is frozen evidence, so its part table

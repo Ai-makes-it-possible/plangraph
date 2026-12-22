@@ -354,8 +354,7 @@ Bare Antigravity quota models and their effort variants use the stored native qu
 state. Gateway discovery applies to gateway model identifiers.
 The standalone Antigravity argument policy preserves the requested model and
 uses stream JSON on stdin and stdout for sandboxed implementation runs.
-Both Sonnet seats bind their review to the checked head and require test evidence
-for a passing verdict. Antigravity Sonnet runs in plan mode in a disposable
+Both Sonnet seats bind their review to the checked head. Test-enabled seats require test evidence for a passing verdict. Direct Sonnet launched by `plangraph review` uses a detached head and file tools unless the card requests a test. Antigravity Sonnet runs in plan mode in a disposable
 checkout and records the served model as Anthropic.
 `plangraph router go-row` requires an outside family to accept the exact head
 and cite repository files in `FILES READ`.
@@ -452,7 +451,7 @@ The Rust split-review dispatcher first tries the eligible repository leg with
 the highest route preference. A fallback launches another eligible family if
 the required coverage is missing. An explicit pair needs two distinct serving
 families on each scope, including integration. Muse Ember and SubQ use max
-effort and direct Sonnet 5.6 uses high. Candidate admission supplies the
+effort, direct Sonnet 5.6 uses high, and native Sol uses medium. Sol is included for Claude-written heads when the route admits it. Candidate admission supplies the
 available legs and enforces the writer-family and host fences. The order lives in
 `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS`.
 Selected and fallback review dispatch share the same host and queue refusal

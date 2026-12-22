@@ -112,7 +112,7 @@ fn refused(message: String) -> ToolError {
 /// Project the chain onto the admitted route before reserving any seats.
 pub(crate) fn seat_plans(open_route: &Value, count: usize) -> Result<Vec<Value>, ToolError> {
     let legs = open_route["legs"].as_array().map_or(&[][..], Vec::as_slice);
-    let plans: Vec<_> = REQUIRED_LEGS
+    let mut plans: Vec<_> = REQUIRED_LEGS
         .iter()
         .filter_map(|seat| {
             let mut leg = legs
@@ -133,6 +133,14 @@ pub(crate) fn seat_plans(open_route: &Value, count: usize) -> Result<Vec<Value>,
             Some(plan)
         })
         .collect();
+    // A currently admitted first choice keeps its priority after a queued reroute.
+    if let Some(first) = plans
+        .iter()
+        .position(|plan| plan["first_leg"]["id"] == open_route["first_leg"]["id"])
+    {
+        let preferred = plans.remove(first);
+        plans.insert(0, preferred);
+    }
     if plans.len() < count {
         let available = plans.len();
         return Err(refused(format!(

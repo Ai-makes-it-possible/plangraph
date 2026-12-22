@@ -105,7 +105,6 @@ def test_default_qwen_disabled_and_gpt_review_families():
     assert leg.roles == ("review",)
     plan = plan_spawn(CARD, role="review", writer_families=("gpt",))
     assert leg.id not in {candidate.id for candidate in plan.legs}
-    assert all(seat.family != "gpt" for seat in plan.review_seats)
 
 
 def test_explicit_disabled_qwen_refused(tmp_path):

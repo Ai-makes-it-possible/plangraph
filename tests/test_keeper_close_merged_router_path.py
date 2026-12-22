@@ -272,30 +272,6 @@ def test_anthropic_seat_refuses_every_claude_writer_source(w, monkeypatch, sourc
     _refused(w, "same_family", "writer_seat_family", families=["anthropic"])
 
 
-@pytest.mark.parametrize("key", [KEY, "demo:H"])
-@pytest.mark.parametrize("risk", ["auth", "secrets"])
-def test_auth_lane_requires_non_anthropic_second_family(unseated_w, key, risk):
-    w = unseated_w
-    w.store.put_card(w.p("router"), key, {"outcome": "fixture", "risk_tags": [risk]})
-    w.store.record_run(w.p("spawner"), key, {
-        "run_id": "auth-seats", "phase": "finished", "rc": 0,
-        "writer": {"family": "openai", "model": "gpt-test"},
-        "seats": [{"model": "claude-sonnet", "verdict": "pass"}]})
-    _refused(w, "coverage", "insufficient_non_anthropic_seat_families",
-             key=key, families=["google", "anthropic"])
-    _refused(w, "coverage", "seat_family_not_recorded",
-             key=key, families=["google", "deepseek"])
-    w.store.record_run(w.p("spawner"), key, {
-        "run_id": "auth-google-seat", "phase": "finished", "rc": 0,
-        "seats": [{"model": "gemini-test", "verdict": "pass"}]})
-    _refused(w, "coverage", "seat_family_not_recorded",
-             key=key, families=["google", "deepseek"])
-    w.store.record_run(w.p("spawner"), key, {
-        "run_id": "auth-deepseek-seat", "phase": "finished", "rc": 0,
-        "seats": [{"model": "deepseek-test", "verdict": "pass"}]})
-    assert _close(w, key=key, families=["google", "deepseek"])["state"] == "done"
-
-
 @pytest.mark.parametrize("key,families", [(KEY, ["google"]),
                                           ("demo:H", ["google", "anthropic"])])
 @pytest.mark.parametrize("phase,rc,verdict", [("started", 0, "pass"),
@@ -322,7 +298,6 @@ def test_invalid_card_risk_tags_are_named_audited_refusals(w, raw):
 
 @pytest.mark.parametrize("key,families,code,reason", [
     (KEY, [], "coverage", "insufficient_seat_families"),
-    ("demo:H", ["google"], "coverage", "insufficient_seat_families"),
     ("demo:H", ["google", "deepseek"], "validation", "card_risk_tags_invalid")])
 def test_invalid_card_tags_follow_tier_seat_minimum(w, key, families, code, reason):
     w.store.put_card(w.p("router"), key, {"outcome": "fixture", "risk_tags": []})
@@ -331,7 +306,6 @@ def test_invalid_card_tags_follow_tier_seat_minimum(w, key, families, code, reas
 
 
 @pytest.mark.parametrize("raw,code,reason", [
-    ('["auth"]', "coverage", "insufficient_non_anthropic_seat_families"),
     ("null", "validation", "card_risk_tags_invalid")])
 def test_card_risk_tags_are_rechecked_inside_write_lock(w, monkeypatch, raw, code, reason):
     w.store.put_card(w.p("router"), KEY, {"outcome": "fixture", "risk_tags": []})

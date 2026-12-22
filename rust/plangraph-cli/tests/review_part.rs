@@ -8,7 +8,7 @@ mod review_support;
 mod test_python;
 
 use pg_worker_core::writer_families::keeper_families;
-use plangraph_cli::review::parse_args;
+use plangraph_cli::router_batch::{go_row, GoInput};
 use review_support::*;
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
@@ -105,7 +105,7 @@ fn item_review_accepts_one_grouped_seat() {
             tmp.path(),
             &work,
             &base,
-            "seats_envelope",
+            "pass",
             &keys(&["demo:A"]),
             run,
             (exclusions, None),
@@ -150,15 +150,7 @@ fn paired_item_review_refuses_family_reuse() {
     let (tmp, work, _, base) = init_repo_with_origin();
     let head = small_item(&work, "subq");
     let item = keys(&["demo:A"]);
-    let (out, _) = review(
-        tmp.path(),
-        &work,
-        &base,
-        "seats_envelope",
-        &item,
-        1,
-        (&[], None),
-    );
+    let (out, _) = review(tmp.path(), &work, &base, "pass", &item, 1, (&[], None));
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(tmp.path().join("approval-1.txt").is_file());
 
@@ -202,7 +194,7 @@ fn paired_item_review_refuses_family_reuse() {
             "",
             &item,
             run,
-            (&[], Some(&spawner)),
+            (&["--required-review-pair"], Some(&spawner)),
         );
         assert_eq!(out.status.code(), Some(code), "{out:?}");
         if code == 2 {
@@ -217,19 +209,9 @@ fn paired_item_review_refuses_family_reuse() {
     }
 }
 
-/// Check that each ordinary plan produces one reviewer outside every writer family.
-#[test]
-fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
-    let head = "a".repeat(40);
-    let args = parse_args(&[
-        "--head".into(),
-        head.clone(),
-        "--item".into(),
-        "demo:A".into(),
-    ])
-    .unwrap()
-    .unwrap();
-    let planner = test_python::command()
+/// Reuse the existing quota and writer matrix for both explicit coverage levels.
+fn route_matrix(pair: bool) -> Vec<Value> {
+    let output = test_python::command()
         .current_dir(repo_root())
         .env("PLANGRAPH_BIN", plangraph_bin())
         .env_remove("PLANGRAPH_ROUTE_POLICY")
@@ -240,6 +222,7 @@ fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
             r#"
 from itertools import combinations
 import json
+import sys
 
 from plangraph.planner.legs import DEFAULT_LEGS, REVIEW_REQUIRED, REVIEW_SEAT_SUBSTITUTES
 from plangraph.planner.routing import plan_spawn
@@ -248,7 +231,7 @@ models = {leg.id: leg.model for leg in DEFAULT_LEGS}
 slots = [(leg, *REVIEW_SEAT_SUBSTITUTES[leg]) for leg in REVIEW_REQUIRED]
 routes = [(), *((leg,) for slot in slots for leg in slot), *slots, (*slots[0], *slots[1])]
 families = ('anthropic', 'openai', 'google')
-card = {'estimate_tokens': 1000}
+card = {'estimate_tokens': 1000, 'required_review_pair': sys.argv[1] == 'true'}
 results = []
 for size in (1, 2):
     for writers in combinations(families, size):
@@ -264,117 +247,75 @@ for size in (1, 2):
 print(json.dumps(results))
 "#,
         ])
+        .arg(pair.to_string())
         .output()
         .unwrap();
-    assert!(
-        planner.status.success(),
-        "{}",
-        String::from_utf8_lossy(&planner.stderr)
-    );
-    let cases: Vec<Value> = serde_json::from_slice(&planner.stdout).unwrap();
-    assert_eq!(cases.len(), 48);
-    let names: Vec<String> = cases
-        .iter()
-        .flat_map(|case| case["plan"]["legs"].as_array().unwrap())
-        .map(|leg| leg["family"].as_str().unwrap().to_owned())
-        .collect();
-    let families = keeper_families(&names, &test_python::command).unwrap();
-    let temp = tempfile::tempdir().unwrap();
-    for name in ["review-0.txt", "review-1.txt"] {
-        fs::write(
-            temp.path().join(name),
-            format!("HEAD: {head}\nFILES READ: src/lib.rs\nVERDICT: ACCEPT\n"),
-        )
-        .unwrap();
-    }
-    assert!(args.seats);
-    for case in cases {
-        let plan = &case["plan"];
-        let writers = case["writers"].as_array().unwrap();
-        let mut seen = std::collections::BTreeSet::new();
-        let picks: Vec<_> = plan["legs"]
-            .as_array()
-            .unwrap()
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
+    let head = "a".repeat(40);
+    for pair in [false, true] {
+        let count = if pair { 2 } else { 1 };
+        let cases = route_matrix(pair);
+        assert_eq!(cases.len(), 48);
+        let names: Vec<String> = cases
             .iter()
-            .filter(|leg| {
-                let family = &families[leg["family"].as_str().unwrap()];
-                !writers.contains(&json!(family)) && seen.insert(family)
-            })
-            .take(1)
-            .map(|leg| leg["id"].as_str().unwrap())
+            .flat_map(|case| case["plan"]["legs"].as_array().unwrap())
+            .flat_map(|leg| ["id", "family"].map(|key| leg[key].as_str().unwrap().to_owned()))
             .collect();
-        if picks.is_empty() {
-            assert_eq!(
-                plan["error"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .starts_with("seat coverage unmet"),
-                true,
-                "{case}"
-            );
-        } else {
-            assert!(plan["error"].is_null(), "{case}");
-        }
-        let chosen = plan["review_seats"].as_array().unwrap();
-        assert_eq!(
-            chosen
-                .iter()
-                .map(|leg| leg["id"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            picks,
-            "{case}"
-        );
-        let mut covered: Vec<_> = writers
-            .iter()
-            .map(|writer| writer.as_str().unwrap())
-            .collect();
-        covered.sort_unstable();
-        let coverage: Vec<_> = picks
-            .iter()
-            .map(|leg| json!({"leg": leg, "covers": covered}))
-            .collect();
-        assert_eq!(
-            plan["seat_coverage"]
+        let canonical = keeper_families(&names, &test_python::command).unwrap();
+        let family = |name: &str| {
+            canonical
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.to_owned())
+        };
+        for case in cases {
+            let plan = &case["plan"];
+            let writers = case["writers"].as_array().unwrap();
+            let mut seen = std::collections::BTreeSet::new();
+            let expected: Vec<_> = plan["legs"]
                 .as_array()
-                .map_or(&[][..], Vec::as_slice),
-            coverage,
-            "{case}"
-        );
-        if picks.is_empty() {
-            continue;
-        }
-        let seats: Vec<_> = chosen
-            .iter()
-            .enumerate()
-            .map(|(index, leg)| {
-                json!({
-                    "leg": leg["id"],
-                    "review_file": format!("review-{index}.txt"),
-                    "reviewer_family": leg["family"],
+                .unwrap()
+                .iter()
+                .filter(|leg| {
+                    let family = family(leg["family"].as_str().unwrap());
+                    !writers.contains(&json!(family)) && seen.insert(family)
                 })
-            })
-            .collect();
-        for writer in writers {
-            let writer = writer.as_str().unwrap();
-            let input = json!({
-                "decision": "D-7192", "project": "demo", "pr": 1, "head": head, "parts": [{
-                    "name": writer, "head": head, "ci": "green",
-                    "writer_family": writer, "seats": seats
-                }]
-            });
-            fs::write(temp.path().join("go.json"), input.to_string()).unwrap();
-            let go = Command::new(plangraph_bin())
-                .current_dir(temp.path())
-                .env("PYTHONPATH", repo_root().join("src"))
-                .args(["router", "go-row", "go.json"])
-                .output()
-                .unwrap();
-            assert!(go.status.success(), "{case}: {go:?}");
-            let row = String::from_utf8(go.stdout).unwrap();
-            assert!(
-                row.contains(&format!(" leg {} reviewer ", picks[0])),
-                "{row}"
-            );
+                .take(count)
+                .collect();
+            let chosen = plan["review_seats"].as_array().unwrap();
+            assert_eq!(chosen.iter().collect::<Vec<_>>(), expected, "{case}");
+            if expected.len() < count {
+                assert!(plan["error"].is_string(), "{case}");
+                continue;
+            }
+            assert!(plan["error"].is_null(), "{case}");
+            for row in plan["seat_coverage"].as_array().unwrap() {
+                let covers = row["covers"].as_array().unwrap();
+                assert!(
+                    writers.iter().all(|writer| covers.contains(writer)),
+                    "{case}"
+                );
+            }
+            let seats: Vec<_> = chosen.iter().enumerate().map(|(index, leg)| json!({
+                "leg":leg["id"], "review_file":format!("review-{index}.txt"), "reviewer_family":leg["family"]
+            })).collect();
+            let input: GoInput = serde_json::from_value(json!({
+                "decision":"D-7461","project":"demo","pr":1,"head":head,
+                "parts":[{"name":"review","head":head,"ci":"green","writer_family":writers[0],
+                          "writer_families":writers[1..],"seats":seats,"required_review_pair":pair}]
+            }))
+            .unwrap();
+            let review = |_: &str| {
+                Ok(format!(
+                    "HEAD: {head}\nFILES READ: src/lib.rs\nVERDICT: ACCEPT\n"
+                ))
+            };
+            assert!(go_row(&input, &review, &family).is_ok(), "{case}");
         }
     }
 }

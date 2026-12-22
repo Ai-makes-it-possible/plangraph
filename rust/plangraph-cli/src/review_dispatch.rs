@@ -174,10 +174,14 @@ fn evaluate_seats(
     alternate: Option<&str>,
 ) -> Result<Vec<SeatOutcome>, String> {
     let records = extract_records(raw)?;
+    let preview_pair = args.dry_run && records.iter().all(|record| record["status"] == "dry_run");
     let existing_pair = alternate.is_none()
-        && raw["seat_group"].is_string()
+        && (raw["seat_group"].is_string() || preview_pair)
         && raw["seats"].as_array() == Some(&records)
         && records.len() == 2;
+    if args.required_review_pair && !existing_pair {
+        return Err(format!("SEAT {slot}/{total} verdict=MISSING second family"));
+    }
     if records.len() != 1 && !existing_pair {
         return Err(format!(
             "SEAT {slot}/{total}: expected 1 run record, received {}",
@@ -215,8 +219,7 @@ fn evaluate_seats(
             Ok(seat)
         })
         .collect::<Result<_, String>>()?;
-    if !args.dry_run
-        && outcomes.iter().all(|seat| seat.passed)
+    if (preview_pair || (!args.dry_run && outcomes.iter().all(|seat| seat.passed)))
         && selected_seats(
             &outcomes
                 .iter()
@@ -226,7 +229,8 @@ fn evaluate_seats(
             outcomes.len(),
             &|| review_python(source_root),
         )?
-        .is_empty()
+        .len()
+            != outcomes.len()
     {
         return Err(format!(
             "SEAT {slot}/{total} verdict=MISSING independent review family"
@@ -243,7 +247,7 @@ pub(super) fn recover_initial_dispatch(
     first_leg: Option<&str>,
     spawn: impl FnMut(&Value, &str) -> Result<SeatOutcome, String>,
 ) -> Result<(), String> {
-    if args.seats || args.dry_run || seats.len() != 1 {
+    if args.seats || args.required_review_pair || args.dry_run || seats.len() != 1 {
         return Ok(());
     }
     fallback::recover(seats, legs, first_leg, spawn, std::thread::sleep)
@@ -259,6 +263,35 @@ mod tests {
     use super::super::parse_args;
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn explicit_pair_refuses_a_single_review_receipt() {
+        let head = "a".repeat(40);
+        let args = parse_args(&[
+            "--head".into(),
+            head.clone(),
+            "--base".into(),
+            "origin/main".into(),
+            "--required-review-pair".into(),
+        ])
+        .unwrap()
+        .unwrap();
+        assert!(args.seats);
+        let receipt = json!({"run_id":"run-fixture","status":"dry_run"});
+        let result = evaluate_seats(
+            Path::new("."),
+            &receipt,
+            None,
+            1,
+            1,
+            &head,
+            &[],
+            &[],
+            &args,
+            None,
+        );
+        assert!(matches!(result, Err(error) if error.contains("verdict=MISSING second family")));
+    }
 
     /// A native ordinary review can receive both fallback seats and needs both to pass.
     #[test]

@@ -267,6 +267,9 @@ impl Runs {
         }
         if let Some(review) = review {
             review.apply(&mut base);
+            if crate::cli_review::read_only_claude(&args["card"], leg) {
+                base["review_read_only"] = json!(true);
+            }
         }
         let pre_isolate_cwd = launch.cwd.clone();
         let checkout = crate::cli_review::isolate(
@@ -279,7 +282,14 @@ impl Runs {
             base["review_checkout"] = json!(launch.cwd);
         }
         if let Some(part) = part {
-            crate::review_part_scope::attach(part, &mut launch, leg, run_id, dry)?;
+            let card = &args["card"];
+            crate::review_part_scope::attach(part, &mut launch, leg, card, run_id, dry)?;
+            if let Some(model) = (!dry)
+                .then(|| crate::review_part_scope::native_review_model(leg, card, &launch))
+                .flatten()
+            {
+                base["native_review_model"] = json!(model);
+            }
         }
         base.as_object_mut()
             .unwrap()

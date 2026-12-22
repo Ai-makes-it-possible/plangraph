@@ -13,6 +13,72 @@ pub(super) fn git_ok(dir: &Path, args: &[&str]) {
         .unwrap()
         .success());
 }
+
+#[test]
+fn detached_sonnet_admission_uses_file_tools_without_a_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    git_ok(dir.path(), &["init", "-q"]);
+    git_ok(
+        dir.path(),
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "fixture",
+        ],
+    );
+    let head = git(dir.path(), &["rev-parse", "HEAD"]).unwrap_or_else(|_| panic!("fixture HEAD"));
+    git_ok(dir.path(), &["checkout", "--detach", &head]);
+    let leg = json!({"harness":"claude","model":"claude-sonnet-5-6"});
+    let mut args = json!({"card":{"review_read_only":true,"diff_ref":{"base":head,"head":head}}});
+    let mut launch = LaunchSpec {
+        argv: [
+            "claude",
+            "--tools",
+            "Read,Grep,Glob,Bash",
+            "--allowedTools",
+            "Bash(*)",
+            "--disallowedTools",
+            "Write",
+        ]
+        .map(str::to_owned)
+        .into(),
+        cwd: dir.path().into(),
+        env: Default::default(),
+        stdin: Some("review".into()),
+        prompt: Some("review".into()),
+        warnings: None,
+        events: None,
+        max_request_tokens: None,
+        split_inline_diff: false,
+    };
+    let dispatch = prepare(args.as_object().unwrap(), &mut launch, &leg)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message))
+        .unwrap();
+    assert_eq!(dispatch.head, head);
+    assert!(launch
+        .argv
+        .windows(2)
+        .any(|pair| pair == ["--tools", "Read,Grep,Glob"]));
+    assert!(launch
+        .argv
+        .windows(2)
+        .any(|pair| pair == ["--allowedTools", "Read,Grep,Glob"]));
+    assert!(!launch.argv.iter().any(|arg| arg == "Bash(*)"));
+
+    args["card"]["expected_test"] =
+        json!({"package":"fixture","binary_id":"unit","test_name":"works"});
+    let error = prepare(args.as_object().unwrap(), &mut launch, &leg).unwrap_err();
+    assert!(error
+        .into_error_data()
+        .message
+        .contains("requires fast-checks stamp"));
+}
+
 #[test]
 fn cli_review_refuses_unexpanded_prompt_and_missing_shell_before_launch() {
     let dir = tempfile::tempdir().unwrap();

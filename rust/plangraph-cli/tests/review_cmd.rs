@@ -4,6 +4,8 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[path = "review_cmd/detached_claude.rs"]
+mod detached_claude;
 #[path = "review_cmd/native_muse.rs"]
 mod native_muse;
 mod review_support;
@@ -230,7 +232,7 @@ fn writer_families_extracted_from_trailers_and_fallback() {
         }
         assert!(entry["required_review_pair"].is_null());
     }
-    assert!(String::from_utf8_lossy(&out.stdout).contains("seats=1 verdict=PASS"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("seats=2 verdict=PASS"));
 
     // Verify merge_batch_land.py check_approval accepts the generated approval file.
     let tools_dir = repo_root().join("tools");
@@ -844,7 +846,7 @@ fn one_outside_seat_reviews_single_and_multiple_writer_families() {
     };
     let accepted = run_two("pass", "two-pass");
     assert!(String::from_utf8_lossy(&accepted.stdout).contains("seats=1 verdict=PASS"));
-    let blocked = run_two("fail_openai_group", "two-fail");
+    let blocked = run_two("test_gaming_yes", "two-fail");
     let text = String::from_utf8_lossy(&blocked.stdout);
     assert!(text.contains("verdict=REQUEST_CHANGES"), "{text}");
     assert_eq!(blocked.status.code(), Some(1));

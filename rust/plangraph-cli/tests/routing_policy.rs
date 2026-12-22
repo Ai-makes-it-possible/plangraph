@@ -327,19 +327,19 @@ fn required_seats_use_route_order_and_canonical_families() {
             json!(["google"]),
             json!([0, 2]),
         ),
-        (json!(["gpt", "openai"]), json!(["google"]), json!([])),
+        (json!(["gpt", "openai"]), json!(["google"]), json!([0])),
         (
             json!(["xiaomi", "gpt", "subq"]),
             json!(["openai"]),
             json!([0, 2]),
         ),
-        (json!(["xiaomi", "gpt"]), json!(["openai"]), json!([])),
+        (json!(["xiaomi", "gpt"]), json!(["openai"]), json!([0])),
         (
             json!(["", " Unknown ", "xiaomi"]),
             json!(["google"]),
-            json!([]),
+            json!([2]),
         ),
-        (json!(["xiaomi"]), json!(["google"]), json!([])),
+        (json!(["xiaomi"]), json!(["google"]), json!([0])),
     ] {
         let request = json!({"families": families, "writers": writers});
         let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))

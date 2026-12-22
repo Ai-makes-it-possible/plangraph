@@ -639,6 +639,9 @@ the repository, head and counting policy. Dispatch it with
 `plangraph land-train review-queued --repo DIR --head SHA --accept-dir DIR`
 with the same seat settings. Dispatch rechecks the head and seat policy.
 A successful retry writes the exact-head joined review receipt under `--accept-dir`.
+The automatic queue requests one outside family per scope. A caller that needs
+an explicit pair submits `plangraph review --required-review-pair`. The joined
+receipt carries that requirement for the landing gate.
 The paired acceptance and GO checks recognize distinct serving families from the
 [required review seat chain](routing.md#required-review-seat-chain). The GO
 verifier binds each declared chain leg to its serving family and excludes the

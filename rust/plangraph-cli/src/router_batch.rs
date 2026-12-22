@@ -30,6 +30,10 @@ pub struct Part {
     pub head: String,
     pub ci: String,
     pub writer_family: String,
+    #[serde(default)]
+    pub writer_families: Vec<String>,
+    #[serde(default)]
+    pub required_review_pair: bool,
     /// At least one outside reviewer must accept the exact part head with file citations.
     pub seats: Vec<Seat>,
 }
@@ -137,6 +141,9 @@ pub fn go_row(
     .map_err(|_| "invalid native review order")?;
     let mut table = Vec::new();
     for part in &input.parts {
+        let writer_names = std::iter::once(&part.writer_family).chain(&part.writer_families);
+        let writer_families: Vec<String> =
+            writer_names.clone().map(|writer| family(writer)).collect();
         let why = if !token(&part.name) {
             Some("name")
         } else if !sha40(&part.head) {
@@ -145,18 +152,20 @@ pub fn go_row(
             Some("CI is not green")
         } else if part.seats.is_empty() {
             Some("needs a review seat")
+        } else if part.required_review_pair && part.seats.len() < 2 {
+            Some("required_review_pair needs two review families")
         } else if part.seats.iter().any(|seat| !token(&seat.leg)) {
             Some("review leg missing")
         } else if part.seats.iter().any(|seat| !token(&seat.review_file)) {
             Some("review file missing")
-        } else if !token(&part.writer_family)
+        } else if writer_names.clone().any(|writer| !token(writer))
             || part.seats.iter().any(|seat| !token(&seat.reviewer_family))
         {
             Some("family missing")
         } else if part
             .seats
             .iter()
-            .any(|seat| family(&seat.reviewer_family) == family(&part.writer_family))
+            .any(|seat| writer_families.contains(&family(&seat.reviewer_family)))
         {
             Some("reviewer family is the writer family")
         } else if part.seats.iter().enumerate().any(|(i, a)| {
@@ -194,7 +203,10 @@ pub fn go_row(
             part.name,
             part.head,
             part.ci,
-            part.writer_family,
+            writer_names
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(","),
             seats.join(" ")
         ));
     }

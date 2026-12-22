@@ -123,6 +123,7 @@ fn join_with_third_seat() -> (ReviewManifest, Value) {
     let group = serde_json::json!({
         "manifest": manifest,
         "manifest_digest": manifest.digest(),
+        "required_review_pair": true,
         "seats": [
             witness(&manifest, 0, "muse", 1),
             witness(&manifest, 0, "subq", 2),
@@ -152,6 +153,11 @@ fn review_part_s1_pass_covers_its_scope() {
     assert_join(&manifest, &group, SeatVerdict::Pass);
     group["seats"].as_array_mut().unwrap().pop();
     assert_join(&manifest, &group, SeatVerdict::Pending);
+    group
+        .as_object_mut()
+        .unwrap()
+        .remove("required_review_pair");
+    assert_join(&manifest, &group, SeatVerdict::Pass);
 }
 
 /// S2. A witnessed change request blocks two passes.

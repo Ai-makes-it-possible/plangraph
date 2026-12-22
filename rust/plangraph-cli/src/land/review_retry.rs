@@ -183,6 +183,7 @@ fn review_args(
         no_fetch: false,
         dry_run: false,
         seats: true,
+        required_review_pair: false,
         writer_checkout: false,
     }
 }

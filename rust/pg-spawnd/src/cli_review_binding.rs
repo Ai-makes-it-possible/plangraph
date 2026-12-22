@@ -62,7 +62,7 @@ impl Dispatch {
         let range = base.filter(|_| !inline_diff).map_or_else(String::new, |base| {
             format!(" Review the full diff using `git --no-replace-objects diff --no-ext-diff --no-textconv {base} {head} --`.")
         });
-        let prompt = format!("{access}Read-only repository review of HEAD {head}.{range} Open callers and tests; never edit. Do not run background commands; wait for every command to finish before deciding. Name at least one reviewed path from the diff or a file:line in your review. End with exactly VERDICT: PASS or VERDICT: FAIL, then TEST_GAMING: no or TEST_GAMING: yes. Report findings before the verdict.\n\n{original}");
+        let prompt = format!("{access}Read-only repository review of HEAD {head}.{range} Open callers and tests; never edit. Do not run background commands; wait for every command to finish before deciding. Name at least one reviewed path from the diff or a file:line in your review. Report findings before these final lines: HEAD: {head}, TEST-GAMING: no (or yes), and VERDICT: PASS (or REQUEST_CHANGES or FAIL). Put each on its own line.\n\n{original}");
         let Some(base) = base.filter(|_| inline_diff) else {
             return Ok(prompt);
         };

@@ -319,10 +319,18 @@ fn a_stale_reservation_no_record_names_stops_counting_after_the_ttl() {
 /// A selector that loses availability leaves the queue through the normal fallback.
 #[test]
 fn queued_review_classifies_exact_selector_refusals() {
-    struct SelectorRefusal(f64, &'static str);
+    struct SelectorRefusal(f64, bool);
     impl Ports for SelectorRefusal {
         fn route(&mut self) -> Result<Value, ToolError> {
-            Err(crate::placement::parameter(self.1))
+            if self.1 {
+                return Err(crate::placement::parameter("unrelated parameter refusal"));
+            }
+            let args = json!({"role":"review","leg":"claude-cli"});
+            crate::cli_review::select(
+                args.as_object().unwrap(),
+                plan(&[HYDROGEN], 1, 600.0).to_string(),
+            )
+            .map(|text| serde_json::from_str(&text).unwrap())
         }
         fn now(&self) -> f64 {
             self.0
@@ -335,22 +343,20 @@ fn queued_review_classifies_exact_selector_refusals() {
     let _full = admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut quiet())
         .okay()
         .1;
-    for reason in [
-        crate::cli_review::NO_LEG,
-        "agy-cli would place an unwitnessed review leg ahead of a witness-capable leg",
-        "claude-cli would change the first leg of a protected review route",
-        "unrelated parameter refusal",
-    ] {
+    for unrelated in [false, true] {
         let result = admit(
             state.path(),
             plan(&[HYDROGEN], 1, 600.0),
-            &mut SelectorRefusal(1000.0, reason),
+            &mut SelectorRefusal(1000.0, unrelated),
         );
         let Err(error) = result else {
             panic!("a refused reroute cannot reserve a seat");
         };
-        if reason == "unrelated parameter refusal" {
-            assert_eq!(error.into_error_data().message, reason);
+        if unrelated {
+            assert_eq!(
+                error.into_error_data().message,
+                "unrelated parameter refusal"
+            );
         } else {
             assert!(
                 is_queue_refusal(&error),

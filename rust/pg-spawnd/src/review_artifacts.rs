@@ -191,6 +191,7 @@ pub(crate) fn write_review_artifacts_with_allowlist(
         "prompt_sha256",
         "witness_kind",
         "request_side_model",
+        "review_read_only",
     ] {
         evidence[key] = record[key].clone();
     }
@@ -215,7 +216,7 @@ pub(crate) fn write_review_artifacts_with_allowlist(
     let accepts = last_verdict_line(review) == Some("VERDICT: PASS")
         && answer_verdict(record, review) == Some(SeatVerdict::Pass);
     let tests_missing =
-        crate::review_test_evidence::required(&record["chosen_leg"]) && evidence["tested"] != true;
+        crate::review_test_evidence::required_for_record(record) && evidence["tested"] != true;
     if !passing
         || !accepts
         || tests_missing

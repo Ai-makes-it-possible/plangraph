@@ -272,6 +272,9 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
 }
 
 fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
+    if request["card"]["required_review_pair"] == true {
+        record["required_review_pair"] = json!(true);
+    }
     let record_path = PathBuf::from(
         request["record_path"]
             .as_str()

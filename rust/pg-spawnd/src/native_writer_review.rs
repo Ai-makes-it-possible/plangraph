@@ -464,6 +464,9 @@ impl Host {
             "repository_review_required":true, "review_workspace":true,
             "native_writer_run":self.run_id,
             "diff_ref":{"repo":self.repo, "base":diff_base, "head":head}});
+        if writer["required_review_pair"] == true {
+            card["required_review_pair"] = json!(true);
+        }
         if let Some(item) = item {
             card["item_key"] = json!(item);
         }
@@ -608,6 +611,14 @@ impl Host {
         } else {
             review_group::attached(&self.state, &record)?
         };
+        if card["required_review_pair"] == true
+            && group
+                .as_ref()
+                .and_then(|group| review_group::seats(group).ok())
+                .is_none_or(|seats| seats.len() < 2)
+        {
+            return Err("required_review_pair needs two review receipts".into());
+        }
         let expected_leg = self.review_override.as_ref().map(|(leg, _)| leg.as_str());
         if expected_leg.is_some() && group.is_some() {
             return Err("pinned review returned a seat group".into());
@@ -722,7 +733,7 @@ pub(super) fn scoped_review_record_verdict(
         review_record_answer(record, &text, head, paths)
     };
     if verdict["verdict"] == "ACCEPT"
-        && crate::review_test_evidence::required(chosen)
+        && crate::review_test_evidence::required_for_record(record)
         && verdict["tested"] != true
     {
         verdict["verdict"] = json!("no_verdict");

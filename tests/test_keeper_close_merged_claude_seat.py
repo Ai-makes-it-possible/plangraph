@@ -132,10 +132,3 @@ def test_a_high_tier_item_closes_on_claude_seat_plus_one_other_seat(seat_w):
     assert close(seat_w, "demo:H")["reviews_passed"] == 2
     verdicts = seat_w.conn.execute("SELECT payload FROM events WHERE key='demo:H' AND type='review_verdict'")
     assert {json.loads(r[0])["family"] for r in verdicts} == {"anthropic", "google"}
-
-
-def test_a_high_tier_item_with_only_the_claude_seat_needs_the_second_family(seat_w):
-    written_by(seat_w, "gpt-test", "demo:H")
-    attach(seat_w, "demo:H")
-    with pytest.raises(Refused, match="insufficient_seat_families"):
-        close(seat_w, "demo:H")

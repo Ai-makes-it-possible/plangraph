@@ -66,27 +66,15 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
             .map(|leg| leg["model"].as_str().unwrap())
             .collect()
     };
-    // D-6652 / D-7190 / D-7192: the two required OpenCode seats (Muse, SubQ) lead, so a Hydrogen or Argon limit never changes the first leg.
-    for stage in ["initial", "hydrogen", "argon"] {
-        assert_eq!(
-            result[stage]["first_leg"]["model"],
-            "opencode-go/muse-ember-1.1-free"
-        );
+    for stage in ["initial", "hydrogen", "argon", "snapshot"] {
+        assert_eq!(result[stage]["first_leg"]["model"], "claude-sonnet-5-6");
+        assert_eq!(result[stage]["review_seats"].as_array().unwrap().len(), 1);
+        assert!(!models_of(stage)
+            .iter()
+            .any(|model| model.starts_with("gemini-4-argon")));
     }
     let initial = models_of("initial");
-    assert_eq!(
-        initial,
-        [
-            "opencode-go/muse-ember-1.1-free",
-            "opencode-go/subq-savant-1.4-free",
-            "opencode-go/deepseek-v4.1-flash",
-            "gemini-4-hydrogen-high",
-            "mimo/mimo-v2.6-pro", // the MiMo Pro review leg with read-only tools
-            "opencode/deepseek-v4.1-flash-free",
-            "gemini-4-argon-low",
-            "gemini-4-argon-medium"
-        ]
-    );
+    assert!(initial.contains(&"gemini-4-hydrogen-high"));
     let without_pool: Vec<&str> = initial
         .iter()
         .copied()
@@ -125,10 +113,13 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
         result["gemini_only"]["first_leg"]["model"],
         "gemini-4-hydrogen-high"
     );
-    // D-6652: every head needs two seats from distinct families.
+    assert_eq!(result["gemini_only"]["error"], Value::Null);
     assert_eq!(
-        result["gemini_only"]["error"],
-        "two distinct review families unavailable"
+        result["gemini_only"]["review_seats"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
     let gemini_keys = ["agy:gemini-4-argon", "agy:gemini-4-hydrogen"];
     for (stage, sonnet_state) in [("hydrogen", "ok"), ("argon", "ok"), ("final", "limited")] {

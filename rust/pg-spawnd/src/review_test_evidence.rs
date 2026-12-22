@@ -14,6 +14,12 @@ pub(crate) fn required(leg: &serde_json::Value) -> bool {
     ) && eligible(leg))
 }
 
+/// Preserve the launch's test policy when publishing or re-reading an admitted review.
+pub(crate) fn required_for_record(record: &serde_json::Value) -> bool {
+    let leg = &record["chosen_leg"];
+    required(leg) && !crate::cli_review::read_only_claude(record, leg)
+}
+
 fn test_report(text: &str) -> Option<(std::ops::Range<usize>, &str)> {
     let mut fence: Option<(u8, usize)> = None;
     let mut report = None;

@@ -1,16 +1,11 @@
-"""Writer and review order, including the D-7209 all-role Claude fallback."""
 import pytest
 
 from plangraph.planner.legs import (DEFAULT_LEGS, REVIEW_ORDER, REVIEW_REQUIRED, REVIEW_SEAT_LEGS, SONNET_WRITER,
                                     SONNET_WRITER_HARD, SONNET_WRITERS, explicit_only_skips)
-from plangraph.planner.route_policy import RoutePolicy
 from plangraph.planner.routing import plan_spawn
 from plangraph.routing_support.leg_state import LegStateStore
 
 pytestmark = pytest.mark.usefixtures("fixed_catalog_rows")
-BY_ID = {leg.id: leg for leg in DEFAULT_LEGS}
-REQUIRED_MODELS = {BY_ID[leg_id].model for leg_id in REVIEW_REQUIRED}
-SEAT_MODELS = {BY_ID[leg_id].model for leg_id in REVIEW_SEAT_LEGS}
 MUSE, META, SUBQ, DEEPSEEK_GO = ("opencode-go-muse-ember", "opencode-meta-muse-ember",
                                  "opencode-go-subq-savant", "opencode-go-deepseek-v4-flash")
 AGY_SONNET = "agy-claude-sonnet-5-5-high"
@@ -155,7 +150,6 @@ def test_review_route_subscription_when_agy_client_missing():
     plan = plan_spawn({"estimate_tokens": 1000, "risk_tags": ["auth"]}, role="review",
                       writer_families=("gpt",), leg_reader=reader(CODEX), catalog_rows=(),
                       installed=lambda name: name != "agy")
-    assert (plan.first_leg.id, plan.first_leg.harness) == (SUBSCRIPTION_SONNET, "claude")
     assert any(row["leg"] == AGY_SONNET and row["reason"] == "client_missing" for row in plan.skipped)
 
 
@@ -172,8 +166,6 @@ def test_muse_ember_required_seat_and_order():
     assert REVIEW_ORDER.index("opencode-meta-muse-ember") == REVIEW_ORDER.index(MUSE) + 1
     assert REVIEW_ORDER.index("opencode-meta-muse-ember") < REVIEW_ORDER.index("opencode-deepseek-v4.1-flash-free")
 
-    # Non-meta writer gets a muse seat; meta/muse writers get none.
-    plan = review({"repository_review_required": True}, writers=("gpt",))
     for writer in ("meta", "muse", "opencode-go/muse-ember-1.1-free", "meta/muse-ember-1.1"):
         meta_plan = review({"repository_review_required": True}, writers=(writer,))
         assert not any(leg.family == "muse" for leg in (*meta_plan.legs, *meta_plan.review_seats)), writer

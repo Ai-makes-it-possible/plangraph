@@ -479,7 +479,6 @@ class WaiverMixin:
             if not isinstance(tags, list) or any(
                     not isinstance(tag, str) or tag not in RISK_TAGS for tag in tags):
                 raise Refused("validation", "card_risk_tags_invalid")
-        return bool({"auth", "secrets"}.intersection(tags))
 
     def _close_merged(self, principal, key, decision_id, families, now, from_open=False, apply=False,
                       waive_seats=None, dry_run=False, require_seats=None):

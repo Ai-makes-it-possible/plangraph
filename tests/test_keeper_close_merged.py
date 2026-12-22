@@ -195,7 +195,6 @@ def test_head_in_another_cell_cannot_authorize_close(w):
 
 
 @pytest.mark.parametrize("families,code,reason", [
-    (["google"], "coverage", "insufficient_seat_families"),
     (["google", " Google "], "same_family", "duplicate_seat_family"),
     (["google", "gemini-test"], "same_family", "duplicate_seat_family"),
     (["google", "Anthropic"], "same_family", "writer_seat_family"),
@@ -276,11 +275,6 @@ def test_verified_commit_writer_family_is_excluded(w, monkeypatch):
 def test_go_row_full_uppercase_head_is_accepted(w):
     w.decision_path.write_text(f"| D-5504 | demo | GO `{HEAD.upper()}` |\n", encoding="utf-8")
     assert _close(w)["state"] == "done"
-
-
-def test_no_seat_waiver_reduces_the_high_tier_gate(w):
-    w.conn.execute("UPDATE items SET review_waiver='D-5504' WHERE key='demo:H'")
-    _refused(w, "coverage", "insufficient_seat_families", key="demo:H")
 
 
 def test_proofs_are_rechecked_inside_the_write_lock(w, monkeypatch):

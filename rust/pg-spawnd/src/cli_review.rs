@@ -22,11 +22,7 @@ pub(crate) use pg_worker_core::review_completion::cleanup_owner_can_finish;
 
 #[path = "review_route.rs"]
 mod route;
-#[cfg(test)]
-pub(crate) use route::NO_LEG;
-pub(crate) use route::{
-    align_single_seat, eligible, kind, select, selector_unavailable, SONNET_HIGH_MODEL,
-};
+pub(crate) use route::{align_single_seat, eligible, kind, select, NO_LEG, SONNET_HIGH_MODEL};
 pub(crate) fn cwd(
     args: &Args,
     fallback: std::path::PathBuf,
@@ -63,6 +59,49 @@ fn clean_head(cwd: &Path) -> Result<String, ToolError> {
     }
     git(cwd, &["rev-parse", "HEAD"])
 }
+
+/// Allow a detached Sonnet review to use file tools without admitting local test execution.
+pub(crate) fn read_only_claude(card: &Value, leg: &Value) -> bool {
+    card["review_read_only"] == true
+        && card["expected_test"].is_null()
+        && leg["harness"] == "claude"
+        && eligible(leg)
+}
+
+/// Apply the same file-tool permissions used by the no-sandbox Claude profile.
+fn restrict_claude(launch: &mut LaunchSpec) -> Result<(), ToolError> {
+    for (flag, tools) in [
+        ("--tools", "Read,Grep,Glob"),
+        ("--allowedTools", "Read,Grep,Glob"),
+        ("--disallowedTools", "Write,Edit,Bash,mcp__*"),
+    ] {
+        let flag_assignment = format!("{flag}=");
+        let mut matches = launch
+            .argv
+            .iter()
+            .enumerate()
+            .filter(|(_, arg)| *arg == flag || arg.starts_with(&flag_assignment));
+        let Some((index, arg)) = matches.next() else {
+            return Err(parameter("missing Claude review permissions"));
+        };
+        if matches.next().is_some()
+            || arg != flag
+            || launch
+                .argv
+                .get(index + 1)
+                .is_none_or(|value| value.starts_with("--"))
+        {
+            return Err(parameter("invalid Claude review permissions"));
+        }
+        launch.argv[index + 1] = tools.into();
+    }
+    if !launch.argv.iter().any(|arg| arg == "--restricted") {
+        launch.argv.push("--restricted".into());
+    }
+    Ok(())
+}
+
+/// Bind the launch to the reviewed head and admit only its permitted tools.
 pub(crate) fn prepare(
     args: &Args,
     launch: &mut LaunchSpec,
@@ -88,7 +127,18 @@ pub(crate) fn prepare(
                 .ok_or_else(|| parameter("invalid review head"))
         })
         .transpose()?;
-    if let Some(lane) = reference_head.filter(|target| stamp::is_lane_target(target)) {
+    let read_only = read_only_claude(card, leg);
+    if read_only {
+        if reference_head != Some(head.as_str())
+            || reference["base"].as_str().is_none()
+            || git(&launch.cwd, &["rev-parse", "--abbrev-ref", "HEAD"])? != "HEAD"
+        {
+            return Err(parameter(
+                "read-only Claude review requires a detached exact-head checkout",
+            ));
+        }
+        restrict_claude(launch)?;
+    } else if let Some(lane) = reference_head.filter(|target| stamp::is_lane_target(target)) {
         stamp::fetch_lane_receipt(&launch.cwd, &head, lane).map_err(|err| {
             parameter(format!(
                 "CLI review requires a green receipt for {lane}: {err}"
@@ -121,9 +171,13 @@ pub(crate) fn prepare(
         .as_deref()
         .ok_or_else(|| parameter("missing review prompt"))?;
     pg_spawnd::batch_writer_brief::ensure_expanded(old).map_err(parameter)?;
-    crate::pre_review::require_review_shell(launch, leg)?;
+    if !read_only {
+        crate::pre_review::require_review_shell(launch, leg)?;
+    }
     let dispatch = Dispatch::new(&launch.cwd, head, reference)?;
-    let access = if leg["harness"] == "agy" {
+    let access = if read_only {
+        "Use Read, Grep, and Glob. Do not run commands or tests. "
+    } else if leg["harness"] == "agy" {
         launch.argv.extend([
             "--settings".into(),
             json!({"permissions":{"allow":[
@@ -328,10 +382,12 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         .collect();
     let verdict = match (verdicts.as_slice(), answer_verdict(&value, &text)) {
         (["PASS"], Some(SeatVerdict::Pass)) => "pass",
+        (["REQUEST_CHANGES"], Some(SeatVerdict::RequestChanges)) => "request_changes",
         (["FAIL"], Some(SeatVerdict::Fail)) => "fail",
         _ => return,
     };
     if verdict == "pass"
+        && !read_only_claude(card, leg)
         && crate::review_test_evidence::required(leg)
         && crate::review_test_evidence::reported(&text).is_none()
     {
@@ -351,7 +407,10 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
         return;
     }
     let gaming: Vec<_> = unquoted_lines(&text)
-        .filter_map(|l| l.strip_prefix("TEST_GAMING: "))
+        .filter_map(|l| {
+            l.strip_prefix("TEST-GAMING: ")
+                .or_else(|| l.strip_prefix("TEST_GAMING: "))
+        })
         .collect();
     record.set("request_side_model", leg["model"].clone());
     if let Some(model) = reported_model {

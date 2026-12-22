@@ -75,6 +75,14 @@ pub(crate) fn validate(args: &Args) -> Result<(), ToolError> {
             return Err(parameter(refusal));
         }
     }
+    if args.get("role").is_some_and(|role| role == "review")
+        && args["card"]["required_review_pair"] == true
+        && args.get("leg").is_some_and(|leg| !leg.is_null())
+    {
+        return Err(parameter(
+            "required_review_pair requires an unpinned review route",
+        ));
+    }
     for option in [
         "seats",
         "model_or_combo",
@@ -117,6 +125,7 @@ fn record_validation_error(
     host: &str,
     role: Value,
     error: &ToolError,
+    dry: bool,
 ) -> Result<(), ToolError> {
     let (name, message, code, status) = match error {
         ToolError::Key(key) => ("KeyError", format!("'{key}'"), 1, Status::Failed),
@@ -135,7 +144,8 @@ fn record_validation_error(
         }
         _ => return Ok(()),
     };
-    let mut record = json!({"role":role,"refusal":name,"error":message,"exit_code":code,"legs":[],"evidence":[]});
+    let mut record = json!({"role":role,"refusal":name,"error":message,"exit_code":code,"legs":[],"evidence":[],
+                           "dry_run":dry,"review_launch":role == "review"});
     if name == "SpawnRefused" {
         record["reason"] = json!("empty_diff");
     }
@@ -319,7 +329,13 @@ pub(crate) fn spawn(
     let admitted = match admitted {
         Ok(args) => args,
         Err(error) => {
-            record_validation_error(state, host, role, &error)?;
+            record_validation_error(
+                state,
+                host,
+                role,
+                &error,
+                args.get("dry_run") == Some(&json!(true)),
+            )?;
             return Err(error);
         }
     };
@@ -329,7 +345,21 @@ pub(crate) fn spawn(
     admitted.remove(crate::seat_fallback::FLAG);
     admitted.remove(crate::seat_fallback::SELECTED_GROUP);
     let args = &admitted;
-    let plan: Value = serde_json::from_str(&placement::route(state, args)?)
+    let routed = placement::route(state, args).inspect_err(|error| {
+        if role == "review"
+            && args.get("dry_run") != Some(&json!(true))
+            && matches!(error, ToolError::Refused { .. })
+        {
+            let _ = save(
+                state,
+                host,
+                json!({"role":"review","review_launch":true,
+                "exit_code":2,"error":error.clone().into_error_data().message}),
+                Status::Refused,
+            );
+        }
+    })?;
+    let plan: Value = serde_json::from_str(&routed)
         .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
     let leg = &plan["first_leg"];
     if !plan["legs"].is_array()
@@ -481,20 +511,24 @@ mod tests {
     fn unexpected_validation_error_is_unrecorded() {
         let state = std::env::temp_dir().join(format!("pg-spawnd-validation-{}", new_run_id()));
         let error = ToolError::Internal("validation failed".into());
-        assert!(record_validation_error(&state, "local", json!("implement"), &error).is_ok());
+        assert!(
+            record_validation_error(&state, "local", json!("implement"), &error, false).is_ok()
+        );
         let refused = ToolError::Refused {
             kind: crate::errors::RefusalKind::Spawn,
             message: "no leg".into(),
             legs: vec![],
         };
-        assert!(record_validation_error(&state, "local", json!("implement"), &refused).is_ok());
+        assert!(
+            record_validation_error(&state, "local", json!("implement"), &refused, false).is_ok()
+        );
         assert!(!state.exists());
         let empty = ToolError::Refused {
             kind: crate::errors::RefusalKind::Spawn,
             message: "empty_diff: no change between base a and head a".into(),
             legs: vec![],
         };
-        assert!(record_validation_error(&state, "local", json!("review"), &empty).is_ok());
+        assert!(record_validation_error(&state, "local", json!("review"), &empty, false).is_ok());
         let first = crate::records::list_runs(&state);
         assert_eq!(first.len(), 1, "{first:?}");
         assert_eq!(first[0]["reason"], "empty_diff");
@@ -503,7 +537,7 @@ mod tests {
         let answer = error.into_error_data();
         assert_eq!(answer.message, "validation failed");
         let key = ToolError::Key("card".into());
-        assert!(record_validation_error(&state, "local", json!("review"), &key).is_ok());
+        assert!(record_validation_error(&state, "local", json!("review"), &key, false).is_ok());
         let rows = crate::records::list_runs(&state);
         std::fs::remove_dir_all(&state).unwrap();
         assert_eq!(rows.len(), 1);

@@ -7,8 +7,10 @@ use pg_worker_core::run::record::new_run_id;
 fn cli_review_ignores_quoted_test_gaming_lines() {
     for (field, gaming) in [
         ("TEST_GAMING: no", false),
+        ("TEST-GAMING: no", false),
         ("> TEST_GAMING: no", true),
         ("```text\nTEST_GAMING: no\n```", true),
+        ("TEST_GAMING: no\nTEST-GAMING: yes", true),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let answer = format!("No findings in src/lib.rs:1.\nVERDICT: PASS\n{field}\n");

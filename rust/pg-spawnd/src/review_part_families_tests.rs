@@ -314,6 +314,36 @@ fn review_part_chain_skips_non_repository_legs() {
         .contains("1 independent review families"));
 }
 
+#[test]
+fn claude_written_split_uses_admitted_sol_before_the_other_families() {
+    let sol = "gpt-6.2-sol-medium";
+    let route = json!({"legs":[leg(sol, "gpt", "tools"), leg(MUSE, "muse", "tools")]});
+    let plans = repository_seat_plans(&route, 1)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(plans[0]["first_leg"]["id"], sol);
+    assert_eq!(plans[0]["first_leg"]["effort"], "medium");
+    let manifest = scopes().plan.manifest;
+    let mut record = bound_seat(&manifest, sol, "run-sol", 1, "completed");
+    record["chosen_leg"]["harness"] = json!("codex");
+    record["served_family"] = json!("unwitnessed");
+    record["served_model"] = json!("unwitnessed");
+    record["witness_kind"] = Value::Null;
+    let mut group = json!({"seats":[record]});
+    let review = evaluate_groups(
+        &manifest,
+        &[group.clone()],
+        &Value::Null,
+        &["anthropic".into()],
+        1,
+    )
+    .unwrap();
+    assert!(review.covered.is_empty());
+    group["seats"][0]["native_review_model"] = json!("gpt-6.2-sol");
+    let review =
+        evaluate_groups(&manifest, &[group], &Value::Null, &["anthropic".into()], 1).unwrap();
+    assert_eq!(review.covered, [0].into());
+}
+
 /// S7. No verdict leaves coverage open even when a group summary says otherwise.
 #[test]
 fn review_part_s7_no_verdict_differs_from_partial_coverage() {

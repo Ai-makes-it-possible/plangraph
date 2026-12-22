@@ -89,7 +89,7 @@ struct RequiredSeats {
     writers: Vec<String>,
 }
 
-/// Select the requested number of distinct families outside every writer family.
+/// Select up to the requested number of distinct families outside every writer family.
 pub(crate) fn selected_seats(
     families: &[String],
     excluded: &[String],
@@ -115,7 +115,7 @@ pub(crate) fn selected_seats(
             }
         }
     }
-    Ok(Vec::new())
+    Ok(selected)
 }
 
 #[derive(Deserialize)]

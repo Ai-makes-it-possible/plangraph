@@ -22,6 +22,7 @@ pub fn compact_receipt(group: &Value) -> Value {
             "served_family":seat["served_family"], "served_model":seat["served_model"],
             "served_model_mismatch":seat["served_model_mismatch"],
             "witness_kind":seat["witness_kind"], "review_replay_digest":seat["review_replay_digest"],
+            "native_review_model":seat["native_review_model"],
             "item_key":seat["item_key"], "started":seat["started"], "ended":seat["ended"],
             "stdout_tail":format!("HEAD: {}\nFILES READ: {}\nTEST-GAMING: {}\nVERDICT: {}\n",
                 review_split::parse_head_line_text(&text).unwrap_or_default(),

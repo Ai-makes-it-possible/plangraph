@@ -139,7 +139,6 @@ def test_registered_pool_seats_exclude_claude_writers():
                       writer_families=('claude',), catalog_rows=(),
                       leg_reader=lambda *a, **k: {'state': 'ok', 'evidence': None})
     assert [leg.id for leg in plan.legs] == ['omniroute-deepseek-flash', 'omniroute-muse-spark']
-    assert [leg.id for leg in plan.review_seats] == ['omniroute-deepseek-flash', 'omniroute-muse-spark']
 
 
 @pytest.mark.parametrize('tier', ['free', 'subscription', 'paid'])

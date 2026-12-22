@@ -304,6 +304,7 @@ pub(crate) fn attach(
     part: &PartDispatch<'_>,
     launch: &mut LaunchSpec,
     leg: &Value,
+    card: &Value,
     run_id: &str,
     dry: bool,
 ) -> Result<(), ToolError> {
@@ -341,7 +342,15 @@ pub(crate) fn attach(
         }
         write_patch(&launch.cwd, &path, part.bytes)?;
     }
-    let mut prefix = format!("{banner}Pinned review head {}. Read your assigned evidence with one plain command: cat {path}\nUse one plain command per shell call, without pipes or chained commands.\n", part.manifest.head);
+    let access = if crate::cli_review::read_only_claude(card, leg) {
+        format!("Open {path} with the Read tool to review your assigned evidence.\n")
+    } else {
+        format!("Read your assigned evidence with one plain command: cat {path}\nUse one plain command per shell call, without pipes or chained commands.\n")
+    };
+    let mut prefix = format!(
+        "{banner}Pinned review head {}. {access}",
+        part.manifest.head
+    );
     if scope.name.as_deref() == Some("file-summary") {
         prefix.push_str(&core::escape_payload(part.bytes));
         prefix.push_str("Use the pinned checkout to inspect this file if needed.\n");
@@ -354,6 +363,29 @@ pub(crate) fn attach(
         .map_err(|_| parameter("unsafe review prompt carrier"))?;
     let text = launch.prompt.as_deref().unwrap_or("");
     crate::prompt::check_prepared_prompt(launch, text)
+}
+
+/// Verify the local Codex request identity used for scoped reviews without a gateway witness.
+pub(crate) fn native_review_model(
+    leg: &Value,
+    card: &Value,
+    launch: &LaunchSpec,
+) -> Option<&'static str> {
+    let mut models = launch.argv.windows(2).filter(|arg| arg[0] == "--model");
+    let exact_model =
+        models.next().is_some_and(|pair| pair[1] == "gpt-6.2-sol") && models.next().is_none();
+    let exact_effort = launch
+        .argv
+        .windows(2)
+        .filter_map(|arg| (arg[0] == "-c").then_some(arg[1].as_str()))
+        .filter(|setting| setting.starts_with("model_reasoning_effort="))
+        .eq(["model_reasoning_effort=medium"]);
+    (leg["id"] == "gpt-6.2-sol-medium"
+        && leg["harness"] == "codex"
+        && card["witness_required"] != true
+        && exact_model
+        && exact_effort)
+        .then_some("gpt-6.2-sol")
 }
 
 fn write_patch(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), ToolError> {

@@ -30,6 +30,9 @@ pub(crate) fn write_approval(
     writers: &[String],
     group: &Value,
 ) -> Result<i32, String> {
+    if args.required_review_pair && group["required_review_pair"] != true {
+        return Err("split review result did not preserve required_review_pair".into());
+    }
     if args.dry_run {
         if group["status"] != "dry_run" {
             return Err("split review supervisor returned no dry-run plan".into());

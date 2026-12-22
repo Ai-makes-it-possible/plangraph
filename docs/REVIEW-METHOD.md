@@ -147,10 +147,11 @@ a different local base. Advisory reviews use the local
 commits and print their verdict without a landing approval or a remote fetch.
 Adding `--item` or `--approval` requests a landing review and its freshness check.
 Use `plangraph review --run RUN_ID` on the writer host to take the base and head
-from the saved implementation run. Local seats use a clean checkout of that head,
-with a detached checkout under the Git common directory when tracked files are
-dirty or the head differs. Both the seat's working directory and the pinned diff
-reference point to that checkout.
+from the saved implementation run. The command always cuts a clean detached checkout of that head for local seats.
+Both the seat's working directory and its pinned diff reference point there.
+Direct Sonnet seats use file tools and require no fast-checks stamp. To request
+two distinct outside families, set `required_review_pair: true` on the seat
+card or pass `--required-review-pair` to the review command.
 For other repositories, the CLI locates the Python helpers through the local
 Plangraph checkout in the host registry or through the installed Python package.
 

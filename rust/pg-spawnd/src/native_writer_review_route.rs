@@ -52,6 +52,9 @@ impl Host {
 /// Optional card pin with the same audited reason bar as other explicit legs.
 pub(super) fn review_override(card: &Value) -> Result<Option<(String, String)>, String> {
     let (leg, reason) = (&card["review_leg"], &card["review_override_reason"]);
+    if card["required_review_pair"] == true && !leg.is_null() {
+        return Err("required_review_pair requires an unpinned review route".into());
+    }
     if leg.is_null() && reason.is_null() {
         return Ok(None);
     }

@@ -289,7 +289,13 @@ fn check_seats(
     };
     if !seats.iter().all(accepts)
         || !unique(&families)
-        || !coverage(&writers, &families, 1, false).is_empty()
+        || !coverage(
+            &writers,
+            &families,
+            pg_worker_core::review_split::review_seat_count(facts),
+            false,
+        )
+        .is_empty()
     {
         return Err(NO_SEAT);
     }

@@ -24,12 +24,35 @@ fn part(name: &str, head: &str, writer: &str, reviewer: &str) -> Part {
         head: head.into(),
         ci: "green".into(),
         writer_family: writer.into(),
+        writer_families: vec![],
+        required_review_pair: false,
         seats: vec![
             seat(name, 1, DEEPSEEK, reviewer),
             seat(name, 2, MUSE, "muse"),
         ],
     }
 }
+
+/// Count two families only when the GO part explicitly requests them.
+#[test]
+fn go_row_enforces_an_explicit_pair() {
+    let mut part = part("alpha", H, "claude", "deepseek");
+    part.required_review_pair = true;
+    let mut input = go(vec![part]);
+    assert!(go_row_ok(&input).is_ok());
+    input.parts[0].seats.pop();
+    assert_eq!(
+        go_row_ok(&input).unwrap_err(),
+        "part alpha: required_review_pair needs two review families"
+    );
+    input.parts[0].required_review_pair = false;
+    input.parts[0].writer_families.push("deepseek".into());
+    assert_eq!(
+        go_row_ok(&input).unwrap_err(),
+        "part alpha: reviewer family is the writer family"
+    );
+}
+
 /// Review files by name: every seat's file accepts the head the part names, with FILES READ.
 fn accepting(path: &str) -> Result<String, String> {
     let name = path
