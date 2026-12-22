@@ -1,5 +1,7 @@
 use super::*;
 use pg_worker_core::executable_test_support::write_private_executable;
+use prerequisite_fixture::spec_command;
+use std::process::Command;
 
 struct Fixture(tempfile::TempDir);
 
