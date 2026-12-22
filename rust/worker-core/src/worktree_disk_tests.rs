@@ -231,7 +231,11 @@ fn disk_bridge_with(arg: impl AsRef<std::ffi::OsStr>, script: &str) -> serde_jso
     let home = root.path().join("home");
     let mut command = test_python::command();
     // The size of a Cargo target is read through the pg-spawnd built with these tests.
-    test_python::use_cargo_binary(&mut command, "pg-spawnd");
+    assert!(
+        test_python::use_cargo_binary(&mut command, "pg-spawnd"),
+        "build pg-spawnd of this checkout first: cargo build -p pg-spawnd"
+    );
+    command.env_remove("PG_JAIL_BIN");
     let output = command
         .args(["-c", script])
         .arg(root.path())

@@ -1,21 +1,26 @@
-//! The size of a Cargo target for spawn admission: a bounded walk, else the stored measurement.
+//! The size of a Cargo target: a walk on a thread given up at the limit, else the stored reading.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::mpsc,
+    thread,
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
+/// The longest a caller waits for a reading, far inside the 180 s admission window.
+pub const LIMIT: Duration = Duration::from_secs(10);
 /// A walk at least this long is answered from the stored measurement.
 const SLOW_WALK_MS: u64 = 2_000;
-/// The longest a caller waits for a walk, far inside the 180 s admission window.
-const BUDGET: Duration = Duration::from_secs(10);
 /// Age at which a slow target is walked again in the background.
 const REFRESH_AFTER_SECS: u64 = 600;
 /// A quick walk rewrites a record only once it is this old.
 const REWRITE_AFTER_SECS: u64 = 60;
+/// The recorder outwaits a caller that was given up at [`LIMIT`] and still holds the lock.
+const RECORDER_WAIT: Duration = Duration::from_secs(11);
+const LOCK_POLL: Duration = Duration::from_millis(20);
 
 /// One finished walk, stored beside its target as `<name>.plangraph-size.json`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -28,98 +33,198 @@ struct Measurement {
     walk_ms: u64,
 }
 
-/// The caller's wait, overridable with `PLANGRAPH_CARGO_SIZE_BUDGET_MS`.
-pub fn budget() -> Duration {
-    std::env::var("PLANGRAPH_CARGO_SIZE_BUDGET_MS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .map_or(BUDGET, Duration::from_millis)
+/// What the reading thread reports to the caller that may give it up.
+enum Step {
+    Target(PathBuf),
+    /// A stored reading that answers if the walk does not end.
+    Stored(u64),
+    Unstorable(io::Error),
+    /// The bytes, and whether the record is due for a walk in the background.
+    Answer(io::Result<(u64, bool)>),
 }
 
-/// Allocated bytes of `target` without waiting longer than `budget`; a missing one holds none.
-/// `refresh` must start [`record`] outside the caller's wait.
-pub fn size(target: &Path, budget: Duration, refresh: impl FnOnce(&Path)) -> io::Result<u64> {
+/// Allocated bytes of `target` within `limit`, whatever the file system does; a missing one holds
+/// none. While the target is leased exclusively, as for a trim or a deletion, only a walk finished
+/// now answers. `refresh` must start [`record`] outside the caller's wait.
+pub fn size(target: &Path, limit: Duration, refresh: impl FnOnce(&Path)) -> io::Result<u64> {
+    size_with(target, limit, allocated_bytes, refresh)
+}
+
+fn size_with(
+    target: &Path,
+    limit: Duration,
+    walk: impl FnOnce(&Path) -> io::Result<u64> + Send + 'static,
+    refresh: impl FnOnce(&Path),
+) -> io::Result<u64> {
+    let end = Instant::now() + limit;
+    let (report, steps) = mpsc::channel();
+    let mut found = target.to_path_buf();
+    let path = found.clone();
+    thread::Builder::new()
+        .name("cargo-size".into())
+        .spawn(move || {
+            let answer = read(&path, walk, &report);
+            let _ = report.send(Step::Answer(answer));
+        })?;
+    let (mut stored, mut unstorable) = (None, None);
+    loop {
+        match steps.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(Step::Target(path)) => found = path,
+            Ok(Step::Stored(bytes)) => stored = Some(bytes),
+            Ok(Step::Unstorable(error)) => unstorable = Some(error),
+            Ok(Step::Answer(answer)) => {
+                let (bytes, due) = answer?;
+                if due {
+                    refresh(&found);
+                }
+                return Ok(bytes);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(io::Error::other("cargo size reading failed"));
+            }
+        }
+    }
+    refresh(&found);
+    stored.ok_or_else(|| {
+        let mut message = format!(
+            "cargo target size of {} is not measured yet; a background measurement is running",
+            found.display()
+        );
+        if let Some(error) = unstorable {
+            message.push_str(&format!("; the measurement cannot be stored: {error}"));
+        }
+        io::Error::new(io::ErrorKind::TimedOut, message)
+    })
+}
+
+/// One reading; every file system call of [`size`] is made here.
+fn read(
+    target: &Path,
+    walk: impl FnOnce(&Path) -> io::Result<u64>,
+    report: &mpsc::Sender<Step>,
+) -> io::Result<(u64, bool)> {
     let target = match target.canonicalize() {
         Ok(target) => target,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((0, false)),
         Err(error) => return Err(error),
     };
+    let _ = report.send(Step::Target(target.clone()));
     let identity = identity(&target)?;
-    let stored = load(&target).filter(|row| row.identity == identity);
-    if let Some(row) = stored.as_ref().filter(|row| row.walk_ms >= SLOW_WALK_MS) {
-        if now().saturating_sub(row.measured_at) >= REFRESH_AFTER_SECS {
-            refresh(&target);
+    // Trims and deletions hold this lease exclusively, and no stored reading may decide them.
+    let deciding_removal = crate::cargo_cache::try_shared_lease(&target)?.is_none();
+    let lock = sibling(&target, ".plangraph-size")?;
+    let (_walking, row) = loop {
+        let row = load(&target).filter(|row| row.identity == identity);
+        let usable = row.as_ref().filter(|_| !deciding_removal);
+        if let Some(row) = usable.filter(|row| row.walk_ms >= SLOW_WALK_MS) {
+            return Ok((row.bytes, age(row) >= REFRESH_AFTER_SECS));
         }
-        return Ok(row.bytes);
+        if let Some(walking) = crate::cargo_cache::try_exclusive_lease(&lock)? {
+            break (walking, row);
+        }
+        // One walk per target: a stored reading answers while another one runs.
+        if let Some(row) = usable {
+            return Ok((row.bytes, false));
+        }
+        thread::sleep(LOCK_POLL);
+    };
+    match &row {
+        Some(row) if !deciding_removal => {
+            let _ = report.send(Step::Stored(row.bytes));
+        }
+        Some(_) => {}
+        // A record that cannot be written would leave every later start without one.
+        None => {
+            if let Err(error) = write(&target, b"{}") {
+                let _ = report.send(Step::Unstorable(error));
+            }
+        }
     }
     let started = Instant::now();
-    match allocated_bytes(&target, Some(started + budget)) {
-        Ok(bytes) => {
-            let walk_ms = millis(started.elapsed());
-            if walk_ms >= SLOW_WALK_MS
-                || stored
-                    .is_none_or(|row| now().saturating_sub(row.measured_at) >= REWRITE_AFTER_SECS)
-            {
-                store(&Measurement {
-                    path: target,
-                    identity,
-                    bytes,
-                    measured_at: now(),
-                    walk_ms,
-                });
-            }
-            Ok(bytes)
+    let bytes = walk(&target)?;
+    let walk_ms = millis(started.elapsed());
+    if deciding_removal
+        || walk_ms >= SLOW_WALK_MS
+        || row.is_none_or(|row| age(&row) >= REWRITE_AFTER_SECS)
+    {
+        let row = Measurement {
+            path: target,
+            identity,
+            bytes,
+            measured_at: now(),
+            walk_ms,
+        };
+        if let Err(error) = store(&row) {
+            eprintln!("cargo size of {} not stored: {error}", row.path.display());
         }
-        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
-            refresh(&target);
-            let Some(mut row) = stored else {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!(
-                        "cargo target size of {} is not measured yet; \
-                         a background measurement is running",
-                        target.display()
-                    ),
-                ));
-            };
-            // Later callers answer at once instead of spending the budget again.
-            row.walk_ms = SLOW_WALK_MS;
-            store(&row);
-            Ok(row.bytes)
-        }
-        Err(error) => Err(error),
     }
+    Ok((bytes, false))
 }
 
 /// Walk `target` to the end and store the result; a walk already running is left to finish.
 pub fn record(target: &Path) -> io::Result<()> {
+    record_waiting(target, RECORDER_WAIT)
+}
+
+fn record_waiting(target: &Path, wait: Duration) -> io::Result<()> {
+    let (called, end) = (now(), Instant::now() + wait);
     let target = target.canonicalize()?;
     let lock = sibling(&target, ".plangraph-size")?;
-    let Some(_walking) = crate::cargo_cache::try_exclusive_lease(&lock)? else {
-        return Ok(());
+    let _walking = loop {
+        if let Some(walking) = crate::cargo_cache::try_exclusive_lease(&lock)? {
+            break walking;
+        }
+        if Instant::now() >= end {
+            return Ok(());
+        }
+        thread::sleep(LOCK_POLL);
     };
     let identity = identity(&target)?;
+    // Another walk stored this target while this one waited.
+    if load(&target).is_some_and(|row| row.identity == identity && row.measured_at > called) {
+        return Ok(());
+    }
     let started = Instant::now();
-    let bytes = allocated_bytes(&target, None)?;
+    let bytes = allocated_bytes(&target)?;
     store(&Measurement {
         path: target,
         identity,
         bytes,
         measured_at: now(),
         walk_ms: millis(started.elapsed()),
-    });
-    Ok(())
+    })
 }
 
-/// Store the size of every shared Cargo target and pool slot; the scheduled hygiene run calls it.
-pub fn record_shared() {
-    let mut primaries = crate::cargo_cache::shared_cache_roots().unwrap_or_else(|error| {
-        eprintln!("cargo size: shared cache roots unavailable: {error}");
-        Vec::new()
+/// Store the size of every shared Cargo target and pool slot, giving up at `end`; the scheduled
+/// hygiene run calls it.
+pub fn record_shared(end: Instant) {
+    let measured = within(end, || {
+        let mut primaries = crate::cargo_cache::shared_cache_roots().unwrap_or_else(|error| {
+            eprintln!("cargo size: shared cache roots unavailable: {error}");
+            Vec::new()
+        });
+        let mounted = crate::cargo_build_target::inventory().0;
+        primaries.extend(mounted.into_iter().map(|row| row.primary));
+        record_pools(&primaries);
     });
-    let mounted = crate::cargo_build_target::inventory().0;
-    primaries.extend(mounted.into_iter().map(|row| row.primary));
-    record_pools(&primaries);
+    if !measured {
+        eprintln!("cargo size: the time limit of this run ended the measurement");
+    }
+}
+
+/// Run `job` on a thread that is given up at `end`; `false` when it did not finish.
+fn within(end: Instant, job: impl FnOnce() + Send + 'static) -> bool {
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return false;
+    }
+    let (done, finished) = mpsc::channel();
+    thread::spawn(move || {
+        job();
+        let _ = done.send(());
+    });
+    finished.recv_timeout(left).is_ok()
 }
 
 /// Record each primary target and the slots of its pool; one failure leaves the others measured.
@@ -130,7 +235,7 @@ pub fn record_pools(primaries: &[PathBuf]) {
             vec![primary.clone()]
         });
         for slot in slots.iter().filter(|slot| slot.is_dir()) {
-            if let Err(error) = record(slot) {
+            if let Err(error) = record_waiting(slot, Duration::ZERO) {
                 eprintln!("cargo size: {}: {error}", slot.display());
             }
         }
@@ -164,35 +269,59 @@ pub fn spawn_detached(args: &[&str], target: &Path) -> io::Result<()> {
     command.spawn().map(drop)
 }
 
-/// Allocated file bytes under `root`, each inode once, links not followed; `TimedOut` past `end`.
-fn allocated_bytes(root: &Path, end: Option<Instant>) -> io::Result<u64> {
+/// Visit `root` and everything under it while there is `room`; `visit` says whether to read a
+/// directory's entries. A path that vanished before its metadata was read is skipped.
+pub(crate) fn walk(
+    root: &Path,
+    room: &dyn Fn() -> bool,
+    vanished_dirs_ok: bool,
+    visit: &mut dyn FnMut(&Path, &fs::Metadata) -> bool,
+) -> io::Result<()> {
+    let check = || {
+        room().then_some(()).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::TimedOut, "disk measurement budget exhausted")
+        })
+    };
     let mut pending = vec![root.to_path_buf()];
-    let mut seen = HashSet::new();
-    let mut bytes = 0u64;
     while let Some(path) = pending.pop() {
-        if end.is_some_and(|end| Instant::now() >= end) {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        // Cargo renames and unlinks temporary files during builds.
+        check()?;
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        if meta.is_dir() {
-            match fs::read_dir(&path) {
-                Ok(entries) => {
-                    for entry in entries {
-                        pending.push(entry?.path());
-                    }
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-        } else if !meta.is_symlink() {
-            bytes = bytes.saturating_add(file_bytes(&meta, &mut seen));
+        if !visit(&path, &meta) || !meta.is_dir() {
+            continue;
+        }
+        let entries = match fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error) if vanished_dirs_ok && error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            check()?;
+            pending.push(entry?.path());
         }
     }
+    Ok(())
+}
+
+/// Allocated file bytes under `root`, each inode once, links not followed.
+fn allocated_bytes(root: &Path) -> io::Result<u64> {
+    allocated_bytes_seeing(root, |_| {})
+}
+
+fn allocated_bytes_seeing(root: &Path, mut reached: impl FnMut(&Path)) -> io::Result<u64> {
+    let mut seen = HashSet::new();
+    let mut bytes = 0u64;
+    // Cargo renames and unlinks temporary files and directories during builds.
+    walk(root, &|| true, true, &mut |path, meta| {
+        reached(path);
+        if !meta.is_dir() && !meta.is_symlink() {
+            bytes = bytes.saturating_add(file_bytes(meta, &mut seen));
+        }
+        true
+    })?;
     Ok(bytes)
 }
 
@@ -245,15 +374,18 @@ fn load(target: &Path) -> Option<Measurement> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
-/// Keep `row` beside its target. A failed write costs only the next walk, so it is reported.
-fn store(row: &Measurement) {
-    let written = sibling(&row.path, ".plangraph-size.json").and_then(|path| {
-        let bytes = serde_json::to_vec(row)?;
-        crate::run::record_io::atomic_write_private_in_existing_dir(&path, &bytes)
-    });
-    if let Err(error) = written {
-        eprintln!("cargo size of {} not stored: {error}", row.path.display());
-    }
+/// Replace the record file of `target`.
+fn write(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let path = sibling(target, ".plangraph-size.json")?;
+    crate::run::record_io::atomic_write_private_in_existing_dir(&path, bytes)
+}
+
+fn store(row: &Measurement) -> io::Result<()> {
+    write(&row.path, &serde_json::to_vec(row)?)
+}
+
+fn age(row: &Measurement) -> u64 {
+    now().saturating_sub(row.measured_at)
 }
 
 fn now() -> u64 {

@@ -489,8 +489,8 @@ fn run() -> io::Result<()> {
     }
     println!("{}", String::from_utf8_lossy(&bytes?));
     queued?;
-    // After the report: a long walk must not delay it.
-    pg_worker_core::cargo_size::record_shared();
+    // After the report, and given up at the pass deadline so a long walk does not hold the unit.
+    pg_worker_core::cargo_size::record_shared(budget.start + budget.pass_for);
     if report.summary.error.is_none() {
         if let Some(fault) = &report.process_reader {
             eprintln!("ALERT disk hygiene: {fault}");

@@ -93,39 +93,17 @@ fn allocated(
     room: &impl Fn() -> bool,
 ) -> io::Result<u64> {
     let mut seen = HashSet::new();
-    let mut pending = vec![path.to_path_buf()];
     let mut bytes = 0u64;
-    while let Some(candidate) = pending.pop() {
-        if !room() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "disk measurement budget exhausted",
-            ));
-        }
-        let meta = match fs::symlink_metadata(&candidate) {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
+    crate::cargo_size::walk(path, &|| room(), false, &mut |candidate, meta| {
         if meta.dev() != device
-            || (candidate != path && roots.contains_key(&candidate))
+            || (candidate != path && roots.contains_key(candidate))
             || ((meta.is_dir() || meta.nlink() > 1) && !seen.insert(meta.ino()))
         {
-            continue;
+            return false;
         }
         bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
-        if meta.is_dir() {
-            for entry in fs::read_dir(candidate)? {
-                if !room() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "disk measurement budget exhausted",
-                    ));
-                }
-                pending.push(entry?.path());
-            }
-        }
-    }
+        true
+    })?;
     Ok(bytes)
 }
 

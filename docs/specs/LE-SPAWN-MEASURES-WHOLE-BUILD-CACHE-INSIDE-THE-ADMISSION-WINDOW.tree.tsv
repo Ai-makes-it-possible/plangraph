@@ -1,15 +1,16 @@
 path	write	budget	entry points	new or changed
-rust/worker-core/src/cargo_size.rs	write	300	budget, size, record, record_shared, record_pools, spawn_detached	new
-rust/worker-core/src/cargo_size_tests.rs	write	180	walk, stored measurement and single-flight fixtures	new
+rust/worker-core/src/cargo_size.rs	write	450	size, record, record_shared, record_pools, spawn_detached, walk	new
+rust/worker-core/src/cargo_size_tests.rs	write	340	limit, stored measurement, deletion and single-flight fixtures	new
 rust/worker-core/src/lib.rs	write	212	module declaration	changed
+rust/worker-core/src/disk_watermark.rs	write	420	allocated uses the shared walk	changed
 rust/worker-core/src/bin/pg-disk-hygiene.rs	write	792	run calls record_shared after the report	changed
 rust/worker-core/src/worktree_disk_tests.rs	write	410	Python bridge uses the built pg-spawnd	changed
 rust/pg-spawnd/src/host_tools.rs	write	285	host cargo-size and cargo-size-record	changed
-rust/pg-spawnd/tests/host_tools.rs	write	425	admission over a slow cache	changed
-src/plangraph/spawner/host_ready.py	write	772	cargo_target_size_gb calls the Rust command	changed
+rust/pg-spawnd/tests/host_tools.rs	write	440	size command answers within the limit	changed
+src/plangraph/spawner/host_ready.py	write	772	cargo_target_size_gb calls the Rust command; a trim needs a reading	changed
 tests/test_spawner_overflow_caps.py	write	770	walk cases moved to Rust	changed
 tests/test_preflight_policy_prebuild.py	write	196	walk case moved to Rust	changed
-docs/operations/spawner-disk-admission.md	write	360	Cargo target size contract	changed
+docs/operations/spawner-disk-admission.md	write	365	Cargo target size contract	changed
 docs/SPAWNER.md	write	667	queued admission paragraph	changed
 capabilities.toml	write	420	cargo-size capability row	changed
 docs-map.d	write	2	one fragment per new source file	new

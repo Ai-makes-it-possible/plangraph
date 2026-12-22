@@ -82,7 +82,7 @@ fn cargo_size_bytes(target: &Path) -> Result<String, String> {
             eprintln!("background cargo size measurement not started: {error}");
         }
     };
-    cargo_size::size(target, cargo_size::budget(), refresh)
+    cargo_size::size(target, cargo_size::LIMIT, refresh)
         .map(|bytes| bytes.to_string())
         .map_err(|error| format!("disk_low: {error}"))
 }

@@ -143,9 +143,10 @@ def worktree_disk_root():
 def cargo_target_size_gb(path):
     if not path.exists():
         return 0
-    probe = subprocess.run([build_target_binary(), 'host', 'cargo-size', str(path.resolve())], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45, check=False)
-    if probe.returncode:
-        raise OSError(probe.stderr.strip() or 'disk_low: cargo size probe failed')
+    try:
+        probe = subprocess.run([build_target_binary(), 'host', 'cargo-size', str(path.resolve())], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45, check=True)
+    except (RuntimeError, subprocess.SubprocessError) as error:
+        raise OSError('disk_low: cargo size probe failed: ' + (getattr(error, 'stderr', None) or str(error)).strip().removeprefix('disk_low: ')) from error
     return int(probe.stdout) / (1024 ** 3)
 
 
@@ -327,6 +328,7 @@ def _prune_and_reclaim(target, cap):
     for root in BUILD_ROOTS:   # refuse before any build root is pruned
         if (target / root).is_symlink():
             raise ValueError(f'{target / root} is a symbolic link; build root not pruned')
+    cargo_target_size_gb(target)
     prune_cli_tests(target)
     prune_builds(target, POLICY_BIN_ROOT, CLI_TESTS_KEEP)
     if target.exists() and cargo_target_size_gb(target) >= cap:

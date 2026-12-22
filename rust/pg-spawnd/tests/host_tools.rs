@@ -360,59 +360,57 @@ fn host_readiness_commands_do_not_advance_build_placement() {
     }
 }
 
-/// A cache too slow to walk queues a start with a named reason, then admits it from the store.
+/// The numbers are the spec's: an answer or a `disk_low:` refusal within 10 s.
 #[cfg(unix)]
 #[test]
-fn admission_never_waits_for_a_slow_cargo_cache() {
+fn the_size_command_answers_within_ten_seconds() {
+    use std::time::{Duration, Instant};
     let temp = tempfile::tempdir().unwrap();
-    let mut python = test_python::command();
-    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
-    let output = python
-        .args([
-            "-c",
-            r#"
-import json, sys, time
-from pathlib import Path
-from types import SimpleNamespace
-from plangraph.spawner import host_ready as h
+    let target = temp.path().canonicalize().unwrap().join("cargo-target");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("artifact"), [1; 4096]).unwrap();
+    let size = || {
+        let started = Instant::now();
+        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .current_dir(temp.path())
+            .env("HOME", temp.path())
+            .args(["host", "cargo-size"])
+            .arg(&target)
+            .output()
+            .unwrap();
+        (output, started.elapsed())
+    };
+    // A walk that makes no progress: another holder keeps the measurement lock.
+    let stuck = pg_worker_core::cargo_cache::try_exclusive_lease(
+        &target.with_file_name("cargo-target.plangraph-size"),
+    )
+    .unwrap()
+    .unwrap();
 
-root = Path(sys.argv[1])
-target = root / 'cargo-target'
-target.mkdir()
-(target / 'artifact').write_bytes(b'x' * 4096)
-service = SimpleNamespace(ps=lambda: {'runs': []})
-(root / 'checkout').mkdir()
-first = h.local_disk_refusal(root / 'checkout', service)
-record = root / 'cargo-target.plangraph-size.json'
-end = time.monotonic() + 30
-while not record.exists() and time.monotonic() < end:
-    time.sleep(.05)
-print(json.dumps([first, h.local_disk_refusal(root / 'checkout', service), record.exists()]))
-"#,
-        ])
-        .arg(temp.path())
-        .env("HOME", temp.path())
-        .env("XDG_CONFIG_HOME", temp.path().join("config"))
-        .env(
-            "PLANGRAPH_CARGO_TARGET_DIR",
-            temp.path().join("cargo-target"),
-        )
-        .env("PLANGRAPH_CARGO_SIZE_BUDGET_MS", "0")
-        .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "12")
-        .env("PLANGRAPH_DISK_FLOOR_GB", "0")
-        .env_remove("PLANGRAPH_SETTINGS")
-        .env_remove("PLANGRAPH_BUILD_MOUNTS")
-        .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
-        .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let first = result[0].as_str().unwrap_or_default();
+    let (refused, took) = size();
+
+    assert!(!refused.status.success(), "{refused:?}");
+    let reason = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        first.starts_with("disk_low: cargo target size of ") && first.contains("not measured yet"),
-        "{result}"
+        reason.starts_with("disk_low: cargo target size of ")
+            && reason.contains("not measured yet"),
+        "{reason}"
     );
-    assert_eq!(result[1], serde_json::Value::Null, "{result}");
-    assert_eq!(result[2], true, "{result}");
+    assert!(
+        (Duration::from_secs(10)..Duration::from_secs(20)).contains(&took),
+        "{took:?}"
+    );
+    drop(stuck);
+
+    let (answered, took) = size();
+
+    assert!(answered.status.success(), "{answered:?}");
+    let bytes: u64 = String::from_utf8_lossy(&answered.stdout)
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        bytes >= 4096 && took < Duration::from_secs(10),
+        "{bytes} {took:?}"
+    );
 }
