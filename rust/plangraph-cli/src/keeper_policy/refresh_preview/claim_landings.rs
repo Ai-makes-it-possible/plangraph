@@ -1,6 +1,10 @@
-//! Classify default-branch claim candidates from immutable commit paths.
-use crate::keeper_policy::deploy_snapshot::objects::Objects;
-use serde_json::Value;
+//! Classify authored Plan-Item commits from immutable Git objects.
+use crate::keeper_policy::{
+    deploy_snapshot::objects::{Objects, Read},
+    refresh_observations::item_id,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -8,7 +12,68 @@ use std::{
 };
 
 pub(super) type Candidates = BTreeMap<String, Vec<Value>>;
-pub(super) type Known = BTreeMap<String, bool>;
+pub(super) type Known = BTreeMap<String, Observation>;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub(super) struct Observation {
+    names: Vec<String>,
+    subject: String,
+    paths: Vec<String>,
+}
+
+impl Observation {
+    /// Read one exact commit. Merge paths belong to the introducing range's individual commits.
+    pub(super) fn read(objects: &mut Objects, sha: &str) -> Read<Self> {
+        let names = objects.raw_plan_items(sha)?.as_ref().clone();
+        let subject = objects
+            .message(sha)?
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let mut paths = if names.is_empty() || objects.is_merge(sha)? {
+            Vec::new()
+        } else {
+            objects
+                .first_parent_diff(sha)?
+                .iter()
+                .map(|(_, path)| path.clone())
+                .collect()
+        };
+        paths.sort_unstable();
+        Ok(Self {
+            names,
+            subject,
+            paths,
+        })
+    }
+
+    /// Return only the item's own trailers from a diff containing a qualifying change.
+    pub(super) fn delivery_names(&self) -> &[String] {
+        if self.paths.iter().any(|path| !is_spec_path(path)) {
+            &self.names
+        } else {
+            &[]
+        }
+    }
+
+    /// Annotate the displayed candidate with the full immutable path observation.
+    fn annotate(&self, commit: &mut Value) {
+        if commit["subject"].is_null() {
+            commit["subject"] = json!(self.subject);
+        }
+        commit["changed_paths"] = json!(self.paths);
+    }
+}
+
+/// Match a qualified name and, when scoped to the item's repository, its legacy ID.
+pub(super) fn names_item<'a>(
+    mut names: impl Iterator<Item = &'a String>,
+    key: &str,
+    local: bool,
+) -> bool {
+    item_id(key).is_some_and(|bare| names.any(|name| name == key || local && name == bare))
+}
 
 pub(super) struct Projection {
     pub(super) deliveries: Candidates,
@@ -17,33 +82,25 @@ pub(super) struct Projection {
     pub(super) complete: bool,
 }
 
-/// Apply exact path checks once per object. Keep unobserved objects eligible as delivery.
+/// Project only fully read candidates and keep immutable observations available for retries.
 pub(super) fn project(
     repo: &Path,
     mut deliveries: Candidates,
     mut known: Known,
     deadline: Instant,
 ) -> Projection {
-    let mut seen = BTreeSet::new();
-    let pending: Vec<_> = deliveries
-        .values()
-        .flatten()
-        .filter_map(sha)
-        .filter(|id| seen.insert(*id) && !known.contains_key(*id))
-        .collect();
+    let seen: BTreeSet<_> = deliveries.values().flatten().filter_map(sha).collect();
     known.retain(|id, _| seen.contains(id.as_str()));
-    if !pending.is_empty() {
+    if seen.len() != known.len() {
         if let Ok(mut objects) = Objects::open(repo, deadline) {
-            for id in pending {
+            for id in &seen {
                 if Instant::now() >= deadline {
                     break;
                 }
-                let mut saw_path = false;
-                if let Ok(has_delivery) = objects.first_parent_has_path(id, |path| {
-                    saw_path = true;
-                    !is_spec_path(path)
-                }) {
-                    known.insert(id.to_owned(), saw_path && !has_delivery);
+                if !known.contains_key(*id) {
+                    if let Ok(observation) = Observation::read(&mut objects, id) {
+                        known.insert((*id).to_owned(), observation);
+                    }
                 }
             }
         }
@@ -51,8 +108,15 @@ pub(super) fn project(
     let complete = known.len() == seen.len();
     let mut specs = BTreeMap::new();
     for (key, commits) in &mut deliveries {
-        commits.retain(|commit| {
-            if !sha(commit).is_some_and(|id| known.get(id) == Some(&true)) {
+        commits.retain_mut(|commit| {
+            let Some(observation) = sha(commit).and_then(|id| known.get(id)) else {
+                return false;
+            };
+            if !names_item(observation.names.iter(), key, true) {
+                return false;
+            }
+            observation.annotate(commit);
+            if names_item(observation.delivery_names().iter(), key, true) {
                 return true;
             }
             specs.entry(key.clone()).or_insert_with(|| commit.clone());
@@ -73,13 +137,13 @@ pub(super) fn sha(commit: &Value) -> Option<&str> {
     (matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(id)
 }
 
-/// Format a spec landing from a classified commit object.
+/// Format the stale display for a verified trailer with no delivery.
 pub(super) fn spec_hint(commit: &Value) -> Option<String> {
-    Some(format!("spec landed {}", &sha(commit)?[..8]))
+    Some(format!("trailer only {}", &sha(commit)?[..8]))
 }
 
 /// Recognize specifications, changelog fragments and direct docs-map fragments.
-pub(super) fn is_spec_path(path: &str) -> bool {
+fn is_spec_path(path: &str) -> bool {
     path.starts_with("docs/specs/")
         || path.starts_with("changelog.d/")
         || path

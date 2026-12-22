@@ -3,6 +3,8 @@ use chrono::{DateTime, FixedOffset};
 use serde::Deserialize;
 use std::{collections::BTreeSet, path::Path, process::Command};
 
+use crate::ci_select::is_full_sha;
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ready {
@@ -33,21 +35,15 @@ pub struct Facts {
     pub batch: Option<Batch>,
 }
 
-fn sha(value: &str) -> bool {
-    value.len() == 40
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-}
-
 fn time(value: &str) -> Result<DateTime<FixedOffset>, String> {
     DateTime::parse_from_rfc3339(value).map_err(|_| "invalid_evidence: timestamp".into())
 }
 
+/// Validate each PR's identity, review state and readiness time.
 fn validate(prs: &[Ready]) -> Result<(), String> {
     let mut ids = BTreeSet::new();
     for pr in prs {
-        if pr.pr == 0 || !sha(&pr.head) || !ids.insert(pr.pr) {
+        if pr.pr == 0 || !is_full_sha(&pr.head) || !ids.insert(pr.pr) {
             return Err("invalid_evidence: PR number, head or duplicate".into());
         }
         if !["ACCEPT", "REQUEST_CHANGES", "PENDING"].contains(&pr.review.as_str()) {
@@ -62,8 +58,9 @@ fn ready(pr: &&Ready) -> bool {
     pr.review == "ACCEPT" && pr.fast_green
 }
 
+/// Validate the GO row and its frozen ready-batch evidence.
 pub fn check(facts: &Facts, repo: &Path) -> Result<String, String> {
-    if facts.pr == 0 || !sha(&facts.head) {
+    if facts.pr == 0 || !is_full_sha(&facts.head) {
         return Err("invalid_evidence: target".into());
     }
     validate(&facts.ready)?;

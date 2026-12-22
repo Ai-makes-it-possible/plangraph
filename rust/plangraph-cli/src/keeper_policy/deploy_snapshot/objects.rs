@@ -10,7 +10,7 @@ use std::{
 };
 
 pub(super) type Change = (char, String);
-pub(super) type Read<T> = Result<T, &'static str>;
+pub(in crate::keeper_policy) type Read<T> = Result<T, &'static str>;
 type Tree = BTreeMap<String, Entry>;
 type Diff = Rc<Vec<Change>>;
 
@@ -105,23 +105,16 @@ impl Objects {
         self.diff(parent.as_deref(), sha)
     }
 
-    /// Stop comparing with the first parent as soon as a changed path matches.
-    pub(in crate::keeper_policy) fn first_parent_has_path(
-        &mut self,
-        sha: &str,
-        mut matches: impl FnMut(&str) -> bool,
-    ) -> Read<bool> {
-        let (parent, tree) = self.first_parent(sha)?;
-        let parent = parent
-            .as_deref()
-            .map(|sha| self.commit_tree(sha))
-            .transpose()?;
-        self.compare(
-            parent.map(Entry::tree),
-            Some(Entry::tree(tree)),
-            "",
-            &mut |_, path| matches(path),
-        )
+    /// Identify merge envelopes before attributing changed paths.
+    pub(in crate::keeper_policy) fn is_merge(&self, sha: &str) -> Read<bool> {
+        check(self.deadline)?;
+        let id = ObjectId::from_hex(sha.as_bytes()).map_err(|_| "invalid landing commit")?;
+        let commit = self
+            .repo
+            .find_commit(id)
+            .map_err(|_| "missing landing commit")?;
+        let merged = commit.parent_ids().nth(1).is_some();
+        Ok(merged)
     }
 
     /// Read the first parent and cache the landing's tree from the same object.
@@ -253,7 +246,7 @@ impl Objects {
     }
 
     /// Read each exact commit message once across the repository's candidate proofs.
-    pub(super) fn message(&mut self, sha: &str) -> Read<Rc<str>> {
+    pub(in crate::keeper_policy) fn message(&mut self, sha: &str) -> Read<Rc<str>> {
         check(self.deadline)?;
         if let Some(message) = self.messages.get(sha) {
             return Ok(Rc::clone(message));

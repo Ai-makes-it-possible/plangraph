@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 mod daemon;
 pub(crate) mod deploy_scan;
+pub(crate) mod named;
 mod refresh;
 
 use refresh::refresh_index;
@@ -519,6 +520,12 @@ pub fn run_once(env: &Env, project: Option<&str>) -> Result<Outcome, String> {
 /// The flags only report counts, repositories, or unproven deployments.
 pub fn run(env: &Env, args: &[String]) -> i32 {
     if args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--key" | "--apply" | "--decision"))
+    {
+        return named::run(env, args);
+    }
+    if args
         .first()
         .is_some_and(|action| action == "--keeper-scope")
     {
@@ -600,7 +607,7 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
 
 fn usage() -> i32 {
     eprintln!(
-        "usage: plangraph merge-close [--count | --repos | --deploy-status] [--project NAME] | merge-close --scheduled --state PATH [--continue] [--project NAME]"
+        "usage: plangraph merge-close [--count | --repos | --deploy-status] [--project NAME] | merge-close --scheduled --state PATH [--continue] [--project NAME] | merge-close (--dry-run | --apply) --key KEY [--key KEY] [--decision D-NNNN]"
     );
     2
 }

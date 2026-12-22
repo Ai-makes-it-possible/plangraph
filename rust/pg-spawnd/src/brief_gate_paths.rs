@@ -9,30 +9,7 @@ const GATE_FILE: &str = "tools/ci_commit_gate.py";
 
 /// The string entries of the `GATE_PATHS` tuple of `source`, comments skipped.
 pub fn parse(source: &str) -> Result<Vec<String>, String> {
-    let mut lines = source
-        .lines()
-        .skip_while(|line| !line.starts_with("GATE_PATHS"));
-    let first = lines.next().ok_or("GATE_PATHS not found")?;
-    let mut paths = Vec::new();
-    for line in std::iter::once(first).chain(lines) {
-        let code = line.split_once('#').map_or(line, |(code, _)| code);
-        let code = code.split_once('=').map_or(code, |(_, tuple)| tuple);
-        let mut rest = code;
-        while let Some(open) = rest.find(['\'', '"']) {
-            let quote = &rest[open..=open];
-            let body = &rest[open + 1..];
-            let Some(close) = body.find(quote) else { break };
-            paths.push(body[..close].to_owned());
-            rest = &body[close + 1..];
-        }
-        if code.trim() == ")" {
-            break;
-        }
-    }
-    if paths.is_empty() {
-        return Err("GATE_PATHS has no entries".into());
-    }
-    Ok(paths)
+    pg_worker_core::gate_path_tables::literal_table(source, "GATE_PATHS")
 }
 
 /// The gate paths of the checkout at `worktree`; `None` when it has no gate file (no list to print).

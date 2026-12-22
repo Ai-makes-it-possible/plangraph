@@ -26,26 +26,6 @@ fn python(script: &str, args: &[&Path]) -> Vec<u8> {
     output.stdout
 }
 
-#[test]
-fn shadow_gate_import_stays_offline_and_missing_policy_refuses() {
-    python(
-        r#"
-from pathlib import Path
-from unittest.mock import patch
-import sys
-
-sys.path.insert(0, str(Path(sys.argv[1]) / "tools"))
-import preflight
-
-with patch.object(preflight, "ci_data", side_effect=FileNotFoundError("no CLI")) as cli:
-    import merge_gate_core
-    cli.assert_not_called()
-    assert merge_gate_core.required_policy(["src/example.rs"]) is None
-"#,
-        &[],
-    );
-}
-
 /// Inspect a cache lookup and assert the adapter calls the staged Rust CLI exactly once.
 fn preflight_policy_lookup(root: &Path) -> (PathBuf, Option<PathBuf>) {
     let native = Path::new(env!("CARGO_BIN_EXE_plangraph"));
@@ -119,44 +99,72 @@ fn preflight_policy_target_uses_staged_cli_and_keys_all_build_inputs() {
     }
 }
 
+/// Run the installed command with an empty PATH and a nonrepo cwd.
+fn shadow(path: &str, malformed: bool) -> (String, i32) {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/merge-gate-parity.json")).unwrap();
+    let mut facts = fixture["cases"][0]["facts"].clone();
+    facts["changed_paths"] = serde_json::json!([path]);
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("facts.json");
+    let bytes = if malformed {
+        b"invalid".to_vec()
+    } else {
+        serde_json::to_vec(&facts).unwrap()
+    };
+    fs::write(&file, &bytes).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .env_clear()
+        .env("PATH", root.path())
+        .current_dir(root.path())
+        .args(["ci", "merge-gate", "facts.json"])
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        output.status.code().unwrap(),
+    )
+}
+
+/// The native entry needs only its release policy and the supplied UTF-8 facts.
+#[test]
+fn shadow_gate_import_stays_offline_and_missing_policy_refuses() {
+    assert_eq!(
+        shadow("src/example.rs", false),
+        ("GO aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n".into(), 0)
+    );
+    assert_eq!(
+        shadow("src/example.rs", true),
+        ("REFUSE ci_pending facts unavailable or invalid\n".into(), 1)
+    );
+}
+
+/// Both docs-map layouts are protected even with green CI and accepting reviews.
 #[test]
 fn shadow_policy_requires_protected_review_for_fragment_paths() {
-    python(
-        r#"
-from pathlib import Path
-from unittest.mock import patch
-import sys
-
-sys.path.insert(0, str(Path(sys.argv[1]) / "tools"))
-import merge_gate_core
-import preflight
-
-def facts(path, required):
-    sha = "a" * 40
-    return dict(head_sha_at_check=sha, head_sha_now=sha, required_checks=sorted(required),
-                ci_checks=[dict(name=name, head_sha=sha, status="completed", conclusion="success")
-                           for name in required],
-                seats=[dict(family="xiaomi", verdict="VERDICT: ACCEPT", pinned=False, open_findings=[])],
-                writer_families=["openai"], changed_paths=[path], tier="standard",
-                plan_key="demo:ITEM", item_key="demo:ITEM", preflight_present=True,
-                main_changed_production_paths=[])
-
-with patch.object(preflight, "ci_command", return_value=[sys.argv[2], "ci"]):
-    for path in (".docs-map", "docs-map.d", "./DOCS-MAP.D\\policy", "docs-map.d/rule.map",
-                 "docs-map.d-other/policy", "src/example.rs"):
-        policy = merge_gate_core.required_policy([path])
-        assert policy is not None, path
-        required, _ = policy
-        evidence = facts(path, required)
-        with patch.object(merge_gate_core, "ci_data", side_effect=AssertionError("impure decision")) as cli:
-            result = merge_gate_core.decide(evidence, policy)
-            if path in ("docs-map.d-other/policy", "src/example.rs"):
-                assert result.outcome == "GO", (path, result)
-            else:
-                assert (result.outcome, result.code) == ("REFUSE", "gate_path"), (path, result)
-                assert merge_gate_core.decide(evidence, required).code == "gate_path"
-            cli.assert_not_called()
-"#,
-        &[Path::new(env!("CARGO_BIN_EXE_plangraph"))],
-    );
+    for path in [
+        ".docs-map",
+        "docs-map.d",
+        "./DOCS-MAP.D\\policy",
+        "docs-map.d/rule.map",
+    ] {
+        assert_eq!(
+            shadow(path, false),
+            (
+                "REFUSE gate_path protected or unverified changed path\n".into(),
+                1
+            ),
+            "{path}"
+        );
+    }
+    for path in ["docs-map.d-other/policy", "src/example.rs"] {
+        assert_eq!(
+            shadow(path, false),
+            ("GO aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n".into(), 0),
+            "{path}"
+        );
+    }
 }
