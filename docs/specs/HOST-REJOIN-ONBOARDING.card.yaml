@@ -8,12 +8,13 @@
   ],
   "cards": {
     "HOST-REJOIN-ONBOARDING": {
-      "outcome": "Slice G: the worker store holds a host that returns after more than ten minutes away, numbers the outage episode and publishes ready only against a matching attempt record.",
+      "outcome": "Slice G: the worker store latches a host that returns after more than ten minutes away, numbers the outage episode, keeps its unresolved runs, reports it and publishes ready only against a matching attempt record, without changing placement.",
       "read_set": [
         "rust/worker-core/src/package_placement.rs",
         "rust/worker-core/src/host_launch.rs",
         "rust/worker-core/src/lockfile.rs",
-        "docs/specs/HOST-REJOIN-RUN-AUTHORITY.md"
+        "docs/specs/HOST-REJOIN-RUN-AUTHORITY.md",
+        "src/plangraph/keeper/store_messages.py"
       ],
       "write_set": [
         "rust/worker-core/src/lib.rs",
@@ -22,6 +23,7 @@
         "rust/worker-core/src/worker_host_rejoin.rs",
         "rust/worker-core/src/worker_host_rejoin_wire.rs",
         "rust/worker-core/tests/worker_host_liveness.rs",
+        "rust/plangraph-cli/src/host_link_bridge.rs",
         "docs/host-rejoin-state.md",
         "docs-map.d/736450d6b2fdee66c091ccf768d4efe951b5c5983bdf61850236aabb5aa36637.map",
         "changelog.d/HOST-REJOIN-ONBOARDING-STATE.md"
@@ -40,14 +42,14 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test worker_host_liveness",
-      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_launch",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test worker_host_liveness && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib host_link_bridge",
+      "heldout_check": "sh -ec '\nd=$(mktemp -d)\nmkdir -p \"$d/config/plangraph\" \"$d/state/worker-hosts\"\nentry() { printf \"{\\\"id\\\":\\\"%s\\\",\\\"class\\\":\\\"worker\\\",\\\"aliases\\\":[],\\\"transport\\\":\\\"ssh\\\",\\\"os\\\":\\\"linux\\\",\\\"state_dir\\\":\\\"%s/state\\\",\\\"caps\\\":{\\\"max_runs\\\":1,\\\"max_writers\\\":1,\\\"max_seats\\\":1,\\\"max_sessions\\\":1,\\\"mem_floor_mb\\\":1024},\\\"warmup\\\":{\\\"warmup_s\\\":1,\\\"ramp_mb\\\":{\\\"review\\\":0}},\\\"session_mb\\\":256,\\\"roles\\\":[\\\"review\\\"],\\\"repos\\\":{\\\"demo\\\":{\\\"root\\\":\\\"%s/repo\\\",\\\"worktrees_root\\\":\\\"%s/wt\\\",\\\"remote\\\":\\\"https://example.invalid/demo.git\\\",\\\"import_roots\\\":[],\\\"cache_env\\\":{}}}}\" \"$1\" \"$d\" \"$d\" \"$d\"; }\nprintf \"{\\\"version\\\":1,\\\"self\\\":\\\"coordinator\\\",\\\"hosts\\\":[%s,%s]}\" \"$(entry coordinator)\" \"$(entry worker-a)\" > \"$d/config/plangraph/hosts.json\"\nprintf \"%s\" \"{\\\"phase\\\":\\\"rejoining\\\",\\\"missed\\\":0,\\\"outage_since\\\":null,\\\"observed_at\\\":10,\\\"maintenance_until\\\":null,\\\"link\\\":{\\\"latest_tailscale\\\":null,\\\"last_inventory_at\\\":null,\\\"last_runs\\\":[],\\\"unknown_runs\\\":[\\\"run-legacy\\\"],\\\"announced\\\":null,\\\"maintenance_end\\\":null,\\\"sequence\\\":0,\\\"pending\\\":[]}}\" > \"$d/state/worker-hosts/worker-a.json\"\nbin=$(cargo build --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd --message-format=json | jq -r \"select(.reason == \\\"compiler-artifact\\\" and .target.name == \\\"pg-spawnd\\\") | .executable // empty\")\nXDG_CONFIG_HOME=\"$d/config\" PLANGRAPH_SPAWN_STATE=\"$d/state\" \"$bin\" worker-maintenance worker-a 4000000000\njq -e \".link.needs_rejoin == true and .link.outage_episode == 1 and .link.unknown_runs == [\\\"run-legacy\\\"]\" \"$d/state/worker-hosts/worker-a.json\"\n'",
       "window_class": "256k",
       "risk_tags": [
         "public-contract",
         "live-step"
       ],
-      "estimate_tokens": 90000
+      "estimate_tokens": 95000
     }
   }
 }
