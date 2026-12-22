@@ -29,11 +29,11 @@ pub(crate) fn check_items(prompt: &str, assigned: &[String]) -> Result<(), Refus
             let Some((label, rest)) = line.split_once(':') else {
                 continue;
             };
+            let label = label
+                .trim_matches(|ch: char| ch.is_whitespace() || ch == '*')
+                .to_ascii_lowercase();
             if !matches!(
-                label
-                    .trim_matches(|ch: char| ch.is_whitespace() || ch == '*')
-                    .to_ascii_lowercase()
-                    .as_str(),
+                label.as_str(),
                 "item"
                     | "items"
                     | "item key"
@@ -46,6 +46,10 @@ pub(crate) fn check_items(prompt: &str, assigned: &[String]) -> Result<(), Refus
             ) {
                 continue;
             }
+            let singular = matches!(
+                label.as_str(),
+                "item" | "item key" | "plan item" | "plan-item" | "key"
+            );
             for token in rest.split(|c: char| c.is_whitespace() || [',', ';', '|'].contains(&c)) {
                 let token = token.strip_suffix('.').unwrap_or(token);
                 let key = token
@@ -55,6 +59,9 @@ pub(crate) fn check_items(prompt: &str, assigned: &[String]) -> Result<(), Refus
                     let key = normalize_item_key(key);
                     if !assigned.contains(&key) {
                         missing.insert(key);
+                    }
+                    if singular {
+                        break;
                     }
                 }
             }
@@ -182,6 +189,14 @@ mod tests {
             let refusal = check_items(&prompt, &["demo:ADMITTED".into()]).unwrap_err();
             assert!(refusal.message.contains("demo:UNASSIGNED"), "{line}");
         }
+    }
+
+    /// A title can mention another item without assigning it to this writer.
+    #[test]
+    fn statement_title_is_outside_the_assigned_item_scope() {
+        let assigned = ["demo:A".into()];
+        assert!(check_items("Plan item: demo:A | depends on demo:B", &assigned).is_ok());
+        assert!(check_items("Items: demo:A, demo:B", &assigned).is_err());
     }
 
     /// Directory ownership releases on exit and excludes another supervisor in the same state.

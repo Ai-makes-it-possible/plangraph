@@ -4,6 +4,7 @@ use crate::native_writer::Driver;
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::process::{Command, Stdio};
 
 /// Identify the admitted directory and both Git metadata roots across a resume.
 fn publication_worktree(host: &Host) -> Result<Vec<Value>, String> {
@@ -43,6 +44,50 @@ impl Drop for PublishLease<'_> {
     }
 }
 impl Host {
+    /// Tag failures proved to occur before Git started, so the saved intent can retry safely.
+    pub(super) fn publication_push(&self, mut command: Command) -> Result<String, String> {
+        use pg_worker_core::fast_check_stamp::push_with_receipt::PUSH_NOT_STARTED;
+
+        let mut prepare = || -> Result<_, String> {
+            self.apply_cargo_target(&mut command)?;
+            command.env_remove("PLANGRAPH_WRITER_LAUNCH_BASE");
+            if self.record_path.is_file() {
+                let record = commands::read_record(&self.record_path)?;
+                if let Some(base) = record["admitted_base_sha"]
+                    .as_str()
+                    .or(record["base_sha"].as_str())
+                {
+                    command.env("PLANGRAPH_WRITER_LAUNCH_BASE", base);
+                }
+            }
+            let state = self
+                .record_path
+                .parent()
+                .ok_or("record directory missing")?;
+            let trace =
+                tempfile::NamedTempFile::new_in(state).map_err(|error| error.to_string())?;
+            let child = command
+                .env("PLANGRAPH_NATIVE_PUSH_RECORD", "1")
+                .env("GIT_TRACE2_EVENT", trace.path())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|error| error.to_string())?;
+            Ok((child, trace))
+        };
+        let (child, trace) = prepare().map_err(|error| format!("{PUSH_NOT_STARTED}{error}"))?;
+        super::command_result(
+            child
+                .wait_with_output()
+                .map_err(|error| error.to_string())?,
+        )
+        .map_err(|failure| {
+            let trace = std::fs::read_to_string(trace.path()).unwrap_or_default();
+            super::preflight::trace_push_failure(&trace, failure)
+        })
+    }
+
     /// Reclaim the admitted target in the owner namespace before invoking the ordinary hooks.
     fn pre_push_cargo(&self) -> Result<(), String> {
         // Resolve the target on the owning host, outside the Codex .git masks.
@@ -69,14 +114,24 @@ impl Host {
     ) -> Result<(), String> {
         self.end_cargo_target(false);
         let host = PublishLease(self);
-        pending.publish(
-            &host.0.cwd,
-            head,
-            target,
-            |args| host.0.publication_git(args),
-            || host.0.pre_push_cargo(),
-            save,
-        )
+        pending
+            .publish(
+                &host.0.cwd,
+                head,
+                target,
+                |args| host.0.publication_git(args),
+                || host.0.pre_push_cargo(),
+                save,
+            )
+            .map_err(|error| {
+                if error.starts_with(
+                    pg_worker_core::fast_check_stamp::push_with_receipt::PUSH_NOT_STARTED,
+                ) {
+                    format!("publication pending: {error}")
+                } else {
+                    error
+                }
+            })
     }
 
     /// Publish a batch lane using the evidence stored in the original step intent.

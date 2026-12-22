@@ -18,7 +18,10 @@ fn live_review_rejects_changed_interpreter() {
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success() && stdout.contains("1 passed; 0 failed"), "{stdout}");
+        assert!(
+            output.status.success() && stdout.contains("1 passed; 0 failed"),
+            "{stdout}"
+        );
         return;
     };
     let root = Path::new(&root);
@@ -41,10 +44,9 @@ fn live_review_rejects_changed_interpreter() {
     assert!(host.review_python(&record).unwrap().is_some());
     let other = interpreter.with_file_name("other-python");
     write_private_executable(&other, "#!/bin/sh\nexit 0\n");
-    let other = pg_worker_core::writer_families::ReviewPython::admit(
-        other, root.into(), vec![], true,
-    )
-    .unwrap();
+    let other =
+        pg_worker_core::writer_families::ReviewPython::admit(other, root.into(), vec![], true)
+            .unwrap();
     assert!(host.review_python(&json!({"review_python":other})).is_err());
     write_private_executable(&interpreter, "#!/bin/sh\nexit 99\n");
     let Err(reason) = host.review_python(&record) else {

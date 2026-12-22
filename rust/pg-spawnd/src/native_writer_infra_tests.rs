@@ -153,9 +153,28 @@ impl Driver for Fake {
     }
     fn infra_wait(&mut self, attempt: u32) {
         self.waits.push(attempt);
-        if self.shared_build.is_some() {
-            std::thread::yield_now();
+    }
+    /// Let the preceding fixture owner release its slot during a simulated park.
+    fn capacity_wait(&mut self, attempt: u32) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+
+        self.infra_wait(attempt);
+        let shared = match self.last_saved["capacity_wait"]["phase"].as_str() {
+            Some("review") if self.review_busy == 0 => self.shared_review.as_ref(),
+            Some("fast-checks") if self.checks.is_empty() => self.shared_build.as_ref(),
+            _ => None,
+        };
+        if let Some((slot, id)) = shared {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while slot.load(Ordering::SeqCst) < *id {
+                if Instant::now() >= deadline {
+                    return Err("the preceding fixture owner did not release its slot".into());
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
+        Ok(())
     }
     /// Capture the first wait for each phase and the busy fast-check records.
     fn save(&mut self, record: &Value) -> Result<(), String> {
@@ -377,15 +396,15 @@ fn remote_check_exhausting_its_slot_wait_uses_the_writers_lease() {
     assert!(driver.waits.is_empty());
 }
 
-/// A loaded remote host retries on the writer's host with the same head.
+/// A wrapped loaded-host result still requests a different eligible host.
 #[test]
-fn remote_check_timing_out_under_load_retries_on_the_writer() {
+fn remote_check_timing_out_under_load_retries_on_an_eligible_host() {
     let mut driver = fake(vec![
         "fast_checks_busy: host_busy: affected-tests timed out",
     ]);
     let result = run(&mut driver, json!({"host":"writer"}), "brief");
     assert_eq!(result["exit_code"], 0, "{result}");
-    assert_eq!(driver.selected_hosts, ["idle", "writer"]);
+    assert_eq!(driver.selected_hosts, ["idle", "alternate"]);
     assert_eq!(driver.checked, ["head-1", "head-1"]);
     assert_eq!(driver.stamped, ["head-1"]);
     assert!(driver.waits.is_empty());
@@ -425,15 +444,15 @@ fn host_busy_retries_the_same_head_on_one_other_eligible_host() {
 
 include!("native_writer_capacity_tests.rs");
 
-/// A replacement host without a check slot must fall back to the writer's host.
+/// After a host-busy replacement, slot retries stay on the eligible host.
 #[test]
-fn alpha_regression_host_replacement_without_check_slot_uses_writer() {
+fn host_replacement_waiting_for_its_slot_keeps_the_eligible_host() {
     let mut driver = fake(vec![
         "host_busy: affected-tests exceeded its bound",
         "fast_checks_busy: none is reserved for checks; nothing to wait for",
     ]);
     let result = run(&mut driver, json!({"host":"writer"}), "brief");
     assert_eq!(result["exit_code"], 0, "{result}");
-    assert_eq!(driver.selected_hosts, ["idle", "alternate", "writer"]);
-    assert!(driver.waits.is_empty());
+    assert_eq!(driver.selected_hosts, ["idle", "alternate", "alternate"]);
+    assert_eq!(driver.waits, [1]);
 }

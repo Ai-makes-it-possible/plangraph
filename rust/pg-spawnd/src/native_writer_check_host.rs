@@ -27,27 +27,37 @@ pub(super) fn shared_check_error(
         .and_then(|code| code.parse().ok());
     Some(match (status.code(), remote_code) {
         (Some(HOST_BUSY_EXIT), _) => format!("{HOST_BUSY}: {output}"),
-        // New runners report the typed reason as well as the wrapped exit code.
-        (_, Some(HOST_BUSY_EXIT))
-            if remote_stdout.is_some_and(|stdout| {
-                stdout
-                    .lines()
-                    .any(|line| line.starts_with("fast-checks: host_busy:"))
-            }) =>
-        {
-            format!("{HOST_BUSY}: {output}")
-        }
-        (_, Some(HOST_BUSY_EXIT)) => {
-            format!("{FAST_CHECKS_BUSY}: {HOST_BUSY}: {output}")
-        }
+        (_, Some(HOST_BUSY_EXIT)) => format!("{HOST_BUSY}: {output}"),
         (Some(BUSY_EXIT), _) | (_, Some(BUSY_EXIT)) => format!("{FAST_CHECKS_BUSY}: {output}"),
         _ => format!("plangraph fast-checks failed ({status}):\n{output}"),
     })
 }
 
 /// Run the writer check in a bounded process group while keeping its Cargo environment.
-pub(super) fn run_local_check(command: &mut Command, budget: Duration) -> std::io::Result<Output> {
-    pg_worker_core::host_command::capture_task(command, budget)
+pub(super) fn run_local_check(
+    command: &mut Command,
+    budget: Duration,
+    log: &str,
+    log_path: &Path,
+) -> Result<Output, String> {
+    // Keep the owned-worktree queue wait small relative to the execution budget.
+    command.env("PG_FAST_CHECK_SLOT_WAIT_S", "60");
+    pg_worker_core::host_command::capture_task(command, budget).map_err(|error| {
+        let failure = if error.kind() == std::io::ErrorKind::TimedOut {
+            format!(
+                "{HOST_BUSY}: local fast checks exceeded their {}s budget: {error}",
+                budget.as_secs()
+            )
+        } else {
+            format!("local fast checks: {error}")
+        };
+        let diagnostic = format!("{log}== plangraph fast-checks --owned-worktree\n{failure}\n");
+        match pg_worker_core::run::record_io::atomic_write_private(log_path, diagnostic.as_bytes())
+        {
+            Ok(()) => failure,
+            Err(error) => format!("{failure}\ncheck log unavailable: {error}"),
+        }
+    })
 }
 
 impl Host {
@@ -58,8 +68,18 @@ impl Host {
         exclude: Option<&str>,
     ) -> Result<Value, String> {
         let path = crate::worker_liveness::registry_path()?;
+        self.choose_check_host_from(writer, exclude, &path)
+    }
+
+    /// Query the fleet policy using the same registry for validation and dispatch.
+    fn choose_check_host_from(
+        &self,
+        writer: &str,
+        exclude: Option<&str>,
+        path: &Path,
+    ) -> Result<Value, String> {
         let registry =
-            pg_worker_core::hosts::HostRegistry::load(&path).map_err(|error| error.to_string())?;
+            pg_worker_core::hosts::HostRegistry::load(path).map_err(|error| error.to_string())?;
         let local = registry.self_host();
         if registry
             .resolve(writer)
@@ -88,17 +108,7 @@ impl Host {
             .arg(&self.state)
             .current_dir(&self.cwd);
         if let Some(exclude) = exclude {
-            let eligible = registry
-                .hosts
-                .iter()
-                .filter(|host| host.id != exclude && (host.id == local.id || host.remote_placement))
-                .map(|host| host.id.as_str())
-                .collect::<Vec<_>>()
-                .join(",");
-            if eligible.is_empty() {
-                return Err("no other dispatch candidates enabled".into());
-            }
-            command.args(["--hosts", &eligible]);
+            command.args(["--exclude-host", exclude]);
         }
         self.apply_cargo_target(&mut command)?;
         let decision = output(&mut command)?;
@@ -107,7 +117,10 @@ impl Host {
             .as_str()
             .and_then(|id| registry.resolve(id))
             .ok_or("placement selected an unknown host")?;
-        if exclude == Some(host.id.as_str()) {
+        if exclude
+            .and_then(|name| registry.resolve(name))
+            .is_some_and(|excluded| excluded.id == host.id)
+        {
             return Err("placement selected the excluded host".into());
         }
         let reason = decision["reason"]
@@ -187,16 +200,69 @@ pub(super) fn transported_receipt(stdout: &str, head: &str) -> Result<String, St
 mod tests {
     use super::*;
 
+    /// Replacement dispatch carries the exclusion and propagates an empty eligible set.
+    #[cfg(unix)]
+    #[test]
+    fn check_host_replacement_passes_exclusion_to_dispatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut host, repo, _) = super::super::sandbox_tests::fixture_host(&dir);
+        let registry = dir.path().join("hosts.json");
+        let writer = json!({
+            "id":"fixture-writer", "class":"restricted", "aliases":[], "transport":"local",
+            "os":"linux", "state_dir":dir.path(), "roles":[], "session_mb":1,
+            "caps":{"max_runs":4,"max_writers":2,"max_seats":2,"max_sessions":5,"mem_floor_mb":6144},
+            "warmup":{"warmup_s":1,"ramp_mb":{}},
+            "repos":{"fixture":{"root":repo,"worktrees_root":dir.path(),"remote":"origin","import_roots":[],"cache_env":{}}}
+        });
+        let mut remote = writer.clone();
+        remote["id"] = json!("fixture-remote");
+        remote["transport"] = json!("ssh");
+        remote["remote_placement"] = json!(true);
+        std::fs::write(
+            &registry,
+            json!({"version":1,"self":"fixture-writer","hosts":[writer,remote]}).to_string(),
+        )
+        .unwrap();
+        pg_worker_core::executable_test_support::write_script(dir.path(), "plangraph", concat!(
+            "#!/bin/sh\ncase \" $* \" in\n",
+            "  *' --exclude-host fixture-remote '*) echo 'no eligible host for fast checks' >&2; exit 1;;\n",
+            "  *) echo '{\"host\":\"fixture-writer\",\"reason\":\"writer fallback\"}';;\nesac\n"
+        ));
+        host.tool_path = std::env::join_paths(
+            std::iter::once(dir.path().to_path_buf()).chain(std::env::split_paths(&host.tool_path)),
+        )
+        .unwrap()
+        .into_string()
+        .unwrap();
+        let error = host
+            .choose_check_host_from("fixture-writer", Some("fixture-remote"), &registry)
+            .unwrap_err();
+        assert!(
+            error.contains("no eligible host for fast checks"),
+            "{error}"
+        );
+    }
+
     /// Bound a local check even when the subprocess stops making progress.
     #[cfg(target_os = "linux")]
     #[test]
     fn local_fast_check_exits_when_the_writer_budget_expires() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("check.log");
         let error = run_local_check(
-            Command::new("sh").args(["-c", "sleep 1"]),
-            Duration::from_millis(40),
+            Command::new("sh").args(["-c", "printf 'fixture output\\n'; sleep 5"]),
+            Duration::from_millis(250),
+            "fixture gates\n",
+            &path,
         )
         .unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(error.starts_with("host_busy:"), "{error}");
+        let log = std::fs::read_to_string(path).unwrap();
+        assert!(
+            log.contains("fixture gates") && log.contains(&error),
+            "{log}"
+        );
+        assert!(log.contains("fixture output"), "{log}");
     }
 
     /// An imported receipt must be green and must cover the head the writer will publish.
@@ -237,7 +303,7 @@ mod tests {
         let wrapper = ExitStatus::from_raw(1 << 8);
         assert_eq!(
             shared_check_error(&wrapper, Some("== rc=76"), "fixture stderr").as_deref(),
-            Some("fast_checks_busy: host_busy: fixture stderr")
+            Some("host_busy: fixture stderr")
         );
         assert_eq!(
             shared_check_error(
@@ -284,6 +350,6 @@ mod tests {
             .fast_checks_with_scrub_at(&head, None, &json!({"remote":"fixture"}))
             .unwrap_err()
             .to_string();
-        assert!(error.starts_with("fast_checks_busy: host_busy:"), "{error}");
+        assert!(error.starts_with("host_busy:"), "{error}");
     }
 }

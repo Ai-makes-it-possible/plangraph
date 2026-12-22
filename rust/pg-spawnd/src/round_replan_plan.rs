@@ -1,5 +1,51 @@
 //! Select the planning leg and group the counted files into bounded slices.
 use super::{FileChange, Leg};
+use crate::{errors::ToolError, placement::parameter};
+use serde_json::{json, Value};
+use std::{
+    io::{self, Write},
+    path::Path,
+};
+
+pub(super) const MAX_ATTEMPTS: u64 = 3;
+pub(super) const EXHAUSTED: &str = "replan_plan_exhausted";
+
+/// Persist an attempt before calling the planner, including attempts interrupted by a restart.
+pub(super) fn attempt(
+    path: &Path,
+    job: &mut Value,
+    ports: &dyn super::Ports,
+) -> Result<(), ToolError> {
+    let attempts = job["plan_attempts"].as_u64().unwrap_or(0);
+    let error = if attempts >= MAX_ATTEMPTS {
+        parameter("the last planning attempt ended without a saved plan")
+    } else {
+        job["plan_attempts"] = json!(attempts + 1);
+        super::save(path, job)?;
+        match super::plan_step(job, ports) {
+            Ok(()) => return super::save(path, job),
+            Err(error) if attempts + 1 < MAX_ATTEMPTS => return Err(error),
+            Err(error) => error,
+        }
+    };
+    job["plan_exhausted"] = json!(true);
+    Err(parameter(format!(
+        "{EXHAUSTED}: {MAX_ATTEMPTS} attempts: {}",
+        error.into_error_data().message
+    )))
+}
+
+/// Atomically publish a new private job without overwriting a saved attempt count.
+pub(super) fn create_job(path: &Path, job: &Value) -> io::Result<bool> {
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().expect("job directory"))?;
+    file.write_all(job.to_string().as_bytes())?;
+    file.as_file().sync_all()?;
+    match file.persist_noclobber(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error.error),
+    }
+}
 
 /// The strongest available planning leg; the name decides a tie so the choice is stable.
 pub(crate) fn strongest_leg(legs: &[Leg]) -> Option<&Leg> {

@@ -73,7 +73,13 @@ pub(super) fn final_gates(
         .map_err(|failure| {
             record["pre_review_gate_failure"] = json!({"head":head, "output":failure});
             record["head_gate"] = pg_spawnd::head_gate::diagnostic(base, head, false, &failure);
-            if pre_review_timeout(&failure) {
+            if failure.starts_with("capacity_wait_exhausted:") {
+                record["pre_review_gate_failure"]["status"] = json!("unavailable");
+                (
+                    4,
+                    format!("gate_unavailable: pre-review capacity on {head}: {failure}"),
+                )
+            } else if pre_review_timeout(&failure) {
                 record["pre_review_gate_failure"]["status"] = json!("unavailable");
                 (
                     4,

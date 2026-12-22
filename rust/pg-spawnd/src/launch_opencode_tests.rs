@@ -122,7 +122,7 @@ fn open_code_review_preserves_transport_and_omits_auth_settings() {
     fs::write(
         global.join("opencode.jsonc"),
         r#"{"mcp":{"servers":{
-              "local":{"type":"local","command":["new", "/* literal */"],
+              "local":{"enabled":true,"command":["new", "/* literal */"],
                        "environment":{"EXAMPLE":"fixture"}},
               "remote":{"type":"remote","url":"{env:FIXTURE_MCP_URL}",
                         "headers":{"Authorization":"fixture"}},

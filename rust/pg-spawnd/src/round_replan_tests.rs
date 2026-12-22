@@ -276,7 +276,7 @@ fn a_failed_routing_send_is_retried_and_lands_once() {
 
 #[test]
 fn a_plan_that_drops_a_file_is_refused_and_nothing_is_closed() {
-    struct Dropping(Fixture);
+    struct Dropping(Fixture, std::cell::Cell<u64>);
     impl Ports for Dropping {
         fn legs(&self) -> Result<Vec<Leg>, ToolError> {
             self.0.legs()
@@ -291,6 +291,7 @@ fn a_plan_that_drops_a_file_is_refused_and_nothing_is_closed() {
             self.0.open_findings(i, p)
         }
         fn plan(&self, _l: &Leg, _i: &PlanInput) -> Result<Vec<Vec<String>>, ToolError> {
+            self.1.set(self.1.get() + 1);
             Ok(vec![vec!["a/one.rs".into()]])
         }
         fn define_slice(&self, s: &Slice) -> Result<(), ToolError> {
@@ -307,12 +308,26 @@ fn a_plan_that_drops_a_file_is_refused_and_nothing_is_closed() {
         }
     }
     let dir = tempfile::tempdir().unwrap();
-    refused_run(dir.path());
-    let ports = Dropping(Fixture::default());
-    assert!(run_pending(dir.path(), &ports)[0]
-        .1
-        .contains("replan_plan_invalid"));
-    assert!(ports.0.calls.borrow().is_empty());
+    let pr = "https://forge/p/1";
+    for attempt in 1..=plan::MAX_ATTEMPTS {
+        enqueue_stall(dir.path(), "p:B", "p:I", pr, 1, "no_progress")
+            .map_err(|error| error.into_error_data().message)
+            .unwrap();
+        let ports = Dropping(Fixture::default(), 0.into());
+        let outcome = &run_pending(dir.path(), &ports)[0].1;
+        assert!(outcome.contains("replan_plan_invalid"), "{outcome}");
+        let job = load(&job_file(dir.path()))
+            .map_err(|error| error.into_error_data().message)
+            .unwrap();
+        assert_eq!(job["plan_attempts"], attempt);
+        assert_eq!(ports.1.get(), 1);
+        assert!(ports.0.calls.borrow().is_empty());
+    }
+    let restarted = Dropping(Fixture::default(), 0.into());
+    assert_eq!(run_pending(dir.path(), &restarted)[0].1, "exhausted");
+    assert_eq!(restarted.1.get(), 0);
+    let error = stall_status(dir.path(), "p:B", pr, 1).unwrap_err();
+    assert!(error.into_error_data().message.contains(plan::EXHAUSTED));
 }
 
 fn job_file(state: &Path) -> PathBuf {

@@ -218,7 +218,7 @@ fn guard_args_with_project(
         let (flag, attached) = option(arg);
         let mut value = || attached.or_else(|| args.next().map(Path::new));
         match flag {
-            b"--directory" | b"-C" => directory = value(),
+            b"--directory" => directory = value(),
             b"--project" => project = value(),
             b"--python" | b"-p" => {
                 pip_targets.extend(value().filter(|path| interpreter_path(path)))
@@ -230,6 +230,8 @@ fn guard_args_with_project(
             | b"--allow-insecure-host"
             | b"--cert"
             | b"--config-file"
+            | b"--config-setting"
+            | b"-C"
             | b"--prompt"
             | b"--link-mode"
             | b"--index"
@@ -272,9 +274,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
     let result = (|| -> io::Result<_> {
         let cwd = std::env::current_dir()?;
         let target = std::env::var_os(PROJECT_ENV).map(PathBuf::from);
-        let directory = std::env::var_os("UV_WORKING_DIRECTORY")
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from);
+        let directory = working_directory(std::env::var_os);
         let project = std::env::var_os("UV_PROJECT")
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
@@ -303,6 +303,14 @@ pub fn run(args: Vec<OsString>) -> i32 {
             2
         }
     }
+}
+
+/// Prefer uv's documented directory setting, retaining the legacy alias.
+fn working_directory(mut env: impl FnMut(&'static str) -> Option<OsString>) -> Option<PathBuf> {
+    ["UV_WORKING_DIR", "UV_WORKING_DIRECTORY"]
+        .into_iter()
+        .find_map(|name| env(name).filter(|path| !path.is_empty()))
+        .map(PathBuf::from)
 }
 
 #[cfg(all(test, target_os = "linux"))]

@@ -351,7 +351,7 @@ pub(crate) fn start(state: PathBuf, rss: std::sync::Arc<crate::serve::rss::Watch
     std::thread::spawn(move || loop {
         if let Some(_admission) = rss.enter() {
             for (job, outcome) in pass(&state, &SystemExec(&state)) {
-                if outcome != "done" && outcome != "busy" {
+                if !matches!(outcome.as_str(), "done" | "busy" | "exhausted") {
                     eprintln!("replan {job}: {outcome}");
                 }
             }

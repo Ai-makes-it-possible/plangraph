@@ -347,8 +347,8 @@ Seeding a run uses a shared lease on the primary target while Cargo's own
 locks protect active build output. The copy is capped at 4 GiB and admission
 also checks the space above the writer's start floor.
 
-Fast-check dispatch uses the sampled one-minute load and rejects hosts with
-more than 0.7 load per available processor. The dispatch log records each
+Fast-check dispatch rejects hosts when the sampled one-minute load per available
+processor meets or exceeds the host's `cpu_load_threshold`. The dispatch log records each
 attempt's host, attempt number and verdict.
 
 ## Native writer capacity waits

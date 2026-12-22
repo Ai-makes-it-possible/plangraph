@@ -1,7 +1,7 @@
 //! Bounded host commands with isolated Git environment and file-backed output.
 use std::{
     fs::File,
-    io::{self, Read, Seek},
+    io::{self, Read, Seek, SeekFrom},
     process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
@@ -193,13 +193,37 @@ fn capture_output(
     command
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
-    run_bounded(command, timeout, window, &mut false, false, |status| {
-        Ok(Output {
-            status,
-            stdout: read_output(stdout, stdout_limit)?,
-            stderr: read_output(stderr, stdout_limit.map(|_| 1024 * 1024))?,
-        })
+    let status = run_bounded(command, timeout, window, &mut false, false, Ok).map_err(|error| {
+        if error.kind() == io::ErrorKind::TimedOut && stdout_limit.is_none() {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "{error}\nstdout:\n{}\nstderr:\n{}",
+                    timeout_tail(&stdout),
+                    timeout_tail(&stderr)
+                ),
+            )
+        } else {
+            error
+        }
+    })?;
+    Ok(Output {
+        status,
+        stdout: read_output(stdout, stdout_limit)?,
+        stderr: read_output(stderr, stdout_limit.map(|_| 1024 * 1024))?,
     })
+}
+
+/// Retain a bounded, scrubbed tail of each stream after terminating the timed-out group.
+fn timeout_tail(mut file: &File) -> String {
+    let mut read = || -> io::Result<String> {
+        let tail = file.metadata()?.len().min(16 * 1024);
+        file.seek(SeekFrom::End(-(tail as i64)))?;
+        let mut bytes = Vec::new();
+        file.take(tail).read_to_end(&mut bytes)?;
+        Ok(crate::redact::redact(&String::from_utf8_lossy(&bytes)))
+    };
+    read().unwrap_or_else(|error| format!("output unavailable: {error}"))
 }
 
 /// Read the command output up to its declared limit, if any.

@@ -320,8 +320,9 @@ refuse binary evidence, including raw Git binary patches. An inline-only seat
 also refuses an oversized patch line and names the file. Inline prompts obey
 the request limit after applying the card's paths, escaping the patch and
 adding context.
-Eligible repository-tool reviews with no split request read their pinned checkout. An inline
-attachment uses the request cap of the prepared launch.
+Eligible repository-tool reviews read their pinned checkout when the diff fits the leg's
+limits. An oversized diff is split even if the card leaves `review_parts` off.
+An inline attachment uses the request cap of the prepared launch.
 
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner

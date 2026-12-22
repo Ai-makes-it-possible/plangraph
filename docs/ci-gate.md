@@ -52,8 +52,8 @@ GitHub merge groups outside the docs-only path select the full suite with
 `plangraph ci select --full` against the queue candidate. The required
 `ci-gate` verifies the job rollup with the comparison-base policy and
 requires a fresh, full-workspace selection. Rust tests replay a real Git diff
-to verify those outputs. [Workflow selector](../.github/workflows/tests.yml#L173-L181),
-[merge-group gate](../.github/workflows/tests.yml#L1811-L1816), and [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
+to verify those outputs. [Workflow selector](../.github/workflows/tests.yml#L190-L191),
+[merge-group gate](../.github/workflows/tests.yml#L1835-L1840), and [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
 
 ### Docs-only workflow selection
 
@@ -94,7 +94,7 @@ to the packages named by `rust-packages`. The `rust` job replays affected
 tests or builds the full-run nextest archive. An empty package list uses the
 whole workspace. Historical bases retain separate Windows jobs for
 `pg-spawnd` and `pg-worker-core`. See
-[the event policy](../rust/plangraph-cli/src/ci_select/gate.rs#L17-L27).
+[the event policy](../rust/plangraph-cli/src/ci_select/gate.rs#L148-L159).
 
 The Omnigraph deployment tests embed `deploy/bootstrap.sh` and
 `deploy/bootstrap.ps1`. The selector registers both scripts as Rust inputs.

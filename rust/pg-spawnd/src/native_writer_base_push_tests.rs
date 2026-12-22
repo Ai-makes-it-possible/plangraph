@@ -289,3 +289,46 @@ pub(crate) fn check_host_publication_retry() {
         assert_eq!(host.reviews_started, 0);
     }
 }
+
+/// A pre-spawn preparation failure leaves the saved publication safe to retry.
+#[test]
+fn publication_can_retry_after_a_pre_spawn_failure() {
+    use pg_worker_core::fast_check_stamp::push_with_receipt::PUSH_NOT_STARTED;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut host = local_base_fixture(root.path());
+    let head = host.prepare().unwrap();
+    let target = "refs/heads/topic/fixture";
+    host.fast_checks(&head).unwrap();
+    let mut pending = super::super::PendingPublication::bind(&host.cwd, &head, target, |args| {
+        host.publication_git(args)
+    })
+    .unwrap();
+    let record_path = host.record_path.clone();
+    host.record_path = root.path().join("missing/record.json");
+    let mut saved = Value::Null;
+    let error = host
+        .publish_head(&head, target, &mut pending, |intent| {
+            saved = json!(intent);
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(
+        error.starts_with(&format!("publication pending: {PUSH_NOT_STARTED}")),
+        "{error}"
+    );
+    assert_eq!(saved["entered_git"], false);
+    assert!(host
+        .git(&["ls-remote", "--refs", "origin", target])
+        .unwrap()
+        .is_empty());
+    host.record_path = record_path;
+    let mut reloaded = serde_json::from_value(saved).unwrap();
+    host.publish_head(&head, target, &mut reloaded, |_| Ok(()))
+        .unwrap();
+    assert_eq!(
+        host.git(&["ls-remote", "--refs", "origin", target])
+            .unwrap(),
+        format!("{head}\t{target}")
+    );
+}

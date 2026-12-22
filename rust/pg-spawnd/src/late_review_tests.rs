@@ -72,6 +72,35 @@ fn failed_run_with_accept_text_retires_without_a_verdict() {
     check_retired("failed", json!(["src/lib.rs"]));
 }
 
+/// A late single-seat exit 6 is recovered as a finalized weak verdict on its exact head.
+#[test]
+fn failed_late_single_seat_with_finalized_weak_verdict_is_recovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let pending = dir.path().join("review-receipt.json");
+    save_pending(
+        &pending,
+        &json!({"head":"abc","run_id":"run-fixture","changed_paths":["src/lib.rs"]}),
+    )
+    .unwrap();
+    save_pending(
+        &dir.path().join("runs/run-fixture/record.json"),
+        &json!({
+            "run_id":"run-fixture", "head_sha":"abc", "role":"review", "status":"failed",
+            "started":1, "ended":2, "exit_code":6, "review_status":"no_verdict",
+            "reason":"missing review verdict"
+        }),
+    )
+    .unwrap();
+    let result = recover_before(dir.path(), &pending, "abc", now() + 60.0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(result["head"], "abc");
+    assert_eq!(result["verdict"], "no_verdict");
+    assert_eq!(result["finalized_weak"], true);
+    assert_eq!(result["reason"], "missing review verdict");
+    assert!(!pending.exists());
+}
+
 #[test]
 fn unreadable_review_retires_and_allows_retry() {
     check_retired("completed", json!("not a path list"));

@@ -266,10 +266,26 @@ const CHANGE_MARKERS: &[&str] = &[
 ];
 /// The infrastructure cause of a fast-check failure whose only errors are infrastructure refusals.
 pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
-    if CHANGE_MARKERS.iter().any(|m| failure.contains(m)) {
+    if check_change_failure(failure) {
         return None;
     }
-    INFRA_MARKERS.iter().copied().find(|m| failure.contains(m))
+    let first = failure.lines().next()?;
+    if first.strip_prefix("fast checks: all ").is_some_and(|tail| {
+        tail.split_once(" cargo pool slots are busy")
+            .is_some_and(|(count, _)| count.parse::<u64>().is_ok())
+    }) {
+        return Some("cargo pool slots are busy");
+    }
+    INFRA_MARKERS
+        .iter()
+        .copied()
+        .find(|marker| first.starts_with(marker))
+}
+
+/// Recognize affected test and compile failures before interpreting legacy capacity diagnostics.
+fn check_change_failure(failure: &str) -> bool {
+    failure.starts_with("plangraph fast-checks failed (")
+        || CHANGE_MARKERS.iter().any(|m| failure.contains(m))
 }
 /// Stop rule after a REQUEST_CHANGES round, given the confirmed HIGH+MED count of every
 /// round so far: the round progress rule of `round_progress`, applied to the round just

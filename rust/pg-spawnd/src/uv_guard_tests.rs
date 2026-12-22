@@ -172,8 +172,14 @@ fn round_two_checks_a_project_selected_through_the_environment() {
 #[test]
 fn alpha_regression_uv_guards_explicit_windows_targets() {
     for args in [
-        &["-C", "/mnt/d/demo", "sync"][..],
-        &["-C/mnt/d/demo", "sync"],
+        &["--directory", "/mnt/d/demo", "sync", "-C", "key=value"][..],
+        &["--directory=/mnt/d/demo", "sync", "-Ckey=value"],
+        &[
+            "--directory=/mnt/d/demo",
+            "sync",
+            "--config-setting",
+            "key=value",
+        ],
         &["venv", "/mnt/d/demo/.venv"],
         &["venv", "--activators", "bash", "/mnt/d/demo/.venv"],
         &["venv", "--", "/mnt/d/demo/.venv"],
@@ -193,6 +199,27 @@ fn alpha_regression_uv_guards_explicit_windows_targets() {
             "{args:?}"
         );
     }
+}
+
+/// The documented environment variable selects the protected working directory.
+#[test]
+fn uv_working_dir_takes_precedence_over_the_legacy_alias() {
+    let directory = working_directory(|name| match name {
+        "UV_WORKING_DIR" => Some("/mnt/d/demo".into()),
+        "UV_WORKING_DIRECTORY" => Some("/tmp".into()),
+        _ => None,
+    });
+    assert_eq!(
+        guard_args_with_project(
+            Path::new("/tmp"),
+            None,
+            &["sync".into()],
+            directory.as_deref(),
+            None,
+            &[]
+        ),
+        Err(ENV_REFUSAL)
+    );
 }
 
 /// Drive roots are protected and repeated checkout names get independent environments.

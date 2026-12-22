@@ -91,9 +91,9 @@ fn effective_config(cwd: &Path) -> Result<Vec<u8>, String> {
     let result = git_command(cwd)
         .args(["config", "--null", "--show-origin", "--includes", "--list"])
         .output()
-        .map_err(|error| format!("{FAILURE}: cannot read effective configuration: {error}"))?;
+        .map_err(|error| format!("cannot read effective configuration: {error}"))?;
     if !result.status.success() {
-        return Err(format!("{FAILURE}: cannot read effective configuration"));
+        return Err("cannot read effective configuration".into());
     }
     Ok(result.stdout)
 }
@@ -169,11 +169,14 @@ pub(crate) fn guard<T>(
     cwd: &Path,
     execute: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut snapshot = super::snapshots(cwd).map_err(|error| format!("{FAILURE}: {error}"))?;
-    let before = hooks_path(cwd).map_err(|error| format!("{FAILURE}: core.hooksPath {error}"))?;
-    let effective_before = effective_config(cwd)?;
-    included_snapshots(cwd, &effective_before, &mut snapshot)
-        .map_err(|error| format!("{FAILURE}: {error}"))?;
+    let (snapshot, before, effective_before) = (|| -> Result<_, String> {
+        let mut snapshot = super::snapshots(cwd).map_err(|error| error.to_string())?;
+        let before = hooks_path(cwd).map_err(|error| format!("core.hooksPath {error}"))?;
+        let effective = effective_config(cwd)?;
+        included_snapshots(cwd, &effective, &mut snapshot).map_err(|error| error.to_string())?;
+        Ok((snapshot, before, effective))
+    })()
+    .map_err(|error| format!("gitconfig_guard_unavailable: {error}"))?;
     let result = execute();
     let effective_after = effective_config(cwd);
     let after = hooks_path(cwd);
@@ -197,6 +200,14 @@ pub(crate) fn guard<T>(
         ));
     }
     result
+}
+
+/// A failure to take the initial snapshot never marks a writer turn as tampering.
+#[test]
+fn before_turn_config_error_is_resumable() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = guard::<()>(&dir.path().join("missing"), || panic!("writer launched")).unwrap_err();
+    assert!(error.starts_with("gitconfig_guard_unavailable:"), "{error}");
 }
 
 /// Effective settings in included files are part of the turn gate.

@@ -1,5 +1,29 @@
 use super::*;
 
+/// Recover using the same admitted interpreter type as the production writer.
+fn fixture_pin(root: &Path) -> ReviewPython {
+    let source = crate::test_python::command();
+    let executable = Path::new(source.get_program()).canonicalize().unwrap();
+    let venv = root.join("venv");
+    let python = venv.join("bin").join(executable.file_name().unwrap());
+    fs::create_dir_all(python.parent().unwrap()).unwrap();
+    fs::write(
+        venv.join("pyvenv.cfg"),
+        format!("home = {}\n", executable.parent().unwrap().display()),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&executable, &python).unwrap();
+    #[cfg(not(unix))]
+    fs::copy(&executable, &python).unwrap();
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    ReviewPython::admit(python, checkout.clone(), vec![checkout.join("src")], false).unwrap()
+}
+
+/// A grouped receipt is retained without a pin and resolves once the writer supplies it.
 #[test]
 fn pending_smart_group_resumes_with_the_settled_pair() {
     let dir = tempfile::tempdir().unwrap();
@@ -30,12 +54,18 @@ fn pending_smart_group_resumes_with_the_settled_pair() {
         &json!({
             "head":head,"run_id":primary,"expected_end":9999999999u64,
             "changed_paths":["src/lib.rs"],"writer_families":["openai"],
-            "python_src": Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
             "group":{"seat_group":group,"seats":[{"run_id":primary}],"pending_replacement":true}
         }),
     )
     .unwrap();
-    let running = recover_before(state, &pending, &head, now() + 60.0)
+    let error = recover_before(state, &pending, &head, now() + 60.0).unwrap_err();
+    assert!(
+        error.starts_with("review_interpreter_unavailable:"),
+        "{error}"
+    );
+    assert!(pending.is_file());
+    let pin = fixture_pin(state);
+    let running = recover_with_python(state, &pending, &head, Some(&pin), now() + 60.0)
         .unwrap()
         .unwrap();
     assert_eq!(running["status"], "review_running", "{running}");
@@ -62,7 +92,7 @@ fn pending_smart_group_resumes_with_the_settled_pair() {
         &json!({"seat_group":group,"runs":[first,second],"replaced_run":primary}),
     )
     .unwrap();
-    let result = recover_before(state, &pending, &head, now() + 60.0)
+    let result = recover_with_python(state, &pending, &head, Some(&pin), now() + 60.0)
         .unwrap()
         .unwrap();
     assert_eq!(result["verdict"], "ACCEPT", "{result}");

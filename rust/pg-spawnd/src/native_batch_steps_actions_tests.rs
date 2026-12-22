@@ -115,9 +115,8 @@ fn ledger_host(root: &Path, run: &Path) -> Host {
     }
 }
 
-mod replay {
-    include!("native_batch_steps_replay_tests.rs");
-}
+#[path = "native_batch_steps_replay_tests.rs"]
+mod replay;
 
 /// What a test host runs in place of a Codex turn: this executable commits one fixture
 /// change and prints the bound session id.

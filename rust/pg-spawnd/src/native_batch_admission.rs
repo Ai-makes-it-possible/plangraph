@@ -150,3 +150,47 @@ fn alpha_regression_batch_lock_serializes_overlapping_scope() {
         .unwrap();
     assert_eq!(next.len(), 1);
 }
+
+/// Different item claims still contend when their admitted push refs match.
+#[test]
+fn batch_lock_covers_a_shared_push_ref() {
+    let state = tempfile::tempdir().unwrap();
+    let card = serde_json::json!({"push_ref":"refs/heads/lane/fixture"});
+    let held = reserve(state.path(), &card, &["demo:ONE".into()], Duration::ZERO)
+        .map_err(|error| error.into_error_data().message)
+        .unwrap();
+    let other = ["demo:TWO".into()];
+    assert!(reserve(state.path(), &card, &other, Duration::ZERO).is_err());
+    drop(held);
+    assert!(reserve(state.path(), &card, &other, Duration::ZERO).is_ok());
+}
+
+/// Both saved forms of the admitted push ref reserve that lane without a legacy field.
+#[test]
+fn batch_admission_refuses_saved_publication_targets() {
+    use serde_json::json;
+    let target = "refs/heads/lane/fixture";
+    for mut row in [
+        json!({"admitted_push_ref":target}),
+        json!({"push_publication":{"authority":{"target":target}}}),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        row["run_kind"] = json!("native-codex");
+        crate::runs::create(
+            state.path(),
+            "run-fixture",
+            "fixture",
+            row,
+            pg_worker_core::run::record::Status::Running,
+        )
+        .map_err(|error| error.into_error_data().message)
+        .unwrap();
+        let refusal = check_scope(
+            state.path(),
+            &json!({"push_ref":target}),
+            &["demo:OTHER".into()],
+        )
+        .unwrap_err();
+        assert_eq!(refusal.code, "duplicate_batch");
+    }
+}

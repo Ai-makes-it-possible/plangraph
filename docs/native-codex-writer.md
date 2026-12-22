@@ -454,7 +454,8 @@ changes at the round stop, 4 no verdict, 5 base or card refusal (stale or unpush
 an [effort refusal](#native-writer-effort), or a `push_ref` outside `refs/heads/`), 6 writer failure,
 7 final gate failure, 8 start disk refusal. Worktrees and logs remain for recovery.
 Exit 9 reports `result: BLOCKED` when writer relaunches are exhausted or their
-disk/base preparation fails. Exit 11 reports `result: QUOTA` when a turn hits the Codex
+disk/base preparation fails. Exit 10 reports `client_missing` or a stop during review.
+Exit 12 reports `review_unseated`. Exit 11 reports `result: QUOTA` when a turn hits the Codex
 usage limit: the run books the limit for every routed Codex leg and sets
 `status_line` to `QUOTA <reset>` (`quota_limited` holds the message and reset time).
 A resume clears these fields. An interrupted review fix keeps its commits in the
@@ -484,8 +485,10 @@ tracked-change probe and patch capture for that run.
 When a native review accepts the exact checked head, its `head_acceptance.writer`
 records the session ID and worktree alongside the head and seat evidence. Earlier
 acceptances retain their writer identity when a later fix changes the current head.
-A cancelled run with a saved session and no final head resumes from the current
-HEAD of its recorded worktree. A run with surviving processes cannot resume.
+A cancelled run with a saved session and no final head can reopen the current
+HEAD of its recorded worktree on Unix with an explicit prompt file, when the
+worktree is available. Fresh resume uses the admitted base when the final head
+is missing. A run with surviving processes cannot resume.
 The cancel response includes `resume_cmd` when the native run has a saved
 session. Replace `PROMPT_FILE` with the file of instructions for that session.
 
@@ -513,7 +516,8 @@ or review.
 The native record pins the admitted destination ref. Before calling Git, native
 and batch publication save the endpoint identity and the previous exact refs.
 An unavailable endpoint, a changed bound stamp or a moved ref keeps the intent
-pending. A confirmed local pre-push hook decline records that Git sent no update.
+pending. A failure to prepare or start Git and a confirmed local pre-push hook
+decline both record that Git sent no update.
 A later retry verifies the original refs before running the hooks again. A
 verified update proceeds directly to draft verification where a draft is required.
 
@@ -772,17 +776,16 @@ publication. A Cargo preparation timeout reports `host_busy` with
 remote check returns that no checks ran and no receipt exists, the writer
 retries the same head on its own host and records the remote in `fallback_from`.
 
-An affected-tests timeout at the load limit exits `HOST_BUSY` (76). The check
-host keeps its red receipt. The writer retries the same head once on a different eligible host and
-records the original host in `host_busy_retry_from`. If no replacement qualifies
-or the retry also reports `host_busy`, the supervisor waits for capacity before
-retrying the same head when it can park the run. Otherwise the checks end as
-unavailable. [Host-busy retry](../rust/pg-spawnd/src/native_writer_checks.rs#L109-L127)
+An affected-tests timeout at the load limit exits `HOST_BUSY` (76). The writer
+handles a wrapped remote exit 76 and an expired local check budget as host-busy
+results. It retries the same head once on a different eligible host and records
+the original host in `host_busy_retry_from`. If no replacement qualifies, the
+supervisor waits and probes again up to eight times. An exhausted wait or a busy
+replacement ends the checks as unavailable. A local check reserves up to 60
+seconds of its 1200-second budget for the slot queue. An expired budget leaves
+the captured output tails and the timeout reason in the check log.
+[Host-busy retry](../rust/pg-spawnd/src/native_writer_checks.rs)
 and [native wait support](../rust/pg-spawnd/src/native_writer_host_driver.rs#L89).
-
-A legacy remote timeout that reports only the wrapped exit code retries the
-same head on the writer's host. If the local check reports build capacity is
-busy, it uses the build-capacity backoff.
 
 When build capacity forces a retry, the writer records the affected build host
 and the start of the backoff, releasing its writer place while it waits. Its

@@ -110,12 +110,7 @@ pub(crate) fn recover_with_python(
     }
     let record = match read_run(state, &request, deadline) {
         Ok(record) => record,
-        Err(error)
-            if error.starts_with("review_deadline:")
-                || error.starts_with("review_interpreter_unavailable:") =>
-        {
-            return Err(error)
-        }
+        Err(error) if recoverable_read(&error) => return Err(error),
         Err(_) => {
             discard(state, pending, &request)?;
             return Ok(None);
@@ -125,6 +120,11 @@ pub(crate) fn recover_with_python(
         return Ok(Some(pending_result(&request)));
     }
     finish_pending(state, pending, &request, &record, None)
+}
+
+/// A later reader with a valid pin or deadline can still use the saved receipt.
+fn recoverable_read(error: &str) -> bool {
+    error.starts_with("review_deadline:") || error.starts_with("review_interpreter_unavailable:")
 }
 
 fn response_live(record: &Value) -> bool {
@@ -157,25 +157,12 @@ fn read_run(state: &Path, request: &Value, deadline: f64) -> Result<Value, Strin
 
 /// Reuse the private interpreter pin from a saved late review request.
 fn pending_python(request: &Value) -> Result<impl Fn() -> std::process::Command + '_, String> {
-    let python = match request.get("review_python") {
-        Some(value) => {
-            let pin = ReviewPython::from_saved(value)
-                .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
-            Some(pin)
-        }
-        None if cfg!(test) => None,
-        None => return Err("review_interpreter_unavailable: late review pin missing".into()),
-    };
-    Ok(move || {
-        python.as_ref().map_or_else(
-            || {
-                pg_worker_core::writer_families::python_command(
-                    request["python_src"].as_str().map(Path::new),
-                )
-            },
-            ReviewPython::command,
-        )
-    })
+    let value = request
+        .get("review_python")
+        .ok_or("review_interpreter_unavailable: late review pin missing")?;
+    let python = ReviewPython::from_saved(value)
+        .map_err(|reason| format!("review_interpreter_unavailable: {reason}"))?;
+    Ok(move || python.command())
 }
 
 pub(crate) fn pending_result(request: &Value) -> Value {
@@ -326,6 +313,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             }
             let record = match read_run(state, &request, deadline) {
                 Ok(record) => record,
+                Err(error) if recoverable_read(&error) => return Err(error),
                 Err(error) => {
                     discard(state, pending, &request)?;
                     return Err(error);
@@ -349,14 +337,8 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
 fn bind_finisher_interpreter(state: &Path, request: &mut Value) -> Result<(), String> {
     let id = request["writer_run_id"]
         .as_str()
-        .filter(|id| valid_run_id(id));
-    let Some(id) = id else {
-        return if cfg!(test) {
-            Ok(())
-        } else {
-            Err("review_interpreter_unavailable: late review writer is missing".into())
-        };
-    };
+        .filter(|id| valid_run_id(id))
+        .ok_or("review_interpreter_unavailable: late review writer is missing")?;
     let directory = pg_worker_core::run::record::run_dir(state, id)
         .map_err(|_| "review_interpreter_unavailable: invalid late review writer")?;
     let writer = crate::records::read_record_file(&directory.join("record.json"))

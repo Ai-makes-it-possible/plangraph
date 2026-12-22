@@ -2,6 +2,8 @@
 use super::Driver;
 use serde_json::{json, Value};
 
+pub(super) const MAX_CAPACITY_REPEATS: u64 = 8;
+
 /// A positive result means a production supervisor parked and can retry the same operation.
 pub(crate) fn park(
     driver: &mut impl Driver,
@@ -9,7 +11,7 @@ pub(crate) fn park(
     phase: &str,
     reason: &str,
 ) -> Result<bool, String> {
-    if !driver.supports_capacity_wait() {
+    if !driver.supports_capacity_wait() || exhausted(record, phase) {
         return Ok(false);
     }
     let prior = &record["capacity_wait"];
@@ -33,6 +35,12 @@ pub(crate) fn park(
     Ok(true)
 }
 
+/// A stage can park only a fixed number of times for the same operation.
+pub(super) fn exhausted(record: &Value, phase: &str) -> bool {
+    record["capacity_wait"]["phase"] == phase
+        && record["capacity_wait"]["attempt"].as_u64().unwrap_or(0) >= MAX_CAPACITY_REPEATS
+}
+
 /// End a capacity wait as soon as that operation gets a definitive response.
 pub(crate) fn clear(driver: &mut impl Driver, record: &mut Value) -> Result<(), String> {
     if let Some(wait) = record
@@ -50,16 +58,17 @@ pub(crate) fn clear(driver: &mut impl Driver, record: &mut Value) -> Result<(), 
 
 /// A check result with these markers never reached the affected tests.
 pub(crate) fn check_capacity(error: &str) -> bool {
-    error.starts_with(super::FAST_CHECKS_BUSY)
+    error.starts_with("fast_checks_busy:")
         || error.starts_with(&format!("{}:", super::HOST_BUSY))
-        || super::infra_cause(error).is_some()
-        || cargo_capacity(error)
+        || (!super::check_change_failure(error)
+            && (super::infra_cause(error).is_some() || cargo_capacity(error)))
 }
 
 /// A target held by an older process is a wait. Other target errors are permanent.
 pub(crate) fn cargo_capacity(error: &str) -> bool {
-    error.contains("the run's cargo target is held by another process")
-        || error.contains("cargo_lease_timeout")
+    error.starts_with("the run's cargo target is held by another process")
+        || error == "cargo_lease_timeout"
+        || error.starts_with("cargo_lease_timeout:")
         || error.starts_with("disk_low: need ")
 }
 
@@ -121,8 +130,15 @@ pub(crate) fn retry<D: Driver, T>(
         if parked {
             continue;
         }
+        let exhausted = exhausted(record, phase);
         clear(driver, record)?;
-        return result;
+        return result.map_err(|reason| {
+            if exhausted && queued(&reason) {
+                format!("capacity_wait_exhausted: {phase}: {reason}")
+            } else {
+                reason
+            }
+        });
     }
 }
 

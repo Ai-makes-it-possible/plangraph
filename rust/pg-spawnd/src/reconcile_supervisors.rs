@@ -38,7 +38,7 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
     let pid = if record["supervisor_pid"].is_null() {
         // Older supervisors wrote the PID beside their stderr log.
         let Some(log) = record["supervisor_stderr_path"].as_str() else {
-            return child.filter(|_| record["pid_start"].is_u64());
+            return child.filter(|_| child_start.is_some_and(|tick| tick > 0));
         };
         let mut text = String::new();
         pg_spawnd::record_file::open_record(Path::new(&format!("{log}.pid")))
@@ -60,13 +60,15 @@ fn unverified_legacy_child(record: &Value) -> bool {
         && !record["pid_start"].is_u64()
 }
 
-/// Use the generic Linux owner check for unresolved child records. Standalone affected runners
-/// supply their own PID and start tick to `gone`.
+/// Use the two-PID check when a supervisor was recorded, or the native writer owns the PID.
 fn requires_local_owner_check(record: &Value) -> bool {
     cfg!(target_os = "linux")
         && record["run_kind"] != "affected-tests"
         && !record["pid"].is_null()
         && record["exit_code"].is_null()
+        && (record["run_kind"] == "native-codex"
+            || !record["supervisor_pid"].is_null()
+            || !record["supervisor_stderr_path"].is_null())
         && !unverified_legacy_child(record)
 }
 
@@ -156,6 +158,37 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A standalone non-native child retains the legacy orphaned outcome on ps and reap.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn standalone_dead_child_is_orphaned_without_supervisor_fields() {
+        let state = tempfile::tempdir().unwrap();
+        let pid = std::process::id();
+        let tick =
+            pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap();
+        let id = "run-standalone";
+        let dir = state.path().join("runs").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("record.json");
+        let mut record =
+            json!({"run_id":id,"status":"running","pid":pid,"pid_start":tick,"started":1});
+        std::fs::write(&path, record.to_string()).unwrap();
+        assert_eq!(
+            refresh(state.path(), &path, record.clone())["status"],
+            "running"
+        );
+        record["pid_start"] = json!(tick + 1);
+        std::fs::write(&path, record.to_string()).unwrap();
+        super::super::reap::reap(state.path())
+            .map_err(|error| error.into_error_data().message)
+            .unwrap();
+        let ended = super::super::read_record_file(&path)
+            .map_err(|error| error.into_error_data().message)
+            .unwrap();
+        assert_eq!(ended["status"], "failed");
+        assert_eq!(ended["reason"], "orphaned");
+    }
 
     /// Admission must reconcile a stale supervisor as it streams the inventory.
     #[cfg(target_os = "linux")]

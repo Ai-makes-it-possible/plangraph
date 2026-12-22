@@ -78,6 +78,7 @@ fn fast_checks_through_infra(
     let mut placement = record["fast_check_placements"][head].clone();
     let mut attempt = 0;
     let mut busy_runs = 0_u32;
+    let mut repeats = 0;
     loop {
         let waiting = if record["capacity_wait"]["phase"] == "fast-checks" {
             // Keep the wait history for a failed retry while reporting active checks as occupied.
@@ -103,15 +104,19 @@ fn fast_checks_through_infra(
         if failure == STOPPED {
             return Err((10, STOPPED.into()));
         }
-        if failure
-            .strip_prefix(HOST_BUSY)
-            .is_some_and(|body| body.starts_with(':'))
+        if repeats >= wait::MAX_CAPACITY_REPEATS && wait::check_capacity(&failure) {
+            return capacity_exhausted(driver, record, head, "capacity_wait_exhausted", failure);
+        }
+        repeats += 1;
+        if failure.starts_with("host_busy:") || failure.starts_with("fast_checks_busy: host_busy:")
         {
             if let Some(busy_host) = placement["host"]
                 .as_str()
                 .filter(|_| placement["host_busy_retry_from"].is_null())
             {
-                if let Some(mut replacement) = driver.replace_fast_check_host(record, busy_host) {
+                let busy_host = busy_host.to_owned();
+                if let Some(mut replacement) = alternate_host(driver, record, &busy_host, &failure)?
+                {
                     replacement["host_busy_retry_from"] = json!(busy_host);
                     placement = replacement;
                     record["fast_check_placements"][head] = placement.clone();
@@ -119,28 +124,32 @@ fn fast_checks_through_infra(
                     continue;
                 }
             }
-            if wait::park(driver, record, "fast-checks", &failure).map_err(wait::driver_error)? {
-                continue;
-            }
+            let failure = if wait::exhausted(record, "fast-checks") {
+                format!(
+                    "{HOST_BUSY}: no eligible replacement after {} waits: {failure}",
+                    wait::MAX_CAPACITY_REPEATS
+                )
+            } else {
+                failure
+            };
+            wait::clear(driver, record).map_err(wait::driver_error)?;
             record["fast_checks"] =
                 json!({"head":head, "status":"unavailable", "cause":HOST_BUSY, "output":failure});
             return Err((4, failure));
         }
-        let wait_reason = if failure.starts_with(FAST_CHECKS_BUSY) {
-            // A legacy wrapped timeout or an unavailable slot falls back to the writer.
-            let host_busy = failure.starts_with(&format!("{FAST_CHECKS_BUSY}: {HOST_BUSY}:"));
+        let wait_reason = if failure.starts_with(&format!("{FAST_CHECKS_BUSY}:")) {
+            // An unavailable slot can fall back to the writer if it was not excluded.
             let no_slot = failure.contains("none is reserved for checks; nothing to wait for");
             let waited = failure.contains(&format!("nothing checked; no receipt for {head}"));
+            let writer = record["host"].as_str().unwrap_or("local");
             if let Some(remote) = placement["remote"]
                 .as_str()
-                .filter(|_| host_busy || no_slot || waited)
+                .filter(|_| (no_slot || waited) && placement["host_busy_retry_from"].is_null())
             {
                 placement = json!({
-                    "host": record["host"].as_str().unwrap_or("local"),
+                    "host": writer,
                     "remote": null,
-                    "reason": if host_busy {
-                        "remote check timed out under load"
-                    } else if no_slot {
+                    "reason": if no_slot {
                         "remote pool has no dedicated check slot"
                     } else {
                         "remote check slot wait expired"
@@ -157,6 +166,9 @@ fn fast_checks_through_infra(
             if wait::park(driver, record, "fast-checks", &failure).map_err(wait::driver_error)? {
                 continue;
             }
+            if driver.supports_capacity_wait() {
+                return capacity_exhausted(driver, record, head, FAST_CHECKS_BUSY, failure);
+            }
             if busy_runs >= FAST_CHECK_BUSY_TRIES {
                 if record["capacity_wait"].is_object() {
                     wait::clear(driver, record).map_err(wait::driver_error)?;
@@ -167,11 +179,19 @@ fn fast_checks_through_infra(
             }
             Some(failure.as_str())
         } else {
-            if wait::check_capacity(&failure)
-                && wait::park(driver, record, "fast-checks", &failure)
+            if wait::check_capacity(&failure) && driver.supports_capacity_wait() {
+                if wait::park(driver, record, "fast-checks", &failure)
                     .map_err(wait::driver_error)?
-            {
-                continue;
+                {
+                    continue;
+                }
+                return capacity_exhausted(
+                    driver,
+                    record,
+                    head,
+                    "capacity_wait_exhausted",
+                    failure,
+                );
             }
             let Some(cause) = infra_cause(&failure) else {
                 wait::clear(driver, record).map_err(wait::driver_error)?;
@@ -202,4 +222,44 @@ fn fast_checks_through_infra(
         }
         driver.infra_wait(attempt);
     }
+}
+
+/// Re-probe eligible hosts after each bounded wait and never retry the excluded host.
+fn alternate_host(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    excluded: &str,
+    failure: &str,
+) -> Result<Option<Value>, (i32, String)> {
+    loop {
+        if let Some(host) = driver
+            .replace_fast_check_host(record, excluded)
+            .filter(|host| host["host"].as_str().is_some_and(|host| host != excluded))
+        {
+            return Ok(Some(host));
+        }
+        if !wait::park(driver, record, "fast-checks", failure).map_err(wait::driver_error)? {
+            return Ok(None);
+        }
+    }
+}
+
+/// Preserve a capacity refusal as a terminal result without giving the writer a fix turn.
+fn capacity_exhausted(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    head: &str,
+    cause: &str,
+    failure: String,
+) -> Result<Result<(), String>, (i32, String)> {
+    wait::clear(driver, record).map_err(wait::driver_error)?;
+    record["fast_checks"] =
+        json!({"head":head, "status":"unavailable", "cause":cause, "output":failure});
+    Err((
+        4,
+        format!(
+            "gate_unavailable: {cause} on {head} after {} repeats: {failure}",
+            wait::MAX_CAPACITY_REPEATS
+        ),
+    ))
 }

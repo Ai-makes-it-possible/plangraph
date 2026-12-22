@@ -22,7 +22,11 @@ use pg_worker_core::fast_check_stamp::push_with_receipt::Pending as PendingPubli
 use pg_worker_core::run::lifecycle;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::{fs, path::PathBuf, process::Command};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
 
 /// Lead native Codex writer model and its default effort.
 const WRITER_MODEL: &str = "gpt-6.2-sol";
@@ -103,8 +107,13 @@ struct Host {
     #[cfg(not(test))]
     admitted_review_python: Option<pg_worker_core::writer_families::ReviewPython>,
 }
+/// Run a tool with captured output and report either stream on failure.
 fn output(command: &mut Command) -> Result<String, String> {
-    let result = command.output().map_err(|e| e.to_string())?;
+    command_result(command.output().map_err(|e| e.to_string())?)
+}
+
+/// Preserve both streams for a command failure.
+fn command_result(result: Output) -> Result<String, String> {
     if !result.status.success() {
         // A tool may report on stdout only; the failure carries both streams in full.
         return Err(format!(
@@ -221,30 +230,7 @@ impl Host {
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0");
         if matches!(args, ["push", ..] | ["--no-replace-objects", "push", ..]) {
-            self.apply_cargo_target(&mut command)?;
-            command.env_remove("PLANGRAPH_WRITER_LAUNCH_BASE");
-            if self.record_path.is_file() {
-                let record = commands::read_record(&self.record_path)?;
-                if let Some(base) = record["admitted_base_sha"]
-                    .as_str()
-                    .or(record["base_sha"].as_str())
-                {
-                    command.env("PLANGRAPH_WRITER_LAUNCH_BASE", base);
-                }
-            }
-            let state = self
-                .record_path
-                .parent()
-                .ok_or("record directory missing")?;
-            let trace =
-                tempfile::NamedTempFile::new_in(state).map_err(|error| error.to_string())?;
-            command
-                .env("PLANGRAPH_NATIVE_PUSH_RECORD", "1")
-                .env("GIT_TRACE2_EVENT", trace.path());
-            return output(&mut command).map_err(|failure| {
-                let trace = fs::read_to_string(trace.path()).unwrap_or_default();
-                preflight::trace_push_failure(&trace, failure)
-            });
+            return self.publication_push(command);
         }
         output(&mut command)
     }
@@ -270,8 +256,6 @@ impl Host {
     fn git(&self, args: &[&str]) -> Result<String, String> {
         output(self.command("git").arg("-C").arg(&self.cwd).args(args))
     }
-    /// The Codex command line and environment of one writer turn: `workspace-write` with network
-    /// access and the named writable roots, and only the allowlisted environment.
     /// Build a confined Codex launch with the current checkout and its writable caches.
     fn writer_command(
         &self,
@@ -564,7 +548,7 @@ impl Host {
                 } else {
                     command.env_remove("PG_FAST_CHECK_PREVIOUS_RED");
                 }
-                check_host::run_local_check(command.current_dir(&self.cwd), std::time::Duration::from_secs(1200))?
+                check_host::run_local_check(command.current_dir(&self.cwd), std::time::Duration::from_secs(1200), &log, &stamp.with_extension("log"))?
             }
         };
         let [stdout, stderr] = [&shared.stdout, &shared.stderr].map(|bytes| String::from_utf8_lossy(bytes));

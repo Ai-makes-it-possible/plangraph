@@ -114,6 +114,12 @@ fn load(path: &Path) -> Result<Value, ToolError> {
         .ok_or_else(|| parameter("replan_state_invalid: job file unreadable"))
 }
 
+/// Queue a job without replacing its progress if another trigger already created it.
+fn create(path: &Path, job: &Value) -> Result<bool, ToolError> {
+    plan::create_job(path, job)
+        .map_err(|_| parameter("replan_state_unavailable: job file not written"))
+}
+
 /// Queue the terminal replan of `pr` of batch `batch` after a refusal with `reason`; `item` keeps
 /// the Keeper item used for the plan text. The job is keyed by the batch ledger, so members of one
 /// batch share a single terminal job per PR. Returns true when this call created the job; a
@@ -131,13 +137,9 @@ pub(crate) fn enqueue(
     std::fs::create_dir_all(job_dir(state))
         .map_err(|_| parameter("replan_state_unavailable: job directory missing"))?;
     let path = job_path(state, batch, pr);
-    if path.exists() {
-        return Ok(false);
-    }
     let job = json!({"item":item, "batch_key":batch, "pr":pr, "reason":reason, "plan":null,
         "defined":[], "closed":false, "report":"pending", "error":null});
-    save(&path, &job)?;
-    Ok(true)
+    create(&path, &job)
 }
 
 fn stall_path(state: &Path, batch: &str, pr: &str, level: u64) -> PathBuf {
@@ -156,6 +158,9 @@ pub(crate) fn stall_status(
         Ok(false) => Ok(None),
         Ok(true) => {
             let job = load(&path)?;
+            if job["plan_exhausted"] == true {
+                return Err(parameter(job["error"].as_str().unwrap_or(plan::EXHAUSTED)));
+            }
             Ok(Some(job["report"] == "sent" && job["plan"].is_object()))
         }
         Err(_) => Err(parameter(
@@ -176,12 +181,13 @@ pub(crate) fn enqueue_stall(
     let path = stall_path(state, batch, pr, level);
     std::fs::create_dir_all(job_dir(state))
         .map_err(|_| parameter("replan_state_unavailable: job directory missing"))?;
-    save(
+    create(
         &path,
         &json!({"item":item,"batch_key":batch,"pr":pr,"level":level,
         "kind":"stall","reason":reason,"queued_at":pg_worker_core::run::finalize::now(),
         "plan":null,"defined":[],"closed":false,"report":"pending","error":null}),
     )
+    .map(|_| ())
 }
 
 /// Save a planning leg's partition only after it accounts for the complete counted diff.
@@ -285,8 +291,7 @@ fn drive(state: &Path, path: &Path, job: &mut Value, ports: &dyn Ports) -> Resul
         return returns::drive(state, path, job, ports);
     }
     if job["plan"].is_null() {
-        plan_step(job, ports)?;
-        save(path, job)?;
+        plan::attempt(path, job, ports)?;
     }
     let slices: Vec<Value> = job["plan"]["slices"]
         .as_array()
@@ -341,6 +346,9 @@ fn run_job(state: &Path, path: &Path, ports: &dyn Ports) -> String {
     if job["report"] == "sent" && (job["kind"] != "return" || job["release_verified"] == true) {
         return "done".into();
     }
+    if job["plan_exhausted"] == true {
+        return "exhausted".into();
+    }
     let outcome = drive(state, path, &mut job, ports);
     let text = outcome.err().map(message);
     job["error"] = text.as_deref().map_or(Value::Null, |t| json!(t));
@@ -363,6 +371,8 @@ pub(crate) fn run_pending(state: &Path, ports: &dyn Ports) -> Vec<(String, Strin
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .collect();
     paths.sort();
+    // Settle queued claim returns before waiting for a planning seat.
+    paths.sort_by_cached_key(|path| !load(path).is_ok_and(|job| job["kind"] == "return"));
     paths
         .iter()
         .map(|path| {

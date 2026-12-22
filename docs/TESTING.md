@@ -183,7 +183,7 @@ on the queue candidate.
 A same-repository PR targeting the default branch can reuse a verified full
 dispatch. Otherwise, `land/train-*` or `ci-full` PRs targeting `main` request full
 coverage, with `land-part` taking precedence. [Workflow selector](../.github/workflows/tests.yml#L144-L181)
-and [PR tier policy](../rust/plangraph-cli/src/ci_select/gate.rs#L17-L27).
+and [PR tier policy](../rust/plangraph-cli/src/ci_select/gate.rs#L148-L159).
 Bounded `plangraph fast-checks` selects Rust tests that name changed Python inputs,
 such as the Keeper priority fixture for `store_input.py`.
 The `ci_workflow_rules` suite uses the checkout-built selector to verify that

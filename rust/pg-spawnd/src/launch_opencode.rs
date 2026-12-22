@@ -76,7 +76,9 @@ pub(super) fn prepare(
     let managed_enabled = managed
         .values()
         .any(|server| server["enabled"] != false && server["disabled"] != true);
-    definitions.extend(managed);
+    for (name, server) in managed {
+        merge_server(&mut definitions, name, server);
+    }
     let servers: Map<String, Value> = definitions
         .into_iter()
         .filter_map(|(name, server)| Some((name, disabled_server(&server)?)))
@@ -129,10 +131,19 @@ fn server_inventory<'a>(dirs: impl Iterator<Item = &'a Path>) -> io::Result<Map<
             .iter()
             .filter(|(name, _)| v2.is_none() || name.as_str() != "servers");
         for (name, server) in legacy.chain(v2.into_iter().flatten()) {
-            definitions.insert(name.clone(), server.clone());
+            merge_server(&mut definitions, name.clone(), server.clone());
         }
     }
     Ok(definitions)
+}
+
+/// Apply later server fields while retaining the transport in a partial override.
+fn merge_server(definitions: &mut Map<String, Value>, name: String, server: Value) {
+    let prior = definitions.entry(name).or_insert(Value::Null);
+    match (prior, server) {
+        (Value::Object(prior), Value::Object(fields)) => prior.extend(fields),
+        (prior, server) => *prior = server,
+    }
 }
 
 /// Normalize either OpenCode server format to a complete disabled legacy definition.

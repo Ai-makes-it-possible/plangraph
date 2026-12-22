@@ -357,9 +357,9 @@ corresponding OpenCode Muse legs. Authentication and quota refusals can move
 the review to the next eligible leg on the same stamped comparison. D-7192
 sets Muse Ember and SubQ Savant as the protected review seats outside every
 writer family. `opencode-go-deepseek-v4-flash` can substitute for SubQ.
-`opencode-go-muse-ember` has `opencode-meta-muse-ember`
-(`meta/muse-ember-1.1`) ranked directly after as the Meta API fallback (skipped with
-`missing_key: META_API_KEY` while the key is absent). `opencode-go-subq-savant`
+The route ranks `opencode-meta-muse-ember` (`meta/muse-ember-1.1`) after
+`opencode-go-muse-ember`. The default review tools policy excludes the Meta leg
+with `opencode_tools_denied`. `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
 serves research and review and participates in the D-7340 required chain. Cards whose
 estimate exceeds the `1m` window class prefer it first while smaller cards do not. Rule 3.66(f10), D-6738 and D-6787,
