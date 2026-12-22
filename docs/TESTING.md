@@ -466,6 +466,9 @@ exit without a completed passing test fails the capture gate.
 The receipt keeps a unit or integration failure's identity when Cargo runs a
 doctest phase afterward. The Temporal launcher's own Cargo startup line does
 not count as a test target.
+The affected worker runner reports each selected case and emits one summary
+per Cargo target. A single failure retains its identity when other selected
+cases in that target pass.
 
 GitHub retries replace the same shard telemetry and PostgreSQL fixture
 artifacts so downloads keep using the established artifact names.

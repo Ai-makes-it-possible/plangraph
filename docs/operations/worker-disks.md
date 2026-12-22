@@ -102,6 +102,9 @@ watchdog reads these rows locally (see `docs/flow-watchdog.md`).
 
 ### Build pressure sampler
 
+The sampler integration fixture supplies a temporary runtime and build root
+and uses a fixture `systemctl` to observe cleanup requests.
+
 The manifest ships `pg-disk-pressure.timer` as a user unit. Every 20 seconds it
 runs `pg-disk-hygiene --sample-pressure`, which samples the root and configured
 worktree, hand-writer and build filesystems by device. A configured mount is

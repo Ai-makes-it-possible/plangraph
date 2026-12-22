@@ -150,7 +150,21 @@ pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
 
 /// Capture an adapter command within its deadline, preserving caller environment and stdin.
 pub fn capture_with_environment(command: &mut Command, timeout: Duration) -> io::Result<Output> {
-    capture_output(command, Some(timeout), None, Some(1024 * 1024))
+    capture_output(
+        command,
+        Some(timeout),
+        None,
+        CaptureLimit::Exact(1024 * 1024),
+    )
+}
+
+/// Preserve the environment and return up to `bytes` from each stream without an overflow error.
+pub fn capture_with_output_prefix(
+    command: &mut Command,
+    timeout: Duration,
+    bytes: usize,
+) -> io::Result<Output> {
+    capture_output(command, Some(timeout), None, CaptureLimit::Prefix(bytes))
 }
 
 /// Use a command-specific stdout budget while retaining the default stderr budget.
@@ -160,12 +174,17 @@ pub fn capture_with_stdout_limit(
     stdout_limit: usize,
 ) -> io::Result<Output> {
     isolate_git(command);
-    capture_output(command, Some(timeout), None, Some(stdout_limit))
+    capture_output(
+        command,
+        Some(timeout),
+        None,
+        CaptureLimit::Exact(stdout_limit),
+    )
 }
 
 /// Run a bounded tool step with its prepared environment and report complete output.
 pub fn capture_task(command: &mut Command, timeout: Duration) -> io::Result<Output> {
-    capture_output(command, Some(timeout), None, None)
+    capture_output(command, Some(timeout), None, CaptureLimit::Unlimited)
 }
 
 /// Capture bounded streams before an absolute deadline, retaining caller stdin.
@@ -178,7 +197,19 @@ pub fn capture_with_environment_until(
     command: &mut Command,
     deadline: Instant,
 ) -> io::Result<Output> {
-    capture_output(command, None, Some((deadline, deadline)), Some(1024 * 1024))
+    capture_output(
+        command,
+        None,
+        Some((deadline, deadline)),
+        CaptureLimit::Exact(1024 * 1024),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum CaptureLimit {
+    Exact(usize),
+    Prefix(usize),
+    Unlimited,
 }
 
 /// Capture both streams using the caller's timeout and output budget.
@@ -186,7 +217,7 @@ fn capture_output(
     command: &mut Command,
     timeout: Option<Duration>,
     window: Option<(Instant, Instant)>,
-    stdout_limit: Option<usize>,
+    stdout_limit: CaptureLimit,
 ) -> io::Result<Output> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
@@ -194,7 +225,9 @@ fn capture_output(
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
     let status = run_bounded(command, timeout, window, &mut false, false, Ok).map_err(|error| {
-        if error.kind() == io::ErrorKind::TimedOut && stdout_limit.is_none() {
+        if error.kind() == io::ErrorKind::TimedOut
+            && matches!(stdout_limit, CaptureLimit::Unlimited)
+        {
             io::Error::new(
                 error.kind(),
                 format!(
@@ -210,7 +243,13 @@ fn capture_output(
     Ok(Output {
         status,
         stdout: read_output(stdout, stdout_limit)?,
-        stderr: read_output(stderr, stdout_limit.map(|_| 1024 * 1024))?,
+        stderr: read_output(
+            stderr,
+            match stdout_limit {
+                CaptureLimit::Exact(_) => CaptureLimit::Exact(1024 * 1024),
+                other => other,
+            },
+        )?,
     })
 }
 
@@ -218,7 +257,7 @@ fn capture_output(
 fn timeout_tail(file: &File) -> String {
     // Omit oversized streams rather than starting at an offset inside a secret.
     file.try_clone()
-        .and_then(|file| read_output(file, Some(4 * 1024 * 1024)))
+        .and_then(|file| read_output(file, CaptureLimit::Exact(4 * 1024 * 1024)))
         .map(|bytes| {
             crate::redact::redacted_tail(&String::from_utf8_lossy(&bytes), usize::MAX, 16 * 1024)
         })
@@ -226,17 +265,23 @@ fn timeout_tail(file: &File) -> String {
 }
 
 /// Read the command output up to its declared limit, if any.
-fn read_output(mut file: File, limit: Option<usize>) -> io::Result<Vec<u8>> {
+fn read_output(mut file: File, limit: CaptureLimit) -> io::Result<Vec<u8>> {
     file.rewind()?;
     let mut bytes = Vec::new();
-    if let Some(limit) = limit {
-        file.take((limit as u64).saturating_add(1))
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > limit {
-            return Err(io::Error::other("command output too large"));
+    match limit {
+        CaptureLimit::Exact(limit) => {
+            file.take((limit as u64).saturating_add(1))
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > limit {
+                return Err(io::Error::other("command output too large"));
+            }
         }
-    } else {
-        file.read_to_end(&mut bytes)?;
+        CaptureLimit::Prefix(limit) => {
+            file.take(limit as u64).read_to_end(&mut bytes)?;
+        }
+        CaptureLimit::Unlimited => {
+            file.read_to_end(&mut bytes)?;
+        }
     }
     Ok(bytes)
 }
@@ -353,7 +398,7 @@ fn poll_child(
 }
 
 fn read_bounded(file: File) -> io::Result<Vec<u8>> {
-    read_output(file, Some(1024 * 1024))
+    read_output(file, CaptureLimit::Exact(1024 * 1024))
 }
 
 #[cfg(test)]

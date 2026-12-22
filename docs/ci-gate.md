@@ -162,6 +162,18 @@ The Rust gate command accepts a GitHub Actions needs object through
 `plangraph ci gate --needs JSON`. The Rust workflow commands also support
 `run-affected-rust --family FAMILY`, which reads Cargo argv arrays on stdin,
 `ci-full` for matching-tree evidence, and `reuse-full` for a verified dispatch.
+Affected worker tests keep Cargo's target and name filters and run against the
+isolated Temporal server. The internal `worker-test-binary` Cargo runner executes
+cases serially with a 333-second default deadline, three times the 111-second
+hosted measurement. The named override for
+`admission_policy_guard_probes::admission_guard_rejects_bypass_probes` gives its
+nested checks 600 seconds. The runner reports the case name and measured elapsed
+time when it terminates a case and continues with the remaining cases. It accepts
+positional filters, `--exact`, `--skip`, `--ignored` and `--include-ignored`.
+Other libtest options are rejected explicitly. Cases exceeding 1 MiB per stream
+retain a diagnostic excerpt.
+Each Cargo target emits one libtest summary so prior CI can replay every named
+failure and baseline replay can attribute a single failure to its target.
 The workflow command tests check that landing evidence selects only the fast jobs
 for a matching push, and that the dispatch workflow blob reported by GitHub
 matches the blob at the comparison base.
@@ -205,7 +217,15 @@ and base edits leave the existing gate result in place.
 
 ## Changelog and documentation policy
 
-The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate. The shadow merge gate collects the required jobs and protected-path matcher from Rust before its offline decision. A change to `.docs-map` or `docs-map.d/` fails the protected-path check even when the required jobs are green.
+The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate.
+
+The [offline merge gate](offline-merge-gate.md) evaluates the release's CI floor
+and protected-path policy in process. Changes to `.docs-map` or `docs-map.d/`
+fail the protected-path check even when the required jobs are green.
+Door globs follow Python's `fnmatch` rules, including negation exposed when a
+backwards character range is discarded.
+An unwind during command preparation gives one generic
+`REFUSE ci_pending facts unavailable or invalid` line, exit 1, and empty stderr.
 
 Preflight uses the Rust policy cache key for `pg-policy`. It incorporates workspace and Cargo configuration files, shared checker sources, and the policy crate. If preflight cannot resolve the key, it reports a named policy build failure and runs the independent checks. The cache fixture publishes an old executable with the shared fixture writer and checks that preflight stops selecting it when a build input changes.
 

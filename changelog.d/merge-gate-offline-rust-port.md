@@ -1,0 +1,1 @@
+- Run the read-only shadow merge decision with `plangraph ci merge-gate FACTS` using the installed Rust policy (D-5252, D-7207).
