@@ -351,9 +351,10 @@ pub(super) fn check_order(order: &[String]) -> Result<(), &'static str> {
     }
 }
 
-/// The digest of an item's choices, to see later whether the question changed.
-fn choices_digest(choices: &Value) -> String {
-    let mut sorted = choices.clone();
+/// The digest of an item's choices and of whether it allows several answers, to see later
+/// whether the question changed.
+fn choices_digest(item: &Value) -> String {
+    let mut sorted = json!([item["choices"], several_answers(item)]);
     sorted.sort_all_objects();
     format!("{:x}", Sha256::digest(sorted.to_string()))
 }
@@ -468,23 +469,26 @@ impl Session<'_> {
     }
 
     /// Whether a name of a request and the key of a stored row stand for one item. Only an
-    /// old name needs the keeper; a name that no item has stands for none.
+    /// old name needs the keeper, and one read of its old names resolves both, so a move
+    /// between two reads cannot part them.
     fn one_item(&self, named: &str, stored: &str) -> Result<bool, Failure> {
         if named == stored {
             return Ok(true);
         }
-        let key = |name: &str| match self.item(name) {
-            Ok(item) => Ok(item["key"].as_str().map(str::to_owned)),
-            Err(Failure::Refused(_)) => Ok(None),
-            Err(lost) => Err(lost),
+        let list = self.get("aliases", &[("fmt", "json")])?;
+        let moved: BTreeMap<&str, &str> = list
+            .as_array()
+            .ok_or_else(|| Failure::Transport("the keeper returned no old names".into()))?
+            .iter()
+            .filter_map(|alias| Some((alias["old"].as_str()?, alias["new"].as_str()?)))
+            .collect();
+        let now = |mut name| {
+            for _ in 0..moved.len() {
+                name = moved.get(name).copied().unwrap_or(name);
+            }
+            name
         };
-        if !is_item_name(named) {
-            return Ok(false);
-        }
-        let Some(now) = key(named)? else {
-            return Ok(false);
-        };
-        Ok(key(stored)? == Some(now))
+        Ok(now(named) == now(stored))
     }
 
     /// `saved: true` only for the row that is in effect.
@@ -529,7 +533,8 @@ impl Session<'_> {
     ) -> Result<Reply, Reply> {
         let current = self.current::<B>(write.key)?;
         if current.as_ref().map_or(0, |row| row.seq) != write.replaces {
-            return Err(conflict(current));
+            // The row of this very request can have arrived since it was looked for.
+            return self.repeat(id, &same)?.ok_or_else(|| conflict(current));
         }
         let body = build(current)?;
         let sent = serde_json::to_value(&body).expect("a message body is JSON");
@@ -566,7 +571,7 @@ impl Session<'_> {
         Ok(items
             .iter()
             .filter_map(|item| {
-                let now = (item["epoch"].as_i64()?, choices_digest(&item["choices"]));
+                let now = (item["epoch"].as_i64()?, choices_digest(item));
                 Some((item["key"].as_str()?.to_owned(), now))
             })
             .collect())
@@ -652,7 +657,7 @@ impl Session<'_> {
                 text: request.text.clone(),
                 replaces: request.replaces,
                 epoch,
-                choices_sha256: choices_digest(&item["choices"]),
+                choices_sha256: choices_digest(&item),
             })
         })
     }
@@ -762,7 +767,7 @@ pub(super) fn item_changed(keeper: &Keeper, answer: &Value) -> Result<bool, Fail
     ];
     let item = keeper.get("show", &query, None)?;
     Ok(item["epoch"] != answer["epoch"]
-        || answer["choices_sha256"] != choices_digest(&item["choices"]).as_str())
+        || answer["choices_sha256"] != choices_digest(&item).as_str())
 }
 
 /// The saved order in effect; an empty one with `seq` 0 when none was saved.

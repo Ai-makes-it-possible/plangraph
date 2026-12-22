@@ -52,8 +52,11 @@ On this host, in this order:
 2. Write it as `proxy_uid` into `owner-web.toml`, with the other settings. The token file has mode 0600.
 3. Put the page's host in `nginx.conf` (`$http_host`), the same as `origin` in `owner-web.toml`.
 4. Start `pg-owner-web.service`; it creates the socket folder. A folder that docker creates first belongs to root.
-5. `docker compose -f deploy/keeper-proxy/docker-compose.yml up -d`, with `OWNER_WEB_SOCKET_DIR` set when `socket`
-   is not in the default folder; then `docker exec plangraph-keeper-proxy ls -l /run/owner-web` shows the socket.
+5. `docker compose -f deploy/keeper-proxy/docker-compose.yml up -d --force-recreate keeper-proxy`, with
+   `OWNER_WEB_SOCKET_DIR` set when `socket` is not in the default folder; then
+   `docker exec plangraph-keeper-proxy ls -l /run/owner-web` shows the socket. `nginx.conf` is mounted as a single
+   file, so a sidecar that already runs takes a changed one only when it is created again; do the same after every
+   later change of the file.
 
 Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
 - Send exactly `GET /next/api/state`, `POST /next/api/answer`, `POST /next/api/order` and `POST /next/api/undo`
@@ -77,6 +80,7 @@ Evidence that nothing was written is the keeper's raw message list, the same bef
 `GET /v1/messages?trace_id=owner-answer` and `GET /v1/messages?trace_id=owner-order` (past 1000 rows go on with
 `since=`). `plangraph owner answers` shows only the answers in effect and is no such evidence.
 
-The last step is one real request through the proxy: save one real answer as the owner and have its receiver run
-`plangraph owner answers --take SEQ`. When the save fails and the service's journal says
-`closed a peer that is not the proxy`, `proxy_uid` is wrong.
+The last check shows that the new routes answer, through the proxy and as the owner: `GET /next/api/state` returns
+200 with `can_write: true`. A sidecar with the old `nginx.conf` answers 404 there, and it refuses the writes above
+just the same. Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`. When
+a request fails and the service's journal says `closed a peer that is not the proxy`, `proxy_uid` is wrong.

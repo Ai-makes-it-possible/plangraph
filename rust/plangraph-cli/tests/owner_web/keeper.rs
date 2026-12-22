@@ -217,6 +217,10 @@ fn real_keeper_round_trip() {
     let (status, read) = state();
     assert_eq!(status, 200, "{read}");
     assert_eq!(read["answers"]["demo:ASK"]["item_changed"], false, "{read}");
+    assert_eq!(
+        read["answers"]["demo:MANY"]["item_changed"], false,
+        "{read}"
+    );
 
     let listed = printed(&keeper.owner(root, "router", &["answers", "--json"]));
     assert_eq!(listed["answers"][1]["options"], json!(["yes"]), "{listed}");
@@ -299,4 +303,13 @@ fn real_keeper_round_trip() {
     );
     let read = printed(&keeper.owner(root, "receiver", &["order", "--json"]));
     assert_eq!(read["order"], json!(["demo"]));
+
+    // An old name and the key it was stored under are one item to the principal of the service.
+    let moved = json!({"key": "demo:MANY", "new_project": "tools"});
+    let (status, body) = keeper.call("router", "rehome", Some(&moved));
+    assert_eq!(status, 200, "{body}");
+    for _ in 0..2 {
+        let (status, body) = web(answer(10, "demo:MANY", &["no"], "", 0));
+        assert_eq!((status, &body["saved"]), (200, &json!(true)), "{body}");
+    }
 }

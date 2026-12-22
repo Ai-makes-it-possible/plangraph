@@ -23,15 +23,7 @@ fn a_repeat_is_answered_from_its_stored_row() {
     repeat("demo:OLD");
 
     // The item moves to another name.
-    {
-        let mut keeper = web.keeper();
-        let item = keeper.items.remove("demo:ASK").unwrap();
-        keeper.item("demo:NEW", "question", item["choices"].clone());
-        keeper.items.get_mut("demo:NEW").unwrap()["key"] = json!("demo:NEW");
-        for old in ["demo:ASK", "demo:OLD"] {
-            keeper.aliases.insert(old.into(), "demo:NEW".into());
-        }
-    }
+    web.keeper().rename("demo:ASK", "demo:NEW");
     repeat("demo:ASK");
     repeat("demo:OLD");
 
@@ -75,6 +67,35 @@ fn a_row_of_another_request_is_not_read_back() {
     assert_eq!((status, &body["unknown"]), (504, &json!(true)), "{body}");
     let (status, body) = web.answer(4, "demo:ASK", &["b"], "", 1);
     assert_eq!((status, &body["saved"]), (200, &json!(true)), "{body}");
+}
+
+#[test]
+fn a_retry_that_meets_its_own_row_in_the_chain_is_saved() {
+    let web = Web::new();
+    web.keeper().fault = Some(Fault::Park);
+    assert_eq!(web.answer(1, "demo:ASK", &["a"], "", 0).0, 504);
+    // The first request commits after the retry looked for its row.
+    web.keeper().deliver_after_lookup = true;
+    let (status, body) = web.answer(1, "demo:ASK", &["a"], "", 0);
+    assert_eq!(
+        (status, &body["saved"], &body["seq"]),
+        (200, &json!(true), &json!(1)),
+        "{body}"
+    );
+    assert_eq!(web.keeper().posts, 1);
+}
+
+#[test]
+fn an_item_that_moves_during_a_repeat_is_still_the_same_item() {
+    let web = Web::new();
+    web.keeper()
+        .aliases
+        .insert("demo:OLD".into(), "demo:ASK".into());
+    assert_eq!(web.answer(1, "demo:OLD", &["a"], "", 0).0, 200);
+    web.keeper().move_after_read = Some(("demo:ASK".into(), "demo:NEW".into()));
+    let (status, body) = web.answer(1, "demo:OLD", &["a"], "", 0);
+    assert_eq!((status, &body["saved"]), (200, &json!(true)), "{body}");
+    assert!(web.keeper().items.contains_key("demo:NEW"));
 }
 
 #[test]

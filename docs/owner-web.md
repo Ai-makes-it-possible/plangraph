@@ -52,7 +52,8 @@ changes nothing. The service keeps no state of its own.
 A text holds at most 2000 characters and the whole body at most 4096 bytes as the keeper counts them (a
 letter outside ASCII takes 6 or 12). A longer text is refused with the number of characters too many.
 
-`item_changed` is true when the item's `epoch` or choices differ from those the answer was given for.
+`item_changed` is true when the item's `epoch`, its choices or whether it allows several answers differ from
+what the answer was given for.
 
 ## Read commands
 
