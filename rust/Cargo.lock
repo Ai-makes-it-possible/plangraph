@@ -2652,6 +2652,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "plangraph-cli"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "getrandom 0.3.4",
  "gix",
@@ -2667,7 +2668,9 @@ dependencies = [
  "pyo3-build-config",
  "quick-xml",
  "regex",
+ "ring",
  "rusqlite",
+ "rustls-pki-types",
  "saphyr",
  "scip",
  "serde",

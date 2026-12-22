@@ -1,7 +1,11 @@
-//! Classification of one lane head against fresh main, by whitespace-exact git proofs only.
-use pg_worker_core::lane_delete::run_git;
+//! Classification of one branch head against fresh main, by whitespace-exact git proofs only,
+//! and the replacement records that prove a lane superseded.
+use super::lane_cleanup::{append, flag, gh_host, pair, refresh, state_dir, USAGE};
+use pg_worker_core::lane_delete::{self, run_git};
+use pg_worker_core::lane_repo;
 use serde::Deserialize;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -12,6 +16,13 @@ pub(super) enum Class {
     Superseded(String),
     Stale,
     Live,
+    /// A merged pull request still ends at this head.
+    PrMerged,
+    /// A branch outside `lane/*` that nothing shows as finished.
+    Unmerged,
+    Protected,
+    Evidence,
+    Unproven,
 }
 
 impl Class {
@@ -22,11 +33,32 @@ impl Class {
             Class::Superseded(by) => format!("superseded-by:{by}"),
             Class::Stale => "stale".into(),
             Class::Live => "live".into(),
+            Class::PrMerged => "pr-merged".into(),
+            Class::Unmerged => "unmerged".into(),
+            Class::Protected => "protected".into(),
+            Class::Evidence => "evidence".into(),
+            Class::Unproven => "unproven".into(),
         }
     }
-    pub fn deletable(&self) -> bool {
-        matches!(self, Class::Merged | Class::InMain | Class::Superseded(_))
+    /// The label without its subject, for the per-class count.
+    pub fn kind(&self) -> String {
+        match self {
+            Class::Superseded(_) => "superseded".into(),
+            _ => self.label(),
+        }
     }
+}
+
+/// Seconds since the commit date of `sha`.
+pub(super) fn age_secs(repo: &Path, sha: &str) -> Result<u64, String> {
+    let at = out(repo, &["log", "-1", "--format=%ct", sha])?
+        .trim()
+        .parse::<u64>()
+        .unwrap_or(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    Ok(now.saturating_sub(at))
 }
 
 #[derive(Deserialize, Clone)]
@@ -123,16 +155,55 @@ pub(super) fn classify(
             return Ok(Class::Superseded(rec.new_ref.clone()));
         }
     }
-    let age = out(repo, &["log", "-1", "--format=%ct", sha])?
-        .trim()
-        .parse::<u64>()
-        .unwrap_or(0);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    Ok(if now.saturating_sub(age) > stale_days * 86400 {
+    Ok(if age_secs(repo, sha)? > stale_days * 86400 {
         Class::Stale
     } else {
         Class::Live
     })
+}
+
+pub(super) fn record_replacement(args: &[String]) -> Result<(), String> {
+    let state = state_dir(args)?;
+    let repo = PathBuf::from(flag(args, "--repo").ok_or(USAGE)?);
+    let remote = flag(args, "--remote").unwrap_or_else(lane_delete::remote_name);
+    let key = flag(args, "--batch-key")
+        .filter(|k| !k.is_empty())
+        .ok_or(USAGE)?;
+    let (old_ref, old_sha) = pair(&flag(args, "--old").ok_or(USAGE)?)?;
+    let (new_ref, new_sha) = pair(&flag(args, "--new").ok_or(USAGE)?)?;
+    let (old_stem, old_n) = stem(&old_ref);
+    let (new_stem, new_n) = stem(&new_ref);
+    if old_stem != new_stem || new_n <= old_n {
+        return Err("replacement must be a later round of the same lane".into());
+    }
+    let gh_repo = flag(args, "--gh-repo").ok_or(USAGE)?;
+    lane_repo::verify(&repo, &remote, &gh_host(args), &gh_repo)?;
+    refresh(&repo, None, &remote)?;
+    for (reference, sha) in [(&old_ref, &old_sha), (&new_ref, &new_sha)] {
+        let now = lane_delete::remote_sha(&repo, &remote, reference).map_err(|e| e.to_string())?;
+        if now.as_deref() != Some(sha.as_str()) {
+            return Err(format!("{reference} is not at {sha} on {remote}"));
+        }
+    }
+    let main = format!("refs/remotes/{remote}/main");
+    if !preserved_by(&repo, &main, &old_sha, &new_sha)? {
+        return Err("the replacement does not preserve the old branch's work".into());
+    }
+    let row = serde_json::json!({"batch_key": key, "old_ref": old_ref, "old_sha": old_sha,
+        "new_ref": new_ref, "new_sha": new_sha});
+    append(&state.join(RECORDS), &format!("{row}\n")).map_err(|e| e.to_string())
+}
+
+const RECORDS: &str = "lane-replacements.jsonl";
+
+pub(super) fn replacements(state: &Path) -> Result<Vec<Replacement>, String> {
+    match std::fs::read_to_string(state.join(RECORDS)) {
+        Ok(text) => text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).map_err(|e| e.to_string()))
+            .collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e.to_string()),
+    }
 }

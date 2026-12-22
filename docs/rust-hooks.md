@@ -419,3 +419,14 @@ The refusal names the attempt and failed jobs. The checker exposes
 
 Pushed-tree fixtures link the Rust checker directly. The full-hook fixture
 uses the Cargo-built CLI and a local forge response.
+
+## Pre-push branch delete check
+
+A delete-only push needs a readable restore record named by `PLANGRAPH_LANE_DELETE_RECORD`;
+without one the hook refuses and starts nothing. With one, it asks
+`plangraph lane-cleanup delete-gate REMOTE REF SHA`, which prints `true` or `false`
+(`rust/plangraph-cli/src/land/lane_gate.rs`). It allows a branch that
+[may be deleted](lane-lifetime.md#classes), on a remote marked `plangraph-lane-delete=app`, when the
+record holds that ref and SHA and `refs/plangraph/restore/<sha>` pins the commit. The hook calls
+`plangraph` from `PATH`; the delete door puts the directory of its own binary first. A missing or
+older binary refuses the push.

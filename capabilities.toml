@@ -232,6 +232,12 @@ documentation = "docs/operations/spawner-disk-admission.md#review-attempt-cargo-
 ["plangraph lane-cleanup --close-probes"]
 documentation = "docs/lane-lifetime.md"
 
+["plangraph lane-cleanup delete-gate"]
+documentation = "docs/lane-lifetime.md#authority-rollout-prerequisite"
+
+["plangraph lane-cleanup --apply land App token"]
+documentation = "docs/lane-lifetime.md#the-land-app-token"
+
 ["pg-disk-hygiene own-user process inventory"]
 documentation = "docs/host-tools.md#single-user-process-inventory"
 

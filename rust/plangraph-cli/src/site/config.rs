@@ -18,6 +18,8 @@ pub struct SiteConfig {
     pub keeper: Keeper,
     pub resume: Resume,
     pub site_check: SiteCheck,
+    pub lane_cleanup: LaneCleanup,
+    pub land_app: LandApp,
     pub lab: pg_worker_core::lab_profile::Lab,
 }
 
@@ -121,6 +123,56 @@ impl Default for Resume {
             stale_minutes: 30,
             projects: BTreeMap::new(),
             role_aliases: BTreeMap::new(),
+        }
+    }
+}
+
+/// `plangraph lane-cleanup`: what this site keeps and how much one run may delete.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LaneCleanup {
+    /// Branch names never deleted, besides the built-in ones; `name/**` covers a subtree.
+    pub protected_branches: Vec<String>,
+    pub max_deletes: usize,
+}
+
+impl Default for LaneCleanup {
+    fn default() -> Self {
+        Self {
+            protected_branches: Vec::new(),
+            max_deletes: 50,
+        }
+    }
+}
+
+impl LaneCleanup {
+    pub fn protects(&self, branch: &str) -> bool {
+        self.protected_branches.iter().any(|entry| {
+            entry.strip_suffix("/**").map_or(entry == branch, |prefix| {
+                branch
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+        })
+    }
+}
+
+/// The land App: its id comes from `PLANGRAPH_LAND_APP_ID`, its private key from a file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LandApp {
+    pub key_file: String,
+    /// Looked up through the API when unset.
+    pub installation_id: Option<u64>,
+    pub api_url: String,
+}
+
+impl Default for LandApp {
+    fn default() -> Self {
+        Self {
+            key_file: "~/.config/plangraph/land-app.pem".into(),
+            installation_id: None,
+            api_url: "https://api.github.com".into(),
         }
     }
 }

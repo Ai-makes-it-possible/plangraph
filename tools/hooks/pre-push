@@ -25,8 +25,6 @@ if absent, warn once. remote.<name>.plangraph-private=true skips private matchin
 Public patterns always run; PLANGRAPH_SCRUB_RULES adds rules. Any hit refuses (exit 1); output
 is file:line and rule id only -- a matched value is never printed, nor the words-file
 path. Existing tags are immutable, even when the move would fast-forward.
-A delete-only push passes only for refs/heads/lane/* on a remote with `plangraph-lane-delete=app`, when
-PLANGRAPH_LANE_DELETE_RECORD names a restore record holding the exact ref and SHA and the commit is pinned.
 Install: git config core.hooksPath tools/hooks (see CONTRIBUTING.md).
 """
 from __future__ import annotations
@@ -426,21 +424,12 @@ def hook_checkout_status():
 
 
 def lane_delete_allowed(remote, remote_ref, remote_sha):
-    """One lane/* delete: the remote is marked as the land App's, and the restore record named by
-    PLANGRAPH_LANE_DELETE_RECORD holds this exact ref and SHA with the object pinned."""
     record = os.environ.get("PLANGRAPH_LANE_DELETE_RECORD", "")
-    if (not remote_ref.startswith("refs/heads/lane/") or not record or is_zero(remote_sha)
-            or git_out("config", "--get", f"remote.{remote}.plangraph-lane-delete") != "app"):
-        return False
     try:
         rows = Path(record).read_text().splitlines()
     except OSError:
         return False
-    if not any(len(row.split("\t")) == 5 and row.split("\t")[2] == remote_ref
-               and row.split("\t")[3] == remote_sha for row in rows):
-        return False
-    return git_out("rev-parse", "--verify", "-q",
-                   f"refs/plangraph/restore/{remote_sha}^{{commit}}") == remote_sha
+    return json.loads(subprocess.run(["plangraph", "lane-cleanup", "delete-gate", remote, remote_ref, remote_sha], capture_output=True, text=True, timeout=60).stdout)
 
 
 def push_main():

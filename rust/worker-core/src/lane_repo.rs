@@ -113,24 +113,44 @@ fn parse_url(url: &str, base: Option<&Path>) -> Option<RepoId> {
     local(url, base)
 }
 
+/// The fetch or push URLs of `remote` with `pushurl` and `insteadOf` applied; never empty.
+fn urls(repo: &Path, remote: &str, extra: &[&str]) -> Result<Vec<String>, String> {
+    let mut args = vec!["remote", "get-url", "--all"];
+    args.extend_from_slice(extra);
+    args.push(remote);
+    let out = run_git(repo, &args, 30).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let list: Vec<String> = text.lines().map(|l| l.trim().to_string()).collect();
+    if !out.status.success() || list.is_empty() || list.iter().any(String::is_empty) {
+        return Err(format!("remote {remote} has no URL"));
+    }
+    Ok(list)
+}
+
+/// A token can authenticate `remote` only when every URL is https and carries no credential
+/// of its own. The refusal never repeats a URL.
+pub fn token_capable(repo: &Path, remote: &str) -> Result<(), String> {
+    for extra in [&[][..], &["--push"][..]] {
+        for url in urls(repo, remote, extra)? {
+            let plain = url
+                .strip_prefix("https://")
+                .is_some_and(|rest| !rest.split('/').next().unwrap_or_default().contains('@'));
+            if !plain {
+                return Err(format!(
+                    "remote {remote} must use https URLs without credentials so the App token authenticates"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Every fetch URL and every push URL of `remote` (`pushurl`, `insteadOf` applied) must reduce to
 /// one repository identity; returns it. A named push can reach several destinations, so all count.
 pub fn destination(repo: &Path, remote: &str) -> Result<RepoId, String> {
-    let urls = |extra: &[&str]| -> Result<Vec<String>, String> {
-        let mut args = vec!["remote", "get-url", "--all"];
-        args.extend_from_slice(extra);
-        args.push(remote);
-        let out = run_git(repo, &args, 30).map_err(|e| e.to_string())?;
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        let list: Vec<String> = text.lines().map(|l| l.trim().to_string()).collect();
-        if !out.status.success() || list.is_empty() || list.iter().any(String::is_empty) {
-            return Err(format!("remote {remote} has no URL"));
-        }
-        Ok(list)
-    };
     let mut ids = Vec::new();
     for (what, extra) in [("fetch", &[][..]), ("push", &["--push"][..])] {
-        for url in urls(extra)? {
+        for url in urls(repo, remote, extra)? {
             ids.push(
                 parse(&url)
                     .ok_or_else(|| format!("{what} URL of {remote} is not a repository URL"))?,

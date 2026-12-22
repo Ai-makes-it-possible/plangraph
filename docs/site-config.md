@@ -66,6 +66,14 @@ dirs = [
   { path = "~/.local/share/plangraph/handoffs", depth = 3 },
 ]
 allow = ["uv", "uvx", "gitleaks", "shellcheck", "protoc"]   # third-party tools by file name
+
+[lane_cleanup]                                        # plangraph lane-cleanup
+protected_branches = ["release/**"]                   # kept besides the built-in names
+max_deletes = 50
+
+[land_app]                                            # plangraph lane-cleanup --apply
+key_file = "~/.config/plangraph/land-app.pem"         # mode 0600; the app id is PLANGRAPH_LAND_APP_ID
+api_url = "https://api.github.com"                    # installation_id is looked up when unset
 ```
 
 ## Commands that read it
@@ -77,6 +85,7 @@ allow = ["uv", "uvx", "gitleaks", "shellcheck", "protoc"]   # third-party tools 
 | `plangraph keeper --as ROLE ARGS...` | `paths.checkout`, `keeper.*` | one `pgk-<role>.sh` wrapper per principal |
 | `plangraph resume-digest --role ROLE [--card F] [--tree D]... [--since T] [--job D]` | `paths.keeper_snapshot`, `resume.*` | Keeper, Git and open oversight findings |
 | `plangraph doctor site [--limit N]` | `paths.checkout`, `site_check.*` | nothing: the gate that keeps site directories script-free |
+| `plangraph lane-cleanup` ([branch lifetime](lane-lifetime.md)) | `lane_cleanup.*`, `land_app.*` | hand deletion of finished branches |
 
 Each invocation owns a distinct remote worktree, bundle and temporary Git ref.
 Use `--run-key KEY` to label the worktree. Use `--full-output` to retain the complete command output, including
