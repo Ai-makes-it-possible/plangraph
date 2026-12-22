@@ -2,8 +2,8 @@
 
 plan_source: sb35-1111 item contract from attended-impl-1111 on pipeline-plan-1110 orders
 base commit: 7b6d3fa19
-card SHA-256: b22e7d648deb9512d74a44a6462873e5b2364656a1f2309db12eba106134c9c6
-tree SHA-256: 46d9efcddd692ee67cbbb5bef86820bfe42e9913db417e5c21abd95ad380a0e6
+card SHA-256: 9c8e7ffc0039cded545f298b66cc499f4f24b3e4539408a4b52347e634295938
+tree SHA-256: 9598244fe9cf42e080c123d6bd8461fa2c26dfb36f53ff9552d05fef719d86b6
 evidence_after_deploy: Capture the deleted-path diagnostic and passing affected-test result from a committed-head preflight. Record the AutoOS hook disposition separately.
 
 ## Objective
@@ -28,7 +28,9 @@ Use existing `Binding::resolve` and the selector's existing branch for deleted t
 
 ## Tests
 
-- E1, changed file `rust/plangraph-cli/tests/pre_push_open_pr/full_hook.rs`, new test `preflight_reports_deleted_tests_and_selects_live_consumers`. Drive the real hook with `run_hook_with_remote` in that file. Its fixture preflight invokes the real binding API and selector with the hook arguments and the same baseline policy as `tools/preflight.py::test_baseline`. Keep remote-tracking main at the original base. Delete a test on a first pushed commit, then use that commit as the received old tip for a second push that changes a module and renames another test. Include a surviving importer and a path restored by the final head. Assert both net-deletion lines appear once on the second push, the JSON remains parseable, and pytest receives only surviving paths. Assert no notice for the restored path. Exercise a verified pushed-parts union with a test added and removed solely by intermediate parts and assert that test gets no net-deletion notice. Drop the remote-tracking ref in a separate fixture to prove fallback to the received base. The hook runs the selector in a detached worktree at the pushed head.
+- E1, changed file `rust/plangraph-cli/tests/pre_push_open_pr/full_hook.rs`, new test `preflight_reports_deleted_tests_and_selects_live_consumers`. Drive the real hook with `run_hook_with_remote` for an affected phase ref (`tools/hooks/pre-push:238-241`). The fixture preflight invokes the real binding API and selector with the hook arguments and the same baseline policy as `tools/preflight.py::test_baseline`. Keep remote-tracking main at the original base. Delete a test on a first pushed commit, then use that commit as the received old tip for a second push that changes a module and renames another test. Include a surviving importer and a path restored by the final head. Verify the detached worktree is at the pushed head. Assert both net-deletion lines appear once on the second push, the JSON remains parseable, and pytest receives only surviving paths. Assert no notice for the restored path. Base reaches preflight and emits neither deletion line.
+- Also in E1, exercise the verified pushed-parts union on a separate phase push. Use the main tip as the received old tip because `tools/affected_tests.py:595-613` requires a base in main history and fetched refs containing every merged part tip. Set up a local bare origin with main and the part refs so the real refresh succeeds (`tools/hooks/pre-push:79-83`, `tools/hooks/pre-push:624-652`). Use first-parent merges of published parts that add and then delete an intermediate-only test. Include a net deletion and a surviving consumer. Require the selector's `mode=pushed-parts` diagnostic and the expected part count (`tools/affected_tests.py:674-677`), then assert the surviving test is selected and only the net deletion is reported.
+- E2, changed file `rust/plangraph-cli/tests/preflight_failures.rs`, new test `preflight_reports_deleted_tests_with_received_base_fallback`. Drive `plangraph ci data preflight-begin` using the existing `ci_data` fixture helper. Use a fresh local repository with no remote-tracking main ref. Make one deletion before the supplied received base and one between that base and the pinned head, then check out the pinned head detached. Pass `[root, received_base, pinned_head, {}]` as JSON on stdin. Assert successful, parseable binding output and one notice for the second deletion only. Base emits no notice. The direct command covers the fallback because the hook's commit gate requires the tracking ref before it invokes preflight (`tools/hooks/pre-push:244-249`, `tools/hooks/pre-push:538-539`).
 
 ## Non-goals
 
@@ -36,6 +38,6 @@ Python changes, lane receipt policy, and any change to AutoOS in this repository
 
 ## Acceptance
 
-Run E1 and retain the pushed-head preflight output. Verify the AutoOS selector and hook only if AutoOS still carries them. If active, attach its own deletion and surviving-test proof before closing the cross-repository part.
+Run E1 and E2 and retain the pushed-head preflight output. Verify the AutoOS selector and hook only if AutoOS still carries them. If active, attach its own deletion and surviving-test proof before closing the cross-repository part.
 
 **Question Q1. Which AutoOS follow-up applies?** Default: have the AutoOS owner inspect its current hook and, if active, approve a scoped Rust change and regression there. Option: record the hook's retirement with the owning commit and close with the plangraph proof. This clone cannot establish the AutoOS disposition.

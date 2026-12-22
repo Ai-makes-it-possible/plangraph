@@ -2,7 +2,7 @@
   "project": "plangraph",
   "cards": {
     "SNAPSHOT-RECOVERY-BY-REVISION": {
-      "outcome": "Let an authorized recovery probe clear only the current exhausted quota observation it proved healthy.",
+      "outcome": "Let an authorized scheduled Codex probe clear the exact exhausted quota revision it proves healthy, including when there is no booked limit.",
       "read_set": [
         "docs/specs/CODEX-BOOKING-RECOVERY.md",
         "docs/specs/LEG-STATE-REPROBED-SO-NO-LEG-STAYS-DOWN-ON-OLD-EVIDENCE.md",

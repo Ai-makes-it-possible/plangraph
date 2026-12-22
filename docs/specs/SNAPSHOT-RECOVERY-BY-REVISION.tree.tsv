@@ -1,9 +1,9 @@
 rust/worker-core/src/quota_snapshot.rs	write	260	shared read-only view, revision readback and caller-transaction settlement API	new
 rust/worker-core/src/lib.rs	write	5	expose the feature-gated quota snapshot API	changed
 rust/worker-core/Cargo.toml	write	8	declare opt-in bundled SQLite support	changed
-rust/plangraph-cli/src/codex_booking/probe.rs	write	85	capture exact exhausted revision from the verified scheduled attempt	changed
-rust/plangraph-cli/src/codex_booking.rs	write	70	one booking settlement transaction writes snapshot recovery evidence	changed
-rust/plangraph-cli/tests/codex_booking.rs	write	145	E2 test_verified_undated_revision_recovers_across_gate_instances; E3 test_new_snapshot_arriving_during_probe_remains_limited	changed
+rust/plangraph-cli/src/codex_booking/probe.rs	write	85	admit snapshot-only scheduled probes and capture exact exhausted revisions	changed
+rust/plangraph-cli/src/codex_booking.rs	write	70	shared booking attempt and retry floor, atomic revision settlement	changed
+rust/plangraph-cli/tests/codex_booking.rs	write	165	E2 test_verified_undated_revision_recovers_across_gate_instances with no booking and shared retry floor; E3 test_new_snapshot_arriving_during_probe_remains_limited	changed
 rust/plangraph-cli/Cargo.toml	write	5	enable the shared snapshot module for the booking command	changed
 rust/pg-spawnd/src/quota_snapshot.rs	write	140	shared gate for native route and launch using the common revision reader	new
 rust/pg-spawnd/src/main.rs	write	6	declare the native quota gate	changed

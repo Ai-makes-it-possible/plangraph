@@ -11,7 +11,9 @@
         "rust/pg-hook/tests/settings_registration.rs",
         "rust/pg-spawnd/src/session/settings.rs",
         "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/Cargo.toml",
         "rust/pg-spawnd/tests/fleet_launch/sandbox.rs",
+        "rust/pg-spawnd/tests/fleet_launch/peers.rs",
         "skills/router-launch/SKILL.md",
         "docs/specs/LE-MESSAGE-ROUTE-HOOK-MERGED-BUT-NOT-INSTALLED.md"
       ],

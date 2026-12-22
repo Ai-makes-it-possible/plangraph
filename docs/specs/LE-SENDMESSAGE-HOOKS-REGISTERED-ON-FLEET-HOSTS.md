@@ -2,8 +2,8 @@
 
 plan_source: sb35-1111 item contract from attended-impl-1111 on pipeline-plan-1110 orders
 base commit: 7b6d3fa19
-card SHA-256: 5db2d2f27c66a0edd2a38bcc12dc27b361f73941f62697f681d4417436350d1e
-tree SHA-256: 904e5bd123f6df2a211e051b047f59b1fa832345976293e1818fe54b684b37ba
+card SHA-256: 5aaf03a955ee7896ce9bb8e52247624ed2f2c877edb042de0d49c64c9c1100b4
+tree SHA-256: 3a13f234cab109a627ad335ed83cd2a675cc1a29bb66fa935ba22575d719d3a1
 evidence_after_deploy: Retain the approved data profile revision and per-launch readback proving the active guarded hook, host install readbacks, the plan-order and plan-roadmap live probes, and the one-day inbox query.
 
 ## Objective
@@ -28,7 +28,7 @@ Use `rust/pg-hook/tests/settings_registration.rs` for command execution coverage
 
 ## Tests
 
-- E1, changed file `rust/pg-spawnd/tests/fleet_launch/dry_run.rs`, new preservation test `fleet_launch_preserves_sendmessage_route_profile`. Register a named case in the custom parity test harness. Seed the guarded hook in the fixture input, then inspect the exact settings supplied to the fake Claude process for both the lean and generated profile paths. Assert one guarded blocking message-route entry and that an unrelated hook survives generation. Verify a dry run creates no generated profile. The existing generation code already preserves the supplied hooks (`rust/pg-spawnd/src/session/settings.rs:114`). This fixture may pass against the base launcher once seeded.
+- E1, changed file `rust/pg-spawnd/tests/fleet_launch/dry_run.rs`, new test `fleet_launch_preserves_sendmessage_route_profile`. Register the case in both the custom harness listing and its exact-name dispatch (`rust/pg-spawnd/tests/fleet_launch_parity.rs:67-91`). Use the native `pg-spawnd session` sandbox with `Launcher::Rust(None)`, which copies the tracked `rust/pg-spawnd/tests/fixtures/fleet-launch/ops-settings.json` (`rust/pg-spawnd/tests/fleet_launch/sandbox.rs:55-64`). Take the SendMessage registration solely from that tracked input. The test may adjust cap environment fields and add an unrelated hook. Use matching cap fields and compact variables for the shared profile, then mismatched cap fields for the generated profile (`rust/pg-spawnd/src/session/settings.rs:84-113`). For each successful launch, read the actual `--settings` argument from the fake Claude record (`rust/pg-spawnd/tests/fleet_launch/peers.rs:54-67`), assert the expected profile path, and inspect that file for exactly one guarded blocking message-route entry matching `.claude/settings.json` and no competing message-time entry. Assert the unrelated hook survives generation. On a fresh sandbox, verify a generated-profile dry run creates no profile and never starts Claude. With the test applied to base and the tracked input left at base, the hook assertion fails because that input contains only `env` (`rust/pg-spawnd/tests/fixtures/fleet-launch/ops-settings.json:1`).
 
 ## Non-goals
 
@@ -36,7 +36,7 @@ Project hook edits, timestamp policy changes, and a separate fleet-specific hook
 
 ## Acceptance
 
-Run E1 as the local preservation check. Completion requires reading the data file at the approved Git revision (`git show <approved-revision>:router/ops/fleet-settings.json`) and reading back the actual settings file passed to each live role through `--settings` (`rust/pg-spawnd/src/session/mod.rs:317`). Check that the pinned source and effective selection both carry the same guarded command with blocking failure, with one effective message-route and no competing message-time on SendMessage. Verify every registered fleet host can execute the referenced binary. Missing revision, absent entry, mismatched command, or duplicate effective registration leaves the item open even with E1 green.
+Run E1 against the updated tracked fleet fixture and retain its base failure with the original tracked input. Completion requires reading the data file at the approved Git revision (`git show <approved-revision>:router/ops/fleet-settings.json`) and reading back the actual settings file passed to each live role through `--settings` (`rust/pg-spawnd/src/session/mod.rs:317`). Check that the pinned source and effective selection both carry the same guarded command with blocking failure, with one effective message-route and no competing message-time on SendMessage. Verify every registered fleet host can execute the referenced binary. Missing revision, absent entry, mismatched command, or duplicate effective registration leaves the item open even with E1 green.
 
 From live plan-order and plan-roadmap sessions, record the refusal of a message with a timestamp ten minutes from the test clock and one valid DONE line delivered to the tracked routing inbox without waking the router. Require a usable inbox offset before judging diversion. For one complete day query peer message timestamps and transport delivery timestamps in UTC. Record row count and count of body stamps later than delivery. Acceptance requires zero future-dated rows and records the observed coverage.
 
