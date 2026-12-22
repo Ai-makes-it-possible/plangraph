@@ -528,6 +528,7 @@ scoped service definition above when the controller still invokes `--scheduled`.
 The Rust merge-refresh service accepts a `part_review_reconciliation` config
 object with `dispatcher` and `proof_root`. Use a project-scoped spawner
 principal and a private absolute proof directory owned by the service account.
+The service registers the part-credit endpoints when this configuration is present.
 The split supervisor uses the configured `PG_PART_REVIEW_PROOF_ROOT`,
 `PG_URL` and `PG_TOKEN_FILE` to bind the round and send its immutable requests.
 Provision the same protected proof directory for the supervisor and the

@@ -8,18 +8,33 @@ fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
         "  - __HIGH:__ `src/lib.rs:8` caller still uses the old contract",
         "2. HIGH src/lib.rs:8 caller still uses the old contract",
     ] {
-        let parsed = finding(line).unwrap_or_else(|| panic!("{line}"));
+        let parsed = finding(line, |_| false).unwrap_or_else(|| panic!("{line}"));
         assert_eq!(parsed.path, "src/lib.rs");
         assert_eq!(parsed.line, 8);
         assert_eq!(parsed.description, "caller still uses the old contract");
     }
-    assert!(finding("HIGH level description without a finding").is_none());
+    for line in [
+        "HIGH level description without a finding",
+        "HIGH: none",
+        "MED: no issues",
+        "- **HIGH:** none",
+        "- __MED:__ no issues",
+        "HIGH priority note: see line:8 here",
+        "HIGH priority note: see src/lib.rs:8 here",
+    ] {
+        assert!(finding(line, |_| false).is_none(), "{line}");
+        assert!(!malformed_blocking(line), "{line}");
+    }
     for path in ["_build/x.rs", "a dir/lib.rs", "*literal.rs"] {
         let line = format!("FINDING: **HIGH:** {path}:8 - retains the literal path");
-        assert_eq!(finding(&line).unwrap().path, path);
+        assert_eq!(finding(&line, |_| false).unwrap().path, path);
         let line = format!("FINDING: HIGH:{path}:8 description");
-        assert_eq!(finding(&line).unwrap().path, path);
+        assert_eq!(finding(&line, |_| false).unwrap().path, path);
     }
+    let spaced = finding("HIGH a dir/lib.rs:8 description", |path| {
+        path == "a dir/lib.rs"
+    });
+    assert_eq!(spaced.unwrap().path, "a dir/lib.rs");
 }
 
 /// Demonstrate a rescued family, directory-scoped reader provenance and two item outcomes.
@@ -96,6 +111,14 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         assert!(findings.is_empty(), "{answer}");
         assert_eq!(holds, expected.into_iter().map(str::to_owned).collect());
     }
+    let (findings, holds) = attribution(
+        &admission,
+        2,
+        &manifest.parts[2],
+        "HIGH: none\nMED: no issues\n- **HIGH:** none\nHIGH priority note: see line:8 here",
+        &json!("PASS"),
+    );
+    assert!(findings.is_empty() && holds.is_empty());
     let mut votes: Vec<_> = [
         (0, "anthropic", "PASS", ""),
         (0, "muse", "PASS", ""),

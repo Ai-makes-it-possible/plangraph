@@ -66,18 +66,41 @@ mod tests {
         client.read_exact(&mut first).await.unwrap();
         assert_eq!(first, [b'x']);
         send.send(b"private\n".to_vec()).await.unwrap();
+        // Wait for the relay to take the reply while the daemon line is still open.
+        drop(send.reserve().await.unwrap());
         drop(send);
         let size = 17 * 1024 * 1024;
         let producer = tokio::spawn(async move {
             daemon.write_all(&vec![b'x'; size]).await.unwrap();
-            daemon.write_all(b"\n").await.unwrap();
+            daemon.write_all(b"\ntrailing daemon line\n").await.unwrap();
         });
         let mut bytes = Vec::new();
         client.read_to_end(&mut bytes).await.unwrap();
         producer.await.unwrap();
         relay.await.unwrap();
         assert!(bytes[..size].iter().all(|byte| *byte == b'x'));
-        assert_eq!(&bytes[size..], b"\nprivate\n");
+        assert_eq!(&bytes[size..], b"\nprivate\ntrailing daemon line\n");
+    }
+
+    /// A truncated daemon line cannot silently swallow a completed checked reply.
+    #[tokio::test]
+    async fn checked_shim_rejects_truncated_daemon_reply_with_pending_result() {
+        use super::*;
+        let (mut daemon, mut socket) = tokio::io::duplex(64);
+        let (mut stdout, mut client) = tokio::io::duplex(64);
+        let (send, mut replies) = tokio::sync::mpsc::channel(1);
+        let relay =
+            tokio::spawn(async move { copy_replies(&mut socket, &mut stdout, &mut replies).await });
+        daemon.write_all(b"x").await.unwrap();
+        let mut first = [0];
+        client.read_exact(&mut first).await.unwrap();
+        send.send(b"private\n".to_vec()).await.unwrap();
+        drop(send.reserve().await.unwrap());
+        drop(daemon);
+        assert_eq!(
+            relay.await.unwrap().unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
     }
 }
 
@@ -188,8 +211,7 @@ where
     tokio::select! {
         result = input => {
             result?;
-            let _ = tokio::time::timeout(flush_deadline(), &mut output).await;
-            Ok(())
+            tokio::time::timeout(flush_deadline(), &mut output).await.unwrap_or(Ok(()))
         }
         result = &mut output => result
     }
@@ -211,10 +233,14 @@ async fn copy_replies(
                 let count = count?;
                 if count == 0 {
                     // A queued reply can arrive concurrently with an ordinary daemon close.
-                    if boundary {
-                        while let Ok(reply) = replies.try_recv() {
-                            stdout.write_all(&reply).await?;
-                        }
+                    if !boundary {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "daemon closed during an MCP reply",
+                        ));
+                    }
+                    while let Ok(reply) = replies.try_recv() {
+                        stdout.write_all(&reply).await?;
                     }
                     return Ok(());
                 }

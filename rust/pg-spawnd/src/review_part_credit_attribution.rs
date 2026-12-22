@@ -76,8 +76,8 @@ fn affected<'a>(admission: &'a Admission, index: usize, part: &ReviewPart) -> BT
     result
 }
 
-/// Read a shared finding header and an actual path/line citation.
-fn finding(line: &str) -> Option<Finding> {
+/// Normalize the severity header without stripping punctuation from its actual payload.
+fn finding_payload(line: &str) -> Option<(&str, &str, bool)> {
     let (severity, payload) = finding_head(line)?;
     if !matches!(severity, "HIGH" | "MED" | "LOW") {
         return None;
@@ -96,10 +96,37 @@ fn finding(line: &str) -> Option<Finding> {
     .and_then(|(_, close)| payload.strip_prefix(close))
     .unwrap_or(payload);
     let payload = payload.strip_prefix(':').unwrap_or(payload).trim_start();
+    Some((severity, payload, before.contains("FINDING:")))
+}
+
+/// Recognize a path by its structure rather than ordinary prose punctuation.
+fn path_like(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    path.contains('/')
+        || name.rsplit_once('.').is_some_and(|(stem, extension)| {
+            !stem.is_empty()
+                && !extension.is_empty()
+                && extension
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+}
+
+/// Read an actual path/line citation. Ambiguous multiword prose needs a markup or scope cue.
+fn finding(line: &str, is_scoped_path: impl Fn(&str) -> bool) -> Option<Finding> {
+    let (severity, payload, explicit) = finding_payload(line)?;
     let (path, line, description) = payload.match_indices(':').find_map(|(offset, _)| {
         let (number, description) = payload[offset + 1..].split_once(char::is_whitespace)?;
         let number: u64 = number.trim_end_matches('`').parse().ok()?;
-        let path = payload[..offset].trim_matches('`');
+        let raw = &payload[..offset];
+        let path = raw.trim_matches('`');
+        if path.contains(char::is_whitespace)
+            && !explicit
+            && !raw.starts_with('`')
+            && !is_scoped_path(path)
+        {
+            return None;
+        }
         Some((path, number, description))
     })?;
     let description = description
@@ -117,15 +144,15 @@ fn finding(line: &str) -> Option<Finding> {
 
 /// Recognize malformed finding lines without treating ordinary severity prose as dissent.
 fn malformed_blocking(line: &str) -> bool {
-    let Some(("HIGH" | "MED", payload)) = finding_head(line) else {
+    let Some(("HIGH" | "MED", payload, explicit)) = finding_payload(line) else {
         return false;
     };
-    line.contains("FINDING:")
-        || payload.contains(" - ")
+    explicit
+        || payload.starts_with('`')
         || payload
             .split_whitespace()
             .next()
-            .is_some_and(|word| word.contains('/') || word.contains(':') || word.contains('.'))
+            .is_some_and(|word| path_like(word.split(':').next().unwrap_or(word)))
 }
 
 /// Keep unresolvable dissent as a hold for its candidates and never derive a guessed negative.
@@ -140,7 +167,9 @@ pub(super) fn attribution(
     let mut holds = BTreeSet::new();
     let mut blocking = false;
     for line in unquoted_lines(answer) {
-        let Some(finding) = finding(line) else {
+        let Some(finding) = finding(line, |path| {
+            part.paths.iter().any(|scope| scope == path) || admission.membership.contains_key(path)
+        }) else {
             if malformed_blocking(line) {
                 blocking = true;
                 holds.extend(

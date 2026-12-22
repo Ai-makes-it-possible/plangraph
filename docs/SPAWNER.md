@@ -313,11 +313,7 @@ the request limit after applying the card's paths, escaping the patch and
 adding context.
 Eligible repository-tool reviews with no split request read their pinned checkout. An inline
 attachment uses the request cap of the prepared launch.
-
-Pinned patch measurement also reports item ownership per changed entry.
-Rename pairs share one binding, and ambiguous entries retain candidate item
-keys for attribution. The planner keeps its range-wide fallback grouping when
-it cannot group the full comparison by item.
+See [split-review item credit](operations/spawner-run-queries.md#split-review-item-credit).
 
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
@@ -670,15 +666,3 @@ stress test. Windows CI and recorded reruns provide platform evidence.
 Native writer progress admission: [run contract](native-writer-progress-admission.md). Restart reclaims a pre-launch slot only with proven owner death, a matching queued record and evidence that no launch scope started. The Linux supervisor writes sampled `peak_rss_mb` and `cpu_seconds` to the terminal run record when measurements are available. The `plangraph_agent_health` tool reports the serve daemon's sampled `rss` and `rss_over_cap` through one dispatcher for daemon and standalone requests; tests that dispatch tools without a daemon pass no sample. Review seat admission per leg: [seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md). Disk floor guards, allocated Cargo cap accounting and cleanup-before-refusal: [disk admission](operations/spawner-disk-admission.md).
 
 [Per-item checkpoint and status notes](checkpoints/), e.g. [keeper-refused completion deliveries](checkpoints/LE-KEEPER-REFUSED-CALL-LOOPS.md). Add new notes there, one file per item, rather than appending here. A Codex writer of any role except review gets `--add-dir` for its cwd's git common directory and the cargo pool root (`spawner/git_guard.py::codex_writer_dirs`); the spawn is refused before launch when either is not writable. A native run supervisor holds the shared cargo lease only while it launches the writer. MiMo Pro reviews with OpenCode's read-only tools (read, glob, grep, list; shell only for plain `git diff/show/status/log/rev-parse`, `cargo test` and `pytest`, with deny rules for shell metacharacters, redirects and git output, exec and config options); implement and orchestrate stay inline-only. Tools that run cargo find it in `$CARGO_HOME/bin` or `~/.cargo/bin` when PATH lacks it. A Claude writer (implement or fix) runs with `--permission-mode acceptEdits`, Read, Grep, Glob, Edit, Write and Bash only for `git status/diff/log/show/rev-parse/add/commit`, pytest and `cargo test/check/fmt/clippy`; push, config, reset, rebase, checkout, switch, worktree and hook skips are denied, and it gets no MCP server (`routing_support/claude_seat.py::claude_access_args`). It keeps the run's git identity, so an exit 0 without a commit or tree change ends `writer_no_changes`. Research and orchestrate runs stay in plan mode.
-
-A configured split-review supervisor can submit per-item decisions after it
-seals the checked roster and ownership record. The Rust outbox uses an exact
-Keeper round and head and preserves the immutable request on retry. See
-[split-review receipt read-back](keeper-operations.md#split-review-receipt-read-back)
-and the [checked owner wire](operations/spawner-run-queries.md#checked-review-owner-wire).
-
-Per-item credit uses the assignments selected by the split join, including
-verified replacements and compatible prior-head results. Measured file
-ownership includes both names in a rename chain. Pinned contract-reader
-edges and explicit item holds are recorded with the generation. A held item
-does not prevent delivery of an independent, fully covered item.

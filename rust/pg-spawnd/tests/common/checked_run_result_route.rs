@@ -37,14 +37,12 @@ fn checked_routed_result(retry: bool) {
     let head = git(&["rev-parse", "HEAD"]);
     fs::create_dir(repo.join(".git/fast-checks")).unwrap();
     fs::write(repo.join(".git/fast-checks").join(&head), "green").unwrap();
-    fs::write(
-        fixture.config.join("hosts.json"),
-        json!({
-            "version":1,"self":"owner","hosts":[{"id":"owner","repos":{"demo":{"root":repo}}}]
-        })
-        .to_string(),
-    )
-    .unwrap();
+    super::review_registry::write(
+        fixture.config.parent().unwrap(),
+        "owner",
+        &fixture.state,
+        &repo,
+    );
     pg_worker_core::run::record_io::atomic_write_private(
         &fixture.config.join("result-grants.json"),
         json!({"version":1,"grants":[{"issuer_host":"requester","principal_id":"fixture",

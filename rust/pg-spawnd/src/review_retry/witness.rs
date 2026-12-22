@@ -45,15 +45,25 @@ pub(crate) fn witness(record: &mut RunRecord, leg: &Value, attempt: u32) {
             .unwrap_or("")
             .to_owned()
     };
-    let last_result = admitted
-        .then(|| {
-            stream
-                .lines()
-                .rev()
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .find(|frame| frame["type"] == "result")
-        })
-        .flatten();
+    let mut last_result = None;
+    let mut models = std::collections::BTreeSet::new();
+    for line in stream.lines().filter(|line| !line.trim().is_empty()) {
+        let frame: Value = match serde_json::from_str(line) {
+            Ok(frame) => frame,
+            Err(_) if admitted => return,
+            Err(_) => continue,
+        };
+        if admitted && frame["type"] == "result" {
+            last_result = Some(frame);
+        } else if frame["type"] == "system" && frame["subtype"] == "init" {
+            if let Some(model) = frame["model"]
+                .as_str()
+                .filter(|model| !model.trim().is_empty())
+            {
+                models.insert(model.to_owned());
+            }
+        }
+    }
     if admitted
         && last_result
             .as_ref()
@@ -62,28 +72,21 @@ pub(crate) fn witness(record: &mut RunRecord, leg: &Value, attempt: u32) {
     {
         return;
     }
-    let models: std::collections::BTreeSet<String> = stream
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|event| event["type"] == "system" && event["subtype"] == "init")
-        .filter_map(|event| {
-            event["model"]
-                .as_str()
-                .filter(|model| known_identity(model))
-                .map(str::to_owned)
-        })
-        .collect();
     if models.len() != 1 {
+        return;
+    }
+    let model = models.into_iter().next().unwrap();
+    if !known_identity(&model) {
         return;
     }
     let mut attempts = record.get("attempts").cloned().unwrap_or(json!([]));
     let Some(row) = attempt
         .checked_sub(1)
         .and_then(|index| attempts.as_array_mut()?.get_mut(index as usize))
+        .filter(|row| row.is_object())
     else {
         return;
     };
-    let model = models.into_iter().next().unwrap();
     if last_result.is_some() {
         record.set("finish_reason", json!("stop"));
     }
@@ -137,6 +140,16 @@ mod tests {
                 json!({"type":"result","is_error":false,"subtype":"error_max_turns","result":"partial"})
             ),
             format!("{result}\n"),
+            format!("{init}\n{result}\n{{corrupt\n"),
+            format!("{init}\n{{corrupt\n{result}\n"),
+            format!(
+                "{init}\n{}\n{result}\n",
+                json!({"type":"system","subtype":"init","model":"unknown"})
+            ),
+            format!(
+                "{}\n{result}\n",
+                json!({"type":"system","subtype":"init","model":" Null "})
+            ),
             format!(
                 "{init}\n{}\n{result}\n",
                 json!({"type":"system","subtype":"init","model":"other-fixture"})
@@ -151,6 +164,11 @@ mod tests {
         }
         let mut record = RunRecord::read(state.path(), "run-review").unwrap();
         std::fs::write(path, format!("{init}\n{result}\n")).unwrap();
+        let mut malformed_attempt = RunRecord::read(state.path(), "run-review").unwrap();
+        malformed_attempt.set("attempts", json!([false]));
+        witness(&mut malformed_attempt, &leg, 1);
+        assert!(malformed_attempt.get("witness_kind").is_none());
+        assert_eq!(malformed_attempt.get("attempts"), Some(&json!([false])));
         witness(&mut record, &leg, 1);
         assert_eq!(record.get("finish_reason"), Some(&json!("stop")));
         assert_eq!(

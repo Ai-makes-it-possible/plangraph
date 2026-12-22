@@ -192,38 +192,43 @@ mod tests {
         let md = manifest.digest();
         let prior_digest = old.digest();
         let patch = &old.parts[0].digest;
-        let answer = format!("HEAD: {head}\nVERDICT: PASS\n");
-        let escaped = serde_json::to_string(&answer).unwrap();
-        let length = answer.len();
-        let answer_digest = digest(answer.as_bytes());
-        let raw = format!(concat!(
-            "{{\"version\":1,\"run_id\":\"run-producer\",\"repository\":\"demo\",",
-            "\"base\":\"{}\",\"head\":\"{}\",\"attempt\":1,\"part\":{{\"manifest_digest\":\"{}\",\"index\":1,\"patch_digest\":\"{}\",\"seat_group\":\"old\",\"paths\":[\"one.rs\"]}},",
-            "\"answer\":{},\"answer_bytes\":{},\"answer_digest\":\"{}\",\"verdict\":\"PASS\",",
-            "\"witness\":{{\"kind\":\"cli_reported\",\"model\":\"fixture\",\"family\":\"anthropic\",\"finish_reason\":\"stop\"}}}}"
-        ), base, head, prior_digest, patch, escaped, length, answer_digest);
-        let record = digest(raw.as_bytes());
-        let delivery = digest(
-            &serde_json::to_vec(&json!([
-                prior_digest,
-                1,
-                patch,
-                "old",
-                "run-producer",
-                1,
-                record
-            ]))
-            .unwrap(),
-        );
-        let artifact: Value = serde_json::from_str(&raw).unwrap();
-        let roster = json!([{"run_id":"run-producer","index":2,"attempt_id":1,"family":"anthropic",
-            "record_digest":record,"delivery_digest":delivery}]);
-        let roster_digest = digest(&serde_json::to_vec(&roster).unwrap());
-        let key =
-            digest(&serde_json::to_vec(&json!(["demo", base, head, md, roster_digest])).unwrap());
-        let proof = json!({"key":key,"manifest":manifest,"reuse_manifest":old,"roster":roster,"checked_results":[artifact],
-            "membership":{"version":1,"repository":"demo","base":base,"head":head,"manifest_digest":md,"paths":{},"bindings":{}}});
+        let proof_with_verdict = |verdict| {
+            let answer = format!("HEAD: {head}\nVERDICT: {verdict}\n");
+            let escaped = serde_json::to_string(&answer).unwrap();
+            let length = answer.len();
+            let answer_digest = digest(answer.as_bytes());
+            let raw = format!(concat!(
+                "{{\"version\":1,\"run_id\":\"run-producer\",\"repository\":\"demo\",",
+                "\"base\":\"{}\",\"head\":\"{}\",\"attempt\":1,\"part\":{{\"manifest_digest\":\"{}\",\"index\":1,\"patch_digest\":\"{}\",\"seat_group\":\"old\",\"paths\":[\"one.rs\"]}},",
+                "\"answer\":{},\"answer_bytes\":{},\"answer_digest\":\"{}\",\"verdict\":\"{}\",",
+                "\"witness\":{{\"kind\":\"cli_reported\",\"model\":\"fixture\",\"family\":\"anthropic\",\"finish_reason\":\"stop\"}}}}"
+            ), base, head, prior_digest, patch, escaped, length, answer_digest, verdict);
+            let record = digest(raw.as_bytes());
+            let delivery = digest(
+                &serde_json::to_vec(&json!([
+                    prior_digest,
+                    1,
+                    patch,
+                    "old",
+                    "run-producer",
+                    1,
+                    record
+                ]))
+                .unwrap(),
+            );
+            let artifact: Value = serde_json::from_str(&raw).unwrap();
+            let roster = json!([{"run_id":"run-producer","index":2,"attempt_id":1,"family":"anthropic",
+                "record_digest":record,"delivery_digest":delivery}]);
+            let roster_digest = digest(&serde_json::to_vec(&roster).unwrap());
+            let key = digest(
+                &serde_json::to_vec(&json!(["demo", base, head, md, roster_digest])).unwrap(),
+            );
+            json!({"key":key,"manifest":manifest,"reuse_manifest":old,"roster":roster,"checked_results":[artifact],
+                "membership":{"version":1,"repository":"demo","base":base,"head":head,"manifest_digest":md,"paths":{},"bindings":{}}})
+        };
+        let proof = proof_with_verdict("PASS");
         assert!(matches(&proof, &[]).unwrap());
+        assert!(!matches(&proof_with_verdict("REQUEST_CHANGES"), &[]).unwrap());
         let mut unbound = proof;
         unbound["reuse_manifest"] = Value::Null;
         assert!(!matches(&unbound, &[]).unwrap());

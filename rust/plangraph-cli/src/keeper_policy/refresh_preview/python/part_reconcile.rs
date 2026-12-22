@@ -25,6 +25,9 @@ static REQUEST_WRITE: MethodDef = method(c"part_review_request_write", request_w
 
 /// Place both verbs behind the original HTTP authentication and authorization dispatch.
 pub(super) fn install(py: &Python, server: &Object<'_>, config: &Object<'_>) -> Result<()> {
+    if config.decode_json::<Value>()?["part_review_reconciliation"].is_null() {
+        return Ok(());
+    }
     let module = py.module("plangraph.keeper.api_routes")?;
     let verbs = module.attr("WRITE_VERBS")?;
     let checked = module.attr("ROLE_CHECKED_VERBS")?;

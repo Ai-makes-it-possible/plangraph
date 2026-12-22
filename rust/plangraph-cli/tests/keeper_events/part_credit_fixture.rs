@@ -304,7 +304,7 @@ fn admin(
 }
 
 /// Carry the fixture interpreter and only its prepared environment to the native daemon.
-fn copy_runtime(runtime: &Command, command: &mut Command) {
+pub(super) fn copy_runtime(runtime: &Command, command: &mut Command) {
     for (key, value) in runtime.get_envs() {
         if let Some(value) = value {
             command.env(key, value);

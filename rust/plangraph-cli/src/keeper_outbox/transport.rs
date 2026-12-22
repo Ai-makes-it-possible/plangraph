@@ -243,11 +243,13 @@ impl<'a> Transport<'a> {
 /// A route missing during deployment is retryable, while an absent item is terminal.
 fn part_refusal(status: u16, refusal: &Value) -> Option<&str> {
     let code = refusal["error"].as_str()?;
-    let message = refusal["msg"].as_str()?;
+    let message = refusal["msg"].as_str();
     if status == 404 {
-        return (code == "not_found" && message.starts_with("no item ")).then_some(code);
+        return (code == "not_found" && message.is_some_and(|msg| msg.starts_with("no item ")))
+            .then_some(code);
     }
-    (code != "unavailable" && !message.starts_with("protected ")).then_some(code)
+    (code != "unavailable" && !message.is_some_and(|msg| msg.starts_with("protected ")))
+        .then_some(code)
 }
 
 fn http_error(error: ureq::Error) -> io::Error {
@@ -289,5 +291,14 @@ mod part_refusal_tests {
             part_refusal(409, &json!({"error":"conflict","msg":"stale review round"})),
             Some("conflict")
         );
+        assert_eq!(
+            part_refusal(409, &json!({"error":"conflict"})),
+            Some("conflict")
+        );
+        assert_eq!(
+            part_refusal(403, &json!({"error":"forbidden","msg":false})),
+            Some("forbidden")
+        );
+        assert_eq!(part_refusal(404, &json!({"error":"not_found"})), None);
     }
 }

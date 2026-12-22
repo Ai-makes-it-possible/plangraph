@@ -172,4 +172,10 @@ fn private_lock_tightens_legacy_inode_and_refuses_links() {
     let link = root.path().join("link");
     symlink(&path, &link).unwrap();
     assert!(lock_private(&link, Duration::ZERO).is_err());
+    let alias = root.path().join("alias");
+    std::fs::hard_link(&path, &alias).unwrap();
+    for linked in [&path, &alias] {
+        assert!(matches!(lock_private(linked, Duration::ZERO),
+            Err(LockError::Io(error)) if error.kind() == std::io::ErrorKind::PermissionDenied));
+    }
 }

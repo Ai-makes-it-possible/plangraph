@@ -456,6 +456,12 @@ part-credit dry run.
 The routed part-credit test requires both native binaries. It starts the
 split route against a disposable checkout and reads both item receipts from
 Keeper after restarting the delivery client.
+The retry admission test passes a registry of separate disposable Git roots
+through the real attempt transition. It covers scoped enrollment, a changed
+repository, and the persisted hold when neither checkout is registered.
+The routed review fixtures validate their disposable host registries before
+starting the daemon. Checked split verdict fixtures supply the exact reviewed
+head and terminal serving metadata through the harness stream.
 
 ## Replay a Rust test failure
 

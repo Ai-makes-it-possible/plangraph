@@ -1,5 +1,7 @@
 //! Drive the real split-review producer and Keeper against disposable services.
-use super::fixture::{git, Keeper};
+use super::fixture::{copy_runtime, git, Keeper};
+#[path = "../../../test_support/review_registry.rs"]
+mod review_registry;
 use pg_worker_core::{
     executable_test_support::write_private_executable, run::record_io::atomic_write_private,
 };
@@ -38,7 +40,10 @@ impl Drop for Gateway {
     fn drop(&mut self) {
         self.done.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            let result = worker.join();
+            if !thread::panicking() {
+                result.expect("gateway witness fixture failed");
+            }
         }
     }
 }
@@ -60,6 +65,7 @@ fn gateway(state: PathBuf) -> Gateway {
                 }
                 Err(error) => panic!("gateway accept: {error}"),
             };
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
@@ -74,7 +80,8 @@ fn gateway(state: PathBuf) -> Gateway {
                     return None;
                 }
                 let record: Value = serde_json::from_slice(&fs::read(state.join("runs").join(run).join("record.json")).ok()?).ok()?;
-                let model = record["chosen_leg"]["model"].as_str()?;
+                let attempt = record["attempts"].as_array()?.last()?;
+                let model = attempt["leg"]["model"].as_str()?;
                 Some(json!([{"sessionTag":tag,"model":model,"status":200,"finishReason":"stop"}]))
             }).unwrap_or_else(|| json!([]));
             let bytes = serde_json::to_vec(&reply).unwrap();
@@ -100,14 +107,7 @@ fn gateway(state: PathBuf) -> Gateway {
 fn route(keeper: &Keeper, state: &Path, checkout: &Path, gateway: &Gateway) -> (Daemon, PathBuf) {
     let root = keeper.root.path();
     let config = root.join("route-config/plangraph");
-    fs::create_dir_all(&config).unwrap();
-    fs::write(
-        config.join("hosts.json"),
-        json!({"version":1,"self":"owner",
-        "hosts":[{"id":"owner","repos":{"demo":{"root":checkout}}}]})
-        .to_string(),
-    )
-    .unwrap();
+    review_registry::write(config.parent().unwrap(), "owner", state, checkout);
     fs::write(
         config.join("reliability.json"),
         json!({"review_parts":{"max_changed_lines":1}}).to_string(),
@@ -157,23 +157,30 @@ fn route(keeper: &Keeper, state: &Path, checkout: &Path, gateway: &Gateway) -> (
     let bin = installed.parent().unwrap();
     let binary: OsString =
         std::env::var_os("PG_SPAWND_BIN").unwrap_or_else(|| bin.join("pg-spawnd").into());
-    let path = std::env::join_paths(std::iter::once(bin.to_owned()).chain(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    )))
-    .unwrap();
     let python = super::super::test_python::command();
+    let runtime_path = python
+        .get_envs()
+        .find_map(|(key, value)| {
+            (key == "PATH")
+                .then_some(value)
+                .flatten()
+                .map(OsString::from)
+        })
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    let path = std::env::join_paths(
+        std::iter::once(bin.to_owned()).chain(std::env::split_paths(&runtime_path)),
+    )
+    .unwrap();
     let socket = root.join("route.sock");
     let log = fs::File::create(root.join("route.stderr")).unwrap();
-    let child = Command::new(binary)
+    let mut command = Command::new(binary);
+    copy_runtime(&python, &mut command);
+    let child = command
         .args(["serve", "--no-scope", "--host-id", "owner", "--socket"])
         .arg(&socket)
         .arg("--state")
         .arg(state)
-        .envs(
-            python
-                .get_envs()
-                .filter_map(|(key, value)| value.map(|value| (key, value))),
-        )
         .env("PG_SPAWND_PYTHON", python.get_program())
         .env("XDG_CONFIG_HOME", config.parent().unwrap())
         .env("PATH", path)
@@ -284,6 +291,11 @@ pub(super) fn records_two_scoped_decisions() {
     );
     let replay: Vec<Value> = serde_json::from_slice(&replay.stdout).unwrap();
     assert_eq!(replay.len(), 2, "{replay:?}");
+    let keys = replay
+        .iter()
+        .map(|row| row["reply"]["key"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(keys, ["demo:REVIEW", "demo:PASS"].into());
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -315,7 +327,14 @@ pub(super) fn records_two_scoped_decisions() {
             .unwrap();
         assert_eq!(state.get::<_, String>(0), expected);
         assert_eq!(receipt["head_acceptance"].is_null(), item == "demo:REVIEW");
-        for family in receipt["families"].as_array().unwrap() {
+        let families = receipt["families"].as_array().unwrap();
+        assert_eq!(
+            families
+                .iter()
+                .any(|family| family["disposition"] == "changes_requested"),
+            item == "demo:REVIEW"
+        );
+        for family in families {
             for run in family["source_run_ids"].as_array().unwrap() {
                 let result = checked
                     .iter()

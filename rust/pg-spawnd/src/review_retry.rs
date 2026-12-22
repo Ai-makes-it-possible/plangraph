@@ -252,6 +252,7 @@ fn retry_transport(
         group.clone(),
         None,
         followup,
+        crate::checked_run_result::repository,
     )
     .ok()
 }
@@ -342,6 +343,7 @@ fn next(
                 group.clone(),
                 slot,
                 followup,
+                crate::checked_run_result::repository,
             ) {
                 Ok(spec) => return Some(spec),
                 Err(error) => skip(record, leg, error.into_error_data().message),
@@ -447,6 +449,7 @@ fn advance(
     group: Option<(usize, usize, Vec<String>)>,
     slot: Option<crate::seat_admission::Reservation>,
     followup: &mut Option<crate::seat_fallback::Followup>,
+    resolve_repository: impl Fn(&Value, &Path) -> Option<String>,
 ) -> Result<RunSpec, crate::errors::ToolError> {
     let value = record.to_value();
     let state = record
@@ -476,33 +479,36 @@ fn advance(
         metadata["review_base"] = Value::Null;
     }
     let pre_isolate_cwd = launch.cwd.clone();
-    if !crate::checked_run_result::same_repository(&value, &args["card"], &pre_isolate_cwd) {
-        return Err(crate::placement::parameter(
-            "review repository changed between attempts",
-        ));
-    }
     let mut candidate = value.clone();
     for (key, field) in metadata.as_object().unwrap() {
         candidate[key] = field.clone();
     }
-    if crate::checked_run_result::scope(&candidate).is_some() {
-        use crate::checked_run_result::{admit, repository, requires_checked, REPOSITORY};
-        candidate["checked_review_gap"] = Value::Null;
-        admit(&mut candidate, &args["card"], &pre_isolate_cwd);
-        if !requires_checked(&value)
-            && candidate[REPOSITORY].is_string()
-            && value["cwd"]
+    use crate::checked_run_result::{admit_with_repository, requires_checked, scope, REPOSITORY};
+    let was_enrolled = requires_checked(&value);
+    let is_scoped = scope(&candidate).is_some();
+    if was_enrolled || is_scoped {
+        let destination = resolve_repository(&args["card"], &pre_isolate_cwd);
+        let same = if was_enrolled {
+            value[REPOSITORY]
                 .as_str()
-                .and_then(|cwd| repository(&args["card"], Path::new(cwd)))
-                .as_deref()
-                != candidate[REPOSITORY].as_str()
-        {
+                .is_some_and(|original| destination.as_deref() == Some(original))
+        } else {
+            value["cwd"]
+                .as_str()
+                .and_then(|cwd| resolve_repository(&Value::Null, Path::new(cwd)))
+                == destination
+        };
+        if !same {
             return Err(crate::placement::parameter(
                 "review repository changed between attempts",
             ));
         }
-        for key in [REPOSITORY, "checked_review_paths", "checked_review_gap"] {
-            metadata[key] = candidate[key].clone();
+        if is_scoped {
+            candidate["checked_review_gap"] = Value::Null;
+            admit_with_repository(&mut candidate, &pre_isolate_cwd, || destination);
+            for key in [REPOSITORY, "checked_review_paths", "checked_review_gap"] {
+                metadata[key] = candidate[key].clone();
+            }
         }
     }
     let checkout = crate::cli_review::isolate(

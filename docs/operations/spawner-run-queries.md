@@ -60,3 +60,22 @@ descriptor. Unsupported permission models hold owner authorization. Retry a
 signature-verifier availability error. An invalid assertion requires a fresh
 valid request. The checked answer has one unquoted HEAD field. Its verdict
 and head are verified again after redaction and on owner read-back.
+
+## Split-review item credit
+
+Pinned patch measurement reports item ownership per changed entry, including
+both names in a rename chain. Ambiguous entries retain their candidate item
+keys for attribution. The planner keeps its range-wide fallback grouping when
+it cannot group the full comparison by item.
+
+A configured split-review supervisor submits per-item decisions after it
+seals the roster and ownership record. Credit uses the assignments selected
+by the split join, including verified replacements and compatible prior-head
+results. The generation records pinned contract-reader edges and explicit
+holds for unresolved items. Fully covered items can be delivered independently.
+
+The Rust outbox uses the exact Keeper round and head and preserves the
+immutable request on retry. See the [checked owner wire](#checked-review-owner-wire)
+for remote artifact retrieval. Follow the
+[split-review receipt read-back](../keeper-operations.md#split-review-receipt-read-back)
+to verify the stored outcome.

@@ -18,7 +18,9 @@ pub(super) async fn requests(
     loop {
         let chunk = stdin.fill_buf().await?;
         if chunk.is_empty() {
-            socket.write_all(&buffer).await?;
+            if !buffer.is_empty() {
+                dispatch(&buffer, &mut initialized, socket, &replies).await?;
+            }
             return Ok(());
         }
         let newline = chunk.iter().position(|byte| *byte == b'\n');
@@ -38,22 +40,29 @@ pub(super) async fn requests(
             continue;
         }
         if !bypass {
-            let mut reply = None;
-            if let Ok(message) = serde_json::from_slice::<Value>(&buffer) {
-                initialized |= message["method"] == "notifications/initialized";
-                reply = checked_response(message, initialized).await;
-            }
-            if let Some(reply) = reply {
-                let mut bytes = serde_json::to_vec(&reply)?;
-                bytes.push(b'\n');
-                replies.send(bytes).await.map_err(std::io::Error::other)?;
-            } else {
-                socket.write_all(&buffer).await?;
-            }
+            dispatch(&buffer, &mut initialized, socket, &replies).await?;
             buffer.clear();
         }
         bypass = false;
     }
+}
+
+/// Intercept a complete scoped message, preserving the bytes of ordinary traffic.
+async fn dispatch(
+    bytes: &[u8],
+    initialized: &mut bool,
+    socket: &mut (impl AsyncWrite + Unpin),
+    replies: &mpsc::Sender<Vec<u8>>,
+) -> std::io::Result<()> {
+    if let Ok(message) = serde_json::from_slice::<Value>(bytes) {
+        *initialized |= message["method"] == "notifications/initialized";
+        if let Some(reply) = checked_response(message, *initialized).await {
+            let mut reply = serde_json::to_vec(&reply)?;
+            reply.push(b'\n');
+            return replies.send(reply).await.map_err(std::io::Error::other);
+        }
+    }
+    socket.write_all(bytes).await
 }
 
 async fn checked_response(message: Value, initialized: bool) -> Option<Value> {
@@ -97,6 +106,33 @@ async fn checked_response(message: Value, initialized: bool) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bypass a large ordinary request without losing bytes or skipping the next checked call.
+    #[tokio::test]
+    async fn oversized_request_is_forwarded_before_checked_calls_including_eof() {
+        let ordinary = json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"padding":"x".repeat(MAX_REQUEST)}});
+        let initialized = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+        let forwarded = format!("{ordinary}\n{initialized}\n");
+        let call = |id| {
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+                "name":"plangraph_agent_result","arguments":{"run_id":"run-demo","checked_item":"demo:CHECKED"}
+            }})
+        };
+        let input = format!("{forwarded}{}\n{}", call(2), call(3));
+        let mut output = Vec::new();
+        let (send, mut replies) = mpsc::channel(2);
+        requests(input.as_bytes(), &mut output, send).await.unwrap();
+        assert_eq!(output, forwarded.as_bytes());
+        for id in [2, 3] {
+            let reply: Value = serde_json::from_slice(&replies.recv().await.unwrap()).unwrap();
+            assert_eq!(reply["id"], id);
+            assert_eq!(
+                reply["result"]["content"][0]["text"],
+                "invalid checked review scope"
+            );
+        }
+        assert!(replies.recv().await.is_none());
+    }
 
     #[tokio::test]
     async fn checked_calls_require_initialization_complete_scope_and_private_broker() {

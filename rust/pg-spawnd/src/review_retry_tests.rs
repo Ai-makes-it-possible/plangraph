@@ -1,68 +1,11 @@
 use super::*;
 use pg_worker_core::run::record::new_run_id;
 
-/// The actual retry advance must refuse a launch rooted in a different repository.
-#[test]
-fn checked_retry_refuses_a_changed_repository_before_mutation() {
-    let root = tempfile::tempdir().unwrap();
-    let checkout = root.path().join("other");
-    std::fs::create_dir(&checkout).unwrap();
-    assert!(pg_worker_core::git_test_support::command(&checkout)
-        .args(["init", "-q"])
-        .status()
-        .unwrap()
-        .success());
-    let run = new_run_id();
-    let previous = json!({"id":"primary","harness":"opencode"});
-    let leg = json!({"id":"fixture-fallback","harness":"opencode"});
-    let mut record = runs::create(
-        root.path(),
-        &run,
-        "fixture",
-        json!({
-            "role":"review","cwd":root.path(),"checked_review_repository":"original",
-            "checked_review_result":{"version":1,"attempt":1},"checked_review_gap":"fixture",
-            "attempts":[{"leg":previous,"status":"failed"}]
-        }),
-        Status::Failed,
-    )
-    .ok()
-    .unwrap();
-    let before = record.to_value();
-    let launch = crate::launch::LaunchSpec {
-        argv: vec!["fixture".into()],
-        cwd: checkout,
-        env: Default::default(),
-        stdin: None,
-        prompt: None,
-        events: None,
-        warnings: None,
-        max_request_tokens: None,
-        split_inline_diff: false,
-    };
-    let result = advance(
-        &mut record,
-        json!({"card":{}}).as_object().unwrap().clone(),
-        &previous,
-        1,
-        leg,
-        (new_job_id(), launch.into(), None, None),
-        None,
-        None,
-        &mut None,
-    );
-    let error = result
-        .err()
-        .expect("changed repository must stop the retry");
-    assert_eq!(
-        error.into_error_data().message,
-        "review repository changed between attempts"
-    );
-    assert_eq!(record.to_value(), before);
-}
+#[path = "review_retry_repository_tests.rs"]
+mod repository_tests;
 
 #[test]
-fn retries_admit_a_deferred_mimo_after_the_last_non_mimo_attempt() {
+fn retry_reaches_mimo_when_other_legs_are_spent() {
     let state = tempfile::tempdir().unwrap();
     let first = json!({"id":"primary"});
     let mimo = json!({"id":"mimo","model":"mimo-v2.6-pro"});
@@ -209,6 +152,7 @@ fn non_cli_fallthrough_clears_previous_diff_binding() {
         None,
         None,
         &mut None,
+        crate::checked_run_result::repository,
     )
     .is_ok());
     let saved = crate::records::read_record(state.path(), &json!(run_id))
@@ -222,7 +166,7 @@ fn non_cli_fallthrough_clears_previous_diff_binding() {
 
 /// A retry into a leg that has no free seat skips that leg and starts nothing there.
 #[test]
-fn a_retry_into_a_saturated_leg_is_skipped_and_a_free_leg_keeps_its_slot_on_the_record() {
+fn a_retry_into_a_saturated_leg_is_skipped_without_taking_its_slot() {
     let state = tempfile::tempdir().unwrap();
     let hydrogen =
         json!({"id":"agy-gemini-4-hydrogen-high","harness":"agy","model":"gemini-4-hydrogen-high"});
@@ -334,6 +278,7 @@ fn advance_with_slot(break_save: bool) -> (tempfile::TempDir, Value, bool) {
         None,
         slot,
         &mut None,
+        crate::checked_run_result::repository,
     )
     .is_ok();
     if advanced {
@@ -348,10 +293,13 @@ fn advance_with_slot(break_save: bool) -> (tempfile::TempDir, Value, bool) {
         assert!(saved["checked_review_gap"].is_null());
         assert_eq!(saved["attempts"].as_array().unwrap().len(), 2);
     } else {
+        let restored = record.to_value();
+        assert_eq!(restored["plan"]["seat_coverage"], json!([coverage]));
         assert_eq!(
-            record.to_value()["plan"]["seat_coverage"],
-            json!([coverage])
+            restored["checked_review_result"],
+            json!({"version":1,"attempt":1})
         );
+        assert_eq!(restored["checked_review_gap"], "fixture");
     }
     let held = slot_file.exists();
     (state, json!(held), advanced)

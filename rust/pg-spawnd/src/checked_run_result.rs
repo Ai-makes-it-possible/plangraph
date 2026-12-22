@@ -37,18 +37,36 @@ fn common_dir(checkout: &Path) -> Option<PathBuf> {
 
 /// Identify the registered repository from the admitted checkout; a card can narrow the lookup.
 pub(crate) fn repository(card: &Value, checkout: &Path) -> Option<String> {
+    repository_in(card, checkout, &crate::prompt::repos())
+}
+
+/// Match an admitted checkout against one explicit registry.
+pub(crate) fn repository_in(
+    card: &Value,
+    checkout: &Path,
+    repos: &std::collections::BTreeMap<String, pg_worker_core::hosts::RepoEntry>,
+) -> Option<String> {
     let observed = common_dir(checkout)?;
     let requested = card["diff_ref"]["repo_id"].as_str();
-    let mut matching = crate::prompt::repos().into_iter().filter(|(id, entry)| {
-        requested.is_none_or(|requested| requested == id)
+    let mut matching = repos.iter().filter(|(id, entry)| {
+        requested.is_none_or(|requested| requested == id.as_str())
             && common_dir(Path::new(&entry.root)).as_ref() == Some(&observed)
     });
     let (repository, _) = matching.next()?;
-    matching.next().is_none().then_some(repository)
+    matching.next().is_none().then(|| repository.clone())
 }
 
 /// Enroll the local result producer when admission has pinned a repository and review scope.
 pub(crate) fn admit(record: &mut Value, card: &Value, checkout: &Path) {
+    admit_with_repository(record, checkout, || repository(card, checkout));
+}
+
+/// Enroll against the repository observed by the attempt's admission check.
+pub(crate) fn admit_with_repository(
+    record: &mut Value,
+    checkout: &Path,
+    repository: impl FnOnce() -> Option<String>,
+) {
     if scope(record).is_none()
         && (record["review_binding"].is_object() || record["review_group"].is_object())
     {
@@ -65,7 +83,7 @@ pub(crate) fn admit(record: &mut Value, card: &Value, checkout: &Path) {
                     .collect()
             },
         );
-        if let Some(repository) = repository(card, checkout) {
+        if let Some(repository) = repository() {
             record[REPOSITORY] = json!(repository);
             record["checked_review_paths"] = json!(paths);
         } else {
@@ -82,14 +100,6 @@ pub(crate) fn requires_checked(record: &Value) -> bool {
             record["checked_review_gap"].as_str(),
             Some("repository_unverified" | "scope_unverified")
         )
-}
-
-/// Verify that an admitted review retry still has the original registered repository.
-pub(crate) fn same_repository(record: &Value, card: &Value, checkout: &Path) -> bool {
-    !requires_checked(record)
-        || record[REPOSITORY]
-            .as_str()
-            .is_some_and(|original| repository(card, checkout).as_deref() == Some(original))
 }
 
 /// Bind either the measured split part or the fully verified CLI comparison.

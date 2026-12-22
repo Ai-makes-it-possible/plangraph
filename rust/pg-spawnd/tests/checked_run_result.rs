@@ -16,6 +16,9 @@ mod checked_client;
 #[cfg(unix)]
 mod common;
 #[cfg(unix)]
+#[path = "../../test_support/review_registry.rs"]
+mod review_registry;
+#[cfg(unix)]
 #[path = "common/checked_run_result_route.rs"]
 mod route;
 
