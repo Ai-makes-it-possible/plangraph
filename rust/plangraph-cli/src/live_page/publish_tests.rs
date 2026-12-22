@@ -52,17 +52,26 @@ fn publish_copies_assets_and_preserves_the_page_inode() {
     let cfg = fixture(root.path());
     let input = root.path().join("staged.html");
     let served = cfg.out.join("plan-cdn.html");
-    let page = format!(
-        "<html>{} {}</html>",
-        GRAPH_LIBRARIES[0].url, GRAPH_LIBRARIES[1].url
+    let tags =
+        GRAPH_LIBRARIES.map(|library| format!(r#"<script defer src="{}"></script>"#, library.url));
+    let snapshot = format!(
+        r#"<script type="application/json">{{"title":"{}"}}</script>"#,
+        GRAPH_LIBRARIES[0].url
     );
+    let page = format!("<html><head>{}{}</head>{snapshot}</html>", tags[0], tags[1]);
     fs::write(&input, &page).unwrap();
     fs::write(&served, "previous bytes").unwrap();
     let existing = fs::File::open(&served).unwrap();
 
     assert_eq!(publish(&cfg, &input, false).unwrap(), None);
     assert_eq!(fs::read_to_string(&served).unwrap(), page);
+    assert!(!cfg.out.join("lib").exists());
+
+    assert_eq!(publish(&cfg, &input, true).unwrap(), None);
+    let text = fs::read_to_string(&served).unwrap();
     for library in GRAPH_LIBRARIES {
+        let hash = format!("{:x}", Sha256::digest(library.file.as_bytes()));
+        assert!(text.contains(&format!("lib/{}?v={}", library.file, &hash[..12])));
         for file in [library.file, library.licence] {
             assert_eq!(
                 fs::read_to_string(cfg.out.join("lib").join(file)).unwrap(),
@@ -70,20 +79,13 @@ fn publish_copies_assets_and_preserves_the_page_inode() {
             );
         }
     }
-
-    assert_eq!(publish(&cfg, &input, true).unwrap(), None);
-    let text = fs::read_to_string(&served).unwrap();
-    for library in GRAPH_LIBRARIES {
-        let hash = format!("{:x}", Sha256::digest(library.file.as_bytes()));
-        assert!(text.contains(&format!("lib/{}?v={}", library.file, &hash[..12])));
-        assert!(!text.contains(library.url));
-    }
+    assert!(text.contains(&snapshot));
     use std::io::Read;
     let mut original = String::new();
     (&existing).read_to_string(&mut original).unwrap();
     assert_eq!(original, text);
 
-    let duplicate = page.replace("</html>", &format!(" {}</html>", GRAPH_LIBRARIES[0].url));
+    let duplicate = page.replace("</head>", &format!("{}</head>", tags[0]));
     fs::write(&input, &duplicate).unwrap();
     assert!(publish(&cfg, &input, true).unwrap().is_some());
     assert_eq!(fs::read_to_string(&served).unwrap(), duplicate);
@@ -91,6 +93,55 @@ fn publish_copies_assets_and_preserves_the_page_inode() {
         fs::write(&input, invalid).unwrap();
         assert!(publish(&cfg, &input, true).is_err());
         assert_eq!(fs::read_to_string(&served).unwrap(), duplicate);
+    }
+}
+
+/// Refuse symlinks at each protected path and leave the served bytes intact.
+#[cfg(unix)]
+#[test]
+fn publish_refuses_symlinked_library_directory_asset_and_page() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let cfg = fixture(root.path());
+    let input = root.path().join("staged.html");
+    let served = cfg.out.join("plan-cdn.html");
+    let lib = cfg.out.join("lib");
+    let vendor = cfg.export().join("vendor");
+    fs::write(
+        &input,
+        format!(
+            "<html><head>{}</head></html>",
+            GRAPH_LIBRARIES
+                .map(|library| format!(r#"<script defer src="{}"></script>"#, library.url))
+                .join("")
+        ),
+    )
+    .unwrap();
+    symlink(&vendor, &lib).unwrap();
+    assert!(publish(&cfg, &input, true)
+        .unwrap_err()
+        .to_string()
+        .contains("regular directory"));
+    assert!(publish(&cfg, &input, false).is_ok());
+    let previous = fs::read(&served).unwrap();
+    fs::remove_file(&lib).unwrap();
+    let library = &GRAPH_LIBRARIES[0];
+    let asset = vendor.join(library.file);
+    fs::remove_file(&asset).unwrap();
+    symlink(vendor.join(library.licence), &asset).unwrap();
+    assert!(publish(&cfg, &input, true)
+        .unwrap_err()
+        .to_string()
+        .contains("regular file"));
+    assert_eq!(fs::read(&served).unwrap(), previous);
+    fs::remove_file(&asset).unwrap();
+    fs::write(asset, "asset").unwrap();
+    let target = root.path().join("page-target");
+    fs::rename(&served, &target).unwrap();
+    symlink(&target, &served).unwrap();
+    for local in [false, true] {
+        assert!(publish(&cfg, &input, local).is_err());
+        assert_eq!(fs::read(&target).unwrap(), previous);
     }
 }
 

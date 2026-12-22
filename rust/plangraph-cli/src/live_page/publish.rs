@@ -16,6 +16,29 @@ pub(super) fn publish(cfg: &Config, page: &Path, local: bool) -> io::Result<Opti
         return Err(io::Error::other("rendered page is empty or incomplete"));
     }
     let _lock = crate::atomic::lock(&cfg.state)?;
+    let served = cfg.out.join("plan-cdn.html");
+    crate::atomic::regular(&served)?;
+    let rewrite = local
+        && GRAPH_LIBRARIES
+            .iter()
+            .all(|library| html.matches(&library.cdn_tag()).count() == 1);
+    if rewrite {
+        install_libraries(cfg, &mut html)?;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(served)?.write_all(html.as_bytes())?;
+    Ok((local && !rewrite)
+        .then_some("pinned CDN script tags did not each occur once; published the page unchanged"))
+}
+
+/// Stage the complete local library set before replacing any served asset.
+fn install_libraries(cfg: &Config, html: &mut String) -> io::Result<()> {
     let source = cfg.export().join("vendor");
     let lib = cfg.out.join("lib");
     match fs::symlink_metadata(&lib) {
@@ -24,10 +47,6 @@ pub(super) fn publish(cfg: &Config, page: &Path, local: bool) -> io::Result<Opti
         Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&lib)?,
         Err(error) => return Err(error),
     }
-    let rewrite = local
-        && GRAPH_LIBRARIES
-            .iter()
-            .all(|library| html.matches(library.url).count() == 1);
     let mut staged = Vec::new();
     for library in GRAPH_LIBRARIES {
         for name in [library.file, library.licence] {
@@ -39,9 +58,11 @@ pub(super) fn publish(cfg: &Config, page: &Path, local: bool) -> io::Result<Opti
                 ));
             }
             let bytes = fs::read(original)?;
-            if rewrite && name == library.file {
+            if name == library.file {
                 let digest = format!("{:x}", Sha256::digest(&bytes));
-                html = html.replacen(library.url, &format!("lib/{name}?v={}", &digest[..12]), 1);
+                let tag = library.cdn_tag();
+                let local = tag.replace(library.url, &format!("lib/{name}?v={}", &digest[..12]));
+                *html = html.replacen(&tag, &local, 1);
             }
             let mut file = tempfile::NamedTempFile::new_in(&lib)?;
             file.write_all(&bytes)?;
@@ -49,21 +70,10 @@ pub(super) fn publish(cfg: &Config, page: &Path, local: bool) -> io::Result<Opti
             staged.push((file, lib.join(name)));
         }
     }
-    let served = cfg.out.join("plan-cdn.html");
-    crate::atomic::regular(&served)?;
     for (file, destination) in staged {
         file.persist(destination).map_err(|error| error.error)?;
     }
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    options.open(served)?.write_all(html.as_bytes())?;
-    Ok((local && !rewrite)
-        .then_some("pinned CDN URLs did not each occur once; published the page unchanged"))
+    Ok(())
 }
 
 #[cfg(test)]
