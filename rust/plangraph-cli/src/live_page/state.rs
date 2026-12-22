@@ -78,6 +78,8 @@ impl State {
         }
         if !stalled {
             self.behind_since = None;
+            self.stuck_incident = None;
+            self.stuck_command = None;
         } else if self.behind_since.is_none_or(|since| since > now) {
             self.behind_since = Some(now);
         }
@@ -234,13 +236,10 @@ fn alarm(
     current: &str,
     now: f64,
 ) -> io::Result<()> {
-    if !state
-        .behind_since
-        .is_some_and(|since| now - since > 86_400.)
-    {
+    let Some(since) = state.behind_since.filter(|since| now - since > 86_400.) else {
         return Ok(());
-    }
-    let message = format!("plangraph live page follow is stuck on {current} for more than 24 hours without a fresh caught-up comparison with origin/{BRANCH}");
+    };
+    let message = format!("plangraph live page follow is stuck on {current} for more than 24 hours without a fresh caught-up comparison with origin/{BRANCH} (stall began at Unix time {since})");
     if state.stuck_incident.as_deref() != Some(current) && runner.incident(&message) {
         state.stuck_incident = Some(current.to_owned());
         state.save(&cfg.state)?;

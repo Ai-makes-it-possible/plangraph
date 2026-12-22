@@ -97,6 +97,7 @@ struct Fake {
     rows: BTreeMap<String, Value>,
     incident_results: RefCell<Vec<bool>>,
     incident_tries: RefCell<usize>,
+    incident_messages: RefCell<Vec<String>>,
     alert_results: RefCell<Vec<bool>>,
     alert_tries: RefCell<usize>,
 }
@@ -112,6 +113,7 @@ impl Fake {
             rows,
             incident_results: RefCell::new(Vec::new()),
             incident_tries: RefCell::new(0),
+            incident_messages: RefCell::new(Vec::new()),
             alert_results: RefCell::new(Vec::new()),
             alert_tries: RefCell::new(0),
         }
@@ -141,8 +143,9 @@ impl Effects for Fake {
         self.counts.borrow_mut().push(format!("api {sha}"));
         self.rows.get(sha).cloned()
     }
-    fn incident(&self, _message: &str) -> bool {
+    fn incident(&self, message: &str) -> bool {
         *self.incident_tries.borrow_mut() += 1;
+        self.incident_messages.borrow_mut().push(message.to_owned());
         self.incident_results.borrow_mut().pop().unwrap_or(true)
     }
     fn alert(&self, _message: &str) -> bool {
@@ -177,7 +180,7 @@ fn follows_first_green_parent_once_by_exact_sha() {
 }
 
 #[test]
-fn legacy_state_stuck_alarm_retries_only_failed_delivery() {
+fn legacy_state_stuck_alarm_retries_and_rearms_on_same_head() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = config(dir.path());
     cfg.alert_cmd.push("placeholder".into());
@@ -188,7 +191,7 @@ fn legacy_state_stuck_alarm_retries_only_failed_delivery() {
         format!(r#"{{"green_sha":"{CURRENT}","green_since":100,"alerted":null}}"#),
     )
     .unwrap();
-    let fake = Fake::new(BTreeMap::new());
+    let mut fake = Fake::new(BTreeMap::new());
     fake.incident_results.replace(vec![true, false]);
     fake.alert_results.replace(vec![true, false]);
     for now in [86_500., 172_901., 173_202., 173_503.] {
@@ -200,6 +203,19 @@ fn legacy_state_stuck_alarm_retries_only_failed_delivery() {
     assert_eq!(saved.green_since, Some(100.));
     assert_eq!(saved.stuck_incident.as_deref(), Some(CURRENT));
     assert_eq!(saved.stuck_command.as_deref(), Some(CURRENT));
+
+    fake.tip = CURRENT;
+    follow(&cfg, &fake, 173_504.).unwrap();
+    fake.tip = TIP;
+    for now in [173_505., 259_906., 259_907.] {
+        follow(&cfg, &fake, now).unwrap();
+    }
+    assert_eq!(*fake.incident_tries.borrow(), 3);
+    assert_eq!(*fake.alert_tries.borrow(), 3);
+    let messages = fake.incident_messages.borrow();
+    assert_eq!(messages[0], messages[1]);
+    assert!(messages[0].ends_with("(stall began at Unix time 86500)"));
+    assert!(messages[2].ends_with("(stall began at Unix time 173505)"));
 }
 
 #[test]

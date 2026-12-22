@@ -179,7 +179,7 @@ fn live_page_cli_reports_failed_incident_delivery() {
         json!({"followed_head":head, "behind_since":1}).to_string(),
     )
     .unwrap();
-    let message = format!("plangraph live page follow is stuck on {head} for more than 24 hours without a fresh caught-up comparison with origin/main");
+    let message = format!("plangraph live page follow is stuck on {head} for more than 24 hours without a fresh caught-up comparison with origin/main (stall began at Unix time 1)");
     for alert in [None, Some("false")] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         let run = deployment(command.arg("live-page").arg("follow"), root)
