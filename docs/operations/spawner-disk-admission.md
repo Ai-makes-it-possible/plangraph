@@ -275,32 +275,21 @@ observed exceed the cap.
 ### Cargo target size
 
 A start never walks a target. `pg-spawnd host cargo-size <target>` answers from
-`<target>.plangraph-size.json` and writes the age of that measurement on stderr.
-A measurement older than 10 minutes starts
-`pg-spawnd host cargo-size-record <target>` in the background and still answers. Without a
-measurement the command starts the recorder, refuses with `disk_low: cargo
-target size of <target> is not measured yet; a background measurement is
-running` and exits 75, so a native writer is queued. A recorder that cannot
-start, a record that cannot be written and a walk that failed are reported as
-errors, also when an older value exists. A replaced target directory has no measurement. One walk per
-target runs at a time. The runtime monitor lets a running writer continue on exit
-code 75 only.
+the measurement stored in the account's state folder under `cargo-size/` and
+writes its age on stderr. A measurement that is missing, older than an hour or of
+a replaced directory counts as unmeasured: the command answers 0, names the
+target unmeasured on stderr, and the disk floor alone decides the start.
+
+The disk hygiene pass stores every Cargo target it measures, every 30 minutes,
+and the post-run and pre-push reclaim store what they leave. A decision therefore
+lags the real size of a target by the age of its measurement, also for a running
+writer; the 2 GiB free-space stop stays live.
 
 A stored measurement admits or refuses; it never deletes. While the target is
-leased exclusively, only a walk made during the call answers, and the launcher
-takes one before it trims and again after pruning. A target too slow to walk is
-left for `pg-disk-hygiene` to reclaim. Every answer of the command comes within
-10 s. A missing, slow or failing `pg-spawnd` is a `disk_low:` refusal in
-admission, the runtime monitor and the pre-push trim.
-
-A writer start passes the disk floor before it reads any cache: the low-space
-cleanup runs once at most, a floor still unmet raises the floor alarm, and the
-cap binds only after the floor is met. The cleanup reads no size, so a disk too
-full to store a measurement is still reclaimed.
-
-`pg-disk-hygiene` records the shared targets and their pool slots after its
-report, every 30 minutes, and gives the walk up at the pass deadline. A decision
-can therefore lag the real size of a target by the age of its measurement.
+leased exclusively, only a walk made during the call answers. A target too slow
+to walk is left for `pg-disk-hygiene` to reclaim. Every answer of the command
+comes within 10 s. A missing, slow or failing `pg-spawnd` is a `disk_low:`
+refusal in admission, the runtime monitor and the pre-push trim.
 [Stored measurement](../../rust/worker-core/src/cargo_size.rs),
 [tests](../../rust/worker-core/src/cargo_size_tests.rs).
 

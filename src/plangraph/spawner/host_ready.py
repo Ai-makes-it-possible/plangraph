@@ -327,7 +327,6 @@ def _prune_and_reclaim(target, cap):
     for root in BUILD_ROOTS:   # refuse before any build root is pruned
         if (target / root).is_symlink():
             raise ValueError(f'{target / root} is a symbolic link; build root not pruned')
-    cargo_target_size_gb(target)
     prune_cli_tests(target)
     prune_builds(target, POLICY_BIN_ROOT, CLI_TESTS_KEEP)
     if target.exists() and cargo_target_size_gb(target) >= cap:
@@ -470,8 +469,6 @@ def local_disk_admission(worktree, service, role='implement', movable=False, *, 
         raise as_spawn_refused(exc) from None
     placement_out = CARGO_ADMISSION.get()
     token = None
-    if role not in NO_BUILD_ROLES and (refused := local_disk_admission(worktree, service, NO_BUILD_ROLES[0], movable, native=native))[1]:
-        return refused
     try:
         floor = float(os.environ.get('PLANGRAPH_DISK_FLOOR_GB', '5'))
         cap = cargo_target_cap_gb()
@@ -498,7 +495,7 @@ def local_disk_admission(worktree, service, role='implement', movable=False, *, 
                     return None, measured + '; cleanup unavailable for a symlinked target'
                 try:
                     reclaim_cargo_target(target, cap, worktree)
-                except (BlockingIOError, PermissionError):
+                except OSError:
                     return None, measured + '; busy or cleanup unavailable'
         if building and not os.environ.get(BUILD_MOUNTS):
             # The legacy caches and the pool slots stay under the same cap.
@@ -622,7 +619,7 @@ def running_disk_refusal(worktree, role='implement'):
             return f'cargo_target_cap: measured {size:.2f} GB in {target}, cap {cap:g} GB' + lease_holders_note(target)
     except (OSError, ValueError, TypeError, KeyError) as error:
         if str(error).startswith('disk_low:'):
-            return None if getattr(error.__cause__, 'returncode', None) == 75 else str(error)
+            return str(error)
         return 'disk_low: runtime measurement or configuration unavailable'
     return None
 

@@ -17,7 +17,9 @@
         "rust/worker-core/src/cargo_size_tests.rs",
         "rust/worker-core/src/lib.rs",
         "rust/worker-core/src/disk_watermark.rs",
-        "rust/worker-core/src/bin/pg-disk-hygiene.rs",
+        "rust/worker-core/src/disk_runtime.rs",
+        "rust/worker-core/src/disk_runtime_tests.rs",
+        "rust/worker-core/src/disk_runtime_post_run_tests.rs",
         "rust/worker-core/src/worktree_disk_tests.rs",
         "rust/worker-core/src/worktree_disk_cap_tests.rs",
         "rust/pg-spawnd/src/host_tools.rs",
@@ -33,10 +35,8 @@
       ],
       "exports": [
         "cargo_size::size",
-        "cargo_size::record",
-        "cargo_size::record_shared",
-        "pg-spawnd host cargo-size",
-        "pg-spawnd host cargo-size-record"
+        "cargo_size::store",
+        "pg-spawnd host cargo-size"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt",

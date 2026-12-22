@@ -1,14 +1,16 @@
 path	write	budget	entry points	new or changed
-rust/worker-core/src/cargo_size.rs	write	450	size, record, record_shared, record_pools, spawn_detached, walk	new
-rust/worker-core/src/cargo_size_tests.rs	write	360	stored measurement, deletion and single-flight fixtures	new
+rust/worker-core/src/cargo_size.rs	write	450	size, store, walk	new
+rust/worker-core/src/cargo_size_tests.rs	write	360	stored measurement, deletion walk and hygiene store fixtures	new
 rust/worker-core/src/lib.rs	write	212	module declaration	changed
-rust/worker-core/src/disk_watermark.rs	write	420	allocated uses the shared walk	changed
-rust/worker-core/src/bin/pg-disk-hygiene.rs	write	792	run calls record_shared after the report	changed
-rust/worker-core/src/worktree_disk_tests.rs	write	430	Python bridge uses the built pg-spawnd and takes a setup	changed
-rust/worker-core/src/worktree_disk_cap_tests.rs	write	180	admission below the disk floor cleans once and raises the alarm	changed
-rust/pg-spawnd/src/host_tools.rs	write	320	host cargo-size and cargo-size-record	changed
-rust/pg-spawnd/tests/host_tools.rs	write	470	a start reads the stored size; a deletion walk keeps the limit	changed
-src/plangraph/spawner/host_ready.py	write	772	cargo_target_size_gb calls the Rust command; disk floor pass before any reading; the monitor goes by the exit code	changed
+rust/worker-core/src/disk_watermark.rs	write	420	allocated uses the shared walk; measured Cargo targets are stored	changed
+rust/worker-core/src/disk_runtime.rs	write	636	the reclaim of an admitted target stores what it leaves	changed
+rust/worker-core/src/disk_runtime_tests.rs	write	823	call sites pass no state	changed
+rust/worker-core/src/disk_runtime_post_run_tests.rs	write	106	the post-run measurement is stored	changed
+rust/worker-core/src/worktree_disk_tests.rs	write	431	Python bridge uses the built pg-spawnd and takes a setup	changed
+rust/worker-core/src/worktree_disk_cap_tests.rs	write	180	both caps, one cleanup and the alarm below the disk floor	changed
+rust/pg-spawnd/src/host_tools.rs	write	320	host cargo-size	changed
+rust/pg-spawnd/tests/host_tools.rs	write	470	a probe reads the stored size; only a trim lease walks	changed
+src/plangraph/spawner/host_ready.py	write	772	cargo_target_size_gb calls the Rust command	changed
 tests/test_spawner_overflow_caps.py	write	770	walk cases moved to Rust	changed
 tests/test_preflight_policy_prebuild.py	write	196	walk case moved to Rust	changed
 docs/operations/spawner-disk-admission.md	write	365	Cargo target size contract	changed

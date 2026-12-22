@@ -40,9 +40,12 @@ fn cap_cleanup_ignores_dead_records_and_ps_marks_dead_running_record_stale() {
         "timed_out,stalled"
     };
     let root = tempfile::tempdir().unwrap();
-    measured_target(root.path());
+    measured_cache(root.path(), "target");
+    measured_cache(root.path(), "target-pool/slot-1");
     let result = admit_over_cap(root.path(), &[], statuses);
     assert_eq!(result["reclaimed"], true);
+    // The extra caches stay under the same cap.
+    assert!(!root.path().join("target-pool/slot-1").exists());
     assert!(result["refusal"].is_null(), "{result}");
     let running = result["runs"]
         .as_array()
@@ -56,12 +59,13 @@ fn cap_cleanup_ignores_dead_records_and_ps_marks_dead_running_record_stale() {
     }
 }
 
-/// A start reads the stored size, so the over-cap target is measured before it.
-fn measured_target(root: &Path) {
-    let target = root.join("target");
-    fs::create_dir(&target).unwrap();
-    fs::write(target.join("artifact"), [b'x'; 4096]).unwrap();
-    crate::cargo_size::record(&target).unwrap();
+/// A start reads the stored size, so an over-cap cache is measured before it.
+fn measured_cache(root: &Path, name: &str) {
+    let cache = root.join(name);
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join("artifact"), [b'x'; 4096]).unwrap();
+    let now = std::time::SystemTime::now();
+    crate::cargo_size::store(&root.join("state"), &cache, 4096, now).unwrap();
 }
 
 /// One admission with dead runs of `statuses`, a cap below the target and 41 GB free.
@@ -95,46 +99,35 @@ print(json.dumps(dict(runs=service.ps()['runs'], refusal=h.local_disk_refusal(ro
 
 #[test]
 fn an_admission_below_the_floor_cleans_once_and_raises_the_alarm() {
-    // An unmeasured cache that the cleanup cannot take must not answer for the floor.
-    for unmeasured_slot in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        measured_target(root.path());
-        let checkout = root.path().join("checkout");
-        assert!(std::process::Command::new("git")
-            .args(["init", "-q"])
-            .arg(&checkout)
-            .status()
-            .unwrap()
-            .success());
-        let slot = root.path().join("target-pool/slot-1");
-        let _building = unmeasured_slot.then(|| {
-            fs::create_dir_all(&slot).unwrap();
-            crate::cargo_cache::try_shared_lease(&slot)
-                .unwrap()
-                .unwrap()
-        });
-        let trace = root.path().join("git-trace");
+    let root = tempfile::tempdir().unwrap();
+    measured_cache(root.path(), "target");
+    let checkout = root.path().join("checkout");
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(&checkout)
+        .status()
+        .unwrap()
+        .success());
+    let trace = root.path().join("git-trace");
 
-        let result = admit_over_cap(
-            root.path(),
-            &[
-                ("PLANGRAPH_DISK_FLOOR_GB", "100"),
-                ("PLANGRAPH_CARGO_CLEANUP_WAIT_S", "0"),
-                ("GIT_TRACE", trace.to_str().unwrap()),
-            ],
-            "timed_out",
-        );
+    let result = admit_over_cap(
+        root.path(),
+        &[
+            ("PLANGRAPH_DISK_FLOOR_GB", "100"),
+            ("GIT_TRACE", trace.to_str().unwrap()),
+        ],
+        "timed_out",
+    );
 
-        assert_eq!(
-            result["refusal"], "disk_low: free 41.00 GB, floor 100 GB",
-            "{result}"
-        );
-        assert!(root.path().join("state/disk-hygiene.json").is_file());
-        // Each cleanup lists the checkout's worktrees once.
-        let cleanups = fs::read_to_string(&trace)
-            .unwrap()
-            .matches("built-in: git worktree list")
-            .count();
-        assert_eq!(cleanups, 1, "unmeasured slot: {unmeasured_slot}");
-    }
+    assert_eq!(
+        result["refusal"], "disk_low: free 41.00 GB, floor 100 GB",
+        "{result}"
+    );
+    assert!(root.path().join("state/disk-hygiene.json").is_file());
+    // Each cleanup lists the checkout's worktrees once.
+    let cleanups = fs::read_to_string(&trace)
+        .unwrap()
+        .matches("built-in: git worktree list")
+        .count();
+    assert_eq!(cleanups, 1);
 }

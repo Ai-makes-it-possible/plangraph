@@ -479,6 +479,8 @@ def test_disk_low_runs_cleanup_once_and_raises_floor_alarm(tmp_path, monkeypatch
     assert alarm['alarm'] is True
 
     # When cleanup raises free space >= floor, admission succeeds without refusal.
+    target.mkdir()
+    (target / 'artifact').write_text('stale build')
     def cleanup_frees(worktree, svc):
         free_values[0] = 6.0
         return True

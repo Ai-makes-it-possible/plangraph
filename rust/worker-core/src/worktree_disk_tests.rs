@@ -193,11 +193,13 @@ fn disk_test_writer_process() {
     ));
     let target = std::path::PathBuf::from(env::var("CARGO_TARGET_DIR").unwrap());
     fs::write(target.join(index), vec![0_u8; 4 * 1024 * 1024]).unwrap();
-    // The guard reads the stored size: keep it holding what every writer has written. The first
-    // sample finds no measurement and must let the writers continue.
-    thread::sleep(Duration::from_millis(1500));
+    // The guard reads the stored size: keep it holding what every writer has written.
+    let state = crate::cleanup_policy::site_state().unwrap();
     loop {
-        let _ = crate::cargo_size::record(&target);
+        if let Ok(bytes) = crate::cargo_pool_trim::pool_slot_size(&target) {
+            let now = std::time::SystemTime::now();
+            let _ = crate::cargo_size::store(&state, &target, bytes, now);
+        }
         thread::sleep(Duration::from_millis(100));
     }
 }
@@ -264,6 +266,8 @@ fn disk_bridge_at(
         .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "12")
         .env("PLANGRAPH_DISK_FLOOR_GB", "5")
         .env("XDG_CONFIG_HOME", root.join("config"))
+        // Where the stored Cargo sizes are read and written.
+        .env("PLANGRAPH_SPAWN_STATE", root.join("state"))
         .envs(env.iter().copied())
         .output()
         .unwrap();
