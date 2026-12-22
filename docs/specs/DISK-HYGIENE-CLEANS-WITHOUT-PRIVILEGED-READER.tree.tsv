@@ -29,6 +29,8 @@ rust/plangraph-cli/src/host_sync_release/publication.rs	write	yes	E2	changed
 rust/plangraph-cli/src/host_sync_release/readback.rs	write	yes	E2	changed
 rust/plangraph-cli/src/host_sync_release/refresh_main.rs	write	yes	E2	changed
 rust/plangraph-cli/src/host_sync_release/rollout.rs	write	yes	E2	changed
+rust/plangraph-cli/src/host_sync_release/rollout_handoff.rs	write	yes	E2	changed
+rust/plangraph-cli/src/host_sync_release/rollout_handoff_protocol.rs	read	yes	E2	production contract
 rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	write	yes	E2	changed
 rust/plangraph-cli/src/land/deploy_host.rs	write	yes	E2	changed
 rust/plangraph-cli/src/land/deploy_process_reader.rs	write	yes	E2	deleted
@@ -36,7 +38,9 @@ rust/plangraph-cli/src/land/mod.rs	write	yes	E2	changed
 rust/plangraph-cli/src/oversight/mod.rs	write	yes	E2	changed
 rust/plangraph-cli/src/oversight/release.rs	write	yes	E2	changed
 rust/plangraph-cli/tests/deploy_host_check.rs	read	yes	E4	production contract
+rust/plangraph-cli/tests/host_sync_release.rs	read	yes	E2	production contract
 rust/plangraph-cli/tests/host_sync_rollout/manifest_units.rs	write	yes	E2	changed
+rust/plangraph-cli/tests/host_sync_rollout/timer_canary.rs	read	yes	E2	production contract
 rust/worker-core/src/affected_scratch.rs	write	yes	E1	changed
 rust/worker-core/src/bin/pg-disk-hygiene.rs	write	yes	E1	changed
 rust/worker-core/src/bin/pg-process-cwds.rs	write	yes	E2	changed

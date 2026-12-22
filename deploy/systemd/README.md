@@ -386,6 +386,10 @@ Keep `~/.local/bin` on the landing and pre-push workers' PATH.
 The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
+When the installed candidate differs from the CLI checking the release, the
+handoff sends the requested readback scope to the digest-verified candidate.
+Full and receipted checks verify installed units. Artifact-only checks verify
+the release receipt, binaries and hooks.
 
 On Linux, host-sync publishes the process reader in `~/.local/bin` with
 disk hygiene. `host-sync --check-release` verifies its user artifact digest and

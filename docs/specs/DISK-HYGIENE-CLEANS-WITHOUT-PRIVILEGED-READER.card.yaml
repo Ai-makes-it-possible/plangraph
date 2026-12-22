@@ -5,7 +5,10 @@
       "outcome": "Preview and reclaim idle rebuildable trees with observable Linux process evidence and a per-host deletion release.",
       "read_set": [
         "deploy/systemd/pg-disk-hygiene.service",
+        "rust/plangraph-cli/src/host_sync_release/rollout_handoff_protocol.rs",
         "rust/plangraph-cli/tests/deploy_host_check.rs",
+        "rust/plangraph-cli/tests/host_sync_release.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/timer_canary.rs",
         "rust/worker-core/src/cleanup_policy.rs",
         "rust/worker-core/src/idle_targets.rs",
         "rust/worker-core/src/main_target.rs",
@@ -44,6 +47,7 @@
         "rust/plangraph-cli/src/host_sync_release/readback.rs",
         "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_handoff.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
         "rust/plangraph-cli/src/land/deploy_host.rs",
         "rust/plangraph-cli/src/land/deploy_process_reader.rs",

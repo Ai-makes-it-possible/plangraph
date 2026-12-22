@@ -2,8 +2,8 @@
 
 - plan_source. pipeline-plan-1112 and D-7461 decision D2, superseding D-7330. Batch brief SHA-256 dce824d2027b76f6238912616145b28c30cb1696777042c4c0bff14cd4b0908d
 - base commit. ab516e986cd7da1db1f6db3d9f861b31e55132c4
-- card SHA-256. e12866e0f03c209823d36d11763821d3948be9fcb9d19a153382ebabe5d572a5
-- tree SHA-256. 90241ef4faa2f0448f1def8e138a7f93d35746f4d653cbd0e509d2c1043d92c4
+- card SHA-256. 77c48976d8c7ea7f60d2ee0304d53610c43a998cf5ce381053c5fead262b2416
+- tree SHA-256. 2beaa59eee711a63894d18d9bc456ec8ecda3426446a422272721fdc7c54b899
 - evidence_after_deploy. Inspect the preview on each configured host, release deletion on that host, then observe a timer pass retaining a live tree and reclaiming positive bytes.
 
 ## Objective
@@ -21,7 +21,7 @@ Reclaim idle rebuildable trees on Linux using only the host service UID. Make th
 
 ## Verification
 
-Use isolated proc and state fixtures through the Linux pass. Cover missing records, unreadable foreign and own processes, readable cwd, exe, file and map references, fresh contents, pins, active runs, protected projects, marked temp layouts, mount filtering and the two deletion controls. Run the CLI as an unprivileged user on the real proc filesystem with a deliberately unreadable process, fixture state and dry run. Verify host release readback against the user binary.
+Use isolated proc and state fixtures through the Linux pass. Cover missing records, unreadable foreign and own processes, readable cwd, exe, file and map references, fresh contents, pins, active runs, protected projects, marked temp layouts, mount filtering and the two deletion controls. Run the CLI as an unprivileged user on the real proc filesystem with a deliberately unreadable process, fixture state and dry run. Verify host release readback against the user binary. Candidate handoff forwards the requested full, receipted or artifact-only scope to the digest-verified candidate. The retired privilege-only rollback probe has no candidate handoff. [rust/plangraph-cli/src/host_sync_release/rollout_handoff.rs::verify; rust/plangraph-cli/src/host_sync_release/readback.rs::readback_local]
 
 ## Entry points
 
@@ -42,6 +42,7 @@ Use isolated proc and state fixtures through the Linux pass. Cover missing recor
 | B6 | E4 | An otherwise valid staged-reader receipt reports the binary installed when the protocol diagnostic is false. | X6 |
 | B7 | E1 | The unprivileged CLI uses real proc to exit zero and write a non-empty preview without deleting fixture trees. | X7 |
 | B8 | E1 | Fresh terminal worktrees stay in place. Idle finished and fast-check worktrees appear in the preview. Eligible worktree caches and disposable clones are reclaimed without self-induced freshness changes. | X8, X9, X10 |
+| B9 | E2 | An older installer can use the candidate for live and artifact-only release readback. A receipted timer repeat retains the verified release. | X12, X13 |
 | S1 | E1 | Each configured host reclaims positive bytes after its deletion release and keeps a live tree. | judged: the fixture cannot attest deployed storage / the timer reports positive bytes and retains the live tree / the host preview and timer receipt |
 
 ## Tests
@@ -57,3 +58,5 @@ Use isolated proc and state fixtures through the Linux pass. Cover missing recor
 - X9. E1, changed. cargo target pg-disk-hygiene::tests::cli_arguments_sweep_two_roots_even_with_an_offline_mount. Asserts B8's fast-check preview and multiple worktree cache removals.
 - X10. E1, changed. cargo target pg_worker_core::work_copies::reap::tests::disposable_clone_pass_reclaims_an_idle_clone_and_keeps_a_nested_project. Asserts B8's disposable clone removal and nested project protection.
 - X11. E3, changed. cargo target pg-disk-hygiene::release_tests::release_preview_samples_tmpfs_only_when_it_has_cleanup_trees. Asserts B5's pressure routing before the host releases deletion.
+- X12. E2, preserved. cargo target host_sync_release::previous_installer_activates_next_manifest. Asserts B9's live and artifact-only candidate readback.
+- X13. E2, preserved. cargo target host_sync_rollout::timer_canary::timer_installs_future_manifest_with_staged_candidate. Asserts B9's receipted timer repeat.
