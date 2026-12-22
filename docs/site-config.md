@@ -131,7 +131,8 @@ local YAML admin verbs use the native client with the profile's configured
 Python and checkout. The embedded runtime uses UTF-8 under every locale.
 If the configured Python has no compatible shared library, these reads run
 through the profile's Python process with the legacy renderer and offline
-views. The native YAML verbs require a compatible shared library.
+views. The launcher reports the compatibility reason on stderr. The native
+YAML verbs require a compatible shared library.
 
 ### Router evidence
 

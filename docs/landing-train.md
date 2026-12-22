@@ -114,6 +114,8 @@ parts that touch it, including replay commits and merge resolutions. The accepte
 each replayed part's item keys and `Deploy:` trailers. Hosts come from the `Deploy-Hosts:` of the
 part's items (`--declared`, item key to hosts), else the `Deploy:` trailers of its commits, and each must be
 authorized. `CMD HOST FAMILY` is the host install dry run. Exit 0 with no output passes.
+Keeper's deployment gate combines the host scopes of all parts that touch
+a newly added binary entry point, including edits from later parts.
 `MISSING binary|file|env|path NAME` identifies an absent prerequisite.
 `UNVERIFIED file NAME` blocks deployment when the probe cannot prove the file is present.
 The command prints `deploy: unit@host, ...` for

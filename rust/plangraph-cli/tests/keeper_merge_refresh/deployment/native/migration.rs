@@ -1,6 +1,6 @@
 //! Run the protected migration command with real psycopg and a disposable schema.
 use super::{fs, json, Command, Keeper, Path, PermissionsExt, Value};
-use pg_worker_core::executable_test_support::write_executable;
+use pg_worker_core::executable_test_support::{write_executable, write_executable_with_mode};
 use postgres::{config::Host, Client, NoTls};
 
 struct Runtime<'a> {
@@ -66,7 +66,7 @@ fn migration_tools(root: &Path, checkout: &Path, config: &Path) -> std::path::Pa
     .join("\n");
     fs::write(tools.join("properties"), properties + "\n").unwrap();
     write_executable(
-        &tools.join("busctl"),
+        tools.join("busctl"),
         r#"#!/bin/sh
 case "$3" in
   call) printf '%s\n' '{"data":["/fixture"]}' ;;
@@ -76,7 +76,7 @@ esac
 "#,
     );
     write_executable(
-        &tools.join("systemctl"),
+        tools.join("systemctl"),
         r#"#!/bin/sh
 case "$*" in
   *pg-merge-close*) printf 'ActiveState=inactive\nUnitFileState=disabled\n' ;;
@@ -91,13 +91,13 @@ esac
 "#,
     );
     write_executable(
-        &tools.join("journalctl"),
+        tools.join("journalctl"),
         "#!/bin/sh\nprintf '%s\\n' 'keeper: native merge refresh installed'\n",
     );
     // Substitute only the installed backup executable. Run its external dump
     // against the exact libpq environment supplied by the migration.
     write_executable(
-        &tools.join("pg-keeper-backup"),
+        tools.join("pg-keeper-backup"),
         r#"#!/bin/sh
 set -eu
 [ "$1" = dump ] && [ "$2" = --verify ] && [ "$3" = --schema ] && [ "$7" = --dir ]
@@ -147,7 +147,11 @@ fn deployment_migration_apply_uses_real_psycopg_connection_info() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for path in [migration, "src/plangraph/keeper/cli.py"] {
         fs::create_dir_all(checkout.join(path).parent().unwrap()).unwrap();
-        fs::copy(source.join(path), checkout.join(path)).unwrap();
+        write_executable_with_mode(
+            checkout.join(path),
+            fs::read(source.join(path)).unwrap(),
+            0o644,
+        );
     }
     crate::git(&checkout, &["add", "."]);
     crate::git(&checkout, &["commit", "-qm", "candidate"]);

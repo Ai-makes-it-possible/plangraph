@@ -3,7 +3,7 @@ use super::{interpreter_for, json, namespace, Value};
 use crate::keeper_policy::deploy_snapshot::Request;
 use std::fs;
 
-/// Attach a train part's declared hosts to the changed service even inside a multi-unit family.
+/// Attach hosts to a side service and keep both scopes for a binary added and edited in one train.
 #[test]
 fn manifest_train_scope_clears_the_real_deploy_gate() {
     let Some(py) = interpreter_for(
@@ -44,7 +44,10 @@ first_run = "start fixture"
         "fixture",
     )
     .unwrap();
-    git(&["add", "deploy/systemd"]);
+    let entry_point = repo.join("rust/fixture/src/main.rs");
+    fs::create_dir_all(entry_point.parent().unwrap()).unwrap();
+    fs::write(&entry_point, "fn main() {}\n").unwrap();
+    git(&["add", "deploy/systemd", "rust"]);
     git(&[
         "commit",
         "-qm",
@@ -61,6 +64,25 @@ first_run = "start fixture"
         "part\n\nDeploy: fixture-node",
         "topic",
     ]);
+    let first_merge = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "-qb", "follow-up"]);
+    fs::write(&entry_point, "fn main() { println!(\"fixture\"); }\n").unwrap();
+    git(&[
+        "commit",
+        "-qam",
+        "edit entry point",
+        "-m",
+        "Plan-Item: demo:CHANGE",
+    ]);
+    let follow_up = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "-q", "train"]);
+    git(&[
+        "merge",
+        "--no-ff",
+        "-qm",
+        "follow-up\n\nDeploy: fixture-next",
+        "follow-up",
+    ]);
     let train = git(&["rev-parse", "HEAD"]);
     git(&["checkout", "-q", "main"]);
     git(&["merge", "--no-ff", "-qm", "Landing train 1 (#2)", "train"]);
@@ -70,10 +92,12 @@ first_run = "start fixture"
         "history":{
             &base:[[],{"subject":"fixture manifest"}],
             &part:[[base],{"subject":"side service","merge":{"sha":head}}],
-            &train:[[base,part],{"subject":"part"}],
+            &first_merge:[[base,part],{"subject":"part"}],
+            &follow_up:[[first_merge],{"subject":"edit entry point","merge":{"sha":head}}],
+            &train:[[first_merge,follow_up],{"subject":"follow-up"}],
             &head:[[base,train],{"subject":"Landing train 1 (#2)"}]
         },
-        "trailed":{&part:["demo:CHANGE"]},
+        "trailed":{&part:["demo:CHANGE"],&follow_up:["demo:CHANGE"]},
         "items":{"demo:CHANGE":false}
     }))
     .unwrap();
@@ -116,11 +140,29 @@ first_run = "start fixture"
     };
     assert_eq!(
         pending(json!([])),
-        json!(["fixture-node:fixture-health.service"])
+        json!([
+            "fixture-next:bin:fixture",
+            "fixture-node:bin:fixture",
+            "fixture-node:fixture-health.service"
+        ])
+    );
+    let evidence = |host, unit| {
+        json!({"kind":"deploy","verified":true,
+            "ref":{"host":host,"unit":unit,"is_active":"active"}})
+    };
+    assert_eq!(
+        pending(json!([
+            evidence("fixture-node", "fixture-health.service"),
+            evidence("fixture-node", "bin:fixture")
+        ])),
+        json!(["fixture-next:bin:fixture"])
     );
     assert_eq!(
-        pending(json!([{"kind":"deploy","verified":true,
-        "ref":{"host":"fixture-node","unit":"fixture-health.service","is_active":"active"}}])),
+        pending(json!([
+            evidence("fixture-node", "fixture-health.service"),
+            evidence("fixture-node", "bin:fixture"),
+            evidence("fixture-next", "bin:fixture")
+        ])),
         json!([])
     );
 }

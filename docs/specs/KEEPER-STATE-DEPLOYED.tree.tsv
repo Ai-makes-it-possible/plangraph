@@ -98,8 +98,11 @@ rust/plangraph-cli/src/deploy_manifest/unit_activation.rs	read	yes	E3 E4 E5	base
 rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	read	yes	E1	base context
 rust/plangraph-cli/src/merge_close/deploy_scan.rs	read	yes	E1	base context
 rust/test_support/keeper_postgres.rs	read	yes	E1 E3 E4 E5	base context
+rust/worker-core/src/executable_test_support.rs	read	yes	X5	base context
 rust/worker-core/src/hosts.rs	read	yes	E1 E3 E4 E5	base context
 rust/worker-core/src/test_postgres.rs	read	yes	E3 E4 E5	base context
+rust/worker-core/tests/executable_fixtures.rs	read	yes	X5	base context
+rust/worker-core/tests/executable_fixtures/copies.rs	read	yes	X5	base context
 skills/attended-implementer/references/landing.md	read	yes	E1 E3 E4 E5	base context
 src/plangraph/keeper/api.py	read	yes	E1 E3 E4 E5	base context
 src/plangraph/keeper/api_routes.py	read	yes	E1	base context

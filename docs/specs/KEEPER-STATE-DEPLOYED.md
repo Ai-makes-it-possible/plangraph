@@ -2,8 +2,8 @@
 
 - plan_source. pipeline-plan-1112 and D-7457, revised by pipeline-plan-1116. Source identity SHA-256 289a0bb016fd96e0acd13090fcae77456032c5c2e715056648859fece0257c6c.
 - base commit. b1c4eeed2d161168bef9beb39fb09daee0485c49
-- card SHA-256. da62f3909bf2d867700c844e08f5d30a690d5f798091f551f5ffa6d7bb2996ec
-- tree SHA-256. 0cc418de0928558a02d573b9979a75573b274c1cf242cf149d4f6519ed6b8261
+- card SHA-256. 026163a5dae769dcfcb8953b779ccbcd24f72e0df33e737fd0eebd48cef0f048
+- tree SHA-256. 935c1e6ac4fd048e9856d3761149edd826dad0a0c954a2c8d20121d6d601d7e4
 - evidence_after_deploy. Retain copy-of-live counts and key lists, backup and startup/restore evidence, verified reaper requirements and the approved first named-close report.
 
 ## Objective

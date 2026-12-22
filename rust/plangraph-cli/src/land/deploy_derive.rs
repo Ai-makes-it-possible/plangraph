@@ -58,11 +58,8 @@ pub(super) fn family_of(status: &str, path: &str) -> Option<String> {
     (unit && status != "D").then(|| rest.to_owned())
 }
 
-/// `bin:<name>` of an added binary entry point without a manifest (the keeper's rule).
-pub(super) fn binary_of(status: &str, path: &str) -> Option<String> {
-    if status != "A" {
-        return None;
-    }
+/// Legacy `bin:<name>` key for a Rust binary entry point, independent of a part's change status.
+fn binary_entry_point(path: &str) -> Option<String> {
     let (krate, tail) = path.strip_prefix("rust/")?.split_once('/')?;
     if tail == "src/main.rs" {
         return Some(format!("bin:{krate}"));
@@ -71,10 +68,10 @@ pub(super) fn binary_of(status: &str, path: &str) -> Option<String> {
     (!bin.contains('/')).then(|| format!("bin:{bin}"))
 }
 
-/// Key a train part's host declaration by the changed artifact used by the legacy gate.
-pub(crate) fn deploy_scope_key<'a>(status: &str, path: &'a str) -> std::borrow::Cow<'a, str> {
+/// Key all train parts that touch an artifact by the same deployment target.
+pub(crate) fn deploy_scope_key(path: &str) -> std::borrow::Cow<'_, str> {
     family_of("M", path)
-        .or_else(|| binary_of(status, path))
+        .or_else(|| binary_entry_point(path))
         .map_or(std::borrow::Cow::Borrowed(path), std::borrow::Cow::Owned)
 }
 
@@ -298,7 +295,7 @@ impl Index {
     pub fn families_for(&self, status: &str, path: &str) -> Vec<Family> {
         let Some(m) = &self.manifest else {
             return family_of(status, path)
-                .or_else(|| binary_of(status, path))
+                .or_else(|| binary_entry_point(path).filter(|_| status == "A"))
                 .map(|u| Family {
                     name: u.clone(),
                     units: vec![u],

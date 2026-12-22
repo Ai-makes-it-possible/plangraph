@@ -163,6 +163,10 @@ pub(super) fn client(args: &[String]) -> Result<i32> {
         Ok(py) => py,
         Err(reason) if crate::site::keeper_as::deployment_read_verb(rest) => {
             use std::os::unix::process::CommandExt;
+            eprintln!(
+                "warning: using the Keeper compatibility client: {}",
+                pg_worker_core::redact::redact(&reason.replace(['\r', '\n'], " "))
+            );
             let error = std::process::Command::new(executable)
                 .args(["-m", "plangraph.keeper.cli"])
                 .args(rest)

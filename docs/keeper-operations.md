@@ -303,6 +303,8 @@ whose own or explicitly named repository failed retain the per-project refusal.
 The `deploy_snapshot_ms` counter measures repository deployment history and
 diff work. The `merge_refresh_release_snapshot` record reports the duration
 of the fleet receipt read and coverage indexing, including unavailable hosts.
+When one train part adds a binary entry point and another edits it, the
+snapshot combines their `Deploy:` hosts under the same binary target.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`

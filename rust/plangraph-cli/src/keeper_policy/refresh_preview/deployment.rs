@@ -43,7 +43,7 @@ impl HostScope {
     ) -> BTreeMap<String, (Vec<String>, BTreeSet<&'a String>)> {
         let mut installed = BTreeMap::<_, (Vec<_>, BTreeSet<_>)>::new();
         for (status, path) in paths {
-            let names = self.parts.get(deploy_scope_key(status, path).as_ref());
+            let names = self.parts.get(deploy_scope_key(path).as_ref());
             for family in index.families_for(status, path) {
                 if retired_unit(&family.name) || family.roles.is_empty() {
                     continue;

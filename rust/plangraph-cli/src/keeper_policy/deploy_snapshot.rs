@@ -350,9 +350,9 @@ impl<'a> Scan<'a> {
             if hosts.is_empty() {
                 continue;
             }
-            for (status, path) in paths {
+            for (_, path) in paths {
                 per_unit
-                    .entry(deploy_scope_key(status.encode_utf8(&mut [0; 4]), path).into_owned())
+                    .entry(deploy_scope_key(path).into_owned())
                     .or_default()
                     .extend(hosts.iter().cloned());
             }

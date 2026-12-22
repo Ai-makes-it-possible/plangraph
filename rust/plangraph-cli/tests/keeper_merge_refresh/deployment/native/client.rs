@@ -80,6 +80,9 @@ esac
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"fallback show\n");
+    let warning = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(warning.lines().count(), 1, "{warning}");
+    assert!(warning.contains("python_version_mismatch"), "{warning}");
 }
 
 /// Offline digest and alerts use the same deployed-edge readiness rule.

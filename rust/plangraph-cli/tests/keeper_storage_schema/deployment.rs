@@ -1,4 +1,4 @@
-use pg_worker_core::git_test_support;
+use pg_worker_core::{executable_test_support::write_executable_with_mode, git_test_support};
 use plangraph_cli::land::keeper_schema::{at, SCHEMA_PATH};
 use std::{fs, path::Path};
 
@@ -15,13 +15,8 @@ fn candidate_native_migration_raises_landing_schema() {
     git(&["init", "-qb", "main"]);
     let registry = path.join(SCHEMA_PATH);
     fs::create_dir_all(registry.parent().unwrap()).unwrap();
-    fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(SCHEMA_PATH),
-        registry,
-    )
-    .unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    write_executable_with_mode(registry, fs::read(source.join(SCHEMA_PATH)).unwrap(), 0o644);
     git(&["add", "."]);
     git(&["commit", "-qm", "legacy registry"]);
     let legacy = git(&["rev-parse", "HEAD"]);
