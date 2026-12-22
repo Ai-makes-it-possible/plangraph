@@ -57,6 +57,143 @@ fn dry_tick_refuses_fresh_low_windows_even_when_siblings_are_unusable() {
     }
 }
 
+#[test]
+fn dry_tick_applies_the_account_quota_decision_table() {
+    let feeder = Feeder::new(HOST);
+    let now = chrono::Utc::now().timestamp();
+    let db = booking_store(&feeder);
+    let reading = |account, window, percent: Value, at| {
+        json!({"provider":"codex","connectionId":account,"windowKey":window,
+               "remainingPct":percent,"createdAt":at})
+    };
+    let low_a = reading("a", "day", json!(0), now);
+    let floor_a = reading("a", "day", json!(10), now);
+    let floor_b = reading("b", "day", json!(10), now);
+    let healthy_week_a = reading("a", "week", json!(80), now);
+    let healthy_a = reading("a", "day", json!(80), now);
+    let healthy_b = reading("b", "day", json!(90), now);
+    let stale_a = reading("a", "week", json!(90), now - 20_000);
+    let stale_b = reading("b", "day", json!(90), now - 20_000);
+    let broken_a = reading("a", "week", json!("unreadable"), now);
+
+    let native = "gpt-6.2-sol";
+    let routed = "omniroute/cx-gpt-6.2-sol-high";
+    let account = Some((native, Some("a"), None));
+    let native_limit = Some((native, None, None));
+    let combo = Some((routed, Some("a"), Some("alternate")));
+    let other_leg = Some((routed, None, None));
+    let cases = [
+        (1, json!([healthy_a]), None, None, false, false),
+        (2, json!([floor_a, healthy_week_a]), None, None, true, false),
+        (3, json!([low_a, healthy_b]), None, None, false, false),
+        (4, json!([low_a, floor_b]), None, None, true, false),
+        (5, json!([stale_a]), None, None, false, true),
+        (6, json!([]), None, None, false, true),
+        (7, json!([low_a, stale_a]), None, None, true, true),
+        (8, json!([low_a, stale_b]), None, None, true, true),
+        (9, json!([healthy_a, broken_a]), None, None, false, true),
+        (
+            10,
+            json!([low_a, stale_a, healthy_b]),
+            None,
+            None,
+            false,
+            true,
+        ),
+        (
+            11,
+            json!([healthy_a, healthy_b]),
+            account,
+            None,
+            false,
+            false,
+        ),
+        (12, json!([healthy_a, floor_b]), account, None, true, false),
+        (13, json!([healthy_a]), combo, None, false, false),
+        (14, json!([healthy_a]), other_leg, None, false, false),
+        (15, json!([healthy_a]), native_limit, None, true, false),
+        (16, json!([]), account, None, false, true),
+        (17, json!([]), native_limit, None, true, true),
+        (
+            18,
+            json!([healthy_a]),
+            account,
+            Some((Some("a"), None)),
+            false,
+            false,
+        ),
+        (
+            19,
+            json!([healthy_a]),
+            account,
+            Some((Some("b"), None)),
+            true,
+            false,
+        ),
+        (
+            19,
+            json!([healthy_a]),
+            account,
+            Some((Some("a"), Some("alternate"))),
+            true,
+            false,
+        ),
+    ];
+    for (id, rows, limit, success, refused, notice) in cases {
+        db.execute("DELETE FROM leg_events", []).unwrap();
+        if let Some((model, account, combo)) = limit {
+            db.execute(
+                "INSERT INTO leg_events (leg_key, account, combo, status, body_excerpt, ts, caller, source)
+                 VALUES (?1, ?2, ?3, 402, 'usage limit', ?4, 'runner:gateway-response', 'provider-response')",
+                rusqlite::params![model, account, combo, now - 5],
+            )
+            .unwrap();
+        }
+        if let Some((account, combo)) = success {
+            db.execute(
+                "INSERT INTO leg_events (leg_key, account, combo, status, ts, caller, source)
+                 VALUES (?1, ?2, ?3, 200, ?4, 'runner:gateway-response', 'provider-probe')",
+                rusqlite::params![native, account, combo, now - 2],
+            )
+            .unwrap();
+        }
+        for center in [false, true] {
+            let snapshot = ".config/plangraph/quota-facts.json";
+            quota_output(&feeder, (!center).then_some(&rows));
+            if center {
+                feeder.write(snapshot, json!({"observed_at":now,"rows":rows}).to_string());
+            } else if feeder.at(snapshot).is_file() {
+                fs::remove_file(feeder.at(snapshot)).unwrap();
+            }
+            let (row, _) = dry(&mut feeder.feed_command(), FIXED_FACTS);
+            let context = format!("case {id}, center={center}, recovery={success:?}: {row}");
+            if refused {
+                assert_eq!(row["reason"], "provider_quota", "{context}");
+            } else {
+                assert_eq!(row["decision"], "would_spawn", "{context}");
+            }
+            assert_eq!(
+                row["notice_counts"]["quota_stale"].as_u64(),
+                notice.then_some(1),
+                "{context}"
+            );
+        }
+    }
+}
+
+fn booking_store(feeder: &Feeder) -> rusqlite::Connection {
+    let db =
+        rusqlite::Connection::open(feeder.at(".local/state/plangraph/leg-state.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE leg_events (
+            id INTEGER PRIMARY KEY, leg_key TEXT, account TEXT, combo TEXT,
+            status INTEGER, body_excerpt TEXT, retry_after_s REAL, reset_at REAL,
+            ts REAL, caller TEXT, source TEXT)",
+    )
+    .unwrap();
+    db
+}
+
 /// A damaged leg store surfaces its own notice even with a usable quota snapshot.
 #[test]
 fn dry_tick_reports_unreadable_bookings() {
@@ -129,6 +266,70 @@ fn dry_tick_reads_codex_booking_aliases_and_applies_recovery() {
         .unwrap();
     assert_eq!(tick()["reason"], "provider_quota");
     let now = chrono::Utc::now().timestamp();
+    for caller in ["leg-probe", "review-probe", "runner:gateway-response"] {
+        db.execute_batch("DELETE FROM leg_events; INSERT INTO leg_events SELECT * FROM original;")
+            .unwrap();
+        let recovery = "gpt-6.2-sol-medium";
+        db.execute(
+            "INSERT INTO leg_events (leg_key, status, ts, caller, source)
+             SELECT ?1, 200, max(ts), ?2, 'provider-probe' FROM leg_events",
+            rusqlite::params![recovery, caller],
+        )
+        .unwrap();
+        if caller == "runner:gateway-response" {
+            assert_eq!(tick()["decision"], "would_spawn", "all aliases recovered");
+        } else {
+            assert_eq!(tick()["reason"], "provider_quota", "{caller}");
+        }
+    }
+
+    db.execute("DELETE FROM leg_events", []).unwrap();
+    book("gpt-6.2-sol");
+    let recovery = "omniroute/cx-gpt-6.2-sol-high";
+    db.execute(
+        "INSERT INTO leg_events (leg_key, status, ts, caller, source)
+         SELECT ?1, 0, max(ts), 'review-probe', 'quota-reprobe' FROM leg_events",
+        [recovery],
+    )
+    .unwrap();
+    // A second limit arrives while the quota probe is in flight.
+    db.execute(
+        "INSERT INTO leg_events (leg_key, status, ts, caller, source)
+         SELECT 'gpt-6.2-sol', 429, max(ts), 'spawner:harness', 'harness-stderr' FROM leg_events",
+        [],
+    )
+    .unwrap();
+    let later_limit = db.last_insert_rowid();
+    db.execute(
+        "INSERT INTO leg_events (leg_key, status, ts, caller, source)
+         SELECT ?1, 200, max(ts), 'review-probe', 'provider-probe' FROM leg_events",
+        [recovery],
+    )
+    .unwrap();
+    assert_eq!(tick()["reason"], "provider_quota", "reservation alone");
+    assert_eq!(
+        db.execute(
+            "UPDATE leg_events SET source='recovered-harness-stderr'
+             WHERE leg_key=?1 AND source='harness-stderr'",
+            [recovery],
+        )
+        .unwrap(),
+        1,
+        "producer supplied the recovered model"
+    );
+    assert_eq!(
+        tick()["reason"],
+        "provider_quota",
+        "limit arrived during probe"
+    );
+    db.execute("DELETE FROM leg_events WHERE id=?1", [later_limit])
+        .unwrap();
+    assert_eq!(
+        tick()["decision"],
+        "would_spawn",
+        "verified alias recovered"
+    );
+
     for (status, source, success, refused) in [
         (402, "provider-response", None, true),
         (429, "harness-stderr", Some("leg-probe"), true),
@@ -152,9 +353,9 @@ fn dry_tick_reads_codex_booking_aliases_and_applies_recovery() {
         let at = now - 5;
         let cooldown = harness.then_some(600);
         let reset = cooldown.map(|seconds| at + seconds);
-        db.execute("INSERT INTO leg_events VALUES (NULL,'omniroute/cx-gpt-6.2-sol-high','test-account','test-combo',?1,'rate limit',?2,?3,?4,?5,?6)", rusqlite::params![status,cooldown,reset,at,caller,source]).unwrap();
+        db.execute("INSERT INTO leg_events VALUES (NULL,'gpt-6.2-sol',NULL,NULL,?1,'rate limit',?2,?3,?4,?5,?6)", rusqlite::params![status,cooldown,reset,at,caller,source]).unwrap();
         if let Some(caller) = success {
-            db.execute("INSERT INTO leg_events VALUES (NULL,'omniroute/cx-gpt-6.2-sol-high','test-account','test-combo',200,'',NULL,NULL,?1,?2,'provider-probe')", rusqlite::params![now-2,caller]).unwrap();
+            db.execute("INSERT INTO leg_events VALUES (NULL,'gpt-6.2-sol',NULL,NULL,200,'',NULL,NULL,?1,?2,'provider-probe')", rusqlite::params![now-2,caller]).unwrap();
         }
         let row = tick();
         assert_eq!(
@@ -236,16 +437,14 @@ fn dry_tick_distinguishes_missing_quota_from_provider_limits() {
     assert!(log.contains("would start 0 keys: none; host=fixture-writer leg=native-codex; first refused plangraph:AAA-1, plangraph:AAA-2: provider_quota"), "{log}");
 
     quota_output(&feeder, None);
-    let db =
-        rusqlite::Connection::open(feeder.at(".local/state/plangraph/leg-state.sqlite")).unwrap();
-    db.execute_batch("CREATE TABLE leg_events (id INTEGER PRIMARY KEY, leg_key TEXT, account TEXT, combo TEXT, status INTEGER, reset_at REAL, ts REAL, caller TEXT, source TEXT)").unwrap();
+    let db = booking_store(&feeder);
     for (status, reset_at, refused) in [
         (429, None, true),
         (402, Some(now + 600), true),
         (429, Some(now - 1), false),
     ] {
         db.execute("DELETE FROM leg_events", []).unwrap();
-        db.execute("INSERT INTO leg_events VALUES (NULL, 'gpt-6.2-sol', NULL, NULL, ?1, ?2, ?3, 'fixture', 'provider-response')", rusqlite::params![status, reset_at, now - 2]).unwrap();
+        db.execute("INSERT INTO leg_events (leg_key,status,reset_at,ts,caller,source) VALUES ('gpt-6.2-sol', ?1, ?2, ?3, 'fixture', 'provider-response')", rusqlite::params![status, reset_at, now - 2]).unwrap();
         let (row, _) = dry(&mut feeder.feed_command(), FIXED_FACTS);
         assert_eq!(
             row["decision"],

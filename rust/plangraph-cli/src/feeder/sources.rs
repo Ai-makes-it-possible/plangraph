@@ -276,7 +276,7 @@ pub(super) type LocalQuota = fn(&Env, &Path) -> Result<Value, String>;
 pub(super) struct TickFacts {
     pub outcome: FactsOutcome,
     pub windows: Vec<Value>,
-    pub floor_reading: Option<f64>,
+    pub accounts: std::collections::BTreeMap<String, quota::AccountQuota>,
 }
 
 /// Collect live inputs with independent affirmative quota evidence and pool telemetry.
@@ -326,12 +326,13 @@ pub(super) fn facts(
         p.quota_facts_max_age_seconds,
         p.quota_max_age_seconds,
     );
-    let floor_rows = match &rows {
+    let quota_rows = match &rows {
         Ok(rows) => rows.as_ref(),
         Err(quota::StaleQuota(_, partial)) => partial.as_ref(),
     };
-    let floor_reading = floor_rows
-        .and_then(|rows| quota::lowest_fresh_codex_window(rows, now, p.quota_max_age_seconds));
+    let accounts = quota_rows.map_or_else(Default::default, |rows| {
+        quota::account_quota(rows, "codex", now, p.quota_max_age_seconds)
+    });
     let windows = rows
         .as_ref()
         .ok()
@@ -348,7 +349,7 @@ pub(super) fn facts(
     Ok(TickFacts {
         outcome,
         windows,
-        floor_reading,
+        accounts,
     })
 }
 

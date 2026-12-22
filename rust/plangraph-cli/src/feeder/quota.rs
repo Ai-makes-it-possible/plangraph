@@ -1,6 +1,6 @@
 use super::adapters::{quota_snapshots, Env};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 pub(super) mod booked;
@@ -178,9 +178,29 @@ pub(super) fn remaining(rows: &Value, now: i64, max_age: i64) -> Option<f64> {
 }
 
 pub(crate) fn remaining_for(rows: &Value, target: &str, now: i64, max_age: i64) -> Option<f64> {
-    let mut latest: BTreeMap<(String, String), (i64, Option<f64>)> = BTreeMap::new();
-    let mut invalid = BTreeSet::new();
-    for r in rows.as_array()? {
+    account_quota(rows, target, now, max_age)
+        .into_values()
+        .filter(|account| !account.incomplete)
+        .filter_map(|account| account.fresh)
+        .reduce(f64::max)
+}
+
+#[derive(Debug, Default)]
+pub(super) struct AccountQuota {
+    pub fresh: Option<f64>,
+    pub incomplete: bool,
+}
+
+/// Keep the lowest fresh window and track incomplete data separately for each account.
+pub(super) fn account_quota(
+    rows: &Value,
+    target: &str,
+    now: i64,
+    max_age: i64,
+) -> BTreeMap<String, AccountQuota> {
+    let mut latest: BTreeMap<(&str, &str), (i64, Option<f64>)> = BTreeMap::new();
+    let mut accounts = BTreeMap::<String, AccountQuota>::new();
+    for r in rows.as_array().into_iter().flatten() {
         let Some((provider, account)) = identity(r) else {
             continue;
         };
@@ -188,37 +208,36 @@ pub(crate) fn remaining_for(rows: &Value, target: &str, now: i64, max_age: i64) 
             continue;
         }
         let Some(window) = window(r) else {
-            invalid.insert(account.to_owned());
+            accounts.entry(account.into()).or_default().incomplete = true;
             continue;
         };
-        let Some(at) = observed(r).and_then(stamp) else {
-            invalid.insert(account.to_owned());
+        let Some(at) = observed(r).and_then(stamp).filter(|at| *at <= now) else {
+            accounts.entry(account.into()).or_default().incomplete = true;
             continue;
         };
-        let q = if at > now || now.saturating_sub(at) > max_age {
+        let q = if now.saturating_sub(at) > max_age {
             None
         } else {
             remaining_percent(r)
         };
-        let value = latest
-            .entry((account.into(), window.into()))
-            .or_insert((at, q));
+        let value = latest.entry((account, window)).or_insert((at, q));
         if at >= value.0 {
             *value = (at, q);
         }
     }
-    let mut accounts: BTreeMap<String, Option<f64>> = BTreeMap::new();
-    for ((a, _), (_, q)) in latest {
-        accounts
-            .entry(a)
-            .and_modify(|v| *v = v.zip(q).map(|(a, b)| a.min(b)))
-            .or_insert(q);
+    for ((name, _), (_, remaining)) in latest {
+        let account = accounts.entry(name.into()).or_default();
+        if let Some(remaining) = remaining {
+            account.fresh = Some(
+                account
+                    .fresh
+                    .map_or(remaining, |fresh| fresh.min(remaining)),
+            );
+        } else {
+            account.incomplete = true;
+        }
     }
     accounts
-        .into_iter()
-        .filter(|(a, _)| !invalid.contains(a))
-        .filter_map(|(_, q)| q)
-        .reduce(f64::max)
 }
 
 /// Latest snapshot of one provider, account and window, with the reset the snapshot names.
@@ -273,15 +292,6 @@ pub(crate) fn shadow_rows(
     }
     .install();
     quota_snapshots(env, repo)
-}
-
-/// Preserve affirmative floor evidence independently of the strict account view.
-pub(super) fn lowest_fresh_codex_window(rows: &Value, now: i64, max_age: i64) -> Option<f64> {
-    windows(rows, now, max_age)
-        .into_iter()
-        .filter(|window| window.provider == "codex")
-        .filter_map(|window| window.remaining)
-        .reduce(f64::min)
 }
 
 /// Print the most recent available observation for each provider, account and window;

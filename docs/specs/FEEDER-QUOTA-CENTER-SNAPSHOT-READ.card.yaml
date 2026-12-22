@@ -13,7 +13,8 @@
         "src/plangraph/routing_support/leg_state.py",
         "src/plangraph/spawner/cli.py",
         "src/plangraph/spawner/exit_outcome.py",
-        "src/plangraph/spawner/runner.py"
+        "src/plangraph/spawner/runner.py",
+        "src/plangraph/spawner/leg_probe.py"
       ],
       "write_set": [
         "docs/host-tools.md",
@@ -42,9 +43,10 @@
         "docs-map.d/e5c8189b54767c8646aa1ea33f5286f9905f3228f6b7ff7722bd708dee15855e.map",
         "docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.md",
         "docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.card.yaml",
-        "docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.tree.tsv"
+        "docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.tree.tsv",
+        "changelog.d/FEEDER-LIVE-ALL-HOSTS-5.md"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --offline --locked -p plangraph-cli --lib --test feeder_dry_decision -- center_snapshot_is_used_while_fresh a_fresh_envelope_around_old center_quota_drives_live dry_tick_refuses_fresh_low dry_tick_reads_codex_booking dry_tick_reports_unreadable_bookings dry_tick_counts_notices feeder_notice_alarms a_stale_quota_notice",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --offline --locked -p plangraph-cli --lib --test feeder_dry_decision -- center_snapshot_is_used_while_fresh a_fresh_envelope_around_old center_quota_drives_live dry_tick_refuses_fresh_low dry_tick_reads_codex_booking dry_tick_reports_unreadable_bookings dry_tick_counts_notices feeder_notice_alarms a_stale_quota_notice a_host_without_codex_rows_reads_the_center_file_and_never_gets_null_quota aliases_exhaustion_freshness_and_account_isolation dry_tick_applies_the_account_quota_decision_table",
       "risk_tags": [
         "live-step"
       ],

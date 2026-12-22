@@ -26,5 +26,6 @@ docs/specs/FEEDER-WSL-RAM-AND-CPU-PRESSURE.md	write	yes	E1 E2	D-7462 follow-up
 docs/specs/FEEDER-WSL-RAM-AND-CPU-PRESSURE.card.yaml	write	yes	E1 E2	D-7462 follow-up
 docs/specs/FEEDER-WSL-RAM-AND-CPU-PRESSURE.tree.tsv	write	yes	E1 E2	D-7462 follow-up
 deploy/systemd/README.md	read	yes	E1 E2	D-7462 follow-up
-rust/plangraph-cli/tests/feeder_safety_support/mod.rs	read	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/tests/feeder_safety_support/mod.rs	write	yes	E1 E2	D-7462 follow-up
 docs/host-tools.md	write	yes	E1 E2	D-7462 follow-up
+changelog.d/FEEDER-LIVE-ALL-HOSTS-5.md	write	yes	E1 E2	D-7462 follow-up

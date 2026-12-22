@@ -5,14 +5,14 @@ Outcome. Admit WSL writers using effective Windows and WSL free memory and refus
 - plan_source. Keeper card FEEDER-WSL-RAM-AND-CPU-PRESSURE and D-6826, slice 2 of the FEEDER-LIVE-ALL-HOSTS replan.
 - base commit. d948affa1da9565f12c58fb981bbf2dbc04974ad
 - implementation commit. d900963a3
-- card SHA-256. 9c41c419339c92ba07465723c86a2ac4e2c81624179b796bc73d8e05d17faa56
-- tree SHA-256. 0283aea2e4dc5e7d2d8791387596b51a669ff0ba0bb07f864946577517d76091
+- card SHA-256. 3f4f655c00207fae49daefc8cab016cf8078241b2dc790b2d4d0a434ca99cd36
+- tree SHA-256. 55533226b61999283fc8e67feb32ed15f6aa79c777f334c503218b6666b1baff
 - evidence_after_deploy. Deploy the rebuilt CLI and policy to approved hosts. Verify the Windows RAM reading in a dry run before enabling the WSL timer.
 
 ## Decisions
 
 - D1. WSL MemAvailable can overstate the memory that Windows can supply. Sustained CPU pressure is an independent admission constraint.
-- D2. Cap WSL MemAvailable at Windows free memory minus the configured Windows floor when the Windows reading is available. D-7462 uses WSL MemAvailable above the normal floor after a failed Windows read and records `windows_ram_live_probe`. A fresh cached reading remains visible in readback. `capacity.rs::sample` applies the RAM inputs and `windows_ram.rs::powershell_command` prefers the configured executable before reconstructing stock interop. Read PSI some avg300 where available and apply the existing load fallback when PSI is absent.
+- D2. Cap WSL MemAvailable at Windows free memory minus the configured Windows floor when the Windows reading is available. D-7462 uses WSL MemAvailable above the normal floor after a failed Windows read and records `windows_ram_live_probe`. A fresh cached reading remains visible in readback. `capacity.rs::sample` applies the RAM inputs and `windows_ram.rs::powershell_command` picks the configured executable when available and uses the discovered interop socket for either executable when the environment supplies none. Read PSI some avg300 where available and apply the existing load fallback when PSI is absent.
 
 ## Entry points
 

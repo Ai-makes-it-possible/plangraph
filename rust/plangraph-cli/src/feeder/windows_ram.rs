@@ -5,7 +5,7 @@
 use super::{deadline::work_deadline, Env};
 use pg_worker_core::host_command;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -84,31 +84,33 @@ pub(super) fn read_powershell(env: &Env) -> Result<u64, String> {
 
 /// Reconstruct Windows interop for a user service without the interactive WSL environment.
 fn powershell_command(env: &Env) -> Result<Command, String> {
+    powershell_command_with(env, discover_interop)
+}
+
+fn powershell_command_with(
+    env: &Env,
+    discover: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<Command, String> {
     let supplied = env.get("WSL_INTEROP").filter(|path| !path.is_empty());
     let configured_exe = env.get("PATH").and_then(|path| {
         std::env::split_paths(path)
             .map(|path| path.join("powershell.exe"))
             .find(|path| path.is_file())
     });
-    if let Some(exe) = configured_exe {
-        let mut command = Command::new(exe);
-        if let Some(path) = supplied {
-            command.env("WSL_INTEROP", path);
-        }
-        return Ok(command);
-    }
-    let exe = Path::new("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe");
-    let interop = if let Some(path) = supplied {
-        path.into()
-    } else {
-        let sockets = fs::read_to_string("/proc/net/unix")
-            .map_err(|e| format!("cannot read WSL interop sockets: {e}"))?;
-        newest_interop_socket(Path::new("/run/WSL"), &sockets)
-            .ok_or("no listening WSL interop socket in /run/WSL")?
-    };
+    let exe = configured_exe.unwrap_or_else(|| {
+        PathBuf::from("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+    });
+    let interop = supplied.map_or_else(discover, |path| Ok(path.into()))?;
     let mut command = Command::new(exe);
     command.env("WSL_INTEROP", interop);
     Ok(command)
+}
+
+fn discover_interop() -> Result<PathBuf, String> {
+    let sockets = fs::read_to_string("/proc/net/unix")
+        .map_err(|e| format!("cannot read WSL interop sockets: {e}"))?;
+    newest_interop_socket(Path::new("/run/WSL"), &sockets)
+        .ok_or_else(|| "no listening WSL interop socket in /run/WSL".into())
 }
 
 /// Pick the newest listening WSL stream socket. The kernel table excludes abandoned files
@@ -184,9 +186,29 @@ mod tests {
         let fake = dir.path().join("powershell.exe");
         fs::write(&fake, "fixture").unwrap();
         let env = Env::from([("PATH".into(), dir.path().to_string_lossy().into_owned())]);
+        let socket = dir.path().join("fixture_interop");
+        let command = powershell_command_with(&env, || Ok(socket.clone())).unwrap();
+        assert_eq!(command.get_program(), fake.as_os_str());
         assert_eq!(
-            powershell_command(&env).unwrap().get_program(),
-            fake.as_os_str()
+            command
+                .get_envs()
+                .find(|(name, _)| *name == "WSL_INTEROP")
+                .unwrap()
+                .1,
+            Some(socket.as_os_str())
+        );
+        let mut supplied = env;
+        supplied.insert("WSL_INTEROP".into(), socket.to_string_lossy().into());
+        let command =
+            powershell_command_with(&supplied, || panic!("supplied socket wins")).unwrap();
+        assert_eq!(command.get_program(), fake.as_os_str());
+        assert_eq!(
+            command
+                .get_envs()
+                .find(|(name, _)| *name == "WSL_INTEROP")
+                .unwrap()
+                .1,
+            Some(socket.as_os_str())
         );
     }
 

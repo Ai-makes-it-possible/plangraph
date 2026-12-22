@@ -173,7 +173,7 @@ fn decide(
     let sources::TickFacts {
         outcome,
         windows,
-        floor_reading,
+        accounts,
     } = sources::facts(
         env,
         &o.repo,
@@ -189,6 +189,27 @@ fn decide(
     let (mut facts, stale_quota) = match outcome {
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
+    };
+    let bookings = quota::booked::active_limits(home, env, now);
+    let best_fresh = accounts
+        .iter()
+        .filter(|(name, _)| {
+            !bookings
+                .as_ref()
+                .is_ok_and(|limits| limits.accounts.contains_key(*name))
+        })
+        .filter_map(|(_, account)| account.fresh)
+        .reduce(f64::max);
+    let all_fresh_booked =
+        best_fresh.is_none() && accounts.values().any(|account| account.fresh.is_some());
+    let booked_until = bookings
+        .as_ref()
+        .ok()
+        .and_then(|limits| limits.native_until);
+    facts.quota_remaining_percent = if all_fresh_booked {
+        None
+    } else {
+        best_fresh.or(facts.quota_remaining_percent)
     };
     let kill_switch_ignored = o.dry && facts.kill_switch;
     if o.dry {
@@ -226,27 +247,32 @@ fn decide(
             format!("windows_ram_live_probe: {error}"),
         );
     }
-    if facts
-        .quota_remaining_percent
-        .is_none_or(|q| !(0.0..=100.0).contains(&q))
+    let incomplete_quota = accounts.values().any(|account| account.incomplete);
+    if incomplete_quota
+        || (!all_fresh_booked
+            && facts
+                .quota_remaining_percent
+                .is_none_or(|q| !(0.0..=100.0).contains(&q)))
     {
         notices.insert(
             "quota_stale",
-            stale_quota.unwrap_or_else(|| "quota_stale: no usable local Codex observation".into()),
+            stale_quota.unwrap_or_else(|| {
+                if incomplete_quota {
+                    "quota_stale: incomplete Codex account observations".into()
+                } else {
+                    "quota_stale: no usable Codex observation".into()
+                }
+            }),
         );
     }
-    let booked_until = match quota::booked::active_until(home, env, now) {
-        Ok(until) => until,
-        Err(error) => {
-            notices.insert(
-                "quota_booking_unreadable",
-                format!("quota_booking_unreadable: {error}"),
-            );
-            None
-        }
-    };
+    if let Err(error) = bookings {
+        notices.insert(
+            "quota_booking_unreadable",
+            format!("quota_booking_unreadable: {error}"),
+        );
+    }
     let mut reasons = refusals(&facts, &policy, None);
-    if (booked_until.is_some() || floor_reading.is_some_and(|q| q <= policy.quota_floor_percent))
+    if (booked_until.is_some() || all_fresh_booked)
         && !reasons.iter().any(|reason| reason == "provider_quota")
     {
         reasons.push("provider_quota".into());
@@ -296,7 +322,7 @@ fn decide(
             "configured_writer_cap": configured_cap,
             "provider_quota_remaining_percent": facts.quota_remaining_percent,
             "provider_quota_floor_percent": policy.quota_floor_percent,
-            "provider_quota_lowest_fresh_window_percent": floor_reading,
+            "provider_quota_best_fresh_account_percent": best_fresh,
             "provider_limit_until": booked_until,
             "landing_backlog": backlog,
         });

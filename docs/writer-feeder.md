@@ -156,9 +156,9 @@ from `/proc/stat`, independent of service affinity and CPU quota. The identity
 comes from `PLANGRAPH_HOST_NAME` or the host registry.
 
 On WSL, Windows free physical memory above its floor caps `MemAvailable`. The
-15-second probe prefers PowerShell in `PATH`. The stock executable under
-`/mnt/c/Windows/System32` uses the newest listening socket in `/run/WSL` when
-`WSL_INTEROP` is absent. A failed probe emits `windows_ram_live_probe` and uses
+15-second probe prefers PowerShell in `PATH` and falls back to the stock
+executable under `/mnt/c/Windows/System32`. Either executable uses the newest
+listening socket in `/run/WSL` when `WSL_INTEROP` is absent. A failed probe emits `windows_ram_live_probe` and uses
 WSL memory above its normal floor. Fresh cached Windows RAM stays visible in readback.
 
 Live hosts admit by free RAM above `ram_floor_bytes`, divided by
@@ -223,19 +223,26 @@ account/window observations are combined by the lowest remaining window per
 account, then the best account. Numeric/ISO timestamps, `remainingPct`,
 `provider:connection` identities and bool/numeric/string exhaustion flags match the
 existing reader's formats. Reader observations older than `quota_max_age_seconds`
-(default 10800 seconds, matching the store's hourly cadence) or from the future
-make that account unavailable. A malformed window disables its account, while
-independent healthy accounts remain usable. Exhausted accounts contribute zero.
+(default 10800 seconds, matching the store's hourly cadence), future observations,
+and malformed windows are unusable. Fresh windows on the same account still
+contribute to its minimum. Exhausted windows contribute zero.
 Hosts with their own Codex observations keep the local reader. A live host without
 those observations reads the center's `quota-facts.json` in its plangraph config
 directory. Set `PLANGRAPH_QUOTA_FACTS` to use another path. The file holds an
 `observed_at` Unix timestamp in seconds and a `rows` array in the quota reader's
 format. The worker applies its own `quota_facts_max_age_seconds` (default 900) to
 the envelope and `quota_max_age_seconds` to observations. Missing, unreadable or
-stale quota adds `quota_stale`. A fresh Codex window at or below the floor refuses
-even if another window is unusable. Explicit quota facts remain a fallback. Active
-Codex 429 and 402 bookings also refuse as `provider_quota`. An unreadable booking
-store adds `quota_booking_unreadable` (D-7462).
+stale quota adds a counted `quota_stale` notice. A fresh window at or below the
+floor excludes its account. The tick refuses as `provider_quota` when every
+account with fresh evidence is below the floor or booked. Explicit quota facts
+remain a fallback when no account has a fresh reading.
+
+An active Codex 429 or 402 booking limits its own account or leg. Combo-specific
+bookings apply to their combo. An active unscoped limit on the native writer leg
+stops that leg. Codex harness limits cover all the aliases written for the same
+credential scope. A real success or a verified quota reprobe can clear older
+harness alias bookings in that scope. An unreadable booking store adds
+`quota_booking_unreadable` (D-7462).
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn

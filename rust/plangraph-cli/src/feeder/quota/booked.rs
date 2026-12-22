@@ -2,21 +2,21 @@
 
 use crate::feeder::Env;
 use rusqlite::{Connection, OpenFlags};
-use std::{fs, io, path::Path, time::Duration};
+use std::{collections::BTreeMap, fs, io, path::Path, time::Duration};
 
 /// Keep reset-less 429 and 402 events for the routing store's reprobe window.
 const RESETLESS_SECONDS: f64 = 600.0;
 
-/// Return the latest effective reset of a still-booked provider refusal.
-/// The spawner records bare native GPT models, `cx` route IDs and OmniRoute `cx`
-/// model names. Account and combo qualify recovery, since a 200 in one scope
-/// cannot clear a booking written in another. Recovered sources are retired.
-/// The tick clock reports whole seconds, so events within its current second are visible.
-pub(in crate::feeder) fn active_until(
-    home: &Path,
-    env: &Env,
-    now: i64,
-) -> Result<Option<f64>, String> {
+#[derive(Default)]
+pub(in crate::feeder) struct Limits {
+    pub native_until: Option<f64>,
+    pub accounts: BTreeMap<String, f64>,
+}
+
+/// Native cards have no combo. An account-scoped limit excludes only that account.
+/// Harness limits are written to every Codex alias for the same credential scope.
+/// Direct provider responses without an account only apply to the native model.
+pub(in crate::feeder) fn active_limits(home: &Path, env: &Env, now: i64) -> Result<Limits, String> {
     let state_home = env
         .get("XDG_STATE_HOME")
         .map_or_else(|| home.join(".local/state"), Into::into);
@@ -24,32 +24,79 @@ pub(in crate::feeder) fn active_until(
     match fs::metadata(&path) {
         Ok(meta) if meta.is_file() => {}
         Ok(_) => return Err("routing state is not a regular file".into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Limits::default()),
         Err(error) => return Err(error.to_string()),
     }
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| error.to_string())?;
     db.busy_timeout(Duration::from_millis(150))
         .map_err(|error| error.to_string())?;
-    db.query_row(
-        "SELECT max(COALESCE(booking.reset_at, booking.ts + ?2))
-         FROM leg_events AS booking
-         WHERE ((booking.leg_key GLOB 'gpt-*' AND instr(booking.leg_key, '/') = 0)
-              OR booking.leg_key GLOB 'cx-gpt-*'
-              OR booking.leg_key GLOB 'omniroute/cx-gpt-*')
+
+    // A real success on any Codex alias clears the harness fan-out in that scope.
+    // A scheduled probe can clear it only when the store explicitly retired a
+    // captured sibling as part of quota recovery. Use the first reservation
+    // after that sibling as a conservative boundary for the recovered evidence.
+    let mut query = db.prepare(
+        "WITH codex AS NOT MATERIALIZED (
+             SELECT * FROM leg_events
+             WHERE (leg_key GLOB 'gpt-*' AND instr(leg_key, '/') = 0)
+                OR leg_key GLOB 'cx-gpt-*' OR leg_key GLOB 'omniroute/cx-gpt-*'
+         )
+         SELECT booking.account, max(COALESCE(booking.reset_at, booking.ts + ?2))
+         FROM codex AS booking
+         WHERE booking.combo IS NULL
+           AND (booking.account IS NOT NULL OR booking.source = 'harness-stderr'
+                OR booking.leg_key = 'gpt-6.2-sol')
            AND booking.source IN ('provider-response', 'harness-stderr')
            AND booking.status IN (429, 402) AND booking.ts < ?1 + 1
            AND COALESCE(booking.reset_at, booking.ts + ?2) > ?1
            AND NOT EXISTS (
-               SELECT 1 FROM leg_events AS serving
-               WHERE serving.leg_key = booking.leg_key
-                 AND serving.account IS booking.account AND serving.combo IS booking.combo
+               SELECT 1 FROM codex AS serving
+               WHERE serving.account IS booking.account AND serving.combo IS booking.combo
                  AND serving.status = 200 AND serving.source = 'provider-probe'
-                 AND serving.caller NOT IN ('leg-probe', 'review-probe') AND serving.ts < ?1 + 1
+                 AND serving.ts < ?1 + 1
                  AND (serving.ts, serving.id) > (booking.ts, booking.id)
-           )",
-        (now, RESETLESS_SECONDS),
-        |row| row.get::<_, Option<f64>>(0),
-    )
-    .map_err(|error| error.to_string())
+                 AND (
+                     (serving.caller NOT IN ('leg-probe', 'review-probe')
+                      AND (serving.leg_key = booking.leg_key OR booking.source = 'harness-stderr'))
+                     OR (booking.source = 'harness-stderr' AND serving.caller = 'review-probe'
+                         AND EXISTS (
+                         SELECT 1 FROM codex AS recovered
+                         JOIN codex AS reservation ON reservation.leg_key = serving.leg_key
+                         WHERE recovered.leg_key = serving.leg_key
+                           AND recovered.account IS booking.account AND recovered.combo IS booking.combo
+                           AND recovered.source = 'recovered-harness-stderr'
+                           AND recovered.status = 429
+                           AND reservation.source = 'quota-reprobe'
+                           AND reservation.account IS booking.account AND reservation.combo IS booking.combo
+                           AND (reservation.ts, reservation.id) > (booking.ts, booking.id)
+                           AND (reservation.ts, reservation.id) < (serving.ts, serving.id)
+                           AND reservation.id = (
+                               SELECT first.id FROM codex AS first
+                               WHERE first.leg_key = recovered.leg_key
+                                 AND first.source = 'quota-reprobe'
+                                 AND first.account IS recovered.account AND first.combo IS recovered.combo
+                                 AND (first.ts, first.id) > (recovered.ts, recovered.id)
+                               ORDER BY first.ts, first.id LIMIT 1
+                           )
+                     ))
+                 )
+           )
+         GROUP BY booking.account",
+    ).map_err(|error| error.to_string())?;
+    let rows = query
+        .query_map((now, RESETLESS_SECONDS), |row| {
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, f64>(1)?))
+        })
+        .map_err(|error| error.to_string())?;
+    let mut limits = Limits::default();
+    for row in rows {
+        let (account, until) = row.map_err(|error| error.to_string())?;
+        if let Some(account) = account {
+            limits.accounts.insert(account, until);
+        } else {
+            limits.native_until = Some(until);
+        }
+    }
+    Ok(limits)
 }
