@@ -25,7 +25,7 @@ pub(super) fn install(py: &Python) -> Result<()> {
 unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         if py.decode(&args.tuple_at(1)?)? != "undeployed" {
-            return original.forward_keywords(&args, kwargs, || Ok(()));
+            return original.forward_keywords_then(&args, kwargs, || Ok(()));
         }
         let handler = args.tuple_at(0)?;
         let query = args.tuple_at(3)?;

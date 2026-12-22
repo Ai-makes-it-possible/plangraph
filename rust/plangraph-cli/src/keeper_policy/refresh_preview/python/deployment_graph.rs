@@ -158,7 +158,7 @@ unsafe extern "C" fn ready(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let store = args.tuple_at(0)?;
         let edges = requirements(py, &store, true, None)?;
         let previous = READY_EDGES.with(|scope| scope.replace(edges));
-        original.forward_keywords(&args, kwargs, || {
+        original.forward_keywords_then(&args, kwargs, || {
             READY_EDGES.with(|scope| scope.replace(previous));
             Ok(())
         })
@@ -182,7 +182,7 @@ unsafe extern "C" fn train(original: Raw, args: Raw) -> Raw {
 /// Retain ordinary blocker reporting and add the exact deployed-edge targets.
 unsafe extern "C" fn blocked(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(reply) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(reply) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         let store = args.tuple_at(0)?;
@@ -234,7 +234,7 @@ unsafe extern "C" fn blocked(original: Raw, args: Raw, kwargs: Raw) -> Raw {
 /// Keep work waiting on deployment outside the actionable critical path.
 unsafe extern "C" fn critical_path(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(reply) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(reply) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         let store = args.tuple_at(0)?;
@@ -255,6 +255,6 @@ unsafe extern "C" fn critical_path(original: Raw, args: Raw, kwargs: Raw) -> Raw
         } else {
             py.arguments(&[&input])?
         };
-        view.forward_keywords(&passed, kwargs, || Ok(()))
+        view.forward_keywords_then(&passed, kwargs, || Ok(()))
     })
 }

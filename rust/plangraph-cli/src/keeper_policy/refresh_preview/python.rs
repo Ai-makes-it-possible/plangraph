@@ -17,6 +17,7 @@ mod reconcile;
 pub(super) mod reconcile_tests;
 mod release;
 pub(super) mod request_rss;
+mod spec_prerequisites;
 mod startup;
 mod trace;
 

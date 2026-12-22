@@ -139,7 +139,7 @@ fn unmet(items: &[Value]) -> Requirements {
 
 unsafe extern "C" fn ready(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(rows) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(rows) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         let items: Vec<Value> = args.tuple_at(0)?.decode_json()?;
@@ -168,7 +168,7 @@ pub(super) fn filter_ready<'py>(
 
 unsafe extern "C" fn blocked(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(reply) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(reply) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         let items: Vec<Value> = args.tuple_at(0)?.decode_json()?;
@@ -217,7 +217,7 @@ unsafe extern "C" fn critical(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let items: Vec<Value> = args.tuple_at(0)?.decode_json()?;
         let waiting = waiting_on_deploy(&items, &unmet(&items));
         if waiting.is_empty() {
-            return original.forward_keywords(&args, kwargs, || Ok(()));
+            return original.forward_keywords_then(&args, kwargs, || Ok(()));
         }
         let actionable: Vec<_> = items
             .iter()
@@ -229,6 +229,6 @@ unsafe extern "C" fn critical(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         } else {
             py.arguments(&[&actionable])?
         };
-        original.forward_keywords(&passed, kwargs, || Ok(()))
+        original.forward_keywords_then(&passed, kwargs, || Ok(()))
     })
 }

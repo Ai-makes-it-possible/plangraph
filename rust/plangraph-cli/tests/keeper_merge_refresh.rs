@@ -397,3 +397,7 @@ mod read_only;
 #[cfg(unix)]
 #[path = "keeper_merge_refresh/deployment.rs"]
 mod deployment;
+
+#[cfg(unix)]
+#[path = "keeper_merge_refresh/prerequisites.rs"]
+mod prerequisites;

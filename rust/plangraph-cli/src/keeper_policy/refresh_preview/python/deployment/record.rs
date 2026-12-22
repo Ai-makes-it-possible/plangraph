@@ -9,7 +9,7 @@ pub(super) unsafe extern "C" fn named(payload: Raw, args: Raw, kwargs: Raw) -> R
         let store = payload.tuple_at(0)?;
         let original = payload.tuple_at(1)?;
         let classification: Value = payload.tuple_at(2)?.decode_json()?;
-        let Some(result) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(result) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         record(
@@ -26,7 +26,7 @@ pub(super) unsafe extern "C" fn named(payload: Raw, args: Raw, kwargs: Raw) -> R
 /// Project ordinary verified landed reviews after the original live and deployment gates pass.
 pub(super) unsafe extern "C" fn ordinary(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(result) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(result) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         let store = args.tuple_at(0)?;

@@ -1,0 +1,1 @@
+- Specs for the owner's write path of the new web interface: one Rust service that stores answers and the project order as keeper messages under his login name, the page Questions and the sortable project list.

@@ -1,4 +1,14 @@
 path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_define.rs	write	yes	E2 B2 X2	changed
+rust/plangraph-cli/src/ci_watch/keeper/definition_preview.rs	write	yes	E2 B2 X2	changed
+rust/plangraph-cli/tests/keeper_define_check.rs	write	yes	E2 B2 X2	changed
+docs/KEEPER.md	write	yes	E2 B2 X2	changed
+rust/test_support/python.rs	write	yes	E2 E3 B2 B3	changed
+rust/plangraph-cli/tests/keeper_merge_refresh/read_only.rs	write	yes	E3 B3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	write	yes	E2 B2	changed
+rust/plangraph-cli/tests/apply_batch_support/stateful/keeper.rs	write	yes	E2 B2	changed
+docs/TESTING.md	write	yes	E2 E3 B2 B3	changed
+docs/BATCH.md	write	yes	E2 B2	changed
 rust/plangraph-cli/src/spec/mod.rs	write	yes	E4 E5 B4 B5	changed
 rust/plangraph-cli/src/spec/render.rs	write	yes	E1 B1	changed
 rust/plangraph-cli/src/spec/start.rs	write	yes	E5 B5	changed
@@ -12,6 +22,10 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites.rs	write	yes	E2 E3 B2 B3	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/definitions.rs	write	yes	E2 B2	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness.rs	write	yes	E3 B3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/preflight.rs	write	yes	E2 B2 E3 B3 X3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness/tests.rs	write	yes	E2 B2 E3 B3 X3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness/tests/benchmark.rs	write	yes	E3 B3 X3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/request_rss.rs	write	yes	E2 B2 E3 B3 X3	changed
 rust/plangraph-cli/tests/spec_tools.rs	write	yes	E1 B1 X1 E4 B4 X4 E5 B5 X5	changed
 rust/plangraph-cli/tests/keeper_merge_refresh.rs	write	yes	E2 E3 B2 B3	changed
 rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites.rs	write	yes	E2 B2 X2 E3 B3 X3	changed
@@ -23,16 +37,22 @@ docs/contract/keeper-contract-v1.json	write	yes	E3 B3	changed
 skills/spec-creation/SKILL.md	write	yes	E1 E5 B1 B5	changed
 capabilities.toml	write	yes	E1 E2 E3 E4 E5	changed
 changelog.d/SPEC-PREREQUISITES-BECOME-KEEPER-DEPS.md	write	yes	B1 B2 B3 B4 B5	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs	write	yes	E2 E3 B2 B3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/definitions/edges.rs	write	yes	E2 B2	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/transaction.rs	write	yes	E2 B2	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	yes	E2 E3 B2 B3	changed
+rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites/daemon.rs	write	yes	E2 E3 X2 X3	new
+rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites/graph.rs	write	yes	E2 E3 X2 X3	new
+rust/plangraph-cli/tests/spec_tools/prerequisites.rs	write	yes	E1 E4 E5 X1 X4 X5	new
+docs-map.d/a3be111862c3abd2ccdd069418d8f7307cfacbd055374f1fabc5b21c2422de7e.map	write	yes	E1 E4 E5	new
 deploy/systemd/plangraph-keeper.service	read	yes	E2 E3 S1	observed
 rust/plangraph-cli/src/batch_spec_facts.rs	read	yes	E1 R1	observed
 rust/plangraph-cli/src/spec/rows.rs	read	yes	E1 R1	observed
 rust/plangraph-cli/src/runner/download.rs	read	yes	E1 R1	observed
-rust/plangraph-cli/src/keeper_define.rs	read	yes	E2	observed
 rust/plangraph-cli/src/feeder/specs.rs	read	yes	D5 E3	observed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	read	yes	E2 E3 R2	observed
 rust/worker-core/src/host_command.rs	read	yes	E2 E3 E4 R3	observed
 rust/test_support/keeper_postgres.rs	read	yes	E2 E3 B2 B3	observed
-rust/test_support/python.rs	read	yes	E2 E3 B2 B3	observed
 src/plangraph/keeper/api.py	read	yes	E2 E3 R2	observed
 src/plangraph/keeper/api_routes.py	read	yes	E2 R2	observed
 src/plangraph/keeper/context_sources.py	read	yes	E2 E3 R3	observed
@@ -55,3 +75,13 @@ docs/specs/FEEDER-QUOTA-PUSH-TIMER.md	read	yes	D7 E4	observed
 docs/specs/HOST-SYNC-OLD-CLI-INSTALLS-NEXT-RELEASE.md	read	yes	D7 E4	observed
 docs/specs/MERGE-CLOSES-ITEMS-NO-AGENT-CALL.md	read	yes	D7 E4	observed
 docs/specs/ADMISSION-REFUSES-HOST-NOT-ON-ACTIVATED-RELEASE.md	read	yes	D7 E4	observed
+src/plangraph/keeper/store_input.py	read	yes	E2 B2	observed
+src/plangraph/keeper/store_support.py	read	yes	E2 E3 B2 B3	observed
+src/plangraph/keeper/cli_verbs.py	read	yes	E3 B3	observed
+src/plangraph/keeper/config.py	read	yes	E2 E3 X2 X3	observed
+rust/worker-core/src/git_test_support.rs	read	yes	E1 E2 E3 E4 X1 X2 X3 X4	observed
+src/plangraph/keeper/errors.py	read	yes	E2 E3 B2 B3	observed
+src/plangraph/views.py	read	yes	E2 E3 X2 X3	observed
+src/plangraph/keeper/auth.py	read	yes	E2 E3 X2 X3	observed
+src/plangraph/keeper/brief.py	read	yes	E2 E3 X2 X3	observed
+src/plangraph/keeper/item_fields.py	read	yes	E2 E3 X2 X3	observed

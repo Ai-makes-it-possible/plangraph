@@ -75,7 +75,7 @@ pub(super) unsafe extern "C" fn show(original: Raw, args: Raw) -> Raw {
 /// Decorate only items already selected by Keeper's snapshot filters.
 pub(super) unsafe extern "C" fn snapshot(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(snapshot) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(snapshot) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         let field = py.text("items")?;
@@ -164,7 +164,7 @@ pub(super) unsafe extern "C" fn snapshot(original: Raw, args: Raw, kwargs: Raw) 
 /// Expose the readiness rows and their completion counts using the same committed view.
 pub(super) unsafe extern "C" fn ready_data(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(reply) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(reply) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         let store = args.tuple_at(0)?;

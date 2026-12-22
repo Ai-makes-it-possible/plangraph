@@ -673,8 +673,8 @@ commands use the guarded Rust request. Standalone previews require an executable
 and forwards the preview options and its exit status. Set
 `PLANGRAPH_KEEPER_PARSER` to select a specific build. Use
 `--file -` to read the definition from standard input.
-Keeper reports row errors and validates the candidate graph in preview mode.
-The Rust client interprets
+Keeper validates the candidate graph and reports row errors and packet notices.
+The Rust client reports notices under `spec_notices` in JSON and interprets
 file-level parents, item attachments, and an
 optional `--tier` before sending the batch. An item-level `parent: null`
 explicitly clears the attachment and overrides the envelope parent. When

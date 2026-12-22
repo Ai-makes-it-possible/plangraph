@@ -44,12 +44,12 @@ pub(super) unsafe extern "C" fn normalise(original: Raw, args: Raw, kwargs: Raw)
             .truth()?
             || !raw.method("__contains__", &[&py.text(FIELD)?])?.truth()?
         {
-            return original.forward_keywords(&args, kwargs, || Ok(()));
+            return original.forward_keywords_then(&args, kwargs, || Ok(()));
         }
         let clean = raw.method("copy", &[])?;
         let required = clean.method("pop", &[&py.text(FIELD)?])?;
         let args = py.arguments(&[&store, &clean, &principal])?;
-        let Some(definition) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(definition) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         let Some(required) = targets(py, &store, &required, &get(py, &definition, "project")?)?
@@ -116,7 +116,7 @@ pub(super) unsafe extern "C" fn edit(original: Raw, args: Raw, kwargs: Raw) -> R
                 .method("__contains__", &[&py.text(FIELD)?])?
                 .truth()?
         {
-            return original.forward_keywords(&args, kwargs, || Ok(()));
+            return original.forward_keywords_then(&args, kwargs, || Ok(()));
         }
         let store = args.tuple_at(0)?;
         let principal = args.tuple_at(1)?;
@@ -178,7 +178,7 @@ pub(super) unsafe extern "C" fn edit(original: Raw, args: Raw, kwargs: Raw) -> R
         let args = py.arguments(&[&store, &principal, &key, &clean, &args.tuple_at(4)?])?;
         let key = py.decode(&key)?;
         let previous = EDIT_EDGES.with(|edit| edit.replace(Some((key, required))));
-        original.forward_keywords(&args, kwargs, || {
+        original.forward_keywords_then(&args, kwargs, || {
             EDIT_EDGES.with(|edit| edit.replace(previous));
             Ok(())
         })
@@ -188,7 +188,7 @@ pub(super) unsafe extern "C" fn edit(original: Raw, args: Raw, kwargs: Raw) -> R
 /// Reconcile retained and removed edges against the final graph in the transaction.
 pub(super) unsafe extern "C" fn append(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(event) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(event) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         if py.decode(&args.tuple_at(3)?)? != "item_defined" {

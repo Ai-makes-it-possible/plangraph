@@ -23,7 +23,7 @@ unsafe extern "C" fn alerts(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let edges = requirements(py, &args.tuple_at(0)?, true, None)?;
         let previous = EDGES.with(|scope| scope.replace(edges));
-        original.forward_keywords(&args, kwargs, || {
+        original.forward_keywords_then(&args, kwargs, || {
             EDGES.with(|scope| scope.replace(previous));
             Ok(())
         })
@@ -33,7 +33,7 @@ unsafe extern "C" fn alerts(original: Raw, args: Raw, kwargs: Raw) -> Raw {
 /// Adjust the ready rows while leaving the stalled rule in the frozen reader.
 unsafe extern "C" fn ready(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(rows) = original.forward_keywords(&args, kwargs, || Ok(()))? else {
+        let Some(rows) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
         EDGES.with(|scope| filter_ready(py, rows, &scope.borrow()).map(Some))

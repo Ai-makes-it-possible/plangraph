@@ -49,13 +49,27 @@ impl<'py> Object<'py> {
         self.forward_preserving_error(&self.python.arguments(args)?, cleanup)
     }
 
+    /// Pass through a caller's positional and keyword arguments with its exceptions intact.
+    pub(super) fn forward_keywords(&self, args: &Self, kwargs: Raw) -> Result<Option<Self>> {
+        let py = self.python;
+        let value = unsafe { (py.0.call)(self.value, args.value, kwargs) };
+        if value.is_null() {
+            return Ok(None);
+        }
+        py.object(value, "native callback return").map(Some)
+    }
+
     /// Call with the actual positional tuple, retaining Python refusals through cleanup.
     pub(super) fn forward_preserving_error(
         &self,
         args: &Self,
         cleanup: impl FnOnce() -> Result<()>,
     ) -> Result<Option<Self>> {
-        self.forward_keywords(args, ptr::null_mut(), cleanup)
+        let Some(value) = self.forward_keywords(args, ptr::null_mut())? else {
+            return self.python.preserve_error(cleanup);
+        };
+        cleanup()?;
+        Ok(Some(value))
     }
 }
 
@@ -328,7 +342,7 @@ pub(super) const fn keywords(
 
 impl<'py> Object<'py> {
     /// Forward arguments and preserve a Keeper refusal across native cleanup.
-    pub(super) fn forward_keywords(
+    pub(super) fn forward_keywords_then(
         &self,
         args: &Self,
         kwargs: Raw,
