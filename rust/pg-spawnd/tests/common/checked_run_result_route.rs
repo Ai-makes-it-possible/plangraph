@@ -1,6 +1,39 @@
 //! Exercise fresh and retried native review results through the enrolled clients.
 use super::{checked_client, common, frame, fs, json, Command, Digest, Fixture, Sha256, Value};
+use common::spawnd_socket::private_socket;
 use std::path::Path;
+
+/// The socket directory must be private even when the fixture root is not.
+#[test]
+fn routed_socket_parent_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    let socket = private_socket(root.path());
+    assert_ne!(socket.parent().unwrap(), root.path());
+    let metadata = fs::metadata(socket.parent().unwrap()).unwrap();
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
+}
+
+/// The startup error includes the daemon's actual refusal even before it binds.
+#[test]
+#[should_panic(expected = "with mode 755 (want 700)")]
+fn routed_socket_reports_daemon_stderr() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    let socket = root.path().join("refused.sock");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    command
+        .args(["serve", "--no-scope", "--socket"])
+        .arg(&socket)
+        .arg("--state")
+        .arg(root.path());
+    let mut daemon = common::ChildGuard::spawn_socket(&mut command, &socket);
+    let _client = common::McpClient::connect_daemon(&socket, &mut daemon);
+}
 
 /// Start a real supervised MCP review route with a disposable witnessed harness.
 pub(super) fn check_fresh_and_retried_routes() {
@@ -81,8 +114,9 @@ fn checked_routed_result(retry: bool) {
         format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{launch_doc}'\n")
     };
     write_private_executable(&launch, &launch_script);
-    let socket = fixture.root.path().join("socket");
-    let child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+    let socket = private_socket(fixture.root.path());
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    command
         .args(["serve", "--no-scope", "--host-id", "owner", "--socket"])
         .arg(&socket)
         .arg("--state")
@@ -92,11 +126,9 @@ fn checked_routed_result(retry: bool) {
         .env("PG_SPAWND_ADAPTER", route)
         .env("PG_SPAWND_LAUNCH_CMD", launch)
         .env("PLANGRAPH_RELIABILITY_LEG_REF", "on")
-        .env("PLANGRAPH_RELIABILITY_INLINE_REVIEW_DIFF", "on")
-        .spawn()
-        .unwrap();
-    let _guard = common::ChildGuard { child };
-    let mut client = common::McpClient::connect(&socket);
+        .env("PLANGRAPH_RELIABILITY_INLINE_REVIEW_DIFF", "on");
+    let mut daemon = common::ChildGuard::spawn_socket(&mut command, &socket);
+    let mut client = common::McpClient::connect_daemon(&socket, &mut daemon);
     client.set_response_timeout(Duration::from_secs(45));
     client.initialize();
     let mut request = json!({"name":"plangraph_agent_spawn","arguments":{

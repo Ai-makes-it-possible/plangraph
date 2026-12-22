@@ -1,7 +1,11 @@
 //! Shared helpers for pg-spawnd CLI integration tests.
 #![allow(dead_code)] // each test binary uses a different subset
 
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+#[path = "../../../test_support/spawnd_socket.rs"]
+pub(crate) mod spawnd_socket;
+
+pub(crate) use pg_worker_core::run::record_io::create_private_dir;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -28,6 +32,14 @@ pub(crate) struct ChildGuard {
 }
 
 impl ChildGuard {
+    /// Start a daemon with file-backed stderr for the socket startup wait.
+    pub(crate) fn spawn_socket(command: &mut std::process::Command, socket: &Path) -> Self {
+        spawnd_socket::capture_stderr(command, socket);
+        Self {
+            child: command.spawn().expect("spawn socket server"),
+        }
+    }
+
     pub(crate) fn spawn(bin: &str, args: &[&std::ffi::OsStr]) -> ChildGuard {
         let child = std::process::Command::new(bin)
             .args(args)
@@ -104,16 +116,7 @@ pub(crate) fn output(command: &mut std::process::Command) -> std::process::Outpu
 
 /// Wait until `path` accepts a Unix connection, or panic after `timeout`.
 pub(crate) fn wait_connect(socket: &Path, timeout: Duration) -> std::os::unix::net::UnixStream {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match std::os::unix::net::UnixStream::connect(socket) {
-            Ok(stream) => return stream,
-            Err(_) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Err(e) => panic!("server never listened on {}: {e}", socket.display()),
-        }
-    }
+    spawnd_socket::wait_connect(socket, timeout, None)
 }
 
 /// Poll until the file mode equals `expected`, or panic after five seconds.
@@ -129,11 +132,6 @@ pub(crate) fn assert_mode_eventually(path: &Path, expected: u32) {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-}
-
-/// Create a new directory with access restricted to its owner.
-pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
-    std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
 /// Bind without listening so even a descriptor inherited by a concurrent spawn
@@ -189,8 +187,21 @@ pub(crate) struct McpClient {
 
 impl McpClient {
     pub(crate) fn connect(socket: &Path) -> McpClient {
-        let stream = wait_connect(socket, Duration::from_secs(5));
-        McpClient {
+        Self::from_stream(wait_connect(socket, Duration::from_secs(5)))
+    }
+
+    /// Connect to a process started with captured socket diagnostics.
+    pub(crate) fn connect_daemon(socket: &Path, daemon: &mut ChildGuard) -> Self {
+        Self::from_stream(spawnd_socket::wait_connect(
+            socket,
+            Duration::from_secs(5),
+            Some(&mut daemon.child),
+        ))
+    }
+
+    /// Begin an MCP client on a connected stream.
+    fn from_stream(stream: std::os::unix::net::UnixStream) -> Self {
+        Self {
             stream: BufReader::new(stream),
             next_id: 0,
             response_timeout: Duration::from_secs(15),

@@ -2,6 +2,8 @@
 use super::fixture::{copy_runtime, git, Keeper};
 #[path = "../../../test_support/review_registry.rs"]
 mod review_registry;
+#[path = "../../../test_support/spawnd_socket.rs"]
+mod spawnd_socket;
 use pg_worker_core::{
     executable_test_support::write_private_executable, run::record_io::atomic_write_private,
 };
@@ -11,15 +13,14 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     net::TcpListener,
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 struct Daemon(Child);
@@ -172,9 +173,9 @@ fn route(keeper: &Keeper, state: &Path, checkout: &Path, gateway: &Gateway) -> (
         std::iter::once(bin.to_owned()).chain(std::env::split_paths(&runtime_path)),
     )
     .unwrap();
-    let socket = root.join("route.sock");
-    let log = fs::File::create(root.join("route.stderr")).unwrap();
+    let socket = spawnd_socket::private_socket(root);
     let mut command = Command::new(binary);
+    spawnd_socket::capture_stderr(&mut command, &socket);
     copy_runtime(&python, &mut command);
     let child = command
         .args(["serve", "--no-scope", "--host-id", "owner", "--socket"])
@@ -195,25 +196,14 @@ fn route(keeper: &Keeper, state: &Path, checkout: &Path, gateway: &Gateway) -> (
         .env("PLANGRAPH_GATEWAY_LOG_TOKEN", "fixture")
         .env_remove("PLANGRAPH_BUILD_MOUNTS")
         .env_remove("PG_SPAWND_INSTALLED_LAUNCHER")
-        .stderr(Stdio::from(log))
         .spawn()
         .expect("build the pg-spawnd fixture binary alongside the CLI");
     (Daemon(child), socket)
 }
 
 /// Call the daemon over its production MCP socket with a bounded response wait.
-fn split(socket: &Path, checkout: &Path, keeper: &Keeper) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let stream = loop {
-        match UnixStream::connect(socket) {
-            Ok(stream) => break stream,
-            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
-            Err(e) => panic!(
-                "MCP socket: {e}\n{}",
-                fs::read_to_string(keeper.root.path().join("route.stderr")).unwrap_or_default()
-            ),
-        }
-    };
+fn split(socket: &Path, daemon: &mut Daemon, checkout: &Path, keeper: &Keeper) -> Value {
+    let stream = spawnd_socket::wait_connect(socket, Duration::from_secs(10), Some(&mut daemon.0));
     stream
         .set_read_timeout(Some(Duration::from_secs(120)))
         .unwrap();
@@ -269,8 +259,8 @@ pub(super) fn records_two_scoped_decisions() {
     let state = root.join("route-state");
     fs::create_dir(&state).unwrap();
     let gateway = gateway(state.clone());
-    let (daemon, socket) = route(&keeper, &state, &checkout, &gateway);
-    let joined = split(&socket, &checkout, &keeper);
+    let (mut daemon, socket) = route(&keeper, &state, &checkout, &gateway);
+    let joined = split(&socket, &mut daemon, &checkout, &keeper);
     assert!(joined["part_credit_gap"].is_null(), "{joined}");
     let key = joined["part_credit_history"]["key"]
         .as_str()

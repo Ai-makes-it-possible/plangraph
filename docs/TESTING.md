@@ -462,6 +462,9 @@ repository, and the persisted hold when neither checkout is registered.
 The routed review fixtures validate their disposable host registries before
 starting the daemon. Checked split verdict fixtures supply the exact reviewed
 head and terminal serving metadata through the harness stream.
+The checked owner and routed Keeper fixtures create an owner-only socket
+directory within their temporary root. When startup fails, the connection
+wait reports the daemon's captured stderr.
 
 ## Replay a Rust test failure
 
