@@ -52,6 +52,9 @@ each, a default or a reason for none, `choices.blocks`, a reference, and says wh
 from the running system (a reading older than 24 hours no longer counts). The others stand folded
 under "Not ready to answer" with what they lack, and can still be answered.
 
+An answer carries a digest of the question it was given to. When the question has changed in the
+keeper meanwhile, nothing is stored and the page shows the present one until `plan.json` has it.
+
 What the plan's `choices` cannot say stands at the end of the description, read only by
 `src/model/decisionParts.ts`:
 

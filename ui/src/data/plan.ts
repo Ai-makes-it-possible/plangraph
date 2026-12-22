@@ -59,6 +59,8 @@ export interface Item {
   /** Such as "decision": a record, which waits for nobody. */
   kind: string | null
   choices: Choices | null
+  /** The parts that an answer is given to, as the file holds them. */
+  shown: string[]
   wait: "answer" | "task" | null
   claimedBy: string | null
   evidence: Evidence[]
@@ -123,6 +125,28 @@ function readChoices(value: unknown): Choices | null {
   }
 }
 
+/** Title, description, default and every option, as written; the service digests the same ones. */
+export function shownParts(value: Raw): string[] {
+  const text = (field: unknown) => (typeof field === "string" ? field : "")
+  const choices = raw(value.choices)
+  const options = list(choices.options).flatMap((option) => {
+    const { id, label, consequence } = raw(option)
+    return [text(id), text(label), text(consequence)]
+  })
+  return [text(value.title), text(value.description), text(choices.default), ...options]
+}
+
+/** What is asked, as `value` writes it: an entry of the file, or the question of the service. */
+const readQuestion = (value: Raw) => ({
+  title: str(value.title) ?? "",
+  description: str(value.description) ?? "",
+  choices: readChoices(value.choices),
+  shown: shownParts(value),
+})
+
+/** The item with another question in place of its own. */
+export const withQuestion = (item: Item, question: Raw): Item => ({ ...item, ...readQuestion(question) })
+
 const textsBy = (value: unknown, usable: (text: string) => boolean) =>
   new Map(Object.entries(raw(value)).filter((e): e is [string, string] => typeof e[1] === "string" && usable(e[1])))
 
@@ -153,8 +177,7 @@ function readItem(value: Raw): Item | null {
     project,
     id: str(value.id) ?? key.slice(key.indexOf(":") + 1),
     key,
-    title: str(value.title) ?? "",
-    description: str(value.description) ?? "",
+    ...readQuestion(value),
     state,
     track: str(value.track),
     priority: num(value.priority),
@@ -163,7 +186,6 @@ function readItem(value: Raw): Item | null {
     waitsOnOperator: value.waits_on_operator === true,
     role: str(value.role),
     kind: str(value.kind),
-    choices: readChoices(value.choices),
     wait: value.wait === "answer" || value.wait === "task" ? value.wait : null,
     claimedBy: str(value.claimed_by),
     evidence: list(value.evidence).map(readEvidence),

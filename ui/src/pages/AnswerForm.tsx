@@ -28,7 +28,13 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   const task = item.kind === "operator_task" && !own.length
   const offered = task ? [DONE] : own
   const multiple = task || question.multiple
-  const filled = draft ?? (answer && !answer.itemChanged ? answer : EMPTY)
+  const saved = answer && !answer.itemChanged ? answer : EMPTY
+  // A choice counts only while the option reads as it did when it was chosen.
+  const reads = (o: Option) => draft?.options.some((d) => d.id === o.id && d.label === o.label && d.consequence === o.consequence)
+  const chosen = offered.filter((o) => (draft ? reads(o) : saved.options.includes(o.id)))
+  const filled = { options: chosen.map((o) => o.id), text: draft?.text ?? saved.text }
+  const page = { options: filled.options, shown: item.shown }
+  const change = (ids: string[], text: string) => answers.change(key, offered.filter((o) => ids.includes(o.id)), text)
   const blank = !filled.options.length && !filled.text.trim()
   const locked = busy || status?.kind === "conflict"
 
@@ -38,7 +44,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   const choose = (id: string) => {
     const has = filled.options.includes(id)
     const next = !multiple ? [id] : offered.map((o) => o.id).filter((each) => (each === id ? !has : filled.options.includes(each)))
-    answers.change(key, next, filled.text)
+    change(next, filled.text)
   }
 
   useEffect(() => {
@@ -63,6 +69,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
     if (status?.kind === "saving") return "Saving…"
     if (status?.kind === "unconfirmed") return "Not confirmed yet"
     if (status?.kind === "refused") return `Not saved: ${status.reason}`
+    if (status?.kind === "changed") return "The question has changed. Please read it again."
     if (answer) return savedUnder(answer.login, answer.at, owner.state!.login)
     return open ? "Not answered yet" : null
   }
@@ -130,7 +137,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
               </label>
             ))}
             {!multiple && filled.options.length > 0 && (
-              <Button variant="ghost" className="h-10 self-start" onClick={() => answers.change(key, [], filled.text)}>
+              <Button variant="ghost" className="h-10 self-start" onClick={() => change([], filled.text)}>
                 Clear choice
               </Button>
             )}
@@ -144,7 +151,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
               maxLength={TEXT_MAX}
               disabled={locked}
               value={filled.text}
-              onChange={(event) => answers.change(key, filled.options, event.target.value)}
+              onChange={(event) => change(filled.options, event.target.value)}
               className={`${FIELD} font-normal`}
             />
           </label>
@@ -152,7 +159,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
             <div className="flex flex-wrap gap-2">
               {status?.kind === "conflict" ? (
                 <>
-                  <Button className="h-10" onClick={() => answers.replace(key, status.answer)}>
+                  <Button className="h-10" onClick={() => answers.replace(key, status.answer, page)}>
                     Replace it
                   </Button>
                   <Button variant="outline" className="h-10" onClick={() => answers.keep(key)}>
@@ -160,7 +167,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
                   </Button>
                 </>
               ) : (
-                <Button className="h-10 min-w-32" disabled={busy || !draft || (blank && !draft.request)} onClick={() => answers.save(key)}>
+                <Button className="h-10 min-w-32" disabled={busy || !draft || (blank && !draft.request)} onClick={() => answers.save(key, page)}>
                   {draft?.request && !busy ? "Try again" : "Save answer"}
                 </Button>
               )}

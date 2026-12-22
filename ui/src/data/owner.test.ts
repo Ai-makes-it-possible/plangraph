@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
-import { loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveOrder, undoOrder, type OwnerState } from "./owner"
+import { digest, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveOrder, undoOrder, type OwnerState } from "./owner"
+import { shownParts } from "./plan"
 
 const wire = {
   can_write: true,
@@ -75,7 +76,7 @@ describe("reading the state", () => {
 })
 
 describe("writing", () => {
-  const request = { request_id: "0b9d3c52-1111-4222-8333-944455556666", key: "alpha:Q-1", options: ["a"], text: "yes", replaces: 7 }
+  const request = { request_id: "0b9d3c52-1111-4222-8333-944455556666", key: "alpha:Q-1", options: ["a"], text: "yes", replaces: 7, shown: "00" }
 
   test("each path gets a POST of exactly its fields as JSON", async () => {
     const { sent, get } = service(json(saved))
@@ -119,7 +120,7 @@ describe("writing", () => {
 })
 
 describe("what ends an uncertainty, and what is held after a save", () => {
-  const request = { request_id: "0b9d3c52-1111-4222-8333-944455556666", key: "alpha:Q-1", options: ["a"], text: "yes", replaces: 7 }
+  const request = { request_id: "0b9d3c52-1111-4222-8333-944455556666", key: "alpha:Q-1", options: ["a"], text: "yes", replaces: 7, shown: "00" }
   const page = (status: number) => new Response("<html>", { status, headers: { "content-type": "text/html" } })
 
   test("after an unknown outcome only a reply in the form of the service ends it", async () => {
@@ -155,5 +156,31 @@ describe("what ends an uncertainty, and what is held after a save", () => {
     expect(noteAnswer(held, "alpha:Q-1", answer)).toBe(held)
     expect(noteAnswer(held, "alpha:Q-1", { ...answer, seq: 8 }).answers.get("alpha:Q-1")!.text).toBe("other")
     expect(noteAnswer(held, "alpha:Q-2", answer).answers.size).toBe(2)
+  })
+})
+
+describe("the question that was shown", () => {
+  // The same example is a test of the service.
+  const item = {
+    title: "Which colour?",
+    description: "Two signs.\nÄ",
+    choices: { default: "blue", options: [{ id: "blue", label: "Blue", consequence: "Reads well" }, { id: "green", label: "Green" }] },
+  }
+
+  test("its digest", async () => {
+    expect(await digest(shownParts(item))).toBe("c70c882c7d7f8d417f0973b40afd25cd20df3357e258d059acc35c87eedd75be")
+  })
+
+  test("raw values, the empty text for a missing one, and nothing after the default without choices", () => {
+    expect(shownParts({ title: " T ", choices: null })).toEqual([" T ", "", ""])
+    expect(shownParts({ description: "d", choices: { default: 3, options: [{ id: "a" }, null] } })).toEqual(["", "d", "", "a", "", "", "", "", ""])
+  })
+
+  test("a 409 that says the question changed carries the present question", async () => {
+    const request = { request_id: "r", key: "alpha:Q-1", options: [], text: "yes", replaces: 0, shown: "00" }
+    const body = { saved: false, changed: true, question: item }
+    for (const unsure of [false, true]) {
+      expect(await saveAnswer(request, { get: service(json(body, 409)).get, unsure })).toEqual({ kind: "changed", question: item })
+    }
   })
 })

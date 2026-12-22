@@ -1,13 +1,24 @@
 /** A stub of the four paths below /next/api as docs/specs/PG-ANSWER-UI.md describes them. */
+import { createHash } from "node:crypto"
 import type { Page, Route } from "@playwright/test"
+import type { FixtureItem } from "./fixtures.ts"
 
 export const LOGIN = "alex"
 export const AT = "2030-01-02T10:00:00Z"
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const FIELDS: Record<string, string[]> = {
-  answer: ["key", "options", "replaces", "request_id", "text"],
+  answer: ["key", "options", "replaces", "request_id", "shown", "text"],
   order: ["order", "replaces", "request_id"],
   undo: ["replaces", "request_id"],
+}
+
+/** The digest of what an item asks, as the service computes it from its raw values. */
+export function digestOf(item: Record<string, unknown>) {
+  const text = (value: unknown) => (typeof value === "string" ? value : "")
+  const choices = (item.choices ?? {}) as { default?: unknown; options?: Record<string, unknown>[] }
+  const options = (choices.options ?? []).flatMap((o) => [text(o.id), text(o.label), text(o.consequence)])
+  const parts = [text(item.title), text(item.description), text(choices.default), ...options]
+  return createHash("sha256").update(parts.join("\u001f"), "utf8").digest("hex")
 }
 
 export interface StoredAnswer {
@@ -26,6 +37,8 @@ export class Stub {
   login = LOGIN
   order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: [], login: null, at: null, seq: 0 }
   answers: Record<string, StoredAnswer> = {}
+  /** The items as the keeper holds them now; an answer is checked against them. */
+  items: FixtureItem[] = []
   /** Every write as it arrived. */
   posts: { path: string; text: string; body: Record<string, unknown> }[] = []
   reads = 0
@@ -102,6 +115,14 @@ export class Stub {
     const stored = this.rows.get(id)
     if (stored) return stored.text === text ? [200, stored.reply] : [409, { saved: false, reason: "request_id was used for something else" }]
     const key = String(body.key)
+    if (path === "answer") {
+      const item = this.items.find((i) => i.key === key)
+      if (!item) return [400, { saved: false, reason: "no such item" }]
+      if (digestOf(item) !== body.shown) {
+        const question = { title: item.title, description: item.description, choices: item.choices }
+        return [409, { saved: false, changed: true, question }]
+      }
+    }
     const current = path === "answer" ? (this.answers[key] ?? { seq: 0 }) : this.order
     if (body.replaces !== current.seq) return [409, { saved: false, reason: "replaced meanwhile", ...this.inEffect(path, key) }]
     const failure = this.fail.shift()
