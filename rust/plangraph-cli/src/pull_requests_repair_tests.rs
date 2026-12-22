@@ -143,3 +143,36 @@ fn a_broken_record_only_concerns_the_pull_request_it_names() {
     );
     assert_eq!(listing.skipped, 5);
 }
+
+#[test]
+fn a_queued_check_run_is_not_the_newest_for_want_of_a_time() {
+    let mut world = World::new();
+    world.accept(HEAD);
+    let run = |id: u64, status: &str, conclusion: Value, done: Value| {
+        json!({"__typename":"CheckRun","databaseId":id,"name":"ci-gate","status":status,
+            "conclusion":conclusion,"startedAt":done,"completedAt":done,
+            "checkSuite":{"createdAt":"2026-12-02T00:00:00Z"}})
+    };
+    let queued = |id| run(id, "QUEUED", Value::Null, Value::Null);
+    let done = json!("2026-12-02T01:00:00Z");
+    let finished = run(2, "COMPLETED", json!("SUCCESS"), done);
+    for checks in [json!([queued(1), finished]), json!([finished, queued(1)])] {
+        world.checks(checks);
+        expect(&world, "decision_missing", Value::Null);
+    }
+    // A later queued run of that name is the newer one.
+    world.checks(json!([finished, queued(3)]));
+    expect(&world, "checks_running", json!("0 of 1"));
+    // Against a commit status a queued run stands at the time of its check suite.
+    let status = |state: &str, at: &str| json!({"__typename":"StatusContext","context":"ci-gate","state":state,"createdAt":at});
+    world.checks(json!([
+        queued(3),
+        status("SUCCESS", "2026-12-02T00:30:00Z")
+    ]));
+    expect(&world, "decision_missing", Value::Null);
+    world.checks(json!([
+        queued(3),
+        status("FAILURE", "2026-12-01T23:00:00Z")
+    ]));
+    expect(&world, "checks_running", json!("0 of 1"));
+}

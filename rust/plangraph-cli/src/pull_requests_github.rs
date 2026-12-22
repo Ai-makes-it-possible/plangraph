@@ -10,7 +10,8 @@ const PAGE: usize = 25;
 macro_rules! contexts {
     () => {
         "pageInfo{hasNextPage endCursor} nodes{__typename \
-         ... on CheckRun{name status conclusion startedAt completedAt databaseId} \
+         ... on CheckRun{name status conclusion startedAt completedAt databaseId \
+         checkSuite{createdAt}} \
          ... on StatusContext{context state createdAt}}"
     };
 }
@@ -33,8 +34,33 @@ const QUEUE: &str = concat!(
     "pageInfo{hasNextPage endCursor} nodes{position pullRequest{number}}}}}}"
 );
 
-/// Per check name the newest report: when it was made, and whether it failed (`None`: running).
-pub(super) type Reports = BTreeMap<String, ((String, u64), Option<bool>)>;
+/// The newest check run and the newest commit status of one name, and whether each failed
+/// (`None`: running).
+#[derive(Default)]
+pub(super) struct Report {
+    /// The run's number, its time and its outcome.
+    run: Option<(u64, String, Option<bool>)>,
+    status: Option<(String, Option<bool>)>,
+}
+
+impl Report {
+    /// The outcome of the newer of the two.
+    pub(super) fn failed(&self) -> Option<bool> {
+        match (&self.run, &self.status) {
+            (Some((_, ran, run)), Some((set, status))) => {
+                if set > ran {
+                    *status
+                } else {
+                    *run
+                }
+            }
+            (Some((_, _, run)), None) => *run,
+            (None, status) => status.as_ref().and_then(|(_, failed)| *failed),
+        }
+    }
+}
+
+pub(super) type Reports = BTreeMap<String, Report>;
 
 /// One open pull request as GitHub reported it in one answer.
 pub(super) struct Pull {
@@ -100,11 +126,15 @@ fn connection(
     }
 }
 
-/// Keep the newest report per name, whether it is a check run or a commit status.
+/// Keep the newest check run and the newest commit status per name.
+///
+/// Check runs of one name are ordered by the run's number (`databaseId`, documented as its
+/// database primary key), which a queued run has before it has any time; against a commit status
+/// a run stands at its completion, else its start, else the creation of its check suite.
 fn add(reports: &mut Reports, contexts: &Value) -> Option<Option<String>> {
     for node in contexts["nodes"].as_array()? {
         let text = |key: &str| node[key].as_str();
-        let (name, made, id, failed) = match text("__typename")? {
+        match text("__typename")? {
             "CheckRun" => {
                 let failed = (text("status")? == "COMPLETED").then(|| {
                     text("conclusion").is_some_and(|conclusion| {
@@ -113,10 +143,15 @@ fn add(reports: &mut Reports, contexts: &Value) -> Option<Option<String>> {
                             .any(|word| word.eq_ignore_ascii_case(conclusion))
                     })
                 });
-                // A run that has not started yet is newer than every dated report.
-                let made = text("completedAt").or(text("startedAt")).unwrap_or("~");
-                let id = node["databaseId"].as_u64().unwrap_or_default();
-                (text("name")?, made, id, failed)
+                let id = node["databaseId"].as_u64()?;
+                let time = text("completedAt")
+                    .or(text("startedAt"))
+                    .or(node["checkSuite"]["createdAt"].as_str())
+                    .unwrap_or_default();
+                let report = reports.entry(text("name")?.to_owned()).or_default();
+                if report.run.as_ref().is_none_or(|(seen, ..)| *seen <= id) {
+                    report.run = Some((id, time.to_owned(), failed));
+                }
             }
             "StatusContext" => {
                 let failed = match text("state")? {
@@ -124,13 +159,17 @@ fn add(reports: &mut Reports, contexts: &Value) -> Option<Option<String>> {
                     "FAILURE" | "ERROR" => Some(true),
                     _ => None,
                 };
-                (text("context")?, text("createdAt")?, 0, failed)
+                let time = text("createdAt")?;
+                let report = reports.entry(text("context")?.to_owned()).or_default();
+                if report
+                    .status
+                    .as_ref()
+                    .is_none_or(|(seen, _)| seen.as_str() <= time)
+                {
+                    report.status = Some((time.to_owned(), failed));
+                }
             }
             _ => return None,
-        };
-        let made = (made.to_owned(), id);
-        if reports.get(name).is_none_or(|(seen, _)| *seen <= made) {
-            reports.insert(name.to_owned(), (made, failed));
         }
     }
     next(contexts)

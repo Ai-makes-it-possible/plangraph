@@ -67,7 +67,7 @@ fn reason(
     let checks = pull.checks.as_ref().ok_or("check runs")?;
     let failed: Vec<_> = checks
         .iter()
-        .filter(|(_, (_, failed))| *failed == Some(true))
+        .filter(|(_, report)| report.failed() == Some(true))
         .map(|(name, _)| name.as_str())
         .take(5)
         .collect();
@@ -91,7 +91,7 @@ fn reason(
     }
     let done = checks
         .values()
-        .filter(|(_, failed)| failed.is_some())
+        .filter(|report| report.failed().is_some())
         .count();
     if checks.is_empty() || done < checks.len() {
         let total = checks.len();
