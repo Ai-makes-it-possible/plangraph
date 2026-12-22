@@ -84,7 +84,7 @@ pub(super) fn view(label: &'static str) {
     update(|request| request.view = label);
 }
 
-/// Apply the wait budget across authorization retries.
+/// Return the original request start for committed head observations.
 pub(super) fn start() -> Option<Instant> {
     REQUEST.with_borrow(|request| request.as_ref().map(|request| request.costs.start))
 }
@@ -125,7 +125,6 @@ pub(super) fn install(py: &Python, handler: &Object<'_>) -> Result<()> {
     wrap(py, handler, "_request", &method_ref::REQUEST)?;
     wrap(py, handler, "_send", &method_ref::SEND)?;
     wrap(py, handler, "_json", &method_ref::JSON)?;
-    wrap(py, handler, "_text", &method_ref::TEXT)?;
     let timing = py.module("plangraph.keeper.timing")?;
     wrap(
         py,
@@ -141,7 +140,6 @@ mod method_ref {
         method(c"native_snapshot_request", request);
     pub(super) static SEND: super::super::MethodDef = method(c"native_snapshot_send", send);
     pub(super) static JSON: super::super::MethodDef = method(c"native_snapshot_json", json);
-    pub(super) static TEXT: super::super::MethodDef = method(c"native_snapshot_text", text);
     pub(super) static RELEASE: super::super::MethodDef =
         method(c"native_snapshot_release", release);
 }
@@ -154,9 +152,11 @@ unsafe extern "C" fn request(original: Raw, args: Raw) -> Raw {
         if method != "GET" || !handler.attr("server")?.attr_or_none("read_path")?.truth()? {
             return Ok(forward(&original, &args, ptr::null_mut()));
         }
-        let split = py
-            .module("urllib.parse")?
-            .method("urlsplit", &[&handler.attr("path")?])?;
+        let split = py.module("urllib.parse")?.attr("urlsplit")?;
+        let Some(split) = split.call_preserving_error(&[&handler.attr("path")?], || Ok(()))? else {
+            py.clear_exception();
+            return Ok(forward(&original, &args, ptr::null_mut()));
+        };
         let path = py.decode(&split.attr("path")?)?;
         if path
             .strip_prefix("/v1/")
@@ -214,33 +214,30 @@ fn dispatch<'py>(
     }
 }
 
-/// Send a pre-encoded JSON entity through the ordinary HTTP writer.
+/// Forward canonical bytes using the effective view's MIME type.
 unsafe extern "C" fn json(original: Raw, args: Raw) -> Raw {
-    entity(original, args, "application/json; charset=utf-8")
-}
-
-/// Send a pre-encoded text entity through the ordinary HTTP writer.
-unsafe extern "C" fn text(original: Raw, args: Raw) -> Raw {
-    entity(original, args, "text/plain; charset=utf-8")
-}
-
-/// Forward other bodies unchanged and preserve their regular encoding path.
-fn entity(original: Raw, args: Raw, content_type: &str) -> Raw {
     invoke(original, args, |py, original, args| {
-        if handler(py).is_none() {
+        let Some(handler) = handler(py) else {
             return Ok(forward(&original, &args, ptr::null_mut()));
-        }
+        };
         let body = args.tuple_at(2)?;
         let builtins = py.module("builtins")?;
         if builtins.method("type", &[&body])?.value != builtins.attr("bytes")?.value {
             return Ok(forward(&original, &args, ptr::null_mut()));
         }
-        args.tuple_at(0)?
-            .method(
-                "_send",
-                &[&args.tuple_at(1)?, &body, &py.text(content_type)?],
-            )
-            .map(Some)
+        let text = REQUEST.with_borrow(|request| {
+            request
+                .as_ref()
+                .is_some_and(|request| request.view == "text")
+        });
+        let mime = if text {
+            "text/plain; charset=utf-8"
+        } else {
+            "application/json; charset=utf-8"
+        };
+        handler
+            .attr("_send")?
+            .call_preserving_error(&[&args.tuple_at(1)?, &body, &py.text(mime)?], || Ok(()))
     })
 }
 
@@ -276,7 +273,8 @@ unsafe extern "C" fn send(original: Raw, args: Raw) -> Raw {
             .tuple_at(2)?
             .method("__len__", &[])?
             .decode_json::<usize>()?;
-        original.forward_preserving_error(&args, || {
+        let result = original.forward_preserving_error(&args, || Ok(()))?;
+        if result.is_some() {
             let started = handler.attr_or_none("_sent")?.truth()?;
             update(|request| {
                 if started {
@@ -290,8 +288,8 @@ unsafe extern "C" fn send(original: Raw, args: Raw) -> Raw {
                     _ => "error",
                 };
             });
-            Ok(())
-        })
+        }
+        Ok(result)
     })
 }
 
@@ -299,20 +297,32 @@ unsafe extern "C" fn send(original: Raw, args: Raw) -> Raw {
 unsafe extern "C" fn release(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         if let Some(handler) = handler(py) {
-            let lock = args.tuple_at(0)?;
-            if handler.attr("server")?.attr("lock")?.value == lock.value
-                && lock.method("depth", &[])?.decode_json::<u8>()? == 1
-            {
-                let start = lock.attr("_start")?.decode_json::<u64>()?;
-                let end = py
-                    .module("plangraph.keeper.timing")?
-                    .method("ns_clock", &[])?
-                    .decode_json::<u64>()?;
-                update(|request| {
-                    request.costs.hold += Duration::from_nanos(end.saturating_sub(start))
-                });
-            }
+            let _ = (|| -> Result<()> {
+                let lock = args.tuple_at(0)?;
+                if handler.attr("server")?.attr("lock")?.value == lock.value
+                    && lock.method("depth", &[])?.decode_json::<u64>()? == 1
+                {
+                    let start = lock.attr("_start")?.decode_json::<u64>()?;
+                    let end = py
+                        .module("plangraph.keeper.timing")?
+                        .method("ns_clock", &[])?
+                        .decode_json::<u64>()?;
+                    update(|request| {
+                        request.costs.hold += Duration::from_nanos(end.saturating_sub(start))
+                    });
+                }
+                Ok(())
+            })();
         }
         Ok(forward(&original, &args, ptr::null_mut()))
     })
+}
+
+/// Retain the existing writer and request timing parts while the native path owns their work.
+pub(super) fn measured<'py>(function: &Object<'py>, part: &str) -> Result<Object<'py>> {
+    let py = function.python;
+    py.module("plangraph.keeper.timing")?
+        .attr("measured")?
+        .call(&[], &[("part", &py.text(part)?)])?
+        .call(&[function], &[])
 }

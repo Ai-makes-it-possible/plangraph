@@ -287,7 +287,9 @@ Each configured HTTP snapshot request emits `snapshot_serve_timing`. Each
 file attempt emits `snapshot_file_timing`. Both include `outcome`, `view`,
 `cache`, `serve_ms`, `hold_ms`, `build_ms`, `encode_ms` and `bytes`.
 The new records contain fixed labels and numeric fields. Skipped work
-contributes zero. For the controller rollout retain at least 65 minutes and
+contributes zero. The existing writer and request timings still attribute
+capture, encoding, signing and file replacement when those steps run.
+For the controller rollout retain at least 65 minutes and
 232 authenticated calls. Include misses, filtered calls, failures, timeouts
 and workstation fallbacks. Require all-request p95 below 2,000 ms and no
 snapshot-build lock hold of 10 seconds or longer.

@@ -29,6 +29,8 @@ retries verification once. A bad or missing signature fails verification.
 | CLI read verbs, local fallback (`cli_verbs.local_snapshot`) | file, keeper unreachable | any complete, verified file; `snapshot_pull.behind_mark` guards older copies |
 | `snapshot_serve` / `snapshot_pull` (ssh pull, timer) | file + sig | verified pair with the rebuild and pull delays above |
 | `pg admin verify-snapshot` | file + sig | verifies whenever the file is level; a reader in the sig/body gap retries once (unchanged) |
+| `throughput collect` | snapshot completion data | refuses a snapshot whose `generated` is earlier than the requested window end |
+| `resume-digest` | snapshot-backed site status | marks a snapshot past its configured freshness threshold as STALE |
 | reaper | marks a rebuild or publishes synchronously | when the reap revision changes or a synchronous publication needs retry |
 | tests | file after a write | call `server.flush_snapshot()` or poll `head_seq` |
 
@@ -36,8 +38,11 @@ The daemon captures fleet, delivery observations, decision text, activity and
 `generated` once per committed head. Those values may age indefinitely on an idle
 Keeper. md-sync reads its decision document independently. Archive uses the
 committed items. Render displays the capture timestamp and its existing stale
-indication after 15 minutes. Rehearse all three before deploying, and retain the
-render owner's decision about the idle-data age.
+indication after 15 minutes. Before deploying, rehearse md-sync, archive and
+render with an idle head. Also collect a throughput window ending after the
+capture and confirm the refusal, then run resume-digest past its freshness
+threshold and confirm its STALE status. Retain the render owner's decision
+about the idle-data age.
 
 A request already admitted at the old head can finish from its immutable
 generation. A request that starts after a commit observes the new head or a

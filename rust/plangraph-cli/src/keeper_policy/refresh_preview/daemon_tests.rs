@@ -1,7 +1,5 @@
 use super::*;
 use crate::keeper_policy::refresh_preview::writer_tests;
-#[path = "daemon_tests/snapshot_cache.rs"]
-mod snapshot_cache;
 
 /// Exercise a first scheduled apply through the authenticated native control.
 #[test]

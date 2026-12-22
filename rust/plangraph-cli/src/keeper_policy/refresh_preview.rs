@@ -372,3 +372,9 @@ impl<'py> Session<'py> {
         Ok(landings)
     }
 }
+
+/// Install the daemon's snapshot bindings in the currently attached Keeper interpreter.
+#[doc(hidden)]
+pub fn bind_embedded_snapshot_cache(_python: pyo3::Python<'_>) -> Result<()> {
+    python::bind_embedded_snapshot_cache()
+}

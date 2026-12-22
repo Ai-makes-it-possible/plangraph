@@ -72,7 +72,7 @@ impl<'py> Python {
         unsafe { (self.0.clear)() };
     }
 
-    fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
+    pub(super) fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
         let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
         unsafe {
             (self.0.fetch_error)(&mut kind, &mut error, &mut trace);

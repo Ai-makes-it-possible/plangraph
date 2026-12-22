@@ -1,6 +1,6 @@
 //! Bounded, scoped acquisition for the live and offline replay entry points.
-use super::{interval, rows};
-use crate::land::timeline::{critical_path, Stage};
+pub(super) use super::observations::ci_path;
+use super::rows;
 use crate::{
     feeder::{SlowKeeper, Transport},
     keeper_events::Client,
@@ -89,7 +89,8 @@ impl Index {
         {
             return Err("invalid landing trace index scope".into());
         }
-        let mut keys = BTreeSet::new();
+        let mut batches = BTreeSet::new();
+        let mut trains = BTreeSet::new();
         for trace in &self.traces {
             if trace
                 .repo
@@ -105,7 +106,11 @@ impl Index {
                 || trace.heads.len() > 100
                 || trace.heads.iter().any(|sha| !head(sha))
                 || trace.receipts.len() > 128
-                || !keys.insert((trace.batch_key.as_deref(), trace.train_pr))
+                || trace
+                    .batch_key
+                    .as_deref()
+                    .is_some_and(|key| !batches.insert(key))
+                || trace.train_pr.is_some_and(|pr| !trains.insert(pr))
             {
                 return Err("invalid or duplicate landing trace identity".into());
             }
@@ -117,6 +122,12 @@ impl Index {
                     || reference.source.len() > 256
                 {
                     return Err("invalid landing receipt reference".into());
+                }
+                if !Path::new(&reference.source)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+                {
+                    return Err("landing receipt source is outside the index directory".into());
                 }
             }
         }
@@ -174,22 +185,28 @@ pub(super) fn load(
 }
 
 /// Resolve a referenced normalized collector export beneath the index directory.
-fn receipt(root: &Path, reference: &Reference) -> Result<Vec<Receipt>, String> {
+fn receipt(root: &Path, reference: &Reference) -> Result<Option<Vec<Receipt>>, String> {
     let path = root.join(&reference.source);
     let Ok(path) = path.canonicalize() else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    if !path.starts_with(root) || !path.is_file() {
+    if !path.starts_with(root) {
         return Err("landing receipt source is outside the index directory".into());
     }
-    let rows: Vec<Receipt> = json_input(
-        File::open(path).map_err(|_| "cannot open landing receipt")?,
-        2 << 20,
-    )?;
-    Ok(rows
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let Ok(file) = File::open(path) else {
+        return Ok(None);
+    };
+    let Ok(rows): Result<Vec<Receipt>, _> = json_input(file, 2 << 20) else {
+        return Ok(None);
+    };
+    let found: Vec<_> = rows
         .into_iter()
         .filter(|row| &row.reference == reference)
-        .collect())
+        .collect();
+    Ok((!found.is_empty()).then_some(found))
 }
 
 /// Acquire authoritative landing projections and a separate reader's attempt telemetry.
@@ -228,7 +245,9 @@ fn live(keeper: &SlowKeeper<'_>, repo: &str, path: &Path) -> Result<Envelope, St
     }
     let mut receipts = Vec::new();
     for reference in references {
-        receipts.extend(receipt(path.parent().unwrap(), reference)?);
+        if let Some(found) = receipt(path.parent().unwrap(), reference)? {
+            receipts.extend(found);
+        }
     }
     let now = Utc::now();
     let first_writer = receipts
@@ -242,7 +261,10 @@ fn live(keeper: &SlowKeeper<'_>, repo: &str, path: &Path) -> Result<Envelope, St
         .unwrap_or(now - chrono::Duration::days(30));
     let seconds = (now - since).num_seconds().max(0) + 60;
     let attempts = reader
-        .get(&format!("v1/attempts?scope=telemetry&since={seconds}"))
+        .get_bounded(
+            &format!("v1/attempts?scope=telemetry&since={seconds}"),
+            32 << 20,
+        )
         .map_err(|error| format!("landing telemetry refused: {error}"))?;
     Ok(Envelope {
         version: 1,
@@ -324,7 +346,10 @@ pub(super) fn attempts<'a>(
         let row = matches.next();
         if row.is_some_and(|row| {
             matches.any(|other| other != row)
-                || row["role"] != "writer"
+                || !matches!(row["role"].as_str(), Some("implement" | "fix"))
+                || row["repo"]
+                    .as_str()
+                    .is_some_and(|repo| !repo.eq_ignore_ascii_case(&facts.repo))
                 || row["card_key"].as_str().or_else(|| row["item"].as_str()) != Some(item)
                 || row["head"]
                     .as_str()
@@ -348,52 +373,19 @@ pub(super) fn attempts<'a>(
             .as_str()
             .filter(|mode| matches!(*mode, "batch" | "piecewise"));
         modes.insert(mode.unwrap_or(""));
-        let Some(row) = row else {
-            continue;
-        };
+        let present = row.is_some();
+        let row = row.unwrap_or(&Value::Null);
         let usage = ["wall_s", "tokens_in", "tokens_out", "cost"]
             .iter()
             .map(|key| (key.to_string(), row[key].clone()))
             .collect::<serde_json::Map<_, _>>();
         joined.push(json!({"attempt_id":run,"item":item,"head":owner["head"],"work_mode":mode,
-            "started_at":row["started_at"],"ended_at":row["ended_at"],"exit_class":row["exit_class"],
+            "started_at":row.get("started_at").unwrap_or(&owner["started_at"]),"ended_at":row["ended_at"],"exit_class":row["exit_class"],
+            "usage_missing":if !present {Some("attempt_telemetry_unobserved")} else if usage.values().all(Value::is_null) {Some("usage_counters_unobserved")} else {None},
             "usage":(!usage.values().all(Value::is_null)).then_some(usage)}));
     }
     if modes.contains("") {
         modes.clear();
     }
     Ok((owners.len(), joined, modes))
-}
-
-/// Reuse the timeline path ordering with millisecond units for observed CI jobs.
-pub(super) fn ci_path(jobs: &[Value]) -> Vec<Value> {
-    let mut grouped = BTreeMap::<(u64, u64, &str), Vec<Stage>>::new();
-    for row in jobs {
-        let Some((start, end)) = interval(row) else {
-            continue;
-        };
-        let (Some(run), Some(attempt), Some(head)) = (
-            row["run_id"].as_u64(),
-            row["attempt"].as_u64(),
-            row["head"].as_str(),
-        ) else {
-            continue;
-        };
-        grouped
-            .entry((run, attempt, head))
-            .or_default()
-            .push(Stage {
-                subject: row["job_id"].to_string(),
-                head: head.into(),
-                stage: row["name"].as_str().unwrap_or("unknown").into(),
-                host: String::new(),
-                start,
-                end,
-                result: row["conclusion"].as_str().unwrap_or("unknown").into(),
-            });
-    }
-    grouped.into_iter().map(|((run, attempt, head), values)| json!({
-        "run_id":run,"attempt":attempt,"head":head,"jobs":critical_path(&values).iter().map(|job|
-            json!({"job_id":job.subject,"name":job.stage,"duration_ms":job.end-job.start})).collect::<Vec<_>>()
-    })).collect()
 }

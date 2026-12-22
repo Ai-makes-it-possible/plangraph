@@ -1,7 +1,6 @@
 //! Elect a committed generation and retain a single completed artifact.
 use super::views::Views;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
@@ -12,7 +11,6 @@ pub(in crate::keeper_policy) struct Head(pub u64, pub Option<String>);
 
 pub(in crate::keeper_policy) struct Generation {
     pub head: Head,
-    pub graph: Value,
     pub body: Vec<u8>,
     pub file: Vec<u8>,
     pub signature: Option<Vec<u8>>,
@@ -183,44 +181,18 @@ impl Drop for Build<'_> {
     }
 }
 
-use super::{quiet, Object, Python, Raw, Result as BridgeResult};
+use super::{
+    bridge::{Exception, SnapshotResult},
+    timing::measured,
+    Object, Python, Raw, Result as BridgeResult,
+};
 use std::{
     ffi::CStr,
     io::{BufRead, BufReader},
     path::Path,
-    sync::OnceLock,
 };
 
 const OWNER: &CStr = c"plangraph.native_snapshot_cache";
-
-struct NativeApi {
-    capsule: unsafe extern "C" fn(Raw, *const libc::c_char, unsafe extern "C" fn(Raw)) -> Raw,
-    pointer: unsafe extern "C" fn(Raw, *const libc::c_char) -> Raw,
-    bytes: unsafe extern "C" fn(*const libc::c_char, isize) -> Raw,
-}
-
-static NATIVE: OnceLock<NativeApi> = OnceLock::new();
-
-/// Resolve bridge functions against the installed interpreter already loaded by Keeper.
-fn native_api() -> &'static NativeApi {
-    NATIVE.get_or_init(|| {
-        macro_rules! symbol {
-            ($name:literal, $type:ty) => {{
-                let address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, $name.as_ptr()) };
-                assert!(!address.is_null(), "missing CPython snapshot API");
-                unsafe { std::mem::transmute::<Raw, $type>(address) }
-            }};
-        }
-        NativeApi {
-            capsule: symbol!(c"PyCapsule_New", unsafe extern "C" fn(_, _, _) -> _),
-            pointer: symbol!(c"PyCapsule_GetPointer", unsafe extern "C" fn(_, _) -> _),
-            bytes: symbol!(
-                c"PyBytes_FromStringAndSize",
-                unsafe extern "C" fn(_, _) -> _
-            ),
-        }
-    })
-}
 
 pub(super) struct Owner<'py> {
     _capsule: Object<'py>,
@@ -238,12 +210,11 @@ impl Owner<'_> {
 pub(super) fn owner<'py>(py: &'py Python, server: &Object<'py>) -> BridgeResult<Owner<'py>> {
     let dictionary = server.attr("__dict__")?;
     let name = py.text("_native_snapshot_cache")?;
-    let api = native_api();
     // Direct dictionary operations on the known instance do not invoke Python hooks.
     let mut raw = unsafe { (py.0.dict_item)(dictionary.value, name.value) };
     if raw.is_null() {
         let state = Box::into_raw(Box::new(Cache::default()));
-        raw = unsafe { (api.capsule)(state.cast(), OWNER.as_ptr(), drop_owner) };
+        raw = unsafe { (py.0.capsule)(state.cast(), OWNER.as_ptr(), drop_owner) };
         if raw.is_null() {
             unsafe { drop(Box::from_raw(state)) };
             return Err(py.error("allocate snapshot cache"));
@@ -259,7 +230,7 @@ pub(super) fn owner<'py>(py: &'py Python, server: &Object<'py>) -> BridgeResult<
             cache: state,
         });
     }
-    let state = unsafe { (api.pointer)(raw, OWNER.as_ptr()) };
+    let state = unsafe { (py.0.capsule_pointer)(raw, OWNER.as_ptr()) };
     if state.is_null() {
         return Err(py.error("read snapshot cache"));
     }
@@ -272,8 +243,8 @@ pub(super) fn owner<'py>(py: &'py Python, server: &Object<'py>) -> BridgeResult<
 
 /// Free native data with its server and any outstanding bridge references.
 unsafe extern "C" fn drop_owner(raw: Raw) {
-    if let Some(api) = NATIVE.get() {
-        let state = unsafe { (api.pointer)(raw, OWNER.as_ptr()) }.cast::<Cache>();
+    if let Some(api) = super::super::CALLBACK_API.get() {
+        let state = unsafe { (api.capsule_pointer)(raw, OWNER.as_ptr()) }.cast::<Cache>();
         if !state.is_null() {
             unsafe { drop(Box::from_raw(state)) };
         }
@@ -283,7 +254,7 @@ unsafe extern "C" fn drop_owner(raw: Raw) {
 /// Convert retained bytes directly to the HTTP or file writer's bytes object.
 pub(super) fn bytes<'py>(py: &'py Python, data: &[u8]) -> BridgeResult<Object<'py>> {
     py.object(
-        unsafe { (native_api().bytes)(data.as_ptr().cast(), data.len() as isize) },
+        unsafe { (py.0.bytes)(data.as_ptr().cast(), data.len() as isize) },
         "snapshot bytes",
     )
 }
@@ -295,16 +266,23 @@ pub(super) fn capture<'py>(
     conn: &Object<'py>,
     now: &Object<'py>,
     head: &Head,
-) -> BridgeResult<(Object<'py>, Object<'py>)> {
-    quiet(publication, "validate_reader", &[conn])?;
-    let graph = quiet(store, "_snapshot", &[now])?;
+) -> SnapshotResult<'py, (Object<'py>, Object<'py>)> {
+    Exception::call(&publication.attr("validate_reader")?, &[conn], &[])?;
+    let graph = Exception::call(
+        &measured(&store.attr("_snapshot")?, "build_ms")?,
+        &[now],
+        &[],
+    )?;
     let field = |name| graph.method("__getitem__", &[&store.python.text(name)?]);
     if field("head_seq")?.decode_json::<u64>()? != head.0
         || field("head")?.decode_json::<Option<String>>()? != head.1
     {
         return Err("snapshot capture does not match the committed head".into());
     }
-    Ok((graph, quiet(store, "list_bus_hosts", &[])?))
+    Ok((
+        graph,
+        Exception::call(&store.attr("list_bus_hosts")?, &[], &[])?,
+    ))
 }
 
 /// Recognize an intact cached pair without loading a second snapshot body into memory.
@@ -330,13 +308,13 @@ fn same_file(path: &Path, mut expected: &[u8]) -> bool {
 }
 
 /// Publish prepared bytes with the existing signature-first ordering and ticket lock.
-pub(super) fn publish(
-    py: &Python,
-    server: &Object<'_>,
-    publication: &Object<'_>,
-    ticket: &Object<'_>,
+pub(super) fn publish<'py>(
+    py: &'py Python,
+    server: &Object<'py>,
+    publication: &Object<'py>,
+    ticket: &Object<'py>,
     generation: &Generation,
-) -> BridgeResult<usize> {
+) -> SnapshotResult<'py, usize> {
     let path = py
         .module("pathlib")?
         .method("Path", &[&server.attr("config")?.attr("snapshot")?])?;
@@ -348,49 +326,49 @@ pub(super) fn publish(
     let body_name = pathname(&path)?;
     let sig_name = pathname(&sig_path)?;
     py.with(&publication.attr("lock")?, |_| {
-        let previous: Option<Head> = publication
-            .attr_or_none("_native_snapshot_head")?
-            .decode_json()?;
-        if previous
-            .as_ref()
-            .is_some_and(|head| head.0 > generation.head.0)
-            || previous.as_ref() == Some(&generation.head)
-                && ticket.decode_json::<i64>()?
-                    <= publication.attr("latest")?.decode_json::<i64>()?
-        {
-            return Ok(0);
-        }
-        let intact = previous.as_ref() == Some(&generation.head)
-            && py.native(|| {
-                same_file(Path::new(&body_name), &generation.file)
-                    && generation
-                        .signature
-                        .as_ref()
-                        .is_none_or(|sig| same_file(Path::new(&sig_name), sig))
-            });
-        if intact {
-            publication.set("latest", ticket)?;
-            return Ok(0);
-        }
-        let yes = py.module("builtins")?.attr("True")?;
-        path.attr("parent")?
-            .attr("mkdir")?
-            .call(&[], &[("parents", &yes), ("exist_ok", &yes)])?;
-        let writer = py.module("plangraph.keeper.snapshot_io")?;
-        if let Some(signature) = &generation.signature {
-            quiet(
-                &writer,
-                "_atomic_write",
-                &[&sig_path, &bytes(py, signature)?],
+        Ok((|| -> SnapshotResult<'py, usize> {
+            let previous: Option<Head> = publication
+                .attr_or_none("_native_snapshot_head")?
+                .decode_json()?;
+            if previous
+                .as_ref()
+                .is_some_and(|head| head.0 > generation.head.0)
+                || previous.as_ref() == Some(&generation.head)
+                    && ticket.decode_json::<i64>()?
+                        <= publication.attr("latest")?.decode_json::<i64>()?
+            {
+                return Ok(0);
+            }
+            let intact = previous.as_ref() == Some(&generation.head)
+                && py.native(|| {
+                    same_file(Path::new(&body_name), &generation.file)
+                        && generation
+                            .signature
+                            .as_ref()
+                            .is_none_or(|sig| same_file(Path::new(&sig_name), sig))
+                });
+            if intact {
+                publication.set("latest", ticket)?;
+                return Ok(0);
+            }
+            let yes = py.module("builtins")?.attr("True")?;
+            Exception::call(
+                &path.attr("parent")?.attr("mkdir")?,
+                &[],
+                &[("parents", &yes), ("exist_ok", &yes)],
             )?;
-        }
-        quiet(
-            &writer,
-            "_atomic_write",
-            &[&path, &bytes(py, &generation.file)?],
-        )?;
-        publication.set("_native_snapshot_head", &py.json(&generation.head)?)?;
-        publication.set("latest", ticket)?;
-        Ok(generation.file.len())
-    })
+            let writer = measured(
+                &py.module("plangraph.keeper.snapshot_io")?
+                    .attr("_atomic_write")?,
+                "write_ms",
+            )?;
+            if let Some(signature) = &generation.signature {
+                Exception::call(&writer, &[&sig_path, &bytes(py, signature)?], &[])?;
+            }
+            Exception::call(&writer, &[&path, &bytes(py, &generation.file)?], &[])?;
+            publication.set("_native_snapshot_head", &py.json(&generation.head)?)?;
+            publication.set("latest", ticket)?;
+            Ok(generation.file.len())
+        })())
+    })?
 }

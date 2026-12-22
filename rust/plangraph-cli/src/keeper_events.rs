@@ -55,6 +55,31 @@ impl Client {
             .map_err(|_| "invalid keeper response".into())
     }
 
+    /// Read a larger projection with an explicit byte budget and a distinct size refusal.
+    pub(crate) fn get_bounded<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        limit: u64,
+    ) -> Result<T, String> {
+        use std::io::Read;
+        let mut response = self.request(path).call().map_err(request_error)?;
+        let mut bytes = Vec::new();
+        response
+            .body_mut()
+            .with_config()
+            .limit(u64::MAX)
+            .reader()
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "cannot read keeper response")?;
+        if bytes.len() as u64 > limit {
+            return Err(format!(
+                "keeper response exceeds the {limit} byte limit; narrow the time window"
+            ));
+        }
+        serde_json::from_slice(&bytes).map_err(|_| "invalid keeper response".into())
+    }
+
     fn request(&self, path: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
         self.agent
             .get(format!("{}/{path}", self.url))

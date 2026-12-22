@@ -1,14 +1,26 @@
 //! Exercise the same report renderer that serves the installed landing CLI.
 use serde_json::{json, Value};
+#[path = "landing_report_telemetry/live.rs"]
+mod live;
+use live::replay_live;
 use std::{
-    io::{BufRead, BufReader, Read, Write},
-    net::{Ipv4Addr, TcpListener},
+    io::Write,
     process::{Command, Stdio},
-    time::Duration,
 };
 
 /// Give the CLI an isolated stdin fixture and parse its report.
 fn replay(fixture: &Value) -> Value {
+    let output = run_fixture(fixture);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// Drive stdin replay so the refusal cases can inspect the actual CLI exit.
+fn run_fixture(fixture: &Value) -> std::process::Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .args([
             "landing",
@@ -28,13 +40,7 @@ fn replay(fixture: &Value) -> Value {
         .unwrap()
         .write_all(fixture.to_string().as_bytes())
         .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
+    child.wait_with_output().unwrap()
 }
 
 /// A trace without observed timing keeps elapsed and idle explicitly unknown.
@@ -48,16 +54,41 @@ fn telemetry_replays_duplicate_pending_and_terminal_observations_once() {
     done["result"] = json!("ok");
     let mut conflict = done.clone();
     conflict["ended_at_ms"] = json!(2100);
+    let mut pending = row.clone();
+    pending["attempt"] = json!(2);
+    let mut terminal = done.clone();
+    terminal["attempt"] = json!(2);
+    let reference = json!({"kind":"stage","source":"stages.json","id":"review"});
+    let mut enriched = terminal.clone();
+    enriched
+        .as_object_mut()
+        .unwrap()
+        .extend(reference.as_object().unwrap().clone());
+    enriched["producer_run"] = json!("review-two");
+    let job = json!({"repo":"example/repo","batch_key":"one","head":head,"run_id":7,
+        "attempt":1,"job_id":3,"name":"ci-gate","started_at_ms":1000,"ended_at_ms":2000,
+        "conclusion":"success","run_conclusion":"success"});
+    let mut enriched_job = job.clone();
+    enriched_job["duration_ms"] = json!(1000);
     let fixture = json!({
         "version":1,"repo":"example/repo","index":{"version":1,"traces":[
-            {"batch_key":"one","heads":[head],"receipts":[]}
-        ]},"landing":{"one":{"stages":[row,row,done,conflict],"jobs":[],"accepts":[]}},
-        "attempts":{"rows":[]},"receipts":[]
+            {"batch_key":"one","heads":[head],"receipts":[reference,{"kind":"ci","source":"missing.json","id":"absent"}]}
+        ]},"landing":{"one":{"stages":[row,row,done,conflict,pending,terminal,terminal],"jobs":[job,enriched_job,job],"accepts":[]}},
+        "attempts":{"rows":[]},"receipts":[enriched]
     });
     let report = replay(&fixture);
     let trace = &report["traces"][0];
     assert_eq!(trace["conflicts"], 1);
-    assert_eq!(trace["known_stage_ms"], Value::Null);
+    assert_eq!(trace["known_stage_ms"], 1000);
+    assert_eq!(trace["stage_ms"]["review"], 1000);
+    assert_eq!(trace["stages"].as_array().unwrap().len(), 1);
+    assert_eq!(trace["stages"][0]["producer_run"], "review-two");
+    assert_eq!(trace["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(trace["sources"], json!([reference]));
+    assert_eq!(
+        trace["missing_receipts"],
+        json!([{"kind":"ci","source":"missing.json","id":"absent"}])
+    );
     assert_eq!(trace["ready_to_green_ms"], Value::Null);
     assert_eq!(trace["idle_ms"], Value::Null);
 }
@@ -65,73 +96,101 @@ fn telemetry_replays_duplicate_pending_and_terminal_observations_once() {
 /// Preserve historical CI attempt identities and compare both recorded-plan work modes.
 #[test]
 fn telemetry_replays_historical_attempts_and_both_current_work_modes() {
-    let mut historical: Value =
+    let historical: Value =
         serde_json::from_str(include_str!("fixtures/landing_report_historical.json")).unwrap();
-    for run in ["45581988751", "45588099867", "45591011901"] {
-        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/src/land/fixtures");
-        let source = std::fs::read_to_string(format!("{fixtures}/go-ci-{run}.json")).unwrap();
-        let record: Value = serde_json::from_str(&source).unwrap();
-        let batch = format!("train-{}", record["pr"]);
-        let jobs = historical["landing"][&batch]["jobs"]
-            .as_array_mut()
-            .unwrap();
-        for job in record["jobs"].as_array().unwrap() {
-            let run_conclusion = record["jobs"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["name"] == "ci-gate")
-                .map(|row| row["conclusion"].clone());
-            jobs.push(
-                json!({"repo":"example/repo","batch_key":batch,"head":record["head"],
-                "run_id":record["run"],"attempt":record["attempt"],"job_id":job["id"],
-                "name":job["name"],"conclusion":job["conclusion"],"run_conclusion":run_conclusion,
-                "started_at_ms":null,"ended_at_ms":null}),
-            );
-        }
-    }
     let history = replay(&historical);
     let traces = history["traces"].as_array().unwrap();
     assert_eq!(traces.len(), 2);
-    assert!(traces
-        .iter()
-        .all(|row| row["ready_to_green_ms"].is_null() && row["work_mode"].is_null()));
-    let repaired = traces.iter().find(|row| row["train_pr"] == 1304).unwrap();
-    let attempts = repaired["jobs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|job| {
-            (
-                job["run_id"].as_u64().unwrap(),
-                job["run_conclusion"].as_str().unwrap(),
-            )
-        })
-        .collect::<std::collections::BTreeSet<_>>();
+    let gates = |pr| {
+        traces.iter().find(|row| row["train_pr"] == pr).unwrap()["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|job| job["name"] == "ci-gate")
+            .map(|job| {
+                (
+                    job["run_id"].as_u64().unwrap(),
+                    job["job_id"].as_u64().unwrap(),
+                    job["run_conclusion"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    };
     assert_eq!(
-        attempts,
-        [(45588099867, "failure"), (45591011901, "success")].into()
+        gates(1303),
+        [(45581988751, 139102516158, "success".into())].into()
     );
+    assert_eq!(
+        gates(1304),
+        [
+            (45588099867, 139122160967, "failure".into()),
+            (45591011901, 139133614981, "success".into())
+        ]
+        .into()
+    );
+    for row in traces {
+        for field in [
+            "ready_at_ms",
+            "main_green_at_ms",
+            "ready_to_green_ms",
+            "known_stage_ms",
+            "work_mode",
+        ] {
+            assert!(row[field].is_null(), "{field}: {row}");
+        }
+        assert!(row["ci_critical_path"].as_array().unwrap().is_empty());
+        assert!(row["alerts"].as_array().unwrap().is_empty());
+        assert!(row["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|source| source["kind"] == "ci"));
+        assert!(row["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("stage_timing_unobserved")));
+    }
 
-    let fixture: Value =
+    let mut fixture: Value =
         serde_json::from_str(include_str!("fixtures/landing_report_work_modes.json")).unwrap();
+    let alert = fixture["receipts"][1].clone();
+    fixture["receipts"].as_array_mut().unwrap().push(alert);
     let result = replay(&fixture);
     let traces = result["traces"].as_array().unwrap();
     assert_eq!(traces[0]["work_mode"], "piecewise");
     assert_eq!(traces[1]["work_mode"], "batch");
     assert_eq!(result["uncovered_modes"], json!([]));
     for row in traces {
-        assert_eq!(row["ready_to_green_ms"], 4000);
-        assert_eq!(row["known_stage_ms"], 4000);
+        assert_eq!(row["ready_to_green_ms"], 3000);
+        assert_eq!(row["known_stage_ms"], 2900);
         assert_eq!(row["ci_critical_path"][0]["jobs"][0]["name"], "ci-gate");
         assert_eq!(row["alerts"][0]["action"], "notify");
+        assert_eq!(row["alerts"].as_array().unwrap().len(), 1);
         assert_eq!(row["slowest_stage"], json!(["ci", 2500]));
+        assert_eq!(
+            row["ci_critical_path"][0]["jobs"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(row["ci_critical_path"][0]["jobs"][0]["job_id"], 1);
+        assert_eq!(row["idle_ms"], 100);
+        assert_eq!(row["unresolved_ms"], 100);
+        assert_eq!(row["decision_wait_ms"], 400);
+        assert_eq!(row["attempts"][0]["usage"]["tokens_out"], 18);
+        assert_eq!(row["sources"].as_array().unwrap().len(), 3);
+        assert!(row["missing"].as_array().unwrap().is_empty(), "{row}");
     }
     let mut no_usage = fixture;
     no_usage["attempts"]["rows"] = json!([]);
     let without_usage = replay(&no_usage);
     assert_eq!(without_usage["traces"][0]["work_mode"], "piecewise");
-    assert_eq!(without_usage["traces"][0]["attempts"], json!([]));
+    assert_eq!(
+        without_usage["traces"][0]["attempts"][0]["usage"],
+        Value::Null
+    );
+    assert_eq!(
+        without_usage["traces"][0]["attempts"][0]["usage_missing"],
+        "attempt_telemetry_unobserved"
+    );
 }
 
 /// Restrict last-ten aggregation to dated landed traces and leave absent evidence visible.
@@ -139,7 +198,45 @@ fn telemetry_replays_historical_attempts_and_both_current_work_modes() {
 fn telemetry_scopes_live_reads_and_last_ten_landed_traces() {
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/landing_report_work_modes.json")).unwrap();
-    assert_eq!(replay_live(&fixture), replay(&fixture));
+    let mut fixture = fixture;
+    fixture["index"]["traces"][0]["train_pr"] = json!(10);
+    fixture["landing"]["current-batch"]["train"]["pr"] = json!(10);
+    fixture["landing"]["10"] = json!({"train":fixture["landing"]["current-batch"]["train"]});
+    let unknown = json!({"kind":"writer","source":"owners.json","id":"not-recorded"});
+    let absent = json!({"kind":"ci","source":"absent.json","id":"no-file"});
+    fixture["index"]["traces"][0]["receipts"]
+        .as_array_mut()
+        .unwrap()
+        .extend([unknown.clone(), absent.clone()]);
+    let output = replay_live(&fixture, false);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let live: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(live, replay(&fixture));
+    let batch = live["traces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["batch_key"] == "current-batch")
+        .unwrap();
+    let missing = batch["missing_receipts"].as_array().unwrap();
+    assert!(missing.contains(&unknown) && missing.contains(&absent));
+    assert!(!batch["sources"].as_array().unwrap().contains(&unknown));
+    let rejected = replay_live(&fixture, true);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr)
+        .contains("landing telemetry refused: keeper returned HTTP 403"));
+    fixture["index"]["traces"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("train_pr");
+    fixture["landing"]["current-batch"]["train"]
+        .as_object_mut()
+        .unwrap()
+        .remove("pr");
     check_last_ten(fixture);
 }
 
@@ -168,110 +265,130 @@ fn check_last_ten(mut fixture: Value) {
         let mut rows = rows.clone();
         rows["train"]["batch_key"] = json!(key);
         rows["train"]["landed_at"] = json!(format!("2026-01-01T00:00:{index}Z"));
+        let rows_merge = rows["train"]["merge"].clone();
         for record in ["stages", "jobs"] {
             for row in rows[record].as_array_mut().unwrap() {
                 row["batch_key"] = json!(key);
+                if row["head"] == rows_merge && row["ended_at_ms"].is_number() {
+                    row["ended_at_ms"] = json!(5000 + index);
+                }
             }
+        }
+        if index == 21 {
+            rows["train"]["merge"] = Value::Null;
+        }
+        if index == 20 {
+            rows["train"]["landed_at"] = Value::Null;
         }
         fixture["landing"][&key] = rows;
     }
     let result = replay(&fixture);
     assert_eq!(result["latest_landed_count"], 10);
     assert_eq!(result["traces"][0]["batch_key"], "extra-21");
-    assert_eq!(result["latest_landed_slowest"], json!(["ci", 25000]));
+    assert_eq!(result["latest_landed_slowest"], json!(["ci", 25145]));
     assert!(result["traces"][0]["alerts"].as_array().unwrap().is_empty());
     assert!(result["traces"][0]["work_mode"].is_null());
 }
 
-/// Serve the existing landing and attempt HTTP requests through the real transports.
-fn replay_live(fixture: &Value) -> Value {
-    let root = tempfile::tempdir().unwrap();
-    let write = |name: &str, data: &[u8]| {
-        let path = root.path().join(name);
-        std::fs::write(&path, data).unwrap();
-        path
-    };
-    let index = write("trace.json", fixture["index"].to_string().as_bytes());
-    for source in ["owners.json", "alerts.json"] {
-        let scoped = fixture["receipts"]
+/// Refuse inconsistent scope while retaining incomplete authorized receipts.
+#[test]
+fn telemetry_refuses_identity_mismatch_and_uses_included_accepts() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/landing_report_work_modes.json")).unwrap();
+    for (pointer, value, reason) in [
+        (
+            "/repo",
+            json!("other/repo"),
+            "repository or version mismatch",
+        ),
+        (
+            "/attempts/rows/0/card_key",
+            json!("demo:other"),
+            "inconsistent writer attempt",
+        ),
+        (
+            "/receipts/0/head",
+            json!("c".repeat(40)),
+            "writer receipt item or head mismatch",
+        ),
+        (
+            "/index/traces/0/heads",
+            json!([]),
+            "invalid or duplicate landing trace identity",
+        ),
+        (
+            "/index/traces/0/receipts/0/source",
+            json!("../outside.json"),
+            "landing receipt source is outside",
+        ),
+    ] {
+        let mut changed = fixture.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        let output = run_fixture(&changed);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{output:?}"
+        );
+    }
+    let mut changed = fixture;
+    let mut unresolved_owner = changed["receipts"][0].clone();
+    unresolved_owner["id"] = json!("missing-usage");
+    unresolved_owner["run_id"] = json!("missing-usage");
+    changed["receipts"]
+        .as_array_mut()
+        .unwrap()
+        .push(unresolved_owner);
+    changed["index"]["traces"][0]["receipts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"source":"owners.json","id":"missing-usage","kind":"writer"}));
+    let report = replay(&changed);
+    let batch = report["traces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["batch_key"] == "current-batch")
+        .unwrap();
+    let attempts = batch["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert!(attempts
+        .iter()
+        .any(|row| row["usage_missing"] == "attempt_telemetry_unobserved"));
+    assert!(attempts.iter().any(|row| row["usage"]["tokens_out"] == 18));
+    changed["landing"]["current-batch"]["train"]["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"pr":999,"head":"f".repeat(40),"items":["demo:excluded"]}));
+    for accepted in [Value::Null, json!(4800)] {
+        changed["landing"]["current-batch"]["accepts"] = json!([2000, accepted]);
+        let output = replay(&changed);
+        let batch = output["traces"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|receipt| receipt["source"] == source)
-            .collect::<Vec<_>>();
-        write(source, json!(scoped).to_string().as_bytes());
+            .find(|row| row["batch_key"] == "current-batch")
+            .unwrap();
+        assert_eq!(batch["ready_at_ms"], 2000);
+        assert_eq!(batch["ready_to_green_ms"], 3000);
     }
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let address = listener.local_addr().unwrap();
-    let facts = fixture.clone();
-    let server = std::thread::spawn(move || {
-        for n in 0..3 {
-            let (mut writer, _) = listener.accept().unwrap();
-            writer
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut reader = BufReader::new(&mut writer);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let request = line.clone();
-            let mut token = String::new();
-            let mut length = 0;
-            loop {
-                line.clear();
-                assert!(reader.read_line(&mut line).unwrap() > 0);
-                if line == "\r\n" {
-                    break;
-                }
-                if let Some((key, value)) = line.split_once(':') {
-                    if key.eq_ignore_ascii_case("authorization") {
-                        token = value.trim().to_owned();
-                    }
-                    if key.eq_ignore_ascii_case("content-length") {
-                        length = value.trim().parse().unwrap();
-                    }
-                }
-            }
-            let body = if n == 2 {
-                assert!(request.starts_with("GET /v1/attempts?scope=telemetry&since="));
-                assert_eq!(token, "Bearer fixture-reader");
-                facts["attempts"].clone()
-            } else {
-                assert!(request.starts_with("POST /v1/land "));
-                assert_eq!(token, "Bearer fixture-router");
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap();
-                let query: Value = serde_json::from_slice(&body).unwrap();
-                assert_eq!(query["repo"], "example/repo");
-                assert_eq!(query["action"], "timeline");
-                facts["landing"][query["batch_key"].as_str().unwrap()].clone()
-            }
-            .to_string();
-            write!(writer, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
-        }
-    });
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .args([
-            "landing",
-            "report",
-            "example/repo",
-            "--telemetry",
-            "--trace",
-        ])
-        .arg(index)
-        .env("PG_URL", format!("http://{address}"))
-        .env("NO_PROXY", "127.0.0.1")
-        .env("PG_TOKEN_FILE", write("primary", b"fixture-router"))
-        .env(
-            "PG_TELEMETRY_TOKEN_FILE",
-            write("reader", b"fixture-reader"),
-        )
-        .output()
-        .unwrap();
+    changed["index"]["traces"][0]["train_pr"] = json!(9);
+    changed["landing"]["9"] = json!({"train":{"repo":"example/repo","pr":8}});
     assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        String::from_utf8_lossy(&run_fixture(&changed).stderr).contains("train identity mismatch")
     );
-    server.join().unwrap();
-    serde_json::from_slice(&output.stdout).unwrap()
+    changed["landing"]["current-batch"]["train"]["pr"] = json!(9);
+    changed["landing"]["9"] = json!({"train":changed["landing"]["current-batch"]["train"]});
+    let mut duplicate = changed["index"]["traces"][0].clone();
+    duplicate.as_object_mut().unwrap().remove("batch_key");
+    changed["index"]["traces"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("train_pr");
+    changed["index"]["traces"]
+        .as_array_mut()
+        .unwrap()
+        .push(duplicate);
+    assert!(String::from_utf8_lossy(&run_fixture(&changed).stderr)
+        .contains("duplicate resolved landing trace identity"));
 }

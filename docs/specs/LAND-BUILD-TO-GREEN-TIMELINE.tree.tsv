@@ -7,5 +7,13 @@ rust/plangraph-cli/tests/fixtures/landing_report_historical.json	write	200	sanit
 rust/plangraph-cli/tests/fixtures/landing_report_work_modes.json	write	200	sanitized batch and piecewise replay facts	new
 docs/landing-train.md	write	40	ready-to-green timing and missing-data contract	changed
 capabilities.toml	write	12	read-only report capability	changed
-.docs-map	write	5	map replay entry points	new
 changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md	write	6	record the implementation outcome	new
+rust/plangraph-cli/src/keeper_events.rs	write	160	landing telemetry evidence, tests or docs mapping	changed
+rust/plangraph-cli/src/landing_report_telemetry/observations.rs	write	160	landing telemetry evidence, tests or docs mapping	changed
+rust/plangraph-cli/tests/landing_report_telemetry/live.rs	write	160	landing telemetry evidence, tests or docs mapping	changed
+docs-map.d/246d776b07643fa63bebdfa3867607d4b402200d95aea469f6e2d17b571e7706.map	write	160	landing telemetry evidence, tests or docs mapping	changed
+docs-map.d/17f1f53f836851eb9358a2911623166ebe35350b668ba3a778657f91f96f6d6a.map	write	160	landing telemetry evidence, tests or docs mapping	changed
+docs-map.d/bf87b1dcb3afac5ed463c6164de030ebafb893999170d298912f2e5948d322e3.map	write	160	landing telemetry evidence, tests or docs mapping	changed
+docs-map.d/dfa92830473790d0e6b11b8c856608d564fe14d6ef845fc6a3b3ed64c60b0726.map	write	160	landing telemetry evidence, tests or docs mapping	changed
+docs-map.d/feb2af0ea12537a4fb93865dd3141e19d163f30d74e400ac66709a1893f1841a.map	write	160	landing telemetry evidence, tests or docs mapping	changed
+docs-map.d/unmapped.json	write	160	landing telemetry evidence, tests or docs mapping	changed

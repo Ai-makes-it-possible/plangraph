@@ -1,8 +1,11 @@
 //! Replay authorized landing facts without inventing missing timings or work mode.
+#[path = "landing_report_telemetry/observations.rs"]
+mod observations;
 #[path = "landing_report_telemetry/read.rs"]
 mod read;
 use crate::feeder::SlowKeeper;
 use chrono::{DateTime, Utc};
+use observations::{decision_wait, fold, ready_time, stage_times};
 use read::{attempts, bound_head, ci_path, Envelope, Reference, Trace};
 use serde_json::{json, Value};
 use std::{
@@ -19,6 +22,19 @@ pub(super) fn run(keeper: &SlowKeeper<'_>, repo: &str, flags: &[String]) -> Resu
         .iter()
         .map(|trace| replay(&facts, trace))
         .collect::<Result<Vec<_>, _>>()?;
+    let mut batches = BTreeSet::new();
+    let mut trains = BTreeSet::new();
+    for trace in &traces {
+        if trace["batch_key"]
+            .as_str()
+            .is_some_and(|key| !batches.insert(key))
+            || trace["train_pr"]
+                .as_u64()
+                .is_some_and(|pr| !trains.insert(pr))
+        {
+            return Err("duplicate resolved landing trace identity".into());
+        }
+    }
     traces.sort_by_key(|trace| {
         (
             Reverse(stamp(&trace["landed_at"])),
@@ -35,7 +51,10 @@ pub(super) fn run(keeper: &SlowKeeper<'_>, repo: &str, flags: &[String]) -> Resu
     let mut totals: BTreeMap<&str, i64> = BTreeMap::new();
     for trace in &latest {
         for (stage, ms) in trace["stage_ms"].as_object().into_iter().flatten() {
-            *totals.entry(stage).or_default() += ms.as_i64().unwrap_or_default();
+            let total = totals.entry(stage).or_default();
+            *total = total
+                .checked_add(ms.as_i64().unwrap_or_default())
+                .ok_or("landing stage aggregate overflow")?;
         }
     }
     let mut totals: Vec<_> = totals.into_iter().collect();
@@ -61,41 +80,6 @@ fn stamp(value: &Value) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value.as_str()?)
         .ok()
         .map(|time| time.with_timezone(&Utc))
-}
-
-/// Add overlapping observations once and quarantine inconsistent terminal projections.
-fn fold<K: Ord>(
-    rows: impl IntoIterator<Item = Value>,
-    identity: impl Fn(&Value) -> Option<K>,
-    pending: impl Fn(&Value) -> bool,
-    compatible: impl Fn(&Value, &Value) -> bool,
-) -> (Vec<Value>, usize) {
-    let mut current = BTreeMap::<K, Option<Value>>::new();
-    for row in rows {
-        let Some(id) = identity(&row) else {
-            continue;
-        };
-        current
-            .entry(id)
-            .and_modify(|old| {
-                let Some(prior) = old else {
-                    return;
-                };
-                if prior == &row {
-                    return;
-                }
-                if compatible(prior, &row) && pending(prior) != pending(&row) {
-                    if pending(prior) {
-                        *prior = row.clone();
-                    }
-                } else {
-                    *old = None;
-                }
-            })
-            .or_insert(Some(row));
-    }
-    let count = current.values().filter(|row| row.is_none()).count();
-    (current.into_values().flatten().collect(), count)
 }
 
 /// Scope a timeline to the exact train and included parts.
@@ -214,7 +198,7 @@ fn replay(facts: &Envelope, trace: &Trace) -> Result<Value, String> {
             ))
         },
         |row| row["ended_at_ms"].is_null(),
-        |left, right| left["started_at_ms"] == right["started_at_ms"],
+        &["started_at_ms", "ended_at_ms", "result"],
     );
     let (jobs, job_conflicts) = fold(
         scoped(jobs.collect())?,
@@ -227,27 +211,34 @@ fn replay(facts: &Envelope, trace: &Trace) -> Result<Value, String> {
             ))
         },
         |row| row["conclusion"].is_null(),
-        |left, right| {
-            left["name"] == right["name"] && left["started_at_ms"] == right["started_at_ms"]
-        },
+        &[
+            "name",
+            "started_at_ms",
+            "ended_at_ms",
+            "conclusion",
+            "run_conclusion",
+        ],
     );
 
     let mode = (modes.len() == 1 && owners > 0).then(|| *modes.first().unwrap());
-    let ready = ready_time(timeline, &stages, mode);
+    let ready = ready_time(timeline, &stages, mode, &parts);
     let green = super::green_main(&json!({"train":train,"jobs":jobs}), &stages);
     let elapsed = ready
         .zip(green)
         .and_then(|(start, end)| end.checked_sub(start))
         .filter(|ms| *ms >= 0);
     let (stage_ms, covered, idle, unresolved) = stage_times(&stages, ready, green);
-    let alerts: Vec<_> = selected.iter().filter(|receipt| receipt.reference.kind == "alert" &&
+    let (alerts, alert_conflicts) = fold(selected.iter().filter(|receipt| receipt.reference.kind == "alert" &&
         (attempt_rows.iter().any(|row| row["attempt_id"] == receipt.facts["run_id"] && row["attempt_id"].is_string())
             || stages.iter().any(|row| row["producer_run"].is_string()
                 && row["producer_run"] == receipt.facts["producer_run"]
                 && row["producer"] == receipt.facts["producer"])))
         .map(|row| json!({"source":row.reference,"outcome":row.facts["outcome"],"action":row.facts["action"],
-            "refusal":row.facts["refusal"],"at":row.facts["at"]})).collect();
-    let conflicts = stage_conflicts + job_conflicts;
+            "refusal":row.facts["refusal"],"at":row.facts["at"]})), |row| Some(row["source"].to_string()), |_| false,
+        &["outcome", "action", "refusal", "at"]);
+    let conflicts = stage_conflicts + job_conflicts + alert_conflicts;
+    let sources: BTreeSet<&Reference> = selected.iter().map(|row| &row.reference).collect();
+    let missing_receipts: Vec<_> = refs.difference(&sources).collect();
     let mut missing = BTreeSet::new();
     for (absent, reason) in [
         (mode.is_none(), "work_mode_unobserved"),
@@ -257,17 +248,17 @@ fn replay(facts: &Envelope, trace: &Trace) -> Result<Value, String> {
         (covered.is_none(), "stage_timing_unobserved"),
         (idle.is_none(), "idle_unobserved"),
         (
-            attempt_rows.iter().all(|row| row["usage"].is_null()),
+            attempt_rows.is_empty() || attempt_rows.iter().any(|row| row["usage"].is_null()),
             "usage_unobserved",
         ),
         (alerts.is_empty(), "alert_outcome_unobserved"),
+        (!missing_receipts.is_empty(), "receipt_unobserved"),
         (conflicts > 0, "conflicting_terminal_observations"),
     ] {
         if absent {
             missing.insert(reason);
         }
     }
-    let sources: Vec<&Reference> = refs.into_iter().collect();
     let slowest = stage_ms
         .iter()
         .max_by_key(|(name, ms)| (**ms, Reverse(*name)));
@@ -280,7 +271,7 @@ fn replay(facts: &Envelope, trace: &Trace) -> Result<Value, String> {
         "stages":stages,"jobs":jobs,"attempts":attempt_rows,"stage_ms":stage_ms,
         "known_stage_ms":covered,"idle_ms":idle,"unresolved_ms":unresolved,"slowest_stage":slowest,
         "ci_critical_path":ci_path(&jobs),"decision_wait_ms":decision_wait(&stages, ready),
-        "deploy":train["deploy"],"alerts":alerts,"missing":missing,"conflicts":conflicts,"sources":sources
+        "deploy":train["deploy"],"alerts":alerts,"missing":missing,"missing_receipts":missing_receipts,"conflicts":conflicts,"sources":sources
     }))
 }
 
@@ -311,88 +302,4 @@ fn included_parts(train: &Value) -> Vec<&Value> {
             })
         })
         .collect()
-}
-
-/// Use explicit ready or the complete acceptance projection for the observed mode.
-fn ready_time(timeline: Option<&Value>, stages: &[Value], mode: Option<&str>) -> Option<i64> {
-    stages
-        .iter()
-        .filter(|row| row["stage"] == "ready")
-        .filter_map(|row| row["ended_at_ms"].as_i64())
-        .max()
-        .or_else(|| {
-            mode?;
-            rows(timeline?, "accepts")
-                .map(Value::as_i64)
-                .collect::<Option<Vec<_>>>()?
-                .into_iter()
-                .max()
-        })
-}
-
-/// Compute a union in milliseconds, preserving unknown timing separately.
-fn union(mut ranges: Vec<(i64, i64)>) -> Option<i64> {
-    ranges.sort_unstable();
-    let (mut left, mut right) = *ranges.first()?;
-    let mut sum = 0;
-    for (start, end) in ranges.into_iter().skip(1) {
-        if start > right {
-            sum += right - left;
-            (left, right) = (start, end);
-        } else {
-            right = right.max(end);
-        }
-    }
-    Some(sum + right - left)
-}
-
-type StageTimes = (BTreeMap<String, i64>, Option<i64>, Option<i64>, Option<i64>);
-
-/// Measure observed occupancy while retaining unexplained time inside the ready-to-green interval.
-fn stage_times(stages: &[Value], ready: Option<i64>, green: Option<i64>) -> StageTimes {
-    let mut by_stage = BTreeMap::<String, Vec<(i64, i64)>>::new();
-    let mut within = Vec::new();
-    for row in stages {
-        let Some((start, end)) = interval(row) else {
-            continue;
-        };
-        by_stage
-            .entry(row["stage"].as_str().unwrap().to_owned())
-            .or_default()
-            .push((start, end));
-        if let Some((ready, green)) = ready.zip(green) {
-            let (left, right) = (start.max(ready), end.min(green));
-            if left <= right {
-                within.push((left, right));
-            }
-        }
-    }
-    let covered = union(by_stage.values().flatten().copied().collect());
-    let idle = union(by_stage.get("idle").cloned().unwrap_or_default());
-    let unresolved = ready.zip(green).and_then(|(start, end)| {
-        (end >= start).then(|| end - start - union(within).unwrap_or_default())
-    });
-    let measured = by_stage
-        .into_iter()
-        .filter_map(|(name, spans)| union(spans).map(|ms| (name, ms)))
-        .collect();
-    (measured, covered, idle, unresolved)
-}
-
-/// Convert only complete, nonnegative interval observations.
-fn interval(row: &Value) -> Option<(i64, i64)> {
-    let start = row["started_at_ms"].as_i64()?;
-    let end = row["ended_at_ms"].as_i64()?;
-    (start >= 0 && end >= start).then_some((start, end))
-}
-
-/// Report an observed acceptance-to-GO wait when both boundaries exist.
-fn decision_wait(stages: &[Value], ready: Option<i64>) -> Option<i64> {
-    let ready = ready?;
-    stages
-        .iter()
-        .filter(|row| row["stage"] == "go")
-        .filter_map(|row| row["started_at_ms"].as_i64()?.checked_sub(ready))
-        .filter(|ms| *ms >= 0)
-        .min()
 }

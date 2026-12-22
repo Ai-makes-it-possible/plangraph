@@ -87,6 +87,9 @@ macro_rules! python_api {
 
 python_api! {
     initialize: "Py_InitializeEx" => unsafe extern "C" fn(c_int),
+    capsule: "PyCapsule_New" => unsafe extern "C" fn(Raw, *const c_char, unsafe extern "C" fn(Raw)) -> Raw,
+    capsule_pointer: "PyCapsule_GetPointer" => unsafe extern "C" fn(Raw, *const c_char) -> Raw,
+    bytes: "PyBytes_FromStringAndSize" => unsafe extern "C" fn(*const c_char, isize) -> Raw,
     release_gil: "PyEval_SaveThread" => unsafe extern "C" fn() -> Raw,
     restore_gil: "PyEval_RestoreThread" => unsafe extern "C" fn(Raw),
     decode_locale: "Py_DecodeLocale" => unsafe extern "C" fn(*const c_char, *mut usize) -> *mut wchar_t,
@@ -385,4 +388,9 @@ impl Drop for Object<'_> {
 /// Encode an OS path or API identifier as a C string.
 fn cstr(text: impl AsRef<[u8]>) -> Result<CString> {
     CString::new(text.as_ref()).map_err(|_| "unexpected NUL in Keeper Python input".into())
+}
+
+/// Bind an already initialized interpreter through the regular loader and installer.
+pub(super) fn bind_embedded_snapshot_cache() -> Result<()> {
+    Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData).bind_snapshot_cache()
 }

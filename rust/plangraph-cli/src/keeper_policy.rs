@@ -15,6 +15,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
+#[cfg(unix)]
+pub use refresh_preview::bind_embedded_snapshot_cache;
+
 pub(crate) const NATIVE_REFRESH_READY: &str = "keeper: native merge refresh installed";
 
 type Release = (String, BTreeSet<String>, BTreeSet<String>);

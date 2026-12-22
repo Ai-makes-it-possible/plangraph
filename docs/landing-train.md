@@ -418,18 +418,29 @@ reader. The version 1 index has a `traces` array. Each entry identifies a
 `receipts` identified by `kind`, `source` and `id`. Receipt sources
 are JSON arrays of normalized collector records stored beside the index.
 Optional `actor`, `since` and `until` scope the join to a writer and a
-UTC half-open interval.
+UTC half-open interval. The default attempt search starts at the earliest
+recorded writer start in the trace, or 30 days before the report if no
+writer start was recorded. Supply `since` for older attempts without a
+recorded start. The unscoped attempt response has a 32 MiB limit. Narrow
+the interval if the report refuses an oversized response.
 
 Use `--telemetry --fixture` to replay the same facts offline. Supply
 `{version,repo,index,landing,attempts,receipts}` on stdin. The `landing`
 object maps batch keys to Keeper timeline responses and historical PR
 numbers to show responses. `attempts` is the raw attempt telemetry object.
 Only owner receipts with exact repository, item, head and run identity can
-join attempt usage. Their resolved plan supplies work mode.
+join attempt usage. Their resolved plan supplies work mode. A recorded owner
+without a matched attempt stays visible with null usage and a missing-usage
+reason. Unavailable receipt files and references without a matching row
+appear in `missing_receipts` with their kind, source and id. `sources`
+lists resolved references.
 
 The report keeps observed stages, failed attempts, alert actions and missing
 coverage. Overlapping intervals count once. Ready-to-green needs observed
-ready and successful CI on the exact merged head. The last-ten aggregate
+ready and successful CI on the exact merged head. Only included parts
+contribute acceptance times. Stage totals and bottlenecks use the portion
+of each observation inside the ready-to-green interval when both bounds
+are known. The last-ten aggregate
 uses recorded landing time and lists the slowest measured stages. Historical
 attempts can have null elapsed time, work mode or usage.
 

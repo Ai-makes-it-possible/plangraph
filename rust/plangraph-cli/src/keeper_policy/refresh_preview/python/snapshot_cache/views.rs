@@ -1,8 +1,7 @@
 //! Derive bounded, immutable HTTP views from one captured graph.
-use chrono::DateTime;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     sync::{Arc, Condvar, Mutex},
 };
 
@@ -94,109 +93,11 @@ impl Views {
     }
 }
 
-/// Filter a previously validated full snapshot using the S1 response shape.
-pub(in crate::keeper_policy) fn project(graph: &Value, filters: &Value) -> Value {
-    let since = instant(&filters["since"]);
-    let fields = filters["fields"].as_array();
-    let selected: Vec<_> = graph["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|item| {
-            let terminal = matches!(item["state"].as_str(), Some("done" | "cancelled"));
-            !(terminal && !filters["open"].is_null() || !terminal && !filters["closed"].is_null())
-                && since.is_none_or(|since| {
-                    instant(&item["updated_at"])
-                        .max(instant(&item["done_at"]))
-                        .is_some_and(|stamp| stamp >= since)
-                })
-        })
-        .collect();
-    let wanted: HashSet<_> = selected
-        .iter()
-        .flat_map(|item| item["evidence"].as_array().into_iter().flatten())
-        .filter(|record| record["kind"] == "decision")
-        .filter_map(|record| record["ref"]["id"].as_str())
-        .collect();
-    let mut result = serde_json::Map::new();
-    let mut returned = 0;
-    for (name, block) in graph.as_object().unwrap() {
-        if matches!(
-            name.as_str(),
-            "items" | "aliases" | "activity" | "decision_text" | "progress"
-        ) && filters["blocks"]
-            .as_array()
-            .is_some_and(|names| !names.iter().any(|field| field == name))
-        {
-            continue;
-        }
-        let block = match name.as_str() {
-            "items" => {
-                returned = selected.len();
-                Value::Array(
-                    selected
-                        .iter()
-                        .map(|item| select_fields(item, fields))
-                        .collect(),
-                )
-            }
-            "activity" if since.is_some() => Value::Array(
-                block
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|entry| instant(&entry["ts"]) >= since)
-                    .cloned()
-                    .collect(),
-            ),
-            "decision_text" => Value::Object(
-                block
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .filter(|(id, _)| wanted.contains(id.as_str()))
-                    .map(|(id, value)| (id.clone(), value.clone()))
-                    .collect(),
-            ),
-            _ => block.clone(),
-        };
-        result.insert(name.clone(), block);
-    }
-    let mut echo = filters.clone();
-    echo["total"] = json!(selected.len());
-    echo["returned"] = json!(returned);
-    result.insert("filter".into(), echo);
-    Value::Object(result)
-}
-
-/// Keep selected fields plus the item identity.
-fn select_fields(item: &Value, fields: Option<&Vec<Value>>) -> Value {
-    let Some(fields) = fields else {
-        return item.clone();
-    };
-    let mut projected = serde_json::Map::new();
-    projected.insert("key".into(), item["key"].clone());
-    for name in fields.iter().filter_map(Value::as_str) {
-        if let Some(value) = item.get(name) {
-            projected.insert(name.into(), value.clone());
-        } else if name == "merged_on_default" {
-            projected.insert(name.into(), Value::Bool(false));
-        }
-    }
-    Value::Object(projected)
-}
-
-/// Decode the S1 UTC timestamp as an instant for inclusive comparisons.
-fn instant(value: &Value) -> Option<i64> {
-    DateTime::parse_from_rfc3339(value.as_str()?)
-        .ok()
-        .map(|stamp| stamp.timestamp_micros())
-}
-
 use super::{
+    bridge::{Exception, SnapshotResult},
     cache::{bytes, Generation, Head},
     refuse,
-    timing::Costs,
+    timing::{measured, Costs},
     Object, Python, Result as BridgeResult,
 };
 use std::time::Instant;
@@ -299,11 +200,7 @@ pub(super) fn encode<'py>(
         View::Build(work) => {
             let started = Instant::now();
             let result = if let Some(filters) = &selectors.filters {
-                py.native(|| {
-                    serde_json::to_vec(&project(&generation.graph, filters))
-                        .map(Arc::from)
-                        .map_err(|_| "encode snapshot view".into())
-                })
+                super::projection::encode(py, &generation.body, filters).map(Arc::from)
             } else {
                 text_body(py, &generation.body)
             };
@@ -324,15 +221,15 @@ fn text_body(py: &Python, body: &[u8]) -> BridgeResult<Body> {
 }
 
 /// Decorate a separate file graph through the existing fleet projection and prepare both entities.
-pub(super) fn prepare(
-    py: &Python,
-    server: &Object<'_>,
-    publication: &Object<'_>,
+pub(super) fn prepare<'py>(
+    py: &'py Python,
+    server: &Object<'py>,
+    publication: &Object<'py>,
     head: Head,
-    graph: &Object<'_>,
-    hosts: &Object<'_>,
+    graph: &Object<'py>,
+    hosts: &Object<'py>,
     costs: &mut Costs,
-) -> BridgeResult<Generation> {
+) -> SnapshotResult<'py, Generation> {
     let io = py.module("plangraph.keeper.snapshot_io")?;
     let decorated = graph.method("copy", &[])?;
     let proxy = py.module("types")?.method("SimpleNamespace", &[])?;
@@ -347,30 +244,22 @@ pub(super) fn prepare(
     let started = Instant::now();
     let json = py.module("json")?;
     let body = py.decode(&json.method("dumps", &[graph])?)?.into_bytes();
+    let dumps_file = measured(&json.attr("dumps")?, "encode_ms")?;
     let file = py
-        .decode(&json.method("dumps", &[&decorated])?)?
+        .decode(&Exception::call(&dumps_file, &[&decorated], &[])?)?
         .into_bytes();
     costs.encode += started.elapsed();
     let key = server.attr("config")?.attr_or_none("signing_key")?;
     let signature = if key.truth()? {
         let signer = py.module("plangraph.keeper.snapshot_sign")?;
-        let Some(signed) = signer
-            .attr("sign")?
-            .call_preserving_error(&[&bytes(py, &file)?, &key], || Ok(()))?
-        else {
-            py.clear_exception();
-            return Err("snapshot signing failed".into());
-        };
+        let sign = measured(&signer.attr("sign")?, "sign_ms")?;
+        let signed = Exception::call(&sign, &[&bytes(py, &file)?, &key], &[])?;
         Some(py.decode(&signed)?.into_bytes())
     } else {
         None
     };
-    let graph = py
-        .native(|| serde_json::from_slice(&body))
-        .map_err(|_| "invalid captured snapshot")?;
     Ok(Generation {
         head,
-        graph,
         body,
         file,
         signature,

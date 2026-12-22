@@ -1,24 +1,33 @@
 //! Install the native cache on Keeper's existing authenticated HTTP and writer paths.
+mod bridge;
 pub(in crate::keeper_policy) mod cache;
+mod projection;
 mod timing;
+use bridge::{forward, keyword, keywords, wrap, Exception, SnapshotResult};
 pub(in crate::keeper_policy) mod views;
 
 use super::{
     batch::{invoke, method},
-    MethodCall, MethodDef, Object, Python, Raw, Result,
+    MethodDef, Object, Python, Raw, Result,
 };
 use cache::{Admission, Generation, Head, HTTP_WAIT};
-use std::{ffi::CStr, ptr, sync::Arc, time::Instant};
+use std::{ptr, sync::Arc, time::Instant};
 
 static READ: MethodDef = keywords(c"native_snapshot_read", read);
 static READ_STORE: MethodDef = keywords(c"native_snapshot_read_store", read_store);
 static WRITE: MethodDef = method(c"native_snapshot_write", write);
 static NOW: MethodDef = method(c"native_snapshot_authorized", authorized);
+static RUN_GATE: MethodDef = method(c"native_snapshot_run_gate", run_gate);
 
 impl Python {
     /// Install before daemon.run creates the server or starts background workers.
     pub(in crate::keeper_policy) fn bind_snapshot_cache(&self) -> Result<()> {
         let api = self.module("plangraph.keeper.api")?;
+        let routes = self.module("plangraph.keeper.api_routes")?;
+        routes.set(
+            "run_gate",
+            &self.scoped_callable(&RUN_GATE, &routes.attr("run_gate")?)?,
+        )?;
         let handler = api.attr("KeeperHandler")?;
         wrap(self, &handler, "_read", &READ)?;
         wrap(
@@ -33,59 +42,6 @@ impl Python {
         self.module("plangraph.keeper.snapshot_writer")?
             .set("write_snapshot", &writer)
     }
-}
-
-/// Install a native descriptor while retaining the prior method in its payload.
-fn wrap(py: &Python, class: &Object<'_>, name: &str, binding: &'static MethodDef) -> Result<()> {
-    let callback = py.scoped_callable(binding, &class.attr(name)?)?;
-    let descriptor = py.object(unsafe { (py.0.instance_method)(callback.value) }, name)?;
-    class.set(name, &descriptor)
-}
-
-/// Build a CPython descriptor that can forward untouched keyword arguments.
-const fn keywords(
-    name: &'static CStr,
-    call: unsafe extern "C" fn(Raw, Raw, Raw) -> Raw,
-) -> MethodDef {
-    MethodDef {
-        name: name.as_ptr(),
-        call: MethodCall { keywords: call },
-        flags: 3,
-        doc: ptr::null(),
-    }
-}
-
-/// Keep the original exception live when forwarding into a Python dispatcher.
-fn forward<'py>(original: &Object<'py>, args: &Object<'py>, kwargs: Raw) -> Option<Object<'py>> {
-    let py = original.python;
-    let value = unsafe { (py.0.call)(original.value, args.value, kwargs) };
-    (!value.is_null()).then(|| Object { python: py, value })
-}
-
-/// Call a snapshot dependency without logging exception payloads to the daemon journal.
-fn quiet<'py>(object: &Object<'py>, method: &str, args: &[&Object<'py>]) -> Result<Object<'py>> {
-    match object
-        .attr(method)?
-        .call_preserving_error(args, || Ok(()))?
-    {
-        Some(value) => Ok(value),
-        None => {
-            object.python.clear_exception();
-            Err(format!("snapshot {method} failed"))
-        }
-    }
-}
-
-/// Fetch a keyword if supplied by the existing committed dispatcher.
-fn keyword<'py>(py: &'py Python, kwargs: Raw, name: &CStr) -> Option<Object<'py>> {
-    if kwargs.is_null() {
-        return None;
-    }
-    let value = unsafe { (py.0.dict_item)(kwargs, py.text(name.to_str().ok()?).ok()?.value) };
-    (!value.is_null()).then(|| {
-        unsafe { (py.0.incref)(value) };
-        Object { python: py, value }
-    })
 }
 
 /// Supply the authorized view's time to the canonical builder.
@@ -159,17 +115,22 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 &mut costs,
                 || manager.attr("gen")?.method("close", &[]).map(drop),
             );
-            generated.and_then(|resolution| response(py, resolution, filters, &mut costs))
+            generated.and_then(|resolution| {
+                response(py, resolution, filters, &mut costs).map_err(Into::into)
+            })
         } else {
             without_writer_lock(py, &server, || {
-                let generated = committed(py, &server, Some(&now), Some(deadline), &mut costs)?;
-                response(py, generated, filters, &mut costs)
-            })
+                Ok((|| {
+                    let generated = committed(py, &server, Some(&now), Some(deadline), &mut costs)?;
+                    Ok(response(py, generated, filters, &mut costs)?)
+                })())
+            })?
         };
         timing::record(costs);
         match result {
             Ok(None) => refuse(py, "unavailable", "snapshot generation unavailable"),
-            other => other,
+            Ok(reply) => Ok(reply),
+            Err(error) => error.raise(),
         }
     })
 }
@@ -192,7 +153,9 @@ fn response<'py>(
     let Some(body) = views::encode(py, &generation, &filters, costs)? else {
         return Ok(None);
     };
-    let flag = py.json(&filters.text)?;
+    // Legacy dispatch formats non-string text payloads before _text. Both paths
+    // carry bytes through _json, where the native send seam restores the MIME type.
+    let flag = py.json(&false)?;
     py.arguments(&[&body, &flag]).map(Some)
 }
 
@@ -211,21 +174,21 @@ enum Resolution {
 }
 
 /// Close the read view in every branch before building bytes, waiting, or sending.
-fn resolve(
-    py: &Python,
-    server: &Object<'_>,
-    store: &Object<'_>,
-    now: &Object<'_>,
+fn resolve<'py>(
+    py: &'py Python,
+    server: &Object<'py>,
+    store: &Object<'py>,
+    now: &Object<'py>,
     deadline: Option<Instant>,
     costs: &mut timing::Costs,
     close: impl FnOnce() -> Result<()>,
-) -> Result<Resolution> {
+) -> SnapshotResult<'py, Resolution> {
     let owner = cache::owner(py, server)?;
     let cache = owner.cache();
     let publication = server.attr("snapshot_publication")?;
     let conn = store.attr("conn")?;
     let anchor = py.module("plangraph.keeper.anchor")?;
-    let head: Head = quiet(&anchor, "_head", &[&conn])?.decode_json()?;
+    let head: Head = Exception::call(&anchor.attr("_head")?, &[&conn], &[])?.decode_json()?;
     if cache.regressed(&head, costs.reader_start) {
         close()?;
         server.method("fail", &[&py.text("snapshot committed head regressed")?])?;
@@ -235,8 +198,12 @@ fn resolve(
         .observed()
         .filter(|prior| prior.0 > 0 && prior.0 < head.0)
     {
-        let prior_hash: Option<String> =
-            quiet(&anchor, "_hash_at", &[&conn, &py.json(&prior.0)?])?.decode_json()?;
+        let prior_hash: Option<String> = Exception::call(
+            &anchor.attr("_hash_at")?,
+            &[&conn, &py.json(&prior.0)?],
+            &[],
+        )?
+        .decode_json()?;
         if prior_hash != prior.1 {
             close()?;
             server.method(
@@ -293,20 +260,20 @@ fn resolve(
 }
 
 /// Sample a separate committed reader for file callers and mutable oversight credentials.
-fn committed(
-    py: &Python,
-    server: &Object<'_>,
-    now: Option<&Object<'_>>,
+fn committed<'py>(
+    py: &'py Python,
+    server: &Object<'py>,
+    now: Option<&Object<'py>>,
     deadline: Option<Instant>,
     costs: &mut timing::Costs,
-) -> Result<Resolution> {
+) -> SnapshotResult<'py, Resolution> {
     let none = py.module("builtins")?.attr("None")?;
     let yes = py.module("builtins")?.attr("True")?;
     costs.reader_start = Instant::now();
     let manager = server
         .attr("read_store")?
         .call(&[], &[("defer_audit", &yes)])?;
-    let store = manager.method("__enter__", &[])?;
+    let store = Exception::call(&manager.attr("__enter__")?, &[], &[])?;
     let closed = std::cell::Cell::new(false);
     let close = || {
         closed.set(true);
@@ -318,7 +285,7 @@ fn committed(
             now
         } else {
             sampled = authorize(py, &store, &server.attr("system")?)?
-                .ok_or("snapshot system principal refused")?;
+                .map_or_else(|| Exception::take(py).and_then(Err), Ok)?;
             &sampled
         };
         resolve(py, server, &store, now, deadline, costs, close)
@@ -368,24 +335,61 @@ unsafe extern "C" fn write(original: Raw, args: Raw) -> Raw {
         }
         let mut costs = timing::Costs::new();
         let result = without_writer_lock(py, &server, || {
-            let publication = server.attr("snapshot_publication")?;
-            let ticket = py.with(&publication.attr("lock")?, |_| {
-                publication.method("reserve", &[])
-            })?;
-            loop {
-                match committed(py, &server, None, None, &mut costs)? {
-                    Resolution::Ready(artifact) => {
-                        costs.bytes =
-                            cache::publish(py, &server, &publication, &ticket, &artifact)?;
-                        break Ok(());
+            Ok((|| -> SnapshotResult<'_, ()> {
+                let publication = server.attr("snapshot_publication")?;
+                let ticket = py.with(&publication.attr("lock")?, |_| {
+                    publication.method("reserve", &[])
+                })?;
+                loop {
+                    match committed(py, &server, None, None, &mut costs)? {
+                        Resolution::Ready(artifact) => {
+                            costs.bytes =
+                                cache::publish(py, &server, &publication, &ticket, &artifact)?;
+                            break Ok(());
+                        }
+                        Resolution::Retry => continue,
+                        Resolution::Unavailable => {
+                            break Err("snapshot generation unavailable".into())
+                        }
                     }
-                    Resolution::Retry => continue,
-                    Resolution::Unavailable => break Err("snapshot generation unavailable".into()),
                 }
-            }
-        });
+            })())
+        })?;
         costs.emit_file(result.is_ok());
-        result?;
+        if let Err(error) = result {
+            return error.raise();
+        }
         py.module("builtins")?.attr("None").map(Some)
+    })
+}
+
+/// Apply the original transport checks for oversight without treating its token ID as a run token.
+unsafe extern "C" fn run_gate(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let verb = args.tuple_at(1)?;
+        if timing::handler(py).is_none() || py.decode(&verb)? != "snapshot" {
+            return Ok(forward(&original, &args, ptr::null_mut()));
+        }
+        let principal = args.tuple_at(0)?;
+        let builtins = py.module("builtins")?;
+        let auth = py.module("plangraph.keeper.auth")?;
+        if !builtins
+            .method(
+                "isinstance",
+                &[&principal, &auth.attr("OversightPrincipal")?],
+            )?
+            .truth()?
+        {
+            return Ok(forward(&original, &args, ptr::null_mut()));
+        }
+        let policy = py.module("plangraph.keeper.worker_policy")?;
+        match Exception::call(
+            &policy.attr("check")?,
+            &[&principal, &verb],
+            &[("transport", &builtins.attr("True")?)],
+        ) {
+            Ok(result) => Ok(Some(result)),
+            Err(error) => error.raise(),
+        }
     })
 }
