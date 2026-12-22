@@ -17,6 +17,20 @@ pub(super) fn is_integration(name: Option<&str>) -> bool {
     name.is_some_and(|name| name == "integration" || name.starts_with("integration-"))
 }
 
+/// Match a reader path against the edges pinned for this part.
+fn reader_edges<'a>(
+    admission: &'a Admission,
+    index: usize,
+    path: &'a str,
+) -> impl Iterator<Item = &'a ReviewReaderEdge> {
+    admission
+        .integration
+        .get(&index)
+        .into_iter()
+        .flatten()
+        .filter(move |edge| edge.reader.as_deref() == Some(path))
+}
+
 /// Resolve a path only through measured ownership or pinned contract-reader edges.
 fn candidates<'a>(
     admission: &'a Admission,
@@ -33,14 +47,8 @@ fn candidates<'a>(
     let mut candidates = BTreeSet::new();
     let mut matched = false;
     let mut exact = true;
-    for edge in admission
-        .integration
-        .get(&index)
-        .into_iter()
-        .flatten()
-        .filter(|edge| {
-            edge.reader.as_deref() == Some(path) && (line.is_none() || edge.line == line)
-        })
+    for edge in
+        reader_edges(admission, index, path).filter(|edge| line.is_none() || edge.line == line)
     {
         matched = true;
         match admission.membership.get(&edge.contract) {
@@ -168,7 +176,9 @@ pub(super) fn attribution(
     let mut blocking = false;
     for line in unquoted_lines(answer) {
         let Some(finding) = finding(line, |path| {
-            part.paths.iter().any(|scope| scope == path) || admission.membership.contains_key(path)
+            part.paths.iter().any(|scope| scope == path)
+                || admission.membership.contains_key(path)
+                || reader_edges(admission, index, path).next().is_some()
         }) else {
             if malformed_blocking(line) {
                 blocking = true;

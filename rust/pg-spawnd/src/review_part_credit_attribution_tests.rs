@@ -82,14 +82,18 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
             ("b.rs".into(), ReviewPathOwnership::Owned("demo:B".into())),
         ]
         .into(),
+        // Exercise reader evidence that is available only through the pinned edge.
         integration: [(
             2,
-            vec![ReviewReaderEdge {
-                contract: "a.rs".into(),
-                symbol: "call".into(),
-                reader: Some("reader.rs".into()),
-                line: Some(19),
-            }],
+            ["reader.rs", "reader notes/caller.rs"]
+                .into_iter()
+                .map(|path| ReviewReaderEdge {
+                    contract: "a.rs".into(),
+                    symbol: "call".into(),
+                    reader: Some(path.into()),
+                    line: Some(19),
+                })
+                .collect(),
         )]
         .into(),
     };
@@ -104,13 +108,35 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
             "REQUEST_CHANGES",
             vec!["demo:A", "demo:B"],
         ),
+        (
+            "HIGH reader notes/caller.rs:19 - incompatible reader",
+            "PASS",
+            vec!["demo:A"],
+        ),
+        (
+            "HIGH reader notes/caller.rs:20 - unmatched reader line",
+            "PASS",
+            vec!["demo:A"],
+        ),
         ("FINDING: HIGH a.rs - missing line", "PASS", vec!["demo:A"]),
     ] {
         let (findings, holds) =
             attribution(&admission, 2, &manifest.parts[2], answer, &json!(verdict));
         assert!(findings.is_empty(), "{answer}");
-        assert_eq!(holds, expected.into_iter().map(str::to_owned).collect());
+        assert_eq!(
+            holds,
+            expected.into_iter().map(str::to_owned).collect(),
+            "{answer}"
+        );
     }
+    let (findings, holds) = attribution(
+        &admission,
+        1,
+        &manifest.parts[1],
+        "HIGH reader notes/caller.rs:19 - reader from another part",
+        &json!("PASS"),
+    );
+    assert!(findings.is_empty() && holds.is_empty());
     let (findings, holds) = attribution(
         &admission,
         2,

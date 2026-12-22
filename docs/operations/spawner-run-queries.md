@@ -72,7 +72,10 @@ A configured split-review supervisor submits per-item decisions after it
 seals the roster and ownership record. Credit uses the assignments selected
 by the split join, including verified replacements and compatible prior-head
 results. The generation records pinned contract-reader edges and explicit
-holds for unresolved items. Fully covered items can be delivered independently.
+holds for unresolved items. A bare citation to a pinned reader path with
+spaces can hold credit for the affected item. Attributing a negative decision
+through that reader requires an in-scope citation at the verified reader line.
+Fully covered items can be delivered independently.
 
 The Rust outbox uses the exact Keeper round and head and preserves the
 immutable request on retry. See the [checked owner wire](#checked-review-owner-wire)
