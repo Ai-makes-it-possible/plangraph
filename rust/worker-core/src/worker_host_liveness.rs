@@ -61,6 +61,54 @@ impl Announcement {
     }
 }
 
+impl Link {
+    fn next_sequence(&mut self) -> io::Result<u64> {
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("worker alert sequence exhausted"))?;
+        Ok(self.sequence)
+    }
+
+    /// Announce a daemon becoming unavailable, stale or ready again, once per change. Placement
+    /// and the SSH alerts are not touched.
+    fn announce_daemon(&mut self, host: &str, now: u64, readiness: Readiness) -> io::Result<()> {
+        let was = self
+            .daemon
+            .as_ref()
+            .map(|outage| (outage.stale, outage.since));
+        let (rule, since, failed) = match readiness {
+            Readiness::Ready => match was {
+                Some((_, since)) => ("worker-host-daemon-recovered", since, Vec::new()),
+                None => return Ok(()),
+            },
+            Readiness::Stale if was.is_some_and(|(stale, _)| stale) => return Ok(()),
+            Readiness::Unavailable(_) if was.is_some_and(|(stale, _)| !stale) => return Ok(()),
+            Readiness::Stale => (
+                "worker-host-daemon-stale",
+                was.map_or(now, |(_, since)| since),
+                Vec::new(),
+            ),
+            Readiness::Unavailable(failed) => (
+                "worker-host-daemon-unavailable",
+                was.map_or(now, |(_, since)| since),
+                failed,
+            ),
+        };
+        self.daemon = (rule != "worker-host-daemon-recovered").then(|| DaemonOutage {
+            stale: rule == "worker-host-daemon-stale",
+            since,
+        });
+        let sequence = self.next_sequence()?;
+        self.pending.push(json!({
+            "kind":"alert", "rule":rule, "host":host, "recipient":"routing",
+            "item_key":"plangraph:SPAWND-HOST-UNIT", "observed_at":now,
+            "down_since":since, "sequence":sequence, "failed_checks":failed,
+        }));
+        Ok(())
+    }
+}
+
 impl Store {
     /// Refuse placement immediately through the declared end and until a successful probe.
     pub fn set_maintenance(&self, now: u64, until: u64) -> io::Result<()> {
@@ -75,60 +123,19 @@ impl Store {
         self.save(&state)
     }
 
-    /// Announce a daemon becoming unavailable, stale or ready again, once per change. Placement
-    /// and the SSH alerts are not touched.
-    pub fn observe_readiness(&self, now: u64, readiness: Readiness) -> io::Result<()> {
-        let _guard = self.lock("lock")?;
-        let mut state = self.load()?;
-        if state.maintenance_until.is_some() {
-            return Ok(());
-        }
-        let link = &mut state.link;
-        let was = link
-            .daemon
-            .as_ref()
-            .map(|outage| (outage.stale, outage.since));
-        let (rule, since, failed) = match readiness {
-            Readiness::Ready => match was {
-                Some((_, since)) => ("worker-host-daemon-recovered", since, Vec::new()),
-                None => return self.drain_alerts(&mut state),
-            },
-            Readiness::Stale if was.is_some_and(|(stale, _)| stale) => {
-                return self.drain_alerts(&mut state)
-            }
-            Readiness::Unavailable(_) if was.is_some_and(|(stale, _)| !stale) => {
-                return self.drain_alerts(&mut state)
-            }
-            Readiness::Stale => (
-                "worker-host-daemon-stale",
-                was.map_or(now, |(_, since)| since),
-                Vec::new(),
-            ),
-            Readiness::Unavailable(failed) => (
-                "worker-host-daemon-unavailable",
-                was.map_or(now, |(_, since)| since),
-                failed,
-            ),
-        };
-        link.daemon = (rule != "worker-host-daemon-recovered").then(|| DaemonOutage {
-            stale: rule == "worker-host-daemon-stale",
-            since,
-        });
-        link.sequence = link
-            .sequence
-            .checked_add(1)
-            .ok_or_else(|| io::Error::other("worker alert sequence exhausted"))?;
-        link.pending.push(json!({
-            "kind":"alert", "rule":rule, "host":self.host, "recipient":"routing",
-            "item_key":"plangraph:SPAWND-HOST-UNIT", "observed_at":now,
-            "down_since":since, "sequence":link.sequence, "failed_checks":failed,
-        }));
-        self.save(&state)?;
-        self.drain_alerts(&mut state)
+    /// Record one completed SSH probe that says nothing about the daemon.
+    pub fn observe_liveness(&self, observed: Observation) -> io::Result<Phase> {
+        self.observe_host(observed, None)
     }
 
-    /// Record one completed probe, persist pending alerts, and queue them for Keeper delivery.
-    pub fn observe_liveness(&self, observed: Observation) -> io::Result<Phase> {
+    /// Record one completed probe of a host in one write: its SSH result and, when the daemon
+    /// sent a receipt, its readiness. `observed.now` is when the probe started; an older probe is
+    /// refused. Pending alerts are stored before any of them is queued for Keeper delivery.
+    pub fn observe_host(
+        &self,
+        observed: Observation,
+        daemon: Option<Readiness>,
+    ) -> io::Result<Phase> {
         if observed
             .placed_runs
             .iter()
@@ -176,14 +183,11 @@ impl Store {
             } else {
                 "routing"
             };
-            link.sequence = link
-                .sequence
-                .checked_add(1)
-                .ok_or_else(|| io::Error::other("worker alert sequence exhausted"))?;
+            let sequence = link.next_sequence()?;
             link.pending.push(json!({
                 "kind":"alert", "rule":notice.rule(), "host":self.host, "recipient":recipient,
                 "item_key":"plangraph:LE-WORKER-HOSTS-UNREACHABLE-UNALERTED",
-                "observed_at":observed.now, "down_since":since, "sequence":link.sequence,
+                "observed_at":observed.now, "down_since":since, "sequence":sequence,
                 "unknown_run_ids":link.unknown_runs, "maintenance_until":maintenance_end,
                 "tailscale_reachable":observed.tailscale, "inventory_at":link.last_inventory_at,
             }));
@@ -191,6 +195,9 @@ impl Store {
         if observed.ssh && state.phase == Phase::Ready {
             link.unknown_runs.clear();
             link.maintenance_end = None;
+        }
+        if let Some(readiness) = daemon.filter(|_| !in_maintenance) {
+            link.announce_daemon(&self.host, observed.now, readiness)?;
         }
         let phase = state.phase;
         // The placement hold survives an outbox write failure.

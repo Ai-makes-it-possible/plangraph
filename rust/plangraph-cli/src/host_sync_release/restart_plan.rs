@@ -99,6 +99,15 @@ pub(super) fn modified_ms(stamp: &File) -> io::Result<u64> {
     u64::try_from(modified.as_millis()).map_err(io::Error::other)
 }
 
+/// An idle process restarts, a busy one drains and unread work holds.
+fn work_action(active_runs: &Option<Vec<String>>) -> &'static str {
+    match active_runs {
+        None => "hold_unknown_work",
+        Some(runs) if runs.is_empty() => "restart",
+        Some(_) => "drain",
+    }
+}
+
 fn plan(
     repo: &Path,
     head: &str,
@@ -134,11 +143,7 @@ fn plan(
             Ok(checkout) if checkout != repo => "refuse_checkout",
             Ok(_) if process.started_at_ms > installed_at_ms => "keep",
             Ok(_) if process.started_at_ms == installed_at_ms => "hold_ambiguous_start",
-            Ok(_) => match &process.active_runs {
-                None => "hold_unknown_work",
-                Some(runs) if runs.is_empty() => "restart",
-                Some(_) => "drain",
-            },
+            Ok(_) => work_action(&process.active_runs),
         };
         rows.push(PlanRow {
             process,
@@ -193,11 +198,7 @@ pub(super) fn apply_replaced(
     let mut rows: Vec<_> = services
         .into_iter()
         .map(|(unit, pid, active_runs)| PlanRow {
-            action: match &active_runs {
-                None => "hold_unknown_work",
-                Some(runs) if runs.is_empty() => "restart",
-                Some(_) => "drain",
-            },
+            action: work_action(&active_runs),
             process: Process {
                 pid,
                 checkout: checkout.into(),

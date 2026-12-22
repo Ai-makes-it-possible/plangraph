@@ -1,190 +1,30 @@
 //! What host sync installs is what runs: the spawner unit and the restart of replaced services.
 use super::*;
-use std::os::unix::fs::MetadataExt;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[path = "serve_host.rs"]
+mod host;
+use host::{alive, wait_for, Host};
 
 const SPAWND: &str = "pg-spawnd-serve.service";
 const KEEPER: &str = "plangraph-keeper.service";
 const IDLE: &str = "plangraph-state-shadow@idle.service";
 const BUSY: &str = "plangraph-state-shadow@busy.service";
 
-/// A real executable, so `/proc/<pid>/exe` names the file the manager started.
-const DAEMON: &str = r##"
-use std::{env, fs, process::{exit, Command}, thread, time::Duration};
-fn main() {
-    let home = env::var("HOME").unwrap_or_default();
-    match env::args().nth(1).as_deref() {
-        Some("--version") => println!("pg-spawnd 0.1.0"),
-        Some("serve") => {
-            let unit = env::var("UNIT").unwrap_or_default();
-            if fs::metadata(format!("{home}/busy-{unit}")).is_ok() {
-                let mut work = Command::new("/usr/bin/sleep").arg("120").spawn().unwrap();
-                fs::write(format!("{home}/work.pid"), work.id().to_string()).unwrap();
-                let _ = work.wait();
-            }
-            thread::sleep(Duration::from_secs(120));
-        }
-        Some("ready") => {
-            let reply = fs::read_to_string(format!("{home}/ready-reply")).unwrap_or_else(|_| {
-                r#"{"status":"ready","version":"pg-spawnd 0.1.0","checks":{}}"#.into()
-            });
-            println!("{reply}");
-            exit(i32::from(reply.contains("unready")));
-        }
-        _ => {}
-    }
-}
-"##;
-
-/// A user manager for the units recorded under `$HOME/units`.
-const SYSTEMCTL: &str = r#"#!/bin/sh
-printf '%s\n' "$*" >> "$HOME/commands"
-dir="$HOME/units"
-case "$*" in
-  *list-units*--state=running*)
-    for file in "$dir"/*.pid; do
-      [ -f "$file" ] || continue
-      name=${file##*/}; echo "${name%.pid} loaded active running fixture"
-    done
-    exit 0 ;;
-esac
-unit=
-for arg in "$@"; do case "$arg" in *.service) unit=$arg ;; esac; done
-[ -f "$dir/$unit.exec" ] || exit 0
-pid() { [ -f "$dir/$unit.pid" ] && /usr/bin/cat "$dir/$unit.pid"; }
-halt() { if [ -f "$dir/$unit.pid" ]; then kill "$(pid)" 2>/dev/null; /usr/bin/rm -f "$dir/$unit.pid"; fi; }
-boot() { UNIT=$unit "$(/usr/bin/cat "$dir/$unit.exec")" serve </dev/null >/dev/null 2>&1 & echo $! > "$dir/$unit.pid"; }
-case "$2" in
-  show)
-    if [ -f "$dir/$unit.transient" ]; then echo Transient=yes; else echo Transient=no; fi
-    echo "MainPID=$(pid || echo 0)" ;;
-  stop)
-    for conf in "$HOME/.config/systemd/user/$unit".d/*.conf; do
-      /usr/bin/grep -q '^KillMode=process$' "$conf" 2>/dev/null && : > "$HOME/runs-kept"
-    done
-    halt; /usr/bin/rm -f "$dir/$unit.transient" "$dir/$unit.enabled" ;;
-  restart) halt; boot ;;
-  start) [ -f "$dir/$unit.pid" ] || boot ;;
-  enable) : > "$dir/$unit.enabled" ;;
-  disable) /usr/bin/rm -f "$dir/$unit.enabled" ;;
-  is-enabled)
-    if [ -f "$dir/$unit.transient" ]; then echo transient
-    elif [ -f "$dir/$unit.enabled" ]; then echo enabled
-    else echo disabled; exit 1; fi ;;
-  is-active) if [ -f "$dir/$unit.pid" ]; then echo active; else echo inactive; exit 3; fi ;;
-esac
-exit 0
-"#;
-
-/// A host with the fake manager; every process it still runs dies with the test.
-struct Host {
-    fixture: Fixture,
-    daemon: PathBuf,
-    children: Vec<std::process::Child>,
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
-impl Drop for Host {
-    fn drop(&mut self) {
-        let home = &self.fixture.home;
-        let units = fs::read_dir(home.join("units")).into_iter().flatten();
-        let pids = units
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "pid"))
-            .chain([home.join("work.pid")]);
-        for file in pids {
-            if let Ok(pid) = fs::read_to_string(file) {
-                let _ = Command::new("kill").arg(pid.trim()).status();
-            }
-        }
-        for child in &mut self.children {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
+fn not_live(output: &Output) -> Vec<String> {
+    text(&output.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("installed, not live: "))
+        .map(|line| line.split(' ').next().unwrap().to_owned())
+        .collect()
 }
 
-impl Host {
-    fn new() -> Self {
-        let fixture = Fixture::new();
-        fs::create_dir_all(fixture.home.join("units")).unwrap();
-        fs::create_dir_all(fixture.home.join(".local/bin")).unwrap();
-        let source = fixture.temp.path().join("daemon.rs");
-        fs::write(&source, DAEMON).unwrap();
-        let daemon = fixture.temp.path().join("daemon");
-        let compiled = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-            .arg("--edition=2021")
-            .arg("-o")
-            .arg(&daemon)
-            .arg(&source)
-            .output()
-            .unwrap();
-        assert!(compiled.status.success(), "{compiled:?}");
-        write_executable(fixture.tools.join("systemctl"), SYSTEMCTL);
-        Self {
-            fixture,
-            daemon,
-            children: Vec::new(),
-        }
-    }
-
-    fn state(&self, name: &str) -> PathBuf {
-        self.fixture.home.join("units").join(name)
-    }
-
-    /// Publish a new inode under the installed name, as an install does.
-    fn install(&self, bin: &str) {
-        let path = self.fixture.home.join(".local/bin").join(bin);
-        write_executable(path, fs::read(&self.daemon).unwrap());
-    }
-
-    fn start(&mut self, unit: &str, bin: &str) {
-        let exe = self.fixture.home.join(".local/bin").join(bin);
-        let child = pg_worker_core::stall::spawn_retrying(
-            Command::new(&exe)
-                .arg("serve")
-                .env("HOME", &self.fixture.home)
-                .env("UNIT", unit),
-        )
-        .unwrap();
-        fs::write(self.state(&format!("{unit}.exec")), exe.to_str().unwrap()).unwrap();
-        fs::write(self.state(&format!("{unit}.pid")), child.id().to_string()).unwrap();
-        fs::write(self.state(&format!("{unit}.enabled")), "").unwrap();
-        self.children.push(child);
-    }
-
-    fn pid(&self, unit: &str) -> String {
-        fs::read_to_string(self.state(&format!("{unit}.pid")))
-            .unwrap()
-            .trim()
-            .into()
-    }
-
-    fn assert_runs(&self, unit: &str, bin: &str) {
-        let running = fs::metadata(format!("/proc/{}/exe", self.pid(unit))).unwrap();
-        let installed = fs::metadata(self.fixture.home.join(".local/bin").join(bin)).unwrap();
-        assert_eq!(
-            (running.dev(), running.ino()),
-            (installed.dev(), installed.ino()),
-            "{unit}"
-        );
-    }
-
-    fn sightings(&self) -> PathBuf {
-        self.fixture
-            .home
-            .join(".local/state/plangraph/installed-not-live.json")
-    }
-
-    fn seen(&self) -> Vec<String> {
-        let seen: std::collections::BTreeMap<String, u64> =
-            serde_json::from_slice(&fs::read(self.sightings()).unwrap()).unwrap();
-        seen.into_keys().collect()
-    }
-}
-
-/// A release that ships the spawner unit, with the old daemon running hand-started.
-fn releasing_host() -> Host {
+/// A release that ships the spawner unit, with the old daemon running hand-started and a seat.
+fn releasing_host(flags: &[&str]) -> Host {
     let mut host = Host::new();
     let fixture = &mut host.fixture;
     Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
@@ -232,6 +72,7 @@ set -eu
 if [ "$1" = metadata ]; then
   printf '{{"packages":[{{"name":"pg-spawnd","metadata":{{"plangraph":{{"host-binaries":["pg-spawnd"]}}}},"targets":[{{"name":"pg-spawnd","kind":["bin"]}}]}}]}}\n'
 else
+  echo built >> "$HOME/builds"
   /usr/bin/mkdir -p "$CARGO_TARGET_DIR/release"
   /usr/bin/cp '{}' "$CARGO_TARGET_DIR/release/pg-spawnd"
 fi
@@ -239,61 +80,189 @@ fi
             host.daemon.display()
         ),
     );
-    fixture.checks(Some("success"));
+    host.fixture.checks(Some("success"));
     host.install("pg-spawnd");
-    host.start(SPAWND, "pg-spawnd");
-    fs::remove_file(host.state(&format!("{SPAWND}.enabled"))).unwrap();
-    fs::write(host.state(&format!("{SPAWND}.transient")), "").unwrap();
+    // Hand-started: the definition ends its whole control group on stop.
+    let program = host.path(".local/bin/pg-spawnd");
+    let definition = format!("[Service]\nExecStart={} serve\n", program.display());
+    fs::write(host.transient(SPAWND), definition).unwrap();
+    for flag in flags.iter().chain(&["seat"]) {
+        host.touch(&format!("{flag}-{SPAWND}"));
+    }
+    host.start(SPAWND);
     host
 }
 
-/// A release replaces the hand-started daemon without a manual step and proves readiness.
+/// The seat run of the hand-started daemon, the first one recorded.
+fn seat(host: &Host) -> String {
+    let group = fs::read_to_string(host.path(&format!("units/{SPAWND}.cgroup"))).unwrap();
+    group.lines().next().unwrap().to_owned()
+}
+
+fn assert_switched(host: &Host, previous: &str) {
+    assert!(!alive(previous), "the hand-started daemon");
+    assert!(!host.transient(SPAWND).exists());
+    host.assert_runs(SPAWND, "pg-spawnd");
+    let program = host.path(".local/bin/pg-spawnd");
+    assert_eq!(host.argv(SPAWND), [program.to_str().unwrap(), "serve"]);
+    assert!(host.wants(SPAWND).is_symlink());
+    assert!(!host.unit_file(&format!("{SPAWND}.d")).exists());
+    assert!(!host
+        .path(".local/state/plangraph/spawnd-handover.json")
+        .exists());
+}
+
+/// A release replaces the hand-started daemon without a manual step, keeps its seat run and proves
+/// readiness. Nothing is stopped before the installed unit is enabled and reloaded.
 #[test]
 fn spawnd_host_unit_rollout_checks_ready() {
-    let mut host = releasing_host();
+    let host = releasing_host(&[]);
+    let previous = host.pid(SPAWND);
     let output = host.fixture.run();
     assert!(output.status.success(), "{output:?}");
-    let unit = host.fixture.home.join(".config/systemd/user").join(SPAWND);
-    assert_eq!(
-        fs::read_to_string(&unit).unwrap(),
-        include_str!("../../../../deploy/systemd/pg-spawnd-serve.service")
-    );
-    assert!(host.children[0].try_wait().unwrap().is_some(), "old runs");
-    assert!(host.fixture.home.join("runs-kept").exists());
-    assert!(!unit
-        .with_extension("service.d")
-        .join("10-plangraph-handover.conf")
-        .exists());
-    host.assert_runs(SPAWND, "pg-spawnd");
-    let log = String::from_utf8_lossy(&output.stdout);
+    let unit = fs::read_to_string(host.unit_file(SPAWND)).unwrap();
+    for line in [
+        "ExecStart=%h/.local/bin/pg-spawnd serve",
+        "KillMode=process",
+    ] {
+        assert!(unit.lines().any(|found| found == line), "{line}: {unit}");
+    }
+    assert_switched(&host, &previous);
+    assert!(alive(&seat(&host)), "the seat run");
+    let commands = fs::read_to_string(host.path("commands")).unwrap();
+    let at = |wanted: &str| commands.lines().position(|line| line.starts_with(wanted));
+    let enabled = at(&format!(
+        "--user enable {}",
+        host.unit_file(SPAWND).display()
+    ))
+    .unwrap();
+    let stopped = at(&format!("--user stop {SPAWND}")).unwrap();
+    assert!(enabled < stopped, "{commands}");
+    let log = text(&output.stdout);
     let receipt = format!("RELEASE UNIT {SPAWND} host=first version=pg-spawnd 0.1.0");
     assert!(log.contains(&receipt), "{log}");
 }
 
-/// A running daemon that cannot launch, or is another version, fails the run.
+/// A running daemon that cannot launch, or is another version, fails the run. Its one finding
+/// stays open until a ready run closes it.
 #[test]
 fn spawnd_host_unit_rollout_rejects_an_unready_daemon() {
     for reply in [
         r#"{"status":"unready","version":"pg-spawnd 0.1.0","checks":{"codex":"missing"}}"#,
         r#"{"status":"ready","version":"pg-spawnd 0.0.9","checks":{}}"#,
     ] {
-        let host = releasing_host();
-        fs::write(host.fixture.home.join("ready-reply"), reply).unwrap();
+        let host = releasing_host(&[]);
+        fs::write(host.path("ready-reply"), reply).unwrap();
         let output = host.fixture.run();
         assert_eq!(output.status.code(), Some(1), "{output:?}");
-        let errors = String::from_utf8_lossy(&output.stderr);
-        assert!(errors.contains(SPAWND), "{errors}");
-        let log = String::from_utf8_lossy(&output.stdout);
-        assert!(!log.contains("RELEASE UNIT"), "{log}");
+        assert!(text(&output.stderr).contains(SPAWND), "{output:?}");
+        assert!(!text(&output.stdout).contains("RELEASE UNIT"), "{output:?}");
+        let opened = host.findings("open");
+        assert_eq!(opened.len(), 1);
+        assert_eq!(host.fixture.run().status.code(), Some(1));
+        assert_eq!(host.findings("open"), opened);
+        assert!(host.findings("cleared").is_empty());
+        fs::remove_file(host.path("ready-reply")).unwrap();
+        let ready = host.fixture.run();
+        assert!(ready.status.success(), "{ready:?}");
+        assert!(host.findings("open").is_empty());
+        assert_eq!(host.findings("cleared"), opened);
     }
 }
 
-/// Idle services restart, a busy one is retried by a run that installs nothing, Keeper is only
-/// reported, and a service left on a replaced file for an hour fails the run.
+/// A release that fails its health check is rolled back with nothing to restart: the hand-started
+/// daemon was never stopped, and the enablement beside it is gone.
 #[test]
-fn host_sync_restarts_idle_services_on_replaced_files() {
-    let mut host = Host::new();
-    let home = host.fixture.home.clone();
+fn spawnd_host_unit_rollback_leaves_the_previous_daemon_running() {
+    let host = releasing_host(&[]);
+    let previous = host.pid(SPAWND);
+    host.touch("broken");
+    let output = host.fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(alive(&previous));
+    assert_eq!(host.pid(SPAWND), previous);
+    assert!(host.transient(SPAWND).exists());
+    assert!(!host.wants(SPAWND).is_symlink());
+    assert!(!host.unit_file(SPAWND).exists());
+}
+
+/// When the installed unit does not start, the previous daemon runs again with its definition.
+#[test]
+fn spawnd_host_unit_failed_activation_restarts_the_previous_daemon() {
+    let host = releasing_host(&[]);
+    let definition = fs::read_to_string(host.transient(SPAWND)).unwrap();
+    host.touch("fail-start");
+    let output = host.fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        text(&output.stderr).contains("the previous daemon runs again"),
+        "{output:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(host.transient(SPAWND)).unwrap(),
+        definition
+    );
+    assert!(alive(&host.pid(SPAWND)));
+    assert!(alive(&seat(&host)), "the seat run");
+    let previous = host.pid(SPAWND);
+    fs::remove_file(host.path("fail-start")).unwrap();
+    let retried = host.fixture.run();
+    assert!(retried.status.success(), "{retried:?}");
+    assert_switched(&host, &previous);
+}
+
+/// A run killed between the stop and the start is finished by the next one.
+#[test]
+fn spawnd_host_unit_finishes_a_switch_cut_short() {
+    let host = releasing_host(&[]);
+    let previous = host.pid(SPAWND);
+    host.touch("kill-at-start");
+    let killed = host.fixture.run();
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    assert!(!alive(&previous));
+    assert!(!host.transient(SPAWND).exists());
+    let next = host.fixture.run();
+    assert!(next.status.success(), "{next:?}");
+    assert_switched(&host, &previous);
+}
+
+/// A busy spawner keeps running and fails the run while it is unready; only the switch waits. The
+/// release stays verified meanwhile.
+#[test]
+fn spawnd_host_unit_busy_daemon_waits_and_still_fails_unready() {
+    let host = releasing_host(&["busy"]);
+    let previous = host.pid(SPAWND);
+    fs::write(
+        host.path("ready-reply"),
+        r#"{"status":"unready","version":"pg-spawnd 0.1.0","checks":{"binary":"stale"}}"#,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let output = host.fixture.run();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            text(&output.stdout).contains(&format!("BUSY {SPAWND}")),
+            "{output:?}"
+        );
+        assert!(text(&output.stderr).contains("not ready"), "{output:?}");
+        assert_eq!(host.pid(SPAWND), previous);
+        assert!(alive(&previous));
+        assert!(host.transient(SPAWND).exists());
+    }
+    assert_eq!(fs::read_to_string(host.path("builds")).unwrap(), "built\n");
+    let work = fs::read_to_string(host.path(&format!("work-{SPAWND}"))).unwrap();
+    fs::remove_file(host.path(&format!("busy-{SPAWND}"))).unwrap();
+    fs::remove_file(host.path("ready-reply")).unwrap();
+    assert!(Command::new("kill").arg(&work).status().unwrap().success());
+    wait_for("end of the work", || !alive(&work));
+    let idle = host.fixture.run();
+    assert!(idle.status.success(), "{idle:?}");
+    assert_switched(&host, &previous);
+}
+
+/// A host that runs `units` from the shipped manifest while nothing new is installed.
+fn running_host(units: &[(&str, &str)], flags: &[String]) -> Host {
+    let host = Host::new();
     fs::write(
         host.fixture.repo.join("deploy/manifest.toml"),
         include_str!("../../../../deploy/manifest.toml"),
@@ -301,45 +270,48 @@ fn host_sync_restarts_idle_services_on_replaced_files() {
     .unwrap();
     // Nothing is installed while the checks are pending.
     host.fixture.checks(None);
-    let units = home.join(".config/systemd/user");
-    fs::create_dir_all(&units).unwrap();
-    for file in [SPAWND, KEEPER, "plangraph-state-shadow@.service"] {
-        fs::write(units.join(file), "installed").unwrap();
-    }
     host.install("plangraph");
     host.install("pg-spawnd");
-    fs::write(home.join(format!("busy-{BUSY}")), "").unwrap();
-    host.start(SPAWND, "pg-spawnd");
-    host.start(KEEPER, "plangraph");
-    host.start(IDLE, "plangraph");
-    host.start(BUSY, "plangraph");
-    host.start("unrelated.service", "plangraph");
-    let work = home.join("work.pid");
-    while fs::read_to_string(&work).map_or(true, |pid| pid.is_empty()) {
-        std::thread::sleep(Duration::from_millis(10));
+    for flag in flags {
+        host.touch(flag);
     }
-    let not_live = |output: &Output| -> Vec<String> {
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.strip_prefix("installed, not live: "))
-            .map(|line| line.split(' ').next().unwrap().to_owned())
-            .collect()
-    };
+    for (unit, bin) in units {
+        let definition = format!("[Service]\nExecStart=%h/.local/bin/{bin} serve\n");
+        let file = match unit.split_once('@') {
+            Some((stem, _)) => format!("{stem}@.service"),
+            None => (*unit).to_owned(),
+        };
+        fs::write(host.unit_file(&file), definition).unwrap();
+        host.manager(&["enable", unit]);
+        host.start(unit);
+    }
+    host
+}
 
+/// Idle services restart, a busy one is retried by a run that installs nothing, Keeper is only
+/// reported, and a service left on a replaced file for an hour fails the run.
+#[test]
+fn host_sync_restarts_idle_services_on_replaced_files() {
+    let units = [
+        (SPAWND, "pg-spawnd"),
+        (KEEPER, "plangraph"),
+        (IDLE, "plangraph"),
+        (BUSY, "plangraph"),
+        ("unrelated.service", "plangraph"),
+    ];
+    let host = running_host(&units, &[format!("busy-{BUSY}")]);
     let current = host.fixture.run();
     assert!(current.status.success(), "{current:?}");
     assert!(not_live(&current).is_empty(), "{current:?}");
 
     host.install("plangraph");
     host.install("pg-spawnd");
-    let before: Vec<_> = [SPAWND, KEEPER, IDLE, BUSY, "unrelated.service"]
-        .map(|unit| host.pid(unit))
-        .into();
+    let before = units.map(|(unit, _)| host.pid(unit));
     let config = host.fixture.config.to_str().unwrap().to_owned();
     let preview = host
         .fixture
         .command(&["host-sync", "run", "--dry-run", &config]);
-    let log = String::from_utf8_lossy(&preview.stdout);
+    let log = text(&preview.stdout);
     assert!(log.contains(&format!("PLAN restart {IDLE}")), "{log}");
     assert_eq!(host.pid(IDLE), before[2]);
     assert!(!host.sightings().exists());
@@ -350,14 +322,15 @@ fn host_sync_restarts_idle_services_on_replaced_files() {
     assert_eq!(host.seen(), [KEEPER, BUSY]);
     host.assert_runs(IDLE, "plangraph");
     host.assert_runs(SPAWND, "pg-spawnd");
-    for (unit, index) in [(KEEPER, 1), (BUSY, 3), ("unrelated.service", 4)] {
+    for index in [1, 3, 4] {
+        let unit = units[index].0;
         assert_eq!(host.pid(unit), before[index], "{unit} was restarted");
     }
 
-    let pid = fs::read_to_string(&work).unwrap();
-    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
-    fs::remove_file(home.join(format!("busy-{BUSY}"))).unwrap();
-    std::thread::sleep(Duration::from_millis(200));
+    let work = fs::read_to_string(host.path(&format!("work-{BUSY}"))).unwrap();
+    fs::remove_file(host.path(&format!("busy-{BUSY}"))).unwrap();
+    assert!(Command::new("kill").arg(&work).status().unwrap().success());
+    wait_for("end of the work", || !alive(&work));
     let retried = host.fixture.run();
     assert!(retried.status.success(), "{retried:?}");
     assert_eq!(not_live(&retried), [KEEPER]);
@@ -372,7 +345,54 @@ fn host_sync_restarts_idle_services_on_replaced_files() {
     fs::write(host.sightings(), json!({ KEEPER: hour_ago }).to_string()).unwrap();
     let overdue = host.fixture.run();
     assert_eq!(overdue.status.code(), Some(1), "{overdue:?}");
-    let errors = String::from_utf8_lossy(&overdue.stderr);
-    assert!(errors.contains(KEEPER), "{errors}");
+    assert!(text(&overdue.stderr).contains(KEEPER), "{overdue:?}");
     assert_eq!(host.pid(KEEPER), before[1]);
+}
+
+/// Each service's work is read directly before its own stop, so work that arrives while an
+/// earlier one restarts defers it.
+#[test]
+fn host_sync_reads_work_again_before_each_restart() {
+    let host = running_host(&[(BUSY, "plangraph"), (IDLE, "plangraph")], &[]);
+    fs::write(host.path(&format!("after-restart-{BUSY}")), IDLE).unwrap();
+    host.install("plangraph");
+    let before = host.pid(IDLE);
+    let output = host.fixture.run();
+    assert!(output.status.success(), "{output:?}");
+    host.assert_runs(BUSY, "plangraph");
+    assert_eq!(host.pid(IDLE), before);
+    assert_eq!(not_live(&output), [IDLE]);
+}
+
+/// A service whose executable cannot be read is not current and is never restarted blind.
+#[test]
+fn host_sync_reports_an_unreadable_executable() {
+    // Root reads every executable.
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    if status.lines().any(|line| line.starts_with("Uid:\t0\t")) {
+        return;
+    }
+    let host = running_host(&[(IDLE, "plangraph")], &[format!("undumpable-{IDLE}")]);
+    let before = host.pid(IDLE);
+    let output = host.fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        text(&output.stderr).contains("cannot read the executable"),
+        "{output:?}"
+    );
+    assert_eq!(not_live(&output), [IDLE]);
+    assert_eq!(host.pid(IDLE), before);
+}
+
+/// A spawner enabled only until reboot and not running is checked, and fails the run.
+#[test]
+fn host_sync_checks_a_runtime_enabled_spawner_that_is_down() {
+    let host = running_host(&[], &[format!("units/{SPAWND}.runtime")]);
+    fs::write(host.unit_file(SPAWND), "[Service]\n").unwrap();
+    let output = host.fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        text(&output.stderr).contains("has no main process"),
+        "{output:?}"
+    );
 }

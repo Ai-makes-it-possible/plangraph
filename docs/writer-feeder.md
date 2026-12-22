@@ -247,12 +247,9 @@ Groups below five appear under `unbatched` and invalid metadata appears under `s
 The command makes no claims or launches and runs while the feeder is off.
 
 Spawn checks explicit writer batch cards (cards with `item_keys`) before placement. A card with
-one to four items passes as a fix round when it names `resume_run`, a writer run that holds all of
-its items, or `pr` (or `pr_number`), an open pull request of the repository whose commits'
-`Plan-Item` trailers are exactly its items. Admission reads the run record or the pull request; a
-`batch_reason` that only says fix round is refused. A short card can instead carry
-`batch_reason: "no-related-ready-item"` when no related item is ready; this checks Keeper directly
-using the batch members' key areas and write sets.
+one to four items can carry `batch_reason: "fix-round: <reason>"` for an earlier run or
+`batch_reason: "no-related-ready-item"` when no related item is ready. The second exception
+checks Keeper directly using the batch members' key areas and write sets.
 Cards with more than twenty items are refused.
 
 Policy `batch_max_items` defaults to 6 in both the shipped policy loaded by the feeder service

@@ -207,6 +207,21 @@ impl LaunchAdapter {
         self.request_for_launch(state, &mut request.clone(), timeout)
     }
 
+    /// The command a launch runs, also asked by the readiness check.
+    pub(crate) fn command(&self, state: &Path) -> Result<Command, ToolError> {
+        if let Some(program) = &self.program {
+            if !Path::new(program).is_absolute() {
+                return Err(internal("launch adapter could not start"));
+            }
+            return Ok(Command::new(program));
+        }
+        let mut cmd = Command::new(&self.python);
+        cmd.args(["-m", "plangraph.spawner.cli", "--state"])
+            .arg(state)
+            .arg("launch-spec");
+        Ok(cmd)
+    }
+
     /// Enforce review exclusions, render a launch spec and retain its writer exclusions.
     pub(crate) fn request_for_launch(
         &self,
@@ -245,18 +260,7 @@ impl LaunchAdapter {
                 "launch adapter request exceeds the 16 MiB JSON limit",
             ));
         }
-        let mut cmd = if let Some(program) = &self.program {
-            if !Path::new(program).is_absolute() {
-                return Err(internal("launch adapter could not start"));
-            }
-            Command::new(program)
-        } else {
-            let mut cmd = Command::new(&self.python);
-            cmd.args(["-m", "plangraph.spawner.cli", "--state"])
-                .arg(state)
-                .arg("launch-spec");
-            cmd
-        };
+        let mut cmd = self.command(state)?;
         #[cfg(unix)]
         let review_target = if request["role"] == "review"
             && *self.cargo_mounts.as_ref().map_err(|error| {

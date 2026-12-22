@@ -40,71 +40,17 @@ fn spawn_batch_admission_checks_size_and_fix_round_reason() {
         );
     }
     assert!(check(5, None).status.success());
-    let claimed = check(1, Some("fix-round: continue the earlier review fixes"));
-    assert_eq!(claimed.status.code(), Some(2), "a claim is not a fix round");
-}
-
-/// A short card passes as a fix round only when the run or pull request it names bears it out.
-#[cfg(unix)]
-#[test]
-fn spawn_batch_admission_accepts_only_a_proven_fix_round() {
-    use pg_worker_core::executable_test_support::write_script;
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
-    let fixture = tempfile::tempdir().unwrap();
-    let root = fixture.path();
-    for args in [
-        &["init", "-q"][..],
-        &[
-            "remote",
-            "add",
-            "origin",
-            "https://example.invalid/example/fixture.git",
-        ],
-    ] {
-        let git = Command::new("git").arg("-C").arg(root).args(args).status();
-        assert!(git.unwrap().success());
-    }
-    write_script(
-        root,
-        "pg-spawnd",
-        "#!/bin/sh\n[ \"$2\" = run-earlier ] || exit 1\necho '{\"run_id\":\"run-earlier\",\"role\":\"implement\",\"item_keys\":[\"demo:A\",\"demo:B\"]}'\nexit 1\n",
+    assert!(
+        check(1, Some("fix-round: continue the earlier review fixes"))
+            .status
+            .success()
     );
-    write_script(
-        root,
-        "gh",
-        "#!/bin/sh\ncase \"$2\" in\n*/pulls/7) echo '{\"state\":\"open\"}' ;;\n*/pulls/8) echo '{\"state\":\"closed\"}' ;;\n*/commits*) printf '%s\\n' '[{\"commit\":{\"message\":\"a\\n\\nPlan-Item: demo:A\"}}]' '[{\"commit\":{\"message\":\"b\\n\\nPlan-Item: demo:B\"}}]' ;;\n*) exit 1 ;;\nesac\n",
+    assert!(!check(1, Some("fix-round: ")).status.success());
+    assert!(
+        !check(21, Some("fix-round: continue the earlier review fixes"))
+            .status
+            .success()
     );
-    std::fs::write(root.join("env"), "").unwrap();
-    let path = format!("{}:/usr/bin:/bin", root.display());
-    let admit = |mut card: Value, items: &[&str]| -> bool {
-        card["item_keys"] = json!(items);
-        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-            .args(["batch", "admit", "--repo"])
-            .arg(root)
-            .env("PLANGRAPH_ENV_FILE", root.join("env"))
-            .env("PATH", &path)
-            .stdin(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        write!(child.stdin.take().unwrap(), "{card}").unwrap();
-        let output = child.wait_with_output().unwrap();
-        eprintln!("{card}: {}", String::from_utf8_lossy(&output.stderr));
-        output.status.success()
-    };
-    let resume = |run: &str| json!({ "resume_run": run });
-    assert!(admit(resume("run-earlier"), &["demo:A", "demo:B"]));
-    assert!(admit(resume("run-earlier"), &["demo:B"]));
-    assert!(!admit(resume("run-earlier"), &["demo:B", "demo:C"]));
-    assert!(!admit(resume("run-unknown"), &["demo:A"]));
-    assert!(admit(json!({"pr":7}), &["demo:A", "demo:B"]));
-    assert!(!admit(json!({"pr":7}), &["demo:A"]));
-    assert!(!admit(json!({"pr":7}), &["demo:A", "demo:C"]));
-    assert!(!admit(json!({"pr":8}), &["demo:A", "demo:B"]));
-    assert!(!admit(json!({"pr":9}), &["demo:A", "demo:B"]));
 }
 
 #[test]

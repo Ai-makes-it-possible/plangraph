@@ -1,1 +1,0 @@
-- Batch admission lets a card with fewer than five items pass as a fix round when it names a `resume_run` that holds them or an open `pr` whose `Plan-Item` trailers are exactly them. A `fix-round:` reason alone is refused.

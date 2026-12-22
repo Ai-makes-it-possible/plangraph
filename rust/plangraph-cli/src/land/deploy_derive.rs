@@ -72,7 +72,7 @@ pub(super) fn binary_of(status: &str, path: &str) -> Option<String> {
 }
 
 /// Values of the `name:` trailer lines of a commit message, comma separated.
-pub(crate) fn trailers(message: &str, name: &str) -> Vec<String> {
+pub(super) fn trailers(message: &str, name: &str) -> Vec<String> {
     let want = format!("{}:", name.to_ascii_lowercase());
     message
         .lines()

@@ -20,6 +20,32 @@ pub(crate) fn release_failure(
     release_observation(home, host, "host-sync", vec![signal], false, true)
 }
 
+/// Keep one finding per host while what is installed is not what runs.
+#[cfg(target_os = "linux")]
+pub(crate) fn installed_live(
+    home: &Path,
+    host: &str,
+    sha: &str,
+    error: Option<&str>,
+) -> Result<(), String> {
+    let signals = error
+        .map(|error| {
+            let mut signal = Signal::new("installed-not-live", Severity::Warn, error);
+            signal.evidence = serde_json::json!({"host": host, "sha": sha, "error": error});
+            signal
+        })
+        .into_iter()
+        .collect();
+    release_observation(
+        home,
+        host,
+        "host-sync.installed-not-live",
+        signals,
+        true,
+        true,
+    )
+}
+
 /// Close release failure findings and close the promotion finding on verified reader readback.
 pub(crate) fn release_recovered(
     home: &Path,

@@ -4,84 +4,137 @@
 mod binary;
 mod common;
 
-use common::{wait_connect, ChildGuard, TempDir};
+use common::{create_private_dir, wait_connect, ChildGuard, TempDir};
 use pg_worker_core::executable_test_support::write_script;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-#[test]
-fn spawnd_ready_checks_actual_launch_environment() {
-    let tmp = TempDir::new();
-    let tools = tmp.path().join("tools");
-    std::fs::create_dir(&tools).unwrap();
-    let harnesses = ["claude", "codex", "agy", "opencode"];
-    for name in harnesses {
-        write_script(&tools, name, "#!/bin/sh\nexit 0\n");
+const HARNESSES: [&str; 4] = ["claude", "codex", "agy", "opencode"];
+
+fn ready(home: &Path, socket: &Path) -> Output {
+    let mut child = Command::new(binary::spawnd())
+        .args(["ready", "--socket"])
+        .arg(socket)
+        .env_clear()
+        .env("HOME", home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("ready ran past its deadline");
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
-    let adapter = write_script(&tools, "adapter", "#!/bin/sh\n[ \"$1\" = --help ]\n");
-    let socket = tmp.path().join("spawnd.sock");
-    let ready = |socket: &std::path::Path| -> Output {
-        Command::new(binary::spawnd())
-            .args(["ready", "--socket"])
-            .arg(socket)
-            .env_clear()
-            .env("HOME", tmp.path())
-            .stdin(Stdio::null())
-            .output()
-            .unwrap()
-    };
+    child.wait_with_output().unwrap()
+}
 
-    let absent = ready(&socket);
-    assert_eq!(absent.status.code(), Some(2), "{absent:?}");
+fn answer(output: &Output, code: i32) -> serde_json::Value {
+    assert_eq!(output.status.code(), Some(code), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
+}
 
+struct Daemon {
+    socket: PathBuf,
+    child: ChildGuard,
+}
+
+/// Serve from `dir` with every launch input pointing at fixtures under `home`.
+fn serve(home: &Path, dir: &Path, codex: &str) -> Daemon {
+    let tools = home.join("tools");
+    let socket = dir.join("spawnd.sock");
     let mut serve = Command::new(binary::spawnd());
     serve
         .args(["serve", "--socket"])
         .arg(&socket)
         .arg("--state")
-        .arg(tmp.path().join("state"))
+        .arg(dir.join("state"))
         .env_clear()
-        .env("HOME", tmp.path())
-        .env("PATH", "/usr/bin:/bin")
-        .env("PG_SPAWND_ADAPTER", &adapter)
+        .env("HOME", home)
+        .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
+        .env("PG_SPAWND_ADAPTER", tools.join("adapter"))
+        .env("PG_SPAWND_LAUNCH_CMD", tools.join("launch"))
         .env("OMNIROUTE_BASE_URL", "http://127.0.0.1:9/v1")
-        .env("PLANGRAPH_GATEWAY_LOG_TOKEN", "fixture-credential")
+        .env("PLANGRAPH_CLAUDE_BIN", "~/tools/claude")
+        .env("PLANGRAPH_CODEX_BIN", codex)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    for name in harnesses {
-        serve.env(
-            format!("PLANGRAPH_{}_BIN", name.to_uppercase()),
-            tools.join(name),
-        );
-    }
-    let _serve = ChildGuard {
+    let child = ChildGuard {
         child: serve.spawn().unwrap(),
     };
     drop(wait_connect(&socket, Duration::from_secs(10)));
+    Daemon { socket, child }
+}
 
-    let answer = |output: &Output| -> serde_json::Value {
-        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
-    };
-    let good = ready(&socket);
-    assert_eq!(good.status.code(), Some(0), "{good:?}");
-    let reply = answer(&good);
+#[test]
+fn spawnd_ready_checks_actual_launch_environment() {
+    let tmp = TempDir::new();
+    let home = tmp.path();
+    let tools = home.join("tools");
+    std::fs::create_dir(&tools).unwrap();
+    for name in HARNESSES {
+        write_script(&tools, name, "#!/bin/sh\nexit 0\n");
+    }
+    let helps = "#!/bin/sh\n[ \"$1\" = --help ]\n";
+    write_script(&tools, "adapter", helps);
+    write_script(&tools, "launch", helps);
+    let config = home.join(".config/plangraph");
+    std::fs::create_dir_all(&config).unwrap();
+    let key = config.join("omniroute-mgmt.key");
+    std::fs::write(&key, "fixture-credential\n").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let none = ready(home, &home.join("spawnd.sock"));
+    assert_eq!(answer(&none, 2)["status"], "absent");
+
+    let daemon = serve(home, home, tools.join("codex").to_str().unwrap());
+    let state = home.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    // A file that already carries a probe-like name is not this probe's to remove.
+    let kept = state.join(format!(".ready-{}", daemon.child.child.id()));
+    std::fs::write(&kept, "kept").unwrap();
+    let good = ready(home, &daemon.socket);
+    let reply = answer(&good, 0);
     assert_eq!(reply["status"], "ready");
-    assert_eq!(
-        reply["version"],
-        concat!("pg-spawnd ", env!("CARGO_PKG_VERSION"))
-    );
+    assert_eq!(reply["version"], "pg-spawnd 0.1.0");
     for check in [
         "binary", "state", "adapter", "claude", "codex", "agy", "opencode", "gateway",
     ] {
         assert_eq!(reply["checks"][check], "ok", "{check}: {reply}");
     }
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "kept");
+    let probes: Vec<_> = std::fs::read_dir(&state)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains(".ready-"))
+        .collect();
+    assert_eq!(probes, [kept]);
+
+    // A blank token is not a credential.
+    std::fs::write(&key, "\n").unwrap();
+    let blank = ready(home, &daemon.socket);
+    assert_eq!(answer(&blank, 1)["checks"]["gateway"], "no_credential");
+    std::fs::write(&key, "fixture-credential\n").unwrap();
+
+    // A launch refuses a relative override, even when its name is on PATH.
+    let second = home.join("second");
+    create_private_dir(&second).unwrap();
+    let relative = serve(home, &second, "codex");
+    let refused = ready(home, &relative.socket);
+    assert_eq!(answer(&refused, 1)["checks"]["codex"], "missing");
 
     std::fs::remove_file(tools.join("codex")).unwrap();
-    write_script(&tools, "adapter", "#!/bin/sh\nexit 1\n");
-    let bad = ready(&socket);
-    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
-    let reply = answer(&bad);
+    std::fs::remove_file(tools.join("launch")).unwrap();
+    let bad = ready(home, &daemon.socket);
+    let reply = answer(&bad, 1);
     assert_eq!(reply["status"], "unready");
     assert_eq!(reply["checks"]["codex"], "missing");
     assert_eq!(reply["checks"]["adapter"], "failed");
@@ -90,4 +143,32 @@ fn spawnd_ready_checks_actual_launch_environment() {
     for private in ["fixture-credential", "127.0.0.1", tools.to_str().unwrap()] {
         assert!(!said.contains(private), "{said}");
     }
+
+    // The client refuses a socket folder that others can enter.
+    std::fs::set_permissions(&second, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let shared = ready(home, &relative.socket);
+    assert_eq!(answer(&shared, 2)["status"], "absent");
+    assert!(String::from_utf8_lossy(&shared.stderr).contains("mode"));
+}
+
+/// Lines that keep arriving do not extend the one deadline of the exchange.
+#[test]
+fn spawnd_ready_has_one_deadline_for_the_exchange() {
+    let tmp = TempDir::new();
+    let socket = tmp.path().join("spawnd.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let chatter = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(40);
+        while Instant::now() < deadline
+            && writeln!(stream, r#"{{"jsonrpc":"2.0","method":"noise"}}"#).is_ok()
+        {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+    // The noise outlasts `ready`'s own deadline in this test, so only the client can end this.
+    let output = ready(tmp.path(), &socket);
+    assert_eq!(answer(&output, 2)["status"], "absent");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("in time"));
+    chatter.join().unwrap();
 }

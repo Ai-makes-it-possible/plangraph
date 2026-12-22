@@ -1,10 +1,14 @@
 //! Fleet registry polling and delivery through the coordinator's existing watchdog bridge.
 
+#[path = "worker_readiness.rs"]
+mod daemon;
+
+use daemon::readiness;
 use pg_worker_core::{
     host_command, host_link,
     hosts::{HostClass, HostEntry, HostRegistry, Transport},
     run::{record::valid_run_id, record_io::ensure_private_dir},
-    worker_host::{Observation, Readiness, Store},
+    worker_host::{Observation, Store},
 };
 use serde_json::{json, Value};
 use std::{
@@ -13,8 +17,13 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+/// The longest the SSH probe and the inventory take together; readiness ends within it too.
+const PROBE_WINDOW: Duration = Duration::from_secs(14);
+/// No delivery starts later than this into a tick, so the last one ends inside the service's 55 s.
+const DELIVERY_WINDOW: Duration = Duration::from_secs(40);
 
 fn now() -> Result<u64, String> {
     SystemTime::now()
@@ -138,38 +147,6 @@ fn parse_inventory(host: &str, bytes: &[u8]) -> Option<BTreeSet<String>> {
         .collect()
 }
 
-/// Ask a reachable host's daemon; an SSH failure says nothing about the daemon.
-fn readiness(host: &HostEntry) -> Option<Readiness> {
-    let mut command = remote(host).ok()?;
-    command.args(["pg-spawnd", "ready"]);
-    let reply = host_command::capture(&mut command, Duration::from_secs(40));
-    let Ok(reply) = reply else {
-        return Some(Readiness::Unavailable(Vec::new()));
-    };
-    match reply.status.code() {
-        Some(0) => Some(Readiness::Ready),
-        Some(255) => None,
-        _ => Some(unready(&reply.stdout)),
-    }
-}
-
-/// Read the failed check names of an unready reply.
-fn unready(bytes: &[u8]) -> Readiness {
-    let reply: Value = serde_json::from_slice(bytes).unwrap_or_default();
-    if reply["checks"]["binary"] == "stale" {
-        return Readiness::Stale;
-    }
-    Readiness::Unavailable(
-        reply["checks"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, status)| *status != "ok")
-            .map(|(name, _)| name.clone())
-            .collect(),
-    )
-}
-
 fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Value, String> {
     let route = host.ssh_route().ok_or("worker lacks an SSH route")?;
     let peer = host
@@ -183,36 +160,41 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
                 .expect("SSH route")
                 .trim_matches(['[', ']'])
         });
-    let (ssh, tailscale) = std::thread::scope(|scope| {
+    // Probes are ordered by their start, not by when they end.
+    let started = now()?;
+    let clock = Instant::now();
+    let (ssh, tailscale, runs, daemon) = std::thread::scope(|scope| {
         let tailscale = scope.spawn(|| host_link::probe_peer(peer));
         let ssh = host_link::probe_ssh(&route);
-        (ssh, tailscale.join().expect("tailscale probe worker"))
+        let reachable = matches!(ssh, Ok(true));
+        let budget = PROBE_WINDOW.saturating_sub(clock.elapsed());
+        let daemon = reachable.then(|| scope.spawn(move || readiness(host, budget)));
+        // Inventory can take longer than a transport check on a host with many records.
+        let inventory = || {
+            let mut command = remote(host).ok()?;
+            let bytes = host_command::output(
+                command.args(["pg-spawnd", "worker-active-runs", &host.id]),
+                Duration::from_secs(7),
+            )
+            .ok()?;
+            parse_inventory(&host.id, &bytes)
+        };
+        let runs = reachable.then(inventory).flatten();
+        let daemon = daemon.and_then(|probe| probe.join().expect("readiness probe worker"));
+        (
+            ssh,
+            tailscale.join().expect("tailscale probe worker"),
+            runs,
+            daemon,
+        )
     });
     let reachable = ssh.map_err(|_| "SSH probe was unavailable")?;
-    // Inventory can take longer than a transport check on a host with many records.
-    let (runs, daemon) = if reachable {
-        std::thread::scope(|scope| {
-            let daemon = scope.spawn(|| readiness(host));
-            let inventory = || {
-                let mut command = remote(host).ok()?;
-                let bytes = host_command::output(
-                    command.args(["pg-spawnd", "worker-active-runs", &host.id]),
-                    Duration::from_secs(7),
-                )
-                .ok()?;
-                parse_inventory(&host.id, &bytes)
-            };
-            (inventory(), daemon.join().expect("readiness probe worker"))
-        })
-    } else {
-        (None, None)
-    };
     let inventory_available = runs.is_some();
     let tailscale = tailscale.ok();
     let phase = Store::new(state, &host.id)
         .and_then(|store| {
-            let phase = store.observe_liveness(Observation {
-                now: now().map_err(io::Error::other)?,
+            let observed = Observation {
+                now: started,
                 ssh: reachable,
                 tailscale,
                 remote_runs: runs,
@@ -221,18 +203,16 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
                 } else {
                     active_run_ids(state, registry, &host.id)
                 },
-            })?;
-            if let Some(daemon) = daemon {
-                store.observe_readiness(now().map_err(io::Error::other)?, daemon)?;
-            }
-            Ok(phase)
+            };
+            store.observe_host(observed, daemon)
         })
         .map_err(|error| error.to_string())?;
     Ok(json!({"host":host.id,"ssh":reachable,"tailscale":tailscale,
         "inventory_available":inventory_available,"phase":phase}))
 }
 
-fn deliver(state: &Path, out: &mut dyn Write) -> Result<(), String> {
+/// Deliver queued alerts until `until`; the rest stay queued for the next tick.
+fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Result<(), String> {
     let outbox = state.join("watchdog/outbox");
     let entries = match fs::read_dir(outbox) {
         Ok(entries) => entries,
@@ -256,6 +236,9 @@ fn deliver(state: &Path, out: &mut dyn Write) -> Result<(), String> {
     let mut failed = false;
     for path in paths {
         let name = path.file_name().expect("outbox entry has a name");
+        if Instant::now() >= until {
+            break;
+        }
         if !path.exists() {
             continue;
         }
@@ -310,6 +293,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         [flag] if flag == "--deliver" => true,
         _ => return Err("usage: pg-spawnd worker-liveness [--deliver]".into()),
     };
+    let until = Instant::now() + DELIVERY_WINDOW;
     let registry = registry()?;
     let state = state()?;
     let mut failed = false;
@@ -334,7 +318,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         Ok(())
     })?;
     if deliver_alerts {
-        deliver(&state, out)?;
+        deliver(&state, out, until)?;
     }
     if failed {
         Err("one or more worker liveness checks failed".into())
@@ -357,6 +341,17 @@ mod tests {
             "session_mb": 512, "roles": ["implement"]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_tick_past_its_delivery_window_keeps_the_alerts_queued() {
+        let state = tempfile::tempdir().unwrap();
+        let outbox = state.path().join("watchdog/outbox");
+        fs::create_dir_all(&outbox).unwrap();
+        let queued = outbox.join("00000000000000000001-worker-host-guest-1.json");
+        fs::write(&queued, "{}").unwrap();
+        deliver(state.path(), &mut Vec::new(), Instant::now()).unwrap();
+        assert!(queued.exists());
     }
 
     #[test]

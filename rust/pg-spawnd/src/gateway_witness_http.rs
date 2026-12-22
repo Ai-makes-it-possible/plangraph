@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::{
     ffi::OsString,
     fs::{File, OpenOptions},
-    io::Read,
+    io::{Read, Seek},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -91,34 +91,46 @@ fn credential_file() -> Option<File> {
     None
 }
 
-/// Whether a management credential is configured; it is not read.
-pub(super) fn has_credential() -> bool {
-    std::env::var_os(TOKEN_ENV)
-        .is_some_and(|value| !value.as_encoded_bytes().iter().all(u8::is_ascii_whitespace))
-        || credential_file().is_some()
+enum Credential {
+    Value(OsString),
+    File(File),
 }
 
-/// Prefer a nonblank environment value, with the private file as a lazy fallback.
+/// Prefer a nonblank environment value, with the private file as a lazy fallback. A blank
+/// token is not a credential.
+fn credential(token: Option<OsString>, file: impl FnOnce() -> Option<File>) -> Option<Credential> {
+    let blank = |bytes: &[u8]| bytes.iter().all(u8::is_ascii_whitespace);
+    if let Some(token) = token.filter(|value| !blank(value.as_encoded_bytes())) {
+        return Some(Credential::Value(token));
+    }
+    let mut file = file()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    file.rewind().ok()?;
+    (!blank(&bytes)).then_some(Credential::File(file))
+}
+
+/// Whether a gateway call would have a credential to send.
+pub(super) fn has_credential() -> bool {
+    credential(std::env::var_os(TOKEN_ENV), credential_file).is_some()
+}
+
+/// Hand the gateway credential to curl without putting it on the command line.
 fn authenticate(
     command: &mut Command,
     token: Option<OsString>,
     file: impl FnOnce() -> Option<File>,
 ) -> Result<(), &'static str> {
-    if let Some(token) =
-        token.filter(|value| !value.as_encoded_bytes().iter().all(u8::is_ascii_whitespace))
-    {
-        command
+    match credential(token, file).ok_or("gateway log credential unavailable")? {
+        Credential::Value(token) => command
             .env(TOKEN_ENV, token)
             .args(["--variable", "%PLANGRAPH_GATEWAY_LOG_TOKEN"])
-            .stdin(Stdio::null());
-    } else if let Some(file) = file() {
-        command
+            .stdin(Stdio::null()),
+        Credential::File(file) => command
             .env_remove(TOKEN_ENV)
             .args(["--variable", "PLANGRAPH_GATEWAY_LOG_TOKEN@-"])
-            .stdin(Stdio::from(file));
-    } else {
-        return Err("gateway log credential unavailable");
-    }
+            .stdin(Stdio::from(file)),
+    };
     command.env_remove(TOKEN_FILE_ENV).args([
         "--expand-oauth2-bearer",
         "{{PLANGRAPH_GATEWAY_LOG_TOKEN:trim}}",

@@ -86,8 +86,12 @@ pub(super) fn install(
         let family = records.get_mut(&target.family).expect("manifest family");
         let name = &target.unit;
         #[cfg(target_os = "linux")]
-        if name == super::live_services::SPAWND {
-            super::live_services::replace_transient(sys, &dir, name)?;
+        if name == super::live_services::spawnd::SPAWND {
+            super::live_services::spawnd::enable_beside_transient(
+                sys,
+                &dir,
+                snapshot.as_deref_mut(),
+            )?;
         }
         let record =
             if let Some(runtime) = target.resume.filter(|_| target.companion_timer.is_none()) {
@@ -217,6 +221,14 @@ pub(super) fn withheld(receipt: &serde_json::Value, unit: &str) -> bool {
 fn disposition(sys: &dyn Sys, unit: &str) -> io::Result<Option<UnitRecord>> {
     let (_, state) = query(sys, &["is-enabled", unit])?;
     let state = state.trim();
+    #[cfg(target_os = "linux")]
+    let state = if state == "transient"
+        && super::live_services::spawnd::enabled_beside_transient(&sys.home(), unit)
+    {
+        "enabled"
+    } else {
+        state
+    };
     let record = known_disposition(state);
     if record.is_none() && state != "disabled" {
         return Err(io::Error::other(format!(
@@ -330,7 +342,7 @@ pub(in crate::host_sync::release) fn restore_activation(
 }
 
 /// Apply a unit mutation and return a diagnostic naming the failed action.
-fn systemctl(sys: &dyn Sys, args: &[&str]) -> io::Result<()> {
+pub(super) fn systemctl(sys: &dyn Sys, args: &[&str]) -> io::Result<()> {
     let (success, _) = query(sys, args)?;
     if !success {
         return Err(io::Error::other(format!(

@@ -39,6 +39,8 @@ pub(crate) use checks::ready::observe as landing_waiting;
 pub(crate) use checks::ready::release_gate;
 pub use release::host_profile_observation;
 #[cfg(target_os = "linux")]
+pub(crate) use release::installed_live;
+#[cfg(target_os = "linux")]
 pub(crate) use release::process_reader_observation;
 pub(crate) use release::{release_failure, release_recovered, release_reprobe, ReprobeObservation};
 

@@ -49,7 +49,17 @@
         "rust/plangraph-cli/tests/host_sync_rollout/serve_unit.rs",
         "rust/worker-core/src/worker_host.rs",
         "rust/worker-core/src/worker_host_liveness.rs",
-        "rust/worker-core/tests/worker_host_liveness.rs"
+        "rust/worker-core/tests/worker_host_liveness.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/worker_readiness.rs",
+        "rust/plangraph-cli/src/host_sync_release/live_process.rs",
+        "rust/plangraph-cli/src/host_sync_release/live_spawnd.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/release.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/serve_host.rs",
+        "docs-map.d/00d86ed79e168cf0b984f62d799633ca989c94c2247e35b057d0d323467a22ad.map",
+        "docs-map.d/bd34ed87de250818c540d4529b2a19d31e4b5c3d271943c2cb7bbef0e690c439.map",
+        "docs-map.d/8c82302186fd4e25a80b1ea3c72c43cf682c4e6b3a70eeef6b5eed08128427af.map"
       ],
       "exports": [
         "pg-spawnd-serve.service",

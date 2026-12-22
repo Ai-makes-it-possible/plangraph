@@ -171,20 +171,44 @@ impl Cycle<'_> {
                 let state = super::super::state_path(self.home);
                 match self.lock(&state, "host-rollout") {
                     // Another rollout on this host sweeps when it ends.
-                    Ok((false, _)) => Ok(()),
+                    Ok((false, _)) => Ok(false),
                     Ok((true, _lock)) => sweep(false),
                     Err(error) => Err(error),
                 }
             };
-            if let Err(error) = swept {
-                if self.dry_run {
-                    eprintln!("FAIL dry-run installed-not-live: {error}");
-                } else {
-                    self.finding("installed-not-live", &error);
+            match swept {
+                Ok(checked) => {
+                    if checked && !self.dry_run {
+                        self.installed_live(None);
+                    }
                 }
-                return 1;
+                Err(error) => {
+                    if self.dry_run {
+                        eprintln!("FAIL dry-run installed-not-live: {error}");
+                    } else {
+                        self.installed_live(Some(&error));
+                    }
+                    return 1;
+                }
             }
         }
         0
+    }
+
+    /// Open one finding while what is installed is not what runs; a passing run closes it.
+    #[cfg(target_os = "linux")]
+    fn installed_live(&self, error: Option<&str>) {
+        let error = error.map(super::redact::redact);
+        let host = &self.config.host;
+        if let Some(error) = &error {
+            eprintln!(
+                "FAIL host-sync {host} {} installed-not-live: {error}",
+                self.sha
+            );
+        }
+        if let Err(error) = oversight::installed_live(self.home, host, &self.sha, error.as_deref())
+        {
+            eprintln!("FAIL host-sync inbox: {error}");
+        }
     }
 }

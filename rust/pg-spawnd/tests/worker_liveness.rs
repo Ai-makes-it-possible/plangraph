@@ -4,7 +4,11 @@ mod binary;
 
 use pg_worker_core::worker_host::{Phase, Store};
 use serde_json::{json, Value};
-use std::{fs, process::Command};
+use std::{
+    fs,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
 
 #[test]
 fn the_first_miss_emits_one_alert_and_recovery_keeps_the_affected_runs() {
@@ -169,29 +173,38 @@ fn spawnd_ready_alerts_on_missing_daemon() {
         json!({"version":1,"self":"observer","hosts":[host("observer","local"),host("worker","ssh")]}).to_string(),
     )
     .unwrap();
-    // The host answers SSH; `daemon` holds what its `ready` prints and the exit status.
+    // The host answers SSH; `daemon` holds what its `ready` call does.
     pg_worker_core::executable_test_support::write_private_executable(
         bin.join("ssh"),
-        "#!/bin/sh\ncase \"$*\" in *'pg-spawnd ready'*)\n  [ -f \"$FIXTURE_ROOT/daemon\" ] || exit 0\n  { read -r code; read -r reply; } < \"$FIXTURE_ROOT/daemon\"\n  printf '%s\\n' \"$reply\"; exit \"$code\";;\nesac\n",
+        "#!/bin/sh\ncase \"$*\" in *'pg-spawnd ready'*) . \"$FIXTURE_ROOT/daemon\";; esac\n",
     );
     pg_worker_core::executable_test_support::write_private_executable(
         bin.join("tailscale"),
         "#!/bin/sh\nexit 0\n",
     );
-    let tick = |daemon: Option<&str>| {
-        match daemon {
-            Some(reply) => fs::write(root.join("daemon"), reply).unwrap(),
-            None => drop(fs::remove_file(root.join("daemon"))),
-        }
-        let result = Command::new(binary::spawnd())
+    let tick = |daemon: &str| {
+        fs::write(root.join("daemon"), daemon).unwrap();
+        let mut child = Command::new(binary::spawnd())
             .arg("worker-liveness")
             .env("PLANGRAPH_SPAWN_STATE", &state)
             .env("XDG_CONFIG_HOME", root)
             .env("FIXTURE_ROOT", root)
             .env("PATH", &bin)
-            .output()
+            .stdout(Stdio::null())
+            .spawn()
             .unwrap();
-        assert!(result.status.success(), "{result:?}");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                panic!("the tick ran past its deadline");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success(), "{status}");
         let mut events: Vec<Value> = fs::read_dir(state.join("watchdog/outbox"))
             .into_iter()
             .flatten()
@@ -200,22 +213,28 @@ fn spawnd_ready_alerts_on_missing_daemon() {
         events.sort_by_key(|event| event["sequence"].as_u64());
         events
     };
-    assert!(tick(None).is_empty());
-    let missing = "2\n\n";
-    let events = tick(Some(missing));
+    let ready = r#"echo '{"status":"ready","checks":{}}'"#;
+    let absent = r#"echo '{"status":"absent","checks":{}}'; exit 2"#;
+    let stale = r#"echo '{"status":"unready","checks":{"binary":"stale"}}'; exit 1"#;
+    let silent = "exit 0";
+    assert!(tick(ready).is_empty());
+    assert!(tick(silent).is_empty());
+    assert!(tick("exit 255").is_empty());
+    assert!(tick("echo 'connection lost'; exit 1").is_empty());
+    let events = tick(absent);
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0]["rule"], "worker-host-daemon-unavailable");
     assert_eq!(events[0]["host"], "worker");
     assert_eq!(events[0]["recipient"], "routing");
-    assert_eq!(tick(Some(missing)).len(), 1, "one alert per outage");
-    let events = tick(Some(
-        "1\n{\"status\":\"unready\",\"checks\":{\"binary\":\"stale\"}}\n",
-    ));
+    assert_eq!(tick(silent).len(), 1, "no receipt clears nothing");
+    assert_eq!(tick(absent).len(), 1, "one alert per state");
+    let events = tick(stale);
     assert_eq!(events[1]["rule"], "worker-host-daemon-stale");
     assert_eq!(events[1]["down_since"], events[0]["down_since"]);
-    let events = tick(None);
+    let events = tick(ready);
     assert_eq!(events[2]["rule"], "worker-host-daemon-recovered");
-    assert_eq!(tick(None).len(), 3);
+    // A readiness call that never returns is cut off and reads as no answer.
+    assert_eq!(tick("exec /usr/bin/sleep 60").len(), 3);
     assert_eq!(
         Store::new(&state, "worker").unwrap().phase().unwrap(),
         Phase::Ready,
