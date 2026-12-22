@@ -81,3 +81,11 @@ test("the stub refuses two options where only one can be chosen", async ({ app, 
   expect(await send("harbour:Q-COLOUR", ["blue", "green"])).toEqual([400, false])
   expect(await send("harbour:Q-DAYS", ["mon", "fri"])).toEqual([200, true])
 })
+
+test("a waiting question of a hidden project has its row and counts in the menu", async ({ app, page }) => {
+  app.files["groups.json"] = { schema: 1, groups: [], projects: [{ project: "harbour", hidden: true }] }
+  await app.open("#/questions")
+  await expect(row(page, "harbour:Q-COLOUR")).toBeVisible()
+  await expect(row(page, "harbour:Q-DAYS")).toBeVisible()
+  await expect(count(page)).toHaveText("2")
+})

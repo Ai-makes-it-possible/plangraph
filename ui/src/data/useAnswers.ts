@@ -18,6 +18,10 @@ export interface Draft {
   request: AnswerRequest | null
   /** The request went out and whether it was saved is not known. */
   unsure: boolean
+  /** The description on the page when "Save" was pressed. */
+  description: string
+  /** The service has said that the question changed; kept until a save is confirmed or the draft is dropped. */
+  changed: { description: boolean } | null
 }
 
 export type AnswerStatus =
@@ -25,7 +29,6 @@ export type AnswerStatus =
   | { kind: "unconfirmed" }
   | { kind: "refused"; reason: string }
   | { kind: "conflict"; answer: Answer }
-  | { kind: "changed" }
 
 /** What is on the page when an answer is sent. */
 export interface Sent {
@@ -33,6 +36,7 @@ export interface Sent {
   options: string[]
   /** The parts of the question. */
   shown: string[]
+  description: string
 }
 
 function readDraft(key: string): Draft | null {
@@ -51,7 +55,15 @@ function readDraft(key: string): Draft | null {
     const { id, label, consequence } = raw(entry)
     return typeof id === "string" ? [{ id, label: String(label ?? ""), consequence: String(consequence ?? "") }] : []
   })
-  return { options, text: String(value.text ?? ""), base: num(value.base) ?? 0, request, unsure: value.unsure === true }
+  return {
+    options,
+    text: String(value.text ?? ""),
+    base: num(value.base) ?? 0,
+    request,
+    unsure: value.unsure === true,
+    description: String(value.description ?? ""),
+    changed: isRaw(value.changed) ? { description: value.changed.description === true } : null,
+  }
 }
 
 const load = () =>
@@ -88,11 +100,11 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     else dropStored(PREFIX + key)
     update((next) => (draft ? next.drafts.set(key, draft) : next.drafts.delete(key)))
   }
-  /** What became of the request `sent` changes only the draft it came from; one typed since in another tab stays. */
+  /** Writes only over the draft that holds the request `sent`; what another tab has stored since stays. */
   const settle = (key: string, sent: string, draft: Draft | null) => {
     const stored = readDraft(key)
-    if (stored && stored.request?.request_id !== sent) update((next) => next.drafts.set(key, stored))
-    else put(key, draft)
+    if (stored?.request?.request_id === sent) put(key, draft)
+    else update((next) => (stored ? next.drafts.set(key, stored) : next.drafts.delete(key)))
   }
   const mark = (key: string, status: AnswerStatus | null, busy = false) =>
     update((next) => {
@@ -109,9 +121,11 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     const request =
       draft.request ??
       { request_id: crypto.randomUUID(), key, options: page!.options, text: draft.text, replaces: draft.base, shown: await digest(page!.shown) }
-    const sent: Draft = { ...draft, request, unsure: true }
+    const sent: Draft = { ...draft, request, unsure: true, description: draft.request ? draft.description : page!.description }
     const id = request.request_id
-    put(key, sent)
+    // A repeat of a pending request writes nothing; a refused one sent again is pending from here on.
+    if (!draft.request) put(key, sent)
+    else if (!draft.unsure) settle(key, id, sent)
     const outcome = await saveAnswer(request, { unsure: draft.unsure, onUnknown: () => mark(key, { kind: "unconfirmed" }, true) })
     if (outcome.kind === "saved") {
       const { login, at, seq, to, delivery } = outcome
@@ -133,8 +147,11 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
       mark(key, { kind: "refused", reason: outcome.reason })
     } else if (outcome.kind === "changed") {
       learn(key, outcome.question)
-      settle(key, id, { ...draft, request: null, unsure: false })
-      mark(key, { kind: "changed" })
+      const differs = (str(outcome.question.description) ?? "") !== sent.description
+      const changed = { description: differs || draft.changed?.description === true }
+      // What was chosen may not mean the same now, so it is chosen anew.
+      settle(key, id, { ...sent, options: [], request: null, unsure: false, changed })
+      mark(key, null)
     } else if (outcome.kind === "refused") {
       settle(key, id, { ...sent, unsure: false })
       mark(key, { kind: "refused", reason: outcome.reason })
@@ -157,8 +174,9 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     busy: (key: string) => kept.busy.has(key),
     /** A changed answer is a new request. */
     change: (key: string, options: Option[], text: string) => {
-      const base = held.current.drafts.get(key)?.base ?? owner.state?.answers.get(key)?.seq ?? 0
-      put(key, { options, text, base, request: null, unsure: false })
+      const old = held.current.drafts.get(key)
+      const base = old?.base ?? owner.state?.answers.get(key)?.seq ?? 0
+      put(key, { options, text, base, request: null, unsure: false, description: "", changed: old?.changed ?? null })
       mark(key, null)
     },
     save: send,

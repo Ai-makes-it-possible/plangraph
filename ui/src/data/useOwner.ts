@@ -1,7 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { dropStored, readStored, writeStored } from "@/lib/useStored"
+import { num, raw, str } from "./check"
 import { loadOwnerState, merge, type OwnerState, type Unread, type UndoRequest } from "./owner"
 
 const EVERY_MS = 60_000
+const UNDO = "plangraph-ui.undo"
+
+function readUndo(): UndoRequest | null {
+  try {
+    const stored = raw(JSON.parse(readStored(UNDO) ?? "null"))
+    const [id, replaces] = [str(stored.request_id), num(stored.replaces)]
+    return id && replaces !== null ? { request_id: id, replaces } : null
+  } catch {
+    return null
+  }
+}
 
 export interface Owner {
   /** The last state that was read; null before the first one. */
@@ -30,8 +43,13 @@ export function useOwner(): Owner {
   const applied = useRef(0)
   const paused = useRef(false)
   const writable = useRef(false)
-  // Kept here, so that an undo without a known outcome is still the same one after another page was open.
-  const [pendingUndo, setPendingUndo] = useState<UndoRequest | null>(null)
+  // Kept in the browser, so that an undo without a known outcome is the same one after a reload.
+  const [pendingUndo, setUndo] = useState(readUndo)
+  const setPendingUndo = useCallback((request: UndoRequest | null) => {
+    if (request) writeStored(UNDO, JSON.stringify(request))
+    else dropStored(UNDO)
+    setUndo(request)
+  }, [])
 
   const read = useCallback(async () => {
     const mine = ++started.current
@@ -70,6 +88,6 @@ export function useOwner(): Owner {
   const canWrite = view.failure === null && view.state?.canWrite === true
   return useMemo(
     () => ({ ...view, canWrite, read, hold, note, pendingUndo, setPendingUndo }),
-    [view, canWrite, read, hold, note, pendingUndo],
+    [view, canWrite, read, hold, note, pendingUndo, setPendingUndo],
   )
 }

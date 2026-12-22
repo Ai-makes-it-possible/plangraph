@@ -42,7 +42,7 @@ export function AnswerForm({ question, owner, answers, now }: Props) {
   const reads = (o: Option) => draft?.options.some((d) => d.id === o.id && d.label === o.label && d.consequence === o.consequence)
   const chosen = offered.filter((o) => (draft ? reads(o) : saved.options.includes(o.id)))
   const filled = { options: chosen.map((o) => o.id), text: draft?.text ?? saved.text }
-  const page = { options: filled.options, shown: item.shown }
+  const page = { options: filled.options, shown: item.shown, description: item.description }
   const change = (ids: string[], text: string) => answers.change(key, offered.filter((o) => ids.includes(o.id)), text)
   const blank = !filled.options.length && !filled.text.trim()
   const locked = busy || status?.kind === "conflict"
@@ -78,7 +78,8 @@ export function AnswerForm({ question, owner, answers, now }: Props) {
     if (status?.kind === "saving") return "Saving…"
     if (status?.kind === "unconfirmed") return "Not confirmed yet"
     if (status?.kind === "refused") return `Not saved: ${status.reason}`
-    if (status?.kind === "changed") return "The question has changed. Please read it again."
+    // An answer saved before the change is not one to the question shown now.
+    if (draft?.changed) return null
     if (answer) return savedUnder(answer.login, answer.at, owner.state!.login)
     return open ? "Not answered yet" : null
   }
@@ -87,9 +88,10 @@ export function AnswerForm({ question, owner, answers, now }: Props) {
     <section className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
         <p role="status" data-testid="answer-status" className="text-sm font-medium [overflow-wrap:anywhere] empty:hidden">
+          {draft?.changed && <span className="block">The question has changed. Please read it again.</span>}
           {words()}
         </p>
-        {answer && !status && (
+        {answer && !status && !draft?.changed && (
           <>
             <p data-testid="your-answer" className="text-sm [overflow-wrap:anywhere]">
               Your answer: {labels(answer)}

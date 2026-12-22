@@ -26,6 +26,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const radio = (page: Page, name: string) => page.getByRole("radio", { name: new RegExp(`^${name}`) })
 const words = (page: Page) => page.getByLabel("In your own words")
 const title = (page: Page) => page.getByRole("heading", { level: 1 })
+const full = (page: Page) => page.locator("details")
 const colour = (items: FixtureItem[]) => items.find((i) => i.key === COLOUR)!
 type Choices = { options: { id: string; label: string; consequence: string }[] }
 
@@ -70,16 +71,96 @@ test("an answer to a changed question is not stored; the question is shown as it
   expect(second!.shown).toBe(digestOf(item))
 })
 
-test("a chosen option that reads the same stays chosen", async ({ app, page }) => {
+test("every choice is taken back, also one that reads the same; a change of the title opens nothing", async ({ app, page }) => {
   await open(app, page)
   await radio(page, "Blue").click()
+  await words(page).fill("a dark one")
   reword()
   await button(page, "Save answer").click()
   await expect(status(page)).toHaveText(SENTENCE)
-  await expect(radio(page, "Blue")).toBeChecked()
+  await expect(radio(page, "Blue")).not.toBeChecked()
+  await expect(words(page)).toHaveValue("a dark one")
+  await expect(full(page)).not.toHaveAttribute("open")
+})
+
+test("a change of the description alone opens the full description until the next save", async ({ app, page }) => {
+  await open(app, page)
+  await radio(page, "Blue").click()
+  await expect(full(page)).not.toHaveAttribute("open")
+  const item = colour(service.items)
+  item.description = `The harbour board asks for dark colours.\n\n${item.description}`
+  await button(page, "Save answer").click()
+  await expect(status(page)).toHaveText(SENTENCE)
+  await expect(full(page)).toHaveAttribute("open")
+  await expect(page.getByText("The harbour board asks for dark colours.")).toBeVisible()
+  await expect(radio(page, "Blue")).not.toBeChecked()
+  await noSidewaysOverflow(page)
+  await touchTargets(page)
+  await radio(page, "Blue").click()
+  await expect(status(page)).toHaveText(SENTENCE)
   await button(page, "Save answer").click()
   await expect(status(page)).toContainText("Saved under your login")
-  expect(service.posts[1]!.body).toMatchObject({ options: ["blue"] })
+  await expect(status(page)).not.toContainText(SENTENCE)
+  await expect(full(page)).not.toHaveAttribute("open")
+})
+
+test("options that may no longer be chosen together are all taken back", async ({ app, page }) => {
+  await app.open("#/questions/harbour:Q-DAYS")
+  await page.getByRole("checkbox", { name: /^Monday/ }).click()
+  await page.getByRole("checkbox", { name: /^Friday/ }).click()
+  await words(page).fill("early only")
+  const item = service.items.find((i) => i.key === "harbour:Q-DAYS")!
+  item.description = String(item.description).replace("Several answers: yes\n", "")
+  await button(page, "Save answer").click()
+  await expect(status(page)).toHaveText(SENTENCE)
+  await expect(page.getByRole("radio")).toHaveCount(3)
+  await expect(page.locator("input:checked")).toHaveCount(0)
+  await expect(words(page)).toHaveValue("early only")
+  await radio(page, "Friday").click()
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText("Saved under your login")
+  expect(service.posts[1]!.body).toMatchObject({ options: ["fri"], text: "early only" })
+})
+
+test("the sentence and the open description last over a reload, until the save is confirmed", async ({ app, page }) => {
+  await open(app, page)
+  await words(page).fill("a dark one")
+  const item = colour(service.items)
+  item.description = `The harbour board asks for dark colours.\n\n${item.description}`
+  await button(page, "Save answer").click()
+  await expect(status(page)).toHaveText(SENTENCE)
+  await page.reload()
+  await expect(status(page)).toHaveText(SENTENCE)
+  await expect(full(page)).toHaveAttribute("open")
+  await radio(page, "Green").click()
+  await page.reload()
+  await expect(status(page)).toHaveText(SENTENCE)
+  await expect(radio(page, "Green")).toBeChecked()
+  await expect(full(page)).toHaveAttribute("open")
+  // A save that does not get through leaves both.
+  service.fail = ["refuse"]
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText("Not saved")
+  await expect(status(page)).toContainText(SENTENCE)
+  await button(page, "Try again").click()
+  await expect(status(page)).toContainText("Saved under your login")
+  await page.reload()
+  await expect(status(page)).toContainText("Saved under your login")
+  await expect(status(page)).not.toContainText(SENTENCE)
+  await expect(full(page)).not.toHaveAttribute("open")
+})
+
+test("a dropped draft takes the sentence with it", async ({ app, page }) => {
+  await open(app, page)
+  await words(page).fill("a dark one")
+  reword()
+  await button(page, "Save answer").click()
+  await expect(status(page)).toHaveText(SENTENCE)
+  service.answerElsewhere(COLOUR, ["blue"])
+  await button(page, "Save answer").click()
+  await button(page, "Keep that answer").click()
+  await expect(status(page)).toContainText("Saved under your login")
+  await expect(status(page)).not.toContainText(SENTENCE)
 })
 
 test("the newer question stays until the plan file has the same text", async ({ app, page }) => {
