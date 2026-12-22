@@ -56,8 +56,9 @@ masked until the checks pass. `ufw` denies all other incoming connections too. T
 ```sh
 (
 set -eu
-key='<controller-public-key>'
+key='<controller-public-key>'; cn='<controller-name>'; ca='<controller-address>'
 case "$key" in ssh-*|ecdsa-*) ;; *) echo "set key to the controller's public key line" >&2; exit 1 ;; esac
+case "$cn $ca" in *'<'*) echo "set cn and ca to the controller's name and tailnet address" >&2; exit 1 ;; esac
 sudo apt-get install -y -q ufw
 sudo ufw allow in on tailscale0 to any port 22 proto tcp
 sudo ufw --force enable
@@ -74,31 +75,29 @@ dpkg -s openssh-server >/dev/null 2>&1 || sudo systemctl mask ssh.service ssh.so
 sudo apt-get install -y -q openssh-server
 sudo install -d -m 0755 /run/sshd
 sudo sshd -t
-eff=$(sudo sshd -T)
-printf '%s\n' "$eff" | grep -Ei '^(passwordauthentication|permitrootlogin|authenticationmethods|allowusers|listenaddress) '
-[ "$(printf '%s\n' "$eff" | grep -cxE 'passwordauthentication no|authenticationmethods publickey')" = 2 ] ||
-  { echo "the configuration allows other logins: fix it, sshd stays as it was" >&2; exit 1; }
+eff=$(sudo sshd -T -C "user=$USER,host=$cn,addr=$ca,laddr=$ts,lport=22")   # as for the controller's login, Match applied
+[ "$(printf '%s\n' "$eff" | grep -cxE 'passwordauthentication no|kbdinteractiveauthentication no|authenticationmethods publickey')" = 3 ] ||
+  { echo "this connection allows other logins: fix it, sshd was not (re)started" >&2; exit 1; }
 sudo systemctl unmask ssh.service ssh.socket
 sudo systemctl daemon-reload
 sudo systemctl disable --now ssh.socket || true
-sudo systemctl enable ssh.service
+sudo systemctl disable ssh.service   # enabled only after the password login from the controller is refused
 sudo systemctl restart ssh.service
 on=$(sudo ss -tlnH 'sport = :22' | awk '{print $4}')   # what listens now, not what the files say
-[ "$on" = "$ts:22" ] || { echo "port 22 listens on ${on:-nothing}, wanted only $ts:22" >&2; exit 1; }
+[ "$on" = "$ts:22" ] || { sudo systemctl stop ssh.service; echo "port 22 listens on ${on:-nothing}, wanted only $ts:22" >&2; exit 1; }
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 )
 ```
 
 The controller records this host key as in windows.md W6, then `ssh -o BatchMode=yes <fleet-user>@<address> true` passes
 and a password login is refused: `ssh -o BatchMode=yes -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive
-<fleet-user>@<address> true` must print `Permission denied (publickey).` (else `sudo systemctl disable --now ssh.service
-ssh.socket` and report). When Windows runs Tailscale too, then apply the packet rules of windows.md W6b.
+<fleet-user>@<address> true` must print `Permission denied (publickey).` Then `sudo systemctl enable ssh.service`; else
+`sudo systemctl disable --now ssh.service ssh.socket` and report. With Tailscale on Windows too, apply windows.md W6b.
 
 ## L2 toolchains
 
-Check: `rustc +1.100.0 --version; cargo +stable --version; node --version; uv --version; protoc --version`.
-Skip only when all five print, node as `v22` and protoc as `29.3`.
-The Rust pin is `rust-toolchain.toml`; keep the number below equal to its `channel`.
+Check: `rustc +1.100.0 --version; cargo +stable --version; node --version; uv --version; protoc --version`. Skip only when
+all five print, node as `v22` and protoc as `29.3`. The Rust pin is `rust-toolchain.toml`; keep the number below equal to its `channel`.
 
 ```bash
 mkdir -p "$HOME/.local/bin"
@@ -407,6 +406,7 @@ CARGO_TARGET_DIR=$(pg-spawnd host build-target | jq -er --arg m "$WORK_ROOT" \
 export CARGO_TARGET_DIR
 plangraph host-sync --install-release ~/code/plangraph
 plangraph host-sync --check-release "$HOME/code/plangraph" --current
+sudo -v && plangraph host-sync --promote-process-reader "$PWD"   # disk hygiene fails its run without this reader
 plangraph host-sync run --dry-run
 systemctl --user list-timers --no-pager
 )
@@ -496,5 +496,5 @@ The GitHub sign-in is in L4, Tailscale in L1b. Proof: the four checks pass. If r
 
 Earlier forms of L1 to L7 ran in containers; L1b, the L4 image (drive set by hand), the release install, both hook
 steps and R5 ran on one WSL host. Not tested: a computer restart, the L1b retry drop-in, listener and password-refusal checks,
-`tailscale set`, the L4 drive lookup, mount guards and `discard` steps, the pins file and hygiene check, the L7 startup-file block on a
-host, the current Codex config step, `agy`, `herdr`, `muse`.
+`tailscale set`, the L4 drive lookup, mount guards and `discard` steps, the pins file, the reader promotion, the L7
+startup-file block on a host, the current Codex config step, `agy`, `herdr`, `muse`.

@@ -62,21 +62,21 @@ on_host() { ssh -T -o BatchMode=yes <windows-ssh> wsl -d Ubuntu-24.04 --exec "$@
 # native Linux host, also a WSL host reached over Ubuntu (no Windows hop, R1): on_host() { ssh -T -o BatchMode=yes <fleet-user>@<address> "$@"; }
 dir=/home/<fleet-user>/.config/plangraph
 keeper='<keeper-url>'
-is_principal() {  # token-file name role: authenticates on the new host, prints no token
+is_principal() {  # token-file name role projects: authenticates on the new host, prints no token
   who=$(on_host env PYTHONPATH=/home/<fleet-user>/code/plangraph/src PG_URL=$keeper PG_TOKEN_FILE=$1 \
     /usr/bin/python3 -m plangraph.keeper.cli whoami </dev/null) || return 1
-  case $who in "$2 | role $3 |"*) ;; *) return 1 ;; esac
+  case $who in "$2 | role $3 | projects ${4:--} |"*) ;; *) return 1 ;; esac
 }
 mint() {  # name role projects
   f=$dir/$1.token
   on_host install -d -m 700 $dir </dev/null && have=$(on_host find $dir -maxdepth 1 -size +0 </dev/null) ||
     { echo "FAIL $1: the host gave no file list, nothing changed"; return 1; }
   if printf '%s\n' "$have" | grep -qxF "$f"; then
-    is_principal $f $1 $2 && { echo "KEEP $1: the token authenticates"; return 0; }
-    echo "FAIL $1: the existing file does not authenticate as $1, role $2"; return 1
+    is_principal $f $1 $2 "$3" && { echo "KEEP $1: the token authenticates"; return 0; }
+    echo "FAIL $1: the existing file does not authenticate as $1, role $2, projects ${3:--}"; return 1
   fi
   if printf '%s\n' "$have" | grep -qxF "$f.new"; then  # left by a broken link: never overwritten
-    is_principal $f.new $1 $2 && on_host mv $f.new $f </dev/null && { echo "OK $1: resumed"; return 0; }
+    is_principal $f.new $1 $2 "$3" && on_host mv $f.new $f </dev/null && { echo "OK $1: resumed"; return 0; }
     echo "FAIL $1: $f.new kept, not verified: run again, or mint under a new name"; return 1
   fi
   on_host install -m 600 /dev/null $f.new </dev/null || return 1
@@ -85,7 +85,7 @@ mint() {  # name role projects
          admin add-principal "$1" --role "$2" --projects "$3" |
          sed -n "s/^$1 token (shown once): //p" | on_host dd of=$f.new status=none ) &&
      [ "$(on_host wc -w $f.new </dev/null | cut -d' ' -f1)" = 1 ] &&  # exactly one token
-     is_principal $f.new $1 $2 && on_host mv $f.new $f </dev/null  # publish only what authenticates
+     is_principal $f.new $1 $2 "$3" && on_host mv $f.new $f </dev/null  # publish only what authenticates
   then echo "OK $1"; else echo "FAIL $1: see the message above; a non-empty $f.new is kept"; return 1; fi
 }
 mint host-<id> reader ""
@@ -99,7 +99,7 @@ Do not use `plangraph keeper ... token --host`: it mints an ingest-only telemetr
 Gateway key (`omniroute-client.key`) and `omniroute-base-url`: router or operator places them,
 mode 0600. Never copy a token file from another host.
 
-Proof (host): `plangraph keeper --as host-<id> whoami` prints `host-<id> | role reader`.
+Proof (host): `plangraph keeper --as host-<id> whoami` prints `host-<id> | role reader | projects -`.
 
 ## R3 registry files
 

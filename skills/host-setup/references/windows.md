@@ -2,20 +2,17 @@
 
 ## Contents
 
-W1 WSL features, W2 `.wslconfig`, W2b WSL priority, W3 Ubuntu, W3b work drive, W4 tailscale,
-W5 systemd and keep-alive, W6 OpenSSH server, W6b two Tailscale clients, W7 power, W8 scanner exclusions, Shared
-machine.
+W1 WSL features, W2 `.wslconfig`, W2b WSL priority, W3 Ubuntu, W3b work drive, W4 tailscale, W5 systemd and keep-alive,
+W6 OpenSSH server, W6b two Tailscale clients, W7 power, W8 scanner exclusions, Shared machine.
 
-Not tested as a whole on a fresh machine. "Admin" blocks run in an elevated PowerShell (operator:
-block 1 and, after the restart, the rest). Every block can be repeated. The Claude Code session on
-Windows may run the non-elevated checks itself. A shell does not see a program that `winget`
-installed after it started, so the blocks call such programs by full path. Placeholders:
-`<host-id>`, `<fleet-user>` (Linux user inside WSL), `<windows-user>` (SSH account),
+Not tested as a whole on a fresh machine. "Admin" blocks run in an elevated PowerShell (operator: block 1 and, after
+the restart, the rest). Every block can be repeated. The Claude Code session on Windows may run the non-elevated checks
+itself. A shell does not see a program that `winget` installed after it started, so the blocks call such programs
+by full path. Placeholders: `<host-id>`, `<fleet-user>` (Linux user inside WSL), `<windows-user>` (SSH account),
 `<controller-public-key>` (W6).
 
-The admin PowerShell must run as the same account as the owner's normal one: `whoami` prints the
-same in both. If Windows asks for another account's password, stop and report: W5, W6 and W8
-would then act on the wrong account.
+The admin PowerShell must run as the same account as the owner's normal one: `whoami` prints the same in both. If Windows
+asks for another account's password, stop and report: W5, W6 and W8 would then act on the wrong account.
 
 ## W1 WSL features (admin, then restart)
 
@@ -81,10 +78,9 @@ A machine with under 16 GB RAM is not worth registering as a writer host.
 
 ## W2b WSL runs at priority Idle (admin)
 
-The WSL virtual machine is the Windows process `vmmemWSL`; WSL has no priority setting of its own.
-A scheduled task sets the priority class to `Idle` at logon and every 5 minutes (the process is new
-after each WSL start). The task runs hidden as SYSTEM: without admin rights Windows answers
-"Access is denied".
+The WSL virtual machine is the Windows process `vmmemWSL`; WSL has no priority setting of its own. A scheduled task sets
+the priority class to `Idle` at logon and every 5 minutes (the process is new after each WSL start). The task runs hidden
+as SYSTEM: without admin rights Windows answers "Access is denied".
 
 ```powershell
 $cmd = 'Get-Process -Name vmmemWSL -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "Idle" }'
@@ -106,12 +102,11 @@ one first with `wsl -d Ubuntu-24.04 --exec true`, and keep-alive W5 holds it). T
 
 ## W3 Ubuntu
 
-The distribution goes on the drive that `Get-WorkDrive` picks: an SSD with at least 100 GB free,
-the one with the most free space; a hard disk only when no SSD has that much. A drive the owner
-names wins. The folder `<d>:\wsl` is created for the owner, SYSTEM and Administrators only; if it
-exists already, check `icacls <d>:\wsl` and stop when it is another user's. `Get-WorkDrive` maps
-each volume to its physical disk (`Get-PhysicalDisk`, `MediaType` is `SSD` or `HDD`). W3b uses
-both functions; define them again in a new session.
+The distribution goes on the drive that `Get-WorkDrive` picks: an SSD with at least 100 GB free, the one with the most
+free space; a hard disk only when no SSD has that much. A drive the owner names wins. The folder `<d>:\wsl` is created
+for the owner, SYSTEM and Administrators only; if it exists already, check `icacls <d>:\wsl` and stop when it is another
+user's. `Get-WorkDrive` maps each volume to its physical disk (`Get-PhysicalDisk`, `MediaType` is `SSD` or `HDD`). W3b
+uses both functions; define them again in a new session.
 
 ```powershell
 function Get-WorkDrive([switch]$NotC, [switch]$All) {
@@ -322,8 +317,8 @@ skip W4 and W6 and take the way in over Ubuntu (Shared machine, rule 7).
 its `*.pub` file. It is a public key, not a secret; the private key never leaves the controller.
 
 Check (skip when all pass): the proof at the end passes from the controller; in the admin PowerShell
-`(Get-NetFirewallRule -Name OpenSSH-Server-In-TCP).Enabled` prints `True` and that rule, piped to
-`Get-NetFirewallInterfaceFilter`, has `InterfaceAlias` `Tailscale`. Not tested. A native Linux host: linux.md L1b.
+`(Get-Service sshd).StartType` prints `Automatic`, `(Get-NetFirewallRule -Name OpenSSH-Server-In-TCP).Enabled` prints
+`True` and that rule, piped to `Get-NetFirewallInterfaceFilter`, has `InterfaceAlias` `Tailscale`. Not tested.
 
 Paste the block as a whole. Any error stops it before `sshd` starts. The order matters: the
 firewall rule is limited to the tailnet and login is key-only before the first start.
@@ -331,8 +326,8 @@ firewall rule is limited to the tailnet and login is key-only before the first s
 ```powershell
 & {
 $ErrorActionPreference = "Stop"
-$key = "<controller-public-key>"
-if ($key -notmatch '^(ssh-|ecdsa-)') { throw "put the controller's public key line into `$key" }
+$key = "<controller-public-key>"; $cn = "<controller-name>"; $ca = "<controller-address>"
+if ($key -notmatch '^(ssh-|ecdsa-)' -or "$cn $ca" -match '<') { throw "put the controller's key line, name and address into `$key, `$cn, `$ca" }
 $user = $env:USERNAME.ToLower()
 if (-not (Get-NetAdapter -Name "Tailscale" -ErrorAction SilentlyContinue)) { throw "no network adapter named Tailscale: do W4 first" }
 Get-WindowsCapability -Online -Name OpenSSH.Server* | Add-WindowsCapability -Online | Out-Null
@@ -355,7 +350,7 @@ $conf = "$dir\sshd_config"
 if (-not (Test-Path $conf)) { Copy-Item "$bin\sshd_config_default" $conf }
 Copy-Item $conf "$conf.bak-$(Get-Date -Format yyyyMMddHHmmss)"
 $old = (Get-Content -Raw $conf) -replace "(?s)# BEGIN plangraph.*?# END plangraph\r?\n", ""
-$new = "# BEGIN plangraph`r`nPubkeyAuthentication yes`r`nPasswordAuthentication no`r`nAuthenticationMethods publickey`r`nAllowUsers `"$user`"`r`n# END plangraph`r`n"
+$new = "# BEGIN plangraph`r`nPubkeyAuthentication yes`r`nPasswordAuthentication no`r`nKbdInteractiveAuthentication no`r`nAuthenticationMethods publickey`r`nAllowUsers `"$user`"`r`n# END plangraph`r`n"
 Set-Content -Encoding ascii -NoNewline $conf ($new + $old)
 
 $file = "$dir\administrators_authorized_keys"
@@ -368,10 +363,11 @@ if ($LASTEXITCODE -ne 0) { throw "icacls failed on the key file: sshd was not st
 if ($LASTEXITCODE -ne 0) { throw "ssh-keygen failed: sshd was not started" }
 & "$bin\sshd.exe" -t
 if ($LASTEXITCODE -ne 0) { throw "sshd_config is invalid: sshd was not started" }
-$eff = & "$bin\sshd.exe" -T
-if (@($eff -match '^(passwordauthentication no|authenticationmethods publickey)$').Count -ne 2) {
-  throw "the configuration allows other logins: fix it, sshd was not (re)started" }
-Set-Service sshd -StartupType Automatic
+$ts = (Get-NetIPAddress -InterfaceAlias "Tailscale" -AddressFamily IPv4).IPAddress
+$eff = & "$bin\sshd.exe" -T -C "user=$user,host=$cn,addr=$ca,laddr=$ts,lport=22"   # as for the controller's login, Match applied
+if (@($eff -match '^(passwordauthentication no|kbdinteractiveauthentication no|authenticationmethods publickey)$').Count -ne 3) {
+  throw "this connection allows other logins: fix it, sshd was not (re)started" }
+if ((Get-Service sshd).StartType -eq 'Disabled') { Set-Service sshd -StartupType Manual }   # Automatic only after the proof
 Restart-Service sshd
 & "$bin\ssh-keygen.exe" -lf "$dir\ssh_host_ed25519_key.pub"
 }
@@ -388,7 +384,8 @@ cat "$f" >> ~/.ssh/known_hosts; rm -f "$f"                                  # on
 
 Proof, from the controller: `ssh -o BatchMode=yes <windows-user>@<address> "wsl -d Ubuntu-24.04 --exec id -un"` prints
 `<fleet-user>` (`Permission denied`: not an administrator, or `AllowUsers` names another one), and the password login of
-linux.md L1b to `<windows-user>@<address>` is refused (else `Stop-Service sshd; Set-Service sshd -StartupType Disabled`).
+linux.md L1b to `<windows-user>@<address>` is refused. Then run `Set-Service sshd -StartupType Automatic`; when it is not
+refused, `Stop-Service sshd; Set-Service sshd -StartupType Disabled`. A native Linux host: linux.md L1b.
 
 ## W6b Two Tailscale clients: packet rules (Windows and Ubuntu both run it)
 
@@ -431,10 +428,9 @@ powercfg /setactive SCHEME_CURRENT
 
 ## W8 scanner exclusions for build folders (admin, only with the owner's yes)
 
-Ask for exactly this; without a yes skip it and report it as skipped. Done only when the lists show the folder and both
-processes.
-Not tested. Builds run inside the WSL disk. Exclude the distribution's virtual disk folder and the WSL processes, not
-the user's profile.
+Ask for exactly this; without a yes skip it and report it as skipped. Done only when the lists show the folder and
+both processes. Not tested. Builds run inside the WSL disk. Exclude the distribution's virtual disk folder and the WSL
+processes, not the user's profile.
 
 ```powershell
 & {
@@ -480,12 +476,14 @@ to the steps above; where it differs, it wins.
 8. **Tailscale on Windows serves every account** of the computer. Where it is installed, offer the owner two outbound
    block rules for the other accounts (admin, only with a yes; services stay exempt, so Tailscale and DNS keep working;
    local admins can remove the rules). The two ranges are the ones in the Tailscale documentation (IP address pool).
-   The block adds both rules under new names, reads them back (`Enabled`, `Block`, `Outbound`, the owner's SID in the
-   user filter) and only then removes the old ones. Done when it ends without an error. Not tested.
+   The block holds one lock (a second run stops), adds both rules under new names, reads them back (`Enabled`, `Block`,
+   `Outbound`, the owner's SID in the user filter) and only then removes the old ones. Done: it ends without error. Not tested.
 
 ```powershell
 & {
 $ErrorActionPreference = "Stop"
+$lock = [Threading.Mutex]::new($false,'Global\plangraph-setup'); if (-not $lock.WaitOne(0)) { throw "another setup run holds it: stop" }
+try {
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value   # the owner's account (top of this file)
 $who = "D:(D;;CC;;;$sid)(D;;CC;;;SY)(D;;CC;;;LS)(D;;CC;;;NS)(D;;CC;;;SU)(A;;CC;;;BU)(A;;CC;;;AU)"
 $common = @{ Group = 'Tailscale owner only'; Direction = 'Outbound'; Action = 'Block'; Profile = 'Any'; LocalUser = $who }
@@ -496,5 +494,7 @@ $ok = @(Get-NetFirewallRule -Name "TailscaleOwnerOnly-*-$run" | Where-Object {
   "$($_.Enabled) $($_.Action) $($_.Direction)" -eq 'True Block Outbound' -and ($_ | Get-NetFirewallSecurityFilter).LocalUser -like "*$sid*" })
 if ($ok.Count -ne 2) { throw "the new rules do not read back: the old ones stay" }
 Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Where-Object Name -notlike "*-$run" | Remove-NetFirewallRule
+if (-not (Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Where-Object { "$($_.Enabled) $($_.Action)" -eq 'True Block' })) { throw "no blocking rule is left" }
+} finally { $lock.ReleaseMutex() }
 }
 ```

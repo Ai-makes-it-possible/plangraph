@@ -39,6 +39,7 @@ Put an injectable command runner and single-hop download transport behind an int
 - X2. E2, changed. cargo target bootstrap_install::bootstrap_forwards_consent_to_target_platform. Asserts B2's observable result. File rust/plangraph-cli/tests/bootstrap_install.rs — new.
 - X3. E3, changed. cargo target bootstrap_omnigraph::bootstrap_registers_after_required_install. Asserts B3's observable result. File rust/plangraph-cli/tests/bootstrap_omnigraph.rs — changed.
 - X4. E4, changed. cargo target cli::install_validates_invocation. Asserts B4's observable result. File rust/plangraph-cli/tests/cli.rs — changed.
+- Not in the card yet, carried from `skills/host-setup`: a regression check for the W3b work-disk step (`skills/host-setup/references/windows.md`). It must fail against a block that reads the UUID twice, where the read for the check returns a UUID and the next read returns nothing. It must also fail when a different ext4 image with `discard` is mounted on `/mnt/wsl/pgwork`, and no `<img>.uuid` is written when no UUID is read.
 
 
 ## Non-goals
@@ -61,10 +62,6 @@ Run the card check. Test rows X1, X2, X3, X4 appear in the card command and tree
 The PR #868 slices share the CLI declaration, command dispatch, CLI tests and command catalog. Rebase each slice against the current contents and merge the additions by command, including any landed S3 registration. S2 and S5 also share the setup manifest.
 
 The docs-map row denotes the content-derived mapping file. Resolve its canonical path from the new source rule and freeze the exact path in the dispatch card when the source grouping is settled.
-
-## Carried from skills/host-setup
-
-- A regression check for the W3b work-disk step (`skills/host-setup/references/windows.md`), untested today: it must fail when a different ext4 image with `discard` is mounted on `/mnt/wsl/pgwork`, and write no `<img>.uuid` when no UUID is read.
 
 ## Questions
 
