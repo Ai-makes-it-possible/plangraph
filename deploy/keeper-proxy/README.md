@@ -40,3 +40,33 @@ The 192.0.2.x placeholder addresses in `nginx.conf` fail closed (no real peer ma
 3. Check from each remote L1: MCP env `PG_URL=https://[DOMAIN]`,
    `PG_TOKEN_FILE=~/.config/plangraph/<name>.token` → `whoami` answers with its principal.
 4. PG-PROXY-CUTOVER: retire the legacy serve endpoint (`tailscale serve --https=<legacy-port> off`); remove the ssh relay forced command for `<site>-L1`.
+
+## The owner's write path (PG-ANSWER-UI, step PG-ANSWER-EDGE-LIVE)
+The same sidecar passes `/next/api/` to `pg-owner-web.service` over its unix socket (`docs/owner-web.md`).
+
+On this host, in this order:
+1. Put the page's host in `nginx.conf` (`$http_host`), the same as `origin` in `owner-web.toml`.
+2. Start `pg-owner-web.service`; it creates the socket folder. A folder that docker creates first belongs to root.
+3. `docker compose -f deploy/keeper-proxy/docker-compose.yml up -d`, with `OWNER_WEB_SOCKET_DIR` set when `socket`
+   is not in the default folder; then `docker exec plangraph-keeper-proxy ls -l /run/owner-web` shows the socket.
+4. `proxy_uid` in `owner-web.toml` is the user id of nginx's worker as this host sees it
+   (`docker exec plangraph-keeper-proxy id -u nginx`, shifted when docker remaps user ids).
+   `getent passwd <that id>` on the host must name no account that can reach the socket folder.
+
+Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
+- Send exactly `GET /next/api/state`, `POST /next/api/answer`, `POST /next/api/order` and `POST /next/api/undo`
+  to the sidecar (`https://keeper.example.invalid:8788`, the mutual TLS client of step PG-PROXY-VHOST), after the
+  login check with second factor. Keep the request's `Host`.
+- Remove any `Remote-User` the browser sends before the login check; set it only from the login check.
+- Answer 404 for every other path below `/next/api/`.
+- On the vhost of the keeper's address, answer 404 for every path below `/next/api/`.
+
+Live checks after the step. Each of these writes must be refused, and `plangraph owner answers` shows no new row:
+1. without a login;
+2. with another login than `owner_login`;
+3. with a header `Remote-User` sent by the browser, without a login;
+4. by the keeper's address;
+5. by the clear-text port of the static page;
+6. with a foreign `Origin`.
+
+Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`.

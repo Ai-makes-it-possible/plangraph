@@ -362,6 +362,13 @@ name = "pg-fleet-lifecycle"
 files = ["pg-fleet-lifecycle.service"]
 not_deployed = "enable with claude-daemon on the controller after configuring fleet ops as documented in docs/SESSION-LIFECYCLE.md"
 
+# The owner's write path of the web page; example configuration: deploy/systemd/owner-web.toml.example.
+[[unit]]
+name = "pg-owner-web"
+files = ["pg-owner-web.service"]
+config_files = ["owner-web.toml"]
+not_deployed = "a live step (PG-ANSWER-EDGE-LIVE) installs it with its token, the sidecar mount and the login proxy paths; see docs/owner-web.md"
+
 # --- binaries (package = the Cargo package that builds it) -------------------------------------
 
 [[binary]]

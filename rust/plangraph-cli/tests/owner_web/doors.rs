@@ -1,5 +1,6 @@
 //! Who reaches the service at all, and who may write through it.
 use super::support::{answer, config_text, own_uid, send, uuid, Request, Web};
+use plangraph_cli::owner_web::Config;
 use serde_json::json;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -200,4 +201,67 @@ fn starts_only_with_a_foreign_proxy_uid() {
     let _ = started.kill();
     let _ = started.wait();
     assert!(closed);
+}
+
+/// The block that starts at `opening`, up to its closing brace.
+fn block<'a>(text: &'a str, opening: &str) -> &'a str {
+    let start = text.find(opening).expect(opening);
+    let mut depth = 0;
+    for (at, byte) in text[start..].bytes().enumerate() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' if depth == 1 => return &text[start..=start + at],
+            b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    panic!("unclosed block: {opening}");
+}
+
+#[test]
+fn proxy_location_passes_only_what_the_service_checks() {
+    let proxy = include_str!("../../../../deploy/keeper-proxy/nginx.conf");
+    let example = include_str!("../../../../deploy/systemd/owner-web.toml.example");
+    let tls = &proxy[proxy.find("listen 192.0.2.10:8788 ssl;").unwrap()..];
+    let location = block(tls, "location ^~ /next/api/ {");
+    assert_eq!(proxy.matches("location ^~ /next/api/").count(), 1);
+
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join(".config/plangraph");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("owner-web.token"), "example").unwrap();
+    std::fs::write(folder.join("owner-web.toml"), example).unwrap();
+    let config = Config::load(&folder.join("owner-web.toml"), home.path()).unwrap();
+    let host = config.origin.strip_prefix("https://").unwrap();
+    let socket = config.socket.file_name().unwrap().to_str().unwrap();
+
+    for line in [
+        format!("if ($http_host != \"{host}\") {{ return 404; }}"),
+        "if ($request_method !~ ^(GET|POST)$) { return 405; }".into(),
+        "client_max_body_size 8k;".into(),
+        format!("proxy_pass http://unix:/run/owner-web/{socket}:/next/api/;"),
+        "proxy_pass_request_headers off;".into(),
+    ] {
+        assert!(
+            location.lines().any(|l| l.trim_start().starts_with(&line)),
+            "{line}"
+        );
+    }
+    let passed: Vec<&str> = location
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("proxy_set_header "))
+        .collect();
+    assert_eq!(
+        passed,
+        [
+            "Host $http_host;",
+            "Origin $http_origin;",
+            "Sec-Fetch-Site $http_sec_fetch_site;",
+            "Content-Type $content_type;",
+            "Remote-User $http_remote_user;",
+        ]
+    );
+    assert!(!location.contains("proxy_pass_header") && !location.contains("include "));
+    let compose = include_str!("../../../../deploy/keeper-proxy/docker-compose.yml");
+    assert!(compose.contains(":/run/owner-web:ro\n"));
 }
