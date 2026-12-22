@@ -18,17 +18,20 @@ The batch brief. Decisions taken by the writer:
 - `readable` is true when at least one source was listed or parsed in this collection. A host that does not answer is `readable: false` with its reason; its kept rows stay in `agents`. The present page therefore shows such a host as unknown, not as current.
 - An absent source directory is a failed source with reason `missing`; it no longer hides the host.
 - A record is judged by every identity it holds (cgroup, child, supervisor, external owner and child). One live identity proves life; death needs every probe to prove it; anything else is `unknown`.
-- A Claude job or a launcher session record is alive only when the daemon roster has a running worker for it (`row_is_live`). An unreadable roster gives `unknown`.
+- A Claude job or a launcher session record is alive only when the daemon roster has a running worker for it (`row_is_live`). An unreadable roster gives `unknown`; a roster that is there but cannot be read or has not the form of one is also the failed source `claude-roster`.
+- A process that has exited and is not reaped (state `Z` in `/proc`) is dead.
+- A host configured with `state_dir` is read there with `pg-spawnd agents-view --state`.
+- A broken host configuration keeps the hosts of the last written file with their rows: `readable: false`, `stale: true` and the failed source `host-config`. Without an earlier file it is one `unknown` entry naming that source.
 - Mirrors of another host's run (`is_origin_copy`) are left to the host that runs them.
 - Row fields added by this item are listed in the schema's `data_fields`, apart from `fields`: the frozen Python renderer and its tests compare the `fields` set exactly, so the old page is unchanged.
 
 ## State and ownership
 
-`pg-spawnd agents-view` owns `~/.local/state/plangraph/agents-view.json`. The previous file is the only store of last good rows. `age_s` of a kept row is its age at `collected_at`. `stale` is true when `collected_at` is older than 900 seconds, recomputed at publication.
+`pg-spawnd agents-view` owns `~/.local/state/plangraph/agents-view.json`. The previous file is the only store of last good rows. `age_s` of a kept row is its age at `collected_at`. `stale` is true when `collected_at` is older than 900 seconds or the host configuration is broken, recomputed at publication.
 
 ## Call paths
 
-E1. `rust/pg-spawnd/src/agent_view.rs::local` collects one host. E2. `rust/pg-spawnd/src/agent_view.rs::execute` merges the remote hosts, run by `deploy/systemd/plangraph-agents-view.service`. E3. `src/plangraph/render.py::_published_agents_view` through `--publish` into `src/plangraph/web/page_agents.js`.
+E1. `rust/pg-spawnd/src/agent_view.rs::local` collects one host. E2. `rust/pg-spawnd/src/agent_view.rs::execute` merges the remote hosts collected by `agent_view_remote.rs`, run by `deploy/systemd/plangraph-agents-view.service`. E3. `src/plangraph/render.py::_published_agents_view` through `--publish` into `src/plangraph/web/page_agents.js`.
 
 ## Reuse
 
@@ -41,6 +44,7 @@ E1. `rust/pg-spawnd/src/agent_view.rs::local` collects one host. E2. `rust/pg-sp
 - `agent_view::tests::a_claude_job_or_session_runs_only_with_a_live_daemon_worker` (E1, fails at base).
 - `agent_view::tests::a_silent_host_keeps_its_last_rows_with_their_time_and_its_reason` (E2, new).
 - `agents_view_cli::the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data` (E2, new, drives the built command).
+- `agent_view::tests::repairs` and `agents_view_remote_cli` (roster form, exited process, remote `state_dir`, broken host configuration).
 
 ## Non-goals
 

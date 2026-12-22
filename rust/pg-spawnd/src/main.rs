@@ -9,6 +9,7 @@ mod adapter;
 mod agent_view;
 mod agent_view_liveness;
 mod agent_view_projection;
+mod agent_view_remote;
 mod attempt_coverage;
 mod attempt_outcome;
 mod card_sandbox;

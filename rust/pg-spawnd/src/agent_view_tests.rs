@@ -1,4 +1,11 @@
 use super::*;
+use crate::agent_view_projection::unavailable;
+use crate::agent_view_remote::{gather_with, quote, remote, response};
+use std::{
+    process::Command,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 fn fixture() -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -440,6 +447,8 @@ fn parallel_outer_deadline_and_slack() {
 }
 #[path = "agent_view_guard_tests.rs"]
 mod guard;
+#[path = "agent_view_repair_tests.rs"]
+mod repairs;
 #[test]
 fn private_atomic_projection() {
     let home = fixture();

@@ -237,12 +237,26 @@ pub(super) fn project_view(data: &Value) -> Value {
         .collect();
     json!({"generated_at":data["generated_at"].as_str().filter(|s| valid_stamp(s)),"hosts":hosts})
 }
-/// Mark each host and its rows by the age of their data at `now`.
+/// The failed source that names a broken host configuration.
+pub(super) const HOST_CONFIG: &str = "host-config";
+
+/// Whether this entry was listed without a usable host configuration.
+pub(super) fn config_broken(entry: &Value) -> bool {
+    entry["failed_sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|failed| failed["source"] == HOST_CONFIG)
+}
+
+/// Mark each host and its rows by the age of their data at `now`; data that no configuration
+/// covers is stale at any age.
 pub(super) fn mark_stale(data: &mut Value, now: f64) {
     for entry in data["hosts"].as_array_mut().into_iter().flatten() {
         let collected = entry["collected_at"].clone();
-        let stale =
+        let old =
             !collected.is_null() && epoch(&collected).is_none_or(|at| now - at > STALE_S as f64);
+        let stale = old || config_broken(entry);
         entry["stale"] = json!(stale);
         for row in entry["agents"].as_array_mut().into_iter().flatten() {
             row["collected_at"] = collected.clone();

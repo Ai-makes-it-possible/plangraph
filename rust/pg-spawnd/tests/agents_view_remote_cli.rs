@@ -1,0 +1,123 @@
+//! The real command against another host, and against a host configuration it cannot use.
+#![cfg(target_os = "linux")]
+use pg_worker_core::executable_test_support::write_ready_script;
+use serde_json::{json, Value};
+use std::{fs, path::Path, process::Command};
+
+fn put(home: &Path, path: &str, value: Value) {
+    let path = home.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, value.to_string()).unwrap();
+}
+
+fn run(home: &Path, path: &str, args: &[&str]) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .arg("agents-view")
+        .args(args)
+        .env_clear()
+        .env("HOME", home)
+        .env("HOSTNAME", "here")
+        .env("PATH", path)
+        .env("PLANGRAPH_SPAWN_STATE", home.join("state"))
+        .env("PLANGRAPH_OVERFLOW_HOSTS", home.join("overflow.json"))
+        .env("PLANGRAPH_SCRUB_WORDS", home.join("words.txt"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn a_configured_state_dir_of_a_remote_host_is_the_one_read_there() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    fs::write(path.join("words.txt"), "# none\n").unwrap();
+    put(
+        path,
+        "far's state/runs/run-far/record.json",
+        json!({"run_id":"run-far","status":"running"}),
+    );
+    put(
+        path,
+        "overflow.json",
+        json!({"hosts":{"far":{"ssh":"far.invalid","spawner_src":path,
+            "state_dir":path.join("far's state")}}}),
+    );
+    // The stand-in for ssh runs the remote command line here.
+    let bin = path.join("bin");
+    fs::create_dir(&bin).unwrap();
+    write_ready_script(
+        &bin,
+        "ssh",
+        "#!/bin/sh\nfor last; do :; done\nexec /bin/sh -c \"$last\"\n",
+    );
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pg-spawnd"), bin.join("pg-spawnd")).unwrap();
+    let search = format!("{}:/usr/bin:/bin", bin.display());
+    let data = run(path, &search, &["--json"]);
+    let far = &data["hosts"][1];
+    assert_eq!(far["readable"], true, "{far}");
+    assert_eq!(far["agents"][0]["name"], "run-far", "{far}");
+}
+
+#[test]
+fn a_broken_host_configuration_keeps_the_hosts_of_the_last_file_and_is_named() {
+    let recent = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    for (config, reason) in [
+        ("{", "invalid"),
+        ("[1]", "invalid"),
+        ("{\"hosts\":[]}", "invalid"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path();
+        fs::write(path.join("words.txt"), "# none\n").unwrap();
+        fs::write(path.join("overflow.json"), config).unwrap();
+        put(
+            path,
+            ".local/state/plangraph/agents-view.json",
+            json!({"hosts":[
+                {"host":"here","readable":true,"collected_at":recent,"agents":[]},
+                {"host":"far","readable":true,"collected_at":recent,
+                    "agents":[{"name":"remote-worker","item":"proj:OTHER","state":"running"}]},
+                {"host":"other","readable":false,"reason":"timeout","collected_at":null,
+                    "agents":[]},
+                "not an object"]}),
+        );
+        let failed = json!([{"source":"host-config","reason":reason}]);
+        // Twice: the second collection starts from the file the first one wrote.
+        for flags in [
+            &["--json", "--write"][..],
+            &["--json", "--write"],
+            &["--json", "--write", "--local"],
+            &["--publish"],
+        ] {
+            let data = run(path, "/nonexistent", flags);
+            let hosts = data["hosts"].as_array().unwrap();
+            let names: Vec<_> = hosts.iter().map(|host| &host["host"]).collect();
+            assert_eq!(names, ["here", "far", "other"], "{config} {flags:?}");
+            for host in &hosts[1..] {
+                assert_eq!(host["readable"], false);
+                assert_eq!(host["stale"], true, "{config} {flags:?}");
+                assert_eq!(host["failed_sources"], failed, "{config} {flags:?}");
+            }
+            assert_eq!(hosts[1]["collected_at"], recent);
+            assert_eq!(hosts[1]["agents"][0]["name"], "remote-worker");
+            assert_eq!(hosts[1]["agents"][0]["stale"], true);
+        }
+    }
+}
+
+#[test]
+fn a_broken_host_configuration_without_an_earlier_file_is_still_named() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    fs::write(path.join("words.txt"), "# none\n").unwrap();
+    fs::create_dir(path.join("overflow.json")).unwrap();
+    let data = run(path, "/nonexistent", &["--json"]);
+    assert_eq!(data["hosts"][1]["host"], "unknown");
+    assert_eq!(
+        data["hosts"][1]["failed_sources"],
+        json!([{"source":"host-config","reason":"unreadable"}])
+    );
+}

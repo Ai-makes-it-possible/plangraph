@@ -1,20 +1,16 @@
 //! File-only local inventory and bounded SSH collection. Never starts agent runtimes.
 use super::agent_view_liveness::{ended, life, Life, Roster, Source};
-use super::agent_view_projection::{
-    failed_sources, mark_stale, project, project_view, unavailable,
-};
+use super::agent_view_projection::{mark_stale, project, project_view};
+use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashSet},
     fs,
-    io::{self, Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::mpsc,
-    thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
-fn read(path: &Path) -> io::Result<Value> {
+pub(super) fn read(path: &Path) -> io::Result<Value> {
     let value: Value = serde_json::from_slice(&fs::read(path)?)?;
     if !value.is_object() {
         return Err(io::Error::new(
@@ -29,7 +25,7 @@ fn children(path: &Path) -> io::Result<Vec<PathBuf>> {
         .map(|entry| entry.map(|entry| entry.path()))
         .collect()
 }
-fn why(error: &io::Error) -> &'static str {
+pub(super) fn why(error: &io::Error) -> &'static str {
     match error.kind() {
         io::ErrorKind::NotFound => "missing",
         io::ErrorKind::PermissionDenied => "denied",
@@ -149,15 +145,19 @@ impl Inventory<'_> {
     }
 }
 fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
+    let (roster, roster_error) = Roster::read(home);
     let mut inventory = Inventory {
         host,
         now,
-        roster: Roster::read(home),
+        roster,
         agents: vec![],
         seen: HashSet::new(),
         failed: BTreeSet::new(),
         read: false,
     };
+    if let Some(error) = roster_error {
+        inventory.fail("claude-roster", &error);
+    }
     for path in inventory.list("runs", &state.join("runs")) {
         if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
             continue;
@@ -191,188 +191,6 @@ fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
         "reason":(!inventory.read).then_some("source_unreadable"),
         "agents":inventory.agents,"failed_sources":failed,"collected_at":null,"stale":false})
 }
-fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-fn response(host: &str, bytes: &[u8]) -> Value {
-    let parsed = serde_json::from_slice::<Value>(bytes);
-    let Some(entry) = parsed.as_ref().ok().and_then(|v| v["hosts"].get(0)) else {
-        return unavailable(host, "invalid_response");
-    };
-    if !entry.is_object() {
-        return unavailable(host, "invalid_response");
-    }
-    if entry["readable"] != true {
-        let mut unread = unavailable(host, "source_unreadable");
-        unread["failed_sources"] = failed_sources(entry);
-        return unread;
-    }
-    let Some(rows) = entry["agents"]
-        .as_array()
-        .filter(|r| r.iter().all(Value::is_object))
-    else {
-        return unavailable(host, "invalid_response");
-    };
-    json!({"host":host,"readable":true,"reason":null,
-        "agents":rows.iter().map(|r| project(r,host,None,None)).collect::<Vec<_>>(),
-        "failed_sources":failed_sources(entry),"collected_at":null,"stale":false})
-}
-fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
-    let Some(ssh) = config["ssh"].as_str().filter(|s| !s.is_empty()) else {
-        return unavailable(host, "no_route");
-    };
-    let Some(src) = config["spawner_src"].as_str() else {
-        return unavailable(host, "invalid_response");
-    };
-    let mut command = format!("cd {} && ", quote(src));
-    if let Some(env) = config["env_file"].as_str() {
-        command += &format!("set -a && . {} && set +a && ", quote(env));
-    }
-    command += "pg-spawnd agents-view --json --local";
-    let Ok(mut child) = Command::new("ssh")
-        .args([
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=10",
-            "--",
-            ssh,
-            &command,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return unavailable(host, "ssh_failed");
-    };
-    let mut stdout = child.stdout.take().expect("piped stdout");
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = vec![];
-        let result = stdout.read_to_end(&mut bytes);
-        let _ = tx.send((result, bytes));
-    });
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    return unavailable(host, "ssh_failed");
-                }
-                return match rx.recv_timeout(timeout.saturating_sub(start.elapsed())) {
-                    Ok((Ok(_), bytes)) => response(host, &bytes),
-                    _ => unavailable(host, "timeout"),
-                };
-            }
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return unavailable(host, "invalid_response");
-            }
-            _ if start.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return unavailable(host, "timeout");
-            }
-            _ => thread::sleep(Duration::from_millis(5)),
-        }
-    }
-}
-fn gather(
-    entries: &serde_json::Map<String, Value>,
-    timeout: Duration,
-    run: impl Fn(&str, &Value, Duration) -> Value + Send + Sync + 'static,
-) -> Vec<Value> {
-    gather_with(entries, timeout, run, Instant::now, |_, rx, remaining| {
-        rx.recv_timeout(remaining)
-    })
-}
-
-fn gather_with(
-    entries: &serde_json::Map<String, Value>,
-    timeout: Duration,
-    run: impl Fn(&str, &Value, Duration) -> Value + Send + Sync + 'static,
-    now: impl Fn() -> Instant,
-    mut receive: impl FnMut(
-        &str,
-        mpsc::Receiver<Value>,
-        Duration,
-    ) -> Result<Value, mpsc::RecvTimeoutError>,
-) -> Vec<Value> {
-    let run = std::sync::Arc::new(run);
-    let deadline = now() + timeout + Duration::from_millis(250);
-    let receivers: Vec<_> = entries
-        .iter()
-        .map(|(host, cfg)| {
-            let (tx, rx) = mpsc::channel();
-            let (name, cfg, run) = (host.clone(), cfg.clone(), run.clone());
-            thread::spawn(move || {
-                let _ = tx.send(run(&name, &cfg, timeout));
-            });
-            (host, rx)
-        })
-        .collect();
-    receivers
-        .into_iter()
-        .map(|(host, rx)| {
-            receive(host, rx, deadline.saturating_duration_since(now()))
-                .unwrap_or_else(|_| unavailable(host, "timeout"))
-        })
-        .collect()
-}
-fn configured_hosts(config: &Path) -> Vec<Value> {
-    hosts_with(config, remote)
-}
-/// A `--local` run does not reach other hosts: it lists each configured host as unknown
-/// instead of dropping it from the stored inventory.
-fn local_run_hosts(config: &Path) -> Vec<Value> {
-    hosts_with(config, |host, _, _| unavailable(host, "not_collected"))
-}
-/// How long one remote host may delay the collection.
-fn time_limit() -> Duration {
-    let seconds = std::env::var("PLANGRAPH_AGENTS_TIMEOUT_S")
-        .ok()
-        .and_then(|text| text.parse::<u64>().ok())
-        .map_or(20, |seconds| seconds.clamp(1, 60));
-    Duration::from_secs(seconds)
-}
-fn hosts_with(
-    config: &Path,
-    run: impl Fn(&str, &Value, Duration) -> Value + Send + Sync + 'static,
-) -> Vec<Value> {
-    match read(config) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
-        Err(_) => vec![unavailable("unknown", "source_unreadable")],
-        Ok(config) => match config["hosts"].as_object() {
-            Some(entries) => gather(entries, time_limit(), run),
-            None => vec![unavailable("unknown", "config_unreadable")],
-        },
-    }
-}
-/// A host that did not answer keeps the rows and the data time of its last good answer.
-fn carry(data: &mut Value, previous: &Value) {
-    for entry in data["hosts"].as_array_mut().into_iter().flatten() {
-        if entry["readable"] != false || entry["reason"] == "scrub_words_unavailable" {
-            continue;
-        }
-        let Some(old) = previous["hosts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|old| old["host"] == entry["host"] && old["collected_at"].is_string())
-        else {
-            continue;
-        };
-        let host = entry["host"].as_str().unwrap_or("unknown").to_owned();
-        entry["agents"] = old["agents"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|row| project(row, &host, None, None))
-            .collect();
-        entry["collected_at"] = old["collected_at"].clone();
-    }
-}
 fn scrub_words(home: &Path) -> PathBuf {
     std::env::var_os("PLANGRAPH_SCRUB_WORDS")
         .map(PathBuf::from)
@@ -401,16 +219,21 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     if args.first().is_some_and(|s| s == "--help" || s == "-h") {
         return writeln!(
             out,
-            "Usage: pg-spawnd agents-view [--json] [--write] [--local] | --publish"
+            "Usage: pg-spawnd agents-view [--json] [--write] [--local] [--state DIR] | --publish"
         )
         .map_err(|e| e.to_string());
     }
     let mut seen = HashSet::new();
-    for arg in &args {
-        if !["--json", "--write", "--local", "--publish"].contains(&arg.as_str())
+    let mut state_flag = None;
+    let mut words = args.iter();
+    while let Some(arg) = words.next() {
+        if !["--json", "--write", "--local", "--publish", "--state"].contains(&arg.as_str())
             || !seen.insert(arg.as_str())
         {
             return Err("unknown or duplicate flag".into());
+        }
+        if arg == "--state" {
+            state_flag = Some(words.next().ok_or("missing --state value")?.as_str());
         }
     }
     if seen.contains("--publish") && args.len() > 1 {
@@ -423,7 +246,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     if seen.contains("--publish") {
         return publish(&home, &scrub_words(&home), out);
     }
-    let state = crate::state::resolve_state(None, |key| std::env::var_os(key))?;
+    let state = crate::state::resolve_state(state_flag, |key| std::env::var_os(key))?;
     let host = std::env::var("HOSTNAME")
         .or_else(|_| fs::read_to_string("/etc/hostname").map(|s| s.trim().to_owned()))
         .or_else(|_| std::env::var("COMPUTERNAME"))
@@ -449,10 +272,10 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let stored = home.join(".local/state/plangraph/agents-view.json");
     let mut data = json!({"generated_at":stamp,"hosts":hosts});
     super::agent_view_projection::mask_words(&mut data, &words);
-    if !seen.contains("--local") {
-        if let Ok(previous) = read(&stored) {
-            carry(&mut data, &previous);
-        }
+    let previous = read(&stored).unwrap_or_default();
+    let broken_config = keep_hosts(&mut data, &previous);
+    if broken_config || !seen.contains("--local") {
+        carry(&mut data, &previous);
     }
     mark_stale(&mut data, now);
     super::agent_view_projection::mask_words(&mut data, &words);
