@@ -64,6 +64,8 @@ export interface PlanFile {
   /** The fleet part is there, but its hosts are no list. */
   fleetUnread: boolean
   agentsView: AgentsFile | null
+  /** The plan holds a list of agents that could not be read. */
+  agentsViewUnread: boolean
 }
 
 function readEvidence(value: unknown): Evidence {
@@ -122,10 +124,14 @@ export function readPlan(value: unknown): PlanFile {
   const entries = list(file.items)
   const items = entries.flatMap((entry) => (isRaw(entry) ? (readItem(entry) ?? []) : []))
   let agentsView: AgentsFile | null = null
-  try {
-    agentsView = readAgents(file.agents_view)
-  } catch {
-    // The older view is only a fallback.
+  let agentsViewUnread = false
+  // The older view is only a fallback: a broken one costs nothing but itself.
+  if (file.agents_view !== undefined && file.agents_view !== null) {
+    try {
+      agentsView = readAgents(file.agents_view)
+    } catch {
+      agentsViewUnread = true
+    }
   }
   const hosts = isRaw(file.fleet) ? file.fleet.hosts : file.fleet
   return {
@@ -148,5 +154,6 @@ export function readPlan(value: unknown): PlanFile {
         }
       }),
     agentsView,
+    agentsViewUnread,
   }
 }

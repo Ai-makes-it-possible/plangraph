@@ -69,7 +69,15 @@ export function ProjectPage({ items, groups, route }: Props) {
       go({ open: [...openList, group] })
     }
   }
-  const openPhase = (next: PhaseNode) => go({ phase: next.name, item: null, graph: false })
+  // The reader who opens a phase goes on in its panel.
+  const entering = useRef(false)
+  const openPhase = (next: PhaseNode) => {
+    if (next.name === route.phase && route.item === null && !route.graph) {
+      return stage?.querySelector<HTMLElement>('[data-testid="panel"]')?.focus({ preventScroll: true })
+    }
+    entering.current = true
+    go({ phase: next.name, item: null, graph: false })
+  }
   const closePanel = () => {
     if (phase) setWanted({ box: phaseBox(phase.name) })
     go({ phase: null, item: null, graph: false })
@@ -153,10 +161,12 @@ export function ProjectPage({ items, groups, route }: Props) {
   const covered = (phase !== undefined && (phone || route.graph)) || (!phase && marked !== null && phone)
   const before = useRef<HTMLElement | null>(null)
   useEffect(() => {
-    if (!covered) return
+    if (!covered && !entering.current) return
     const panel = stage?.querySelector<HTMLElement>('[data-testid="panel"]')
-    if (!panel || panel.contains(document.activeElement)) return
-    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) before.current = document.activeElement
+    if (!panel) return
+    entering.current = false
+    if (panel.contains(document.activeElement)) return
+    if (covered && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) before.current = document.activeElement
     panel.focus({ preventScroll: true })
   }, [covered, stage, route.phase, route.item])
   useEffect(() => {

@@ -11,7 +11,7 @@ import { hostCards, meters } from "./now"
 import { groupPulls } from "./pulls"
 import { composeScene, linkPath, restLinks, ROWS_OVER } from "./scene"
 import { buildTree, OTHER } from "./tree"
-import { pinnedNames } from "./view"
+import { PINNED, pinnedNames } from "./view"
 
 const item = (id: string, extra = {}) => ({ project: "alpha", id, key: `alpha:${id}`, title: `Title of ${id}`, state: "open", track: "STORE", ...extra })
 const items = (entries: object[]) => readPlan({ items: entries }).items
@@ -44,6 +44,16 @@ describe("names of open groups", () => {
     expect(bars.map((b) => b.id).sort()).toEqual(["g:a", "g:b"])
     const [one, two] = bars as Bar[] as [Bar, Bar]
     expect(Math.abs(one.top - two.top) >= 36 || one.left + one.width <= two.left || two.left + two.width <= one.left).toBe(true)
+  })
+
+  test("bars that do not all fit stay inside the view, and the group the reader is in keeps its own", () => {
+    const low = { width: 390, height: 60 }
+    // Three narrow areas with one top edge: their bars want one place. The middle of the view is in "g:c".
+    const areas = [area("g:a", -700), area("g:b", -350), area("g:c", 0)]
+    const bars = pinnedNames(areas, { zoom: 0.1, x: 170, y: -100 }, low)
+    for (const bar of bars) expect(bar.top + PINNED).toBeLessThanOrEqual(low.height)
+    expect(bars.map((b) => b.id)).toContain("g:c")
+    expect(bars.length).toBeLessThan(3)
   })
 })
 

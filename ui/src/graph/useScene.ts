@@ -70,5 +70,8 @@ export function useScene(
     }
   }, [tree, key, ready])
 
-  return shown?.tree === tree ? { ...shown, pending: shown.key !== key } : null
+  if (shown?.tree !== tree) return null
+  if (shown.key !== key) return { ...shown, pending: true }
+  // The order of the groups is the address's, also where it changed while they were laid out.
+  return { ...shown, open: new Set(openGroups), pending: false }
 }

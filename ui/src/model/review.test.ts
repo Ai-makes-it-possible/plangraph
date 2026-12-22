@@ -164,6 +164,9 @@ describe("layout work", () => {
     expect(scene.boxes.filter((b) => b.kind === "phase")).toHaveLength(ROWS_OVER + 3)
     expect(restLinks(tree, open)).toEqual([])
     expect(linksOf(tree, open, phaseBox("P5")).length).toBeGreaterThan(0)
+    // The arrows of one phase are simple curves too: no way around so many boxes is worked out.
+    expect(linksOf(tree, open, phaseBox("P5")).filter((l) => !l.plain)).toEqual([])
+    expect(linksOf(fallback(ROWS_OVER), open, phaseBox("P5")).filter((l) => l.plain)).toEqual([])
     expect(restLinks(fallback(ROWS_OVER), open).length).toBeGreaterThan(0)
   })
 

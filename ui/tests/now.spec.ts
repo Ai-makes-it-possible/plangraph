@@ -55,6 +55,13 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   await expect(page.getByTestId("details")).toContainText("Build the frame")
 })
 
+test("WEB-NEXT-NOW: an older list in the plan that cannot be read is named, not called absent", async ({ app, page }) => {
+  app.files = { "plan.json": plan(items, { agents_view: { hosts: null } }) }
+  await app.open("#/now")
+  await expect(page.locator("main")).toContainText("The list of agents in plan.json could not be read.")
+  await expect(page.locator("main")).not.toContainText("No data about agents yet.")
+})
+
 test("WEB-NEXT-NOW: without agents.json the plan's older view is shown, without either a sentence", async ({ app, page }) => {
   const view = { generated_at: ago(60), hosts: [{ host: "host-old", readable: false, reason: "unreadable", agents: [] }] }
   app.files = { "plan.json": plan(items, { agents_view: view }) }

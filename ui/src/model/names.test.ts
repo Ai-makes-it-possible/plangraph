@@ -39,12 +39,12 @@ describe("plain phase names", () => {
   test("an alias shows the title of the phase it stands for", () => {
     expect(phases.map((p) => p.name)).not.toContain("OLD-STORE")
     const old = items.find((i) => i.id === "OLD-STORE")!
-    expect(plainTitle(file, old)).toBeNull()
+    expect(plainTitle(file, old)).toBe("Records")
   })
 
   test("search finds the item of a phase by the plain title too", () => {
     const plain = (i: (typeof items)[number]) => plainTitle(file, i)
-    expect(search(items, "records", null, plain).map((i) => i.id)).toEqual(["STORE"])
-    expect(chosen(items, "records", { query: "rec", results: [] }, 0, null, plain)?.id).toBe("STORE")
+    expect(search(items, "records", null, plain).map((i) => i.id)).toEqual(["OLD-STORE", "STORE"])
+    expect(chosen(items, "records", { query: "rec", results: [] }, 0, null, plain)?.id).toBe("OLD-STORE")
   })
 })

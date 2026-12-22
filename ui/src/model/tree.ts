@@ -67,9 +67,9 @@ export function phaseTitle(file: GroupsFile, project: string, phase: string, own
   return { title: plain ?? (item || null), full: plain && item && item !== plain ? item : null }
 }
 
-/** The plain title of the phase named like this item; an alias is no phase of its own. */
+/** The plain title of the phase named like this item, or of the phase that name stands for. */
 export const plainTitle = (file: GroupsFile, { project, id }: Pick<Item, "project" | "id">) =>
-  resolvePhase(file, project, id) === id ? (file.titles.get(phaseKey(project, id)) ?? null) : null
+  file.titles.get(phaseKey(project, resolvePhase(file, project, id))) ?? null
 
 export function buildTree(items: Item[], project: string, file: GroupsFile): Tree {
   const place = new Map<string, Place>()

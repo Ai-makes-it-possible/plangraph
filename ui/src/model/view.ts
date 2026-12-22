@@ -121,7 +121,8 @@ const NAME_WIDTH = 160
 
 /**
  * The open areas whose head is out of view while some of the area is in it, each with the place of
- * the bar that carries its name. The bars are `PINNED` high and do not lie on one another.
+ * the bar that carries its name. The bars are `PINNED` high, lie inside the view and not on one
+ * another; where they do not all fit, the area the reader is in has its bar.
  */
 export function pinnedNames(areas: { id: string; rect: Rect }[], view: View, size: Size) {
   const bars = areas.flatMap(({ id, rect }) => {
@@ -133,14 +134,19 @@ export function pinnedNames(areas: { id: string; rect: Rect }[], view: View, siz
     // The head of the area itself names it.
     if (top >= -4 && left >= -4 && (right <= size.width || size.width - left >= NAME_WIDTH)) return []
     const width = Math.min(size.width, Math.max(NAME_WIDTH, Math.min(size.width, right) - Math.max(0, left)))
-    return { id, width, left: Math.max(0, Math.min(left, size.width - width)), top: Math.max(0, Math.min(top, size.height - PINNED)) }
+    // The reader is in the area at the middle of the view, else in the one that fills most of it.
+    const middle = left <= size.width / 2 && right >= size.width / 2 && top <= size.height / 2 && bottom >= size.height / 2
+    const filled = (Math.min(size.width, right) - Math.max(0, left)) * (Math.min(size.height, bottom) - Math.max(0, top))
+    const held = middle ? Infinity : filled
+    return { id, width, held, left: Math.max(0, Math.min(left, size.width - width)), top: Math.max(0, Math.min(top, size.height - PINNED)) }
   })
-  bars.sort((a, b) => a.top - b.top || a.left - b.left)
+  const most = Math.max(...bars.map((b) => b.held))
+  bars.sort((a, b) => Number(b.held === most) - Number(a.held === most) || a.top - b.top || a.left - b.left)
   const placed: typeof bars = []
   for (const bar of bars) {
     const under = () => placed.find((o) => bar.left < o.left + o.width && o.left < bar.left + bar.width && Math.abs(bar.top - o.top) < PINNED)
     for (let other; (other = under()); ) bar.top = other.top + PINNED
-    placed.push(bar)
+    if (bar.top <= Math.max(0, size.height - PINNED)) placed.push(bar)
   }
-  return bars
+  return placed
 }

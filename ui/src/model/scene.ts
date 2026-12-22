@@ -67,14 +67,18 @@ function aggregate(tree: Tree, ends: (from: Place, to: Place) => [string, string
   return [...links.values()]
 }
 
+const largeGroups = (tree: Tree) => tree.groups.filter((g) => g.phases.length > ROWS_OVER)
+
+/** The phases of the large groups; no way around so many boxes is worked out for their arrows. */
+const crowdedPhases = (tree: Tree) => new Set(largeGroups(tree).flatMap((g) => g.phases.map((p) => phaseBox(p.name))))
+
 /**
  * One arrow per direction between groups, and the arrows within each open group; within a large one
  * only when all are asked for, and then plain.
  */
 export function restLinks(tree: Tree, open: Set<string>, all = false): Link[] {
-  const large = tree.groups.filter((g) => g.phases.length > ROWS_OVER)
-  const ids = new Set(large.map((g) => g.id))
-  const crowded = new Set(large.flatMap((g) => g.phases.map((p) => phaseBox(p.name))))
+  const ids = new Set(largeGroups(tree).map((g) => g.id))
+  const crowded = crowdedPhases(tree)
   const links = aggregate(tree, (from, to) => {
     if (from.group !== to.group) return [groupBox(from.group), groupBox(to.group)]
     if (!open.has(from.group) || (!all && ids.has(from.group)) || from.phase === to.phase) return null
@@ -87,11 +91,12 @@ export function restLinks(tree: Tree, open: Set<string>, all = false): Link[] {
 export function linksOf(tree: Tree, open: Set<string>, box: string): Link[] {
   if (box.startsWith("g:")) return restLinks(tree, open).filter((l) => l.source === box || l.target === box)
   const boxOf = (place: Place) => (open.has(place.group) ? phaseBox(place.phase) : groupBox(place.group))
+  const crowded = crowdedPhases(tree)
   return aggregate(tree, (from, to) => {
     const source = boxOf(from)
     const target = boxOf(to)
     return source !== target && (source === box || target === box) ? [source, target] : null
-  })
+  }).map((link) => (crowded.has(link.source) || crowded.has(link.target) ? { ...link, plain: true } : link))
 }
 
 export async function composeScene(

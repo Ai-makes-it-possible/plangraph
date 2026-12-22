@@ -140,6 +140,25 @@ test("of groups opened before either is painted, the last one is shown readably"
   await expect(name("g1")).toBeInViewport()
 })
 
+test("a new order of the same groups during the layout moves the camera to the group named last", async ({ app, page }) => {
+  app.files = chained(["g0", "g1"], 30)
+  await watchWorker(page)
+  await graph(app, page)
+  await hold(page)
+  await go(page, `${PROJECT}?open=g0,g1`)
+  await expect.poll(() => seen(page, (s) => s.held.length)).toBe(1)
+  await go(page, `${PROJECT}?open=g1,g0`)
+  await release(page)
+  await painted(page)
+  await page.waitForTimeout(350)
+  expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
+  // The group named last starts inside the view; a part of a neighbour may show beside it.
+  const view = (await page.getByTestId("graph").first().boundingBox())!
+  const area = (await page.locator('[data-testid="group-area"][data-group="g0"]').boundingBox())!
+  expect(area.x).toBeGreaterThanOrEqual(view.x - 1)
+  expect(area.x).toBeLessThan(view.x + view.width / 2)
+})
+
 test("closing the panel with the keyboard brings the phase into view, no further than needed", async ({ app, page }) => {
   app.files = chained(["g0", "g1"], 4)
   await graph(app, page, `${PROJECT}?open=g0`)

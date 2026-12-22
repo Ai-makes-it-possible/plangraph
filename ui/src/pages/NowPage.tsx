@@ -33,7 +33,7 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
           {age === null ? "Time of this data unknown." : `Agents as of ${duration(age)} ago. Running times are as of then.`}
         </p>
       ) : (
-        <Note>{agents.ok || agents.reason === "missing" ? "No data about agents yet." : "agents.json could not be read."}</Note>
+        <Note>{unreadable(agents, plan) || "No data about agents yet."}</Note>
       )}
       {file !== null && file.unreadable > 0 && (
         <p className="text-sm text-warn">
@@ -56,6 +56,15 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
     </div>
   )
 }
+
+/** The files that hold a list of agents and could not be read, each named. */
+const unreadable = (agents: Loaded<AgentsFile>, plan: PlanFile | null) =>
+  [
+    !agents.ok && agents.reason !== "missing" && "agents.json could not be read.",
+    plan?.agentsViewUnread && "The list of agents in plan.json could not be read.",
+  ]
+    .filter(Boolean)
+    .join(" ")
 
 function Bar({ meter }: { meter: Meter }) {
   return (

@@ -225,6 +225,8 @@ function Flow(props: CanvasProps) {
     if (back && (selected !== null || returned.current === wanted)) return
     const held = document.activeElement
     if (held && held !== document.body && !root.current?.contains(held)) return
+    // A group's head does not take the focus back from a box the reader has moved on to.
+    if (!back && held?.hasAttribute("data-box") && held.getAttribute("data-box") !== wanted.box) return
     const box = root.current?.querySelector<HTMLElement>(`[data-box="${CSS.escape(wanted.box)}"]`)
     if (!box) return
     // The view is placed by the step that opened a group, or below.

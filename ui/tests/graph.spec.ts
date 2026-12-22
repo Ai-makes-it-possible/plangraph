@@ -185,6 +185,25 @@ test("UI-FLOW-NAV: keyboard reaches every box; Enter opens and Escape closes", a
   await expect(page.getByTestId("phase-node")).toHaveCount(0)
 })
 
+test("UI-FLOW-NAV: a phase opened by keyboard takes the focus into its panel, and it stays", async ({ app, page }) => {
+  await graph(app, page)
+  await page.locator('[data-box="g:data"]').focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByTestId("phase-node")).toHaveCount(3)
+  await painted(page)
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Enter")
+  const panel = page.getByTestId("panel")
+  await expect(panel).toBeVisible()
+  await painted(page)
+  await page.waitForTimeout(500)
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-testid="panel"]'))).toBe(true)
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(page.getByTestId("phase-node")).toHaveCount(3)
+  await expect(panel).toBeVisible()
+})
+
 test("UI-FLOW-NAV: search finds by id and title and jumps to the item", async ({ app, page }) => {
   await app.open()
   await expect(page.getByTestId("project-row")).toHaveCount(2)

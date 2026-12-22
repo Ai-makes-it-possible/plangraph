@@ -47,6 +47,17 @@ describe("plan.json", () => {
     })
     expect(plan.fleet).toEqual([{ host: "h1", cpuPercent: 12, ramAvailableBytes: null, diskFreeBytes: 5 }])
     expect(plan.agentsView?.hosts[0]).toMatchObject({ host: "h1", readable: false, reason: "not_collected", collectedAt: null, failedSources: [] })
+    expect(plan.agentsViewUnread).toBe(false)
+  })
+
+  test("an older agents view that cannot be read is said to be so, an absent one is not", () => {
+    const host = (over: object) => ({ hosts: [{ host: "h1", agents: [], ...over }] })
+    for (const view of [{ hosts: null }, {}, "no", host({ agents: 7 }), host({ failed_sources: null })]) {
+      expect(readPlan({ items: [], agents_view: view }).agentsViewUnread, JSON.stringify(view)).toBe(true)
+    }
+    for (const view of [undefined, null, host({ agents: null })]) {
+      expect(readPlan({ items: [], agents_view: view }).agentsViewUnread, JSON.stringify(view)).toBe(false)
+    }
   })
 })
 
