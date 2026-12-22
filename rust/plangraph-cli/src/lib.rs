@@ -50,6 +50,7 @@ pub mod owner_web;
 pub mod paths;
 pub mod plan_order_launch;
 pub mod probe_ledger;
+pub mod pull_requests;
 pub mod review;
 mod review_git;
 mod review_handoff;
