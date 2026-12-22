@@ -22,6 +22,7 @@ import {
   useState,
   type ComponentType,
   type KeyboardEvent,
+  type PointerEvent,
   type Ref,
   type RefObject,
 } from "react"
@@ -146,6 +147,9 @@ function Flow(props: CanvasProps) {
   const connected = useMemo(() => {
     if (active === null) return null
     const ids = new Set([active, ...shown.flatMap((l) => [l.source, l.target])])
+    // An open group shows what it holds.
+    const opened = nodes.find((n) => n.id === active && n.type === "area")
+    if (opened) for (const n of nodes) if (inside(n.rect, opened.rect)) ids.add(n.id)
     // An area stays clear while a box inside it is connected.
     for (const area of nodes.filter((n) => n.type === "area")) {
       if (nodes.some((n) => ids.has(n.id) && inside(n.rect, area.rect))) ids.add(area.id)
@@ -239,6 +243,8 @@ function Flow(props: CanvasProps) {
   }, [wanted, ready, sceneKey, selected, showReturned])
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // The last input wins: after any key a resting mouse waits until it moves again.
+    setHover(null)
     const from = (event.target as HTMLElement).getAttribute("data-box")
     if (!isArrowKey(event.key) || from === null || !root.current) return
     const elements = [...root.current.querySelectorAll<HTMLElement>("[data-box]")]
@@ -253,6 +259,22 @@ function Flow(props: CanvasProps) {
 
   const boxOfEvent = (target: EventTarget) => (target as HTMLElement).closest("[data-box]")?.getAttribute("data-box") ?? null
 
+  // A box that slides or is painted under a resting mouse sends `pointerover`, so that event picks
+  // nothing: it only drops the held box once another one lies there.
+  const onPointerOver = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") return
+    const box = boxOfEvent(event.target)
+    setHover((held) => (box === held ? held : null))
+  }
+  // Where the mouse was at its last move.
+  const pointer = useRef("")
+  const onPointerMove = (event: PointerEvent) => {
+    const at = `${event.screenX},${event.screenY}`
+    if (event.pointerType !== "mouse" || at === pointer.current) return
+    pointer.current = at
+    setHover(boxOfEvent(event.target))
+  }
+
   return (
     <div
       ref={root}
@@ -266,11 +288,18 @@ function Flow(props: CanvasProps) {
       data-open={open?.join(",")}
       className="relative size-full"
       onKeyDown={onKeyDown}
-      onPointerOver={(e) => e.pointerType === "mouse" && setHover(boxOfEvent(e.target))}
-      onPointerLeave={() => setHover(null)}
+      onPointerOver={onPointerOver}
+      onPointerMove={onPointerMove}
+      onPointerLeave={() => {
+        setHover(null)
+        // Coming back to the same point is a move again.
+        pointer.current = ""
+      }}
       onFocus={(e) => {
         const box = e.target.matches(":focus-visible") ? boxOfEvent(e.target) : null
         setFocus(box)
+        // A key that brings the focus in from outside never reaches the key handler.
+        if (box !== null) setHover(null)
         if (box !== null && !placing.current) show(box)
       }}
       onBlur={() => setFocus(null)}

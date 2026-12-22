@@ -4,6 +4,11 @@ use super::{root, steps, workflow, Command, Value};
 
 /// Run the actual workflow command with pytest replaced by an argv capture.
 fn invocation(job: &Value, full: bool) -> (String, Vec<String>) {
+    invocation_with_ids(job, full, "")
+}
+
+/// Capture the options from the workflow after its tree-guard node list is read.
+fn invocation_with_ids(job: &Value, full: bool, ids: &str) -> (String, Vec<String>) {
     let steps = steps(job);
     let checkout = steps
         .iter()
@@ -25,12 +30,16 @@ fn invocation(job: &Value, full: bool) -> (String, Vec<String>) {
     let output = Command::new("bash")
         .args([
             "-ec",
-            &format!("python() {{ printf '%s\\n' \"${{PYTEST_ADDOPTS-}}\" \"$@\"; }}\n{command}"),
+            &format!("python() {{ printf '%s\\n' \"${{PYTEST_ADDOPTS-}}\" \"$@\"; }}\nguard_ids() {{ [[ \"$*\" == *--deselect-options ]] && printf '%s\\n' \"$GUARD_OPTIONS\"; }}\n{command}"),
         ])
         .current_dir(root())
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("BASE_SHA", "fixture-base")
+        .env("TREE_GUARD_MODE", if ids.is_empty() { "" } else { "required" })
+        .env("GUARD_OPTIONS", ids)
+        .env("PLANGRAPH_CI_BIN", "guard_ids")
+        .env("CANDIDATE_SHA", "fixture-head")
         .output()
         .unwrap();
     assert!(
@@ -42,6 +51,26 @@ fn invocation(job: &Value, full: bool) -> (String, Vec<String>) {
     let mut lines = stdout.lines();
     let options = lines.next().expect("pytest options").to_owned();
     (options, lines.map(str::to_owned).collect())
+}
+
+/// Pytest splits PYTEST_ADDOPTS with shell quoting on both workflow routes.
+#[test]
+fn tree_guard_deselect_keeps_spaces_and_brackets_in_one_option() {
+    let wf = workflow();
+    let ids = [
+        "tests/test_example.py::test_case[with spaces]",
+        "tests/test_example.py::test_case[it's \"quoted\" \\ input]",
+    ];
+    let encoded = r#"--deselect='tests/test_example.py::test_case[with spaces]' --deselect='tests/test_example.py::test_case[it'"'"'s "quoted" \ input]'"#;
+    for full in [false, true] {
+        let (options, _) = invocation_with_ids(&wf["jobs"]["pytest"], full, encoded);
+        let parsed = shlex::split(&options).expect("valid pytest option quoting");
+        let deselected: Vec<_> = parsed
+            .iter()
+            .filter_map(|arg| arg.strip_prefix("--deselect="))
+            .collect();
+        assert_eq!(deselected, ids, "full={full}: {options}");
+    }
 }
 
 /// Every CI event uses affected selection unless the selector explicitly requests a full run.

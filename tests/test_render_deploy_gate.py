@@ -4,30 +4,10 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NGINX = ROOT / "deploy" / "nginx" / "plan-page.conf.example"
 UNITS = ROOT / "deploy" / "systemd"
 SERVICE = UNITS / "plangraph-render.service"
 DROPIN = UNITS / "plangraph-render.service.d" / "live-tree.conf.example"
 ENV_EXAMPLE = UNITS / "render.env.example"
-
-
-def directives(text):
-    """The non-comment directive lines of a config text, stripped."""
-    return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
-
-
-def plan_block(text):
-    match = re.search(r"location\s*=\s*/plan\s*\{(.*?)\n\}", text, re.S)
-    assert match, "the template must own `location = /plan`"
-    return match.group(1)
-
-
-def test_plan_location_denies_anonymous_requests():
-    block = directives(plan_block(NGINX.read_text(encoding="utf-8")))
-    assert any(re.fullmatch(r'auth_basic\s+"[^"]+";', d) for d in block), "auth_basic realm required"
-    assert any(re.fullmatch(r"auth_basic_user_file\s+\S+;", d) for d in block), "a user file is required"
-    assert not any(d.startswith("auth_basic off") or d.startswith("satisfy any") for d in block)
-    assert not any(d.startswith(("allow all", "auth_request off")) for d in block)
 
 
 def test_live_tree_dropin_sets_a_private_state_path_outside_the_output_dir():

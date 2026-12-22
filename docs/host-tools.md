@@ -100,6 +100,9 @@ their absolute paths, then from `rust/` run
 Keep the output with both build exit statuses, times, target sizes and cache
 counter differences. Run on an idle host to attribute those differences to the trial.
 
+The CLI workflow fixtures use `shlex` as a dev dependency to verify the
+quoting of pytest node IDs in `PYTEST_ADDOPTS`.
+
 The shared target cap defaults to 32 GiB per root. A valid
 `PLANGRAPH_CARGO_TARGET_CAP_GB` value takes precedence over the host file
 `cargo-target-cap-gb` in `$XDG_CONFIG_HOME/plangraph` (default

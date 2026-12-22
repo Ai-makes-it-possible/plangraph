@@ -13,7 +13,10 @@
         "tests/test_spawner_import_guard.py",
         "rust/plangraph-cli/src/ci_select/args.rs",
         "rust/plangraph-cli/src/ci_select/selection.rs",
-        ".github/actions/fleet-helper/action.yml"
+        ".github/actions/fleet-helper/action.yml",
+        "tests/conftest.py",
+        "tests/_split_ci_environment.py",
+        "rust/test_support/python.rs"
       ],
       "write_set": [
         ".github/workflows/tests.yml",
@@ -27,7 +30,13 @@
         "docs/ci-gate.md",
         "docs/TESTING.md",
         "changelog.d/LE-WRITER-FAST-CHECKS-SKIP-TREE-WIDE-GUARD-TESTS.md",
-        "rust/plangraph-cli/src/ci_select/gate-golden.json"
+        "rust/plangraph-cli/src/ci_select/gate-golden.json",
+        "rust/plangraph-cli/tests/ci_select_entry/tree_guards.rs",
+        "rust/plangraph-cli/tests/ci_workflow_rules/spec_only.rs",
+        "rust/plangraph-cli/tests/ci_workflow_rules/tree_reuse.rs",
+        "rust/plangraph-cli/src/ci_select/repository_guards.rs",
+        "rust/plangraph-cli/src/fast_check_gate.rs",
+        "docs/host-tools.md"
       ],
       "exports": [
         "plangraph ci run-tree-guards --base REV --head REV --python PATH --receipt FILE",
