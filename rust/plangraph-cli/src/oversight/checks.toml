@@ -395,7 +395,7 @@ limit = 1
 
 [[check]]
 id = "run.priority"
-signal = "fleet run or build processes at nice 0"
+signal = "processes of running runs above agent priority"
 algorithm = "threshold"
 period = 300
 hosts = ["all"]

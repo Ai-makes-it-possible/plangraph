@@ -178,7 +178,7 @@ fn nextest(
     } else {
         command.args(["--message-format", "json"]);
     }
-    pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::Build);
+    pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
     let output =
         pg_worker_core::host_command::capture(&mut command, COMMAND_LIMIT).map_err(|_| failure)?;
     if !output.status.success() {

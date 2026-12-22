@@ -1,9 +1,10 @@
-//! Real child processes prove the priority of fleet work (D-7489).
+//! Real child processes prove the priority of fleet work (D-7489). Each launch path is driven at
+//! nice 19 and idle I/O, which the test runner's own priority cannot give a child.
 #![cfg(target_os = "linux")]
 
 use pg_worker_core::{
-    cargo_pool::configure_build_command,
-    check::run_check,
+    cargo_pool::configure_build_command_at,
+    check::run_check_scoped_at,
     priority::{self, Class},
     run::group::{Confinement, LaunchSpec, Launcher, RunLimits, SystemLauncher},
     rust_build::BuildMode,
@@ -16,8 +17,12 @@ use std::{
 
 /// Print the shell's own pid and that of a grandchild, then wait for both.
 const TREE: &str = "sleep 30 & echo \"$$ $!\"; wait";
-const IDLE: libc::c_long = 3;
+const IDLE: libc::c_long = 3 << 13;
 const BEST_EFFORT_7: libc::c_long = (2 << 13) | 7;
+const LOWEST: Class = Class {
+    nice: 19,
+    io_idle: true,
+};
 
 fn nice_of(pid: u32) -> i32 {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
@@ -36,7 +41,7 @@ fn own_nice() -> i32 {
 
 fn expected_io() -> libc::c_long {
     let current = io_of(0);
-    if current >> 13 == IDLE {
+    if current == IDLE {
         current
     } else {
         BEST_EFFORT_7
@@ -61,7 +66,7 @@ fn assert_tree(output: impl Read, nice: i32, io: libc::c_long) {
 }
 
 /// The production entry of an agent run.
-fn run_tree(nice: i32, io: libc::c_long) {
+fn run_tree(class: Class, nice: i32, io: libc::c_long) {
     let cwd = tempfile::tempdir().unwrap();
     let args = ["-c".into(), TREE.into()];
     let env = [("PATH".into(), "/usr/bin:/bin".into())];
@@ -76,7 +81,10 @@ fn run_tree(nice: i32, io: libc::c_long) {
                 stdin_piped: false,
             },
             &Confinement::Plain,
-            &RunLimits::default(),
+            &RunLimits {
+                class,
+                ..Default::default()
+            },
         )
         .unwrap();
     assert_tree(run.child.stdout.take().unwrap(), nice, io);
@@ -84,16 +92,17 @@ fn run_tree(nice: i32, io: libc::c_long) {
 }
 
 /// The production entry of a build.
-fn build_tree(nice: i32, io: libc::c_long) {
+fn build_tree(class: Class, nice: i32, io: libc::c_long) {
     let target = tempfile::tempdir().unwrap();
     let mut command = Command::new("sh");
     command.args(["-c", TREE]).stdout(Stdio::piped());
-    configure_build_command(
+    configure_build_command_at(
         &mut command,
         &target.path().join("cargo-target"),
         2,
         None,
         BuildMode::Suite,
+        class,
     )
     .unwrap();
     let mut child = command.spawn().unwrap();
@@ -102,26 +111,40 @@ fn build_tree(nice: i32, io: libc::c_long) {
 }
 
 #[test]
-fn a_run_and_its_grandchild_start_at_agent_priority() {
-    run_tree(own_nice().max(10), expected_io());
+fn a_run_and_its_grandchild_start_in_the_class_of_their_limits() {
+    run_tree(LOWEST, 19, IDLE);
 }
 
 #[test]
-fn a_build_and_its_grandchild_start_at_build_priority() {
-    build_tree(own_nice().max(15), expected_io());
+fn a_build_and_its_grandchild_start_in_the_given_class() {
+    build_tree(LOWEST, 19, IDLE);
 }
 
 #[test]
-fn a_card_check_runs_at_build_priority() {
+fn a_card_check_runs_in_the_given_class() {
     let dir = tempfile::tempdir().unwrap();
-    let result = run_check(
-        "sleep 0.1 && cut -d' ' -f19 /proc/self/stat",
+    let result = run_check_scoped_at(
+        LOWEST,
+        "cut -d' ' -f19 /proc/self/stat; ionice -p $$",
         dir.path(),
         Duration::from_secs(20),
         5,
+        None,
+        &|| false,
     )
     .unwrap();
-    assert_eq!(result.tail.trim(), own_nice().max(15).to_string());
+    assert_eq!(result.tail.trim(), "19\nidle");
+}
+
+#[test]
+fn production_passes_the_agent_and_build_classes() {
+    let pinned = |nice| Class {
+        nice,
+        io_idle: false,
+    };
+    assert_eq!(Class::AGENT, pinned(10));
+    assert_eq!(Class::BUILD, pinned(15));
+    assert_eq!(RunLimits::default().class, Class::AGENT);
 }
 
 /// Nice and I/O class belong to a thread and only drop, so each lowered parent has its own thread.
@@ -131,17 +154,19 @@ fn a_parent_already_lower_keeps_its_priority() {
         // SAFETY: both calls change only this thread's own priority.
         unsafe {
             assert_eq!(libc::setpriority(libc::PRIO_PROCESS, 0, 19), 0);
-            assert_eq!(libc::syscall(libc::SYS_ioprio_set, 1, 0, IDLE << 13), 0);
+            assert_eq!(libc::syscall(libc::SYS_ioprio_set, 1, 0, IDLE), 0);
         }
-        let idle = io_of(0);
-        run_tree(19, idle);
-        build_tree(19, idle);
+        run_tree(Class::AGENT, 19, IDLE);
+        build_tree(Class::BUILD, 19, IDLE);
         assert_eq!(
-            priority::unit_properties(Class::Build),
+            priority::unit_properties(Class::BUILD),
             [
-                priority::unit_property("Nice", 19),
-                priority::unit_property("IOSchedulingClass", "idle"),
-                priority::unit_property("IOSchedulingPriority", 7)
+                "-p",
+                "Nice=19",
+                "-p",
+                "IOSchedulingClass=idle",
+                "-p",
+                "IOSchedulingPriority=7"
             ]
         );
     })
@@ -152,17 +177,27 @@ fn a_parent_already_lower_keeps_its_priority() {
 #[test]
 fn entering_a_class_is_inherited_and_a_unit_names_it() {
     std::thread::spawn(|| {
-        let expected = (own_nice().max(10), expected_io());
-        priority::enter(Class::Agent);
+        assert_eq!(
+            priority::unit_properties(LOWEST),
+            [
+                "-p",
+                "Nice=19",
+                "-p",
+                "IOSchedulingClass=idle",
+                "-p",
+                "IOSchedulingPriority=7"
+            ]
+        );
+        let (nice, io) = (own_nice().max(10), expected_io());
+        let properties = priority::unit_properties(Class::AGENT);
+        assert_eq!(properties[1], format!("Nice={nice}"));
+        assert_eq!(io == IDLE, properties[3] == "IOSchedulingClass=idle");
+        priority::enter(LOWEST);
         let mut command = Command::new("sh");
         command.args(["-c", TREE]).stdout(Stdio::piped());
         let mut child = command.spawn().unwrap();
-        assert_tree(child.stdout.take().unwrap(), expected.0, expected.1);
+        assert_tree(child.stdout.take().unwrap(), 19, IDLE);
         child.wait().unwrap();
-        assert_eq!(
-            priority::unit_properties(Class::Agent)[0],
-            priority::unit_property("Nice", expected.0)
-        );
     })
     .join()
     .unwrap();

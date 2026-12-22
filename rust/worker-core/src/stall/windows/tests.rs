@@ -269,7 +269,7 @@ fn helper_passes_the_libtest_nocapture_flag() {
     assert!(args.iter().any(|a| a == "--nocapture"), "{args:?}");
 }
 
-/// Assignment replaces the distinguishable IDLE_PRIORITY_CLASS caller flag.
+/// Assignment replaces the caller's IDLE_PRIORITY_CLASS with the fleet's below-normal class.
 #[test]
 #[serial]
 fn caller_creation_flags_do_not_break_supervision() {
@@ -279,9 +279,9 @@ fn caller_creation_flags_do_not_break_supervision() {
     let r = supervise(c, &quick()).unwrap();
     assert_eq!(r.code, Some(7));
     let priority = std::fs::read_to_string(d.path().join("priority")).unwrap();
-    assert_ne!(
-        priority, "64",
-        "caller IDLE_PRIORITY_CLASS survived assignment"
+    assert_eq!(
+        priority,
+        windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS.to_string()
     );
 }
 

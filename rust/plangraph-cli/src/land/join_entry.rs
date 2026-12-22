@@ -17,7 +17,7 @@ impl Checks for RustEntrySet<'_> {
         let mut cmd = Command::new("cargo");
         cmd.current_dir(self.policy);
         pin_env(&mut cmd);
-        pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::Build);
+        pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::BUILD);
         let out = cmd
             .args([
                 "run",

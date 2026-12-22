@@ -59,7 +59,7 @@ pub(super) fn with_artifacts<T>(
         .args(args)
         .env("CARGO_TARGET_DIR", &target)
         .env("CARGO_BUILD_BUILD_DIR", &target);
-    pg_worker_core::priority::apply(&mut build, pg_worker_core::priority::Class::Build);
+    pg_worker_core::priority::apply(&mut build, pg_worker_core::priority::Class::BUILD);
     pin.revalidate()?;
     let status = build.status()?;
     if !status.success() {

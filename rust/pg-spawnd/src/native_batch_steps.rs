@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::{io::Write, path::Path, process::Command};
 
 pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String> {
-    pg_worker_core::priority::enter(pg_worker_core::priority::Class::Agent);
+    pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
     let result = batch_steps_cli::dispatch_native(
         argv,
         crate::round_progress::MAX_ROUNDS,

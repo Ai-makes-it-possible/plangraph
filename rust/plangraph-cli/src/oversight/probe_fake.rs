@@ -1,5 +1,7 @@
 use super::probe::{CommandOutput, Disk, FileRead, Metadata, Probe};
 use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::ffi::c_long;
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
@@ -8,6 +10,8 @@ pub(super) struct FakeProbe {
     pub commands: BTreeMap<String, (i32, String)>,
     pub reads_fail: bool,
     pub disk: Option<Disk>,
+    #[cfg(target_os = "linux")]
+    pub io: BTreeMap<u32, c_long>,
 }
 
 impl FakeProbe {
@@ -71,6 +75,11 @@ impl Probe for FakeProbe {
 
     fn statvfs(&self, _: &Path) -> Result<Disk, String> {
         self.disk.ok_or_else(|| "disk has no fixture".into())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn io_priority(&self, pid: u32) -> Option<c_long> {
+        self.io.get(&pid).copied()
     }
 
     fn http_get(&self, _: &str, _: bool) -> Result<Vec<u8>, String> {

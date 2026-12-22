@@ -1,5 +1,7 @@
 use pg_worker_core::host_command::capture;
 use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::ffi::c_long;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -72,6 +74,11 @@ pub(super) trait Probe: Send + Sync {
     }
     /// Read free and total filesystem bytes.
     fn statvfs(&self, path: &Path) -> Result<Disk, String>;
+    /// Read the raw I/O priority of a process; `None` when it cannot be read.
+    #[cfg(target_os = "linux")]
+    fn io_priority(&self, _: u32) -> Option<c_long> {
+        None
+    }
     /// Read a bounded keeper response.
     fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String>;
 
@@ -212,6 +219,11 @@ impl Probe for SystemProbe {
     /// Read free and total filesystem bytes.
     fn statvfs(&self, path: &Path) -> Result<Disk, String> {
         statvfs(path)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn io_priority(&self, pid: u32) -> Option<c_long> {
+        pg_worker_core::priority::io_priority(pid)
     }
 
     /// Read a bounded keeper response.

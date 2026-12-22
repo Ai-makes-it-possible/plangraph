@@ -4,21 +4,31 @@
 
 use std::{io, process::Command};
 
+/// The priority a launch hook gives: production passes [`Class::AGENT`] or [`Class::BUILD`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Class {
-    /// A writer, review seat or other agent run.
-    Agent,
-    /// A build, check or test.
-    Build,
+pub struct Class {
+    /// The least nice value its processes run at.
+    pub nice: i32,
+    /// Idle I/O instead of best-effort level 7.
+    pub io_idle: bool,
 }
 
 impl Class {
-    /// The least nice value a process of this class runs at.
-    pub const fn nice(self) -> i32 {
-        match self {
-            Self::Agent => 10,
-            Self::Build => 15,
-        }
+    /// A writer, review seat or other agent run.
+    pub const AGENT: Self = Self {
+        nice: 10,
+        io_idle: false,
+    };
+    /// A build, check or test.
+    pub const BUILD: Self = Self {
+        nice: 15,
+        io_idle: false,
+    };
+}
+
+impl Default for Class {
+    fn default() -> Self {
+        Self::AGENT
     }
 }
 
@@ -41,7 +51,7 @@ pub fn apply(command: &mut Command, class: Class) {
 
 /// `command` in the agent class, for a builder that hands the command on by value.
 pub fn agent(mut command: Command) -> Command {
-    apply(&mut command, Class::Agent);
+    apply(&mut command, Class::AGENT);
     command
 }
 
@@ -56,13 +66,13 @@ pub fn enter(class: Class) {
 #[cfg(unix)]
 fn lower(class: Class) -> io::Result<()> {
     // SAFETY: both calls take plain integers and act on the calling thread.
-    if unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) } < class.nice()
-        && unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, class.nice()) } == -1
+    if unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) } < class.nice
+        && unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, class.nice) } == -1
     {
         return Err(io::Error::last_os_error());
     }
     #[cfg(target_os = "linux")]
-    lower_io()?;
+    lower_io(class)?;
     Ok(())
 }
 
@@ -108,16 +118,33 @@ const IO_IDLE: libc::c_long = 3;
 #[cfg(target_os = "linux")]
 const IO_LEVEL: libc::c_long = 7;
 
+/// The raw I/O priority of process `pid` (0: the calling thread); `None` when unreadable.
 #[cfg(target_os = "linux")]
-fn io_idle() -> bool {
+pub fn io_priority(pid: u32) -> Option<libc::c_long> {
     // SAFETY: ioprio_get takes plain integers.
-    let current = unsafe { libc::syscall(libc::SYS_ioprio_get, IO_WHO_PROCESS, 0) };
-    current >> IO_CLASS_SHIFT == IO_IDLE
+    let value = unsafe { libc::syscall(libc::SYS_ioprio_get, IO_WHO_PROCESS, pid) };
+    (value >= 0).then_some(value)
+}
+
+/// Whether a raw I/O priority is one a class gives: idle, or best-effort level 7.
+#[cfg(target_os = "linux")]
+pub fn io_lowered(value: libc::c_long) -> bool {
+    let class = value >> IO_CLASS_SHIFT;
+    class == IO_IDLE || (class == IO_BEST_EFFORT && value & 7 == IO_LEVEL)
 }
 
 #[cfg(target_os = "linux")]
-fn lower_io() -> io::Result<()> {
-    let value = (IO_BEST_EFFORT << IO_CLASS_SHIFT) | IO_LEVEL;
+fn io_idle() -> bool {
+    io_priority(0).is_some_and(|value| value >> IO_CLASS_SHIFT == IO_IDLE)
+}
+
+#[cfg(target_os = "linux")]
+fn lower_io(class: Class) -> io::Result<()> {
+    let value = if class.io_idle {
+        IO_IDLE << IO_CLASS_SHIFT
+    } else {
+        (IO_BEST_EFFORT << IO_CLASS_SHIFT) | IO_LEVEL
+    };
     // SAFETY: ioprio_set takes plain integers and acts on the calling thread.
     if !io_idle() && unsafe { libc::syscall(libc::SYS_ioprio_set, IO_WHO_PROCESS, 0, value) } == -1
     {
@@ -130,21 +157,22 @@ fn lower_io() -> io::Result<()> {
     Ok(())
 }
 
-/// One `systemd-run` unit property as an argument.
-#[cfg(target_os = "linux")]
-pub fn unit_property(name: &str, value: impl std::fmt::Display) -> String {
-    format!("--property={name}={value}")
-}
-
 /// `systemd-run` arguments that give a service `class`, never above the caller's own priority.
 #[cfg(target_os = "linux")]
-pub fn unit_properties(class: Class) -> [String; 3] {
+pub fn unit_properties(class: Class) -> [String; 6] {
     // SAFETY: getpriority takes plain integers.
-    let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }.max(class.nice());
-    let io = if io_idle() { "idle" } else { "best-effort" };
+    let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }.max(class.nice);
+    let io = if class.io_idle || io_idle() {
+        "idle"
+    } else {
+        "best-effort"
+    };
     [
-        unit_property("Nice", nice),
-        unit_property("IOSchedulingClass", io),
-        unit_property("IOSchedulingPriority", IO_LEVEL),
+        "-p".into(),
+        format!("Nice={nice}"),
+        "-p".into(),
+        format!("IOSchedulingClass={io}"),
+        "-p".into(),
+        format!("IOSchedulingPriority={IO_LEVEL}"),
     ]
 }

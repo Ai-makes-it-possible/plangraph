@@ -1,6 +1,7 @@
 //! Run a card's check command and keep the tail of its output.
 
 use crate::hash::hash_bytes;
+use crate::priority::Class;
 use crate::redact;
 use crate::stall::{supervise_with_cancel, Opts};
 use serde::{Deserialize, Serialize};
@@ -65,6 +66,19 @@ pub fn run_check_scoped(
     jail: Option<(&Path, &crate::scope::ScopeLimits, &Path)>,
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<CheckResult> {
+    run_check_scoped_at(Class::BUILD, cmd, dir, timeout, tail_n, jail, cancelled)
+}
+
+/// [`run_check_scoped`] at a chosen priority.
+pub fn run_check_scoped_at(
+    class: Class,
+    cmd: &str,
+    dir: &Path,
+    timeout: Duration,
+    tail_n: usize,
+    jail: Option<(&Path, &crate::scope::ScopeLimits, &Path)>,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<CheckResult> {
     let home = crate::sandbox_env::HomeGuard::for_check(dir)?;
     let mut c = Command::new("sh");
     c.arg("-c").arg(cmd).current_dir(dir);
@@ -92,7 +106,7 @@ pub fn run_check_scoped(
             },
         );
     }
-    crate::priority::apply(&mut c, crate::priority::Class::Build);
+    crate::priority::apply(&mut c, class);
     let opts = Opts {
         timeout: Some(timeout),
         grace: Duration::from_secs(2),

@@ -216,7 +216,7 @@ pub fn launch(
     unsafe {
         cmd.pre_exec(|| super::oom::adjust(c"/proc/self/oom_score_adj"));
     }
-    crate::priority::apply(&mut cmd, crate::priority::Class::Agent);
+    crate::priority::apply(&mut cmd, limits.class);
     let mut child = spawn_retrying(|| cmd.spawn())?;
     let pid = child.id();
     let start_time = proc_start_time(&roots.proc, pid);

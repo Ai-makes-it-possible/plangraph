@@ -26,7 +26,7 @@ fn run() -> i32 {
         args.first().map(String::as_str),
         Some("affected-test-run" | "ci" | "fast-checks" | "test-vacuity")
     ) {
-        pg_worker_core::priority::enter(pg_worker_core::priority::Class::Build);
+        pg_worker_core::priority::enter(pg_worker_core::priority::Class::BUILD);
     }
     if let [keeper, define, compat, flags @ ..] = args.as_slice() {
         if keeper == "keeper" && define == "define" && compat == "--compat-preview" {

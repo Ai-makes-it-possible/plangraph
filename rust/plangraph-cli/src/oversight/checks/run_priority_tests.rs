@@ -1,129 +1,185 @@
-use super::{observe, Context};
-use crate::oversight::{config, probe_fake::FakeProbe};
-use pg_worker_core::run::group_unix::CGROUP_V2_PREFIX;
+use super::{evaluate, Context, Observation};
+use crate::oversight::{
+    config,
+    probe::{Probe, SystemProbe},
+    probe_fake::FakeProbe,
+};
+use pg_worker_core::priority::{self, Class};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, ffi::c_long};
 
-const PS: &str = "ps -eo pid=,ppid=,ni=,tty=,comm=";
+const PS: &str = "ps -eo pid=,ppid=,ni=,comm=";
+/// Raw I/O priorities: never set, best-effort level 7 and idle.
+const UNSET: c_long = 0;
+const LOWERED: c_long = (2 << 13) | 7;
+const IDLE: c_long = 3 << 13;
 
-/// Add one process with its environment, cgroup path and argument vector.
-fn process(probe: &mut FakeProbe, pid: u32, environ: &[&str], cgroup: &str, argv: &[&str]) {
-    let vector = |values: &[&str]| {
-        values
-            .iter()
-            .flat_map(|value| value.bytes().chain([0]))
-            .collect::<Vec<_>>()
-    };
-    probe.file(format!("/proc/{pid}/environ"), 1, 0, vector(environ));
-    let cgroup = format!("{CGROUP_V2_PREFIX}{cgroup}\n");
-    probe.file(format!("/proc/{pid}/cgroup"), 2, 0, cgroup);
-    probe.file(format!("/proc/{pid}/cmdline"), 3, 0, vector(argv));
+/// A spawner state folder with records, and the processes and I/O priorities of a host.
+struct Host {
+    state: tempfile::TempDir,
+    probe: FakeProbe,
+    rows: String,
 }
 
-fn signals(probe: &FakeProbe) -> Vec<(String, String)> {
-    let check = config::Check::test(super::ID, 300);
-    let observation = observe(&Context {
-        check: &check,
-        config: &config::Config::parse(config::BUILTIN).unwrap(),
-        probe,
-        env: &Default::default(),
-        home: std::path::Path::new("/fixture"),
-        host: "fixture",
-        roles: &Default::default(),
-        prior: serde_json::Value::Null,
-        now: 100,
-        heartbeat_age: None,
-    })
-    .unwrap();
-    assert!(observation.complete);
+impl Host {
+    fn new() -> Self {
+        Self {
+            state: tempfile::tempdir().unwrap(),
+            probe: FakeProbe::default(),
+            rows: String::new(),
+        }
+    }
+
+    fn record(&self, id: &str, record: &str) {
+        let dir = self.state.path().join("runs").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("record.json"), record).unwrap();
+    }
+
+    /// Add a live process whose start time is its pid times 100.
+    fn process(&mut self, pid: u32, parent: u32, nice: i32, io: c_long, command: &str) {
+        self.rows
+            .push_str(&format!("{pid} {parent} {nice} {command}\n"));
+        let fields = format!("S {parent} 1 1 0 {} {}", "0 ".repeat(14), pid * 100);
+        let stat = format!("{pid} ({command}) {fields}");
+        self.probe.file(format!("/proc/{pid}/stat"), 1, 0, stat);
+        self.probe.io.insert(pid, io);
+    }
+
+    fn observe(&mut self) -> Observation {
+        self.probe
+            .commands
+            .insert(PS.into(), (0, self.rows.clone()));
+        let env = BTreeMap::from([(
+            "PLANGRAPH_SPAWN_STATE".to_owned(),
+            self.state.path().to_str().unwrap().to_owned(),
+        )]);
+        let check = config::Check::test(super::ID, 300);
+        evaluate(&Context {
+            check: &check,
+            config: &config::Config::parse(config::BUILTIN).unwrap(),
+            probe: &self.probe,
+            env: &env,
+            home: self.state.path(),
+            host: "fixture",
+            roles: &Default::default(),
+            prior: Value::Null,
+            now: 100,
+            heartbeat_age: None,
+        })
+        .unwrap()
+    }
+}
+
+/// A running spawner record whose process started as [`Host::process`] says.
+fn spawned(id: &str, pid: u32) -> String {
+    json!({"run_id": id, "status": "running", "pid": pid, "pid_start": pid * 100}).to_string()
+}
+
+/// A running external record of a hand run or a review started by hand.
+fn external(id: &str, kind: &str, owner: u32, child: u32) -> String {
+    json!({"run_id": id, "run_kind": kind, "status": "running", "role": "review",
+        "external_owner": {"pid": owner, "start": owner * 100},
+        "external_child": {"pid": child, "start": child * 100}})
+    .to_string()
+}
+
+fn found(observation: &Observation) -> Vec<(&str, &str)> {
     observation
         .signals
-        .into_iter()
-        .map(|signal| (signal.subject, signal.summary))
+        .iter()
+        .map(|signal| (signal.subject.as_str(), signal.summary.as_str()))
         .collect()
 }
 
 #[test]
-fn run_and_build_processes_at_nice_zero_are_reported_with_pid_run_and_command() {
-    let mut probe = FakeProbe::default();
-    let rows = "11 1 0 ? node\n12 1 0 ? rustc\n13 1 0 pts/1 codex\n14 1 0 ? cargo\n\
-                15 16 0 ? claude\n16 1 0 ? python3\n17 1 10 ? node\n18 1 -1 ? node\n";
-    probe.commands.insert(PS.into(), (0, rows.into()));
-    process(
-        &mut probe,
-        11,
-        &["PLANGRAPH_MCP_OWNER_RECORD=/fixture/runs/run-a/record.json"],
-        "",
-        &[],
-    );
-    process(
-        &mut probe,
-        12,
-        &[],
-        "/user.slice/agent-runs.slice/pg-run-b.scope",
-        &[],
-    );
-    process(&mut probe, 13, &["PG_WRITER_RUN_ID=run-c"], "", &[]);
-    process(
-        &mut probe,
-        14,
-        &["PLANGRAPH_CARGO_TARGET_DIR=/fixture/target"],
-        "/user.slice/app.slice/run-1.scope",
-        &[],
-    );
-    process(&mut probe, 15, &[], "", &["claude"]);
-    let supervisor = [
-        "python3",
-        "-c",
-        "bootstrap",
-        "/fixture/supervisor-d.stderr.log",
-    ];
-    process(&mut probe, 16, &[], "", &supervisor);
-    for pid in [17, 18] {
-        process(&mut probe, pid, &["PG_WRITER_RUN_ID=run-e"], "", &[]);
-    }
-    let found = signals(&probe);
-    let expected = [
-        ("build", "build stands at nice 0: cargo (pid 14)"),
-        ("run-a", "run run-a stands at nice 0: node (pid 11)"),
-        ("run-b", "run run-b stands at nice 0: rustc (pid 12)"),
-        ("run-c", "run run-c stands at nice 0: codex (pid 13)"),
-        (
-            "supervisor-d",
-            "run supervisor-d stands at nice 0: claude (pid 15), python3 (pid 16)",
-        ),
-    ];
+fn a_running_run_is_reported_with_its_run_id_for_itself_and_its_descendants() {
+    let mut host = Host::new();
+    host.record("run-a", &spawned("run-a", 11));
+    host.record("run-b", &external("run-b", "external-harness", 20, 21));
+    host.record("run-c", &spawned("run-c", 31));
+    host.process(11, 1, 0, UNSET, "node");
+    host.process(12, 11, 15, LOWERED, "rustc");
+    host.process(13, 12, 0, LOWERED, "cargo");
+    host.process(20, 1, 0, UNSET, "pg-spawnd");
+    host.process(21, 20, 0, UNSET, "python3");
+    // Nice alone is not enough: the I/O priority was never set.
+    host.process(31, 1, 10, UNSET, "codex");
+    let observation = host.observe();
+    assert!(observation.complete);
+    let mut signals = found(&observation);
+    signals.sort();
     assert_eq!(
-        found,
-        expected.map(|(subject, summary)| (subject.to_owned(), summary.to_owned()))
+        signals,
+        [
+            (
+                "run-a",
+                "run run-a stands above agent priority: node (pid 11, nice 0, io none 0), \
+                 cargo (pid 13, nice 0, io best-effort 7)"
+            ),
+            (
+                "run-b",
+                "run run-b stands above agent priority: python3 (pid 21, nice 0, io none 0)"
+            ),
+            (
+                "run-c",
+                "run run-c stands above agent priority: codex (pid 31, nice 10, io none 0)"
+            ),
+        ]
     );
 }
 
 #[test]
-fn keeper_spawner_and_interactive_sessions_are_silent() {
-    let mut probe = FakeProbe::default();
-    let rows = "21 1 0 ? plangraph\n22 1 0 ? pg-spawnd\n23 1 0 pts/0 claude\n\
-                24 23 0 pts/0 cargo\n25 1 0 ? cargo\n26 1 0 ? tail\n27 1 0 ? tmux: server\n";
-    probe.commands.insert(PS.into(), (0, rows.into()));
-    let service = "/user.slice/app.slice/plangraph-keeper.service";
-    process(
-        &mut probe,
-        21,
-        &[],
-        service,
-        &["plangraph", "keeper-policy"],
+fn lowered_runs_ended_records_reused_pids_and_processes_without_a_record_are_silent() {
+    let mut host = Host::new();
+    host.record("run-a", &spawned("run-a", 11));
+    host.process(11, 1, 10, LOWERED, "node");
+    host.process(12, 11, 19, IDLE, "cargo");
+    let ended =
+        json!({"run_id": "run-b", "status": "completed", "pid": 21, "pid_start": 2100}).to_string();
+    host.record("run-b", &ended);
+    host.process(21, 1, 0, UNSET, "codex");
+    let reused =
+        json!({"run_id": "run-c", "status": "running", "pid": 31, "pid_start": 7}).to_string();
+    host.record("run-c", &reused);
+    host.process(31, 1, 0, UNSET, "bash");
+    host.record("run-d", &external("run-d", "fleet-session", 40, 41));
+    host.process(41, 1, 0, UNSET, "claude");
+    // The keeper, the daemon and a build by hand have no run record.
+    host.process(51, 1, 0, UNSET, "plangraph");
+    host.process(52, 1, 0, UNSET, "pg-spawnd");
+    host.process(53, 1, 0, UNSET, "cargo");
+    let observation = host.observe();
+    assert!(observation.complete);
+    assert_eq!(found(&observation), []);
+}
+
+#[test]
+fn an_unreadable_record_leaves_the_check_incomplete() {
+    let mut host = Host::new();
+    host.record("run-a", "{");
+    let observation = host.observe();
+    assert!(!observation.complete);
+    assert!(observation.blind.is_some());
+}
+
+#[test]
+fn the_system_probe_reads_the_io_priority_of_another_process() {
+    let mut command = std::process::Command::new("sleep");
+    command.arg("30");
+    priority::apply(
+        &mut command,
+        Class {
+            nice: 19,
+            io_idle: true,
+        },
     );
-    process(&mut probe, 22, &[], "", &["pg-spawnd", "serve"]);
-    process(&mut probe, 23, &[], "", &["claude"]);
-    // The owner's shell may export the host's target: a terminal or login session stays silent.
-    let target = &["PLANGRAPH_CARGO_TARGET_DIR=/fixture/target"];
-    process(&mut probe, 24, target, "", &["cargo", "build"]);
-    let session_scope = "/user.slice/session-3.scope";
-    process(&mut probe, 25, target, session_scope, &["cargo", "build"]);
-    process(
-        &mut probe,
-        26,
-        &[],
-        "",
-        &["tail", "-f", "supervisor-d.stderr.log"],
-    );
-    assert_eq!(signals(&probe), []);
+    let mut child = command.spawn().unwrap();
+    let probe = SystemProbe {
+        env: BTreeMap::new(),
+    };
+    let io = probe.io_priority(child.id());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(io, Some(IDLE));
 }

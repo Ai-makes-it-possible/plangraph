@@ -100,7 +100,7 @@ pub fn run_with(
     // Set per command: recovery runs this gate inside the daemon, which keeps its own priority.
     let command = |program: &str| {
         let mut command = command(program);
-        pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::Build);
+        pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
         command
     };
     if gate.base.starts_with('-') {

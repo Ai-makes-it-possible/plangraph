@@ -141,7 +141,7 @@ fn start_unit(
     let mut unit_command = Command::new(systemd_run);
     unit_command
         .args(["--user", "--collect", "--property=Type=exec"])
-        .args(priority::unit_properties(Class::Agent))
+        .args(priority::unit_properties(Class::AGENT))
         .arg(format!("--unit={unit}"))
         .arg(format!("--working-directory={}", cwd.display()))
         .arg(format!("--setenv=PATH={path}"));
@@ -291,7 +291,7 @@ fn run_registered(
         }),
     )?;
     command.env_remove(WRITER_MODEL).env_remove(WRITER_RUN_ID);
-    priority::apply(command, Class::Agent);
+    priority::apply(command, Class::AGENT);
     if let Some(model) = model {
         command
             .env(WRITER_MODEL, model)

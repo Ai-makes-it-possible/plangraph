@@ -5,7 +5,7 @@ use super::{
 use std::{
     ffi::OsString,
     io::Read,
-    os::windows::ffi::OsStrExt,
+    os::windows::{ffi::OsStrExt, io::AsRawHandle},
     process::Command,
     thread,
     time::{Duration, Instant},
@@ -101,6 +101,7 @@ pub(super) fn launch_bounded(
             windows_holder_max_s: seconds,
             memory_max: Some("1".into()),
             tasks_max: Some(1),
+            ..Default::default()
         },
     )?;
     Ok((grouped, dir))
@@ -151,6 +152,9 @@ fn name_lifetime_collision_and_drop() {
         Some(job_name(unit).as_str())
     );
     assert!(named(unit));
+    // SAFETY: the handle belongs to the live child.
+    let priority = unsafe { GetPriorityClass(g.child.as_raw_handle()) };
+    assert_eq!(priority, BELOW_NORMAL_PRIORITY_CLASS);
     assert!(g.group.members().unwrap().contains(&g.child.id()));
     assert_eq!(g.group.identity().start_time, creation_time(g.child.id()));
     assert!(g.group.identity().start_time.is_some());

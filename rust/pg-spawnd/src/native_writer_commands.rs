@@ -277,7 +277,7 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
             .as_str()
             .ok_or("record_path missing")?,
     );
-    pg_worker_core::priority::enter(pg_worker_core::priority::Class::Agent);
+    pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
     mark_process(&mut record);
     pg_spawnd::lane_guard::publish_marker(request, &mut record);
     let mut host = Host::from_request(request, &record, record_path)?;

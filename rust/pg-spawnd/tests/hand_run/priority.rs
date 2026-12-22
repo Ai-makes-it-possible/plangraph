@@ -1,5 +1,4 @@
 use super::detached_fixture;
-use pg_worker_core::priority::unit_property;
 use std::{fs, process::Command};
 
 #[test]
@@ -39,10 +38,13 @@ fn hand_runs_start_at_agent_priority() {
     let nice = fs::read_to_string(fixture.root.path().join("nice")).unwrap();
     assert_eq!(nice.trim(), expected.to_string());
     let unit = fs::read_to_string(fixture.root.path().join("unit-args")).unwrap();
+    let unit: Vec<_> = unit.lines().collect();
+    let nice = format!("Nice={expected}");
     for property in [
-        unit_property("Nice", expected),
-        unit_property("IOSchedulingPriority", 7),
+        nice.as_str(),
+        "IOSchedulingClass=best-effort",
+        "IOSchedulingPriority=7",
     ] {
-        assert!(unit.lines().any(|line| line == property), "{unit}");
+        assert!(unit.windows(2).any(|w| w == ["-p", property]), "{unit:?}");
     }
 }
