@@ -208,7 +208,7 @@
       { selector: "node.phase-collapsed", style: { "font-size": 20, "font-weight": "normal" } },
       // Preserve compound bounds when a child is selected.
       { selector: "node:selected", style: { "border-color": acc, "background-blacken": -0.12 } },
-      { selector: "edge", style: { "curve-style": "taxi", "taxi-direction": "rightward", "taxi-turn": "50%", width: 2, "target-arrow-shape": "triangle", "arrow-scale": 1.2, "line-color": bdr, "target-arrow-color": bdr, label: "data(label)", "font-size": 11, color: mut, "text-rotation": "autorotate", "text-background-opacity": 0.8, "text-background-color": cv("--bg") || "#ffffff", "text-background-padding": 2 } },
+      { selector: "edge", style: { events: "no", "curve-style": "taxi", "taxi-direction": "rightward", "taxi-turn": "50%", width: 2, "target-arrow-shape": "triangle", "arrow-scale": 1.2, "line-color": bdr, "target-arrow-color": bdr, label: "data(label)", "font-size": 11, color: mut, "text-rotation": "autorotate", "text-background-opacity": 0.8, "text-background-color": cv("--bg") || "#ffffff", "text-background-padding": 2 } },
       { selector: "edge[width]", style: { width: "data(width)" } },
       { selector: "edge.critical-edge", style: { "line-color": crit, "target-arrow-color": crit, width: 4 } },
       { selector: ".dim", style: { opacity: 0.15 } }
