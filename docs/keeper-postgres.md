@@ -168,7 +168,8 @@ or runtime schema-check failure leaves the existing keeper process running.
 A query that reads a field of an event's JSON text excludes rows with an escaped NUL
 before the cast, because PostgreSQL refuses such text as a whole. The order is fixed by
 a `CASE`, as in `feeder_backoff/attempt_filter.rs`; two conditions joined by `AND` do
-not fix it.
+not fix it. The guard matches the text, so the writers of the matched fields refuse
+a backslash in them.
 
 ## Hash chain
 

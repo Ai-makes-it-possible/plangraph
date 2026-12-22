@@ -31,8 +31,10 @@ const CAPACITY: [&str; 9] = [
 enum Dispatch {
     /// Nothing was sent yet, or the Keeper refused the grant.
     Unsent,
-    /// The request was stopped before it was sent.
-    Stopped,
+    /// The deadline or the network stopped the request before it was sent.
+    StoppedCapacity,
+    /// A proven local fault stopped the request before it was sent: the start failed.
+    StoppedLocalFault,
     /// A request left this host and no answer settled it; a record without a state reads so.
     #[default]
     Unanswered,
@@ -56,7 +58,10 @@ struct Attempt {
 impl Attempt {
     /// The one question every reader asks before it treats the launch as writer-free.
     fn may_run(&self) -> bool {
-        !matches!(self.dispatch, Dispatch::Unsent | Dispatch::Stopped)
+        !matches!(
+            self.dispatch,
+            Dispatch::Unsent | Dispatch::StoppedCapacity | Dispatch::StoppedLocalFault
+        )
     }
 }
 
@@ -304,7 +309,11 @@ pub(super) fn dispatch(
             fault,
             error,
         }) => {
-            record.dispatch = Dispatch::Stopped;
+            record.dispatch = if fault {
+                Dispatch::StoppedLocalFault
+            } else {
+                Dispatch::StoppedCapacity
+            };
             // An unwritten stop changes nothing here: unproven, the attempt settles as capacity.
             if let Err(error) = save(state, &record) {
                 eprintln!("feeder start budget: {error}");
@@ -317,13 +326,17 @@ pub(super) fn dispatch(
             });
         }
         Err(CallError { error, .. }) => {
+            let failure = format!("start budget dispatch failed: {error}");
             // A refusal code is the Keeper's answer; any other failure leaves the request open.
             let answer = if error.starts_with("item_refused:") {
+                // The refusal proves a failed start, so it is stored with the state.
+                record.outcome = Some("failure".into());
+                record.reason = redacted(&failure);
                 Dispatch::Unsent
             } else {
                 Dispatch::Unanswered
             };
-            (answer, format!("start budget dispatch failed: {error}"))
+            (answer, failure)
         }
     };
     record.dispatch = answer;
@@ -340,10 +353,14 @@ pub(super) fn abandon(
     (outcome, reason): (&str, String),
     end: Option<Instant>,
 ) {
-    let found = saved(state)
-        .into_iter()
-        .find(|record| record.members == *claims && record.outcome.is_none());
+    let found = saved(state).into_iter().find(|record| {
+        record.members == *claims && (record.outcome.is_none() || !record.may_run())
+    });
     if let Some(record) = found {
+        // A stored proof of failure outranks how the error reads after the launch cutoff.
+        let proven = record.outcome.as_deref() == Some("failure")
+            || record.dispatch == Dispatch::StoppedLocalFault;
+        let outcome = if proven { "failure" } else { outcome };
         finish(keeper, state, record, outcome, &reason, end);
     }
 }
@@ -422,8 +439,13 @@ pub(super) fn reconcile(
             Some(None) => (),
             // Only the Keeper can say that no grant was given; it refuses to abandon one.
             None if record.dispatch != Dispatch::Granted => {
-                // No refusal, failed run or local fault is on record: the start is given back.
-                record.outcome = Some("capacity".into());
+                // The stored stop decides; without a proven fault the start is given back.
+                let outcome = if record.dispatch == Dispatch::StoppedLocalFault {
+                    "failure"
+                } else {
+                    "capacity"
+                };
+                record.outcome = Some(outcome.into());
                 record.reason = "reservation abandoned before dispatch".into();
                 settle(keeper, state, &record, true, end);
             }

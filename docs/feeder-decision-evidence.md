@@ -60,11 +60,14 @@ before any spawn or model call. The reservation is saved in the state directory 
 nothing is dispatched. From the dispatch request on, a writer counts as possibly
 running: the claims are kept and the request is not sent again, until the Keeper
 refuses the grant or a run record proves the end. A lost answer changes nothing.
-Once the original claim is gone and the Keeper recorded no grant, the Keeper
-settles the abandoned reservation as capacity. A request that never left the host
-because the launch cutoff passed or no connection was made also gives the start
-back. A local fault that stops it (unreadable token file, missing or unusable URL,
-curl not runnable) is a failed start. A failure always rests on a proof: a refused
+A request that never left the host is stored as `stopped_capacity` when the launch
+cutoff passed or no connection was made, and gives the start back. It is stored as
+`stopped_local_fault` when a local fault stopped it (unreadable token file, missing
+or unusable URL, curl not runnable), and is a failed start. Once the original claim
+is gone and the Keeper recorded no grant, recovery settles the abandoned
+reservation from the stored state: a stored local fault as a failure, anything else
+as capacity. A dispatch the Keeper refused is stored with its failed outcome and
+settles as that after a restart. A failure always rests on a proof: a refused
 request, a failed run record or such a local fault.
 
 A run record counts for an attempt only when it is an implement run that still

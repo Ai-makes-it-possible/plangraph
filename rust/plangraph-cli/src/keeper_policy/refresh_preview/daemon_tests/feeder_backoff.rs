@@ -252,7 +252,6 @@ fn feeder_backoff_grants_and_settlements_need_their_whole_evidence() {
     for (outcome, abandoned, code) in [
         ("success", false, "conflict"),
         ("success", true, "conflict"),
-        ("failure", true, "validation"),
     ] {
         let body = json!({"op":"settle","attempt":"r1","key":"demo:ONE",
             "outcome":outcome,"abandoned":abandoned});
@@ -263,10 +262,12 @@ fn feeder_backoff_grants_and_settlements_need_their_whole_evidence() {
         "reference":"D-0003","proof":"  "});
     assert!(keeper.post("router", blank).unwrap_err().starts_with("validation"));
     assert_eq!(keeper.count("feeder_settled"), 0);
-    // Nothing proves a start of a reservation that was never dispatched, so it is given back.
-    let back = json!({"op":"settle","attempt":"r1","key":"demo:ONE",
-        "outcome":"capacity","abandoned":true});
-    assert_eq!(keeper.post("alpha", back).unwrap()["disposition"], "capacity");
+    // An abandoned reservation settles as the feeder stored it: either way is accepted.
+    for (key, outcome) in [("demo:ONE", "capacity"), ("demo:TWO", "failure")] {
+        let body = json!({"op":"settle","attempt":"r1","key":key,
+            "outcome":outcome,"abandoned":true});
+        assert_eq!(keeper.post("alpha", body).unwrap()["disposition"], outcome);
+    }
 
     // A clock that moved back leaves later reservations outside the window.
     keeper.at(-60);
@@ -506,12 +507,7 @@ fn feeder_backoff_spec_read_takes_every_path_from_one_commit() {
         "#!/bin/sh\ntee -a \"$(dirname \"$0\")/asked\" | {} \"$@\"\n",
         real.display()
     );
-    std::fs::write(bin.path().join("git"), script).unwrap();
-    std::fs::set_permissions(
-        bin.path().join("git"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
+    pg_worker_core::executable_test_support::write_executable(bin.path().join("git"), script);
     let mut path = vec![bin.path().to_path_buf()];
     path.extend(std::env::split_paths(&inherited));
     std::env::set_var("PATH", std::env::join_paths(path).unwrap());
@@ -597,7 +593,7 @@ fn feeder_backoff_a_refused_thread_holds_the_project() {
     }
 }
 
-/// Control characters never enter the journal through an attempt, a host or a status.
+/// Neither control characters nor a backslash enter the journal as attempt, host or status.
 #[test]
 fn feeder_backoff_writes_refuse_control_characters() {
     let Some(py) = test_interpreter("feeder_backoff_writes_refuse_control_characters") else {
@@ -606,15 +602,23 @@ fn feeder_backoff_writes_refuse_control_characters() {
     let keeper = Journal::new(&py);
     let epoch = keeper.claim("demo:ONE", "alpha");
     let members = members_json(&[("demo:ONE", epoch)]);
-    for (attempt, host) in [("c1", "al\u{0}pha"), ("c\n1", "alpha")] {
+    for (attempt, host) in [
+        ("c1", "al\u{0}pha"),
+        ("c\n1", "alpha"),
+        // Written as JSON, these hold the text the lookup excludes.
+        ("c1", "al\\u0000pha"),
+        ("c\\u0000", "alpha"),
+    ] {
         let body = json!({"op":"reserve","attempt":attempt,"host":host,"members":members});
         let refused = keeper.post("alpha", body).unwrap_err();
         assert!(refused.starts_with("validation"), "{refused}");
     }
     assert_eq!(keeper.count("feeder_reserved"), 0);
     assert_eq!(keeper.reserve("alpha", "c1", &[("demo:ONE", epoch)])["granted"], true);
-    let body = json!({"op":"dispatch","attempt":"c1","status":"st\u{0}","members":members});
-    let refused = keeper.post("alpha", body).unwrap_err();
-    assert!(refused.starts_with("validation"), "{refused}");
+    for status in ["st\u{0}", "st\\u0000"] {
+        let body = json!({"op":"dispatch","attempt":"c1","status":status,"members":members});
+        let refused = keeper.post("alpha", body).unwrap_err();
+        assert!(refused.starts_with("validation"), "{refused}");
+    }
     assert_eq!(keeper.count("feeder_dispatched"), 0);
 }

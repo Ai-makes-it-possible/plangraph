@@ -180,12 +180,6 @@ impl Caller<'_, '_> {
             return refuse("conflict", format!("{key}: no run was dispatched"));
         }
         if body["abandoned"] == true {
-            if outcome != "capacity" {
-                return refuse(
-                    "validation",
-                    "nothing proves a start of an abandoned reservation; it settles as capacity",
-                );
-            }
             if prior.dispatched {
                 return Ok(Ok(json!({"settled":false,"reason":"dispatched"})));
             }
@@ -294,9 +288,10 @@ fn text_field<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
     body[name].as_str().filter(|value| !value.trim().is_empty())
 }
 
-/// A field the journal matches or repeats as an identity: no control characters.
+/// A field the journal matches or repeats as an identity: no control characters and no
+/// backslash, so its JSON text never holds an escape the attempt lookup excludes.
 fn plain_field<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
-    text_field(body, name).filter(|value| !value.chars().any(char::is_control))
+    text_field(body, name).filter(|value| !value.chars().any(|c| c.is_control() || c == '\\'))
 }
 
 /// Members in canonical key order, so row guards are always taken alike.

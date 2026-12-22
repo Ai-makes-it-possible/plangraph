@@ -60,8 +60,9 @@ impl Caller<'_, '_> {
                             .map(|index| items[*index].0.rsplit(':').next().unwrap_or_default())
                             .collect();
                         // A panic would end the Keeper; a refused thread is no answer.
-                        std::thread::Builder::new()
-                            .spawn_scoped(scope, move || packets(path, reference, &ids, until))
+                        std::thread::Builder::new().spawn_scoped(scope, move || {
+                            packets(path, reference, &ids, until, &Instant::now)
+                        })
                     })
                     .collect();
                 running
@@ -118,9 +119,10 @@ fn packets(
     reference: &str,
     ids: &[&str],
     until: Instant,
+    now: &dyn Fn() -> Instant,
 ) -> Option<(String, Vec<Option<String>>)> {
     // Resolved once: a ref that moves during the read cannot mix two commits into one digest.
-    let tip = batch_check(path, &format!("{reference}^{{commit}}\n"), until)?;
+    let tip = batch_check(path, &format!("{reference}^{{commit}}\n"), until, now)?;
     let commit = tip.first()?.split_once(" commit ")?.0.to_owned();
     let mut wanted = String::new();
     for id in ids {
@@ -128,7 +130,7 @@ fn packets(
             wanted.push_str(&format!("{commit}:docs/specs/{id}{suffix}\n"));
         }
     }
-    let answers = batch_check(path, &wanted, until)?;
+    let answers = batch_check(path, &wanted, until, now)?;
     if answers.len() != SUFFIXES.len() * ids.len() {
         return None;
     }
@@ -148,7 +150,12 @@ fn packets(
 }
 
 /// `git cat-file --batch-check` of the `wanted` lines, started and finished before `until`.
-fn batch_check(path: &str, wanted: &str, until: Instant) -> Option<Vec<String>> {
+fn batch_check(
+    path: &str,
+    wanted: &str,
+    until: Instant,
+    now: &dyn Fn() -> Instant,
+) -> Option<Vec<String>> {
     let mut input = tempfile::tempfile().ok()?;
     input
         .write_all(wanted.as_bytes())
@@ -164,9 +171,8 @@ fn batch_check(path: &str, wanted: &str, until: Instant) -> Option<Vec<String>> 
     let window = Some((until, until));
     let out = capture_until(&mut command, window, &mut false, false, Ok).ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
-    out.status
-        .success()
-        .then(|| text.lines().map(str::to_owned).collect())
+    // Checked again after the output was read: an answer this late is none.
+    (out.status.success() && now() < until).then(|| text.lines().map(str::to_owned).collect())
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -180,7 +186,8 @@ fn digest(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    /// The deadline is the request's: once it has passed, git is not started again.
+    /// The deadline is the request's: git is not started once it has passed, and an answer
+    /// read after it is none.
     #[test]
     fn feeder_backoff_spec_read_ends_at_the_request_deadline() {
         let repo = tempfile::tempdir().unwrap();
@@ -195,8 +202,22 @@ mod tests {
             assert!(status.success(), "{args:?}");
         }
         let path = repo.path().to_str().unwrap();
-        let open = Instant::now() + GIT_LIMIT;
-        assert!(packets(path, "main", &["ONE"], open).is_some());
-        assert!(packets(path, "main", &["ONE"], Instant::now()).is_none());
+        let until = Instant::now() + GIT_LIMIT;
+        let just_before = move || until - Duration::from_nanos(1);
+        let at_the_end = move || until;
+        assert!(packets(path, "main", &["ONE"], until, &just_before).is_some());
+        assert!(packets(path, "main", &["ONE"], until, &at_the_end).is_none());
+        // The first answer in time, the second read at the deadline.
+        let reads = std::cell::Cell::new(0);
+        let second_late = || {
+            reads.set(reads.get() + 1);
+            if reads.get() == 1 {
+                just_before()
+            } else {
+                until
+            }
+        };
+        assert!(packets(path, "main", &["ONE"], until, &second_late).is_none());
+        assert!(packets(path, "main", &["ONE"], Instant::now(), &Instant::now).is_none());
     }
 }

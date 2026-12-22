@@ -301,3 +301,65 @@ fn reconciliation_gives_back_an_attempt_nothing_proves() {
         );
     }
 }
+
+/// A request that never leaves: stopped by a local fault or by the deadline.
+struct Unsendable(bool);
+
+impl Transport for Unsendable {
+    fn call(&self, _verb: &str, _body: Option<Value>) -> Result<Value, String> {
+        Err("unused".into())
+    }
+    fn send(
+        &self,
+        _verb: &str,
+        _body: Option<Value>,
+        _end: Option<Instant>,
+    ) -> Result<Value, CallError> {
+        Err(CallError {
+            sent: false,
+            fault: self.0,
+            error: "stopped".into(),
+        })
+    }
+}
+
+/// A reservation whose dispatch request never left.
+fn stopped(fault: bool) -> tempfile::TempDir {
+    let state = reserved();
+    let keeper = Unsendable(fault);
+    dispatch(&keeper, state.path(), &claims(), "st", None, &mut false).unwrap_err();
+    state
+}
+
+#[test]
+fn recovery_settles_a_stored_stop_as_what_stopped_it() {
+    for (fault, stored, outcome) in [
+        (false, "stopped_capacity", "capacity"),
+        (true, "stopped_local_fault", "failure"),
+    ] {
+        let state = stopped(fault);
+        assert_eq!(record(state.path())["dispatch"], stored);
+        // Killed before the launch settled: the record is all that is left.
+        let sent = settlements(state.path(), &[]);
+        assert_eq!(
+            (&sent[0]["outcome"], &sent[0]["abandoned"]),
+            (&json!(outcome), &json!(true)),
+            "{stored}: {sent:?}"
+        );
+    }
+    // The launch cutoff passing afterwards does not give a proven fault back.
+    let state = stopped(true);
+    let settled = keeper(json!({"settled":true}));
+    let late = ("capacity", "tick_deadline".into());
+    abandon(&settled, state.path(), &claims(), late, None);
+    assert_eq!(settled.1.borrow()[0]["outcome"], "failure");
+}
+
+#[test]
+fn a_refused_dispatch_stays_a_failure_across_a_restart() {
+    let state = reserved();
+    let refusal = failing("item_refused:epoch_stale");
+    grant(state.path(), &refusal, "st").0.unwrap_err();
+    let sent = settlements(state.path(), &[]);
+    assert_eq!(sent[0]["outcome"], "failure", "{sent:?}");
+}
