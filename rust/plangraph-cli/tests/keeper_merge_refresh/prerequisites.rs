@@ -11,14 +11,15 @@ mod graph;
 
 use daemon::{lane, row, Keeper};
 use fixture::{git, govern, repo, scaffold};
-use graph::{assert_valid_seed, definition_seed, readiness_seed, with_goal};
+use graph::{assert_valid_seed, definition_seed, readiness_seed, with_goal, work_definition};
 use serde_json::{json, Value};
 
 /// Verify materialization, canonical aliasing, previews, retries and rollback using Keeper HTTP.
 #[test]
 fn definition_materializes_spec_edges() {
     let seed = definition_seed();
-    assert_valid_seed(&seed);
+    let work = work_definition();
+    assert_valid_seed(&seed, &work);
     let repo = repo();
     let root = repo.path();
     for (id, deps) in [
@@ -52,9 +53,6 @@ fn definition_materializes_spec_edges() {
         Some(json!({"key":"demo:STOPPED","reason":"Fixture cancellation"})),
     );
     let before = keeper.snapshot();
-    let mut work = lane("WORK");
-    work["depends_on"] = json!(["MANUAL", "DEP", "demo:DEP", "other:OLD", "demo:OLD"]);
-    let work = with_goal("WORK-GOAL", vec![work]);
     keeper.preview(&work);
     keeper.preview(&work);
     assert_eq!(keeper.snapshot()["head_seq"], before["head_seq"]);
@@ -298,7 +296,7 @@ fn definition_materializes_spec_edges() {
 #[test]
 fn ready_excludes_open_spec_prerequisites() {
     let seed = readiness_seed();
-    assert_valid_seed(&seed);
+    assert_valid_seed(&seed, &[]);
     let repo = repo();
     let root = repo.path();
     for (id, deps, questions, hold) in [

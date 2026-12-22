@@ -17,6 +17,17 @@ pub(super) fn definition_seed() -> Vec<Value> {
     with_goal("SEED-GOAL", items)
 }
 
+/// Use the same work definition for the preview and its subsequent create.
+pub(super) fn work_definition() -> Vec<Value> {
+    let mut work = lane("WORK");
+    work["description"] = json!(concat!(
+        "Why: Callers can name a required edge more than once through a bare key or an alias.\n",
+        "How: Submit equivalent bare, qualified and aliased dependencies and compare the stored edges."
+    ));
+    work["depends_on"] = json!(["MANUAL", "DEP", "demo:DEP", "other:OLD", "demo:OLD"]);
+    with_goal("WORK-GOAL", vec![work])
+}
+
 /// Seed lanes with different readiness outcomes and a train prerequisite.
 pub(super) fn readiness_seed() -> Vec<Value> {
     let mut hold = lane("HOLD");
@@ -47,6 +58,10 @@ pub(super) fn readiness_seed() -> Vec<Value> {
 pub(super) fn with_goal(id: &str, mut items: Vec<Value>) -> Vec<Value> {
     let mut goal = lane(id);
     goal["kind"] = json!("goal");
+    goal["description"] = json!(concat!(
+        "Why: The proposed work must be reachable from a Keeper goal.\n",
+        "How: Make this goal depend on each item in the fixture batch."
+    ));
     goal["depends_on"] = json!(items
         .iter()
         .map(|row| {
@@ -61,8 +76,8 @@ pub(super) fn with_goal(id: &str, mut items: Vec<Value>) -> Vec<Value> {
     items
 }
 
-/// Check the exact seed definitions with Keeper's normalization and graph validator.
-pub(super) fn assert_valid_seed(rows: &[Value]) {
+/// Check row-level preview validation and the seed graph without starting Keeper.
+pub(super) fn assert_valid_seed(rows: &[Value], preview: &[Value]) {
     Python::attach(|py| -> PyResult<()> {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
         py.import("sys")?
@@ -73,7 +88,14 @@ pub(super) fn assert_valid_seed(rows: &[Value]) {
         // An empty graph has no aliases to resolve.
         store.setattr("resolve_key", py.import("builtins")?.getattr("str")?)?;
         let json = py.import("json")?;
+        let principal = py
+            .import("plangraph.keeper.auth")?
+            .getattr("Principal")?
+            .call1(("fixture-router", "router"))?;
+        let preview = json.call_method1("loads", (serde_json::to_string(preview).unwrap(),))?;
+        store.call_method1("_check_create_rows", (&principal, &preview))?;
         let raw = json.call_method1("loads", (serde_json::to_string(rows).unwrap(),))?;
+        store.call_method1("_check_create_rows", (&principal, &raw))?;
         let normalized = PyList::empty(py);
         for row in raw.try_iter()? {
             normalized.append(store.call_method1("_normalise", (row?,))?)?;

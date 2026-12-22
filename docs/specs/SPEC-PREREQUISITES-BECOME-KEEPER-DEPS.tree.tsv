@@ -75,3 +75,6 @@ src/plangraph/keeper/config.py	read	yes	E2 E3 X2 X3	observed
 rust/worker-core/src/git_test_support.rs	read	yes	E1 E2 E3 E4 X1 X2 X3 X4	observed
 src/plangraph/keeper/errors.py	read	yes	E2 E3 B2 B3	observed
 src/plangraph/views.py	read	yes	E2 E3 X2 X3	observed
+src/plangraph/keeper/auth.py	read	yes	E2 E3 X2 X3	observed
+src/plangraph/keeper/brief.py	read	yes	E2 E3 X2 X3	observed
+src/plangraph/keeper/item_fields.py	read	yes	E2 E3 X2 X3	observed

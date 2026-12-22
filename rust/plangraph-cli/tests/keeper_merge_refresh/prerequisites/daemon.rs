@@ -343,8 +343,18 @@ fn mint(output: Output) -> String {
 }
 /// Build an ordinary Keepable lane definition.
 pub fn lane(id: &str) -> Value {
-    json!({"project":"demo","id":id,"title":"Test work","description":"Define a fixture lane.",
-        "done_criteria":"The fixture records its result.","review_tier":"standard","owner":"fixture-router"})
+    json!({
+        "project": "demo",
+        "id": id,
+        "title": "Test work",
+        "description": concat!(
+            "Why: The prerequisite tests need work items with controlled dependencies.\n",
+            "How: Define this lane in the fixture graph and observe Keeper's dependency and readiness decisions."
+        ),
+        "done_criteria": "The fixture records its result.",
+        "review_tier": "standard",
+        "owner": "fixture-router"
+    })
 }
 
 /// Find one committed definition in a full snapshot.
