@@ -83,7 +83,6 @@ impl Github for Fake {
         match (path, field) {
             ("actions/runners?per_page=100", Some("runners")) => Ok(self.runners.clone()),
             ("actions/runs/11/attempts/2/jobs?per_page=100", Some("jobs")) => Ok(self.jobs.clone()),
-            ("actions/runs/12/attempts/2/jobs?per_page=100", Some("jobs")) => Ok(self.jobs.clone()),
             _ => Err(format!("unexpected page {path}")),
         }
     }
@@ -174,18 +173,35 @@ fn queue_refresh_admits_only_authenticated_runner_ids() {
 #[test]
 fn queue_refresh_rejects_untrusted_canary_readback() {
     let labels = canary_labels(&json!({"first": LABEL}).to_string()).unwrap();
-    for field in ["labels", "run_attempt", "conclusion", "runner_name"] {
+    for (field, value) in [
+        ("labels", Value::Null),
+        ("labels", json!([LABEL, "plangraph-linux-ws"])),
+        ("run_attempt", json!(3)),
+        ("conclusion", json!("failure")),
+        ("runner_name", json!("another-runner")),
+    ] {
         let mut api = forge();
-        api.jobs[0][field] = json!(null);
+        api.jobs[0][field] = value;
         assert!(
             refresh(&mut api, 42, POOL, &labels, &[11], || 100).is_err(),
             "{field}"
         );
         assert!(api.reads.get(POOL_VARIABLE).is_none());
     }
-    let mut api = forge();
-    api.reads.get_mut("actions/runs/11").unwrap()["head_repository"]["id"] = json!(43);
-    assert!(refresh(&mut api, 42, POOL, &labels, &[11], || 100).is_err());
+    for (field, value) in [
+        ("event", json!("pull_request")),
+        ("event", json!("schedule")),
+        ("head_repository", json!({"id": 43})),
+        ("head_branch", json!("topic")),
+    ] {
+        let mut api = forge();
+        api.reads.get_mut("actions/runs/11").unwrap()[field] = value;
+        assert!(
+            refresh(&mut api, 42, POOL, &labels, &[11], || 100).is_err(),
+            "{field}"
+        );
+        assert!(!api.reads.contains_key(POOL_VARIABLE));
+    }
 }
 
 /// Bind all contributions to the same repository and fail closed for ambiguous candidates.
@@ -202,16 +218,82 @@ fn queue_origin_refuses_forks_and_unproven_queue_members() {
     );
     let history = format!("{COMMIT} {BASE} {PR_HEAD}\n");
     let branch = "refs/heads/gh-readonly-queue/main/pr-9-proof";
-    assert!(origin::verify(&mut api, 42, branch, BASE, COMMIT, &history).is_ok());
+    assert!(origin::verify(&mut api, 42, branch, BASE, COMMIT, &history, None).is_ok());
     assert!(origin::verify(
         &mut api,
         42,
         branch,
         BASE,
         COMMIT,
-        &format!("{COMMIT} {BASE}\n")
+        &format!("{COMMIT} {BASE}\n"),
+        None,
     )
     .is_err());
     api.reads.get_mut("pulls/9").unwrap()["head"]["repo"]["id"] = json!(43);
-    assert!(origin::verify(&mut api, 42, branch, BASE, COMMIT, &history).is_err());
+    assert!(origin::verify(&mut api, 42, branch, BASE, COMMIT, &history, None).is_err());
+}
+
+/// Bind both commits of a stacked group to the exact, authenticated inventory and PR heads.
+#[test]
+fn queue_origin_requires_complete_stacked_membership() {
+    let earlier = "d".repeat(40);
+    let earlier_head = "e".repeat(40);
+    let history = format!("{COMMIT} {earlier} {PR_HEAD}\n{earlier} {BASE} {earlier_head}\n");
+    let good = json!([
+        {"number": 8, "head": {"sha": earlier_head}},
+        {"number": 9, "head": {"sha": PR_HEAD}},
+    ]);
+    let mut api = Fake::default();
+    for (number, sha) in [(8, earlier_head.as_str()), (9, PR_HEAD)] {
+        api.reads.insert(
+            format!("pulls/{number}"),
+            json!({
+                "number": number, "state": "open", "head": {"sha": sha, "repo": {"id": 42}},
+                "base": {"ref": "main", "repo": {"id": 42}},
+            }),
+        );
+    }
+    api.reads.insert(
+        "actions/runs/67".into(),
+        json!({
+            "id": 67, "event": "merge_group", "repository": {"id": 42},
+            "head_repository": {"id": 42}, "head_sha": COMMIT, "pull_requests": good,
+        }),
+    );
+    let verify = |api: &mut Fake| {
+        origin::verify(
+            api,
+            42,
+            "refs/heads/gh-readonly-queue/main/pr-9-proof",
+            BASE,
+            COMMIT,
+            &history,
+            Some(67),
+        )
+    };
+    assert_eq!(verify(&mut api), Ok(()));
+    for (inventory, reason) in [
+        (json!([]), "incomplete queue membership"),
+        (json!([good[0], good[0]]), "ambiguous queue membership"),
+        (
+            json!([good[0], {"number": 10, "head": {"sha": PR_HEAD}}]),
+            "run membership disagrees with the queue ref",
+        ),
+    ] {
+        api.reads.get_mut("actions/runs/67").unwrap()["pull_requests"] = inventory;
+        assert_eq!(verify(&mut api).unwrap_err(), reason);
+    }
+    api.reads.get_mut("actions/runs/67").unwrap()["pull_requests"] = good;
+    api.reads.get_mut("pulls/8").unwrap()["head"]["repo"]["id"] = json!(43);
+    assert_eq!(
+        verify(&mut api).unwrap_err(),
+        "queue PR identity does not prove same-repository origin"
+    );
+}
+
+/// Pin a Git flag that remains effective after host command environment isolation.
+#[test]
+fn queue_origin_disables_git_replacements_in_argv() {
+    let command = origin::history_command(BASE, COMMIT);
+    assert_eq!(command.get_args().next().unwrap(), "--no-replace-objects");
 }

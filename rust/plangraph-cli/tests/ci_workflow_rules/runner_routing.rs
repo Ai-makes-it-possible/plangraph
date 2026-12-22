@@ -2,6 +2,7 @@ use super::*;
 use std::fs;
 
 const SUPPORT: &str = ".github/workflows/ci-queue-support.yml";
+const TESTS: &str = ".github/workflows/tests.yml";
 const CANARY_RUNNER: &str = "${{ needs.resolve-canary.outputs.runner-label }}";
 pub(super) const SPIKE_RUNNER: &str = "${{ github.event_name == 'merge_group' && (needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}";
 
@@ -15,15 +16,49 @@ fn queue_canary_uses_only_the_guarded_resolver() {
     let jobs = jobs(&wf);
     let resolve = &jobs["resolve-canary"];
     assert_eq!(resolve["runs-on"], "ubuntu-24.04");
-    for check in [
-        "github.event_name == 'workflow_dispatch'",
-        "github.ref == 'refs/heads/main'",
-        "github.ref_protected",
-        "github.event.repository.id == github.repository_id",
-    ] {
-        assert!(resolve["if"].as_str().unwrap().contains(check), "{check}");
-    }
+    let condition = resolve["if"]
+        .as_str()
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        condition,
+        concat!(
+            "github.event_name == 'workflow_dispatch' && inputs.operation == 'canary' && ",
+            "github.ref == 'refs/heads/main' && github.ref_protected && ",
+            "github.event.repository.id == github.repository_id"
+        )
+    );
+    assert_eq!(
+        resolve["outputs"],
+        json!({"runner-label": "${{ steps.slot.outputs.runner-label }}"})
+    );
+    let resolver = steps(resolve)
+        .into_iter()
+        .find(|step| step["id"] == "slot")
+        .unwrap();
+    assert_eq!(
+        resolver["env"],
+        json!({
+            "CI_QUEUE_CANARY_LABELS": "${{ vars.CI_QUEUE_CANARY_LABELS }}",
+            "SLOT": "${{ inputs.slot }}",
+        })
+    );
+    assert_eq!(
+        resolver["run"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "set -euo pipefail",
+            r#"label=$(cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- runner canary-label "$SLOT")"#,
+            r#"printf 'runner-label=%s\n' "$label" >> "$GITHUB_OUTPUT""#,
+        ]
+    );
     assert_eq!(jobs["runner-canary"]["needs"], "resolve-canary");
+    assert_eq!(jobs["runner-canary"]["if"], "needs.resolve-canary.result == 'success' && needs.resolve-canary.outputs.runner-label != ''");
     assert_eq!(jobs["runner-canary"]["runs-on"], CANARY_RUNNER);
     assert_eq!(jobs["runner-canary"]["permissions"], json!({}));
     for step in steps(&jobs["runner-canary"]) {
@@ -86,84 +121,208 @@ pub(super) fn assert_rust_runner_setup() {
             .as_str()
             .unwrap()
             .contains("CARGO_BUILD_JOBS=4"));
-        let caches = steps
-            .iter()
-            .filter(|s| {
-                s["uses"]
-                    .as_str()
-                    .is_some_and(|u| u.starts_with("actions/cache") && !u.ends_with("cache-save"))
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(caches.len(), 1);
-        assert_eq!(caches[0]["if"], "env.CI_SELF_HOSTED_RUN != '1'");
-        assert!(caches[0]["with"]["path"].as_str().unwrap().contains(path));
+        assert_eq!(check_hosted_cache(job, path), Ok(()), "{id}");
+        let mut duplicate = job.clone();
+        duplicate["steps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"uses": "actions/cache@cache-save"}));
+        assert_eq!(
+            check_hosted_cache(&duplicate, path),
+            Err("expected exactly one actions/cache step"),
+            "{id}"
+        );
     }
+}
+
+/// Count every actions/cache prefix, including versions that end in cache-save.
+fn check_hosted_cache(job: &Value, path: &str) -> Result<(), &'static str> {
+    let caches = steps(job)
+        .into_iter()
+        .filter(|s| {
+            s["uses"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("actions/cache"))
+        })
+        .collect::<Vec<_>>();
+    let [cache] = caches.as_slice() else {
+        return Err("expected exactly one actions/cache step");
+    };
+    if cache["if"] != "env.CI_SELF_HOSTED_RUN != '1'"
+        || !cache["with"]["path"]
+            .as_str()
+            .is_some_and(|paths| paths.contains(path))
+    {
+        return Err("expected hosted-only cache with the job target path");
+    }
+    Ok(())
 }
 
 /// Preserve the generic-label guard on every workflow and embedded workflow/Python list.
 pub(super) fn assert_workflow_runner_labels() {
+    check_workflow_runner_labels(&root()).unwrap();
+}
+
+/// Validate parsed placement separately from embedded lists in workflows and Python files.
+fn check_workflow_runner_labels(repo: &Path) -> Result<(), String> {
     let embedded = Regex::new(r#"\[[^\]\n]*['"]self-hosted['"][^\]\n]*\]"#).unwrap();
     let label = r#"(?:'(?:self-hosted|linux|windows|x64)'|"(?:self-hosted|linux|windows|x64)")"#;
-    let generic_list =
-        Regex::new(&format!(r"^\[\s*{label}\s*(?:,\s*{label}\s*)*,?\s*\]$")).unwrap();
-    let generic = ["self-hosted", "linux", "windows", "x64"];
-    let hosted = Regex::new(r"^(?:ubuntu|windows|macos)-(?:latest|[0-9.]+)$").unwrap();
+    // Python permits these ASCII gaps in a list literal. Unicode whitespace is a syntax error.
+    let gap = r"[ \t\r\x0c]*";
+    let generic_list = Regex::new(&format!(
+        r"^\[{gap}{label}{gap}(?:,{gap}{label}{gap})*,?{gap}\]$"
+    ))
+    .unwrap();
     let mut workflows = vec![];
-    source_paths(&root().join(".github/workflows"), false, &mut workflows);
+    source_paths(&repo.join(".github/workflows"), false, &mut workflows);
     let mut python = vec![];
-    source_paths(&root().join("tests"), true, &mut python);
+    source_paths(&repo.join("tests"), true, &mut python);
     for path in workflows.iter().chain(&python) {
         let text = fs::read_to_string(path).unwrap();
-        for m in embedded.find_iter(&text) {
-            assert!(generic_list.is_match(m.as_str()), "{}", path.display());
+        if embedded
+            .find_iter(&text)
+            .any(|m| !generic_list.is_match(m.as_str()))
+        {
+            return Err(format!(
+                "invalid embedded runner labels in {}",
+                path.display()
+            ));
         }
     }
-    assert!(generic_list.is_match("['self-hosted', 'linux']"));
-    assert!(!generic_list.is_match("['self-hosted', 'synthetic-private']"));
-    assert!(!generic_list.is_match(r#"['self-hosted', 'linux"]"#));
+    let hosted = Regex::new(r"^(?:ubuntu|windows|macos)-(?:latest|[0-9.]+)$").unwrap();
     for path in workflows {
         let relative = path
-            .strip_prefix(root())
+            .strip_prefix(repo)
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        for (id, job) in jobs(&load(&relative)) {
-            let runner = &job["runs-on"];
-            if runner.is_null() {
-                continue;
-            }
-            if let Some(labels) = runner.as_array() {
-                assert!(
-                    labels
-                        .iter()
-                        .all(|label| label.as_str().is_some_and(|s| generic.contains(&s))),
-                    "{relative}/{id}"
-                );
-                continue;
-            }
-            let runner = runner.as_str().unwrap();
-            if relative == SUPPORT && id == "runner-canary" {
-                assert_eq!(runner, CANARY_RUNNER);
-            } else if relative == ".github/workflows/tests.yml" && id == "rust-spike" {
-                assert_eq!(runner, SPIKE_RUNNER);
-            } else if runner.starts_with("${{") {
-                let (switch, labels, fallback) = if runner.contains("CI_WIN_RUNNER_LABELS") {
-                    (
-                        "CI_SELF_HOSTED_WIN",
-                        "CI_WIN_RUNNER_LABELS",
-                        "windows-latest",
-                    )
-                } else {
-                    ("CI_SELF_HOSTED", "CI_LINUX_RUNNER_LABELS", "ubuntu-24.04")
-                };
-                assert_eq!(runner, format!("${{{{ vars.{switch} == '1' && vars.{labels} != '' && {FORK_GUARD} && fromJSON(vars.{labels}) || '{fallback}' }}}}"), "{relative}/{id}");
-            } else {
-                assert!(
-                    generic.contains(&runner) || hosted.is_match(runner),
-                    "{relative}/{id}"
-                );
+        let text = fs::read_to_string(&path).unwrap();
+        let docs = Yaml::load_from_str(&text).unwrap_or_else(|e| panic!("{relative}: {e}"));
+        for (id, job) in jobs(&json_of(&docs[0])) {
+            if !allowed_runner(&relative, id, &job["runs-on"], &hosted) {
+                return Err(format!("invalid workflow runner at {relative}/{id}"));
             }
         }
+    }
+    Ok(())
+}
+
+/// Recognize the two approved workflow roles and preserve legacy scalar and array policies elsewhere.
+fn allowed_runner(path: &str, job: &str, runner: &Value, hosted: &Regex) -> bool {
+    if path == SUPPORT && job == "runner-canary" {
+        return runner == CANARY_RUNNER;
+    }
+    if path == TESTS && job == "rust-spike" {
+        return runner == SPIKE_RUNNER;
+    }
+    let generic = ["self-hosted", "linux", "windows", "x64"];
+    if let Some(labels) = runner.as_array() {
+        return labels
+            .iter()
+            .all(|label| label.as_str().is_some_and(|s| generic.contains(&s)));
+    }
+    let Some(runner) = runner.as_str() else {
+        return runner.is_null();
+    };
+    if !runner.starts_with("${{") {
+        return generic.contains(&runner) || hosted.is_match(runner);
+    }
+    let (switch, labels, fallback) = if runner.contains("CI_WIN_RUNNER_LABELS") {
+        (
+            "CI_SELF_HOSTED_WIN",
+            "CI_WIN_RUNNER_LABELS",
+            "windows-latest",
+        )
+    } else {
+        ("CI_SELF_HOSTED", "CI_LINUX_RUNNER_LABELS", "ubuntu-24.04")
+    };
+    runner == format!("${{{{ vars.{switch} == '1' && vars.{labels} != '' && {FORK_GUARD} && fromJSON(vars.{labels}) || '{fallback}' }}}}")
+}
+
+/// Plant violations through the real parsed workflow and recursive raw-text scans.
+#[test]
+fn queue_runner_label_guard_rejects_planted_violations() {
+    let repo = tempfile::tempdir().unwrap();
+    let workflow_dir = repo.path().join(".github/workflows");
+    let nested = repo.path().join("tests/fixtures/runner/deep");
+    fs::create_dir_all(&workflow_dir).unwrap();
+    fs::create_dir_all(&nested).unwrap();
+    let workflow = workflow_dir.join("fixture.yaml");
+    let python = nested.join("test_fixture.py");
+    let controls = "jobs:\n  array:\n    runs-on:\n      - 'self-hosted'\n      - linux\n  scalar:\n    runs-on: self-hosted\n  embedded:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo \"['self-hosted', 'x64']\"\n";
+    let python_control = "RUNNERS = ['self-hosted',\t'linux', ]\n";
+    fs::write(&workflow, controls).unwrap();
+    fs::write(&python, python_control).unwrap();
+    assert_eq!(check_workflow_runner_labels(repo.path()), Ok(()));
+
+    for (from, to, reason) in [
+        (
+            "- linux",
+            "- synthetic-private",
+            "invalid workflow runner at .github/workflows/fixture.yaml/array",
+        ),
+        (
+            "runs-on: self-hosted",
+            "runs-on: synthetic-private",
+            "invalid workflow runner at .github/workflows/fixture.yaml/scalar",
+        ),
+        (
+            "'x64'",
+            "'synthetic-private'",
+            "invalid embedded runner labels",
+        ),
+        ("'x64'", "'x64\"", "invalid embedded runner labels"),
+    ] {
+        fs::write(&workflow, controls.replace(from, to)).unwrap();
+        let error = check_workflow_runner_labels(repo.path()).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+    fs::write(&workflow, controls).unwrap();
+    for gap in [" 'synthetic-private'", "\u{a0}'linux'"] {
+        fs::write(&python, format!("RUNNERS = ['self-hosted',{gap}]\n")).unwrap();
+        let error = check_workflow_runner_labels(repo.path()).unwrap_err();
+        assert!(
+            error.contains("invalid embedded runner labels") && error.ends_with("test_fixture.py"),
+            "{error}"
+        );
+    }
+}
+
+/// Only the named, guarded workflow jobs may use their dedicated placement expressions.
+#[test]
+fn queue_runner_expression_exceptions_are_exact_and_local() {
+    let hosted = Regex::new(r"^ubuntu-24\.04$").unwrap();
+    assert!(allowed_runner(
+        SUPPORT,
+        "runner-canary",
+        &json!(CANARY_RUNNER),
+        &hosted
+    ));
+    assert!(allowed_runner(
+        TESTS,
+        "rust-spike",
+        &json!(SPIKE_RUNNER),
+        &hosted
+    ));
+    for invalid in [
+        json!("${{ inputs.slot }}"),
+        json!("ubuntu-24.04"),
+        json!(["self-hosted"]),
+        Value::Null,
+    ] {
+        assert!(!allowed_runner(SUPPORT, "runner-canary", &invalid, &hosted));
+    }
+    for (allowed, original, expr) in [
+        (SUPPORT, "runner-canary", CANARY_RUNNER),
+        (TESTS, "rust-spike", SPIKE_RUNNER),
+    ] {
+        assert!(!allowed_runner(allowed, "unrelated", &json!(expr), &hosted));
+        assert!(!allowed_runner(
+            ".github/workflows/other.yml",
+            original,
+            &json!(expr),
+            &hosted
+        ));
     }
 }
 

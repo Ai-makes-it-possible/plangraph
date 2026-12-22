@@ -20,8 +20,6 @@ FORK_GUARD = ("(github.event_name != 'pull_request' || "
               "github.event.pull_request.head.repo.full_name == github.repository)")
 LINUX_CONDITION = ("vars.CI_SELF_HOSTED == '1' && "
                    "vars.CI_LINUX_RUNNER_LABELS != '' && " + FORK_GUARD)
-WIN_CONDITION = ("vars.CI_SELF_HOSTED_WIN == '1' && "
-                 "vars.CI_WIN_RUNNER_LABELS != '' && " + FORK_GUARD)
 
 
 def test_rust_windows_run_steps_use_bash():

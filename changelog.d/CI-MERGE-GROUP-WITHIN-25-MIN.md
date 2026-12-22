@@ -1,1 +1,1 @@
-Add persistent repository runner registration and canary-backed Linux pool placement for the merge-queue Rust replay job, with hosted fallback when the pool is unavailable.
+Add persistent repository runner registration with listener repair and cleanup, plus canary-backed Linux pool placement and hosted fallback for the merge-queue Rust replay job.

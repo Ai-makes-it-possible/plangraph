@@ -28,17 +28,8 @@ pub(super) fn candidate(
     {
         return Err("unverified_merge_group_coordinates");
     }
-    let mut command = Command::new("git");
-    command.env("GIT_NO_REPLACE_OBJECTS", "1").args([
-        "rev-list",
-        "--first-parent",
-        "--parents",
-        &format!("--max-count={}", LIMIT + 1),
-        &format!("{base}..{head}"),
-        "--",
-    ]);
     let out = pg_worker_core::host_command::capture_with_stdout_limit(
-        &mut command,
+        &mut history_command(base, head),
         Duration::from_secs(5),
         4096,
     )
@@ -47,7 +38,23 @@ pub(super) fn candidate(
         return Err("queue_history_unavailable");
     }
     let history = std::str::from_utf8(&out.stdout).map_err(|_| "invalid_queue_history")?;
-    verify(api, repo, branch, base, head, history).map_err(|_| "unverified_queue_origin")
+    let run_id = var("GITHUB_RUN_ID").parse::<u64>().ok();
+    verify(api, repo, branch, base, head, history, run_id).map_err(|_| "unverified_queue_origin")
+}
+
+/// Protect the Git invocation even when the host command removes inherited GIT_* variables.
+pub(super) fn history_command(base: &str, head: &str) -> Command {
+    let mut command = Command::new("git");
+    command.args([
+        "--no-replace-objects",
+        "rev-list",
+        "--first-parent",
+        "--parents",
+        &format!("--max-count={}", LIMIT + 1),
+        &format!("{base}..{head}"),
+        "--",
+    ]);
+    command
 }
 
 /// Verify every candidate contribution and the authenticated run inventory for stacked groups.
@@ -58,6 +65,7 @@ pub(super) fn verify(
     base: &str,
     head: &str,
     history: &str,
+    run_id: Option<u64>,
 ) -> Result<(), String> {
     let pr = branch
         .strip_prefix("refs/heads/gh-readonly-queue/main/pr-")
@@ -87,9 +95,9 @@ pub(super) fn verify(
     }
     let mut members = BTreeMap::from([(introduced[0], pr)]);
     if introduced.len() > 1 {
-        let id = var("GITHUB_RUN_ID")
-            .parse::<u64>()
-            .map_err(|_| "missing merge group run ID")?;
+        let id = run_id
+            .filter(|id| *id > 0)
+            .ok_or("missing merge group run ID")?;
         let run = api.value(&format!("actions/runs/{id}"))?;
         if run["id"] != id
             || run["event"] != "merge_group"

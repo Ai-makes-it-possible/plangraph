@@ -44,11 +44,12 @@ gh api --method POST "repos/$REPO/actions/runners/registration-token" --jq .toke
 sudo plangraph runner register --token-file "$runner_token" --config ci-runners.toml
 ```
 
-The registration command consumes the token file before reading the host configuration. It verifies the cached tarball and installs an enabled systemd service in the host system manager. GitHub's listener runs as the dedicated account under `~/repository-runner`, with its own `_work` and the prepared tool cache. The host must have `hidepid=2`. The token is passed only to GitHub's configuration process, with its output suppressed. The runner registers with its per-runner label alone, allowing the hosted canary to target it without making it eligible for generic legacy labels. A repeated registration can repair service startup for the same persisted identity. Use `systemctl status plangraph-runner-LABEL.service` and the authenticated runner inventory to diagnose startup.
+The registration command consumes the token file before reading the host configuration. It verifies the cached tarball and installs an enabled systemd service in the host system manager. GitHub's listener runs as the dedicated account under `~/repository-runner`, with its own `_work` and the prepared tool cache. The host must have `hidepid=2`. The token is passed only to GitHub's configuration process, with its output suppressed. The runner registers with its per-runner label alone, allowing the hosted canary to target it without making it eligible for generic legacy labels. A repeated registration can restore missing launchers from the pinned tarball while retaining the existing registration and work directory. Use `systemctl status plangraph-runner-LABEL.service` and the authenticated runner inventory to diagnose startup.
 
-Use a repository removal token to stop the service and remove its registration. Before removing an admitted runner, turn off `CI_SELF_HOSTED` or drop its canary run ID and refresh the shared pool.
+Use the enrollment's original label and a repository removal token to stop the service and remove its registration. Before removing an admitted runner, turn off `CI_SELF_HOSTED` or drop its canary run ID and refresh the shared pool. If local registration or service settings have drifted, the command stops and removes the named service. When it cannot verify or remove the GitHub enrollment, it exits with an error after local cleanup. Verify the remaining runner in the authenticated inventory and remove it by ID. Preserve the stale registration file as evidence until that reconciliation is complete.
 
 ```bash
+REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 runner_token=$(mktemp)
 trap 'rm -f -- "$runner_token"' EXIT
 chmod 0600 "$runner_token"

@@ -204,6 +204,46 @@ pub(crate) fn sample() -> Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Parse real enrollment settings and reject each invalid identity coordinate.
+    #[test]
+    fn repository_runner_config_requires_an_approved_identity() {
+        let example = include_str!("../../../../docs/operations/ci-runners.example.toml");
+        let valid = format!(
+            r#"count = 2
+{example}
+[repository_runner]
+repository = "fixture/project"
+user_index = 2
+label = "plangraph-linux-dell"
+"#
+        );
+        assert_eq!(
+            Config::parse(&valid).unwrap().repository_runner,
+            Some(Registration {
+                repository: "fixture/project".into(),
+                user_index: 2,
+                label: "plangraph-linux-dell".into(),
+            })
+        );
+        for (from, to) in [
+            ("fixture/project", "fixture/project/extra"),
+            ("user_index = 2", "user_index = 0"),
+            ("user_index = 2", "user_index = 3"),
+            (
+                "\nlabel = \"plangraph-linux-dell\"",
+                "\nlabel = \"synthetic-private\"",
+            ),
+        ] {
+            let invalid = valid.replacen(from, to, 1);
+            assert_ne!(invalid, valid);
+            assert!(
+                Config::parse(&invalid)
+                    .unwrap_err()
+                    .contains("repository_runner"),
+                "{to}"
+            );
+        }
+    }
     #[test]
     fn example_parses_with_defaults() {
         let c = sample();

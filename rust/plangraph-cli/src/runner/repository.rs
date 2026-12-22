@@ -9,6 +9,9 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[path = "repository_lifecycle.rs"]
+mod lifecycle;
+
 #[cfg(test)]
 #[path = "repository_tests.rs"]
 mod tests;
@@ -37,7 +40,7 @@ pub(super) fn run(home: &Path, remove: bool, args: &[String]) -> Result<i32, Str
     let _lock = crate::atomic::lock(&host.unit).map_err(|e| format!("runner service lock: {e}"))?;
     let verb = if remove { "unregister" } else { "register" };
     let started = chrono::Utc::now();
-    let result = host.apply(remove, &token);
+    let result = host.apply(remove, &token, systemctl);
     println!(
         "{}",
         serde_json::json!({
@@ -105,28 +108,10 @@ struct Host<'a> {
 }
 
 impl<'a> Host<'a> {
-    /// Resolve the prepared local account and independently confirm process isolation.
+    /// Locate the service by its configured per-runner label and local account.
     fn new(cfg: &'a Config, runner: &'a Registration) -> Result<Self, String> {
         let user = format!("{}{}", cfg.user_prefix, runner.user_index);
         let home = cfg.home(&user);
-        let uid = Command::new("/usr/bin/id")
-            .args(["-u", &user])
-            .output()
-            .map_err(|_| "cannot identify the prepared runner account")?;
-        let uid = std::str::from_utf8(&uid.stdout)
-            .ok()
-            .and_then(|s| s.trim().parse::<u32>().ok());
-        if !uid.is_some_and(|n| n > 0)
-            || super::observe::passwd_home(&user).as_deref() != Some(&home)
-        {
-            return Err(
-                "runner account must be prepared, non-root, and have the configured home".into(),
-            );
-        }
-        if !super::observe::hidepid_active(&fs::read_to_string("/proc/mounts").unwrap_or_default())
-        {
-            return Err("runner registration requires the prepared hidepid=2 /proc mount".into());
-        }
         let root = home.join("repository-runner");
         let unit = Path::new("/etc/systemd/system")
             .join(format!("plangraph-runner-{}.service", runner.label));
@@ -143,65 +128,27 @@ impl<'a> Host<'a> {
         })
     }
 
-    /// Manage a known service without executing any runner-owned script as root.
-    fn apply(&self, remove: bool, token: &str) -> Result<(), String> {
-        let installed = match fs::read_to_string(&self.unit) {
-            Ok(body) if body == self.unit_text => true,
-            Ok(_) => return Err("existing runner service does not match this configuration".into()),
-            Err(e) if e.kind() == ErrorKind::NotFound => false,
-            Err(e) => return Err(format!("cannot inspect runner service: {e}")),
-        };
-        let registered = self.registered()?;
-        let name = self
-            .unit
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("invalid service name")?;
-        if remove {
-            if installed {
-                systemctl(&["disable", "--now", name])?;
-            }
-            if registered {
-                self.configure(&["remove", "--unattended"], token)?;
-            }
-            if installed {
-                fs::remove_file(&self.unit).map_err(|e| format!("remove runner service: {e}"))?;
-            }
-            return systemctl(&["daemon-reload"]);
+    /// Check the account and process isolation before giving the runner a credential.
+    fn ensure_prepared(&self) -> Result<(), String> {
+        let uid = Command::new("/usr/bin/id")
+            .args(["-u", &self.user])
+            .output()
+            .map_err(|_| "cannot identify the prepared runner account")?;
+        let uid = std::str::from_utf8(&uid.stdout)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok());
+        if !uid.is_some_and(|n| n > 0)
+            || super::observe::passwd_home(&self.user).as_deref() != Some(&self.home)
+        {
+            return Err(
+                "runner account must be prepared, non-root, and have the configured home".into(),
+            );
         }
-        if !registered {
-            if installed {
-                return Err(
-                    "installed runner service has no registration; unregister it before retrying"
-                        .into(),
-                );
-            }
-            self.prepare()?;
-            self.configure(
-                &[
-                    "--unattended",
-                    "--url",
-                    &self.url,
-                    "--name",
-                    &self.runner.label,
-                    "--no-default-labels",
-                    "--labels",
-                    &self.runner.label,
-                    "--work",
-                    "_work",
-                ],
-                token,
-            )?;
-            if !self.registered()? {
-                return Err("runner configuration did not persist".into());
-            }
+        if !super::observe::hidepid_active(&fs::read_to_string("/proc/mounts").unwrap_or_default())
+        {
+            return Err("runner registration requires the prepared hidepid=2 /proc mount".into());
         }
-        if !installed {
-            crate::atomic::write(&self.unit, self.unit_text.as_bytes())
-                .map_err(|e| format!("install runner service: {e}"))?;
-        }
-        systemctl(&["daemon-reload"])?;
-        systemctl(&["enable", "--now", name])
+        Ok(())
     }
 
     /// A failed service setup can resume only with the existing persistent identity.
@@ -217,16 +164,17 @@ impl<'a> Host<'a> {
             .take(16384)
             .read_to_string(&mut body)
             .map_err(|_| "cannot read runner registration")?;
+        let json = body.strip_prefix('\u{feff}').unwrap_or(&body);
         let value: serde_json::Value =
-            serde_json::from_str(&body).map_err(|_| "invalid runner registration")?;
-        if !value["AgentId"].as_u64().is_some_and(|id| id > 0)
-            || value["AgentName"] != self.runner.label
-            || !value["GitHubUrl"]
+            serde_json::from_str(json).map_err(|_| "invalid runner registration")?;
+        if !value["agentId"].as_u64().is_some_and(|id| id > 0)
+            || value["agentName"] != self.runner.label
+            || !value["gitHubUrl"]
                 .as_str()
                 .is_some_and(|url| url.eq_ignore_ascii_case(&self.url))
-            || value["WorkFolder"] != "_work"
+            || value["workFolder"] != "_work"
             || !matches!(
-                value["Ephemeral"],
+                value["ephemeral"],
                 serde_json::Value::Null | serde_json::Value::Bool(false)
             )
         {
@@ -238,24 +186,41 @@ impl<'a> Host<'a> {
         Ok(true)
     }
 
-    /// Start with the host's verified tarball in a directory separate from the JIT runner.
-    fn prepare(&self) -> Result<(), String> {
+    /// A registered runner needs both executable launcher files before it can start or unregister.
+    fn launcher_needs_repair(&self) -> bool {
+        ["config.sh", "runsvc.sh"].into_iter().any(|name| {
+            !fs::symlink_metadata(self.root.join(name))
+                .is_ok_and(|meta| meta.is_file() && meta.mode() & 0o100 != 0)
+        })
+    }
+
+    /// Restore the pinned distribution, preserving registration and work state on repair.
+    fn prepare(&self, fresh: bool) -> Result<(), String> {
         let archive = verified_archive(
             &super::plan::cache_file(super::plan::DL_RUNNER),
             &self.cfg.actions_runner.sha256,
         )?;
-        checked(
-            self.as_user("/usr/bin/rm")
-                .args(["-rf", "--"])
-                .arg(&self.root),
-            "clear unregistered runner directory",
-        )?;
-        checked(
-            self.as_user("/usr/bin/mkdir")
-                .args(["-m", "0700", "--"])
-                .arg(&self.root),
-            "create runner directory",
-        )?;
+        if fresh {
+            checked(
+                self.as_user("/usr/bin/rm")
+                    .args(["-rf", "--"])
+                    .arg(&self.root),
+                "clear unregistered runner directory",
+            )?;
+            checked(
+                self.as_user("/usr/bin/mkdir")
+                    .args(["-m", "0700", "--"])
+                    .arg(&self.root),
+                "create runner directory",
+            )?;
+        } else {
+            checked(
+                self.as_user("/usr/bin/rm")
+                    .current_dir(&self.root)
+                    .args(["-f", "--", "runsvc.sh"]),
+                "clear incomplete runner launcher",
+            )?;
+        }
         let mut tar = self.as_user("/usr/bin/tar");
         tar.current_dir(&self.root);
         unpack(&mut tar, archive)?;
