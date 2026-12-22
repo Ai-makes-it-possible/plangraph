@@ -68,26 +68,25 @@ fn a_unit_pinning_the_checkout_root_does_not_stop_the_idle_main_target_sweep() {
             &reader,
             "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
         );
-        let output = hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
-            .args(["--apply", "--repo"])
-            .arg(&repo)
-            .arg("--root")
-            .arg(&root)
-            .arg("--pins")
-            .arg(&pins)
-            .arg("--tmp-root")
-            .arg(tmp.path().join("tmp-sweep"))
-            .arg("--state")
-            .arg(&state)
-            .env("HOME", &home)
-            .env("PG_PROCESS_CWD_READER", &reader)
-            .env("PG_PROCESS_INVENTORY", "reader")
-            .env(
-                "PLANGRAPH_CARGO_TARGET_DIR",
-                tmp.path().join("cache/cargo-target"),
-            )
-            .output()
-            .unwrap();
+        let output = support::capture(
+            hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"), &home)
+                .args(["--apply", "--repo"])
+                .arg(&repo)
+                .arg("--root")
+                .arg(&root)
+                .arg("--pins")
+                .arg(&pins)
+                .arg("--tmp-root")
+                .arg(tmp.path().join("tmp-sweep"))
+                .arg("--state")
+                .arg(&state)
+                .env("PG_PROCESS_CWD_READER", &reader)
+                .env("PG_PROCESS_INVENTORY", "reader")
+                .env(
+                    "PLANGRAPH_CARGO_TARGET_DIR",
+                    tmp.path().join("cache/cargo-target"),
+                ),
+        );
         let row: serde_json::Value =
             serde_json::from_slice(&fs::read(state.join("disk-hygiene.json")).unwrap()).unwrap();
         assert!(output.status.success(), "{row}");
@@ -150,25 +149,24 @@ fn the_configured_shared_target_under_a_legacy_container_is_never_swept() {
         &reader,
         "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
     );
-    let output = hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
-        .args(["--apply", "--repo"])
-        .arg(&repo)
-        .args(["--cleanup-free-bytes", &u64::MAX.to_string()])
-        .arg("--root")
-        .arg(&root)
-        .arg("--pins")
-        .arg(&pins)
-        .arg("--tmp-root")
-        .arg(tmp.path().join("tmp-sweep"))
-        .arg("--state")
-        .arg(&state)
-        .env("HOME", &home)
-        .env("XDG_CACHE_HOME", home.join(".cache"))
-        .env("PG_PROCESS_CWD_READER", &reader)
-        .env("PG_PROCESS_INVENTORY", "reader")
-        .env("PLANGRAPH_CARGO_TARGET_DIR", container.join("shared"))
-        .output()
-        .unwrap();
+    let output = support::capture(
+        hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"), &home)
+            .args(["--apply", "--repo"])
+            .arg(&repo)
+            .args(["--cleanup-free-bytes", &u64::MAX.to_string()])
+            .arg("--root")
+            .arg(&root)
+            .arg("--pins")
+            .arg(&pins)
+            .arg("--tmp-root")
+            .arg(tmp.path().join("tmp-sweep"))
+            .arg("--state")
+            .arg(&state)
+            .env("XDG_CACHE_HOME", home.join(".cache"))
+            .env("PG_PROCESS_CWD_READER", &reader)
+            .env("PG_PROCESS_INVENTORY", "reader")
+            .env("PLANGRAPH_CARGO_TARGET_DIR", container.join("shared")),
+    );
     let row: serde_json::Value =
         serde_json::from_slice(&fs::read(state.join("disk-hygiene.json")).unwrap()).unwrap();
     assert!(output.status.success(), "{row}");
@@ -244,26 +242,25 @@ fn an_aged_target_holding_a_bare_repository_survives_the_cli() {
             &reader,
             "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
         );
-        let output = hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
-            .args(["--apply", "--repo"])
-            .arg(&repo)
-            .arg("--root")
-            .arg(&root)
-            .arg("--pins")
-            .arg(&pins)
-            .arg("--tmp-root")
-            .arg(tmp.path().join("tmp-sweep"))
-            .arg("--state")
-            .arg(&state)
-            .env("HOME", &home)
-            .env("PG_PROCESS_CWD_READER", &reader)
-            .env("PG_PROCESS_INVENTORY", "reader")
-            .env(
-                "PLANGRAPH_CARGO_TARGET_DIR",
-                tmp.path().join("cache/cargo-target"),
-            )
-            .output()
-            .unwrap();
+        let output = support::capture(
+            hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"), &home)
+                .args(["--apply", "--repo"])
+                .arg(&repo)
+                .arg("--root")
+                .arg(&root)
+                .arg("--pins")
+                .arg(&pins)
+                .arg("--tmp-root")
+                .arg(tmp.path().join("tmp-sweep"))
+                .arg("--state")
+                .arg(&state)
+                .env("PG_PROCESS_CWD_READER", &reader)
+                .env("PG_PROCESS_INVENTORY", "reader")
+                .env(
+                    "PLANGRAPH_CARGO_TARGET_DIR",
+                    tmp.path().join("cache/cargo-target"),
+                ),
+        );
         let row: serde_json::Value =
             serde_json::from_slice(&fs::read(state.join("disk-hygiene.json")).unwrap()).unwrap();
         assert!(output.status.success(), "{row}");
@@ -274,6 +271,7 @@ fn an_aged_target_holding_a_bare_repository_survives_the_cli() {
     }
 }
 
+/// Complete guarded removal and its journal inside the fixture directory.
 #[test]
 fn final_proof_keeps_its_lease_and_restarts_after_metadata_changes() {
     use pg_worker_core::{
@@ -283,6 +281,7 @@ fn final_proof_keeps_its_lease_and_restarts_after_metadata_changes() {
     use std::cell::Cell;
     for changed in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
+        let state = Some(tmp.path());
         let root = tmp.path().canonicalize().unwrap();
         let now = SystemTime::now();
         let target = root.join("target");
@@ -307,7 +306,7 @@ fn final_proof_keeps_its_lease_and_restarts_after_metadata_changes() {
             })
             .unwrap());
         assert!(try_exclusive_lease(&target).unwrap().is_none());
-        assert!(proof.remove(true, None, || Ok(true), || true).is_err());
+        assert!(proof.remove(true, state, || Ok(true), || true).is_err());
         if changed {
             fs::File::open(&file).unwrap().set_modified(now).unwrap();
             assert_eq!(proof.advance(|| true), Err("young"));
@@ -315,13 +314,13 @@ fn final_proof_keeps_its_lease_and_restarts_after_metadata_changes() {
         } else {
             assert!(proof.advance(|| true).unwrap());
             assert_eq!(
-                proof.remove(true, None, || Ok(false), || true).unwrap(),
+                proof.remove(true, state, || Ok(false), || true).unwrap(),
                 None
             );
             assert!(target.exists());
             assert!(
                 proof
-                    .remove(true, None, || Ok(true), || true)
+                    .remove(true, state, || Ok(true), || true)
                     .unwrap()
                     .unwrap()
                     > 0

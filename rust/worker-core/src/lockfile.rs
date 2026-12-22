@@ -32,6 +32,17 @@ pub struct LockGuard {
     file: File,
 }
 
+#[cfg(target_os = "linux")]
+impl LockGuard {
+    /// Check that this held descriptor belongs to the expected lock anchor.
+    pub(crate) fn holds_identity(&self, (device, inode): (u64, u64)) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        self.file
+            .metadata()
+            .is_ok_and(|meta| meta.dev() == device && meta.ino() == inode)
+    }
+}
+
 impl Drop for LockGuard {
     fn drop(&mut self) {
         unlock(&self.file);
@@ -49,6 +60,25 @@ pub fn try_lock(path: &Path) -> Result<Option<LockGuard>, LockError> {
         .truncate(false)
         .write(true)
         .open(path)?;
+    lock_open_file(file)
+}
+
+/// Lock an existing regular file without following a replacement symlink or blocking on a FIFO.
+#[cfg(unix)]
+pub(crate) fn try_existing_lock(path: &Path) -> Result<Option<LockGuard>, LockError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("invalid writer lock file").into());
+    }
+    lock_open_file(file)
+}
+
+/// Attempt one nonblocking lock on an already opened descriptor.
+fn lock_open_file(file: File) -> Result<Option<LockGuard>, LockError> {
     if lock_exclusive_nb(&file)? {
         Ok(Some(LockGuard { file }))
     } else {

@@ -80,6 +80,7 @@ fn finished_run_targets_reap_only_verified_inactive_caches() {
         state: &state,
         guards: Guards::default(),
         units: vec![],
+        refresh_guards: None,
         end: Instant::now() + Duration::from_secs(30),
         in_use: &|_, _| Ok(false),
     };
@@ -107,4 +108,52 @@ fn finished_run_targets_reap_only_verified_inactive_caches() {
             .contains(&format!("{}: no terminal run owner", orphan.display())),
         "{report:?}"
     );
+}
+
+/// The release log and persisted report describe the same hand-writer apply gate.
+#[test]
+fn host_sync_reports_the_hand_writer_mode() {
+    const CASE: &str = "PG_TEST_FINISHED_TARGETS_MODE";
+    if let Some(case) = std::env::var_os(CASE) {
+        let state = crate::cleanup_policy::site_state().unwrap();
+        let report = reap_finished_targets().unwrap();
+        let persisted: serde_json::Value =
+            serde_json::from_slice(&fs::read(state.join("host-sync-reap.json")).unwrap()).unwrap();
+        let report_only = case == "report";
+        assert_eq!(report.dry_run, report_only, "{report:?}");
+        assert_eq!(persisted["report"]["dry_run"], report_only);
+        assert_eq!(
+            crate::automatic_reap::hand_writer_summary(&report)["report_only"],
+            report_only
+        );
+        return;
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let pins = root.join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    for (case, apply) in [("report", None), ("apply", Some("1"))] {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "disk_hygiene::finished_targets::tests::host_sync_reports_the_hand_writer_mode",
+            ])
+            .env_clear()
+            .env(CASE, case)
+            .env("HOME", &root)
+            .env("XDG_CONFIG_HOME", &root)
+            .env("PLANGRAPH_SPAWN_STATE", &root)
+            .env("PG_PINS", &pins);
+        if let Some(value) = apply {
+            command.env("PLANGRAPH_HAND_WRITER_APPLY", value);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+            "{case}: {output:?}"
+        );
+    }
 }

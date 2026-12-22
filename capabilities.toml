@@ -7,6 +7,9 @@ documentation = "docs/ci-gate.md#docs-only-workflow-selection"
 ["plangraph ci repository-guards"]
 documentation = "docs/ci-gate.md#pr-repository-guards"
 
+["plangraph ci run-affected-rust --family worker"]
+documentation = "docs/ci-gate.md#event-based-suite-selection"
+
 ["plangraph ci merge-gate"]
 documentation = "docs/offline-merge-gate.md"
 
@@ -408,6 +411,9 @@ documentation = "docs/contract/keeper-contract-v1-routes.md"
 
 ["Keeper spec-blocked ready lanes"]
 documentation = "docs/keeper-operations.md"
+
+["pg-disk-hygiene --reap-ended-processes"]
+documentation = "docs/operations/worker-disks.md#ended-run-processes"
 
 ["plangraph runner register"]
 documentation = "docs/operations/ci-runners.md#persistent-repository-registration"
