@@ -1,0 +1,38 @@
+project: plangraph
+cards:
+  PUSH-HOOK-IGNORED-FILES-TEST-BOUND:
+    outcome: 'Bound installed push test preflight and distinguish ignored worktree paths, scrub failure and missing Cargo.'
+    read_set:
+      - tools/hooks/pre-push
+      - tools/preflight.py
+      - tools/split/scrub_check.py
+      - rust/worker-core/src/git.rs
+      - rust/worker-core/src/host_command.rs
+      - rust/worker-core/src/cargo_bin.rs
+      - rust/worker-core/src/stall.rs
+      - rust/worker-core/src/stall/deadline.rs
+      - rust/pg-policy/tests/pushed_tree.rs
+      - docs/specs/LE-FAST-CHECKS-WALL-BUDGET-REFUSES-A-GREEN-HEAD-ON-A-LOADED-HOST.md
+      - docs/specs/LE-SCRUB-EMAIL-RULE-MATCHES-ESCAPE-SEQUENCES.md
+      - rust/pg-policy/src/main.rs
+      - docs/rust-hooks.md
+    write_set:
+      - rust/pg-policy/src/push_preflight_bound.rs
+      - rust/pg-policy/tests/public_scrub_worktree.rs
+      - rust/pg-policy/tests/push_test_bound.rs
+      - changelog.d/push-hook-test-bound.md
+    exports:
+      - E1 B1 X1 public_scrub_worktree::ignores_cache_and_checks_untracked_files
+      - E2 B2 X2 push_test_bound::hook_times_out_named_stage_and_reaps_children
+      - E2 B2 X3 push_test_bound::hook_skips_tests_after_scrub_failure
+      - E2 B2 X4 push_test_bound::hook_discovers_cargo_or_refuses_before_tests
+    forbid_paths:
+      - tools/new_code_allowlist.txt
+    smoke_checks:
+      - git diff --check
+    check_cmd: 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test public_scrub_worktree --test push_test_bound'
+    window_class: '128k'
+    risk_tags:
+      - live-step
+      - public-contract
+    estimate_tokens: 18000

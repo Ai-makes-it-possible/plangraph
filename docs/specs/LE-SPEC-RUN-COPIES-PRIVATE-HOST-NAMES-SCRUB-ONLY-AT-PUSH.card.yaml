@@ -1,0 +1,44 @@
+project: plangraph
+cards:
+  LE-SPEC-RUN-COPIES-PRIVATE-HOST-NAMES-SCRUB-ONLY-AT-PUSH:
+    outcome: 'Run and record the host-word public scrub before spec design review and before a fast-check receipt can report success.'
+    read_set:
+      - tools/hooks/pre-push
+      - tools/preflight.py
+      - rust/pg-spawnd/src/head_gate.rs
+      - rust/plangraph-cli/src/fast_check_gate.rs
+      - rust/plangraph-cli/src/fast_check_worktree.rs
+      - rust/plangraph-cli/tests/support/fast_check_slot.rs
+      - rust/plangraph-cli/tests/fast_checks.rs
+      - docs/specs/LE-SCRUB-EMAIL-RULE-MATCHES-ESCAPE-SEQUENCES.md
+      - docs/specs/PUSH-HOOK-IGNORED-FILES-TEST-BOUND.md
+      - docs/specs/LE-FAST-CHECKS-WALL-BUDGET-REFUSES-A-GREEN-HEAD-ON-A-LOADED-HOST.md
+      - docs/native-codex-writer.md
+    write_set:
+      - skills/spec-creation/SKILL.md
+      - rust/plangraph-cli/src/spec/mod.rs
+      - rust/plangraph-cli/src/spec/render.rs
+      - rust/plangraph-cli/src/spec/scrub.rs
+      - rust/plangraph-cli/src/fast_checks.rs
+      - rust/plangraph-cli/src/fast_check_lane_gate.rs
+      - rust/plangraph-cli/src/fast_check_scrub.rs
+      - rust/worker-core/src/fast_check_stamp/landing_gate.rs
+      - rust/plangraph-cli/tests/spec_tools.rs
+      - rust/plangraph-cli/tests/fast_checks_public_scrub.rs
+      - rust/plangraph-cli/tests/fast_checks_lane_gate.rs
+      - docs/spec-tools.md
+      - CONTRIBUTING.md
+      - changelog.d/spec-run-public-scrub.md
+    exports:
+      - E1 B1 X1 spec_tools::spec_author_scrubs_exactly_three_files_before_review
+      - E2 B2 X2 fast_checks_public_scrub::host_word_refusal_prevents_green_receipt
+      - E2 B2 X3 fast_checks_lane_gate::lane_scrub_precedes_exact_head_receipt
+    forbid_paths:
+      - tools/new_code_allowlist.txt
+    smoke_checks:
+      - git diff --check
+    check_cmd: 'cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools --test fast_checks_public_scrub --test fast_checks_lane_gate'
+    window_class: '128k'
+    risk_tags:
+      - public-contract
+    estimate_tokens: 24000

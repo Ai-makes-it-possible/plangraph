@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+rust/pg-policy/src/push_preflight_bound.rs	write	yes	E2 B2 R2	new
+rust/pg-policy/tests/public_scrub_worktree.rs	write	yes	E1 B1 X1	new
+rust/pg-policy/tests/push_test_bound.rs	write	yes	E2 B2 X2 X3 X4	new
+changelog.d/push-hook-test-bound.md	write	yes	D3 E2	new
+tools/hooks/pre-push	read	yes	D1 D3 D4 E2	existing
+tools/preflight.py	read	yes	D3	existing
+tools/split/scrub_check.py	read	yes	D2	existing
+rust/worker-core/src/git.rs	read	yes	R1	existing
+rust/worker-core/src/host_command.rs	read	yes	R2	existing
+rust/worker-core/src/cargo_bin.rs	read	yes	R2	existing
+rust/worker-core/src/stall.rs	read	yes	R2	existing
+rust/worker-core/src/stall/deadline.rs	read	yes	R2	existing
+rust/pg-policy/tests/pushed_tree.rs	read	yes	R2	existing
+docs/specs/LE-FAST-CHECKS-WALL-BUDGET-REFUSES-A-GREEN-HEAD-ON-A-LOADED-HOST.md	read	yes	D3	existing
+docs/specs/LE-SCRUB-EMAIL-RULE-MATCHES-ESCAPE-SEQUENCES.md	read	yes	D1 R1	existing
+rust/pg-policy/src/main.rs	read	yes	E2	existing
+docs/rust-hooks.md	read	yes	E2	existing
