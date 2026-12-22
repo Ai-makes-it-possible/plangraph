@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 
 export type ProjectRoute = {
   page: "project"
@@ -28,12 +28,49 @@ function decode(part: string) {
   }
 }
 
+/** The old page's tabs that have a page of their own now; all others are under Projects. */
+const OLD_TABS: Record<string, "now" | "pulls"> = {
+  agents: "now",
+  hosts: "now",
+  pulls: "pulls",
+  "pull-requests": "pulls",
+  deployments: "pulls",
+}
+
+/** A value of an old address; a broken one counts as absent. */
+function oldValue(raw = "") {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return ""
+  }
+}
+
+/** An address the old page wrote (its `page_store.js`): the item, else the project, else the tab's page. */
+function parseOld(text: string): Route {
+  const fields = new Map<string, string>()
+  for (const pair of text.split("&")) {
+    const at = pair.indexOf("=")
+    if (at > 0) fields.set(pair.slice(0, at), pair.slice(at + 1))
+  }
+  const key = oldValue(fields.get("sel"))
+  if (/^[^:]+:./.test(key)) return { page: "item", key }
+  const tab = oldValue(fields.get("pg"))
+  // Which boxes were open says something only about the graph and the table.
+  const drawn = tab === "" || tab === "graph" || tab === "table"
+  const only = (name: string) => {
+    const values = (fields.get(name) ?? "").split(",").map(oldValue).filter(Boolean)
+    const projects = new Set(values.map((value) => value.split("|")[0]!))
+    return projects.size === 1 ? [...projects][0]! : ""
+  }
+  const project = oldValue(fields.get("fp")) || only("fpr") || (drawn && (only("op") || only("oph")))
+  if (project) return projectRoute(project)
+  return { page: Object.hasOwn(OLD_TABS, tab) ? OLD_TABS[tab]! : "projects" }
+}
+
 export function parseHash(hash: string): Route {
   const text = hash.replace(/^#/, "")
-  if (!text.startsWith("/")) {
-    const old = text.split("&").find((field) => field.startsWith("sel="))
-    if (old && old.length > 4) return { page: "item", key: decode(old.slice(4)) }
-  }
+  if (!text.startsWith("/")) return parseOld(text)
   const [path = "", query = ""] = text.replace(/^\//, "").split(/\?(.*)/s)
   const [head, ...rest] = path.split("/")
   if (head === "now") return { page: "now" }
@@ -101,6 +138,17 @@ function subscribe(changed: () => void) {
   return () => removeEventListener("hashchange", changed)
 }
 
+/** Replaces an old page's address by its new form, without a history entry. */
+export function replaceOld(hash: string) {
+  const text = hash.replace(/^#/, "")
+  if (!text || text.startsWith("/")) return
+  const route = parseOld(text)
+  // An item's address becomes its project address once the plan says where the item stands.
+  if (route.page !== "item") redirect(route)
+}
+
 export function useHash(): string {
-  return useSyncExternalStore(subscribe, () => location.hash)
+  const hash = useSyncExternalStore(subscribe, () => location.hash)
+  useEffect(() => replaceOld(hash), [hash])
+  return hash
 }

@@ -1,0 +1,1 @@
+- **WEB-SERVE-FOLDER:** Links to the old page open the matching new view: the item, else the project, else Now (agents, hosts), Pull requests or Projects. The address is replaced by its new form.

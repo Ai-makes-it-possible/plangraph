@@ -1,5 +1,5 @@
-import { describe, expect, test } from "vitest"
-import { hrefOf, parseHash, type Route } from "./route"
+import { afterEach, describe, expect, test, vi } from "vitest"
+import { hrefOf, parseHash, replaceOld, type Route } from "./route"
 
 const project = (over: Partial<Extract<Route, { page: "project" }>> = {}): Route => ({
   page: "project",
@@ -35,5 +35,85 @@ describe("hash addresses", () => {
 
   test("a broken escape does not throw", () => {
     expect(parseHash("#/project/%E0%A4%A")).toEqual(project({ project: "%E0%A4%A" }))
+  })
+})
+
+describe("addresses of the old page", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  test.each([
+    ["graph", "projects"],
+    ["table", "projects"],
+    ["needs", "projects"],
+    ["qa", "projects"],
+    ["activity", "projects"],
+    ["progress", "projects"],
+    ["knowledge", "projects"],
+    ["settings", "projects"],
+    ["hosts", "now"],
+    ["agents", "now"],
+    ["pulls", "pulls"],
+    ["pull-requests", "pulls"],
+    ["deployments", "pulls"],
+  ])("the tab %s opens %s", (tab, page) => {
+    expect(parseHash(`#gc=3&pg=${tab}`)).toEqual({ page })
+  })
+
+  test("the views without a tab name open the projects", () => {
+    for (const hash of ["#v=table", "#n_sort=age", "#t_q=x", "#a_range=24h", "#sb=qa&so=1", "#q=hello&mm=hide"]) {
+      expect(parseHash(hash)).toEqual({ page: "projects" })
+    }
+  })
+
+  test("an item wins over project and tab, whatever stands beside it", () => {
+    const hash = "#gc=3&pg=hosts&v=table&fp=beta&sel=alpha%3AX-1&q=a&fst=open&em=cross"
+    expect(parseHash(hash)).toEqual({ page: "item", key: "alpha:X-1" })
+  })
+
+  test("a named project opens without an item", () => {
+    for (const hash of ["#fp=alpha", "#fpr=alpha&fst=open", "#pg=agents&fpr=alpha", "#op=alpha", "#gc=3&pg=graph&oph=alpha%7Cbuild,alpha%7Ctest", "#v=table&op=alpha"]) {
+      expect(parseHash(hash), hash).toEqual(project())
+    }
+    expect(parseHash("#fp=a%20b")).toEqual(project({ project: "a b" }))
+  })
+
+  test("several projects, or open boxes behind another tab, name none", () => {
+    expect(parseHash("#fpr=alpha,beta")).toEqual({ page: "projects" })
+    expect(parseHash("#op=alpha,beta")).toEqual({ page: "projects" })
+    expect(parseHash("#pg=hosts&op=alpha")).toEqual({ page: "now" })
+    expect(parseHash("#cpr=alpha&cph=alpha%7Cbuild&fph=build")).toEqual({ page: "projects" })
+  })
+
+  test("broken values are ignored and the rest still applies", () => {
+    expect(parseHash("#sel=%ZZ&fp=alpha")).toEqual(project())
+    expect(parseHash("#sel=nothing&pg=hosts")).toEqual({ page: "now" })
+    expect(parseHash("#sel=&fp=%ZZ&fpr=%ZZ,alpha")).toEqual(project())
+    for (const hash of ["#%%%", "#&&==&", "#pg=%ZZ", "#sel", "#=x", "#sel=alpha:", "#nonsense"]) {
+      expect(parseHash(hash), hash).toEqual({ page: "projects" })
+    }
+  })
+
+  test("the address is replaced by the new form without a history entry", () => {
+    const replaceState = vi.fn()
+    const pushState = vi.fn()
+    const dispatch = vi.fn()
+    vi.stubGlobal("history", { state: null, replaceState, pushState })
+    vi.stubGlobal("dispatchEvent", dispatch)
+    vi.stubGlobal("HashChangeEvent", class {})
+    replaceOld("#pg=hosts")
+    expect(replaceState).toHaveBeenCalledWith(null, "", "#/now")
+    replaceOld("#fpr=alpha")
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "#/project/alpha")
+    replaceOld("#nonsense")
+    expect(replaceState).toHaveBeenLastCalledWith(null, "", "#/")
+    expect(pushState).not.toHaveBeenCalled()
+    expect(dispatch).toHaveBeenCalledTimes(3)
+  })
+
+  test("new addresses, the empty one and an item are left alone", () => {
+    const replaceState = vi.fn()
+    vi.stubGlobal("history", { state: null, replaceState })
+    for (const hash of ["", "#", "#/", "#/now", "#/project/alpha?item=X-1", "#sel=alpha%3AX-1"]) replaceOld(hash)
+    expect(replaceState).not.toHaveBeenCalled()
   })
 })
