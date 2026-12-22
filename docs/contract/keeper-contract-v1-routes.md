@@ -47,6 +47,8 @@ server filters spec-blocked lanes before applying `n`. The reason codes are
 `legacy_classification_needed` and `unverified_packet`. Edge reasons include
 `prerequisite` and `state`. Question reasons include the spec-local `id`.
 Text uses `Spec blocked KEY` lines.
+If concurrent definition changes keep adding candidates while spec prerequisites
+are verified, ready returns a retryable `409` conflict.
 
 ### `GET /v1/close_pending`
 Any role. Optional `project` filter. Returns JSON

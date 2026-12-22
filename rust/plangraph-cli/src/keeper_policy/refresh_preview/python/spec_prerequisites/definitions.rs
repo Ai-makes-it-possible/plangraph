@@ -196,6 +196,9 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
                 }
                 for dep in req.difference(&proposed) {
                     if before.contains(dep) && fields.contains_key("depends_on") {
+                        if holder {
+                            return call.forward();
+                        }
                         return refuse(py, "validation", &edges::removal_reason(&key, dep));
                     }
                     deps.push(json!(dep));
@@ -207,6 +210,7 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             }
             call.put("key", &py.text(&key)?)?;
             scope.borrow_mut().touched.insert(key.clone());
+            // Store authorizes holder additions against the complete candidate.
             call.forward()
         })
     })

@@ -130,6 +130,8 @@ struct Prepared {
     pins: BTreeMap<Source, String>,
 }
 
+const PREFLIGHT_BUDGET: Duration = Duration::from_secs(3);
+
 impl Prepared {
     /// Bind preflight evidence to the actual definition seen in the Store callback.
     fn policy(&self, key: &str, link: Option<&str>) -> Policy {
@@ -183,19 +185,29 @@ fn source<'py>(py: &'py Python, git: &Object<'py>, project: &str) -> Result<Opti
 
 /// Pin each repository/ref once and share object inventories across all requested keys.
 fn prepare<'py>(py: &'py Python, store: &Object<'py>, keys: &BTreeSet<String>) -> Result<Prepared> {
+    prepare_before(py, store, keys, Instant::now() + PREFLIGHT_BUDGET)
+}
+
+/// Use the same deadline across preflights when readiness has to rank again.
+fn prepare_before<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    keys: &BTreeSet<String>,
+    deadline: Instant,
+) -> Result<Prepared> {
     if keys.is_empty() {
         return Ok(Prepared::default());
     }
     let git = store.method("_adapter", &[&py.text("git")?])?;
     let timing = py.module("plangraph.keeper.timing")?;
     let outside = timing.method("outside_request_lock", &[])?;
-    let deadline = Instant::now() + Duration::from_secs(3);
     let projects: BTreeSet<_> = keys
         .iter()
         .filter_map(|key| key.split_once(':').map(|p| p.0))
         .collect();
     py.with(&outside, |_| {
-        let budget = timing.method("io_budget", &[&py.int(3)?])?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let budget = timing.method("io_budget", &[&py.json(&remaining.as_secs_f64())?])?;
         py.with(&budget, |_| {
             let sources = projects
                 .into_iter()
@@ -330,16 +342,20 @@ impl Python {
         let builtins = self.module("builtins")?;
         let store_class = self.module("plangraph.keeper.store")?.attr("Store")?;
         let store = store_class.attr("__new__")?.call(&[&store_class], &[])?;
-        let descriptor = || -> Result<u64> {
+        let descriptor = || -> Result<Object<'_>> {
             let dict = store_class.attr("__dict__")?;
-            let hook = dict.method("__getitem__", &[&self.text("_create")?])?;
-            builtins.method("id", &[&hook])?.decode_json()
+            dict.method("__getitem__", &[&self.text("_create")?])
         };
         self.bind_spec_prerequisites(&store)?;
         let installed = descriptor()?;
+        let partial = self.module("functools")?.attr("partialmethod")?;
+        assert!(builtins
+            .method("isinstance", &[&installed, &partial])?
+            .truth()?);
         self.bind_spec_prerequisites(&store)?;
-        assert_eq!(descriptor()?, installed);
+        assert_eq!(descriptor()?.value, installed.value);
 
+        readiness::check_ready_races(self, namespace)?;
         let view = namespace.call(&[], &[])?;
         self.bind_spec_prerequisites(&view)?;
         let failing_git = namespace.call(&[], &[("repo_path", &builtins.attr("int")?)])?;

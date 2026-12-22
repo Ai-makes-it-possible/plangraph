@@ -33,7 +33,7 @@ pub(super) fn required<'py>(
     Ok(Ok(canonical))
 }
 
-/// Run Store authorization before inspecting spec dependencies for a definition edit.
+/// Check edit authority and the holder's live lease before evaluating spec dependencies.
 pub(super) fn authorize_edit<'py>(
     call: &Bound<'py>,
     store: &Object<'py>,
@@ -56,11 +56,6 @@ pub(super) fn authorize_edit<'py>(
     if holder {
         if !check(store, "_require_project", &[principal, &project])?
             || !check(store, "_operator_dep_lease", &[&current, &call.get("now")?])?
-            || !check(
-                store,
-                "_operator_dep_addition",
-                &[&current, &py.json(&fields["depends_on"])?],
-            )?
         {
             return Ok(None);
         }

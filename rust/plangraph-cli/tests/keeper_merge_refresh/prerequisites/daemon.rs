@@ -4,10 +4,10 @@ use pg_worker_core::test_process::{self, Child, Streams};
 use postgres::{Client as Db, NoTls};
 use serde_json::{json, Value};
 use std::{
+    ffi::OsStr,
     fs,
-    io::Write,
+    io::{self, Write},
     net::TcpListener,
-    os::unix::fs::OpenOptionsExt,
     path::Path,
     process::{Command, Output},
     time::{Duration, Instant},
@@ -18,11 +18,12 @@ pub(super) struct Keeper {
     _daemon: Child,
     pub(super) admin: Db,
     schema: String,
-    _postgres: keeper_postgres::KeeperCommand,
+    postgres: keeper_postgres::KeeperCommand,
     dir: tempfile::TempDir,
     base: String,
     token: String,
     restricted: String,
+    holder: String,
     client: Agent,
 }
 
@@ -35,10 +36,9 @@ impl Keeper {
     /// Start with a configured ref that may point to an annotated tag.
     pub(super) fn start_at(repo: &Path, reference: &str) -> Option<Self> {
         let postgres = keeper_postgres::command()?;
-        let envs = postgres.get_envs().collect::<Vec<_>>();
-        let dsn = envs
-            .iter()
-            .find_map(|(key, value)| (*key == "PG_DSN").then_some(*value).flatten())
+        let dsn = postgres
+            .get_envs()
+            .find_map(|(key, value)| (key == "PG_DSN").then_some(value).flatten())
             .unwrap();
         let mut random = [0; 8];
         getrandom::fill(&mut random).unwrap();
@@ -47,12 +47,8 @@ impl Keeper {
         let config = dir.path().join("keeper.json");
         keeper_config(&config, repo, &schema, reference, 0);
         let admin_cli = |args: &[&str]| {
-            let mut command = Command::new(postgres.get_program());
+            let mut command = fixture_command(&postgres, postgres.get_program());
             command
-                .envs(
-                    envs.iter()
-                        .filter_map(|(key, value)| value.map(|v| (key, v))),
-                )
                 .args(["-m", "plangraph.keeper.cli", "--config"])
                 .arg(&config)
                 .arg("admin")
@@ -73,16 +69,20 @@ impl Keeper {
             "--projects",
             "other",
         ]));
+        let holder = mint(admin_cli(&[
+            "add-principal",
+            "fixture-holder",
+            "--role",
+            "l1",
+            "--projects",
+            "demo",
+        ]));
         let mut admin = Db::connect(dsn.to_str().unwrap(), NoTls).unwrap();
         admin
             .batch_execute(&format!("SET search_path TO {schema}"))
             .unwrap();
-        let mut daemon = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        let mut daemon = fixture_command(&postgres, env!("CARGO_BIN_EXE_plangraph").as_ref());
         daemon
-            .envs(
-                envs.iter()
-                    .filter_map(|(key, value)| value.map(|v| (key, v))),
-            )
             .env("PLANGRAPH_ENV_FILE", dir.path().join("fixture.env"))
             .args(["keeper-policy", "serve-merge-refresh", "--config"])
             .arg(&config)
@@ -90,34 +90,30 @@ impl Keeper {
             .arg(dir.path().join("cursors.json"))
             .arg("--python")
             .arg(postgres.get_program());
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        keeper_config(&config, repo, &schema, reference, port);
-        drop(listener);
-        let daemon = test_process::start(&daemon, Streams::Live).unwrap();
-        let mut keeper = Self {
+        let client: Agent = Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build()
+            .into();
+        let configure = |port| keeper_config(&config, repo, &schema, reference, port);
+        let (daemon, base) =
+            start_daemon(&daemon, configure, &client, &token).unwrap_or_else(|err| {
+                let _ = admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"));
+                panic!("native Keeper start failed: {err}");
+            });
+        Some(Self {
             _daemon: daemon,
             admin,
             schema,
-            _postgres: postgres,
+            postgres,
             dir,
-            base: format!("http://127.0.0.1:{port}"),
+            base,
             token,
             restricted,
-            client: Agent::config_builder()
-                .proxy(None)
-                .http_status_as_error(false)
-                .timeout_global(Some(Duration::from_secs(10)))
-                .build()
-                .into(),
-        };
-        wait_for_keeper(
-            &mut keeper._daemon,
-            &keeper.client,
-            &keeper.base,
-            &keeper.token,
-        );
-        Some(keeper)
+            holder,
+            client,
+        })
     }
 
     /// Make an authenticated request and retain the actual HTTP status and body.
@@ -128,12 +124,29 @@ impl Keeper {
         receipt: Option<&str>,
         restricted: bool,
     ) -> Response<Body> {
-        let url = format!("{}/v1/{path}", self.base);
         let token = if restricted {
             &self.restricted
         } else {
             &self.token
         };
+        self.call_as(path, body, receipt, token)
+    }
+
+    /// Edit dependencies using the scoped non-router lease holder.
+    pub(super) fn edit_as_holder(&self, key: &str, deps: Value) -> Response<Body> {
+        let body = json!({"key":key,"fields":{"depends_on":deps}});
+        self.call_as("edit_definition", Some(&body), None, &self.holder)
+    }
+
+    /// Send an authenticated fixture request with the selected credential.
+    fn call_as(
+        &self,
+        path: &str,
+        body: Option<&Value>,
+        receipt: Option<&str>,
+        token: &str,
+    ) -> Response<Body> {
+        let url = format!("{}/v1/{path}", self.base);
         let auth = format!("Bearer {token}");
         if let Some(body) = body {
             let request = self.client.post(&url).header("Authorization", &auth);
@@ -187,23 +200,17 @@ impl Keeper {
 
     /// Run the native definition CLI preview with the fixture credential.
     pub(super) fn preview(&self, row: Value) {
-        let definition = self.dir.path().join("definition.json");
-        fs::write(&definition, json!({"items":[row]}).to_string()).unwrap();
-        let token = self.dir.path().join("token");
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&token)
-            .unwrap();
-        writeln!(file, "{}", self.token).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        let mut definition = tempfile::NamedTempFile::new_in(self.dir.path()).unwrap();
+        serde_json::to_writer(&mut definition, &json!({"items":[row]})).unwrap();
+        let mut token = tempfile::NamedTempFile::new_in(self.dir.path()).unwrap();
+        writeln!(token, "{}", self.token).unwrap();
+        let out = fixture_command(&self.postgres, env!("CARGO_BIN_EXE_plangraph").as_ref())
             .env("PLANGRAPH_ENV_FILE", self.dir.path().join("fixture.env"))
             .env("PG_URL", &self.base)
-            .env("PG_TOKEN_FILE", token)
+            .env("PG_TOKEN_FILE", token.path())
             .env("NO_PROXY", "*")
             .args(["keeper", "define", "--check", "--file"])
-            .arg(definition)
+            .arg(definition.path())
             .output()
             .unwrap();
         assert!(
@@ -212,6 +219,56 @@ impl Keeper {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+/// Carry both explicit values and removals to every subprocess using the fixture.
+fn fixture_command(fixture: &Command, program: &OsStr) -> Command {
+    let mut command = Command::new(program);
+    for (key, value) in fixture.get_envs() {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+    command
+}
+
+/// Ensure child construction retains both fixture exports and sanitization.
+#[test]
+fn fixture_command_carries_environment_removals() {
+    let mut fixture = Command::new("fixture");
+    fixture.env("PG_KEEPER_BACKEND", "postgres");
+    fixture.env_remove("PYTHONHOME");
+    let command = fixture_command(&fixture, "child".as_ref());
+    let entries: Vec<_> = command.get_envs().collect();
+    assert!(entries.contains(&("PG_KEEPER_BACKEND".as_ref(), Some("postgres".as_ref()))));
+    assert!(entries.contains(&("PYTHONHOME".as_ref(), None)));
+}
+
+/// Retry early daemon exit on a fresh port within one startup deadline.
+fn start_daemon(
+    command: &Command,
+    configure: impl Fn(u16),
+    client: &Agent,
+    token: &str,
+) -> io::Result<(Child, String)> {
+    let deadline = Instant::now() + Duration::from_secs(25);
+    for _ in 0..3 {
+        test_process::checkpoint(deadline)?;
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let port = listener.local_addr()?.port();
+        configure(port);
+        drop(listener);
+        let mut daemon = test_process::start(command, Streams::Live)?;
+        let base = format!("http://127.0.0.1:{port}");
+        if wait_for_keeper(&mut daemon, client, &base, token, deadline)? {
+            return Ok((daemon, base));
+        }
+        daemon.stop()?;
+    }
+    Err(io::Error::other(
+        "native Keeper exited during each startup attempt",
+    ))
 }
 
 impl Drop for Keeper {
@@ -246,17 +303,17 @@ fn keeper_config(config: &Path, repo: &Path, schema: &str, reference: &str, port
 
 /// Wait for the native callback to appear on the authenticated ready route.
 fn wait_for_keeper(
-    daemon: &mut pg_worker_core::test_process::Child,
-    client: &ureq::Agent,
+    daemon: &mut Child,
+    client: &Agent,
     base: &str,
     token: &str,
-) {
-    use pg_worker_core::test_process;
-    use std::time::{Duration, Instant};
-    let deadline = Instant::now() + Duration::from_secs(25);
+    deadline: Instant,
+) -> io::Result<bool> {
     loop {
-        test_process::checkpoint(deadline).expect("native Keeper did not become ready");
-        assert!(!daemon.exited().unwrap(), "native Keeper exited at startup");
+        test_process::checkpoint(deadline)?;
+        if daemon.exited()? {
+            return Ok(false);
+        }
         if let Ok(mut reply) = client
             .get(format!("{}/v1/ready?fmt=json", base))
             .header("Authorization", format!("Bearer {}", token))
@@ -268,7 +325,7 @@ fn wait_for_keeper(
                     .read_json::<Value>()
                     .is_ok_and(|body| body.get("spec_blocked").is_some())
             {
-                return;
+                return Ok(!daemon.exited()?);
             }
         }
         std::thread::sleep(Duration::from_millis(25));

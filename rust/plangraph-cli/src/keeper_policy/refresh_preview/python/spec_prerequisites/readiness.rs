@@ -2,11 +2,14 @@
 
 use super::definitions::qualified;
 use super::{
-    callback, kw_method, lookup, prepare, resolve, Bound, MethodDef, Object, Policy, Python, Raw,
-    Result,
+    callback, kw_method, lookup, prepare_before, refuse, resolve, Bound, MethodDef, Object, Policy,
+    Python, Raw, Result, PREFLIGHT_BUDGET,
 };
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 static GROUPS: MethodDef = kw_method(c"native_spec_ready_groups", groups);
 static TEXT: MethodDef = kw_method(c"native_spec_ready_text", text);
@@ -25,7 +28,7 @@ unsafe extern "C" fn groups(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         let project: Option<String> = call.get("project")?.decode_json()?;
         let owner: Option<String> = call.get("owner")?.decode_json()?;
         let candidates: Vec<Value> = store.method("_all_items", &[])?.decode_json()?;
-        let keys = candidates
+        let mut keys: BTreeSet<_> = candidates
             .iter()
             .filter(|row| {
                 row["state"] == "open"
@@ -39,19 +42,40 @@ unsafe extern "C" fn groups(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             .filter_map(lane_key)
             .map(str::to_owned)
             .collect();
-        // Preflight may release the writer lock. Read the ranked rows, states, and
-        // aliases only after it returns, so they all describe the same graph.
-        let prepared = prepare(py, &store, &keys)?;
-        let current = prepared.pins_current();
-        let Some(base) = call.forward()? else {
-            return Ok(None);
+        let deadline = Instant::now() + PREFLIGHT_BUDGET;
+        let mut retried = false;
+        let (prepared, base, items) = loop {
+            let prepared = prepare_before(py, &store, &keys, deadline)?;
+            let Some(base) = call.forward()? else {
+                return Ok(None);
+            };
+            let items: Vec<Value> = lookup(py, &base, "items")?.decode_json()?;
+            let missing: Vec<_> = items
+                .iter()
+                .filter_map(lane_key)
+                .filter(|key| !prepared.policies.contains_key(*key))
+                .collect();
+            if missing.is_empty() {
+                break (prepared, base, items);
+            }
+            // A writer can expose more lanes while preflight has released the lock.
+            // Re-rank after covering them so the edges and aliases match the ranked view.
+            if retried || Instant::now() >= deadline {
+                return refuse(
+                    py,
+                    "conflict",
+                    "ready candidates changed during spec preflight; retry ready",
+                );
+            }
+            keys.extend(missing.into_iter().map(str::to_owned));
+            retried = true;
         };
-        let items: Vec<Value> = lookup(py, &base, "items")?.decode_json()?;
         let graph: Vec<Value> = store.method("_all_items", &[])?.decode_json()?;
         let states = graph
             .iter()
             .filter_map(|row| Some((row["key"].as_str()?, row["state"].as_str()?)))
             .collect::<BTreeMap<_, _>>();
+        let current = prepared.pins_current();
         let mut blocked = Vec::new();
         let mut eligible = Vec::new();
         for row in items {
@@ -215,4 +239,108 @@ fn reasons<'py>(
         reasons.push(json!({"code": "held_at_dispatch"}));
     }
     Ok(reasons)
+}
+
+/// Exercise the actual ready callback with a late lane and a ref advanced by ranking.
+#[cfg(test)]
+pub(super) fn check_ready_races(py: &Python, namespace: &Object<'_>) -> Result<()> {
+    use super::super::batch::{invoke, method};
+    use pg_worker_core::git_test_support;
+
+    /// Return the ranked projection after applying an optional ref update.
+    unsafe extern "C" fn rank(payload: Raw, args: Raw) -> Raw {
+        invoke(payload, args, |_, payload, _| {
+            let update: Option<(String, String)> = payload.tuple_at(1)?.decode_json()?;
+            if let Some((path, commit)) = update {
+                std::fs::write(path, format!("{commit}\n")).unwrap();
+            }
+            Ok(Some(payload.tuple_at(0)?))
+        })
+    }
+
+    static RANK: MethodDef = method(c"fixture_spec_ready_rank", rank);
+    let root = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = git_test_support::command(root.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-qb", "main"]);
+    git(&["commit", "--allow-empty", "-qm", "first"]);
+    let first = git(&["rev-parse", "HEAD"]);
+    git(&["commit", "--allow-empty", "-qm", "second"]);
+    let second = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/heads/main", &first]);
+
+    let builtins = py.module("builtins")?;
+    let iterator = py.module("itertools")?;
+    let partial = py.module("functools")?.attr("partial")?;
+    let mixin = py
+        .module("plangraph.keeper.store_context")?
+        .attr("ContextMixin")?;
+    let signature = py
+        .module("inspect")?
+        .method("signature", &[&mixin.attr("_ready_groups")?])?;
+    let git = py
+        .module("plangraph.keeper.evidence_git")?
+        .attr("GitAdapter")?
+        .call(
+            &[&py.json(&json!({"demo": {"path":root.path(),"ref":"refs/heads/main"}}))?],
+            &[],
+        )?;
+    let cache = py.dict()?;
+    let cache_key = py.arguments(&[&py.json(&root.path())?, &py.text("refs/heads/main")?])?;
+    let clock = py.module("time")?.method("monotonic", &[])?;
+    let cached = py.arguments(&[
+        &clock,
+        &py.json(&json!({"ref":"refs/heads/main","origin_stale":false}))?,
+    ])?;
+    cache.method("__setitem__", &[&cache_key, &cached])?;
+    git.set("_context_work_index", &cache)?;
+    let none = builtins.attr("None")?;
+    let row = json!({"key":"demo:LANE","project":"demo","state":"open","kind":"lane"});
+    let graph = py.json(&json!([row]))?;
+    let run = |late| -> Result<Value> {
+        let adapter = py.dict()?;
+        adapter.method(
+            "__setitem__",
+            &[&py.text("git")?, if late { &none } else { &git }],
+        )?;
+        let head = if late {
+            py.json(&json!([[]]))?
+        } else {
+            py.json(&json!([]))?
+        };
+        let rows = iterator.method("chain", &[&head, &iterator.method("repeat", &[&graph])?])?;
+        let all_items = partial.call(&[&builtins.attr("next")?, &rows], &[])?;
+        let store = namespace.call(
+            &[],
+            &[
+                ("_adapter", &adapter.attr("get")?),
+                ("_all_items", &all_items),
+            ],
+        )?;
+        let update = (!late).then(|| (root.path().join(".git/refs/heads/main"), &second));
+        let base = py.json(&json!({"items":[row]}))?;
+        let original = py.scoped_callable(&RANK, &py.arguments(&[&base, &py.json(&update)?])?)?;
+        let group = py.scoped_callable(&GROUPS, &py.arguments(&[&original, &signature])?)?;
+        group.call(&[&store], &[])?.decode_json()
+    };
+    let late = run(true)?;
+    let moved = run(false)?;
+    assert_eq!(
+        (late, moved),
+        (
+            json!({"items":[row],"spec_blocked":[]}),
+            json!({"items":[],"spec_blocked":[{"key":"demo:LANE","reasons":[{"code":"unverified_packet"}]}]})
+        )
+    );
+    Ok(())
 }

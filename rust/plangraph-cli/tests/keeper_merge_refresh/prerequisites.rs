@@ -23,6 +23,7 @@ fn definition_materializes_spec_edges() {
         ("CANCELLED", vec!["demo:STOPPED"]),
         ("SCOPED", vec!["other:ONLY"]),
         ("EDIT", vec!["demo:DEP"]),
+        ("HOLDER", vec!["demo:HUMAN"]),
         ("CYCLE", vec!["demo:CYCLE-DEP"]),
         ("CAP", vec!["demo:DEP"]),
         ("FALSE", vec!["demo:DEP"]),
@@ -36,7 +37,7 @@ fn definition_materializes_spec_edges() {
     git(root, &["add", "docs"]);
     git(root, &["commit", "-qm", "spec prerequisites"]);
     git(root, &["tag", "-am", "reviewed spec", "reviewed-spec"]);
-    let Some(keeper) = Keeper::start_at(root, "refs/tags/reviewed-spec") else {
+    let Some(mut keeper) = Keeper::start_at(root, "refs/tags/reviewed-spec") else {
         return;
     };
     let mut old = lane("OLD");
@@ -57,6 +58,7 @@ fn definition_materializes_spec_edges() {
     let before = keeper.snapshot();
     let mut work = lane("WORK");
     work["depends_on"] = json!(["MANUAL", "DEP", "demo:DEP", "other:OLD", "demo:OLD"]);
+    keeper.preview(work.clone());
     keeper.preview(work.clone());
     assert_eq!(keeper.snapshot()["head_seq"], before["head_seq"]);
     keeper.json("create_items", Some(json!({"items":[work]})));
@@ -182,6 +184,38 @@ fn definition_materializes_spec_edges() {
         json!(["demo:DEP", "demo:MANUAL"])
     );
     assert!(row(&snapshot, "demo:EDIT")["epoch"].as_u64().unwrap() > claim_epoch);
+
+    let mut human = lane("HUMAN");
+    human["kind"] = json!("operator_task");
+    let mut holder = lane("HOLDER");
+    holder["state"] = json!("claimed");
+    holder["owner"] = json!("fixture-holder");
+    holder["depends_on"] = json!(["MANUAL"]);
+    keeper.json("import_items", Some(json!({"items":[human,holder]})));
+    keeper
+        .admin
+        .execute(
+            "UPDATE items SET lease_until='2099-01-01T00:00:00Z' WHERE key='demo:HOLDER'",
+            &[],
+        )
+        .unwrap();
+    let mut reply = keeper.edit_as_holder("demo:HOLDER", json!(["MANUAL"]));
+    assert!(
+        reply.status().is_success(),
+        "{:?}",
+        reply.body_mut().read_to_string()
+    );
+    assert_eq!(
+        row(&keeper.snapshot(), "demo:HOLDER")["depends_on"],
+        json!(["demo:HUMAN", "demo:MANUAL"])
+    );
+    let mut reply = keeper.edit_as_holder("demo:HOLDER", json!(["HUMAN"]));
+    assert_eq!(reply.status().as_u16(), 403);
+    assert!(reply
+        .body_mut()
+        .read_to_string()
+        .unwrap()
+        .contains("additions only"));
 
     let mut cycle_dep = lane("CYCLE-DEP");
     cycle_dep["depends_on"] = json!(["CYCLE"]);
