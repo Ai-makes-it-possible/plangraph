@@ -1,0 +1,56 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/host_sync_release/process_reader.rs	write	yes	E1 E2 E3	changed file, Initialize the optional Keeper receipt field in the reader fixture
+rust/plangraph-cli/src/host_sync_release/rollout_config.rs	write	yes	E1 E2 E3	changed file, Read scoped live incident target and quiet budget
+rust/plangraph-cli/src/host_sync.rs	write	yes	E1 E2 E3	changed file, Document the added Keeper admission on the existing verbs
+rust/plangraph-cli/src/host_sync_release.rs	write	yes	E1 E2 E3	changed file, Register the Keeper rollout module alongside the shared planner
+rust/plangraph-cli/src/host_sync_release/restart_plan.rs	write	yes	E1 E2 E3	changed file, Share typed planning and apply with the manual command and block unsafe Keeper input
+rust/plangraph-cli/src/host_sync_release/keeper_activation.rs	write	yes	E1 E2 E3	new file, Resolve role, live schema, candidate change, service identity and live readback
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	yes	E1 E2 E3	changed file, Call Keeper plan and apply within journaled activation before final readback
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	yes	E1 E2 E3	changed file, Gate held releases and handle quiet deferrals before success publication
+rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	write	yes	E1 E2 E3	changed file, Journal mirror, attempt and previous Keeper release recovery
+rust/plangraph-cli/src/host_sync_release/rollout_mirrors.rs	write	yes	E1 E2 E3	changed file, Use the existing mirror validation and advance in Keeper activation
+rust/plangraph-cli/src/host_sync_release/readback.rs	write	yes	E1 E2 E3	changed file, Expose live Keeper activation disposition in the release receipt
+rust/plangraph-cli/src/deploy_manifest/stamp.rs	write	yes	E1 E2 E3	changed file, Extend the release receipt compatibly
+rust/plangraph-cli/src/host_sync_release/publication.rs	write	yes	E1 E2 E3	changed file, Initialize optional Keeper receipt field in staged artifact publication
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E1 E2 E3	changed file, Initialize native quiet protocol for the Keeper daemon
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named.rs	write	yes	E1 E2 E3	changed file, Fence named merge-close admission for the full pass
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1 E2 E3	changed file, Bind the native write admission guard to the existing request call
+rust/plangraph-cli/src/keeper_quiet.rs	write	yes	E1 E2 E3	new file, Share host-local quiescence guard and live capability fencing
+rust/plangraph-cli/src/lib.rs	write	yes	E1 E2 E3	changed file, Declare shared Keeper quiescence module
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	yes	E1 E2 E3	changed file, Register Keeper rollout fixture
+rust/plangraph-cli/tests/host_sync_rollout/keeper_restart.rs	write	yes	X1 X2 X3	new file, new keeper_release_restarts_once_and_reads_live_artifact, new keeper_restart_holds_schema_busy_and_unchanged_cases, new keeper_readback_failure_restores_release_and_records_one_incident
+rust/plangraph-cli/tests/host_sync_release/restart_plan.rs	write	yes	X4	changed file, new keeper_inventory_cannot_bypass_rollout_restart_guards
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	yes	X5	changed file, new keeper_quiet_guard_fences_active_and_new_mutations
+docs/keeper-operations.md	write	yes	E1 E2 E3	changed file, Describe restart, quiet holds, schema equality, rollback and receipt
+docs/host-tools.md	write	yes	E1 E2 E3	changed file, Describe installed artifact publication and Keeper readback
+deploy/systemd/README.md	write	yes	E1 E2 E3	changed file, Describe host-sync Keeper behavior for existing units
+capabilities.toml	write	yes	E1 E2 E3	changed file, Register Keeper restart behavior through host-sync
+changelog.d/keeper-release-restart.md	write	yes	E1 E2 E3	new file, Record activation and recovery
+docs-map.d/<keeper-activation>.map	write	yes	E1 E2 E3	new file, Map rust/plangraph-cli/src/host_sync_release/keeper_activation.rs to docs/keeper-operations.md
+docs-map.d/<keeper-quiet>.map	write	yes	E1 E2 E3	new file, Map rust/plangraph-cli/src/keeper_quiet.rs to docs/keeper-operations.md
+rust/plangraph-cli/src/host_sync_release/refresh_main.rs	write	yes	E1 E2 E3	changed file, Adapt the manual refresh caller to the shared installer hook without enabling restart
+rust/plangraph-cli/tests/host_sync_release.rs	write	yes	E1 E2 E3	changed file, Expose reusable verified install fixture to the restart-plan child module
+rust/plangraph-cli/src/ci_watch/keeper.rs	read	yes	E1 E2 E3	Base reference
+rust/plangraph-cli/src/ci_watch/keeper/incident.rs	read	yes	E1 E2 E3	Base reference
+src/plangraph/keeper/store_cards.py	read	yes	E1 E2 E3	Base reference
+rust/plangraph-cli/src/host_sync_release/build.rs	read	yes	E1 E2 E3	Base reference
+deploy/systemd/plangraph-host-sync.service	read	yes	E1 E2 E3	Base reference
+deploy/systemd/plangraph-keeper.service	read	yes	E1 E2 E3	Base reference
+deploy/systemd/pg-merge-close.service	read	yes	E1 E2 E3	Base reference
+deploy/manifest.toml	read	yes	E1 E2 E3	Base reference
+rust/plangraph-cli/src/host_sync_release/unit_plan.rs	read	yes	E1 E2 E3	Base reference
+rust/plangraph-cli/src/host_sync_release/refresh_main.rs	read	yes	E1 E2 E3	Base reference
+rust/plangraph-cli/src/keeper_deploy.rs	read	yes	E1 E2 E3	Base reference
+rust/plangraph-cli/src/keeper_restart.rs	read	yes	E1 E2 E3	Base reference
+rust/plangraph-cli/src/land/keeper_schema.rs	read	yes	E1 E2 E3	Base reference
+rust/plangraph-cli/src/deploy_manifest/systemd.rs	read	yes	E1 E2 E3	Base reference
+rust/plangraph-cli/src/deploy_manifest/roles.rs	read	yes	E1 E2 E3	Base reference
+rust/plangraph-cli/src/oversight/release.rs	read	yes	E1 E2 E3	Base reference
+src/plangraph/keeper/api.py	read	yes	E1 E2 E3	Base reference
+src/plangraph/keeper/api_routes.py	read	yes	E1 E2 E3	Base reference
+src/plangraph/keeper/daemon.py	read	yes	E1 E2 E3	Base reference
+src/plangraph/keeper/db_pg.py	read	yes	E1 E2 E3	Base reference
+docs/specs/HOST-UNITS-ON-CURRENT.md	read	yes	E1 E2 E3	Base reference
+docs/specs/KEEPER-TIMERS-WAIT-FOR-RESTART-REFRESH.md	read	yes	E1 E2 E3	Base reference
+docs/specs/LE-HOST-SYNC-ROLLBACK-ON-TRANSIENT-UNIT-FAILURE.md	read	yes	E1 E2 E3	Base reference
+CONTRIBUTING.md	read	yes	E1 E2 E3	Base reference

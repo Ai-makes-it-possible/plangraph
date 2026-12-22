@@ -2,34 +2,73 @@
   "project": "plangraph",
   "cards": {
     "LEG-STATE-REPROBED-SO-NO-LEG-STAYS-DOWN-ON-OLD-EVIDENCE": {
-      "outcome": "Expire stale leg observations and verify eligible legs across all supported harnesses through the scheduled and on-demand probe paths.",
+      "outcome": "Replace stale leg availability with a fresh probe through scheduled and on-demand paths.",
       "read_set": [
-        "src/plangraph/routing_support/liveness.py",
-        "src/plangraph/spawner/leg_state.py",
+        "rust/test_support/python.rs",
+        "rust/pg-spawnd/tests/review_route_policy.rs",
         "src/plangraph/planner/legs.py",
+        "src/plangraph/planner/routing.py",
+        "src/plangraph/routing_support/clients.py",
+        "src/plangraph/routing_support/liveness.py",
+        "src/plangraph/routing_support/quota_snapshots.py",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/spawner/cli.py",
+        "src/plangraph/spawner/doctor.py",
+        "src/plangraph/spawner/mcp.py",
+        "src/plangraph/spawner/resolver.py",
+        "src/plangraph/spawner/target.py",
         "deploy/systemd/plangraph-review-probe.timer",
-        "rust/pg-spawnd/src/leg_ref.rs"
+        "rust/worker-core/src/host_command.rs",
+        "rust/worker-core/src/lockfile.rs",
+        "docs/specs/HARNESS-HEALTH-CHECKED-ON-EVERY-HOST.md",
+        "docs/specs/AGY-ARGON-LEGS-OUT-OF-THE-REVIEW-ORDER.md",
+        "CONTRIBUTING.md"
       ],
       "write_set": [
+        "docs/SPAWNER.md",
         "rust/plangraph-cli/src/routing_policy.rs",
         "rust/plangraph-cli/src/routing_policy/leg_liveness.rs",
+        "rust/plangraph-cli/src/routing_policy/leg_liveness_attempt.rs",
+        "rust/plangraph-cli/src/routing_policy/leg_liveness_acp.rs",
         "src/plangraph/routing_support/leg_state.py",
+        "src/plangraph/routing_support/leg_state_flag.py",
         "src/plangraph/spawner/leg_probe.py",
+        "src/plangraph/spawner/runner.py",
+        "src/plangraph/spawner/launch_spec.py",
         "deploy/systemd/plangraph-review-probe.service",
-        "rust/plangraph-cli/tests/routing_policy.rs",
-        "rust/pg-spawnd/tests/probe_cli.rs"
+        "rust/pg-spawnd/tests/review_probe_path.rs",
+        "rust/pg-spawnd/tests/review_probe_path/liveness.rs",
+        "docs/routing.md",
+        "docs/spawner-leg-state.md",
+        "capabilities.toml",
+        "changelog.d/leg-expiry-reprobe.md",
+        "docs-map.d/<leg-liveness>.map",
+        "docs-map.d/<leg-liveness-attempt>.map",
+        "docs-map.d/<leg-liveness-acp>.map",
+        "docs-map.d/<leg-liveness-tests>.map",
+        "src/plangraph/spawner/service.py"
       ],
       "exports": [
-        "routing-policy leg-liveness",
-        "routing-policy leg-probe-disposition",
-        "leg_events"
+        "plangraph routing-policy leg-liveness",
+        "leg_events",
+        "reprobe",
+        "leg_state_reason",
+        "probe_age_seconds"
       ],
       "forbid_paths": [
-        "CHANGELOG.md",
-        "tools/new_code_allowlist.txt"
+        ".github/",
+        "tools/new_code_allowlist.txt",
+        "deploy/systemd/plangraph-review-probe.timer"
       ],
-      "smoke_checks": [],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test routing_policy && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test probe_cli",
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      # X1 new expired_gateway_leg_forces_fresh_review_probe in rust/pg-spawnd/tests/review_probe_path/liveness.rs
+      # X2 new scheduled_service_probes_registered_profiles in rust/pg-spawnd/tests/review_probe_path/liveness.rs
+      # X3 new route_retains_fresh_provider_booking in rust/pg-spawnd/tests/review_probe_path/liveness.rs
+      # X4 new parallel_routes_share_due_probe in rust/pg-spawnd/tests/review_probe_path/liveness.rs
+      "check_cmd": "cargo build --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_probe_path",
+      "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
         "public-contract",

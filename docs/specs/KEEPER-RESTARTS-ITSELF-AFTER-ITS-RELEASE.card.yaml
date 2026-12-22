@@ -1,0 +1,99 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-RESTARTS-ITSELF-AFTER-ITS-RELEASE": {
+      "outcome": "Restart and verify Keeper during eligible host-sync activation through the existing restart path.",
+      "read_set": [
+        "rust/plangraph-cli/src/ci_watch/keeper.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper/incident.rs",
+        "src/plangraph/keeper/store_cards.py",
+        "rust/plangraph-cli/src/host_sync_release/build.rs",
+        "deploy/systemd/plangraph-host-sync.service",
+        "deploy/systemd/plangraph-keeper.service",
+        "deploy/systemd/pg-merge-close.service",
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/host_sync_release/unit_plan.rs",
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/plangraph-cli/src/keeper_deploy.rs",
+        "rust/plangraph-cli/src/keeper_restart.rs",
+        "rust/plangraph-cli/src/land/keeper_schema.rs",
+        "rust/plangraph-cli/src/deploy_manifest/systemd.rs",
+        "rust/plangraph-cli/src/deploy_manifest/roles.rs",
+        "rust/plangraph-cli/src/oversight/release.rs",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/daemon.py",
+        "src/plangraph/keeper/db_pg.py",
+        "docs/specs/HOST-UNITS-ON-CURRENT.md",
+        "docs/specs/KEEPER-TIMERS-WAIT-FOR-RESTART-REFRESH.md",
+        "docs/specs/LE-HOST-SYNC-ROLLBACK-ON-TRANSIENT-UNIT-FAILURE.md",
+        "CONTRIBUTING.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release/process_reader.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_config.rs",
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/restart_plan.rs",
+        "rust/plangraph-cli/src/host_sync_release/keeper_activation.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_mirrors.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
+        "rust/plangraph-cli/src/host_sync_release/publication.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_quiet.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/keeper_restart.rs",
+        "rust/plangraph-cli/tests/host_sync_release/restart_plan.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs",
+        "docs/keeper-operations.md",
+        "docs/host-tools.md",
+        "deploy/systemd/README.md",
+        "capabilities.toml",
+        "changelog.d/keeper-release-restart.md",
+        "docs-map.d/<keeper-activation>.map",
+        "docs-map.d/<keeper-quiet>.map",
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/plangraph-cli/tests/host_sync_release.rs"
+      ],
+      "exports": [
+        "host-sync run",
+        "host-sync --check-release",
+        "host-sync --plan-release-restart",
+        "host-sync --apply-release-restart",
+        "BLOCKED schema"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "deploy/systemd/plangraph-keeper.service",
+        "deploy/systemd/pg-merge-close.service",
+        "src/plangraph/keeper/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      # X1 new keeper_release_restarts_once_and_reads_live_artifact in rust/plangraph-cli/tests/host_sync_rollout/keeper_restart.rs
+      # X2 new keeper_restart_holds_schema_busy_and_unchanged_cases in rust/plangraph-cli/tests/host_sync_rollout/keeper_restart.rs
+      # X3 new keeper_readback_failure_restores_release_and_records_one_incident in rust/plangraph-cli/tests/host_sync_rollout/keeper_restart.rs
+      # X4 new keeper_inventory_cannot_bypass_rollout_restart_guards in rust/plangraph-cli/tests/host_sync_release/restart_plan.rs
+      # X5 new keeper_quiet_guard_fences_active_and_new_mutations in rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout keeper_restart:: && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_release && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::daemon::tests::keeper_quiet_guard_fences_active_and_new_mutations -- --exact",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 41500,
+      "check_kind": "change"
+    }
+  }
+}
