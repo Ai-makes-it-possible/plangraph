@@ -6,7 +6,7 @@ use std::{
     io::{self, Write},
     path::Path,
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const WSL_GUARD_USAGE: &str = "Usage: pg-spawnd host wsl-cache-guard [--min-free-mb N]";
@@ -54,7 +54,14 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             let report = post_run_cargo().map_err(|e| e.to_string())?;
             serde_json::to_string(&report).map_err(|error| error.to_string())?
         }
-        ["cargo-size", target] => cargo_size_bytes(Path::new(target))?,
+        ["cargo-size", target] => match cargo_size_bytes(Path::new(target)) {
+            Ok(line) => line,
+            // The launcher reads a refusal here and leaves stderr to the start's log.
+            Err(error) => {
+                writeln!(out, "{error}").map_err(|error| error.to_string())?;
+                return Err(error);
+            }
+        },
         ["cargo-size-record", target] => {
             cargo_size::record(Path::new(target)).map_err(|error| error.to_string())?;
             return Ok(());
@@ -82,9 +89,20 @@ fn cargo_size_bytes(target: &Path) -> Result<String, String> {
             eprintln!("background cargo size measurement not started: {error}");
         }
     };
-    cargo_size::size(target, cargo_size::LIMIT, refresh)
-        .map(|bytes| bytes.to_string())
-        .map_err(|error| format!("disk_low: {error}"))
+    let started = Instant::now();
+    let (bytes, age) = cargo_size::size(target, cargo_size::LIMIT, refresh)
+        .map_err(|error| format!("disk_low: {error}"))?;
+    let shown = target.display();
+    match age {
+        Some(age) => {
+            eprintln!("disk check: size reading from a stored measurement {age} s old for {shown}")
+        }
+        None => eprintln!(
+            "disk check: size walk took {:.1} s for {shown}",
+            started.elapsed().as_secs_f64()
+        ),
+    }
+    Ok(bytes.to_string())
 }
 
 fn startup_writability(state: Option<&str>) -> String {

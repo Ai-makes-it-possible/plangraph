@@ -274,25 +274,27 @@ observed exceed the cap.
 
 ### Cargo target size
 
-Admission asks `pg-spawnd host cargo-size <target>` for the allocated bytes of a
-target and gets an answer within 10 s, however slowly the file system reads. A
-walk under 2 s is answered exactly. A target whose last walk took longer is
-answered from `<target>.plangraph-size.json`, and a record older than 10 minutes
-starts `pg-spawnd host cargo-size-record <target>` in the background. A walk that
-does not end in time answers from the record, or without one refuses with
-`disk_low: cargo target size of <target> is not measured yet`, so a native writer
-is queued. A replaced target directory has no record. One walk per target runs at
-a time.
+A start never walks a target. `pg-spawnd host cargo-size <target>` answers from
+`<target>.plangraph-size.json` and writes the age of that measurement on stderr.
+A measurement older than 10 minutes still answers and starts
+`pg-spawnd host cargo-size-record <target>` in the background. Without a
+measurement the command starts the recorder and refuses with `disk_low: cargo
+target size of <target> is not measured yet; a background measurement is
+running`, so a native writer is queued. A replaced target directory has no
+measurement. One walk per target runs at a time. The runtime monitor does not
+stop a running writer for a missing measurement, and admission skips the reading
+while free space is below the floor, so that its cleanup runs first.
 
-A stored reading admits or refuses; it never deletes. While the target is leased
-exclusively, only a walk finished during the call answers, and the launcher takes
-one before it trims and again after pruning. A target too slow to walk is left
-for `pg-disk-hygiene` to reclaim. A missing, slow or failing `pg-spawnd` is a
-`disk_low:` refusal in admission, the runtime monitor and the pre-push trim.
+A stored measurement admits or refuses; it never deletes. While the target is
+leased exclusively, only a walk finished during the call answers, within 10 s,
+and the launcher takes one before it trims and again after pruning. A target too
+slow to walk is left for `pg-disk-hygiene` to reclaim. A missing, slow or failing
+`pg-spawnd` is a `disk_low:` refusal in admission, the runtime monitor and the
+pre-push trim.
 
 `pg-disk-hygiene` records the shared targets and their pool slots after its
-report and gives the walk up at the pass deadline. An admission decision on a
-slow target can lag its real size until the next walk ends.
+report, every 30 minutes, and gives the walk up at the pass deadline. A decision
+can therefore lag the real size of a target by the age of its measurement.
 [Stored measurement](../../rust/worker-core/src/cargo_size.rs),
 [tests](../../rust/worker-core/src/cargo_size_tests.rs).
 

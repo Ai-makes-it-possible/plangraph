@@ -1,4 +1,4 @@
-use super::disk_bridge_with;
+use super::disk_bridge_after;
 use crate::cargo_build_target::{Placement, BUILD_MOUNTS, PIN_ENV};
 
 #[test]
@@ -38,7 +38,15 @@ fn cap_cleanup_ignores_dead_records_and_ps_marks_dead_running_record_stale() {
     } else {
         "timed_out,stalled"
     };
-    let result = disk_bridge_with(
+    // A start reads the stored size, so the over-cap target is measured before it.
+    let measured = |root: &std::path::Path| {
+        let target = root.join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("artifact"), [b'x'; 4096]).unwrap();
+        crate::cargo_size::record(&target).unwrap();
+    };
+    let result = disk_bridge_after(
+        measured,
         statuses,
         r#"
 import json, os, subprocess, sys
@@ -56,8 +64,6 @@ for record in records:
     service._save(record)
 target = h.shared_cargo_target()
 assert target.resolve() == (root / 'target').resolve(), target
-target.mkdir()
-(target / 'artifact').write_bytes(b'x' * 4096)
 os.environ['PLANGRAPH_CARGO_TARGET_CAP_GB'] = '0.000001'
 h.disk_free_gb = lambda path: 41
 print(json.dumps(dict(runs=service.ps()['runs'], refusal=h.local_disk_refusal(root / 'checkout', service), reclaimed=not target.exists())))

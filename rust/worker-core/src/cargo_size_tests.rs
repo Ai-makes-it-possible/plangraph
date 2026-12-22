@@ -1,7 +1,7 @@
 use super::*;
 use std::cell::Cell;
 
-/// The limit of the spec; the numbers here are the spec's, not the module's constants.
+/// The numbers here are the spec's, not the module's constants.
 const WITHIN: Duration = Duration::from_secs(10);
 const SHORT: Duration = Duration::from_millis(200);
 
@@ -28,13 +28,31 @@ fn no_walk(_: &Path) -> io::Result<u64> {
     panic!("no walk expected");
 }
 
-fn stored(target: &Path, bytes: u64, age: u64, walk_ms: u64) {
+/// The stored path: the answer and whether it began a recorder.
+fn read(target: &Path) -> (io::Result<Reading>, bool) {
+    let began = Cell::new(false);
+    let answer = size_with(target, WITHIN, no_walk, |_| began.set(true));
+    (answer, began.get())
+}
+
+/// Hold the lease a trim or a deletion holds.
+fn removing(target: &Path) -> crate::cargo_cache::ExclusiveLease {
+    crate::cargo_cache::try_exclusive_lease(target)
+        .unwrap()
+        .unwrap()
+}
+
+/// Hold the lease every walk holds.
+fn walking(target: &Path) -> crate::cargo_cache::ExclusiveLease {
+    removing(&sibling(target, ".plangraph-size").unwrap())
+}
+
+fn stored(target: &Path, bytes: u64, age: u64) {
     store(&Measurement {
         path: target.to_path_buf(),
         identity: identity(target).unwrap(),
         bytes,
         measured_at: now() - age,
-        walk_ms,
     })
     .unwrap();
 }
@@ -55,13 +73,16 @@ fn allocated_blocks_count_once_per_inode_and_links_are_not_followed() {
     let used =
         (fs::metadata(&artifact).unwrap().blocks() + fs::metadata(&sparse).unwrap().blocks()) * 512;
 
-    assert_eq!(size(&target, WITHIN, never).unwrap(), used);
+    record(&target).unwrap();
+
+    assert_eq!(load(&target).unwrap().bytes, used);
 }
 
 #[test]
 fn a_missing_target_holds_nothing() {
     let root = tempfile::tempdir().unwrap();
-    assert_eq!(size(&root.path().join("absent"), WITHIN, never).unwrap(), 0);
+    let absent = root.path().join("absent");
+    assert_eq!(size(&absent, WITHIN, never).unwrap(), (0, None));
 }
 
 #[test]
@@ -81,152 +102,127 @@ fn a_directory_that_vanishes_during_the_walk_does_not_end_it() {
 }
 
 #[test]
-fn a_reading_that_never_ends_is_answered_from_the_stored_measurement() {
+fn a_stored_measurement_answers_with_its_age_and_no_walk() {
     let (_root, target) = target_with(4096);
-    stored(&target, 12345, 5, 10);
-    let refreshed = Cell::new(0);
-    let started = Instant::now();
-
-    let bytes = size_with(&target, SHORT, hang, |_| refreshed.set(refreshed.get() + 1)).unwrap();
-
-    assert!(started.elapsed() < WITHIN);
-    assert_eq!((bytes, refreshed.get()), (12345, 1));
-    // The caller did not walk, so it leaves the record to the recorder.
-    let row = load(&target).unwrap();
-    assert_eq!((row.bytes, row.walk_ms), (12345, 10));
-}
-
-#[test]
-fn a_reading_that_never_ends_without_a_measurement_is_a_named_refusal() {
-    let (_root, target) = target_with(4096);
-    let refreshed = Cell::new(false);
-
-    let error = size_with(&target, SHORT, hang, |path| {
-        assert_eq!(path, target);
-        refreshed.set(true);
-    })
-    .unwrap_err();
-
-    assert!(error.to_string().contains("not measured yet"), "{error}");
-    assert!(refreshed.get());
-}
-
-#[test]
-fn a_stored_measurement_never_answers_while_the_target_can_be_deleted() {
-    for walk_ms in [10, 2_000] {
-        let (_root, target) = target_with(4096);
-        let _removing = crate::cargo_cache::try_exclusive_lease(&target)
-            .unwrap()
-            .unwrap();
-        stored(&target, u64::MAX, 0, walk_ms);
-
-        let error = size_with(&target, SHORT, hang, |_| {}).unwrap_err();
-
-        assert!(error.to_string().contains("not measured yet"), "{error}");
-    }
-}
-
-#[test]
-fn while_the_target_can_be_deleted_a_walk_of_this_call_answers_and_is_stored() {
-    let (_root, target) = target_with(4096);
-    let _removing = crate::cargo_cache::try_exclusive_lease(&target)
+    let _building = crate::cargo_cache::try_shared_lease(&target)
         .unwrap()
         .unwrap();
-    stored(&target, u64::MAX, 0, 2_000);
+    stored(&target, 7, 60);
 
-    let fresh = size(&target, WITHIN, never).unwrap();
+    let (answer, began) = read(&target);
 
-    assert!((4096..u64::MAX).contains(&fresh), "{fresh}");
-    assert_eq!(load(&target).unwrap().bytes, fresh);
+    let (bytes, age) = answer.unwrap();
+    assert!(bytes == 7 && (60..65).contains(&age.unwrap()), "{age:?}");
+    assert!(!began);
 }
 
 #[test]
-fn a_live_build_does_not_force_a_walk_of_a_slow_target() {
+fn a_measurement_older_than_six_hundred_seconds_answers_and_begins_one_recorder() {
     let (_root, target) = target_with(4096);
-    let building = crate::cargo_cache::try_shared_lease(&target)
-        .unwrap()
-        .unwrap();
-    stored(&target, 7, 5, 2_000);
+    stored(&target, 7, 598);
+    assert!(!read(&target).1);
 
-    assert_eq!(size_with(&target, WITHIN, no_walk, never).unwrap(), 7);
-    drop(building);
+    stored(&target, 7, 601);
+    let (answer, began) = read(&target);
+    assert_eq!(answer.unwrap().0, 7);
+    assert!(began);
+
+    let _running = walking(&target);
+    let (answer, began) = read(&target);
+    assert_eq!(answer.unwrap().0, 7);
+    assert!(!began);
 }
 
 #[test]
-fn two_seconds_make_a_target_slow_and_six_hundred_its_measurement_old() {
+fn without_a_measurement_the_recorder_begins_and_the_refusal_names_it() {
     let (_root, target) = target_with(4096);
-    stored(&target, 7, 5, 1_999);
-    assert!(size(&target, WITHIN, never).unwrap() >= 4096);
 
-    stored(&target, 7, 598, 2_000);
-    assert_eq!(size_with(&target, WITHIN, no_walk, never).unwrap(), 7);
+    let (answer, began) = read(&target);
 
-    stored(&target, 7, 600, 2_000);
-    let refreshed = Cell::new(false);
-    let bytes = size_with(&target, WITHIN, no_walk, |_| refreshed.set(true)).unwrap();
-    assert!(bytes == 7 && refreshed.get());
+    let error = answer.unwrap_err().to_string();
+    assert!(
+        error.contains("is not measured yet; a background measurement is running"),
+        "{error}"
+    );
+    assert!(began);
 }
 
 #[test]
-fn a_quick_walk_rewrites_the_measurement_after_sixty_seconds() {
+fn without_a_measurement_a_running_walk_is_not_joined_or_overwritten() {
     let (_root, target) = target_with(4096);
-    stored(&target, 7, 58, 10);
-    size(&target, WITHIN, never).unwrap();
-    assert_eq!(load(&target).unwrap().bytes, 7);
+    let _running = walking(&target);
 
-    stored(&target, 7, 60, 10);
-    let bytes = size(&target, WITHIN, never).unwrap();
-    assert_eq!(load(&target).unwrap().bytes, bytes);
+    let (answer, began) = read(&target);
+
+    let error = answer.unwrap_err().to_string();
+    assert!(error.contains("measurement is running"), "{error}");
+    assert!(!began);
+    record(&target).unwrap();
+    assert!(!sibling(&target, ".plangraph-size.json").unwrap().exists());
 }
 
 #[cfg(unix)]
 #[test]
 fn a_replaced_target_drops_the_old_measurement() {
     let (_root, target) = target_with(4096);
-    stored(&target, u64::MAX, 0, 2_000);
+    stored(&target, u64::MAX, 0);
     // Renaming keeps the old inode in use, so the new directory cannot reuse it.
     fs::rename(&target, target.with_file_name("old")).unwrap();
     fs::create_dir(&target).unwrap();
 
-    assert_eq!(size(&target, WITHIN, never).unwrap(), 0);
+    let error = read(&target).0.unwrap_err().to_string();
+
+    assert!(error.contains("not measured yet"), "{error}");
 }
 
 #[test]
-fn a_walk_already_running_is_not_joined_by_a_second_one() {
+fn while_the_target_can_be_deleted_a_walk_of_this_call_answers_and_is_stored() {
     let (_root, target) = target_with(4096);
-    let lock = sibling(&target, ".plangraph-size").unwrap();
-    let running = crate::cargo_cache::try_exclusive_lease(&lock)
-        .unwrap()
-        .unwrap();
-    let error = size_with(&target, SHORT, hang, |_| {}).unwrap_err();
+    let _removing = removing(&target);
+    stored(&target, u64::MAX, 0);
+
+    let (bytes, age) = size(&target, WITHIN, never).unwrap();
+
     assert!(
-        error.to_string().contains("measurement is running"),
-        "{error}"
+        (4096..u64::MAX).contains(&bytes) && age.is_none(),
+        "{bytes}"
     );
-    record_waiting(&target, Duration::ZERO).unwrap();
-    assert!(load(&target).is_none());
-
-    stored(&target, 777, 5, 10);
-    assert_eq!(size_with(&target, WITHIN, no_walk, never).unwrap(), 777);
-    drop(running);
+    assert_eq!(load(&target).unwrap().bytes, bytes);
 }
 
 #[test]
-fn the_recorder_outwaits_a_caller_that_still_holds_the_lock() {
+fn a_walk_that_never_ends_or_cannot_start_deletes_nothing() {
     let (_root, target) = target_with(4096);
-    let lock = sibling(&target, ".plangraph-size").unwrap();
-    let abandoned = crate::cargo_cache::try_exclusive_lease(&lock)
-        .unwrap()
-        .unwrap();
-    let leaving = thread::spawn(move || {
-        thread::sleep(SHORT);
-        drop(abandoned);
-    });
+    let _removing = removing(&target);
+    stored(&target, u64::MAX, 0);
+    let started = Instant::now();
 
-    record(&target).unwrap();
+    let running = walking(&target);
+    let (walked, walks) = mpsc::channel();
+    let second = move |_: &Path| {
+        walked.send(()).unwrap();
+        Ok(1)
+    };
+    let error = size_with(&target, SHORT, second, never).unwrap_err();
+    assert!(error.to_string().contains("nothing is deleted"), "{error}");
+    assert!(walks.try_recv().is_err());
+    drop(running);
 
-    leaving.join().unwrap();
-    assert!(load(&target).unwrap().bytes >= 4096);
+    let error = size_with(&target, SHORT, hang, never).unwrap_err();
+    assert!(error.to_string().contains("nothing is deleted"), "{error}");
+    assert!(started.elapsed() < WITHIN);
+}
+
+#[test]
+fn a_walk_that_fails_while_the_target_can_be_deleted_says_nothing_is_deleted() {
+    let (_root, target) = target_with(4096);
+    let _removing = removing(&target);
+    let denied = |_: &Path| Err(io::ErrorKind::PermissionDenied.into());
+
+    let error = size_with(&target, WITHIN, denied, never).unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(error.to_string().contains("nothing is deleted"), "{error}");
 }
 
 #[test]
@@ -235,9 +231,12 @@ fn a_measurement_that_cannot_be_stored_is_reported() {
     fs::create_dir(sibling(&target, ".plangraph-size.json").unwrap()).unwrap();
 
     record(&target).unwrap_err();
-    assert!(size(&target, WITHIN, never).unwrap() >= 4096);
-    let error = size_with(&target, SHORT, hang, |_| {}).unwrap_err();
-    assert!(error.to_string().contains("cannot be stored"), "{error}");
+    let (answer, began) = read(&target);
+    let error = answer.unwrap_err().to_string();
+    assert!(error.contains("cannot be stored"), "{error}");
+    assert!(!began);
+    let _removing = removing(&target);
+    assert!(size(&target, WITHIN, never).unwrap().0 >= 4096);
 }
 
 #[test]
@@ -246,9 +245,10 @@ fn the_scheduled_run_gives_up_at_its_time_limit() {
 
     assert!(!within(started + SHORT, || loop {
         thread::park();
-    }));
-    assert!(!within(started, || panic!("no time left, no measurement")));
-    assert!(within(Instant::now() + WITHIN, || {}));
+    })
+    .unwrap());
+    assert!(!within(started, || panic!("no time left, no measurement")).unwrap());
+    assert!(within(Instant::now() + WITHIN, || {}).unwrap());
     record_shared(Instant::now());
     assert!(started.elapsed() < WITHIN);
 }
@@ -281,7 +281,7 @@ fn an_unreadable_cache_stays_an_error() {
     if unsafe { libc::geteuid() } == 0 {
         return;
     }
-    let error = size(&target, WITHIN, never).unwrap_err();
+    let error = record(&target).unwrap_err();
     fs::set_permissions(&closed, open).unwrap();
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
 }

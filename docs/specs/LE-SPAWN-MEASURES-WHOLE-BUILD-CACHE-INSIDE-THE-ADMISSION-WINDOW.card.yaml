@@ -2,7 +2,7 @@
   "project": "plangraph",
   "cards": {
     "LE-SPAWN-MEASURES-WHOLE-BUILD-CACHE-INSIDE-THE-ADMISSION-WINDOW": {
-      "outcome": "Spawn admission answers the Cargo target size from a bounded walk or a stored measurement, so a slow cache never ends a start with base_admission_timeout.",
+      "outcome": "Spawn admission answers the Cargo target size from a stored measurement without a walk, so a slow cache never ends a start with base_admission_timeout.",
       "read_set": [
         "src/plangraph/spawner/host_ready.py",
         "src/plangraph/spawner/base_fresh.py",
@@ -19,6 +19,7 @@
         "rust/worker-core/src/disk_watermark.rs",
         "rust/worker-core/src/bin/pg-disk-hygiene.rs",
         "rust/worker-core/src/worktree_disk_tests.rs",
+        "rust/worker-core/src/worktree_disk_cap_tests.rs",
         "rust/pg-spawnd/src/host_tools.rs",
         "rust/pg-spawnd/tests/host_tools.rs",
         "src/plangraph/spawner/host_ready.py",

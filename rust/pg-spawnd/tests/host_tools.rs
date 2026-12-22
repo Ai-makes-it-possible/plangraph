@@ -363,54 +363,103 @@ fn host_readiness_commands_do_not_advance_build_placement() {
 /// The numbers are the spec's: an answer or a `disk_low:` refusal within 10 s.
 #[cfg(unix)]
 #[test]
-fn the_size_command_answers_within_ten_seconds() {
-    use std::time::{Duration, Instant};
+fn a_start_reads_the_stored_size_and_a_deletion_walks_within_ten_seconds() {
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
     let temp = tempfile::tempdir().unwrap();
     let target = temp.path().canonicalize().unwrap().join("cargo-target");
     std::fs::create_dir(&target).unwrap();
     std::fs::write(target.join("artifact"), [1; 4096]).unwrap();
     let size = || {
         let started = Instant::now();
-        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
             .current_dir(temp.path())
             .env("HOME", temp.path())
             .args(["host", "cargo-size"])
             .arg(&target)
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .unwrap();
-        (output, started.elapsed())
+        // The test's own limit: a command that waits for the held lock must not hang it.
+        while child.try_wait().unwrap().is_none() {
+            if started.elapsed() > Duration::from_secs(30) {
+                child.kill().unwrap();
+                panic!("cargo-size did not end within 30 s");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let took = started.elapsed();
+        (child.wait_with_output().unwrap(), took)
     };
-    // A walk that makes no progress: another holder keeps the measurement lock.
-    let stuck = pg_worker_core::cargo_cache::try_exclusive_lease(
-        &target.with_file_name("cargo-target.plangraph-size"),
-    )
-    .unwrap()
-    .unwrap();
+    // The start never walks: without a measurement it refuses at once and begins one.
+    let lock = target.with_file_name("cargo-target.plangraph-size");
+    let running = pg_worker_core::cargo_cache::try_exclusive_lease(&lock)
+        .unwrap()
+        .unwrap();
 
     let (refused, took) = size();
 
     assert!(!refused.status.success(), "{refused:?}");
-    let reason = String::from_utf8_lossy(&refused.stderr);
+    // The launcher takes the refusal from stdout.
+    let reason = String::from_utf8_lossy(&refused.stdout);
     assert!(
         reason.starts_with("disk_low: cargo target size of ")
-            && reason.contains("not measured yet"),
+            && reason.contains("not measured yet; a background measurement is running"),
         "{reason}"
     );
+    assert!(took < Duration::from_secs(5), "{took:?}");
+
+    // A deletion needs a walk made now; with the walk held it gives up at the 10 s limit.
+    let removing = pg_worker_core::cargo_cache::try_exclusive_lease(&target)
+        .unwrap()
+        .unwrap();
+
+    let (refused, took) = size();
+
+    let reason = String::from_utf8_lossy(&refused.stdout);
     assert!(
-        (Duration::from_secs(10)..Duration::from_secs(20)).contains(&took),
-        "{took:?}"
+        !refused.status.success() && reason.contains("nothing is deleted"),
+        "{refused:?}"
     );
-    drop(stuck);
+    // 10 s is the limit; the rest is the start of the process.
+    assert!(took <= Duration::from_secs(12), "{took:?}");
+    drop((removing, running));
 
-    let (answered, took) = size();
-
-    assert!(answered.status.success(), "{answered:?}");
+    let (refused, _) = size();
+    assert!(!refused.status.success(), "{refused:?}");
+    // The refusal began the recorder; its measurement answers a later start.
+    let started = Instant::now();
+    let answered = loop {
+        let (answered, took) = size();
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        if answered.status.success() {
+            break answered;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "{answered:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
     let bytes: u64 = String::from_utf8_lossy(&answered.stdout)
         .trim()
         .parse()
         .unwrap();
+    assert!(bytes >= 4096, "{bytes}");
+    let log = String::from_utf8_lossy(&answered.stderr);
     assert!(
-        bytes >= 4096 && took < Duration::from_secs(10),
-        "{bytes} {took:?}"
+        log.contains("disk check: size reading from a stored measurement ")
+            && log.contains(" s old for "),
+        "{log}"
+    );
+    // The walk under the trim lease names its seconds.
+    let _removing = pg_worker_core::cargo_cache::try_exclusive_lease(&target)
+        .unwrap()
+        .unwrap();
+    let (walked, _) = size();
+    let log = String::from_utf8_lossy(&walked.stderr);
+    assert!(
+        walked.status.success() && log.contains("disk check: size walk took "),
+        "{walked:?}"
     );
 }

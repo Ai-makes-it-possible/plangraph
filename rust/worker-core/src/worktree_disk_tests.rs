@@ -227,7 +227,17 @@ fn disk_bridge(script: &str) -> serde_json::Value {
 
 /// `arg` is passed to the script as `sys.argv[2]`.
 fn disk_bridge_with(arg: impl AsRef<std::ffi::OsStr>, script: &str) -> serde_json::Value {
+    disk_bridge_after(|_| {}, arg, script)
+}
+
+/// `setup` prepares the scratch root before the script runs.
+fn disk_bridge_after(
+    setup: impl FnOnce(&std::path::Path),
+    arg: impl AsRef<std::ffi::OsStr>,
+    script: &str,
+) -> serde_json::Value {
     let root = tempfile::tempdir().unwrap();
+    setup(root.path());
     let home = root.path().join("home");
     let mut command = test_python::command();
     // The size of a Cargo target is read through the pg-spawnd built with these tests.

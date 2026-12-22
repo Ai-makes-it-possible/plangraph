@@ -144,10 +144,9 @@ def cargo_target_size_gb(path):
     if not path.exists():
         return 0
     try:
-        probe = subprocess.run([build_target_binary(), 'host', 'cargo-size', str(path.resolve())], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=45, check=True)
+        return int(subprocess.run([build_target_binary(), 'host', 'cargo-size', str(path.resolve())], stdout=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', timeout=45, check=True).stdout) / (1024 ** 3)
     except (RuntimeError, subprocess.SubprocessError) as error:
-        raise OSError('disk_low: cargo size probe failed: ' + (getattr(error, 'stderr', None) or str(error)).strip().removeprefix('disk_low: ')) from error
-    return int(probe.stdout) / (1024 ** 3)
+        raise OSError('disk_low: cargo size probe failed: ' + ((isinstance(error, subprocess.CalledProcessError) and error.stdout) or str(error)).strip().removeprefix('disk_low: ')) from error
 
 
 CLEANUP_WAIT_ENV = 'PLANGRAPH_CARGO_CLEANUP_WAIT_S'
@@ -482,7 +481,7 @@ def local_disk_admission(worktree, service, role='implement', movable=False, *, 
         target = configured_target.resolve() if native else configured_target
         unsafe_cache_dir(target, worktree)
         building = role not in NO_BUILD_ROLES
-        size = cargo_target_size_gb(target) if building else 0
+        size = cargo_target_size_gb(target) if building and disk_free_gb(target) >= floor else 0
         if building and cap and size >= cap:
             runs = service.ps()['runs']
             if native:
@@ -496,8 +495,9 @@ def local_disk_admission(worktree, service, role='implement', movable=False, *, 
                 if configured_target.is_symlink():
                     return None, measured + '; cleanup unavailable for a symlinked target'
                 try:
+                    print(f'disk check: reclaiming {target}', file=sys.stderr, flush=True)
                     reclaim_cargo_target(target, cap, worktree)
-                except OSError:
+                except (BlockingIOError, PermissionError):
                     return None, measured + '; busy or cleanup unavailable'
         if building and not os.environ.get(BUILD_MOUNTS):
             # The legacy caches and the pool slots stay under the same cap.
@@ -621,7 +621,7 @@ def running_disk_refusal(worktree, role='implement'):
             return f'cargo_target_cap: measured {size:.2f} GB in {target}, cap {cap:g} GB' + lease_holders_note(target)
     except (OSError, ValueError, TypeError, KeyError) as error:
         if str(error).startswith('disk_low:'):
-            return str(error)
+            return None if 'not measured yet' in str(error) else str(error)
         return 'disk_low: runtime measurement or configuration unavailable'
     return None
 
