@@ -1,4 +1,3 @@
-import { Hand } from "lucide-react"
 import { useMemo } from "react"
 import { Badge } from "@/components/ui/badge"
 import type { AgentsFile } from "@/data/agents"
@@ -13,6 +12,7 @@ import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { hostCards, meters, type HostCard, type Meter, type Run } from "@/model/now"
 import { Note } from "@/shell/Note"
+import { OwnerMark } from "./OwnerMark"
 
 export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile }) {
   const now = useNow()
@@ -164,11 +164,6 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           <span className="truncate font-mono text-xs text-muted-foreground">
             {projectName(groups, run.item.project)} · {run.item.id}
           </span>
-          {waitsForOwner(run.item) && (
-            <span className="flex items-center gap-1 text-xs font-medium text-destructive">
-              <Hand className="size-3" aria-hidden /> waits for the owner
-            </span>
-          )}
           <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{run.item.title}</span>
         </a>
       ) : (
@@ -176,6 +171,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           {run.itemText ? `Item ${run.itemText} (not in the plan)` : "No item named."}
         </p>
       )}
+      {run.item && waitsForOwner(run.item) && <OwnerMark itemKey={run.item.key} />}
     </li>
   )
 }

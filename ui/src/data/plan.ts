@@ -24,6 +24,25 @@ export interface Review {
   family: string | null
 }
 
+export interface Option {
+  id: string
+  label: string
+  /** What the option leads to; "" when the file does not say. */
+  consequence: string
+}
+
+/** What a question offers to choose from. */
+export interface Choices {
+  options: Option[]
+  default: string | null
+  /** A day, YYYY-MM-DD. */
+  deadline: string | null
+  blocks: string | null
+  /** Null while the file names none. */
+  refs: string[] | null
+  multiple: boolean | null
+}
+
 export interface Item {
   project: string
   id: string
@@ -39,6 +58,8 @@ export interface Item {
   role: string | null
   /** Such as "decision": a record, which waits for nobody. */
   kind: string | null
+  choices: Choices | null
+  wait: "answer" | "task" | null
   claimedBy: string | null
   evidence: Evidence[]
   reviews: Review[]
@@ -66,7 +87,44 @@ export interface PlanFile {
   agentsView: AgentsFile | null
   /** The plan holds a list of agents that could not be read. */
   agentsViewUnread: boolean
+  /** The text of decisions by their id. */
+  decisionText: Map<string, string>
+  /** "owner/name" on GitHub by the name a reference uses; the only source of an address. */
+  repositories: Map<string, string>
 }
+
+export const REPOSITORY = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/
+
+/** A day that exists, YYYY-MM-DD. */
+export const isDay = (text: string) => /^\d{4}-\d\d-\d\d$/.test(text) && new Date(`${text}T00:00:00Z`).toJSON()?.startsWith(text) === true
+
+/** Null when the options cannot be read; a broken part beside them counts as absent. */
+function readChoices(value: unknown): Choices | null {
+  if (!isRaw(value) || !(value.options === undefined || value.options === null || Array.isArray(value.options))) return null
+  const ids = new Set<string>()
+  const options: Option[] = []
+  for (const entry of list(value.options)) {
+    const { id, label, consequence } = raw(entry)
+    const known = typeof id === "string" && /^[a-z0-9-]+$/.test(id) && !ids.has(id)
+    if (!known || typeof label !== "string" || !label.trim()) return null
+    if (!(consequence === undefined || consequence === null || typeof consequence === "string")) return null
+    ids.add(id)
+    options.push({ id, label, consequence: consequence?.trim() ? consequence : "" })
+  }
+  const text = (field: unknown) => (typeof field === "string" && field.trim() ? field : null)
+  const deadline = text(value.deadline)
+  return {
+    options,
+    default: ids.has(value.default as string) ? (value.default as string) : null,
+    deadline: deadline && isDay(deadline) ? deadline : null,
+    blocks: text(value.blocks),
+    refs: Array.isArray(value.refs) ? strings(value.refs) : null,
+    multiple: typeof value.multiple === "boolean" ? value.multiple : null,
+  }
+}
+
+const textsBy = (value: unknown, usable: (text: string) => boolean) =>
+  new Map(Object.entries(raw(value)).filter((e): e is [string, string] => typeof e[1] === "string" && usable(e[1])))
 
 function readEvidence(value: unknown): Evidence {
   const entry = raw(value)
@@ -105,6 +163,8 @@ function readItem(value: Raw): Item | null {
     waitsOnOperator: value.waits_on_operator === true,
     role: str(value.role),
     kind: str(value.kind),
+    choices: readChoices(value.choices),
+    wait: value.wait === "answer" || value.wait === "task" ? value.wait : null,
     claimedBy: str(value.claimed_by),
     evidence: list(value.evidence).map(readEvidence),
     reviews: list(value.reviews)
@@ -155,5 +215,7 @@ export function readPlan(value: unknown): PlanFile {
       }),
     agentsView,
     agentsViewUnread,
+    decisionText: textsBy(file.decision_text, (text) => text.trim() !== ""),
+    repositories: textsBy(file.repositories, (name) => REPOSITORY.test(name)),
   }
 }

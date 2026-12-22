@@ -1,0 +1,3 @@
+- **WEB-NEXT-QUESTIONS:** A page "Questions" lists what waits for the owner, the most blocking question first. He answers with a choice or in his own words; "Saved under your login" appears only once the service has confirmed it, and the page then says whether the answer was taken. A newer answer is shown before he can replace it, and what is not confirmed yet survives a reload.
+- **WEB-NEXT-QUESTIONS:** A question that lacks options with their consequences, a recommendation or the reason for none, what it blocks, a reference or a current reading stands folded under "Not ready to answer" with what is missing, and is not counted in the menu.
+- **WEB-NEXT-QUESTIONS:** The mark "waits for the owner" on the Now page and in the item details leads to the question.

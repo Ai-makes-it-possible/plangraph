@@ -3,14 +3,20 @@ import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
 import { useData, type Data } from "@/data/useData"
+import { useAnswers, type Answers } from "@/data/useAnswers"
 import { useOwner, type Owner } from "@/data/useOwner"
 import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
+import { useNow } from "@/lib/useNow"
+import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
+import { describeQuestion, questionsOf, sections, type Question } from "@/model/questions"
 import { OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
 import { ProjectList } from "@/pages/ProjectList"
 import { ProjectPage } from "@/pages/ProjectPage"
 import { PullsPage } from "@/pages/PullsPage"
+import { QuestionsPage } from "@/pages/QuestionsPage"
+import { QuestionView } from "@/pages/QuestionView"
 import { Note } from "@/shell/Note"
 import { Search } from "@/shell/Search"
 import { Shell, type Crumb } from "@/shell/Shell"
@@ -19,6 +25,10 @@ import { Shell, type Crumb } from "@/shell/Shell"
 function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
   if (route.page === "now") return [{ label: "Now" }]
   if (route.page === "pulls") return [{ label: "Pull requests" }]
+  if (route.page === "questions") {
+    if (route.key === null) return [{ label: "Questions" }]
+    return [{ label: "Questions", route: { page: "questions", key: null } }, { label: route.key.slice(route.key.indexOf(":") + 1) }]
+  }
   const path: Crumb[] = [{ label: "Projects", route: { page: "projects" } }]
   if (route.page === "project") {
     const { project, phase, item } = route
@@ -78,6 +88,11 @@ export function App() {
   }, [moved, route])
   // Hidden projects are not searched.
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
+  const now = useNow(60_000)
+  const questions = useMemo(() => (plan && data.groups ? questionsOf(plan.items, groups, now) : null), [plan, data.groups, groups, now])
+  const answers = useAnswers(owner)
+  // Before the saved answers are read, the number would count answered questions too.
+  const waiting = questions && owner.known ? sections(questions, owner.state?.answers).waiting.length : null
   // The old page's address becomes the address of the item in its project.
   const oldKey = route.page === "item" ? route.key : null
   useEffect(() => {
@@ -88,6 +103,7 @@ export function App() {
   return (
     <Shell
       route={route}
+      waiting={waiting}
       path={pathOf(route, groups, plan?.items ?? NO_ITEMS)}
       generated={plan?.generated ?? null}
       headSeq={plan?.headSeq ?? null}
@@ -102,14 +118,25 @@ export function App() {
       }
     >
       <div className="flex h-full flex-col">
-        <Page route={route} data={data} plan={plan} groups={groups} owner={owner} />
+        <Page {...{ route, data, plan, groups, owner, answers, questions, now }} />
       </div>
     </Shell>
   )
 }
 
 /** Every page shows what it can without the files it does not need. */
-function Page({ route, data, plan, groups, owner }: { route: Route; data: Data; plan: PlanFile | null; groups: GroupsFile; owner: Owner }) {
+interface PageProps {
+  route: Route
+  data: Data
+  plan: PlanFile | null
+  groups: GroupsFile
+  owner: Owner
+  answers: Answers
+  questions: Question[] | null
+  now: number
+}
+
+function Page({ route, data, plan, groups, owner, answers, questions, now }: PageProps) {
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
@@ -138,6 +165,12 @@ function Page({ route, data, plan, groups, owner }: { route: Route; data: Data; 
       <div className="min-h-0 flex-1 overflow-auto">
         {route.page === "project" ? (
           <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} />
+        ) : route.page === "questions" ? (
+          route.key === null ? (
+            <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} />
+          ) : (
+            <OneQuestion itemKey={route.key} questions={questions!} {...{ plan, groups, owner, answers, now }} />
+          )
         ) : route.page === "item" ? (
           !plan.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
         ) : (
@@ -146,6 +179,17 @@ function Page({ route, data, plan, groups, owner }: { route: Route; data: Data; 
       </div>
     </>
   )
+}
+
+type OneProps = Pick<PageProps, "groups" | "owner" | "answers" | "now"> & { itemKey: string; plan: PlanFile; questions: Question[] }
+
+/** Also an item that no longer waits has its address, and shows what was saved. */
+function OneQuestion({ itemKey, plan, questions, now, ...rest }: OneProps) {
+  const index = useMemo(() => indexItems(plan.items), [plan])
+  const item = index.byKey.get(itemKey)
+  if (!item) return <Note>There is no item {itemKey} in the plan.</Note>
+  const question = questions.find((q) => q.item.key === itemKey) ?? describeQuestion(item, index, now)
+  return <QuestionView key={itemKey} {...{ question, index, plan, now }} {...rest} />
 }
 
 function GroupsNote({ reason }: { reason: Failure }) {
