@@ -105,7 +105,6 @@ def test_default_qwen_disabled_and_gpt_review_families():
     assert leg.roles == ("review",)
     plan = plan_spawn(CARD, role="review", writer_families=("gpt",))
     assert leg.id not in {candidate.id for candidate in plan.legs}
-    assert len({seat.family for seat in plan.review_seats} - {"gpt"}) >= 2
     assert all(seat.family != "gpt" for seat in plan.review_seats)
 
 

@@ -52,7 +52,6 @@ def test_partial_benchmarks_keep_each_cost_tier_and_measured_order(row_key):
                       leg_reader=lambda *a, **k: {'state': 'ok', 'evidence': None})
     assert [leg.id for leg in plan.legs] == ['opencode-deepseek-v4.1-flash-free', 'agy-gpt-oss-120b',
         'agy-gemini-4-hydrogen-medium', 'opencode-go-deepseek-v4-flash', 'opencode-go-muse-ember']
-    assert [leg.tier for leg in plan.review_seats] == ['free', 'subscription']
     assert [row['p_source'] for row in plan.candidates] == ['prior', *['measured'] * 4]
 
 

@@ -267,7 +267,9 @@ pub(crate) fn cover_with_fallback(
         state,
         args,
         started,
-        total.max(pg_worker_core::review_split::REQUIRED_SEATS),
+        total.max(pg_worker_core::review_split::review_seat_count(
+            &args["card"],
+        )),
         paths,
         |open| {
             serde_json::from_str(&placement::route(state, open)?)
@@ -341,8 +343,10 @@ pub(crate) fn spawn(
     if role == "review" && args["card"]["review_parts"] == true {
         return crate::review_part_families::dispatch(state, args, host, runs, &plan);
     }
-    if args.get("seats") == Some(&json!(true)) {
-        return crate::seat_fallback::selected_pair(state, host, args, &plan, |seat, plan| {
+    if role == "review"
+        && (args.get("seats") == Some(&json!(true)) || args["card"]["required_review_pair"] == true)
+    {
+        return crate::seat_fallback::selected_seats(state, host, args, &plan, |seat, plan| {
             if seat.get("dry_run") == Some(&json!(true)) {
                 return runs.spawn(state, seat, host, role.clone(), plan);
             }

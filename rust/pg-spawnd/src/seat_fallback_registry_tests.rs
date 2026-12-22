@@ -1,4 +1,5 @@
 use super::{refused, seat_plans, start_seats};
+use pg_worker_core::review_split::REQUIRED_SEATS;
 use serde_json::{json, Value};
 
 const MUSE: &str = "opencode-go-muse-ember";
@@ -33,7 +34,7 @@ fn unavailable_muse_starts_subq_then_deepseek() {
         (SONNET, SONNET, "claude", "claude"),
     ]);
     let mut families = Vec::new();
-    let started = start_seats(&route, |plan| {
+    let started = start_seats(&route, REQUIRED_SEATS, |plan| {
         families.push(plan["first_leg"]["family"].clone());
         Ok(json!({"run_id": format!("run-{}", families.len())}))
     })
@@ -78,7 +79,7 @@ fn review_seat_chain_orders_legs_and_excludes_other_families() {
         ),
         (SONNET, SONNET, "claude", "claude"),
     ];
-    let plans = seat_plans(&route(chain))
+    let plans = seat_plans(&route(chain), REQUIRED_SEATS)
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     let rendered: Vec<_> = plans
         .iter()
@@ -106,7 +107,7 @@ fn review_seat_chain_orders_legs_and_excludes_other_families() {
                 .chain(chain[start..].iter().rev().copied()),
         );
         let mut ids = Vec::new();
-        let started = start_seats(&route, |plan| {
+        let started = start_seats(&route, REQUIRED_SEATS, |plan| {
             ids.push(plan["first_leg"]["id"].clone());
             Ok(json!({"run_id": format!("run-{}", ids.len())}))
         })
@@ -141,7 +142,7 @@ fn assert_muse_launch_refusal_advances(reason: &str) {
         ),
     ]);
     let mut seen = Vec::new();
-    let result = start_seats(&route, |plan| {
+    let result = start_seats(&route, REQUIRED_SEATS, |plan| {
         let leg = plan["first_leg"]["id"].as_str().unwrap();
         seen.push(leg.to_owned());
         if leg == MUSE {

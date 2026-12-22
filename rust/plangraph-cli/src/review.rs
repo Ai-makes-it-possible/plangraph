@@ -293,16 +293,13 @@ fn review_group(
 ) -> Result<Vec<SeatOutcome>, String> {
     let exclusions = family_exclusions(writers, &args.excluded_families);
     let families = exclusions.as_slice();
-    let mut base_card = make_card(
+    let base_card = make_card(
         &resolved.repo_root,
         &resolved.base_sha,
         &resolved.head_sha,
         &args.items,
         None,
     );
-    if args.seats {
-        base_card["required_review_pair"] = json!(true);
-    }
     let route_card_path = work.join("route-card.json");
     fs::write(
         &route_card_path,
@@ -311,7 +308,6 @@ fn review_group(
     .map_err(|e| format!("write route card: {e}"))?;
 
     let supervisor_route = if std::env::var_os("PLANGRAPH_SPAWNER_CMD").is_none()
-        && pg_worker_core::muse::executable().is_some()
         && pg_worker_core::env_check::has_cli("pg-spawnd")
     {
         pg_worker_core::review_split::supervisor_review_route(&base_card, families).unwrap_or_else(
@@ -362,14 +358,7 @@ fn review_group(
 
     let route_legs = route_json["legs"].as_array().map_or(&[][..], Vec::as_slice);
     let first_leg_id = first_leg["id"].as_str();
-    let native = supervisor_selected
-        && if args.seats {
-            route_json["review_seats"].as_array().is_some_and(|seats| {
-                seats.len() == 2 && seats.iter().any(|leg| leg["harness"] == "muse")
-            })
-        } else {
-            first_leg["harness"] == "muse"
-        };
+    let native = supervisor_selected;
     let total = groups.len();
     reserve()?;
     let mut outcomes: Vec<SeatOutcome> = std::thread::scope(|scope| {
@@ -390,9 +379,6 @@ fn review_group(
             } else {
                 (base_card.clone(), base_prompt.clone())
             };
-            if args.seats {
-                card["required_review_pair"] = json!(true);
-            }
             if !mandatory_inline && !resolved.local_seats {
                 place_on_worker_host(&mut card);
             }
@@ -543,38 +529,15 @@ fn execute_range(
         .map(std::path::absolute)
         .transpose()
         .map_err(|error| format!("review state directory: {error}"))?;
-    let mut outcomes: Vec<SeatOutcome> = Vec::new();
-    if groups.len() == 1 {
-        outcomes = review_group(
-            args,
-            resolved,
-            state_dir.as_deref(),
-            tmp.path(),
-            focus_text.as_deref(),
-            (&families, None),
-            reserve,
-        )?;
-    } else {
-        // Several writer families: one pass per group, its seat from outside that group's families.
-        for (n, group) in groups.iter().enumerate() {
-            let dir = tmp.path().join(format!("group-{}", n + 1));
-            fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-            outcomes.extend(review_group(
-                args,
-                resolved,
-                state_dir.as_deref(),
-                &dir,
-                focus_text.as_deref(),
-                (&group.families, Some(group)),
-                reserve,
-            )?);
-        }
-        let total = outcomes.len();
-        for (n, seat) in outcomes.iter_mut().enumerate() {
-            seat.index = n + 1;
-            seat.total = total;
-        }
-    }
+    let outcomes = review_group(
+        args,
+        resolved,
+        state_dir.as_deref(),
+        tmp.path(),
+        focus_text.as_deref(),
+        (&families, None),
+        reserve,
+    )?;
 
     outcomes.iter().for_each(print_seat);
 

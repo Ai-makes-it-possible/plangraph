@@ -86,7 +86,7 @@ fn review_part_spare_coverage_uses_reuse_destination_index() {
         json!({"seats":[bound_seat(&manifest, SUBQ, "run-current1", 1, "completed"),
             bound_seat(&manifest, SUBQ, "run-current2", 2, "completed")]}),
     ];
-    let review = evaluate_groups(&manifest, &groups, &json!(prior), &[]).unwrap();
+    let review = evaluate_groups(&manifest, &groups, &json!(prior), &[], 2).unwrap();
     assert_eq!(review.covered, [1].into());
 }
 
@@ -97,7 +97,7 @@ fn review_part_spare_coverage_requires_a_terminal_pass() {
         json!({"seats":[seat(MUSE, "run-muse", 1, "running")]}),
         json!({"seats":[seat(SUBQ, "run-subq", 1, "completed")]}),
     ];
-    let review = evaluate_groups(&scopes().plan.manifest, &groups, &Value::Null, &[]).unwrap();
+    let review = evaluate_groups(&scopes().plan.manifest, &groups, &Value::Null, &[], 2).unwrap();
     assert!(review.covered.is_empty());
     assert_eq!(joined_verdict(&review), "PENDING");
 }
@@ -122,7 +122,7 @@ fn review_part_s8_spare_covers_a_scope_after_infrastructure_failure() {
         &mut groups,
         &mut scopes,
         &Value::Null,
-        &[],
+        (&[], 2),
         |_, scopes| {
             assert_eq!(scopes.covered, [1].into());
             launched = true;
@@ -131,7 +131,7 @@ fn review_part_s8_spare_covers_a_scope_after_infrastructure_failure() {
     )
     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert!(launched);
-    let review = evaluate_groups(&scopes.plan.manifest, &groups, &Value::Null, &[]).unwrap();
+    let review = evaluate_groups(&scopes.plan.manifest, &groups, &Value::Null, &[], 2).unwrap();
     assert_eq!(joined_verdict(&review), "PASS");
 }
 
@@ -155,7 +155,7 @@ fn review_part_spare_refusal_advances_without_dropping_primary_groups() {
         &mut groups,
         &mut scopes,
         &Value::Null,
-        &[],
+        (&[], 2),
         |route, scopes| {
             assert_eq!(scopes.covered, [0].into());
             if route["first_leg"]["id"] == DEEPSEEK {
@@ -173,7 +173,7 @@ fn review_part_spare_refusal_advances_without_dropping_primary_groups() {
     assert_eq!(refused[0]["leg"], DEEPSEEK);
     assert_eq!(refused[0]["reason"], "seat_leg_limited: fixture capacity");
     assert_eq!(groups.len(), 3);
-    let review = evaluate_groups(&scopes.plan.manifest, &groups, &Value::Null, &[]).unwrap();
+    let review = evaluate_groups(&scopes.plan.manifest, &groups, &Value::Null, &[], 2).unwrap();
     assert_eq!(review.covered, [0, 1].into());
     assert_eq!(joined_verdict(&review), "PASS");
 }
@@ -213,7 +213,7 @@ fn review_part_s6_archived_negative_stops_spares_and_survives_the_receipt() {
             &mut groups,
             &mut scopes,
             &Value::Null,
-            &[],
+            (&[], 2),
             |_, _| panic!("a completed {verdict} should stop spare dispatch"),
         )
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
@@ -270,7 +270,7 @@ fn review_part_spare_propagates_hard_launch_errors() {
             &mut groups,
             &mut scopes,
             &Value::Null,
-            &[],
+            (&[], 2),
             |_, _| {
                 Err(error
                     .take()
@@ -299,13 +299,13 @@ fn review_part_chain_skips_non_repository_legs() {
         leg(DEEPSEEK, "deepseek", "tools"),
         sonnet,
     ]});
-    let plans = repository_seat_plans(&route).unwrap_or_else(|error| {
+    let plans = repository_seat_plans(&route, 2).unwrap_or_else(|error| {
         panic!("{}", error.into_error_data().message);
     });
     let ids: Vec<_> = plans.iter().map(|plan| &plan["first_leg"]["id"]).collect();
     assert_eq!(ids, [&json!(MUSE), &json!(DEEPSEEK)]);
     route["legs"][0]["tool_mode"] = json!("inline");
-    let Err(error) = repository_seat_plans(&route) else {
+    let Err(error) = repository_seat_plans(&route, 2) else {
         panic!("one repository-capable family cannot fill the required pair");
     };
     assert!(error
@@ -327,7 +327,7 @@ fn review_part_s7_no_verdict_differs_from_partial_coverage() {
     ] {
         for summary in [Value::Null, json!("PASS"), json!("NOREVIEW")] {
             let groups = [json!({"verdict":summary,"seats":seats})];
-            let review = evaluate_groups(&manifest, &groups, &Value::Null, &[]).unwrap();
+            let review = evaluate_groups(&manifest, &groups, &Value::Null, &[], 2).unwrap();
             assert_eq!(joined_verdict(&review), expected, "summary {summary}");
             assert!(review.covered.is_empty());
         }

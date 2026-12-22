@@ -40,6 +40,9 @@ pub fn compact_receipt(group: &Value) -> Value {
             receipt[field] = value.clone();
         }
     }
+    if let Some(pair) = group.get("required_review_pair") {
+        receipt["required_review_pair"] = pair.clone();
+    }
     receipt
 }
 /// Persist an exact-head acceptance after verifying reviewer independence from the writers.

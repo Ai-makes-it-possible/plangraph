@@ -6,8 +6,9 @@ mod test_python;
 use pg_worker_core::executable_test_support::write_executable;
 use serde_json::{json, Value};
 
+/// Use the archived routing helper under nextest, or the installed helper for a focused run.
 fn planner(script: &str) -> Value {
-    let policy = test_python::cargo_binary("plangraph").expect("build the routing policy CLI");
+    let policy = test_python::cargo_binary("plangraph").unwrap_or_else(|| "plangraph".into());
     let output = test_python::command()
         .env("PLANGRAPH_BIN", policy)
         .env_remove("PLANGRAPH_ROUTE_POLICY")
@@ -57,52 +58,93 @@ print(json.dumps({
     );
 }
 
+/// Exercise the production planner with deterministic quota and explicit pair selection.
 #[test]
-fn quota_admits_claude_spares_without_replacing_required_review_seats() {
+fn owner_review_order_uses_one_outside_family_unless_the_card_requests_a_pair() {
     let output = planner(
         r#"
 import json
+from plangraph.keeper.coverage import uncovered
 from plangraph.planner.route_policy import RoutePolicy
 from plangraph.planner.routing import plan_spawn
+from plangraph.review.family import writer_key
 
 sol = {'omniroute/cx-gpt-6.2-sol-medium', 'cx-gpt-6.2-sol-medium', 'gpt-6.2-sol-medium'}
 hydrogen = {'agy:gemini-4-hydrogen'}
 slots = {'opencode-go/muse-ember-1.1-free', 'meta/muse-ember-1.1', 'opencode-go/subq-savant-1.4-free', 'opencode-go/deepseek-v4.1-flash'}
+only_sonnet = RoutePolicy(paused_harnesses={
+    'agy': (), 'codex': (), 'opencode': (), 'muse': (), 'qodercli': (),
+})
 
-def route(limited, pair=False):
-    plan = plan_spawn(dict(estimate_tokens=1000, required_review_pair=pair), role='review',
-                      writer_families=('gpt',), policy=RoutePolicy(),
+def route(limited, pair=False, writers=("gpt",), risk="normal", tags=(), policy=RoutePolicy(), paths=()):
+    plan = plan_spawn(dict(estimate_tokens=1000, required_review_pair=pair, risk=risk, risk_tags=tags,
+                          paths=paths, reviewer_count=1, repository_review_required=bool(paths)),
+                      role='review', writer_families=writers, policy=policy,
                       installed=lambda _: True, catalog_rows=(),
                       leg_reader=lambda key, **_: dict(state='limited' if key in limited else 'ok', evidence=None))
-    return dict(claude=[l.id for l in plan.legs if l.claude_family],
+    return dict(first=plan.first_leg.id, model=plan.first_leg.model, effort=plan.first_leg.effort,
                 seats=[l.id for l in plan.review_seats], error=plan.error)
 
 print(json.dumps({
-    'hydrogen': route(hydrogen),
-    'both': route(sol | hydrogen),
+    'gpt': route(set(), risk="high"),
+    'claude': route(set(), writers=("claude",)),
+    'sensitive': route(set(), risk="critical", tags=("auth",), paths=("src/auth/session.rs",)),
+    'mixed': route(set(), writers=("gpt", "claude")),
+    'limited': route({"claude-sonnet-5-6"}),
+    'single_available': route(set(), policy=only_sonnet),
+    'short_pair': route(set(), True, policy=only_sonnet),
     'pair': route(sol | hydrogen, True),
-    'required_out': route(slots, True)
+    'required_out': route(slots, True),
+    'keeper_uncovered': uncovered(["openai"], ["anthropic"], sensitive=True),
+    'sonnet_family': writer_key("claude-sonnet-5-6"),
+    'non_review': {
+        role: [
+            any(leg.claude_family for leg in plan_spawn(
+                dict(estimate_tokens=1000), role=role, installed=lambda _: True,
+                policy=RoutePolicy(), catalog_rows=(),
+                leg_reader=lambda key, **_: dict(state='limited' if key in limited else 'ok', evidence=None),
+            ).legs)
+            for limited in (set(), sol | hydrogen)
+        ]
+        for role in ('implement', 'orchestrate', 'research')
+    }
 }))
 "#,
     );
-    let seats = json!(["opencode-go-muse-ember", "opencode-go-subq-savant"]);
-    for stage in ["hydrogen", "both", "pair"] {
-        assert_eq!(output[stage]["seats"], seats, "{stage}");
-        assert!(output[stage]["error"].is_null(), "{stage}");
-    }
-    assert_eq!(output["hydrogen"]["claude"], json!([]));
     assert_eq!(
-        output["both"]["claude"],
-        json!([
-            "agy-claude-sonnet-5-5-high",
-            "agy-claude-opus-5-5-high",
-            "claude-sonnet-5-5-high"
-        ])
+        output["gpt"],
+        json!({"first":"claude-sonnet-5-5-high","model":"claude-sonnet-5-6","effort":"high",
+               "seats":["claude-sonnet-5-5-high"],"error":null})
     );
-    assert_eq!(output["pair"]["claude"], output["both"]["claude"]);
+    assert_eq!(
+        output["claude"],
+        json!({"first":"gpt-6.2-sol-medium","model":"gpt-6.2-sol-medium","effort":"medium",
+               "seats":["gpt-6.2-sol-medium"],"error":null})
+    );
+    assert_eq!(output["sensitive"], output["gpt"]);
+    assert_eq!(output["single_available"], output["gpt"]);
+    assert_eq!(output["keeper_uncovered"], json!([]));
+    assert_eq!(output["sonnet_family"], "anthropic");
+    for role in ["implement", "orchestrate", "research"] {
+        assert_eq!(output["non_review"][role], json!([false, true]), "{role}");
+    }
+    for route in ["mixed", "limited"] {
+        assert_eq!(output[route]["seats"], json!(["opencode-go-muse-ember"]));
+        assert!(output[route]["error"].is_null(), "{route}: {output}");
+    }
+    assert_eq!(
+        output["pair"]["seats"],
+        json!(["claude-sonnet-5-5-high", "opencode-go-muse-ember"])
+    );
+    assert!(output["pair"]["error"].is_null());
+    assert_eq!(output["short_pair"]["seats"], json!([]));
+    assert_eq!(
+        output["short_pair"]["error"],
+        "two distinct review families unavailable"
+    );
     assert_eq!(
         output["required_out"]["seats"],
-        json!(["agy-gemini-4-hydrogen-high", "mimo-v2.6-pro"])
+        json!(["claude-sonnet-5-5-high", "agy-gemini-4-hydrogen-high"])
     );
     assert!(output["required_out"]["error"].is_null());
 }

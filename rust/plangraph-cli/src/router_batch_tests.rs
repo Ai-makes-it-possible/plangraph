@@ -58,6 +58,7 @@ fn fam(name: &str) -> String {
         "claude" => "anthropic",
         "gpt" | "codex" => "openai",
         "muse" => "meta",
+        "agy-gemini-4-hydrogen-high" => "google",
         other => other,
     }
     .to_owned()
@@ -242,9 +243,9 @@ fn a_review_file_that_is_missing_for_another_head_or_not_an_accept_refuses_the_p
         .contains("review file unreadable"));
 }
 
-/// Extra seats can accompany a chain pair but do not fill its required slots.
+/// An eligible reviewer outside the older chain can approve a part.
 #[test]
-fn route_counts_only_chain_legs_towards_the_required_pair() {
+fn go_row_accepts_one_registered_outside_family() {
     let mut with_extra = part("alpha", H, "gpt", "deepseek");
     with_extra
         .seats
@@ -255,10 +256,12 @@ fn route_counts_only_chain_legs_towards_the_required_pair() {
         row.contains("leg agy-gemini-4-hydrogen-high reviewer google"),
         "{row}"
     );
-    input.parts[0].seats.remove(1);
+    drop(input.parts[0].seats.drain(..2));
+    assert!(go_row_ok(&input).is_ok());
+    input.parts[0].seats[0].reviewer_family = "claude".into();
     assert_eq!(
         go_row_ok(&input).unwrap_err(),
-        "part alpha: required review seat missing from the chain"
+        "part alpha: serving family differs from its review leg"
     );
 }
 
@@ -307,14 +310,10 @@ fn two_seats_need_two_review_files_and_two_keeper_families() {
 }
 
 #[test]
-fn a_part_needs_both_required_seats_to_accept_with_files_read() {
-    // One seat, even a good one, is not a part (rule 3.66 (f)).
+fn a_single_seat_can_approve_and_every_cited_seat_must_accept_with_files_read() {
     let mut single = part("alpha", H, "claude", "deepseek");
     single.seats.truncate(1);
-    assert_eq!(
-        go_row_ok(&go(vec![single])).unwrap_err(),
-        "part alpha: needs two required review seats"
-    );
+    assert!(go_row_ok(&go(vec![single])).is_ok());
     let two = go(vec![part("alpha", H, "claude", "deepseek")]);
     // An ACCEPT without a FILES READ line, or one that read only the diff, is no seat.
     for text in [

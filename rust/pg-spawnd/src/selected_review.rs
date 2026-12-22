@@ -1,4 +1,4 @@
-//! Dispatch a paired review with the existing allocator's exclusive family assignments.
+//! Dispatch requested review slots with the allocator's exclusive family assignments.
 
 use super::{is_unavailable, refused, run_ids, uncovered, FLAG, SELECTED_GROUP};
 use crate::{errors::ToolError, placement::Args};
@@ -45,7 +45,7 @@ print(json.dumps(dict(spares=[[vars(leg) for leg in slot] for slot in spares],
         .map_err(|_| ToolError::Internal("invalid review seat allocation".into()))
 }
 
-/// Dispatch the two slots assigned by the canonical family allocator.
+/// Dispatch the card's reviewer slots using the canonical family allocator.
 pub(crate) fn dispatch(
     state: &Path,
     host: &str,
@@ -72,15 +72,19 @@ fn dispatch_using(
     python: Command,
     mut start: impl FnMut(&Args, Value) -> Result<Value, ToolError>,
 ) -> Result<Value, ToolError> {
-    let Some([first, second]) = route["review_seats"].as_array().map(Vec::as_slice) else {
-        return Err(refused("verdict=MISSING second family".into()));
-    };
+    let count = pg_worker_core::review_split::review_seat_count(&args["card"]);
+    let primaries = route["review_seats"]
+        .as_array()
+        .filter(|seats| seats.len() == count)
+        .ok_or_else(|| {
+            refused(format!(
+                "verdict=MISSING required review families: need {count}"
+            ))
+        })?;
     let writers = crate::launch::review_writers(state, args)?;
     let allocation = allocate(python, route, &writers)?;
-    if allocation.spares.len() != 2 {
-        return Err(ToolError::Internal(
-            "invalid paired review allocation".into(),
-        ));
+    if allocation.spares.len() != count {
+        return Err(ToolError::Internal("invalid review allocation".into()));
     }
     let group = format!("seats-{}", &new_run_id()["run-".len()..]);
     let dry = args.get("dry_run") == Some(&json!(true));
@@ -92,11 +96,7 @@ fn dispatch_using(
     seat.insert(SELECTED_GROUP.into(), json!(group));
 
     let mut receipts = Vec::new();
-    for (slot, (primary, spares)) in [first, second]
-        .into_iter()
-        .zip(allocation.spares)
-        .enumerate()
-    {
+    for (slot, (primary, spares)) in primaries.iter().zip(allocation.spares).enumerate() {
         let mut plan = route.clone();
         plan["review_seats"] = json!([primary]);
         let mut coverage = route["seat_coverage"]
@@ -140,7 +140,7 @@ fn dispatch_using(
         .flatten()
         .collect::<Vec<_>>();
     if let Some(error) = receipts.iter().find_map(|receipt| uncovered(receipt).err()) {
-        return crate::review_split::unstarted_groups(state, &group, &ids, 2, error);
+        return crate::review_split::unstarted_groups(state, &group, &ids, count, error);
     }
     crate::review_split::finish_group_seats(state, &group, &ids, args.get("wait_seconds"), false)
 }

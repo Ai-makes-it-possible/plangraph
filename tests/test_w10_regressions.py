@@ -149,10 +149,3 @@ def test_nonce_orphans_evicted():
     runner._nonces = {str(i): str(i) for i in range(4096)}
     asyncio.run(runner.spawn('task', 'mimo/mimo-v2.6-flash', dry_run=True))
     assert runner._nonces == {}
-
-
-def test_high_card_cannot_request_one_reviewer():
-    from plangraph.planner.routing import plan_spawn, SpawnRefused
-    with pytest.raises(SpawnRefused, match='two reviewers'):
-        plan_spawn({'estimate_tokens': 1, 'risk': 'critical', 'reviewer_count': 1},
-                   role='implement')

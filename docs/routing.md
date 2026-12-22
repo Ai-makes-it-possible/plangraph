@@ -343,19 +343,13 @@ Sonnet xhigh before Sonnet high. A booked Codex quota remains visible as
 `codex_limited` when a Claude writer enters the plan. Reviews exclude every
 writer family regardless of the serving subscription. `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
-routes `research` and `review` only (never `implement` or `REVIEW_REQUIRED`); cards whose
-estimate exceeds the `1m` window class prefer it first while smaller cards do not. Rule 3.66(f10), D-6738 and D-6787,
-route ordinary Claude heads to Hydrogen-high and use eligible smart legs for other heads.
-When the preferred smart seat is limited or its native admission slots are full, the
-two weak seats launch as a group. A smart run with no verdict tries eligible smart
-alternates first. The protected credential, train, and separate GPT-head policies keep their own routes.
-For an exact GPT-head diff, Hydrogen-high and MiMo Pro (bounded repository tools)
-precede eligible Claude fallbacks.
-A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
-An ordinary required review pair takes the first two distinct canonical families
-from the admitted route, outside the writer and caller exclusions. A shortage
-returns zero selected seats and zero coverage. The other admitted legs stay in
-route order for seat allocation.
+routes `research` and `review` only; cards whose
+estimate exceeds the `1m` window class prefer it first while smaller cards do not. D-7461 selects one independent reviewer at every tier. The direct Claude
+subscription serves Sonnet 5.6 high first. Claude-written heads prefer native
+GPT-6.2 Sol medium when OpenAI is outside the writer set. The card may request
+`required_review_pair: true` to select the first two distinct eligible families.
+A shortage refuses the pair before booking. The admitted route supplies all
+spare candidates.
 Bare Antigravity quota models and their effort variants use the stored native quota
 state. Gateway discovery applies to gateway model identifiers.
 The standalone Antigravity argument policy preserves the requested model and
@@ -363,9 +357,8 @@ uses stream JSON on stdin and stdout for sandboxed implementation runs.
 Both Sonnet seats bind their review to the checked head and require test evidence
 for a passing verdict. Antigravity Sonnet runs in plan mode in a disposable
 checkout and records the served model as Anthropic.
-`plangraph router go-row` accepts a part only with two seats that each ACCEPT its head with a
-`FILES READ` line naming files, and the keeper reads a required-seat record without
-`FILES READ` as no seat.
+`plangraph router go-row` requires an outside family to accept the exact head
+and cite repository files in `FILES READ`.
 GPT implement and review routes default to medium effort (D-6397). On gateway legs, elevated
 effort requires matching `card.effort` and an operator `card.effort_decision`
 of the form `D-<number>`. Native Codex writer sessions pass
@@ -382,9 +375,8 @@ invalid limit refuses that leg. Launch preparation checks the provider file agai
 passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
-After the required OpenCode seats, the standard review order prefers
-`agy-gemini-4-hydrogen-high` and then `gpt-6.2-sol-medium` in Codex. The Mimo and OpenCode legs remain
-available in their configured order, and the Argon review legs stay last. Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
+The ordered native fallback list follows Sonnet and Sol. Argon is retired.
+Neon medium is on operator cost hold (D-6957).
 A missing verdict or a diff-only acceptance cannot complete a repository review. The reviewer's family differs from the writer's (a gpt writer skips the gpt leg, a gemini writer skips argon).
 `opencode-flint-40b-free`, `opencode-big-pickle`, and `opencode-go-beam-free` are restricted
 to low-risk job routes (`low_risk_only` otherwise, never HIGH reviews). `opencode/glm-5.3-flash-free`
@@ -456,12 +448,11 @@ the leg cap.
 
 ### Required review seat chain
 
-The Rust split-review and fallback dispatchers select the first two admitted
-families in D-7340 order. OpenCode Go Muse Ember 1.1 and SubQ Savant use max
-effort, followed by OpenCode Go DeepSeek V4.1 Flash and Claude Sonnet 5.5 at high
-effort. When an earlier family is unavailable, dispatch considers the remaining
-families in order. Split review fills each uncovered scope, including integration,
-with two distinct eligible families. Candidate admission still supplies the
+The Rust split-review dispatcher first tries the eligible repository leg with
+the highest route preference. A fallback launches another eligible family if
+the required coverage is missing. An explicit pair needs two distinct serving
+families on each scope, including integration. Muse Ember and SubQ use max
+effort and direct Sonnet 5.6 uses high. Candidate admission supplies the
 available legs and enforces the writer-family and host fences. The order lives in
 `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS`.
 Selected and fallback review dispatch share the same host and queue refusal

@@ -100,7 +100,6 @@ pub(super) fn spawn_one_seat(
     evaluate_seats(
         &range.source_root,
         &raw,
-        native,
         state_dir,
         slot,
         total,
@@ -165,7 +164,6 @@ fn spawn_legacy_seat(
 fn evaluate_seats(
     source_root: &Path,
     raw: &Value,
-    native: bool,
     state_dir: Option<&Path>,
     slot: usize,
     total: usize,
@@ -176,17 +174,11 @@ fn evaluate_seats(
     alternate: Option<&str>,
 ) -> Result<Vec<SeatOutcome>, String> {
     let records = extract_records(raw)?;
-    let pair = requires_distinct_families(args.seats, alternate);
-    let missing_pair = || format!("SEAT {slot}/{total} verdict=MISSING second family");
-    if pair && records.len() != 2 {
-        return Err(missing_pair());
-    }
-    let supervisor_pair = native
-        && alternate.is_none()
+    let existing_pair = alternate.is_none()
         && raw["seat_group"].is_string()
         && raw["seats"].as_array() == Some(&records)
         && records.len() == 2;
-    if !pair && records.len() != 1 && !supervisor_pair {
+    if records.len() != 1 && !existing_pair {
         return Err(format!(
             "SEAT {slot}/{total}: expected 1 run record, received {}",
             records.len()
@@ -223,25 +215,24 @@ fn evaluate_seats(
             Ok(seat)
         })
         .collect::<Result<_, String>>()?;
-    if pair
+    if !args.dry_run
+        && outcomes.iter().all(|seat| seat.passed)
         && selected_seats(
             &outcomes
                 .iter()
                 .map(|seat| seat.family.clone())
                 .collect::<Vec<_>>(),
             families,
+            outcomes.len(),
             &|| review_python(source_root),
         )?
         .is_empty()
     {
-        return Err(missing_pair());
+        return Err(format!(
+            "SEAT {slot}/{total} verdict=MISSING independent review family"
+        ));
     }
     Ok(outcomes)
-}
-
-/// Determine whether this spawn has to return a pair of different model families.
-fn requires_distinct_families(seats: bool, alternate: Option<&str>) -> bool {
-    seats && alternate.is_none()
 }
 
 /// The supervisor owns paired recovery. Only an ordinary single seat can use CLI fallback.
@@ -268,13 +259,6 @@ mod tests {
     use super::super::parse_args;
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn a_pinned_replacement_does_not_have_to_return_a_pair() {
-        assert!(requires_distinct_families(true, None));
-        assert!(!requires_distinct_families(true, Some("replacement")));
-        assert!(!requires_distinct_families(false, None));
-    }
 
     /// A native ordinary review can receive both fallback seats and needs both to pass.
     #[test]
@@ -305,11 +289,10 @@ mod tests {
             (pass(1), true),
         ] {
             let group = json!({"seat_group":"seats-fixture", "seats":[pass(0), second]});
-            let evaluate = |raw, native, args, alternate| {
+            let evaluate = |raw, args, alternate| {
                 evaluate_seats(
                     &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
                     raw,
-                    native,
                     None,
                     1,
                     1,
@@ -320,11 +303,10 @@ mod tests {
                     alternate,
                 )
             };
-            assert!(evaluate(&group["seats"], true, &ordinary, None).is_err());
-            assert!(evaluate(&group, false, &ordinary, None).is_err());
-            assert!(evaluate(&group, true, &ordinary, Some("replacement")).is_err());
+            assert!(evaluate(&group["seats"], &ordinary, None).is_err());
+            assert!(evaluate(&group, &ordinary, Some("replacement")).is_err());
             for args in [&ordinary, &required] {
-                let mut seats = evaluate(&group, true, args, None).unwrap();
+                let mut seats = evaluate(&group, args, None).unwrap();
                 recover_initial_dispatch(args, &mut seats, &legs, Some("primary"), |_, _| {
                     panic!("paired review must retain the supervisor outcomes")
                 })

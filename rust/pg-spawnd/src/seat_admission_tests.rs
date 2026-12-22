@@ -316,12 +316,13 @@ fn a_stale_reservation_no_record_names_stops_counting_after_the_ttl() {
     assert_eq!((count, finished.len()), (0, 1));
 }
 
+/// A selector that loses availability leaves the queue through the normal fallback.
 #[test]
-fn a_route_with_no_leg_of_the_harness_left_while_queued_is_leg_limited() {
-    struct NoLeg(f64);
-    impl Ports for NoLeg {
+fn queued_review_classifies_exact_selector_refusals() {
+    struct SelectorRefusal(f64, &'static str);
+    impl Ports for SelectorRefusal {
         fn route(&mut self) -> Result<Value, ToolError> {
-            Err(crate::placement::parameter(crate::cli_review::NO_LEG))
+            Err(crate::placement::parameter(self.1))
         }
         fn now(&self) -> f64 {
             self.0
@@ -334,15 +335,29 @@ fn a_route_with_no_leg_of_the_harness_left_while_queued_is_leg_limited() {
     let _full = admit(state.path(), plan(&[HYDROGEN], 1, 600.0), &mut quiet())
         .okay()
         .1;
-    match admit(
-        state.path(),
-        plan(&[HYDROGEN], 1, 600.0),
-        &mut NoLeg(1000.0),
-    ) {
-        Err(ToolError::Refused { message, .. }) => {
-            assert!(message.starts_with("seat_leg_limited:"), "{message}")
+    for reason in [
+        crate::cli_review::NO_LEG,
+        "agy-cli would place an unwitnessed review leg ahead of a witness-capable leg",
+        "claude-cli would change the first leg of a protected review route",
+        "unrelated parameter refusal",
+    ] {
+        let result = admit(
+            state.path(),
+            plan(&[HYDROGEN], 1, 600.0),
+            &mut SelectorRefusal(1000.0, reason),
+        );
+        let Err(error) = result else {
+            panic!("a refused reroute cannot reserve a seat");
+        };
+        if reason == "unrelated parameter refusal" {
+            assert_eq!(error.into_error_data().message, reason);
+        } else {
+            assert!(
+                is_queue_refusal(&error),
+                "{}",
+                error.into_error_data().message
+            );
         }
-        _ => panic!("an emptied harness route must refuse as leg limited"),
     }
 }
 

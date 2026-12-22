@@ -13,7 +13,7 @@ pub struct ReviewSeat {
     pub effort: Option<&'static str>,
 }
 
-/// D-7340 review seat chain. Two distinct eligible families cover each scope.
+/// Repository-capable review families eligible for the split and queue fallback chain.
 pub const REQUIRED_LEGS: [ReviewSeat; 4] = [
     ReviewSeat {
         id: "opencode-go-muse-ember",
@@ -37,8 +37,33 @@ pub const REQUIRED_LEGS: [ReviewSeat; 4] = [
     },
 ];
 
-/// Number of independently served families required for one scope.
+/// Number of outside families an explicit pair card requests per scope.
 pub const REQUIRED_SEATS: usize = 2;
+
+/// Require a second reviewer only when the review card explicitly requests a pair.
+pub fn review_seat_count(card: &Value) -> usize {
+    if card["required_review_pair"] == true {
+        REQUIRED_SEATS
+    } else {
+        1
+    }
+}
+
+/// The direct subscription model behind the stable Sonnet review leg ID.
+pub const DIRECT_SONNET_MODEL: &str = "claude-sonnet-5-6";
+
+/// Match versioned reports while binding the witness to the requested Sonnet generation.
+pub fn sonnet_model_matches(requested: &str, reported: &str) -> bool {
+    let requested = match requested {
+        "claude-sonnet-5-5" | "claude-sonnet-5-5-high" => "claude-sonnet-5-5",
+        DIRECT_SONNET_MODEL => DIRECT_SONNET_MODEL,
+        _ => return false,
+    };
+    reported == requested
+        || reported
+            .strip_prefix(requested)
+            .is_some_and(|suffix| suffix.starts_with('-'))
+}
 
 /// First two families of the chain, used by fixtures with all legs available.
 pub const REQUIRED_PART_FAMILIES: [&str; REQUIRED_SEATS] =
@@ -98,7 +123,7 @@ pub fn joined_part_verdict<'a>(
     votes: impl IntoIterator<Item = PartVote<'a>>,
 ) -> Result<SeatVerdict, String> {
     let families: BTreeSet<_> = required.iter().copied().collect();
-    if families.len() != required.len() || families.len() < REQUIRED_SEATS {
+    if families.len() != required.len() || families.is_empty() {
         return Err("invalid split review range or required families".into());
     }
     join_votes(manifest, expected_head, families.len(), votes, |family| {
@@ -203,6 +228,12 @@ pub fn validate_review_join_with_families(
         records,
         group["reused"].as_array().into_iter().flatten(),
         &group["reuse_manifest"],
+        // Older receipts were issued under the paired policy.
+        if group["required_review_pair"].is_null() {
+            REQUIRED_SEATS
+        } else {
+            review_seat_count(group)
+        },
     )?;
     Ok((join.verdict, join.passing_families))
 }
@@ -215,6 +246,7 @@ pub fn evaluate_review_join<'a>(
     records: impl IntoIterator<Item = &'a Value>,
     reused: impl IntoIterator<Item = &'a Value>,
     prior: &Value,
+    count: usize,
 ) -> Result<ReviewJoin, String> {
     if !manifest
         .parts
@@ -271,7 +303,8 @@ pub fn evaluate_review_join<'a>(
                 && record["chosen_leg"]["harness"] == "claude"
                 && record["witness_kind"] == "cli_reported"
                 && record["served_model"].as_str().is_some_and(|model| {
-                    model == "claude-sonnet-5-5" || model.starts_with("claude-sonnet-5-5-")
+                    let requested = record["chosen_leg"]["model"].as_str().unwrap_or(leg.id);
+                    sonnet_model_matches(requested, model)
                 }));
         if writers.iter().any(|writer| leg.matches_family(writer))
             || !leg.matches_family(family)
@@ -312,7 +345,7 @@ pub fn evaluate_review_join<'a>(
         votes.push(vote);
     }
     let has_review = pending || guard_failed || !votes.is_empty();
-    let (verdict, covered) = join_votes(manifest, head, REQUIRED_SEATS, votes, |_| true)?;
+    let (verdict, covered) = join_votes(manifest, head, count, votes, |_| true)?;
     let verdict = match verdict {
         SeatVerdict::RequestChanges | SeatVerdict::Fail => verdict,
         _ if guard_failed => SeatVerdict::Fail,

@@ -345,7 +345,7 @@ pub(crate) fn admit<P: Ports>(
                 kind: crate::errors::RefusalKind::Parameter,
                 message,
                 ..
-            }) if message == crate::cli_review::NO_LEG => {
+            }) if crate::cli_review::selector_unavailable(&message) => {
                 return Err(refused(format!(
                     "seat_leg_limited: {id} left the route while the seat queued and no leg of its harness is routable; use the fallback seats"
                 )));

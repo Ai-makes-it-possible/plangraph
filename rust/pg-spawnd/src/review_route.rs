@@ -3,7 +3,7 @@ use crate::{
     errors::ToolError,
     placement::{parameter, Args},
 };
-use pg_worker_core::review_split::retired_argon_review;
+use pg_worker_core::review_split::{retired_argon_review, DIRECT_SONNET_MODEL};
 use serde_json::{json, Value};
 
 const NEON_MEDIUM: &str = "gemini-4-neon-medium";
@@ -22,11 +22,46 @@ pub(crate) fn eligible(leg: &Value) -> bool {
         (leg["harness"].as_str(), leg["model"].as_str()),
         (Some("agy"), Some("gemini-4-hydrogen-high" | NEON_MEDIUM))
             | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
+            | (Some("claude"), Some(DIRECT_SONNET_MODEL))
     )
 }
 
 /// The refusal of `select` when the route has no leg of the selector's harness.
 pub(crate) const NO_LEG: &str = "no admitted CLI review leg";
+
+/// Recognize only selector refusals that mean the queued route lost its eligible leg.
+pub(crate) fn selector_unavailable(message: &str) -> bool {
+    message == NO_LEG
+        || ["agy-cli", "claude-cli"].iter().any(|selector| {
+            message.strip_prefix(selector).is_some_and(|reason| {
+                matches!(
+                    reason,
+                    " would place an unwitnessed review leg ahead of a witness-capable leg"
+                        | " would change the first leg of a protected review route"
+                )
+            })
+        })
+}
+
+/// Keep a single seat's assignment and coverage aligned after liveness reordering.
+pub(crate) fn align_single_seat(card: &Value, plan: &mut Value) {
+    if card["required_review_pair"] == true || !plan["first_leg"].is_object() {
+        return;
+    }
+    if plan["review_seats"]
+        .as_array()
+        .is_some_and(|seats| seats.len() == 1)
+    {
+        plan["review_seats"] = json!([plan["first_leg"]]);
+        let leg = plan["first_leg"]["id"].clone();
+        if let Some(coverage) = plan["seat_coverage"]
+            .as_array_mut()
+            .and_then(|rows| rows.first_mut())
+        {
+            coverage["leg"] = leg;
+        }
+    }
+}
 /// Apply Rust review exclusions at the adapter boundary, then resolve a CLI selector.
 pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
     let kind = kind(args);
@@ -65,6 +100,7 @@ pub(crate) fn select(args: &Args, text: String) -> Result<String, ToolError> {
         .collect();
     plan["first_leg"] = legs.first().cloned().ok_or_else(|| parameter(NO_LEG))?;
     plan["legs"] = json!(legs);
+    align_single_seat(args.get("card").unwrap_or(&Value::Null), &mut plan);
     Ok(plan.to_string())
 }
 
@@ -119,6 +155,19 @@ fn remove_retired_review_legs(plan: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The direct Claude selector accepts the current model behind the stable leg ID.
+    #[test]
+    fn direct_sonnet_selector_preserves_the_serving_model() {
+        let args = json!({"role":"review","leg":"claude-cli"});
+        let leg = json!({"id":SONNET_HIGH_MODEL,"model":DIRECT_SONNET_MODEL,
+                         "harness":"claude","effort":"high"});
+        let plan = json!({"first_leg":leg,"legs":[leg],"review_seats":[leg]});
+        let selected = select(args.as_object().unwrap(), plan.to_string())
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        let selected: Value = serde_json::from_str(&selected).unwrap();
+        assert_eq!(selected["first_leg"], leg);
+    }
 
     /// A route consisting solely of retired seats has no admitted leg.
     #[test]

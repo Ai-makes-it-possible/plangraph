@@ -616,6 +616,10 @@ scan, outside the lock, and the record is kept. A missing standing decision, an 
 missing GO row never refuses a proved landing: it is listed under `flags` in `landing` and as
 `landing_flags` in the close result.
 
+For merge closes that validate recorded seat families, one passing family
+outside all writer families meets the coverage floor at every risk tier
+under D-7461. Each cited family still needs recorded review evidence.
+
 `pg define` and `pg define --edit` refuse review clauses in `done_criteria`
 or `description` that pin a model or leg from the routing catalog. Ask for
 “a review seat outside every writer family” so the spawner can choose the seat.

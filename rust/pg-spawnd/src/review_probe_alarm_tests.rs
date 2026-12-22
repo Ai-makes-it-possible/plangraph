@@ -1,0 +1,60 @@
+use super::*;
+
+/// A complete outage must repeat four times, with one notification until recovery.
+#[test]
+fn review_probe_alarm_counts_full_consecutive_sweeps() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let failed = json!({"ok":true,"probes":[
+        {"ok":false,"skipped":"down"},{"ok":false,"skipped":"limited"}
+    ]});
+    let mixed = json!({"ok":false,"probes":[{"ok":false},{"ok":true}]});
+    assert!(observe(state, &failed, (0, 0), 1.0).unwrap().is_empty());
+    assert!(observe(state, &mixed, (0, 0), 2.0).unwrap().is_empty());
+    for timestamp in [3.0, 4.0, 5.0] {
+        assert!(observe(state, &failed, (0, 0), timestamp)
+            .unwrap()
+            .is_empty());
+    }
+    assert_eq!(observe(state, &failed, (0, 0), 6.0).unwrap(), [PROBE_CAUSE]);
+    assert!(observe(state, &failed, (0, 0), 7.0).unwrap().is_empty());
+    let path = state.join("alerts").join(format!("{PROBE_CAUSE}.json"));
+    let alert: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(alert["count"], 4);
+    assert!(observe(state, &mixed, (0, 0), 8.0).unwrap().is_empty());
+    assert!(!path.exists());
+}
+
+/// A nonempty all-refused day opens a launch alarm independently of the sweep.
+#[test]
+fn review_probe_alarm_counts_launch_refusals_in_the_trailing_day() {
+    let time = DAY + 100.0;
+    let row = |role: &str, status: &str, started: f64, dry: bool| json!({"role":role,"status":status,"started":started,"dry_run":dry});
+    let records = [
+        row("review", "refused", time, false),
+        row("review", "refused", time - 400.0, false),
+        row("review", "completed", time - DAY, false),
+        row("review", "completed", time - 100.0, true),
+        row("implement", "completed", time, false),
+        row("review", "completed", time + 1.0, false),
+    ];
+    let counts = launches(records, time);
+    assert_eq!(counts, (2, 2));
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let healthy = json!({"probes":[{"ok":true}]});
+    assert_eq!(
+        observe(state, &healthy, counts, time).unwrap(),
+        [LAUNCH_CAUSE]
+    );
+    assert!(observe(state, &healthy, counts, time + 1.0)
+        .unwrap()
+        .is_empty());
+    assert!(observe(state, &healthy, (3, 2), time + 2.0)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        observe(state, &healthy, counts, time + 3.0).unwrap(),
+        [LAUNCH_CAUSE]
+    );
+}

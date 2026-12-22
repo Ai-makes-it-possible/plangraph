@@ -122,6 +122,10 @@ If the wait ends while a seat is live, `plangraph review` prints its run ID, exp
 
 ### Claude review interpreter
 
+The direct subscription review runs `claude-sonnet-5-6` with `--effort high`.
+The stable leg ID is `claude-sonnet-5-5-high`. The completion witness binds the
+reported Sonnet generation to the requested model.
+
 The scoped-test seat checks its Python executable, virtual environment and
 `pyvenv.cfg` paths before starting the test tools. It falls back to read-only
 review with `checkout_interpreter_refused` if Python startup resolves into

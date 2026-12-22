@@ -22,7 +22,11 @@ pub(crate) use pg_worker_core::review_completion::cleanup_owner_can_finish;
 
 #[path = "review_route.rs"]
 mod route;
-pub(crate) use route::{eligible, kind, select, NO_LEG, SONNET_HIGH_MODEL};
+#[cfg(test)]
+pub(crate) use route::NO_LEG;
+pub(crate) use route::{
+    align_single_seat, eligible, kind, select, selector_unavailable, SONNET_HIGH_MODEL,
+};
 pub(crate) fn cwd(
     args: &Args,
     fallback: std::path::PathBuf,
@@ -309,7 +313,10 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
             return;
         }
         let model = models.into_iter().next().unwrap();
-        if !model.starts_with("claude-sonnet-5-5") {
+        if !pg_worker_core::review_split::sonnet_model_matches(
+            leg["model"].as_str().unwrap_or_default(),
+            &model,
+        ) {
             return;
         }
         Some(model)

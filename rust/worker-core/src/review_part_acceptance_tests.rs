@@ -1,4 +1,29 @@
 use super::*;
+
+/// Match direct model witnesses without crossing Sonnet generations.
+#[test]
+fn sonnet_review_witness_matches_the_requested_generation() {
+    assert!(sonnet_model_matches(
+        DIRECT_SONNET_MODEL,
+        "claude-sonnet-5-6"
+    ));
+    assert!(sonnet_model_matches(
+        DIRECT_SONNET_MODEL,
+        "claude-sonnet-5-6-20261222"
+    ));
+    assert!(!sonnet_model_matches(
+        DIRECT_SONNET_MODEL,
+        "claude-sonnet-5-5"
+    ));
+    assert!(!sonnet_model_matches(
+        DIRECT_SONNET_MODEL,
+        "claude-sonnet-5-60"
+    ));
+    assert!(sonnet_model_matches(
+        "claude-sonnet-5-5-high",
+        "claude-sonnet-5-5"
+    ));
+}
 use crate::review_split::ReviewPart;
 
 #[test]

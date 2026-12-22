@@ -50,7 +50,7 @@ pub(crate) fn run_ids(group: &Value) -> Result<Vec<String>, String> {
 }
 
 /// Read the group's durable run set. The only allowed change to a previously returned set is
-/// replacement of its single smart seat by two independent seats in the same group.
+/// replacement of its initial seat by a completed fallback in the same group.
 pub(crate) fn reload(
     state: &Path,
     group: &Value,
@@ -86,7 +86,7 @@ pub(crate) fn reload(
     let replacement = group["pending_replacement"] == true
         && old_ids.len() == 1
         && receipt["replaced_run"] == old_ids[0]
-        && new_ids.len() == 2
+        && !new_ids.is_empty()
         && !new_ids.contains(&old_ids[0]);
     if new_ids != old_ids && !replacement {
         return Err("review seat group run ids changed".into());
@@ -123,7 +123,7 @@ pub(crate) fn attached(state: &Path, record: &Value) -> Result<Option<Value>, St
         || fallback["status"] == "failed" && fallback["seat_group"].is_null()
     {
         return Err(format!(
-            "review fallback did not start both seats: {fallback}"
+            "review fallback did not start the required seats: {fallback}"
         ));
     }
     group_id(fallback)?;
@@ -170,18 +170,9 @@ pub(crate) fn verdict(
     let ids = run_ids(group)?;
     let group_id = group_id(group)?;
     let seats = seats(group)?;
-    let replacement = group["replaced_run"].is_string()
-        || seats.iter().any(|seat| {
-            seat["plan"]["reasons"].as_array().is_some_and(|reasons| {
-                reasons
-                    .iter()
-                    .any(|reason| reason == "smart_review_weak_pair")
-            })
-        });
     if group["incomplete"] == true
         || group["unstarted_groups"].as_u64().unwrap_or_default() > 0
         || group["pending_replacement"] == true
-        || (replacement && seats.len() != 2)
     {
         return Err("review seat group did not return complete coverage".into());
     }

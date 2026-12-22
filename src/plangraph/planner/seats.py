@@ -54,29 +54,8 @@ def uses_smart_review(card, writers, *, protected):
 
 
 def pick_native_review_seats(ordered, writers, *, high, smart_first):
-    """Select the (f10) smart seat or pair after route admission has fenced the writers."""
-    from .legs import CLAUDE_FALLBACKS, REVIEW_HYDROGEN
-
-    if smart_first:
-        by_id = {leg.id: leg for leg in ordered}
-        primary = (REVIEW_HYDROGEN if "anthropic" in writers
-                   else next((i for i in CLAUDE_FALLBACKS if i in by_id), CLAUDE_FALLBACKS[0]))
-        smart = tuple(by_id[i] for i in dict.fromkeys((primary, *smart_review_legs())) if i in by_id)
-        pair = complete_weak_review_pair(ordered)
-        selected = (smart[:1] + muse_seat(ordered) if smart else ()) if primary in by_id or not pair else pair
-        if selected:
-            order = tuple(dict.fromkeys(leg.id for leg in (*selected, *smart, *ordered)))
-            coverage = tuple({"leg": leg.id, "covers": sorted(writers)} for leg in selected)
-            return [by_id[i] for i in order], list(selected), coverage, (), (
-                "smart_review_weak_pair" if selected == pair
-                else "smart_review_seat" if len(selected) == 1 else "smart_review_muse_seat")
-
     seats, coverage, open_parts = pick_seats(ordered, writers, high=high)
-    required = {leg.id for leg in complete_weak_review_pair(ordered)}
-    missing = [leg for leg in ordered if leg.id in required and leg not in seats
-               and seat_family(leg.family) not in {seat_family(s.family) for s in seats}]
-    return ordered, [*seats, *missing], (*coverage, *(
-        {"leg": leg.id, "covers": sorted(writers - {seat_family(leg.family)})} for leg in missing)), open_parts, None
+    return ordered, seats, coverage, open_parts, None
 
 def _valid_diff_path(path):
     """Repo-relative diff pathspec with no option injection or traversal."""
@@ -136,27 +115,18 @@ def family_spellings(families, legs):
 def pick_seats(ordered, writer_families, *, high):
     """Seats covering every writer part (DECISIONS 3.2, keeper ``coverage.uncovered``).
 
-    A part (writer family) is covered by ``need`` distinct seat families other
-    than its own (1 standard, 2 high); a high part also needs one non-Claude
-    family other than its own.  A seat may share a family with ANOTHER writer
-    (D-3084).  Seats are taken in route order, one per family, only while they
-    help cover an open part; at least two families are always picked.  Returns
-    ``(seats, coverage, open_parts)``.
     """
     from plangraph.keeper.coverage import uncovered
     writers = sorted({seat_family(w) for w in writer_families if w})
-    need = 2 if high else 1
+    need = 1
     seats, families = [], []
     for leg in ordered:
         fam = seat_family(leg.family)
         if fam in families or (writers and all(fam == w for w in writers)):
             continue
-        open_parts = uncovered(writers, families, need=need, sensitive=high)
-        if len(families) >= 2 and not any(fam != w for w in open_parts):
-            continue
         seats.append(leg)
         families.append(fam)
-        if len(families) >= 2 and not uncovered(writers, families, need=need, sensitive=high):
+        if not uncovered(writers, families):
             break
     coverage = tuple({"leg": leg.id, "covers": [w for w in writers if w != seat_family(leg.family)]}
                      for leg in seats)

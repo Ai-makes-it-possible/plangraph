@@ -1,14 +1,5 @@
 """Seat coverage: every writer family must be covered by the reviewer seats.
 
-Mirrors ``tools/seat_verdict.coverage`` on the keeper side.  The reviewer
-families of the current round are the *seats*; the families named by the
-``Writer:`` trailer of every commit behind the item's current-epoch verified
-``commit+ci`` evidence are the *writers*.  A writer family is covered when
-``need`` distinct seat families other than it exist (``1`` standard, ``2``
-high) and, for a sensitive (high) item, at least one of them is neither
-``anthropic`` nor the writer itself.  Two Claude seats are therefore one
-family, and Claude can never cover a Claude hand on a high item.
-
 Family names (and the one model-id table) come from
 :mod:`plangraph.review.family`; this module copies neither.  The check fails
 closed on any writer it cannot resolve: a commit with no ``Writer`` or
@@ -29,13 +20,8 @@ from .evidence_repo import repo_key, track_key
 __all__ = ["uncovered", "writer_families"]
 
 
-def uncovered(writers, seats, need=2, sensitive=False):
+def uncovered(writers, seats, need=1, sensitive=False):
     """Sorted writer families not covered by *seats*.
-
-    Identical in result to ``tools.seat_verdict.coverage``: blank entries are
-    ignored, all ``anthropic`` seats count once, a writer is covered by
-    ``need`` distinct other families and, when *sensitive*, by at least one
-    non-anthropic family that is not the writer itself.
     """
     writer_set = sorted({str(w).strip().lower() for w in writers
                          if str(w).strip()})
@@ -45,9 +31,6 @@ def uncovered(writers, seats, need=2, sensitive=False):
     for writer in writer_set:
         others = {family for family in seat_families if family != writer}
         covered = len(others) >= need
-        if covered and sensitive:
-            covered = any(family != "anthropic" and family != writer
-                          for family in seat_families)
         if not covered:
             missing.append(writer)
     return sorted(missing)

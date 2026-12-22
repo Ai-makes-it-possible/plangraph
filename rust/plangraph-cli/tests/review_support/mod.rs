@@ -159,7 +159,7 @@ if verb == "spawn":
     live_log = run_dir / "live.log"
 
     if (MODE == "split_fail_beta" and "beta/b.rs" in diff_ref.get("paths", [])
-            or MODE == "fail_openai_group" and opts["writer_family"] == ["openai"]):
+            or MODE == "fail_openai_group" and "openai" in opts["writer_family"]):
         reply = f"Found issue in this group.\nFILES READ: src/lib.rs\nHEAD: {{head_sha}}\nTEST-GAMING: no\nVERDICT: REQUEST_CHANGES\n"
     elif MODE == "diff_only":
         reply = f"Looks fine.\nFILES READ: diff only\nHEAD: {{head_sha}}\nTEST-GAMING: no\nVERDICT: ACCEPT\n"
@@ -222,7 +222,7 @@ while not (run / "release").exists() and time.monotonic() < deadline:
     if MODE == "retry_auth" and not opts.get("leg"):
         rec.update(status="failed", exit_code=1, reason="auth_required", host="fixture-worker", stdout_tail="")
     (run_dir / "record.json").write_text(json.dumps(rec), encoding="utf-8")
-    if (PAIR or MODE in ("seats_envelope", "fenced_pass", "split_pass")) and opts.get("seats"):
+    if PAIR and opts.get("seats"):
         seats = [rec]
         if MODE != "split_pair_missing":
             second_dir = runs / ("run-" + uuid.uuid4().hex)

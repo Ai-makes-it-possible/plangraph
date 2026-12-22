@@ -171,18 +171,6 @@ def test_unfilled_slot_names_distinct_family_refusal(service, monkeypatch):
     assert svc.result(unfilled['run_id'])['error'] == unfilled['error']
 
 
-def test_route_names_anthropic_second_family_without_reordering(service):
-    svc = service()
-    plan = svc.route(CARD, 'review', ['gpt'], benchmark={})
-    assert plan.review_seats == (GEMINI, SONNET)
-    assert [l.id for l in plan.legs] == [GEMINI.id, SONNET.id, OPUS.id]
-    data = plan.to_dict()
-    assert 'second review family is anthropic' in data['reasons']
-    assert [s['family'] for s in data['review_seats']] == ['gemini', 'claude']
-    docs = (Path(__file__).resolve().parents[1] / 'docs/spawner-seats.md').read_text()
-    assert '`route.review_seats` names planned slots; their family is final only after dispatch.' in docs
-
-
 def test_recorded_snapshot_skips_probe_before_unwitnessed_opus_fallback(service, monkeypatch):
     from plangraph.spawner import leg_probe
     from plangraph.spawner.runner import JobInfo
@@ -235,47 +223,6 @@ def test_recorded_snapshot_skips_probe_before_unwitnessed_opus_fallback(service,
     opus, = (attempt for attempt in answer['attempts'] if isinstance(attempt['leg'], dict)
              and attempt['leg']['id'] == OPUS.id)
     assert opus['skip_reason'] == 'earlier_leg_succeeded'
-
-
-def test_route_cannot_fill_two_families_names_reason(service, monkeypatch):
-    monkeypatch.setitem(routing.plan_spawn.__kwdefaults__, 'legs', (SONNET, OPUS))
-    svc = service()
-    with pytest.raises(routing.SpawnRefused, match='two distinct review families unavailable'):
-        svc.route(CARD, 'review', ['gpt'], benchmark={})
-    assert not svc.runner.calls
-
-
-@pytest.mark.parametrize('entry', ['route', 'spawn', 'seats'])
-def test_two_family_refusal_names_seated_and_missing_families(service, monkeypatch, entry):
-    # The refusal is decided before any run is queued and names what is missing, so a caller
-    # sees which family to wait for instead of respawning the same review.
-    monkeypatch.setitem(routing.plan_spawn.__kwdefaults__, 'legs', (LUNA, SONNET, OPUS))
-    packs = []
-    monkeypatch.setattr('plangraph.spawner.context_pack.annotate', lambda *a, **k: packs.append(a))
-    svc = service()
-    answer = None
-    try:
-        if entry == 'route':
-            svc.route(CARD, 'review', ['gpt'], benchmark={})
-        else:
-            answer = asyncio.run(svc.spawn(card=CARD, role='review', writer_families=['gpt'],
-                                           seats=entry == 'seats', wait_seconds=None, benchmark={}))
-    except routing.SpawnRefused as refused:
-        reason, run_id = refused.reason, refused.run_id
-    else:
-        # Admission may hand back the persisted refusal record instead of raising.
-        assert answer is not None and answer.get('status') == 'refused', answer
-        reason, run_id = answer['error'], answer['run_id']
-    assert reason.startswith('two distinct review families unavailable: ')
-    assert f'seated {seat_family(SONNET.family)}' in reason
-    assert f'{seat_family(LUNA.family)} ({LUNA.id}: excluded_family' in reason
-    saved = svc.result(run_id)
-    assert saved['status'] == 'refused' and saved['error'] == reason
-    # Refused at routing: no base admission (fetch) or context pack ran for it.
-    assert 'checked_base_sha' not in saved and packs == []
-    # The refusal names the reviewed head, so per-head counts never fall back to the spawner tree.
-    assert saved['diff_head'] == CARD['diff_ref']['head'] and len(saved['card_hash']) == 64
-    assert not svc.runner.calls
 
 
 def test_alias_duplicate_seat_families_refused(service, monkeypatch):

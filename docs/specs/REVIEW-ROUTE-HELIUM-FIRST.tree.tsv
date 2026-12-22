@@ -1,62 +1,74 @@
 path	disposition	required	row IDs	label
-catalog/ai-registry.json	write	yes	E1 E4	changed (40 lines budget). Registry model, quota link and ordinary rank
-src/plangraph/config/spawner-review-order.json	write	yes	E4 B4 X8 X9	changed on T8 base (120 lines budget). Generated registry projection
-rust/pg-spawnd/src/review_order_catalog.rs	write	yes	E1 E4	changed on T8 base (45 lines budget). Catalog-backed ordinary rank
-rust/pg-spawnd/src/review_order_catalog_tests.rs	write	yes	E4 B4 X9	changed on T8 base (55 lines budget). Catalog regeneration and required ranks
-rust/pg-spawnd/src/review_route.rs	write	yes	E1 E2 E3 E5	changed (170 lines budget). Native review order, identity projection and selector refusals
-rust/pg-spawnd/src/review_route_policy.rs	write	yes	E1 B2	new (100 lines budget). Shared protected-route and witness guards
-rust/pg-spawnd/src/review_route_tests.rs	write	yes	E1 E2 B1 B2 B3 X1 X2 X5 X12	new (300 lines budget). Entry point, evidence and selector regressions
-rust/pg-spawnd/src/cli_review.rs	write	yes	E1 E2 E3	changed (40 lines budget). Review-only eligibility, binding and quota key
-rust/pg-spawnd/src/cli_review_tests.rs	write	yes	E2 B3	changed (125 lines budget). Selector and transport eligibility regressions
-rust/pg-spawnd/src/placement.rs	write	yes	E1 B2	changed (55 lines budget). Apply guards at the placement boundary
-rust/pg-spawnd/src/placement_validation_tests.rs	write	yes	E1 B2 X3	changed (65 lines budget). Readable sensitive and unreadable comparisons
-rust/pg-spawnd/src/prompt_git.rs	write	yes	E1 B2	changed (45 lines budget). Bounded route comparison
-rust/pg-spawnd/src/muse_route.rs	write	yes	E1 B2	changed on T8 base (30 lines budget). Muse insertion and witness precedence
-rust/pg-spawnd/src/muse_tests.rs	write	yes	E1 B2 X4	changed on T8 base (45 lines budget). Native Muse ordering regressions
-rust/pg-spawnd/src/seat_admission.rs	write	yes	E5 B6	changed (25 lines budget). Classify selector unavailability during queued reroute
-rust/pg-spawnd/src/seat_admission_tests.rs	write	yes	E5 B6 X10	changed (75 lines budget). Queued fallback, hard refusal and deadline controls
-rust/pg-spawnd/src/launch.rs	write	yes	E3 B5	changed (30 lines budget). Use the existing AGY launch template
-rust/pg-spawnd/src/launch_tests.rs	write	yes	E3 B5 X6	changed (65 lines budget). Review launch arguments and quota identity
-rust/pg-spawnd/src/launch_io.rs	write	yes	E3 B5	changed (45 lines budget). Bind the exact AGY model argument
-rust/pg-spawnd/src/launch_writers.rs	write	yes	E1 B2 X3	changed (15 lines budget). Expose existing writer resolution to routing
-rust/pg-spawnd/src/leg_ref.rs	write	yes	E1 E3 B5	changed (15 lines budget). Review-only alias in the adapter catalog
-rust/pg-spawnd/src/review_health.rs	write	yes	E1 B2 X2	changed (35 lines budget). Preserve protected order during health demotion
-rust/pg-spawnd/src/spawn.rs	write	yes	E3 E5 B5 B6	changed (30 lines budget). Guarded host fallthrough and existing weak-pair path
-rust/pg-spawnd/tests/agy_review_spawn.rs	write	yes	E3 B5 X7	changed (55 lines budget). Hosted launch fallthrough and recorded attempts
-rust/pg-spawnd/tests/agy_quota/catalog.rs	write	yes	E4 B4 X8	changed on T8 base (25 lines budget). Ordinary catalog priority and required order
-rust/pg-spawnd/tests/review_catalog_bridge.rs	write	yes	E4 B4 X11	changed on T8 base (25 lines budget). Frozen planner and native catalog projection
-docs/routing.md	write	yes	E1 E2 E5	changed (40 lines budget). Ordinary, protected and witnessed review routes
-docs/spawner-leg-state.md	write	yes	E3 E4	changed (30 lines budget). Review priority and AGY quota linkage
-docs/native-codex-writer.md	write	yes	E3	changed (20 lines budget). Native review launch entry point
-docs-map.d/9b8f093c1c0ae0c6aa2ef822e51e00ba7f625c0d7f4f91475c1fb6fae8ef0b7b.map	write	yes	E1 E2	new (1 line budget). Map review route tests to routing docs
-docs-map.d/d1d9a993148f19f0cbc1edb1337a0a1d9a4d1cf779e78ee3d852b2a607d13ba4.map	write	yes	E1	new (1 line budget). Map shared review guards to routing docs
-changelog.d/REVIEW-ROUTE-HELIUM-FIRST.md	write	yes	E1 E5	new (15 lines budget). Public change fragment
-docs/specs/REVIEW-ORDER-HYDROGEN-MUSE-SUBQ.md	read	yes	E1 E4	base. Catalog ownership and preceding native preference
-rust/pg-spawnd/Cargo.toml	read	yes	E1 E3 E4 E5	base. Cargo package and test targets
-src/plangraph/planner/legs.py	read	yes	E1 E4	base. Frozen planner model and order
-src/plangraph/planner/routing.py	read	yes	E1 B2	base. Planner protected ordering
-src/plangraph/planner/seats.py	read	yes	E1 B2	base. Smart order and normalized writer parts
-src/plangraph/planner/route_policy.py	read	yes	E1 B2	base. Verified train-delta predicate
-src/plangraph/planner/route_policy.json	read	yes	E1 B2	base. Planner risk and effort settings
-src/plangraph/review/family.py	read	yes	E1 B2	base. Writer identity normalization and refusal
-src/plangraph/spawner/gateway_witness.py	read	yes	E1 B2	base. Witness capability gate
-src/plangraph/spawner/service.py	read	yes	E1 B2	base. Planner writer sources
-src/plangraph/planner/readiness.py	read	yes	E1 B2	base. Planner context window size
-src/plangraph/routing_support/risk.py	read	yes	E1 B2	base. Planner sensitive-path inference
-rust/pg-spawnd/src/attempt_outcome.rs	read	yes	E1 B1 X12	base. Attempt score projection
-rust/pg-spawnd/src/route_utility_shadow.rs	read	yes	E1 B1 X12	T8 base. Shadow score projection
-rust/pg-spawnd/src/seat_fallback.rs	read	yes	E5 B6	base. Existing weak-pair execution
-rust/worker-core/src/review_part_acceptance.rs	read	yes	E1 E4 B4	base. Required review chain
-rust/worker-core/src/writer_families.rs	read	yes	E1 B2	base. Existing canonical family mapping
-rust/pg-spawnd/src/muse.rs	read	yes	E1 B2	T8 base. Native Muse test module and entry points
-rust/pg-spawnd/tests/agy_quota.rs	read	yes	E4 B4	base. Catalog integration test target
-rust/pg-spawnd/tests/review_quota.rs	read	yes	E3 E5	base. Existing quota and fallthrough regression target
-rust/pg-spawnd/tests/review_quota/bounded.rs	read	yes	E3 E5	base. Existing bounded retry controls
-rust/pg-spawnd/tests/review_route_policy.rs	read	yes	E1 E4	base. Frozen planner compatibility suite outside the write scope
-src/plangraph/config/spawner-review-order.json	read	yes	E4 B4	T8 base. Required existing input for dispatch
-rust/pg-spawnd/src/review_order_catalog.rs	read	yes	E1 E4	T8 base. Required existing input for dispatch
-rust/pg-spawnd/src/review_order_catalog_tests.rs	read	yes	E4 B4	T8 base. Required existing input for dispatch
-rust/pg-spawnd/src/muse_route.rs	read	yes	E1 B2	T8 base. Required existing input for dispatch
-rust/pg-spawnd/src/muse_tests.rs	read	yes	E1 B2	T8 base. Required existing input for dispatch
-rust/pg-spawnd/tests/agy_quota/catalog.rs	read	yes	E4 B4	T8 base. Required existing input for dispatch
-rust/pg-spawnd/tests/review_catalog_bridge.rs	read	yes	E4 B4	T8 base. Required existing input for dispatch
+src/plangraph/planner/route_policy.py	read	yes	E1 E2 E3	Existing contract
+src/plangraph/model_admission.py	read	yes	E1 E2 E3	Existing contract
+src/plangraph/review/family.py	read	yes	E1 E2 E3	Existing contract
+src/plangraph/spawner/service.py	read	yes	E1 E2 E3	Existing contract
+src/plangraph/spawner/leg_probe.py	read	yes	E6	Existing contract
+rust/pg-spawnd/tests/leg_context.rs	read	yes	E1 E2 E3	Existing contract
+capabilities.toml	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
+catalog/ai-registry.json	write	yes	E1 E4	Slice 1
+changelog.d/REVIEW-ROUTE-HELIUM-FIRST.md	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
+deploy/systemd/plangraph-review-probe.service	write	yes	E6	Slice 1
+docs-map.d/08831c3f250d44d88ca2d3f2106021506e2ddafc962147c18c63f8914c341cfb.map	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
+docs-map.d/244e8d6ac4d7ad1e947f9d40fe04d9134618734798e305e6a75ba2806b7e7a7e.map	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
+docs-map.d/54d7f70570845f1f0ab30730260cab9a903aac7741b4b3eae0e0f58f191838ff.map	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
+docs/KEEPER.md	write	yes	E1 E2 E3 E7	Slice 1
+docs/REVIEW-METHOD.md	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
+docs/SPAWNER.md	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
+docs/ci-gate.md	write	yes	E1 E2 E3 E7	Slice 1
+docs/lean-review-harness.md	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
+docs/routing.md	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
+rust/pg-spawnd/src/cli_review.rs	write	yes	E1 E4	Slice 1
+rust/pg-spawnd/src/cli_review_tests.rs	write	yes	E1 E4	Slice 1
+rust/pg-spawnd/src/main.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/manage_key_alert.rs	write	yes	E6	Slice 1
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/native_writer_review_group.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/placement.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/review_part_families.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/review_part_families_tests.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/review_probe_alarm.rs	write	yes	E6	Slice 1
+rust/pg-spawnd/src/review_probe_alarm_tests.rs	write	yes	E6	Slice 1
+rust/pg-spawnd/src/review_route.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/review_test_evidence.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/seat_admission.rs	write	yes	E3 E5	Slice 1
+rust/pg-spawnd/src/seat_admission_tests.rs	write	yes	E3 E5	Slice 1
+rust/pg-spawnd/src/seat_fallback.rs	write	yes	E3 E5	Slice 1
+rust/pg-spawnd/src/seat_fallback_registry_tests.rs	write	yes	E3 E5	Slice 1
+rust/pg-spawnd/src/seat_fallback_tests.rs	write	yes	E3 E5	Slice 1
+rust/pg-spawnd/src/selected_review.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/selected_review_tests.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/spawn.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/tests/review_probe_path.rs	write	yes	E6	Slice 1
+rust/pg-spawnd/tests/review_route_policy.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	yes	E1 E2 E3 E7	Slice 1
+rust/plangraph-cli/src/review.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/src/review_dispatch.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/src/review_gate.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/src/router_batch.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/src/router_batch_tests.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/src/routing_policy.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/tests/review_cmd.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/tests/review_part.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/tests/review_support/mod.rs	write	yes	E1 E2 E3	Slice 1
+rust/worker-core/src/review_part_acceptance.rs	write	yes	E1 E2 E3	Slice 1
+rust/worker-core/src/review_part_acceptance_tests.rs	write	yes	E1 E2 E3	Slice 1
+rust/worker-core/src/review_part_receipt.rs	write	yes	E1 E2 E3	Slice 1
+rust/worker-core/src/review_split.rs	write	yes	E1 E2 E3	Slice 1
+src/plangraph/config/spawner-review-order.json	write	yes	E1 E2 E3	Slice 1
+src/plangraph/keeper/coverage.py	write	yes	E1 E2 E3	Slice 1
+src/plangraph/keeper/store_waiver.py	write	yes	E1 E2 E3	Slice 1
+src/plangraph/planner/legs.py	write	yes	E1 E2 E3	Slice 1
+src/plangraph/planner/routing.py	write	yes	E1 E2 E3	Slice 1
+src/plangraph/planner/seats.py	write	yes	E1 E2 E3	Slice 1
+src/plangraph/routing_support/clients.py	write	yes	E1 E4	Slice 1
+tests/test_gemini_flash_retired.py	write	yes	E1 E2 E3 E7	Slice 1
+tests/test_muse_fix_round1.py	write	yes	E1 E2 E3	Slice 1
+tests/test_registry_route.py	write	yes	E1 E2 E3	Slice 1
+tests/test_review_legs_d3552.py	write	yes	E1 E2 E3 E7	Slice 1
+tests/test_review_order.py	write	yes	E1 E2 E3 E7	Slice 1
+tests/test_route_free_first.py	write	yes	E1 E2 E3 E7	Slice 1
+tests/test_route_order_d6652.py	write	yes	E1 E2 E3 E7	Slice 1
+tests/test_route_seat_slot_family.py	write	yes	E1 E2 E3	Slice 1
+tests/test_spawn_plan.py	write	yes	E1 E2 E3 E7	Slice 1
+tests/test_w10_regressions.py	write	yes	E1 E2 E3	Slice 1

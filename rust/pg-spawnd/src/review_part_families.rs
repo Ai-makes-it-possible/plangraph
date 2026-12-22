@@ -7,7 +7,7 @@ use crate::{
     runs::Runs,
 };
 use pg_worker_core::review_split::{
-    evaluate_review_join, ReviewJoin, ReviewManifest, REQUIRED_SEATS,
+    evaluate_review_join, review_seat_count, ReviewJoin, ReviewManifest,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -22,13 +22,14 @@ pub(crate) fn dispatch(
 ) -> Result<Value, ToolError> {
     use pg_worker_core::review_split as core;
     let deadline = std::time::Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
-    let seat_plans = repository_seat_plans(route).map_err(|error| {
+    let count = review_seat_count(&args["card"]);
+    let seat_plans = repository_seat_plans(route, count).map_err(|error| {
         parameter(format!(
-            "verdict=MISSING second family: {}",
+            "verdict=MISSING required review families: {}",
             error.into_error_data().message
         ))
     })?;
-    let (primary, spares) = seat_plans.split_at(REQUIRED_SEATS);
+    let (primary, spares) = seat_plans.split_at(count);
     let dry = args.get("dry_run") == Some(&json!(true));
     let fallback = !dry && args.get("no_fallthrough") != Some(&json!(true));
     let legs: Vec<_> = seat_plans
@@ -136,7 +137,7 @@ pub(crate) fn dispatch(
             &mut groups,
             &mut scopes,
             &prior_manifest,
-            &writers,
+            (&writers, count),
             launch,
         )?
     } else {
@@ -146,8 +147,14 @@ pub(crate) fn dispatch(
         None
     } else {
         refresh_seats(state, &mut groups);
-        let review = evaluate_groups(&scopes.plan.manifest, &groups, &prior_manifest, &writers)
-            .map_err(parameter)?;
+        let review = evaluate_groups(
+            &scopes.plan.manifest,
+            &groups,
+            &prior_manifest,
+            &writers,
+            count,
+        )
+        .map_err(parameter)?;
         Some(joined_verdict(&review))
     };
     let head = scopes.plan.manifest.head.clone();
@@ -175,6 +182,7 @@ pub(crate) fn dispatch(
     }
     let mut result = json!({
         "seat_group": groups[0]["seat_group"],
+        "required_review_pair":args["card"]["required_review_pair"] == true,
         "manifest_digest":groups[0]["manifest_digest"],
         "receipt_run_id":seats.iter().find(|seat| seat["review_group"]["name"] == "integration").map(|seat| &seat["run_id"]),
         "status":"failed", "passed":false, "verdict":"FAIL",
@@ -208,7 +216,7 @@ pub(crate) fn dispatch(
 }
 
 /// Project the chain onto admitted repository-capable legs for both preview and execution.
-fn repository_seat_plans(route: &Value) -> Result<Vec<Value>, ToolError> {
+fn repository_seat_plans(route: &Value, count: usize) -> Result<Vec<Value>, ToolError> {
     let mut tools_route = route.clone();
     tools_route["legs"] = json!(route["legs"]
         .as_array()
@@ -216,7 +224,22 @@ fn repository_seat_plans(route: &Value) -> Result<Vec<Value>, ToolError> {
         .flatten()
         .filter(|leg| leg["tool_mode"] == "tools")
         .collect::<Vec<_>>());
-    crate::seat_fallback::seat_plans(&tools_route)
+    let mut plans = crate::seat_fallback::seat_plans(&tools_route, count)?;
+    let order: std::collections::BTreeMap<_, _> = tools_route["legs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, leg)| Some((leg["id"].as_str()?, index)))
+        .collect();
+    plans.sort_by_key(|plan| {
+        plan["first_leg"]["id"]
+            .as_str()
+            .and_then(|id| order.get(id))
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+    Ok(plans)
 }
 
 /// Fill remaining scopes in route order while retaining finished groups and spare refusals.
@@ -226,14 +249,14 @@ fn fill_uncovered(
     groups: &mut Vec<Value>,
     scopes: &mut ScopePlan,
     prior: &Value,
-    writers: &[String],
+    (writers, count): (&[String], usize),
     mut launch: impl FnMut(&Value, &ScopePlan) -> Result<Value, ToolError>,
 ) -> Result<Vec<Value>, ToolError> {
     let mut refused = Vec::new();
     for route in spares {
         refresh_seats(state, groups);
-        let review =
-            evaluate_groups(&scopes.plan.manifest, groups, prior, writers).map_err(parameter)?;
+        let review = evaluate_groups(&scopes.plan.manifest, groups, prior, writers, count)
+            .map_err(parameter)?;
         if matches!(
             review.verdict,
             SeatVerdict::Fail | SeatVerdict::RequestChanges
@@ -295,6 +318,7 @@ fn evaluate_groups(
     groups: &[Value],
     prior: &Value,
     writers: &[String],
+    count: usize,
 ) -> Result<ReviewJoin, String> {
     let records = groups
         .iter()
@@ -302,7 +326,15 @@ fn evaluate_groups(
     let reused = groups
         .iter()
         .flat_map(|group| group["reused"].as_array().into_iter().flatten());
-    evaluate_review_join(manifest, &manifest.head, writers, records, reused, prior)
+    evaluate_review_join(
+        manifest,
+        &manifest.head,
+        writers,
+        records,
+        reused,
+        prior,
+        count,
+    )
 }
 
 /// Distinguish an all-NOREVIEW result from an incomplete review with usable evidence.

@@ -179,10 +179,11 @@ These sources inform the planning defaults. They give no runtime measurement
 for this implementation.
 [Cisco and SmartBear case study](https://static0.smartbear.co/support/media/resources/cc/book/code-review-cisco-case-study.pdf), [Magistrate, Appendix B](https://openreview.net/attachment?id=V9pJJy2uRc&name=pdf), [Context Length Alone Hurts LLM Performance Despite Perfect Retrieval](https://aclanthology.org/2025.findings-emnlp.1264/)
 
-Counted split review requires two distinct serving families on each exact
-manifest scope. Different scopes may receive different pairs from the
+Counted split review requires one serving family outside the writer families on
+each exact manifest scope. A card with `required_review_pair: true` requires two.
+Different scopes may use different eligible reviewers from the
 [required review seat chain](routing.md#required-review-seat-chain).
-A witnessed negative verdict still blocks a scope with two passes. Guard
+A witnessed negative verdict blocks approval even when a scope has enough passes. Guard
 rejections block approval without family credit. A standalone scope diagnostic
 leaves that scope open for a spare. The review skill's `PROCESS no diff:` form
 and Markdown headings, lists, and emphasis are supported. The diagnostic can

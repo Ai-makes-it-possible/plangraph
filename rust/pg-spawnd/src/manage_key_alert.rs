@@ -35,15 +35,35 @@ pub(crate) fn key_present(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file() && meta.len() > 0)
 }
 
+/// Keep one active alert per cause and return whether this run opened it.
+pub(crate) fn update_alert(
+    path: &Path,
+    cause: &str,
+    payload: Option<&Value>,
+) -> Result<bool, String> {
+    let Some(payload) = payload else {
+        return match fs::remove_file(path) {
+            Ok(()) => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.to_string()),
+        };
+    };
+    let exists = fs::read(path)
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+        .is_some_and(|data| data["alert"] == cause);
+    if !exists {
+        atomic_write_private(path, payload.to_string().as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(!exists)
+}
+
 pub(crate) fn check(state: &Path, key_path: &Path) -> Result<Value, String> {
     let alert_dir = state.join("alerts");
     let alert_path = alert_dir.join("manage-key.json");
     if key_present(key_path) {
-        match fs::remove_file(&alert_path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
-        }
+        update_alert(&alert_path, "missing_manage_key", None)?;
         return Ok(json!({
             "status": "ok",
             "emitted": false,
@@ -51,26 +71,14 @@ pub(crate) fn check(state: &Path, key_path: &Path) -> Result<Value, String> {
             "count": 0
         }));
     }
-    let already_alerted = fs::read(&alert_path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .is_some_and(|v| v["alert"] == "missing_manage_key");
-    if already_alerted {
-        return Ok(json!({
-            "status": "alert",
-            "emitted": false,
-            "alert": "missing_manage_key",
-            "count": 1
-        }));
-    }
     let payload = json!({
         "alert": "missing_manage_key",
         "count": 1
     });
-    atomic_write_private(&alert_path, payload.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    let emitted = update_alert(&alert_path, "missing_manage_key", Some(&payload))?;
     Ok(json!({
         "status": "alert",
-        "emitted": true,
+        "emitted": emitted,
         "alert": "missing_manage_key",
         "count": 1
     }))

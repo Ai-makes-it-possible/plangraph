@@ -126,16 +126,6 @@ def test_review_route_keeps_lifted_families():
     assert "opencode-go-muse-spark" in ids  # D-5113 lifts Muse admission.
 
 
-def test_review_xiaomi_writer_yields_two_new_leg_seat_families():
-    plan = plan_spawn(CARD, role="review", writer_families=("xiaomi",), leg_reader=_clear_limiter,
-                      legs=tuple(list(DEFAULT_LEGS)))
-    assert plan.error is None
-    fams = {seat_family(leg.family) for leg in plan.legs if leg.id in NEW_IDS}
-    assert len(fams) >= 2
-    seat_fams = {seat_family(leg.family) for leg in plan.review_seats}
-    assert len(seat_fams) >= 2 and "xiaomi" not in seat_fams
-
-
 # --- the five legs: catalog models, review-only, before the paid deepseek leg --
 
 def test_new_legs_use_catalog_models_and_sit_before_the_paid_deepseek_leg():

@@ -65,6 +65,8 @@ before the shortcut is available. The workflow reads the registry that the
 Rust selector embeds. The Rust input inventory test requires registration
 for files embedded by Rust sources, including spec cards that a test reads
 with `include_str!`.
+The native review order is an input to the Rust GO row validator and selects
+Rust checks when it changes.
 Registry entries can be literal paths, use one `*`, or end in `/**` after a
 literal directory prefix. Entries prefixed with `worker ` use literal paths.
 The base-pinned Rust gate receives the event's base and head as `--base` and

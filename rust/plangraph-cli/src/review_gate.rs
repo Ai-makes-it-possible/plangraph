@@ -10,7 +10,7 @@ use std::process::Command;
 
 const USAGE: &str =
     "usage: plangraph review --gate --repo <path> --head <sha> [--base origin/main] \
-[--families 2] [--max-fix-lines 300] [--post-status <owner/repo>]";
+[--families 1] [--max-fix-lines 300] [--post-status <owner/repo>]";
 
 /// The reviewed ancestor a head passes on.
 #[derive(Debug, PartialEq, Eq)]
@@ -262,7 +262,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         repo: PathBuf::from("."),
         head: String::new(),
         base: "origin/main".into(),
-        families: 2,
+        families: 1,
         max_fix_lines: 300,
         post_status: None,
     };

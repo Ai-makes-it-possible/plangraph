@@ -8,7 +8,7 @@ mod test_python;
 mod native_muse;
 mod review_support;
 use review_support::*;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{fs, path::PathBuf, process::Command};
 use tempfile::TempDir;
 
@@ -217,40 +217,20 @@ fn writer_families_extracted_from_trailers_and_fallback() {
         .lines()
         .map(|l| serde_json::from_str::<Value>(l).unwrap())
         .collect();
-    // Three writer families: one route and required pair per family, each excluding its writer.
-    assert_eq!(entries.len(), 6);
-    let mut seen = std::collections::BTreeSet::new();
-    let mut seat_families = std::collections::BTreeSet::new();
-    for pair in entries.chunks(2) {
-        assert_eq!(pair[0]["verb"], "route");
-        assert_eq!(pair[1]["verb"], "spawn");
-        assert_eq!(pair[1]["seats_requested"], true);
-        let fams = |entry: &Value| {
-            entry["writer_families"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_str().unwrap().to_owned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(fams(&pair[0]), fams(&pair[1]));
-        assert_eq!(fams(&pair[0]).len(), 1, "{pair:?}");
-        // The seat comes from outside its own group's family (the mock prefers google, openai,
-        // then deepseek: it would pick xiaomi only if every writer family were excluded at once).
-        let seat = pair[1]["seat_family"].as_str().unwrap().to_owned();
-        assert!(!fams(&pair[0]).contains(&seat), "{pair:?}");
-        seat_families.insert(seat);
-        seen.extend(fams(&pair[0]));
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(entries[0]["verb"], "route");
+    assert_eq!(entries[1]["verb"], "spawn");
+    assert_eq!(entries[1]["seats_requested"], true);
+    assert_eq!(entries[1]["seat_family"], "xiaomi");
+    for entry in entries {
+        let writers = entry["writer_families"].as_array().unwrap();
+        assert_eq!(writers.len(), 3);
+        for family in ["deepseek", "google", "openai"] {
+            assert!(writers.contains(&json!(family)), "{entry}");
+        }
+        assert!(entry["required_review_pair"].is_null());
     }
-    assert_eq!(
-        seat_families.into_iter().collect::<Vec<_>>(),
-        vec!["google", "openai"]
-    );
-    assert_eq!(
-        seen.into_iter().collect::<Vec<_>>(),
-        vec!["deepseek", "google", "openai"]
-    );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("seats=6 verdict=PASS"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("seats=1 verdict=PASS"));
 
     // Verify merge_batch_land.py check_approval accepts the generated approval file.
     let tools_dir = repo_root().join("tools");
@@ -292,7 +272,7 @@ fn three_review_parts() -> (TempDir, PathBuf, String, String) {
 }
 
 #[test]
-fn each_split_part_requires_the_two_routed_seats() {
+fn each_split_part_accepts_the_available_outside_reviewers() {
     for (mode, expected_second) in [
         ("split_pair", Some("opencode-go-subq-savant")),
         ("split_pair_capped", Some("opencode-go-deepseek-v4-flash")),
@@ -345,9 +325,15 @@ fn each_split_part_requires_the_two_routed_seats() {
             }
             assert!(approval.is_file(), "{mode}: {stdout} {stderr}");
         } else {
-            assert!(!out.status.success(), "{mode}: {stdout} {stderr}");
-            assert!(!approval.exists());
-            assert!(format!("{stdout}{stderr}").contains("verdict=MISSING second family"));
+            assert!(out.status.success(), "{mode}: {stdout} {stderr}");
+            assert!(approval.is_file(), "{mode}: {stdout} {stderr}");
+            assert_eq!(
+                stdout
+                    .lines()
+                    .filter(|line| line.starts_with("SEAT "))
+                    .count(),
+                3
+            );
         }
     }
 }
@@ -789,7 +775,7 @@ fn dry_run_defers_binary_evidence_to_split_review() {
 }
 
 #[test]
-fn single_writer_family_range_yields_one_seat_and_a_failing_group_blocks() {
+fn one_outside_seat_reviews_single_and_multiple_writer_families() {
     let (tmp, work, _bare, base_sha) = init_repo_with_origin();
     git(&work, &["checkout", "-b", "feat"]);
     for (name, trailer) in [
@@ -829,7 +815,7 @@ fn single_writer_family_range_yields_one_seat_and_a_failing_group_blocks() {
     assert_eq!(entries, 2, "one route + one spawn for one family");
     assert!(String::from_utf8_lossy(&out.stdout).contains("seats=1 verdict=PASS"));
 
-    // Add a second family: the combined verdict is ACCEPT only when every seat accepts.
+    // One seat outside both families judges the entire head.
     fs::write(work.join("c.rs"), "pub fn g() {}\n").unwrap();
     git(&work, &["add", "c.rs"]);
     git(&work, &["commit", "-m", "c\n\nWriter: gpt run-3"]);
@@ -857,7 +843,7 @@ fn single_writer_family_range_yields_one_seat_and_a_failing_group_blocks() {
             .unwrap()
     };
     let accepted = run_two("pass", "two-pass");
-    assert!(String::from_utf8_lossy(&accepted.stdout).contains("seats=2 verdict=PASS"));
+    assert!(String::from_utf8_lossy(&accepted.stdout).contains("seats=1 verdict=PASS"));
     let blocked = run_two("fail_openai_group", "two-fail");
     let text = String::from_utf8_lossy(&blocked.stdout);
     assert!(text.contains("verdict=REQUEST_CHANGES"), "{text}");

@@ -89,10 +89,11 @@ struct RequiredSeats {
     writers: Vec<String>,
 }
 
-/// Select two distinct canonical families from the admitted list, or return no seats.
+/// Select the requested number of distinct families outside every writer family.
 pub(crate) fn selected_seats(
     families: &[String],
     excluded: &[String],
+    count: usize,
     python: &dyn Fn() -> Command,
 ) -> Result<Vec<usize>, String> {
     let names = [families, excluded].concat();
@@ -109,7 +110,7 @@ pub(crate) fn selected_seats(
         let family = canonical[name].as_str();
         if !matches!(family, "" | "unknown") && seen.insert(family) {
             selected.push(index);
-            if selected.len() == 2 {
+            if selected.len() == count {
                 return Ok(selected);
             }
         }
@@ -145,9 +146,12 @@ pub fn run(args: &[String]) -> i32 {
         Some("required-seats") => serde_json::from_reader::<_, RequiredSeats>(input)
             .map_err(|error| error.to_string())
             .and_then(|request| {
-                selected_seats(&request.families, &request.writers, &|| {
-                    python_command(None)
-                })
+                selected_seats(
+                    &request.families,
+                    &request.writers,
+                    pg_worker_core::review_split::REQUIRED_SEATS,
+                    &|| python_command(None),
+                )
             })
             .map(|indices| json!(indices)),
         Some("agy-quota-leg") => serde_json::from_reader::<_, QuotaLeg>(input)

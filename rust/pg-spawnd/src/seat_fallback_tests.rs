@@ -29,7 +29,7 @@ impl Ports for Routes {
 
 #[test]
 fn both_weak_seats_are_planned_each_pinned_to_its_leg() {
-    let plans = seat_plans(&route(&[HYDROGEN, LEGS[1], "x", LEGS[0]]))
+    let plans = seat_plans(&route(&[HYDROGEN, LEGS[1], "x", LEGS[0]]), REQUIRED_SEATS)
         .ok()
         .unwrap();
     let firsts: Vec<_> = plans
@@ -45,7 +45,7 @@ fn both_weak_seats_are_planned_each_pinned_to_its_leg() {
 #[test]
 fn a_missing_weak_seat_starts_none() {
     let mut started = 0;
-    let result = start_seats(&route(&[HYDROGEN, LEGS[0]]), |_| {
+    let result = start_seats(&route(&[HYDROGEN, LEGS[0]]), REQUIRED_SEATS, |_| {
         started += 1;
         Ok(json!({"run_id": "run-1"}))
     });
@@ -60,6 +60,18 @@ fn a_missing_weak_seat_starts_none() {
         _ => panic!("one weak seat alone is not the fallback"),
     }
     assert_eq!(started, 0);
+}
+
+/// An ordinary fallback can use the only available outside family.
+#[test]
+fn ordinary_queue_fallback_starts_one_available_family() {
+    let started = start_seats(&route(&[LEGS[0]]), 1, |plan| {
+        assert_eq!(plan["first_leg"]["id"], LEGS[0]);
+        Ok(json!({"run_id":"run-one"}))
+    })
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(started.ids, ["run-one"]);
+    assert!(started.failure.is_none());
 }
 
 /// The launch caller: a full smart leg refuses the queued seat, and the refusal starts both weak seats.
@@ -89,11 +101,15 @@ fn a_refused_queue_starts_muse_and_deepseek_seats() {
     }
     let mut ids = 0;
     let mut legs = Vec::new();
-    let started = start_seats(&route(&[LEGS[0], LEGS[1], HYDROGEN]), |plan| {
-        ids += 1;
-        legs.push(plan["first_leg"]["id"].as_str().unwrap().to_owned());
-        Ok(json!({"run_id": format!("run-{ids}")}))
-    })
+    let started = start_seats(
+        &route(&[LEGS[0], LEGS[1], HYDROGEN]),
+        REQUIRED_SEATS,
+        |plan| {
+            ids += 1;
+            legs.push(plan["first_leg"]["id"].as_str().unwrap().to_owned());
+            Ok(json!({"run_id": format!("run-{ids}")}))
+        },
+    )
     .ok()
     .unwrap();
     assert!(started.failure.is_none());
@@ -169,7 +185,7 @@ fn the_fallback_request_drops_the_selector_and_any_reservation_claim() {
 #[test]
 fn a_seat_that_split_answers_with_every_run_it_started() {
     let mut n = 0;
-    let started = start_seats(&route(&[LEGS[0], LEGS[1]]), |_| {
+    let started = start_seats(&route(&[LEGS[0], LEGS[1]]), REQUIRED_SEATS, |_| {
         n += 1;
         Ok(if n == 1 {
             json!({"seat_group": "seats-ab", "seats": [{"run_id": "run-a1"}, {"run_id": "run-a2"}]})
@@ -186,7 +202,7 @@ fn a_seat_that_split_answers_with_every_run_it_started() {
 #[test]
 fn a_second_launch_that_fails_keeps_the_run_that_started() {
     let mut n = 0;
-    let started = start_seats(&route(&[LEGS[0], LEGS[1]]), |_| {
+    let started = start_seats(&route(&[LEGS[0], LEGS[1]]), REQUIRED_SEATS, |_| {
         n += 1;
         if n == 1 {
             Ok(json!({"run_id": "run-1"}))
@@ -200,7 +216,7 @@ fn a_second_launch_that_fails_keeps_the_run_that_started() {
     assert!(started.failure.is_some());
     // An answer with no run id is a failure too, after what already started.
     let mut n = 0;
-    let started = start_seats(&route(&[LEGS[0], LEGS[1]]), |_| {
+    let started = start_seats(&route(&[LEGS[0], LEGS[1]]), REQUIRED_SEATS, |_| {
         n += 1;
         Ok(if n == 1 {
             json!({"run_id": "run-1"})
@@ -228,7 +244,7 @@ fn record(state: &std::path::Path, id: &str, status: &str) {
 fn split_request() -> Args {
     serde_json::from_value(
         json!({"role": "review", "leg": "agy-cli", "wait_seconds": 0,
-        "card": {"diff_ref": {"repo": "/r", "base": "a", "head": "b"}}}),
+        "card": {"required_review_pair": true, "diff_ref": {"repo": "/r", "base": "a", "head": "b"}}}),
     )
     .unwrap()
 }
@@ -389,17 +405,19 @@ fn a_failed_seat_group_with_a_zero_unstarted_count_is_still_a_failure() {
 
 #[test]
 fn the_meta_muse_leg_does_not_fill_a_missing_family() {
-    let result = seat_plans(&route(&[HYDROGEN, "opencode-meta-muse-ember", LEGS[1]]));
+    let result = seat_plans(
+        &route(&[HYDROGEN, "opencode-meta-muse-ember", LEGS[1]]),
+        REQUIRED_SEATS,
+    );
     assert!(result.is_err());
 }
 
 #[test]
 fn deepseek_stands_in_for_an_absent_subq_leg() {
-    let plans = seat_plans(&route(&[
-        HYDROGEN,
-        LEGS[0],
-        "opencode-go-deepseek-v4-flash",
-    ]))
+    let plans = seat_plans(
+        &route(&[HYDROGEN, LEGS[0], "opencode-go-deepseek-v4-flash"]),
+        REQUIRED_SEATS,
+    )
     .ok()
     .unwrap();
     let firsts: Vec<_> = plans

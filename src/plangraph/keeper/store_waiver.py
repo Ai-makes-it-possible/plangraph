@@ -343,12 +343,9 @@ class WaiverMixin:
             if family in seats:
                 raise Refused("same_family", "duplicate_seat_family")
             seats.append(family)
-        need = 2 if item["review_tier"] == "high" else 1
+        need = 1
         if len(seats) < need:
             raise Refused("coverage", f"insufficient_seat_families: need {need}")
-        if self._card_requires_non_anthropic_seats(item) \
-                and len(set(seats) - {"anthropic"}) < 2:
-            raise Refused("coverage", "insufficient_non_anthropic_seat_families: need 2")
         writers = self._merged_writer_families(item, now)
         recorded_seats = {model_family(s["model"]) for s in witnessed}
         for row in self.conn.execute(

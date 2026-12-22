@@ -494,8 +494,6 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
     except (ValueError, TypeError) as exc:
         raise SpawnRefused(str(exc)) from exc
     log_level_lowering(effort, card.get("item_key") or card.get("item"), time.time())
-    if (assessment.risk in ('high', 'critical') or card.get('risk') in ('high', 'critical')) and card.get('reviewer_count', 2) < 2:
-        raise SpawnRefused('high/critical changes require two reviewers')
     if card.get('reviewer_count') == 0 and (
             not assessment.review_exempt or card.get('risk', 'normal') in ('high', 'critical')
             ):
@@ -645,7 +643,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
         if leg.id in blocked and (status.get("evidence") or {}).get("kind") == "auth_refused":
             state_reason = "auth_refused"
         reason = policy.skip_reason(leg, role) or state_reason or credential_skip_reason(leg)
-        if not reason and primary_available and leg.claude_family:
+        if not reason and role != "review" and primary_available and leg.claude_family:
             reason = "claude_requires_gpt_and_hydrogen_limits"
         if reason == 'limited' and leg.harness == 'agy':
             reason = agy_limit_reason(leg_key(leg), states[leg.id]) or reason
@@ -792,9 +790,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
         if seat_policy:
             reasons.append(seat_policy)
     error = None
-    if role == "review" and len(seats) < (
-            1 if not requires_pair and (seat_policy == "smart_review_seat"
-                 or (large_context and any(s.family == "subq" for s in seats))) else 2):
+    if requires_pair and len(seats) < 2:
         error = TWO_FAMILIES_UNAVAILABLE
     elif open_parts:
         error = "seat coverage unmet for writer parts: " + ", ".join(open_parts)
@@ -808,7 +804,6 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
     groups = split_findings(card.get('findings', ()), limit=threshold) if role == 'implement' else ()
     return SpawnPlan(tuple(ordered), tuple(skipped), source, tuple(seats), tuple(reasons), error, gaps,
                      tuple(candidate_details), groups, coverage, placement, quota_states, effort, route.first_leg.id,
-                     tuple(leg.id for leg in ordered if leg.id in smart_review_legs()) if seat_policy in ("smart_review_seat", "smart_review_muse_seat") else (),
                      catalog_seed_sha=seed_sha)
 
 

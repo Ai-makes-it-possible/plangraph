@@ -1,0 +1,1 @@
+Prefer direct Claude Sonnet 5.6 high for independent reviews and GPT-6.2 Sol medium when Claude wrote the head. Use one outside reviewer family unless the card requests a pair. Raise deduplicated alarms when scheduled review sweeps or recent review launches are all refused.

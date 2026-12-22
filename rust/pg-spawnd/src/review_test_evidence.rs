@@ -8,7 +8,10 @@ pub(crate) fn required(leg: &serde_json::Value) -> bool {
     matches!(
         leg["id"].as_str(),
         Some(SONNET_HIGH_MODEL | "agy-claude-sonnet-5-5-high")
-    ) || (leg["model"] == SONNET_HIGH_MODEL && eligible(leg))
+    ) || (matches!(
+        leg["model"].as_str(),
+        Some(SONNET_HIGH_MODEL | pg_worker_core::review_split::DIRECT_SONNET_MODEL)
+    ) && eligible(leg))
 }
 
 fn test_report(text: &str) -> Option<(std::ops::Range<usize>, &str)> {

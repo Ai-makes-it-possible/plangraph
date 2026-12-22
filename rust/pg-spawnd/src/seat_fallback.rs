@@ -1,7 +1,9 @@
-//! The fallback review pair uses the ordered required-review chain and returns one seat group.
+//! Review fallbacks use the admitted candidates in the required-review chain.
 use crate::errors::{RefusalKind, ToolError};
 use crate::placement::Args;
-use pg_worker_core::review_split::{REQUIRED_LEGS, REQUIRED_SEATS};
+use pg_worker_core::review_split::REQUIRED_LEGS;
+#[cfg(test)]
+use pg_worker_core::review_split::REQUIRED_SEATS;
 use pg_worker_core::run::supervisor::Supervisor;
 use serde_json::{json, Value};
 use std::{
@@ -108,7 +110,7 @@ fn refused(message: String) -> ToolError {
 }
 
 /// Project the chain onto the admitted route before reserving any seats.
-pub(crate) fn seat_plans(open_route: &Value) -> Result<Vec<Value>, ToolError> {
+pub(crate) fn seat_plans(open_route: &Value, count: usize) -> Result<Vec<Value>, ToolError> {
     let legs = open_route["legs"].as_array().map_or(&[][..], Vec::as_slice);
     let plans: Vec<_> = REQUIRED_LEGS
         .iter()
@@ -131,10 +133,10 @@ pub(crate) fn seat_plans(open_route: &Value) -> Result<Vec<Value>, ToolError> {
             Some(plan)
         })
         .collect();
-    if plans.len() < REQUIRED_SEATS {
+    if plans.len() < count {
         let available = plans.len();
         return Err(refused(format!(
-            "seat_fallback_unavailable: {available} independent review families in the route; need {REQUIRED_SEATS}"
+            "seat_fallback_unavailable: {available} independent review families in the route; need {count}"
         )));
     }
     Ok(plans)
@@ -177,18 +179,19 @@ pub(crate) struct Started {
     pub failure: Option<ToolError>,
 }
 
-/// Start two fallback seats without waiting for their reviews. Availability refusals advance
-/// the chain. Other failures preserve every run already started in `Started`.
+/// Start the required fallback seats, retaining any runs launched before a refusal.
 pub(crate) fn start_seats(
     open_route: &Value,
+    count: usize,
     start: impl FnMut(Value) -> Result<Value, ToolError>,
 ) -> Result<Started, ToolError> {
-    Ok(start_plans(seat_plans(open_route)?, start))
+    Ok(start_plans(seat_plans(open_route, count)?, count, start))
 }
 
 /// Keep partial dispatch evidence when a planned slot fails to launch.
 fn start_plans(
     plans: Vec<Value>,
+    count: usize,
     mut start: impl FnMut(Value) -> Result<Value, ToolError>,
 ) -> Started {
     let mut started = Started {
@@ -234,7 +237,7 @@ fn start_plans(
             break;
         }
         launched += 1;
-        if launched == REQUIRED_SEATS {
+        if launched == count {
             started.failure = None;
             break;
         }
@@ -267,7 +270,7 @@ pub(crate) fn seat_args(args: &Args, paths: Option<&[String]>) -> Args {
     open
 }
 
-/// Both fallback seats review `paths` (the whole request when `None`) next to the runs already
+/// Fallback seats review `paths` (the whole request when `None`) next to the runs already
 /// `started`; every run id stays in one seat group, and any failure to start or to cover the paths
 /// fails that group instead of dropping it. `route` answers the open route of the request and `start`
 /// launches one seat without waiting.
@@ -288,7 +291,9 @@ pub(crate) fn cover(
     let mut seat = open.clone();
     seat.insert("wait_seconds".into(), json!(0));
     let mut ids = started.to_vec();
-    let begun = route(&open).and_then(|route| start_seats(&route, |plan| start(&seat, plan)));
+    let count = pg_worker_core::review_split::review_seat_count(&open["card"]);
+    let begun =
+        route(&open).and_then(|route| start_seats(&route, count, |plan| start(&seat, plan)));
     let failure = match begun {
         Ok(begun) => {
             ids.extend(begun.ids);
@@ -305,7 +310,7 @@ pub(crate) fn cover(
 #[path = "selected_review.rs"]
 mod selected;
 pub(crate) use selected::bind_coverage;
-pub(crate) use selected::dispatch as selected_pair;
+pub(crate) use selected::dispatch as selected_seats;
 
 /// Private request metadata set only after the paired dispatch owns its seat group.
 pub(crate) const SELECTED_GROUP: &str = "selected_review_group";

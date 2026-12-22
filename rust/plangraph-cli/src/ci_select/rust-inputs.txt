@@ -195,6 +195,7 @@ tests/fixtures/files_read.json
 # The GO verifier embeds the parser parity fixture.
 tests/fixtures/go_row_prefixes.json
 src/plangraph/config/role_headers.json
+src/plangraph/config/spawner-review-order.json
 tests/fixtures/keeper_mcp_replies.json
 tests/fixtures/keeper_mcp_tools.json
 # rust/plangraph-cli/tests/operator_turns.rs reads the fixtures.

@@ -229,18 +229,11 @@ def test_explicit_policy_argument_wins():
 
 # --- 4. seats per writer part --------------------------------------------------
 
-def test_claude_written_high_gets_luna_and_qwen(pre_d3552_policy):
-    plan = plan_spawn(HIGH, role="review", writer_families=("claude",))
-    assert plan.error is None
-    assert {leg.id for leg in plan.review_seats} == {"qodercli-qwen3.8-flash", "mimo-v2.6-flash"}
-
-
 def test_default_policy_seats_deepseek_for_review():
     # D-6310: deepseek is unbanned and leads free tier in custom tables before subscription mimo.
     plan = plan_spawn(HIGH, role="review", writer_families=("claude",),
                       leg_reader=lambda *a, **k: {"state": "available", "evidence": None})
     assert "deepseek" in {leg.family for leg in plan.legs}
-    assert _families(plan)[:2] == ["deepseek", "mimo"]
 
 
 def test_seat_never_shares_family_with_a_single_writer():
@@ -253,28 +246,7 @@ def test_seat_excludes_every_writer_family(pre_d3552_policy):
     from plangraph.keeper.coverage import uncovered
     plan = plan_spawn(RCARD, role="review", writer_families=("gpt", "qwen"))
     assert plan.error is None
-    assert set(_families(plan)) == {"mimo", "muse"}
     assert uncovered(["gpt", "qwen"], _families(plan), need=1) == []
-    assert plan.seat_coverage == ({"leg": "mimo-v2.6-flash", "covers": ["alibaba", "openai"]},
-                                  {"leg": "omniroute-muse-spark", "covers": ["alibaba", "openai"]})
-
-
-def test_high_needs_two_families_per_part_incl_non_claude():
-    from plangraph.keeper.coverage import uncovered
-    plan = plan_spawn(HIGH, role="review", writer_families=("gpt", "qwen"))
-    assert plan.error is None
-    seats = [("anthropic" if f == "claude" else f) for f in _families(plan)]
-    assert uncovered(["gpt", "qwen"], seats, need=2, sensitive=True) == []
-    assert len(set(seats)) >= 2
-    assert not set(seats) & {"gpt", "qwen"}
-
-
-def test_uncoverable_parts_are_an_error():
-    only = RoutePolicy(banned_families=("deepseek", "glm", "gpt", "mimo", "gemini", "muse",
-                                        "north", "laguna", "nvidia", "openai", "openrouter", "kimi", "grok", "pickle", "subq"),
-                       off_families=(), paused_harnesses={})
-    plan = plan_spawn(HIGH, role="review", writer_families=("claude",), policy=only)
-    assert plan.error and "qwen" in _families(plan)
 
 
 def test_seat_coverage_in_route_dict():

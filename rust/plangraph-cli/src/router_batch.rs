@@ -30,11 +30,11 @@ pub struct Part {
     pub head: String,
     pub ci: String,
     pub writer_family: String,
-    /// The two required review seats; both must ACCEPT the part head with FILES READ.
+    /// At least one outside reviewer must accept the exact part head with file citations.
     pub seats: Vec<Seat>,
 }
 
-use pg_worker_core::review_split::{required_review_leg, REQUIRED_LEGS, REQUIRED_SEATS};
+use pg_worker_core::review_split::{required_review_leg, REQUIRED_LEGS};
 
 #[derive(Debug, Deserialize)]
 pub struct GoInput {
@@ -112,7 +112,7 @@ fn review_refusal(text: &str, head: &str) -> Option<&'static str> {
 /// The one GO row of a batch PR in the decisions-log schema (`| ID | project | decision | by |
 /// why |`): the decision cell holds the GO and its binding (`GO #PR GO-HEAD head`), the why
 /// cell the per-part evidence table. Refuses, naming the part, when a head is not 40 hex, CI is
-/// not green, the part has fewer than two required chain seats, a seat's review file is missing,
+/// not green, the part lacks an independent seat, a seat's review file is missing,
 /// unreadable, not for the part's head, not an ACCEPT or without FILES READ, a reviewer family is
 /// the writer's, or two seats share a review file or a keeper family. `read` returns the text of
 /// a review file; `family` maps a family name to its keeper family (claude and anthropic are one,
@@ -131,6 +131,10 @@ pub fn go_row(
             "go-row needs a D-id, a project, a 40-hex batch head and at least one part".into(),
         );
     }
+    let ordinary: Vec<&str> = serde_json::from_str(include_str!(
+        "../../../src/plangraph/config/spawner-review-order.json"
+    ))
+    .map_err(|_| "invalid native review order")?;
     let mut table = Vec::new();
     for part in &input.parts {
         let why = if !token(&part.name) {
@@ -139,8 +143,8 @@ pub fn go_row(
             Some("head is not 40 hex")
         } else if part.ci != "green" {
             Some("CI is not green")
-        } else if part.seats.len() < REQUIRED_SEATS {
-            Some("needs two required review seats")
+        } else if part.seats.is_empty() {
+            Some("needs a review seat")
         } else if part.seats.iter().any(|seat| !token(&seat.leg)) {
             Some("review leg missing")
         } else if part.seats.iter().any(|seat| !token(&seat.review_file)) {
@@ -168,7 +172,7 @@ pub fn go_row(
         }) {
             Some("review seats share a review file")
         } else {
-            required_seat_refusal(&part.seats, family)
+            required_seat_refusal(&part.seats, &ordinary, family)
         };
         if let Some(why) = why {
             return Err(format!("part {}: {why}", part.name));
@@ -205,18 +209,23 @@ pub fn go_row(
     ))
 }
 
-/// Count chain legs towards the required pair and verify every claimed chain identity.
-fn required_seat_refusal(seats: &[Seat], family: &dyn Fn(&str) -> String) -> Option<&'static str> {
-    let mut count = 0;
+/// Verify the serving family of each published review leg.
+fn required_seat_refusal(
+    seats: &[Seat],
+    ordinary: &[&str],
+    family: &dyn Fn(&str) -> String,
+) -> Option<&'static str> {
     for seat in seats {
-        if let Some(leg) = required_review_leg(&seat.leg) {
-            if family(leg.family) != family(&seat.reviewer_family) {
-                return Some("serving family differs from its review leg");
-            }
-            count += 1;
+        let reviewer = match required_review_leg(&seat.leg) {
+            Some(leg) => family(leg.family),
+            None if ordinary.contains(&seat.leg.as_str()) => family(&seat.leg),
+            None => return Some("review leg is outside the registered route"),
+        };
+        if reviewer.is_empty() || reviewer != family(&seat.reviewer_family) {
+            return Some("serving family differs from its review leg");
         }
     }
-    (count < REQUIRED_SEATS).then_some("required review seat missing from the chain")
+    None
 }
 
 /// Rows for several lanes in one row file, one line per grant, in input order.
@@ -294,8 +303,11 @@ fn keeper_family_table(
         .iter()
         .map(|leg| leg.family.to_owned())
         .chain(input.parts.iter().flat_map(|p| {
-            std::iter::once(p.writer_family.clone())
-                .chain(p.seats.iter().map(|s| s.reviewer_family.clone()))
+            std::iter::once(p.writer_family.clone()).chain(
+                p.seats
+                    .iter()
+                    .flat_map(|s| [s.reviewer_family.clone(), s.leg.clone()]),
+            )
         }))
         .collect();
     names.sort();

@@ -1,5 +1,26 @@
 use super::*;
 
+/// A grouped ordinary review starts one eligible seat at high risk.
+#[test]
+fn selected_review_starts_one_outside_family_without_a_pair_card() {
+    let root = tempfile::tempdir().unwrap();
+    let sonnet =
+        json!({"id":"claude-sonnet-5-5-high","family":"claude","model":"claude-sonnet-5-6"});
+    let route = json!({"legs":[sonnet],"first_leg":sonnet,"review_seats":[sonnet]});
+    let args = json!({"role":"review","dry_run":true,"writer_families":["gpt"],
+                      "card":{"risk":"high"}});
+    let outcome = dispatch_using(
+        root.path(),
+        "fixture",
+        args.as_object().unwrap(),
+        &route,
+        crate::test_python::command(),
+        |_, plan| Ok(plan["first_leg"].clone()),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(outcome["seats"], json!([sonnet]));
+}
+
 /// The allocator's first slot can use an owned spare while its peer keeps its own families.
 #[test]
 fn selected_pair_records_an_exhausted_slot_and_keeps_the_other_seat() {
@@ -14,7 +35,7 @@ fn selected_pair_records_an_exhausted_slot_and_keeps_the_other_seat() {
         "review_seats": [a,b], "reasons": [],
     });
     let args = json!({
-        "role":"review","card":{"title":"Fixture"},"writer_families":["openai"],
+        "role":"review","card":{"title":"Fixture","required_review_pair":true},"writer_families":["openai"],
     });
     let started = std::cell::RefCell::new(Vec::new());
     let output = dispatch_using(
@@ -94,7 +115,7 @@ fn selected_pair_refuses_the_reviewed_runs_family_before_launch() {
     let a = json!({"id":"primary-a","family":"gpt"});
     let b = json!({"id":"primary-b","family":"google"});
     let route = json!({"legs":[a,b],"review_seats":[a,b]});
-    let args = json!({"role":"review","card":{"title":"Fixture"},"review_of":source});
+    let args = json!({"role":"review","card":{"title":"Fixture","required_review_pair":true},"review_of":source});
     let error = dispatch_using(
         state,
         "fixture",

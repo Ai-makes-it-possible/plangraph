@@ -2,6 +2,8 @@
 
 #[path = "common/spawnd_env.rs"]
 mod spawnd_env;
+#[path = "../../test_support/python.rs"]
+mod test_python;
 
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
@@ -79,9 +81,9 @@ fn service_argv() -> impl Iterator<Item = &'static str> {
         .split_whitespace()
 }
 
-fn manager_python(python: &str, home: &Path, path: &str) -> Command {
+/// Give the command the same reduced environment as the service manager.
+fn manager_command(mut command: Command, home: &Path, path: &str) -> Command {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut command = Command::new(python);
     command
         .current_dir(home)
         .env_clear()
@@ -97,21 +99,27 @@ fn manager_python(python: &str, home: &Path, path: &str) -> Command {
 
 fn probe(home: &Path, path: &str, fixture_legs: bool) -> (Option<i32>, serde_json::Value) {
     let mut argv = service_argv();
-    let python = argv.next().unwrap();
-    assert_eq!(
-        argv.by_ref().take(2).collect::<Vec<_>>(),
-        ["-m", "plangraph.spawner.cli"]
-    );
-    let mut command = manager_python(python, home, path);
+    assert_eq!(argv.next(), Some("%h/.local/bin/pg-spawnd"));
+    assert_eq!(argv.next(), Some("review-probe"));
+    let state_args = argv.map(|arg| arg.replace("%S", home.join("state").to_str().unwrap()));
+    let mut command;
     if fixture_legs {
-        command.args(["-c", FIXTURE]);
+        command = manager_command(test_python::command(), home, path);
+        command.args(["-c", FIXTURE]).args(state_args).args([
+            "probe",
+            "--all-reviewers",
+            "--timeout",
+            "120",
+            "--json",
+        ]);
     } else {
-        command.args(["-m", "plangraph.spawner.cli"]);
+        command = manager_command(Command::new(spawnd_env::spawnd_binary()), home, path);
+        command
+            .arg("review-probe")
+            .args(state_args)
+            .env("PG_SPAWND_PYTHON", test_python::command().get_program());
     }
-    let output = command
-        .args(argv.map(|arg| arg.replace("%S", home.join("state").to_str().unwrap())))
-        .output()
-        .unwrap();
+    let output = command.output().unwrap();
     let reply = serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|err| panic!("{err}: {}", String::from_utf8_lossy(&output.stderr)));
     (output.status.code(), reply)
@@ -161,8 +169,8 @@ fn codex_review_runner_launches_with_the_resolved_manager_path() {
     fs::create_dir(&manager).unwrap();
     fs::create_dir_all(&node).unwrap();
     symlink("/bin/true", node.join("codex")).unwrap();
-    let output = manager_python(
-        service_argv().next().unwrap(),
+    let output = manager_command(
+        test_python::command(),
         home.path(),
         manager.to_str().unwrap(),
     )

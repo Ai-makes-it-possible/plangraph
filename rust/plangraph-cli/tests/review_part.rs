@@ -97,10 +97,10 @@ fn small_item(work: &Path, writer: &str) -> String {
 }
 
 #[test]
-fn paired_item_review_without_muse() {
+fn item_review_accepts_one_grouped_seat() {
     let (tmp, work, _, base) = init_repo_with_origin();
     let head = small_item(&work, "gemini");
-    for (run, exclusions, code) in [(1, &[][..], 0), (2, &["--exclude-family", "SUBQ"][..], 2)] {
+    for (run, exclusions) in [(1, &[][..]), (2, &["--exclude-family", "SUBQ"][..])] {
         let (out, rows) = review(
             tmp.path(),
             &work,
@@ -110,25 +110,21 @@ fn paired_item_review_without_muse() {
             run,
             (exclusions, None),
         );
-        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
         assert!(rows
             .iter()
             .any(|row| row["verb"] == "spawn" && row["seats_requested"] == true));
         let approval = tmp.path().join(format!("approval-{run}.txt"));
-        if code == 0 {
-            let receipt = fs::read_to_string(approval).unwrap();
-            for value in [&*head, "family=xiaomi", "family=subq"] {
-                assert!(receipt.contains(value), "{receipt}");
-            }
-        } else {
-            assert!(String::from_utf8_lossy(&out.stderr).contains("MISSING second family"));
-            assert!(!approval.exists());
+        let receipt = fs::read_to_string(approval).unwrap();
+        for value in [&*head, "family=xiaomi"] {
+            assert!(receipt.contains(value), "{receipt}");
         }
+        assert!(rows.iter().all(|row| row["required_review_pair"].is_null()));
     }
 }
 
 #[test]
-fn paired_item_review_refuses_without_a_pair() {
+fn item_review_refuses_without_any_eligible_leg() {
     let (tmp, work, _, base) = init_repo_with_origin();
     small_item(&work, "gemini");
     for run in [1, 2] {
@@ -163,9 +159,8 @@ fn paired_item_review_refuses_family_reuse() {
         1,
         (&[], None),
     );
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("MISSING second family"));
-    assert!(!tmp.path().join("approval-1.txt").exists());
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(tmp.path().join("approval-1.txt").is_file());
 
     let source = tmp.path().join("spawner.rs");
     let spawner = tmp.path().join("spawner");
@@ -211,7 +206,9 @@ fn paired_item_review_refuses_family_reuse() {
         );
         assert_eq!(out.status.code(), Some(code), "{out:?}");
         if code == 2 {
-            assert!(String::from_utf8_lossy(&out.stderr).contains("MISSING second family"));
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("MISSING independent review family")
+            );
         }
         assert_eq!(
             tmp.path().join(format!("approval-{run}.txt")).exists(),
@@ -220,7 +217,7 @@ fn paired_item_review_refuses_family_reuse() {
     }
 }
 
-/// Check which ordinary planner pairs satisfy the required GO chain.
+/// Check that each ordinary plan produces one reviewer outside every writer family.
 #[test]
 fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
     let head = "a".repeat(40);
@@ -243,7 +240,6 @@ fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
             r#"
 from itertools import combinations
 import json
-import sys
 
 from plangraph.planner.legs import DEFAULT_LEGS, REVIEW_REQUIRED, REVIEW_SEAT_SUBSTITUTES
 from plangraph.planner.routing import plan_spawn
@@ -252,7 +248,7 @@ models = {leg.id: leg.model for leg in DEFAULT_LEGS}
 slots = [(leg, *REVIEW_SEAT_SUBSTITUTES[leg]) for leg in REVIEW_REQUIRED]
 routes = [(), *((leg,) for slot in slots for leg in slot), *slots, (*slots[0], *slots[1])]
 families = ('anthropic', 'openai', 'google')
-card = {'estimate_tokens': 1000, 'required_review_pair': sys.argv[1] == 'true'}
+card = {'estimate_tokens': 1000}
 results = []
 for size in (1, 2):
     for writers in combinations(families, size):
@@ -268,7 +264,6 @@ for size in (1, 2):
 print(json.dumps(results))
 "#,
         ])
-        .arg(args.seats.to_string())
         .output()
         .unwrap();
     assert!(
@@ -292,12 +287,12 @@ print(json.dumps(results))
         )
         .unwrap();
     }
-    let mut picked_controls = [false; 2];
+    assert!(args.seats);
     for case in cases {
         let plan = &case["plan"];
         let writers = case["writers"].as_array().unwrap();
         let mut seen = std::collections::BTreeSet::new();
-        let mut picks: Vec<_> = plan["legs"]
+        let picks: Vec<_> = plan["legs"]
             .as_array()
             .unwrap()
             .iter()
@@ -305,13 +300,16 @@ print(json.dumps(results))
                 let family = &families[leg["family"].as_str().unwrap()];
                 !writers.contains(&json!(family)) && seen.insert(family)
             })
-            .take(2)
+            .take(1)
             .map(|leg| leg["id"].as_str().unwrap())
             .collect();
-        if picks.len() < 2 {
-            picks.clear();
+        if picks.is_empty() {
             assert_eq!(
-                plan["error"], "two distinct review families unavailable",
+                plan["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("seat coverage unmet"),
+                true,
                 "{case}"
             );
         } else {
@@ -345,15 +343,6 @@ print(json.dumps(results))
         if picks.is_empty() {
             continue;
         }
-        let without_muse = picks == ["opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"];
-        picked_controls[0] |= without_muse
-            && case["unavailable"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|leg| leg == "opencode-go-muse-ember");
-        picked_controls[1] |= picks == ["agy-gemini-4-hydrogen-high", "mimo-v2.6-pro"]
-            && case["unavailable"].as_array().unwrap().len() == 4;
         let seats: Vec<_> = chosen
             .iter()
             .enumerate()
@@ -380,29 +369,14 @@ print(json.dumps(results))
                 .args(["router", "go-row", "go.json"])
                 .output()
                 .unwrap();
-            match picks.as_slice() {
-                ["opencode-go-muse-ember", "opencode-go-subq-savant" | "opencode-go-deepseek-v4-flash"]
-                | ["opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"] => {
-                    assert!(go.status.success(), "{case}: {go:?}");
-                    let row = String::from_utf8(go.stdout).unwrap();
-                    for leg in &picks {
-                        assert!(row.contains(&format!(" leg {leg} reviewer ")), "{row}");
-                    }
-                }
-                _ => {
-                    assert!(!go.status.success(), "{case}: {go:?}");
-                    let diagnostic = String::from_utf8(go.stderr).unwrap();
-                    assert!(
-                        diagnostic.contains(&format!(
-                            "part {writer}: required review seat missing from the chain"
-                        )),
-                        "{case}: {diagnostic}"
-                    );
-                }
-            }
+            assert!(go.status.success(), "{case}: {go:?}");
+            let row = String::from_utf8(go.stdout).unwrap();
+            assert!(
+                row.contains(&format!(" leg {} reviewer ", picks[0])),
+                "{row}"
+            );
         }
     }
-    assert_eq!(picked_controls, [true; 2]);
 }
 
 #[test]
@@ -433,7 +407,7 @@ fn review_part_passes_every_key_and_the_resolved_head() {
                 "{mode}: {row}"
             );
             assert_eq!(row["diff_ref"]["head"], head, "{mode}: {row}");
-            assert_eq!(row["required_review_pair"], true, "{mode}: {row}");
+            assert_eq!(row["required_review_pair"], Value::Null, "{mode}: {row}");
         }
     }
 

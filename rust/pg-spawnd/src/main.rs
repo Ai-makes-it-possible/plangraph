@@ -69,6 +69,7 @@ mod pre_review;
 mod prompt;
 mod prompt_git;
 mod prompt_prefix;
+mod review_probe_alarm;
 use pg_spawnd::{pyjson, role_header};
 mod reconcile;
 #[allow(dead_code)]
@@ -137,6 +138,15 @@ fn main() {
     let mut native_args = std::env::args_os().skip(1);
     if native_args.next().as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
         std::process::exit(pg_worker_core::host_projection_cli::run(native_args));
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("review-probe")) {
+        let args = std::env::args_os().skip(2).collect::<Vec<_>>();
+        std::process::exit(
+            review_probe_alarm::execute(&args, &mut std::io::stdout()).unwrap_or_else(|error| {
+                eprintln!("{error}");
+                2
+            }),
+        );
     }
     if std::env::var_os("PG_SPAWND_INSTALLED_LAUNCHER").is_some() {
         // The launcher selects compatibility routing once. Its Python adapter invokes

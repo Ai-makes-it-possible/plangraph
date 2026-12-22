@@ -457,6 +457,7 @@ def build_standalone_fallback_command(
                 *(["-c", f"model_reasoning_effort={effort}"] if effort else []), "-"]
     if cname in ("claude", "gemini", "qwen"):   # D-3605: claude takes its prompt on stdin, plan mode
         cmd = [cname, "-p", *([] if cname == "claude" else [""]), *(["--model", model] if model else [])]
+        cmd.extend(["--effort", "high"] if cname == "claude" and model == "claude-sonnet-5-6" else [])
         if cname == "claude" and model == "claude-sonnet-5-5-high":
             cmd[cmd.index("--model") + 1] = "claude-sonnet-5-5"
             cmd.extend(["--effort", "high"])

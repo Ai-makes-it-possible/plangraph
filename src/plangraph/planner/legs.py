@@ -266,9 +266,7 @@ REVIEW_SEAT_SUBSTITUTES = {REVIEW_MUSE: (REVIEW_MUSE_META,), REVIEW_SUBQ: (REVIE
 #: Every leg that can fill a required seat slot.
 REVIEW_SEAT_LEGS = tuple(dict.fromkeys(
     leg for slot in REVIEW_REQUIRED for leg in (slot, *REVIEW_SEAT_SUBSTITUTES[slot])))
-REVIEW_ORDER = (REVIEW_MUSE, REVIEW_MUSE_META, REVIEW_SUBQ, REVIEW_DEEPSEEK_GO, REVIEW_HYDROGEN, REVIEW_GPT, REVIEW_MIMO_PRO,
-                REVIEW_DEEPSEEK, REVIEW_NEON, *CLAUDE_FALLBACKS, REVIEW_MIMO_FLASH,
-                REVIEW_ARGON_LOW, REVIEW_ARGON)
+REVIEW_ORDER = tuple(json.loads((Path(__file__).resolve().parents[1] / "config/spawner-review-order.json").read_text(encoding="utf-8")))
 LOW_RISK_ONLY_LEGS = frozenset({"opencode-flint-40b-free", "opencode-big-pickle", "opencode-go-beam-free"})
 REVIEW_FALLBACK_LEGS = (
     Leg(REVIEW_GPT, "subscription", "codex", "gpt-6.2-sol-medium", "gpt",
@@ -282,7 +280,7 @@ REVIEW_FALLBACK_LEGS = (
         tool_mode="tools", note="D-6366: same-family fallback after argon-low; retired for implement (D-6310)"),
     Leg("console-deepseek-flash", "free", "opencode", "console-deepseek/deepseek-flash", "deepseek",
         ("128k",), 100000, False, roles=("review",)),
-    Leg(REVIEW_SONNET, "subscription", "claude", "claude-sonnet-5-5-high", "claude",
+    Leg(REVIEW_SONNET, "subscription", "claude", "claude-sonnet-5-6", "claude",
         ("128k", "256k", "1m"), 900000, False, claude_family=True,
         roles=LEG_ROLES, effort="high",
         note="D-7209: direct subscription after Antigravity Claude fallbacks"),
