@@ -1,12 +1,22 @@
 //! What one write request has started, and the outcome each call replays when the verb repeats.
-//! A process replays in the order it was run; an HTTP read, the decisions document and a fetch of
-//! `origin main` happen once per request. Nothing is kept after the request.
+//! A fetch and a read of a moving ref replay in the order they ran. A read of named objects, a
+//! helper, an HTTP read, the decisions document and a fetch of `origin main` happen once per
+//! request. Every Python object a request keeps lives in its own
+//! dict and list, so the interpreter releases them with the request.
+mod activity;
+mod callbacks;
 mod keys;
 
-use super::super::{batch::invoke, MethodCall, MethodDef, Object, Python, Raw, Result};
-use keys::{main_fetch, process_key};
+use super::super::{MethodCall, MethodDef, Object, Python, Raw, Result};
+pub(super) use activity::{fetch_elsewhere, FetchRunning};
+pub(super) use callbacks::{read, run};
+use keys::Kind;
 use serde_json::Value;
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    ptr,
+    sync::Mutex,
+};
 
 pub(super) const fn keywords(
     name: &'static std::ffi::CStr,
@@ -20,30 +30,31 @@ pub(super) const fn keywords(
     }
 }
 
-/// One owned Python reference kept between callbacks; only touched with the interpreter lock.
-struct Kept(Raw);
-// SAFETY: the pointer is an owned reference; every use and release holds the interpreter lock.
-unsafe impl Send for Kept {}
-
-/// A call that would have started under the request lock.
-pub(super) struct Pending {
+/// A call to record: its key, and what its success means for earlier reads.
+pub(super) struct Call {
     key: String,
+    /// The decisions document and HTTP clients: processes inside belong to them.
     read: bool,
-    function: Kept,
-    args: Kept,
-    kwargs: Option<Kept>,
+    kind: Kind,
+    /// Held while a deferred fetch is on its way, for other requests to see.
+    running: Option<FetchRunning>,
 }
 
 #[derive(Default)]
 pub(super) struct Request {
-    /// Key -> (raised, returned value or exception).
-    outcomes: HashMap<String, (bool, Kept)>,
-    /// How often this attempt has run each process.
+    /// How often this attempt has made each call.
     ran: HashMap<String, usize>,
-    pub(super) pending: Option<Pending>,
+    /// The call that unwound this attempt; its objects are on the request's pending list.
+    pub(super) pending: Option<Call>,
+    /// Repository -> keys of the recorded reads of it.
+    reads: HashMap<String, Vec<String>>,
+    /// Repositories this request has fetched.
+    fetched: HashSet<String>,
     /// This attempt committed; repeating it would lose what it reported.
     pub(super) committed: bool,
     forced: bool,
+    /// When the request began, on the clock of finished fetches.
+    born: u64,
     pub(super) expected: Option<Vec<(String, Value)>>,
 }
 
@@ -52,6 +63,13 @@ impl Request {
         self.ran.clear();
         self.committed = false;
         self.forced = forced;
+    }
+
+    /// Whether the adapter's cooldown on `repository` may stem from a fetch this request
+    /// has not seen the result of: one another request deferred.
+    pub(super) fn missed_a_fetch(&self, repository: &str) -> bool {
+        let repository = keys::canonical(repository);
+        !self.fetched.contains(&repository) && fetch_elsewhere(&repository, self.born)
     }
 }
 
@@ -63,7 +81,11 @@ pub(super) static REQUESTS: Requests = Requests(Mutex::new(None));
 impl Requests {
     pub(super) fn insert(&self, id: i64) {
         if let Ok(mut all) = self.0.lock() {
-            all.get_or_insert_default().insert(id, Request::default());
+            let request = Request {
+                born: activity::now(),
+                ..Request::default()
+            };
+            all.get_or_insert_default().insert(id, request);
         }
     }
 
@@ -72,138 +94,180 @@ impl Requests {
         self.0.lock().ok()?.as_mut()?.get_mut(&id).map(work)
     }
 
-    /// Forget a request. Its references are released by the caller's interpreter.
     pub(super) fn remove(&self, id: i64) {
-        let request = self
-            .0
-            .lock()
-            .ok()
-            .and_then(|mut all| all.as_mut()?.remove(&id));
-        if let Some(request) = request {
-            request.release();
+        if let Ok(mut all) = self.0.lock() {
+            all.as_mut().and_then(|all| all.remove(&id));
         }
     }
 }
 
-impl Request {
-    fn release(self) {
-        let Some(api) = super::super::CALLBACK_API.get() else {
-            return;
-        };
-        let pending = self.pending.into_iter().flat_map(|call| {
-            [Some(call.function), Some(call.args), call.kwargs]
-                .into_iter()
-                .flatten()
-        });
-        for kept in self
-            .outcomes
-            .into_values()
-            .map(|(_, value)| value)
-            .chain(pending)
-        {
-            unsafe { (api.decref)(kept.0) };
-        }
-    }
+/// The write request a context belongs to: its id, outcomes (key -> raised, value) and the
+/// objects of the call that unwound it. The id is negative inside a recorded read.
+pub(super) struct Context<'py> {
+    pub(super) id: i64,
+    pub(super) outcomes: Object<'py>,
+    pub(super) pending: Object<'py>,
 }
 
 impl Python {
-    fn keep(&self, value: Raw) -> Kept {
-        unsafe { (self.0.incref)(value) };
-        Kept(value)
-    }
-
-    /// Borrow a kept reference as a new owned object.
-    fn held(&self, kept: &Kept) -> Result<Object<'_>> {
-        unsafe { (self.0.incref)(kept.0) };
-        self.object(kept.0, "recorded call")
-    }
-
-    /// Call with received arguments; `None` leaves the raised exception set.
-    pub(super) fn call_raw<'py>(
-        &'py self,
-        function: &Object<'py>,
-        args: &Object<'py>,
-        kwargs: Option<&Object<'py>>,
-    ) -> Option<Result<Object<'py>>> {
-        let kwargs = kwargs.map_or(std::ptr::null_mut(), |kwargs| kwargs.value);
-        let value = unsafe { (self.0.call)(function.value, args.value, kwargs) };
-        (!value.is_null()).then(|| self.object(value, "keeper call"))
-    }
-
-    /// Run a call now and record its value or exception under `key`.
-    fn record<'py>(
-        &'py self,
-        id: i64,
-        key: String,
-        function: &Object<'py>,
-        args: &Object<'py>,
-        kwargs: Option<&Object<'py>>,
-    ) -> Result<()> {
-        let outcome = match self.call_raw(function, args, kwargs) {
-            Some(value) => (false, value?),
-            None => {
-                let (mut kind, mut error, mut trace) = (
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                );
-                unsafe {
-                    (self.0.fetch_error)(&mut kind, &mut error, &mut trace);
-                    (self.0.normalize_error)(&mut kind, &mut error, &mut trace);
-                    for object in [kind, trace] {
-                        if !object.is_null() {
-                            (self.0.decref)(object);
-                        }
-                    }
-                }
-                (true, self.object(error, "recorded exception")?)
-            }
-        };
-        let kept = (outcome.0, self.keep(outcome.1.value));
-        super::REQUESTS.with(id, |request| request.outcomes.insert(key, kept));
-        Ok(())
-    }
-
-    /// Hand a recorded outcome to the caller as the call itself would have.
-    fn replay(&self, id: i64, key: &str) -> Result<Option<Option<Object<'_>>>> {
-        let found = super::REQUESTS
-            .with(id, |request| {
-                request
-                    .outcomes
-                    .get(key)
-                    .map(|(raised, kept)| (*raised, kept.0))
-            })
-            .flatten();
-        let Some((raised, value)) = found else {
+    /// The write request this context belongs to; `None` outside one.
+    pub(super) fn context<'py>(&'py self, variable: &Object<'py>) -> Result<Option<Context<'py>>> {
+        let value = variable.method("get", &[])?;
+        if !value.truth()? {
             return Ok(None);
-        };
-        let value = self.held(&Kept(value))?;
-        if !raised {
-            return Ok(Some(Some(value)));
         }
-        let kind = self.module("builtins")?.method("type", &[&value])?;
-        unsafe { (self.0.set_exception)(kind.value, value.value) };
-        Ok(Some(None))
+        Ok(Some(Context {
+            id: value.tuple_at(0)?.decode_json()?,
+            outcomes: value.tuple_at(1)?,
+            pending: value.tuple_at(2)?,
+        }))
+    }
+
+    /// Set the request of this context; the token restores the previous one.
+    pub(super) fn enter<'py>(
+        &'py self,
+        variable: &Object<'py>,
+        id: i64,
+        outcomes: &Object<'py>,
+        pending: &Object<'py>,
+    ) -> Result<Object<'py>> {
+        let value = self.arguments(&[&self.integer_of(id)?, outcomes, pending])?;
+        variable.method("set", &[&value])
+    }
+
+    fn integer_of(&self, value: i64) -> Result<Object<'_>> {
+        self.int(value as libc::c_long)
+    }
+
+    /// Take the pending exception as its value.
+    fn raised(&self) -> Result<Object<'_>> {
+        let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+        unsafe {
+            (self.0.fetch_error)(&mut kind, &mut error, &mut trace);
+            (self.0.normalize_error)(&mut kind, &mut error, &mut trace);
+            for object in [kind, trace] {
+                if !object.is_null() {
+                    (self.0.decref)(object);
+                }
+            }
+        }
+        self.object(error, "recorded exception")
+    }
+
+    fn raise(&self, error: &Object<'_>) -> Result<()> {
+        let kind = self.module("builtins")?.method("type", &[error])?;
+        unsafe { (self.0.set_exception)(kind.value, error.value) };
+        Ok(())
     }
 }
 
-impl Pending {
-    /// Run the call that was refused under the lock and record it for the next attempt.
-    pub(super) fn perform(&self, py: &Python, id: i64, variable: &Object<'_>) -> Result<()> {
-        let function = py.held(&self.function)?;
-        let args = py.held(&self.args)?;
-        let kwargs = self.kwargs.as_ref().map(|kept| py.held(kept)).transpose()?;
-        // A negative id marks the inside of a read: its own processes are not recorded.
-        let token = self
-            .read
-            .then(|| variable.method("set", &[&py.int(-id)?]))
-            .transpose()?;
-        let done = py.record(id, self.key.clone(), &function, &args, kwargs.as_ref());
-        if let Some(token) = token {
-            variable.method("reset", &[&token])?;
-        }
-        done
+/// Run a call now and record its value or exception.
+pub(super) fn perform<'py>(
+    py: &'py Python,
+    variable: &Object<'py>,
+    context: &Context<'py>,
+    call: &Call,
+    function: &Object<'py>,
+    args: &Object<'py>,
+    kwargs: Raw,
+) -> Result<()> {
+    let id = context.id.abs();
+    let token = call
+        .read
+        .then(|| py.enter(variable, -id, &context.outcomes, &context.pending))
+        .transpose()?;
+    let value = function.forward_keywords(args, kwargs);
+    let value = value.and_then(|value| match value {
+        Some(value) => Ok((false, value)),
+        None => Ok((true, py.raised()?)),
+    });
+    if let Some(token) = token {
+        variable.method("reset", &[&token])?;
     }
+    let (mut raised, mut value) = value?;
+    if let Kind::Fetch { repository, main } = &call.kind {
+        let failed_check = raised && {
+            let kind = py.module("subprocess")?.attr("CalledProcessError")?;
+            py.module("builtins")?
+                .method("isinstance", &[&value, &kind])?
+                .truth()?
+        };
+        let code = (!raised || failed_check)
+            .then(|| value.attr("returncode"))
+            .transpose()?;
+        let succeeded = match &code {
+            Some(code) => !code.truth()?,
+            None => false,
+        };
+        // A shared fetch keeps only its status; each spelling gets the result it expects.
+        if let Some(code) = code.filter(|_| *main) {
+            (raised, value) = (false, code);
+        }
+        if succeeded {
+            let stale = REQUESTS
+                .with(id, |request| {
+                    request.fetched.insert(repository.clone());
+                    request.reads.remove(repository).unwrap_or_default()
+                })
+                .unwrap_or_default();
+            let none = py.module("builtins")?.attr("None")?;
+            for key in stale {
+                context.outcomes.method("pop", &[&py.text(&key)?, &none])?;
+            }
+        }
+    }
+    let outcome = py.arguments(&[&py.integer_of(raised.into())?, &value])?;
+    context
+        .outcomes
+        .method("__setitem__", &[&py.text(&call.key)?, &outcome])?;
+    if let Kind::Read { repository, .. } = &call.kind {
+        REQUESTS.with(id, |request| {
+            request
+                .reads
+                .entry(repository.clone())
+                .or_default()
+                .push(call.key.clone());
+        });
+    }
+    Ok(())
+}
+
+/// Hand a recorded outcome to the caller as the call itself would have; `None` if not recorded.
+fn replay<'py>(
+    py: &'py Python,
+    context: &Context<'py>,
+    call: &Call,
+    args: &Object<'py>,
+    kwargs: Option<&Object<'py>>,
+) -> Result<Option<Option<Object<'py>>>> {
+    let outcome = context.outcomes.method("get", &[&py.text(&call.key)?])?;
+    if !outcome.truth()? {
+        return Ok(None);
+    }
+    let value = outcome.tuple_at(1)?;
+    if outcome.tuple_at(0)?.truth()? {
+        py.raise(&value)?;
+        return Ok(Some(None));
+    }
+    if !matches!(call.kind, Kind::Fetch { main: true, .. }) {
+        return Ok(Some(Some(value)));
+    }
+    let checked = match kwargs {
+        Some(kwargs) => kwargs.method("get", &[&py.text("check")?])?.truth()?,
+        None => false,
+    };
+    let subprocess = py.module("subprocess")?;
+    let command = args.tuple_at(0)?;
+    if checked && value.truth()? {
+        let kind = subprocess.attr("CalledProcessError")?;
+        py.raise(&kind.call(&[&value, &command], &[])?)?;
+        return Ok(Some(None));
+    }
+    Ok(Some(Some(
+        subprocess
+            .attr("CompletedProcess")?
+            .call(&[&command, &value], &[])?,
+    )))
 }
 
 /// Replay, run unlocked, or unwind the verb because the lock is held.
@@ -211,142 +275,41 @@ impl Pending {
 fn answer<'py>(
     py: &'py Python,
     shared: &Object<'py>,
-    id: i64,
-    key: String,
-    read: bool,
+    context: &Context<'py>,
+    call: Call,
     function: &Object<'py>,
     args: &Object<'py>,
     kwargs: Option<&Object<'py>>,
-    what: &str,
 ) -> Result<Option<Object<'py>>> {
     let (variable, miss) = (shared.tuple_at(0)?, shared.tuple_at(1)?);
-    let request = id.abs();
-    if let Some(recorded) = py.replay(request, &key)? {
+    if let Some(recorded) = replay(py, context, &call, args, kwargs)? {
         return Ok(recorded);
     }
-    if id > 0 && py.holds()? {
-        let late = super::REQUESTS
-            .with(request, |state| state.committed || state.forced)
+    let raw = kwargs.map_or(ptr::null_mut(), |kwargs| kwargs.value);
+    if context.id > 0 && py.holds()? {
+        let late = REQUESTS
+            .with(context.id, |request| request.committed || request.forced)
             .unwrap_or(true);
         if !late {
-            let pending = Pending {
-                key,
-                read,
-                function: py.keep(function.value),
-                args: py.keep(args.value),
-                kwargs: kwargs.map(|kwargs| py.keep(kwargs.value)),
-            };
-            super::REQUESTS.with(request, |state| state.pending = Some(pending));
-            let message = py.text(what)?;
+            let message = py.text(&call.key)?;
+            // An unwound attempt is discarded, so a later call of it is not kept.
+            if REQUESTS.with(context.id, |request| request.pending.is_some()) == Some(true) {
+                unsafe { (py.0.set_exception)(miss.value, message.value) };
+                return Ok(None);
+            }
+            let mut call = call;
+            if let Kind::Fetch { repository, .. } = &call.kind {
+                call.running = Some(FetchRunning::new(repository));
+            }
+            let none = py.module("builtins")?.attr("None")?;
+            let entry = py.arguments(&[function, args, kwargs.unwrap_or(&none)])?;
+            context.pending.method("append", &[&entry])?;
+            REQUESTS.with(context.id, |request| request.pending = Some(call));
             unsafe { (py.0.set_exception)(miss.value, message.value) };
             return Ok(None);
         }
-        eprintln!("keeper: call_under_request_lock kind={what}");
+        eprintln!("keeper: call_under_request_lock read={}", call.read);
     }
-    let token = (read && id > 0)
-        .then(|| variable.method("set", &[&py.int(-request)?]))
-        .transpose()?;
-    let done = py.record(request, key.clone(), function, args, kwargs);
-    if let Some(token) = token {
-        variable.method("reset", &[&token])?;
-    }
-    done?;
-    Ok(py.replay(request, &key)?.flatten())
-}
-
-/// Borrow the keyword dictionary of a callback, if it got one.
-fn borrowed<'py>(py: &'py Python, kwargs: Raw) -> Result<Option<Object<'py>>> {
-    (!kwargs.is_null())
-        .then(|| py.held(&Kept(kwargs)))
-        .transpose()
-}
-
-/// How often this attempt has now made the call `shape`.
-fn occurrence(id: i64, shape: &str) -> usize {
-    super::REQUESTS
-        .with(id, |state| {
-            let count = state.ran.entry(shape.to_owned()).or_default();
-            *count += 1;
-            *count
-        })
-        .unwrap_or(0)
-}
-
-/// `subprocess.run`, the one place the Keeper starts its git, gh and helper processes.
-pub(super) unsafe extern "C" fn run(data: Raw, args: Raw, kwargs: Raw) -> Raw {
-    invoke(data, args, |py, data, args| {
-        let shared = data.tuple_at(0)?;
-        let function = data.tuple_at(1)?;
-        let kwargs = borrowed(py, kwargs)?;
-        let Some(id) = py.request_id(&shared.tuple_at(0)?)? else {
-            return py.call_raw(&function, &args, kwargs.as_ref()).transpose();
-        };
-        let command: Value = args
-            .tuple_at(0)
-            .ok()
-            .and_then(|command| command.decode_json().ok())
-            .unwrap_or(Value::Null);
-        let key = match main_fetch(&command) {
-            Some(repository) => format!("fetch {repository}"),
-            // Inside a recorded read the other processes belong to that read.
-            None if id < 0 => return py.call_raw(&function, &args, kwargs.as_ref()).transpose(),
-            None => {
-                let shape = process_key(py, &args, kwargs.as_ref())?;
-                format!("{} {shape}", occurrence(id, &shape))
-            }
-        };
-        answer(
-            py,
-            &shared,
-            id,
-            key,
-            false,
-            &function,
-            &args,
-            kwargs.as_ref(),
-            "process",
-        )
-    })
-}
-
-/// The decisions document and the two HTTP evidence clients: one read per request each.
-pub(super) unsafe extern "C" fn read(data: Raw, args: Raw, kwargs: Raw) -> Raw {
-    invoke(data, args, |py, data, args| {
-        let shared = data.tuple_at(0)?;
-        let function = data.tuple_at(1)?;
-        let label = py.decode(&data.tuple_at(2)?)?;
-        let kwargs = borrowed(py, kwargs)?;
-        let id = py.request_id(&shared.tuple_at(0)?)?;
-        let Some(id) = id.filter(|id| *id > 0) else {
-            return py.call_raw(&function, &args, kwargs.as_ref()).transpose();
-        };
-        // The document path, the status URL, the task and project, or method, URL and body.
-        let target = match label.as_str() {
-            "decisions" => vec![args.tuple_at(0)?],
-            "forgejo" => vec![args.tuple_at(1)?],
-            "semaphore" => vec![args.tuple_at(1)?, args.tuple_at(2)?],
-            _ => vec![args.tuple_at(0)?, args.tuple_at(1)?, args.tuple_at(3)?],
-        };
-        let repr = py.module("builtins")?.attr("repr")?;
-        let mut key = label.clone();
-        for part in target {
-            key.push(' ');
-            key.push_str(&py.decode(&repr.call(&[&part], &[])?)?);
-        }
-        // A GitHub request may change something: it replays in order, like a process.
-        if label == "github" {
-            key = format!("{} {key}", occurrence(id, &key));
-        }
-        answer(
-            py,
-            &shared,
-            id,
-            key,
-            true,
-            &function,
-            &args,
-            kwargs.as_ref(),
-            &label,
-        )
-    })
+    perform(py, &variable, context, &call, function, args, raw)?;
+    Ok(replay(py, context, &call, args, kwargs)?.flatten())
 }

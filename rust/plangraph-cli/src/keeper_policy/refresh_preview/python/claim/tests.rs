@@ -4,19 +4,11 @@ mod note;
 mod paths;
 
 use super::super::super::{
-    daemon::test_support::{interpreter_with, keeper_postgres},
+    daemon::test_support::{git, interpreter_with, keeper_postgres},
     Object, Python,
 };
-use pg_worker_core::git_test_support;
 use serde_json::{json, Value};
 use std::{fs, path::Path};
-
-/// Run Git in an isolated fixture checkout.
-fn git(repo: &Path, args: &[&str]) -> String {
-    let output = git_test_support::command(repo).args(args).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
 
 /// Land one immutable Plan-Item commit with the supplied changed files.
 fn land(repo: &Path, item: &str, files: &[&str]) -> String {

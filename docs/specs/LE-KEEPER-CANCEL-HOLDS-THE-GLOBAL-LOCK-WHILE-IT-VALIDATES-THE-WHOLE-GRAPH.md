@@ -2,8 +2,8 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:LE-KEEPER-CANCEL-HOLDS-THE-GLOBAL-LOCK-WHILE-IT-VALIDATES-THE-WHOLE-GRAPH` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. ae615864c463e97f06dd8228a4bba4d22a7ffc2afb44748881d2479bc991905f
-- tree SHA-256. 9e96a4db981b6a298dc34c3fbfb8ae3256d50bd1d8774c95cd7c180d1097694c
+- card SHA-256. a38b0ebd108cc6f1dc36538906891fd48ec7b3087a065c8abd0024c511f9ff85
+- tree SHA-256. 3a056122d120fe8c9a43eeaa85ac6fe4162d32f931cb76dcb0a86d9bebd5c208
 - evidence_after_deploy. For two hours after authorized deployment, retain the Keeper invocation and journal bounds. Check for `keeper: lock_hold holder=cancel` and `keeper: lock_wait` rows with `holder=cancel` above two seconds. Use `request_timing` for the cancel request's own wait and hold measurements (`src/plangraph/keeper/timing.py:47–63,105–108,374–398`).
 
 Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
@@ -79,27 +79,34 @@ One uncached read of all items takes 224 ms and one `views.validate` 83 ms. That
 
 ### Design
 
-- The daemon's `ready` hook installs `keeper_policy/refresh_preview/python/unlocked.rs`. It replaces `subprocess.run` (the one place the Keeper starts git, gh and helper processes), `read_decisions_origin`, the Forgejo and semaphore clients, the GitHub opener and the Temporal signal.
-- Inside `KeeperHandler._request_write` each call is recorded for that request. A call that would start under the request lock raises a `BaseException` that unwinds the whole verb (an open transaction rolls back), runs with the lock free, and the verb runs again with the recorded outcome. All checks therefore run in one hold, on the current database state; only external facts come from before it.
-- A fetch of `origin main` runs once per request per repository and the decisions document is read once, before the lock for close and decision-evidence requests. A process otherwise replays in the order it ran, so a repeat sees what the first attempt saw. Nothing is kept after the request.
+- The daemon installs `keeper_policy/refresh_preview/python/unlocked.rs` before `daemon.run` starts the listener. It replaces `subprocess.run` (the one place the Keeper starts git, gh and helper processes), `read_decisions_origin`, the Forgejo and semaphore clients and `GitAdapter._maybe_fetch`.
+- Inside `KeeperHandler._request_write` each call is recorded for that request. A call that would start under the request lock raises a `BaseException` that unwinds the whole verb (an open transaction rolls back), runs with the lock free, and the verb runs again with the recorded outcome. An attempt that unwound is discarded and cannot commit, even if a native layer rewrote or swallowed the signal. All checks therefore run in one hold, on the current database state; only external facts come from before it.
+- Only calls that change nothing outside the Keeper leave the lock. `phase_finish` stays in one hold under its own repository lock, a `git push` is never recorded, and the Temporal signal is not touched.
+- The decisions log is read at its first use in the verb, once per request. A fetch of `origin main` runs once per request per repository, one key for every spelling, the merged-default-ref helper included. A read naming only object ids, a helper and an HTTP read run once; a fetch or a read of a ref replays in the order it ran. A successful fetch forgets the earlier reads of its repository. Every Python object a request keeps lives in its own dict and list.
+- `GitAdapter`'s fetch cooldown does not hold back a request that meets a fetch another request deferred.
 - After a repeat, `Store._run` refuses `conflict: <key> changed under the transaction` when a key of the request no longer has the epoch and state it had at the first attempt. Claims keep their own comparison and refusal texts. A failed fetch is recorded like any outcome, so its refusal code and text are unchanged.
-- Decision: a call after the request has committed (`close_merged_auto` commits item by item) runs under the lock, because repeating would lose what the request reports; the same after 64 attempts. Both print `keeper: call_under_request_lock`.
-- Decision: the Temporal signal follows the commit and ends its verb, so the lock is only released around it.
+- Decision: a read after the request has committed runs under the lock, because repeating would lose what the request reports; the same after 64 attempts. Both print `keeper: call_under_request_lock`. The frozen automatic close re-reads the default tip inside each item's transaction, as before.
 
 ### Tests
 
-`cargo test -p plangraph-cli --lib -- python::unlocked` (needs a PostgreSQL test database). All four fail without the install line.
+`cargo test -p plangraph-cli --lib -- python::unlocked` (needs a PostgreSQL test database and the built `plangraph` binary).
 
 | Test | Proves |
 | --- | --- |
-| `a_batch_of_four_fetches_the_decisions_once_and_holds_the_lock_briefly` | one fetch (nine without the change), lock under 250 ms with a 1 s fetch, a read verb still starts git |
+| `a_batch_of_four_fetches_the_decisions_once_and_holds_the_lock_briefly` | one fetch, longest hold under 250 ms with a 1 s fetch, a read verb still starts git |
+| `writes_before_the_ready_hook_and_with_a_stray_refresh_field_are_recorded` | installed before `ready`; only the refresh route is exempt |
+| `refused_and_replayed_requests_fetch_nothing` | no fetch for a forbidden or invalid request, or a replayed receipt |
 | `an_item_changed_while_the_reads_ran_is_refused` | a second writer proceeds while git runs; the batch is refused |
-| `a_failed_fetch_refuses_with_the_code_and_text_of_today` | same reply as before the change, one fetch |
-| `every_writing_verb_starts_no_process_or_connection_under_the_request_lock` | one request for each entry of `WRITE_VERBS` under an audit hook |
+| `a_failed_fetch_refuses_with_the_code_and_text_of_today` | same reply as without the recorder, one fetch |
+| `a_commit_that_exists_only_after_the_fetch_is_verified_in_the_same_request` | the miss recorded before the fetch is read again |
+| `a_fetch_another_request_has_on_its_way_does_not_leave_a_commit_unverified` | the adapter cooldown does not decide a concurrent request |
+| `a_hundred_deferred_calls_leave_the_reference_counts_as_they_were` | no leaked references |
+| `every_writing_verb_starts_nothing_under_the_lock_that_could_leave_it` | each row of the verb table asserts its reply and where it started processes |
+| `record::keys::tests` | every spelling of the main fetch has one key; push and fixed reads |
 
 ### Acceptance
 
-Live, a day with closes running: no `call_under_request_lock` line outside `close_merged_auto`, and `lock_hold` lines of write verbs show only database work.
+Live, a day with closes running: no `call_under_request_lock` line outside `close_merged_auto`, and apart from `phase_finish` and the inbox signals the `lock_hold` lines of write verbs show only database work.
 
 ### Left for the next change
 

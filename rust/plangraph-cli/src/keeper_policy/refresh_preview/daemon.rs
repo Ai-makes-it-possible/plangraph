@@ -38,6 +38,12 @@ struct Request {
     since: BTreeMap<String, String>,
 }
 
+/// The replacements in place before `daemon.run` starts the listener, ahead of `ready`.
+pub(super) fn before_listening(py: &Python) -> Result<()> {
+    py.bind_claim_landings()?;
+    py.bind_unlocked_reads()
+}
+
 /// Start the installed Keeper daemon with the regular config, locks, and authentication.
 pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
     let result = (|| {
@@ -69,7 +75,7 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
         let executable = installation::interpreter(&options)?;
         let py = Python::new(&installation::shared_library(&executable)?, &executable)?;
         installation::validate_prefix(&py, &py.module("sys")?, &executable)?;
-        py.bind_claim_landings()?;
+        before_listening(&py)?;
         let config = py.module("plangraph.keeper.config")?.method(
             "load_config",
             &[&py.text(&settings.config.to_string_lossy())?],

@@ -21,8 +21,16 @@ mod unlocked;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
 use std::{
-    ffi::CString, marker::PhantomData, os::unix::ffi::OsStrExt, path::Path, ptr, rc::Rc,
-    sync::OnceLock,
+    ffi::CString,
+    marker::PhantomData,
+    os::unix::ffi::OsStrExt,
+    path::Path,
+    ptr,
+    rc::Rc,
+    sync::{
+        atomic::{AtomicPtr, Ordering},
+        OnceLock,
+    },
 };
 
 pub(super) type Result<T> = std::result::Result<T, String>;
@@ -65,6 +73,8 @@ static FETCH: MethodDef = MethodDef {
     doc: ptr::null(),
 };
 static CALLBACK_API: OnceLock<Api> = OnceLock::new();
+/// An exception class used as control flow, which callbacks do not report as a failure.
+static QUIET_ERROR: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 macro_rules! python_api {
     ($($field:ident : $symbol:literal => $function:ty),+ $(,)?) => {
@@ -248,7 +258,10 @@ impl Python {
             (self.0.fetch_error)(&mut kind, &mut value, &mut traceback);
             if !kind.is_null() {
                 (self.0.normalize_error)(&mut kind, &mut value, &mut traceback);
-                if !kind.is_null() && !value.is_null() {
+                if !kind.is_null()
+                    && !value.is_null()
+                    && kind != QUIET_ERROR.load(Ordering::Relaxed)
+                {
                     (self.0.display_error)(kind, value, traceback);
                 }
                 for object in [kind, value, traceback]

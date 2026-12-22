@@ -14,23 +14,39 @@ emits one `request_timing` record with `verb=messages` and the authenticated pri
 
 ## Write requests read before they lock
 
-The daemon starts no git, gh or helper process and opens no evidence, GitHub or
-Temporal connection while a write request holds the request lock. It records
-each one per request. A call that would start under the lock ends the attempt
-(its transaction rolls back), runs with the lock free, and the whole verb runs
-again with the recorded outcome. So every check still happens in one hold, and a
-failed call refuses with its usual code and text.
+A write request runs its git, gh and helper reads, its fetches and its
+decisions, Forgejo and semaphore reads with the request lock free. The daemon
+records each one per request, from before it listens. A read that would start
+under the lock ends the attempt (its transaction rolls back), runs with the
+lock free, and the whole verb runs again with the recorded outcome. So every
+check still happens in one hold, and a failed call refuses with its usual code
+and text.
 
-- One request fetches `origin main` of a repository once. The decisions document
-  is read once, before the lock for close and decision-evidence requests, and
-  every later reader in the request gets that text. Nothing is kept afterwards.
+Calls that change something outside the Keeper are not moved. These still hold
+the lock while they run:
+
+- `phase_finish`: the whole verb, including its push, pull request and merge,
+  under its own repository lock.
+- `answer_question` and `resignal_question`: the Temporal signal.
+- `close_merged_auto`: each item's transaction re-reads the default tip with
+  `git rev-parse`. Its refresh control (body `refresh`) runs its own unlocked
+  pass and is not recorded.
+
+Within one request:
+
+- The decisions log is read at its first use in the verb, once, and every later
+  reader gets that text. `origin main` of a repository is fetched once, however
+  the fetch is spelled. Nothing is kept after the request.
+- A read that names only object ids, a helper and an HTTP read run once. A
+  fetch or a read of a ref runs as often as the verb asks, in order. A
+  successful fetch forgets the earlier reads of its repository.
 - After a repeat, a key of the request whose epoch or state moved since the
   first attempt is refused `conflict: <key> changed under the transaction`;
   send the request again. Claims keep their own refusals.
 - `keeper: unlocked_reads verb=V attempts=N` records a repeated request.
-  `keeper: call_under_request_lock kind=K` records a call that ran under the
-  lock: after the request had committed (a repeat would lose what it reported),
-  or after 64 attempts.
+  `keeper: call_under_request_lock` records a read that ran under the lock:
+  after the request had committed (a repeat would lose what it reported), or
+  after 64 attempts.
 
 ## Registered deployment hosts
 

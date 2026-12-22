@@ -1,57 +1,25 @@
 //! The daemon's server on a disposable database, with a recording `git` and a lock audit.
-use super::super::super::super::daemon::test_support::{interpreter_with, keeper_postgres};
+use super::super::super::super::daemon::test_support::git;
 use super::super::super::{Object, Python};
-use super::probes::{fake_git, AUDIT, FAKE_GH};
-use pg_worker_core::{executable_test_support::write_executable, git_test_support};
+pub(super) use super::child::interpreter;
+use super::client::{agent, answer};
+pub(super) use super::client::{fetches, post};
+use super::probes::AUDIT;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    os::unix::fs::PermissionsExt,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
-/// Run a test in its own interpreter with a disposable database and the recording `git`.
-pub(super) fn interpreter(name: &str) -> Option<(Python, PathBuf)> {
-    const SHIMS: &str = "PG_UNLOCKED_SHIMS";
-    // The test names are relative to the parent `tests` module.
-    let tests = module_path!().trim_end_matches("::fixture");
-    let py = interpreter_with(tests, name, |child| {
-        child.env_remove(SHIMS);
-        let shims = tempfile::tempdir().unwrap();
-        let postgres = keeper_postgres::command();
-        if let Some(postgres) = &postgres {
-            for (key, value) in postgres.get_envs() {
-                match value {
-                    Some(value) => child.env(key, value),
-                    None => child.env_remove(key),
-                };
-            }
-            let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-                .map(|directory| directory.join("git"))
-                .find(|path| path.is_file())
-                .expect("git on PATH");
-            write_executable(shims.path().join("git"), fake_git(&real));
-            write_executable(shims.path().join("gh"), FAKE_GH);
-            let path = std::env::join_paths(
-                std::iter::once(shims.path().to_owned())
-                    .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-            )
-            .unwrap();
-            child.env("PATH", path).env(SHIMS, shims.path());
-        }
-        (postgres, shims)
-    })?;
-    std::env::var_os(SHIMS).map(|shims| (py, shims.into()))
-}
-
-pub(super) fn git(repo: &Path, args: &[&str]) -> String {
-    let output = git_test_support::command(repo).args(args).output().unwrap();
-    assert!(output.status.success(), "{args:?}: {output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
+/// The decision rows every fixture starts with; the third cell holds the tokens.
+pub(super) const DECISIONS: &str = "| ID | Note | Scope |\n|---|---|---|\n\
+    | D-9 | batch | Closes: demo:B |\n| D-30 | withdraw | Closes: demo:M |\n\
+    | D-31 | batch | Closes: demo:T |\n| D-32 | answer | Closes: demo:K |\n\
+    | D-33 | waiver | Waives: demo:L |\n| D-1000 | close | CLOSE demo:F |\n";
 
 /// A checkout with a pushed `main` on a local bare origin, holding one file.
 fn checkout(root: &Path, name: &str, file: &str, text: &str, message: &str) -> PathBuf {
@@ -75,33 +43,44 @@ fn checkout(root: &Path, name: &str, file: &str, text: &str, message: &str) -> P
     clone
 }
 
+/// One item as `create_items` takes it.
+pub(super) fn item(id: &str) -> Value {
+    json!({
+        "project": "demo", "id": id, "title": format!("title {id}"), "kind": "lane",
+        "track": "T0", "owner": "tester", "estimate_h": 1, "depends_on": [],
+        "done_criteria": "criteria", "evidence_kinds": ["any"],
+        "note": "no deploy needed: test fixture",
+    })
+}
+
 pub(super) struct Keeper<'py> {
-    py: &'py Python,
+    pub(super) py: &'py Python,
     pub(super) root: tempfile::TempDir,
-    shims: PathBuf,
+    pub(super) shims: PathBuf,
     pub(super) server: Object<'py>,
     pub(super) store: Object<'py>,
-    ready: Object<'py>,
-    under_lock: Object<'py>,
-    lines: Object<'py>,
+    pub(super) principals: BTreeMap<&'static str, Object<'py>>,
     pub(super) url: String,
     pub(super) tokens: BTreeMap<&'static str, String>,
+    /// The first commit of the code checkout's `main`.
     pub(super) sha: String,
+    under_lock: Object<'py>,
+    started: Object<'py>,
 }
 
 impl<'py> Keeper<'py> {
-    /// Start the server the daemon builds; [`Self::install`] adds the daemon's replacements.
+    /// Start the server as the daemon does: the recorder first, then the listener.
     pub(super) fn start(py: &'py Python, shims: PathBuf) -> Self {
+        crate::keeper_policy::refresh_preview::daemon::before_listening(py).unwrap();
+        Self::unrecorded(py, shims)
+    }
+
+    /// Start a server without the daemon's replacements.
+    pub(super) fn unrecorded(py: &'py Python, shims: PathBuf) -> Self {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();
-        let decisions = checkout(
-            dir,
-            "decisions",
-            "router/docs/decisions-log.md",
-            "| ID | Note | Scope |\n|---|---|---|\n| D-9 | batch close | Closes: demo:B |\n\
-             | D-1000 | close | CLOSE demo:F |\n",
-            "decisions",
-        );
+        let log = "router/docs/decisions-log.md";
+        let decisions = checkout(dir, "decisions", log, DECISIONS, "decisions");
         let code = checkout(dir, "code", "src/a.rs", "a", "work\n\nPlan-Item: demo:C");
         let sha = git(&code, &["rev-parse", "HEAD"]);
         fs::write(dir.join("batch.txt"), "batch\n").unwrap();
@@ -109,12 +88,18 @@ impl<'py> Keeper<'py> {
         let document = json!({
             "db": dir.join("keeper.db"), "snapshot": dir.join("snap.json"),
             "dsn": std::env::var("PG_DSN").unwrap(), "bind": "127.0.0.1:0",
-            "batch_roots": [dir],
-            "decisions_file": decisions.join("router/docs/decisions-log.md"),
-            "repos": {"demo": code, "decisions": decisions},
+            "batch_roots": [dir], "decisions_file": decisions.join(log),
+            "repos": {"demo": {"path": code, "ref": "origin/main"}, "decisions": decisions},
         });
-        fs::write(&config, document.to_string()).unwrap();
-        fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+        // The DSN may carry a password, so the file is private from its creation.
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&config)
+            .unwrap()
+            .write_all(document.to_string().as_bytes())
+            .unwrap();
 
         let module = |name| py.module(name).unwrap();
         let text = |value: &str| py.text(value).unwrap();
@@ -131,14 +116,14 @@ impl<'py> Keeper<'py> {
             .method("_make_store", &[&conn, &cfg])
             .unwrap();
         let auth = module("plangraph.keeper.auth");
-        let mut tokens = BTreeMap::new();
-        let mut principals = BTreeMap::new();
+        let (mut tokens, mut principals) = (BTreeMap::new(), BTreeMap::new());
         for (name, role, projects, family) in [
             ("router", "router", json!([]), "a"),
             ("l1", "l1", json!(["demo"]), "a"),
             ("worker", "worker", json!(["demo"]), "b"),
             ("reviewer", "reviewer", json!(["demo"]), "c"),
             ("system", "system", json!([]), "d"),
+            ("spawner", "spawner", json!(["demo"]), "e"),
         ] {
             let token = auth
                 .attr("add_principal")
@@ -156,62 +141,6 @@ impl<'py> Keeper<'py> {
             principals.insert(name, auth.method("authenticate", &[&conn, &token]).unwrap());
             tokens.insert(name, py.decode(&token).unwrap());
         }
-        let items: Vec<Value> = ["A", "B", "C", "D", "E", "F", "G", "I", "P", "GOAL"]
-            .into_iter()
-            .map(|id| {
-                let mut item = json!({
-                    "project": "demo", "id": id, "title": format!("title {id}"), "kind": "lane",
-                    "track": "T0", "owner": "tester", "estimate_h": 1, "depends_on": [],
-                    "done_criteria": "criteria", "evidence_kinds": ["any"],
-                    "note": "no deploy needed: test fixture",
-                });
-                if matches!(id, "B" | "F") {
-                    item["review_tier"] = json!("none");
-                    item["evidence_kinds"] = json!(["decision"]);
-                }
-                if id == "P" {
-                    item["kind"] = json!("gate");
-                    item["depends_on"] = json!(["demo:I"]);
-                }
-                if id == "GOAL" {
-                    item["kind"] = json!("goal");
-                    item["depends_on"] = json!(
-                        ["A", "B", "C", "D", "E", "F", "G", "P"].map(|id| format!("demo:{id}"))
-                    );
-                }
-                item
-            })
-            .collect();
-        store
-            .method(
-                "create_items",
-                &[&principals["router"], &py.json(&items).unwrap()],
-            )
-            .unwrap();
-        for key in ["demo:C", "demo:D", "demo:E", "demo:F"] {
-            store
-                .attr("claim")
-                .unwrap()
-                .call(
-                    &[&principals["l1"], &text(key)],
-                    &[("force_stale", &text("fixture"))],
-                )
-                .unwrap();
-        }
-
-        let timing = module("plangraph.keeper.timing");
-        let lines = module("builtins").method("list", &[]).unwrap();
-        timing
-            .set("_output", &lines.attr("append").unwrap())
-            .unwrap();
-        // Every release of the request lock prints its own hold.
-        timing.set("_LONG_NS", &py.int(0).unwrap()).unwrap();
-        let ready = py
-            .daemon_ready(
-                &py.json(&json!({"config": config, "cursor_state": dir.join("cursor.json")}))
-                    .unwrap(),
-            )
-            .unwrap();
         let server = module("plangraph.keeper.api")
             .attr("make_server")
             .unwrap()
@@ -239,8 +168,9 @@ impl<'py> Keeper<'py> {
             .method("start", &[])
             .unwrap();
         let under_lock = module("builtins").method("list", &[]).unwrap();
+        let started = module("builtins").method("list", &[]).unwrap();
         let watched = py
-            .arguments(&[&server.attr("lock").unwrap(), &under_lock])
+            .arguments(&[&server.attr("lock").unwrap(), &under_lock, &started])
             .unwrap();
         module("sys")
             .method(
@@ -248,40 +178,98 @@ impl<'py> Keeper<'py> {
                 &[&py.scoped_callable(&AUDIT, &watched).unwrap()],
             )
             .unwrap();
-        Self {
+        let keeper = Self {
             py,
-            root,
             shims,
             server,
             store,
-            ready,
-            under_lock,
-            lines,
+            principals,
             url: format!("http://{host}:{port}"),
             tokens,
             sha,
+            under_lock,
+            started,
+            root,
+        };
+        keeper.seed();
+        keeper
+    }
+
+    /// The items the behaviour tests use; C to F are claimed.
+    fn seed(&self) {
+        let items: Vec<Value> = ["A", "B", "C", "D", "E", "F", "G", "I", "P", "GOAL"]
+            .into_iter()
+            .map(|id| {
+                let mut item = item(id);
+                if matches!(id, "B" | "F") {
+                    item["review_tier"] = json!("none");
+                    item["evidence_kinds"] = json!(["decision"]);
+                }
+                if id == "P" {
+                    item["kind"] = json!("gate");
+                    item["depends_on"] = json!(["demo:I"]);
+                }
+                if id == "GOAL" {
+                    item["kind"] = json!("goal");
+                    item["depends_on"] = json!(
+                        ["A", "B", "C", "D", "E", "F", "G", "P"].map(|id| format!("demo:{id}"))
+                    );
+                }
+                item
+            })
+            .collect();
+        self.run("create_items", "router", &[&self.py.json(&items).unwrap()]);
+        for key in ["demo:C", "demo:D", "demo:E", "demo:F"] {
+            self.claim("l1", key);
         }
     }
 
-    /// Install exactly what the daemon installs once its server is ready.
-    pub(super) fn install(&self) {
-        self.ready.call(&[&self.server], &[]).unwrap();
+    /// Call a store method directly, outside any request.
+    pub(super) fn run(&self, method: &str, principal: &str, args: &[&Object<'py>]) -> Object<'py> {
+        let mut all = vec![&self.principals[principal]];
+        all.extend_from_slice(args);
+        self.store.method(method, &all).unwrap()
+    }
+
+    pub(super) fn claim(&self, principal: &str, key: &str) {
+        self.store
+            .attr("claim")
+            .unwrap()
+            .call(
+                &[&self.principals[principal], &self.py.text(key).unwrap()],
+                &[("force_stale", &self.py.text("fixture").unwrap())],
+            )
+            .unwrap();
+    }
+
+    /// Run the daemon's hook for a server that is listening.
+    pub(super) fn ready(&self) {
+        let settings = json!({
+            "config": self.root.path().join("keeper.json"),
+            "cursor_state": self.root.path().join("cursor.json"),
+        });
+        self.py
+            .daemon_ready(&self.py.json(&settings).unwrap())
+            .unwrap()
+            .call(&[&self.server], &[])
+            .unwrap();
     }
 
     pub(super) fn post(&self, principal: &str, verb: &str, body: &Value) -> (u16, Value) {
         let token = &self.tokens[principal];
-        self.py.native(|| post(&self.url, token, verb, body))
+        self.py.native(|| post(&self.url, token, verb, body, None))
     }
 
     pub(super) fn get(&self, principal: &str, path: &str) -> (u16, Value) {
         let token = &self.tokens[principal];
         self.py.native(|| {
-            let response = agent()
-                .get(format!("{}/v1/{path}", self.url))
-                .header("Authorization", format!("Bearer {token}"))
-                .call()
-                .unwrap();
-            answer(response)
+            answer(
+                agent()
+                    .get(format!("{}/v1/{path}", self.url))
+                    .header("Authorization", format!("Bearer {token}"))
+                    .call()
+                    .unwrap(),
+            )
         })
     }
 
@@ -309,7 +297,7 @@ impl<'py> Keeper<'py> {
         item.decode_json::<Value>().unwrap()["state"].clone()
     }
 
-    /// The `git` and `gh` calls since the last look.
+    /// The `git` and `gh` calls since the last look, as `subcommand<TAB>arguments`.
     pub(super) fn calls(&self) -> Vec<String> {
         let path = self.shims.join("calls");
         let text = fs::read_to_string(&path).unwrap_or_default();
@@ -317,45 +305,68 @@ impl<'py> Keeper<'py> {
         text.lines().map(str::to_owned).collect()
     }
 
-    pub(super) fn under_lock(&self) -> Vec<String> {
-        let seen = self.under_lock.decode_json().unwrap();
-        self.under_lock.method("clear", &[]).unwrap();
+    fn drain(list: &Object<'_>) -> Vec<String> {
+        let seen = list.decode_json().unwrap();
+        list.method("clear", &[]).unwrap();
         seen
+    }
+
+    pub(super) fn under_lock(&self) -> Vec<String> {
+        Self::drain(&self.under_lock)
+    }
+
+    /// Processes and connections since the last look, wherever they started.
+    pub(super) fn started(&self) -> Vec<String> {
+        Self::drain(&self.started)
+    }
+
+    /// Forget the lock spans recorded so far.
+    pub(super) fn forget_holds(&self) {
+        let lock = self.server.attr("lock").unwrap();
+        lock.attr("_spans").unwrap().method("clear", &[]).unwrap();
+    }
+
+    /// Wait for the request whose reply arrived to let the lock go: it replies while holding it.
+    pub(super) fn wait_until_unlocked(&self) {
+        let raw = self.server.attr("lock").unwrap().attr("_lock").unwrap();
+        raw.method("acquire", &[]).unwrap();
+        raw.method("release", &[]).unwrap();
     }
 
     /// The longest single hold of the request lock by `verb`, in milliseconds.
     pub(super) fn longest_hold_ms(&self, verb: &str) -> u64 {
-        let lines: Vec<String> = self.lines.decode_json().unwrap();
-        let holder = format!("lock_hold holder={verb} hold_ms=");
-        lines
+        self.wait_until_unlocked();
+        let lock = self.server.attr("lock").unwrap();
+        let spans = self
+            .py
+            .module("builtins")
+            .unwrap()
+            .method("list", &[&lock.attr("_spans").unwrap()])
+            .unwrap();
+        let spans: Vec<(u64, u64, String)> = spans.decode_json().unwrap();
+        spans
             .iter()
-            .filter_map(|line| line.split_once(&holder)?.1.parse().ok())
+            .filter(|(_, _, holder)| holder == verb)
+            .map(|(start, end, _)| (end - start) / 1_000_000)
             .max()
-            .unwrap_or_else(|| panic!("no hold line for {verb}: {lines:?}"))
+            .unwrap_or_else(|| panic!("no hold by {verb}: {spans:?}"))
     }
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build()
-        .into()
-}
-
-pub(super) fn post(url: &str, token: &str, verb: &str, body: &Value) -> (u16, Value) {
-    let response = agent()
-        .post(format!("{url}/v1/{verb}"))
-        .header("Authorization", format!("Bearer {token}"))
-        .send_json(body)
-        .unwrap();
-    answer(response)
-}
-
-fn answer(mut response: ureq::http::Response<ureq::Body>) -> (u16, Value) {
-    let text = response.body_mut().read_to_string().unwrap();
-    (
-        response.status().as_u16(),
-        serde_json::from_str(&text).unwrap_or(Value::Null),
-    )
+impl Drop for Keeper<'_> {
+    /// Stop the server and drop the schema, also after a failed test.
+    fn drop(&mut self) {
+        let _ = self.server.method("shutdown", &[]);
+        let _ = self.server.method("server_close", &[]);
+        let dropped = (|| {
+            let conn = self.store.attr("conn")?;
+            let schema = self.py.decode(&conn.attr("schema")?)?;
+            let drop = self.py.text(&format!("DROP SCHEMA \"{schema}\" CASCADE"))?;
+            conn.attr("_raw")?.method("execute", &[&drop])?;
+            Ok::<_, String>(())
+        })();
+        if let Err(error) = dropped {
+            eprintln!("could not drop the fixture schema: {error}");
+        }
+    }
 }
