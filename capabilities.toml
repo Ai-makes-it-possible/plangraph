@@ -140,10 +140,10 @@ documentation = "docs/keeper-operations.md#read-only-keeper-merge-refresh"
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
 ["Keeper spec-only claim hints"]
-documentation = "docs/KEEPER.md#cli-pg"
+documentation = "docs/keeper-delivery-evidence.md#merge-hints"
 
 ["Keeper show persisted note"]
-documentation = "docs/KEEPER.md#cli-pg"
+documentation = "docs/keeper-delivery-evidence.md#persisted-notes"
 
 ["plangraph reconcile-merged deployment reasons"]
 documentation = "docs/KEEPER.md#legacy-and-decision-closes"

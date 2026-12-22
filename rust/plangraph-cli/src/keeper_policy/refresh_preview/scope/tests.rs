@@ -3,14 +3,19 @@ mod release;
 mod trace;
 mod warming;
 use super::*;
-use crate::keeper_policy::refresh_preview::{daemon::test_support::interpreter_for, Python};
+use crate::keeper_policy::refresh_preview::{daemon::test_support::interpreter_with, Python};
 
 /// Exercise the scope, observation and daemon adapters in a single Keeper interpreter.
 #[test]
 fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
-    let Some(py) = interpreter_for(
+    let Some(py) = interpreter_with(
         module_path!(),
         "scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch",
+        |child| {
+            let policy = crate::test_python::cargo_binary("plangraph")
+                .expect("build the checkout's plangraph binary for the Keeper GO proof fixture");
+            child.env("PG_KEEPER_POLICY_BIN", std::path::absolute(policy).unwrap());
+        },
     ) else {
         return;
     };

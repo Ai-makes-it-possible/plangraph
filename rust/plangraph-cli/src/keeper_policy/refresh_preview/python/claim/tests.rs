@@ -99,6 +99,7 @@ fn keeper_allows_spec_only_claims_and_surfaces_the_landing_sha() {
         .unwrap();
     assert_projected_hints(&py, &namespace, &spec, &code);
     merge::exercise(&py, &namespace, repo);
+    note::validate_definitions(&py);
     if std::env::var_os(DB).is_some() {
         builtins
             .method("exec", &[&py.text(STORE).unwrap(), &namespace])

@@ -582,18 +582,8 @@ Ready orders eligible items by descending [effective priority](#effective-priori
 before using staleness to break ties and applying the requested limit. An
 untouched blocker with higher inherited priority can still appear first.
 
-Keeper shows `trailer only SHA` when the item's Plan-Item commit has an empty
-diff or changes only `docs/specs/`, `changelog.d/` or direct `.map` files in
-`docs-map.d/`. A contributing commit with that trailer and a qualifying changed
-path shows `already merged SHA`. Show and ready data include the displayed
-commit's subject and changed paths. Verified delivery contributes to the ready
-merged count. Open PRs and stale premises can still block a claim.
-The full show response includes the persisted `note` field, including a recorded
-`no deploy needed:` reason.
-
-A commit that delivers an item uses `Plan-Item`. A preparatory contribution uses
-`Plan-Item-Part`. Keeper records a landed part in the item note and preserves the
-item's lifecycle state.
+See [Keeper delivery evidence](keeper-delivery-evidence.md) for merge hints,
+commit trailers and persisted notes.
 
 The keeper setting `claim_preflight_s` defaults to 30 seconds and accepts a positive
 JSON integer. The daemon applies it at startup to claim, worker claim, and claim

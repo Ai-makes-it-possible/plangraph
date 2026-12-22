@@ -1,6 +1,7 @@
 # Keeper operations
 
-See [Keeper](KEEPER.md) for the storage model and verb contracts.
+See [Keeper](KEEPER.md) for the storage model and verb contracts and
+[Keeper delivery evidence](keeper-delivery-evidence.md) for merge hints and commit trailers.
 
 ## Message long polling
 

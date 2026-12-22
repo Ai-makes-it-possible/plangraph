@@ -1,7 +1,71 @@
 //! Read a router's no-deploy declaration through the installed show and close code.
-use super::{git, Python};
+use super::{git, Object, Python};
 use serde_json::{json, Value};
 use std::fs;
+
+const NAME: &str = "STTC-STORE-COMPLETE";
+const KEY: &str = "demo:STTC-STORE-COMPLETE";
+
+/// Apply the decision tier to the lane and keep the goal's default evidence and tier.
+fn definitions<'py>(py: &'py Python, fixture: &Object<'py>) -> Object<'py> {
+    let defn = fixture.attr("defn").unwrap();
+    let lane = defn
+        .call(
+            &[&py.text(NAME).unwrap()],
+            &[
+                ("evidence_kinds", &py.json(&json!(["decision"])).unwrap()),
+                ("review_tier", &py.text("none").unwrap()),
+                ("note", &py.text("").unwrap()),
+            ],
+        )
+        .unwrap();
+    let goal = defn
+        .call(
+            &[&py.text("GOAL").unwrap(), &py.json(&json!([NAME])).unwrap()],
+            &[("kind", &py.text("goal").unwrap())],
+        )
+        .unwrap();
+    py.arguments(&[&lane, &goal]).unwrap()
+}
+
+/// Check the definitions against Keeper's creation rules even without a test database.
+pub(super) fn validate_definitions(py: &Python) {
+    let builtins = py.module("builtins").unwrap();
+    let store = py
+        .module("plangraph.keeper.store")
+        .unwrap()
+        .method("Store", &[&builtins.attr("None").unwrap()])
+        .unwrap();
+    store
+        .set("resolve_key", &builtins.attr("str").unwrap())
+        .unwrap();
+    let router = py
+        .module("types")
+        .unwrap()
+        .attr("SimpleNamespace")
+        .unwrap()
+        .call(&[], &[("role", &py.text("router").unwrap())])
+        .unwrap();
+    let rows = definitions(py, &py.module("keeper_util").unwrap());
+    let normalise = |index| {
+        store
+            .method(
+                "_normalise_create",
+                &[&rows.tuple_at(index).unwrap(), &router],
+            )
+            .unwrap()
+            .decode_json::<Value>()
+            .unwrap()
+    };
+    let lane = normalise(0);
+    assert_eq!(lane["key"], KEY);
+    assert_eq!(lane["review_tier"], "none");
+    assert_eq!(lane["evidence_kinds"], json!(["decision"]));
+    let goal = normalise(1);
+    assert_eq!(goal["kind"], "goal");
+    assert_eq!(goal["depends_on"], json!([KEY]));
+    assert_eq!(goal["evidence_kinds"], json!(["any"]));
+}
 
 /// Preserve the note across an in-review edit and a verified decision close.
 pub(super) fn exercise(py: &Python) {
@@ -39,18 +103,10 @@ pub(super) fn exercise(py: &Python) {
     let router = world.method("p", &[&py.text("router").unwrap()]).unwrap();
     let reader = world.method("p", &[&py.text("reader").unwrap()]).unwrap();
     let worker = world.method("p", &[&py.text("workerA").unwrap()]).unwrap();
-    let name = "STTC-STORE-COMPLETE";
-    let key = py.text("demo:STTC-STORE-COMPLETE").unwrap();
-    let seed = fixture.attr("seed").unwrap();
-    seed.call(
-        &[&world, &py.json(&json!([[name, []]])).unwrap()],
-        &[
-            ("evidence_kinds", &py.json(&json!(["decision"])).unwrap()),
-            ("review_tier", &py.text("none").unwrap()),
-            ("note", &py.text("").unwrap()),
-        ],
-    )
-    .unwrap();
+    let key = py.text(KEY).unwrap();
+    store
+        .method("create_items", &[&router, &definitions(py, &fixture)])
+        .unwrap();
     let claimed: Value = store
         .method("claim", &[&worker, &key])
         .unwrap()
