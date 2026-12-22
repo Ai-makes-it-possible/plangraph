@@ -749,6 +749,9 @@ error alongside the original release outcome.
 
 See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).
 
+On Unix, the released `plangraph` binary includes `plangraph owner serve`, built with `hyper`,
+`hyper-util` and `http-body-util`; see [owner web](owner-web.md).
+
 ## Writer PostgreSQL test readiness
 
 The worker-only fixture uses PostgreSQL 16 server tools and the test checkout's
