@@ -1,54 +1,54 @@
 # LE-DEPLOY-GUARD-CLOSED-UNBUILT
 
-plan_source: Keeper digest, D-6790, D-6792, D-6797, D-7014 and current router rules 3.124 (D-7133) and 9.23. The queue admission procedure is in skills/attended-implementer/references/operating-model.md:173–195.
-
-base commit: e75569ca387213a86155c6c1a8727b4f225d4b9a
-
-card SHA-256: 24479f994ea80a97047de0d04c94f610469ec9871397c3988b98894227fb15eb
-
-tree SHA-256: c2c59c9b51830458d24e8a50e7fbdba67a81285abeb0ccbad760458a87d9a924
-
-evidence_after_deploy: Attach installed unit and binary readbacks for each applicable host, a refused over-age queue preflight, the same debt count in the orchestrator digest and daily line, and a Keeper close refusal followed by a verified close.
+- plan_source. pipeline-plan-1112 supplied item contract and D-7457. Source identity SHA-256 122d50f56c3aea314bc589f50c11964268fac258434a7763e39656a0ebd6bd4b.
+- base commit. b1c4eeed2d161168bef9beb39fb09daee0485c49
+- card SHA-256. 277baf46eb38e2c760ba26041b1774326e3e862a45f683f52ef46508ad6a6f7c
+- tree SHA-256. c5b3e626d8302246f1efe399f3af721de1f32e3162685fa513c4682cc7d1f1bd
+- evidence_after_deploy. Capture current per-host inventory, exact queue preview and shared digest output for the authorized deployment.
 
 ## Objective
 
-Make deployment inventory, overdue debt and verified live proof visible and enforceable through current landing and close entry points.
+Keep host deployment inventory and the operator's age-based deployment guard effective after merge completion and production deployment separate.
 
 ## Decision sources
 
-- D-7133 rule 3.124 replaces per-PR GO rows. Current operation gives the attended session GitHub queue admission (`skills/attended-implementer/references/operating-model.md:173–195`). Run the deployment gate at that authorization point. Preserve the existing guard caller at `tools/merge_batch_land.py:675` for compatibility.
-- Main already has the unit/timer/binary inventory with host roles, env and first-run definitions (`deploy/manifest.toml`, `deploy_manifest/mod.rs:54–79,141–153`), coverage and install support, status sampling and stamp logic (`deploy_manifest/report.rs::sample`), and the guard with dated exceptions (`deploy_manifest/guard.rs::check`). Keep these authorities. The guard distinguishes fresh deployment debt and unverifiable coverage, and its refresh classifies this invocation's results before writing cache (`land/deploy_guard.rs::run_with`).
-- D-6790/D-6797 in rule 9.23 govern evidence and install. Existing `src/plangraph/keeper/evidence_types.py:192–202` requires live proof for an explicit Live clause and applies the existing reasoned no-deploy rule to the eligible remainder. Use `store_close.py::_deploy_pending` and verify actual close doors before declaring a rollout complete.
+D-7457 supersedes the merge-close Live veto in this item's earlier D-6790, D-6792, D-6797 and D-7014 contract and spec. KEEPER-STATE-DEPLOYED introduces per-item debt in PR 1, and KEEPER-STATE-DEPLOYED-SETTLEMENT owns live-evidence gating of deployed and oversight beat line 3 in PR 2. Manifest inventory and the status/age/exception evaluator already ship in main through `85f224c51`. Commits `52455d0cf` and `911d97469` install role-scoped units and verify their activation. Preserve that inventory, CI coverage, host-sync install and deployed-run proof. The remaining gap is using the existing authoritative guard in attended merge queue admission and sharing the same measured inventory debt in the resume and daily digests.
 
 ## State and ownership
 
-The manifest at the deployed base and configured registry determine required entries per host. The host owner installs via host-sync, samples systemd and binary stamps, and publishes the existing pinned ledger. Carry earliest known pending age across valid refreshes. A missing host or unverifiable age stays unknown and refuses admission. Reuse committed exceptions scoped to affected entry/host and bounded by expiry. The attended controller admits only on a successful new preflight bound to the exact candidate SHA and current protected base SHA. Any base/head change invalidates the receipt and causes a new preflight. An offline or declined read yields no receipt. The gate itself performs reads and never queues.
+The persisted fleet ledger is scoped by protected manifest, host roles and observation pins. It carries first pending time across valid samples. Overdue means more than 24 hours of known debt. Missing or unverifiable fleet coverage refuses admission with its own cause. A dated exception must cover the named entry and host. The attended controller owns queue admission. Bind the successful preflight to the proposed PR, independently reviewed head, protected base and fresh deployment observations. A base/head change or unreadable fleet causes re-evaluation without a mutation. Item state alone never supplies inventory evidence. Keep decision hold receipts and dated queue exceptions distinct.
 
 ## Call paths
 
-Keep the existing guard CLI and text behavior. The attended procedure invokes `plangraph land-train queue-admit --repo DIR --pr N --head HEAD --base BASE --apply` with the independently reviewed PR number for an independent change and the aggregate train PR number for a train. Use the exact reviewed PR head and protected base in both cases. For a train, the aggregate PR is the sole queue candidate. Omit `--apply` for a read-only check.
-
-In `rust/plangraph-cli/src/land/cli.rs`, resolve the open PR's node ID, head and protected base using `ci_watch/github.rs::Gh` for readback. Require the hosted SHAs to match the supplied values, refresh the deployed-base guard, and bind the deployment pins and observation time to them. On apply, recheck the hosted head and base immediately before calling a landing-local `enqueue_pull_request(pull_request_id, expected_head_oid)` adapter in `land/cli.rs`. Use one `gh api graphql` request to `enqueuePullRequest` with `EnqueuePullRequestInput.pullRequestId` set to the resolved node ID and `expectedHeadOid` set to the reviewed head. Require a returned `mergeQueueEntry.id` before reporting admission. A failed refresh, overdue unexcepted entry, changed ref or API error is a refusal. Retries run a fresh preflight. Host-sync and manifest coverage retain their existing responsibilities. [GitHub queue admission](https://docs.github.com/en/graphql/reference/pulls#enqueuepullrequest)
-
-Feed the shared fleet summary from `deploy_manifest/report.rs::fleet_count` into both resume and the daily watchdog digest. Propagate unavailable coverage explicitly and retain the same per-host diagnosis path through deploy-status. Exercise ordinary close and merged close against the deployed server using the same verified row rules, including current epoch and required host coverage. Historical closed items stay outside the mutation scope. Report their installed state through the manifest.
+- E1. Connect the existing `rust/plangraph-cli/src/land/deploy_guard.rs:14` guard to the attended queue entry described in `skills/attended-implementer/references/operating-model.md`. Add `plangraph land-train queue-admit --repo DIR --pr N --head HEAD --base BASE`, with explicit `--apply` for the attended actor. Use the configured GitHub adapter and pinned node/revision readbacks. Reuse the existing guard to preflight, recheck the candidate and base before enqueue, bind the enqueue operation to the reviewed head and require the returned queue entry. Keep `tools/merge_batch_land.py` read-only and its old compatibility caller intact. Exercise independent PR, aggregate train PR and refusal in the same admission control.
+- E2. `rust/plangraph-cli/src/deploy_manifest/report.rs:218` supplies fleet debt to `rust/plangraph-cli/src/watchers.rs:240` and the resume digest. Use the existing manifest comparison for status and both digests, including explicit unavailable coverage. The governing item supplies the separate Keeper item debt view. The two governing packets cover the authorized merge-to-done path without live proof and later settlement once proof arrives. An inventory health failure can hold the queue under this guard while items already deployed retain their state. Preserve the manifest coverage test for undeclared units/binaries.
 
 ## Reuse
 
-Reuse `deploy_manifest::Manifest::coverage`, the existing host-sync install planner, `deploy_manifest::ledger::Ledger`, the guard exception parser and `watchers.rs:240`'s digest caller. Use the Keeper verifier and close code as read-only dependencies under D-7207.
+Use the existing manifest coverage at `rust/plangraph-cli/src/deploy_manifest/mod.rs:321`, existing `rust/plangraph-cli/src/deploy_manifest/guard.rs:93` dated-exception guard, existing CI coverage, and the current manifest-driven host-sync. Do not add an independent inventory source. On a successful preflight keep appending queue status through existing landing machinery.
 
 ## Tests
 
-- `queue_deploy_preflight_binds_base_head_and_refuses_overdue_debt` drives queue admission using a recording GitHub transport. Exercise an independent PR and an aggregate train PR. Verify one `enqueuePullRequest` request with the selected PR node ID and pinned head per successful apply. Check zero mutations for a read-only invocation, overdue debt, unreachable host, outdated binary, changed candidate/base and expired exception. Include a valid-exception case and an API refusal without an admission receipt.
-- `deployment_debt_is_shared_by_status_digest_and_daily_line` drives the public status and resume paths and asserts matching counts and explicit missing host coverage.
-- Regression lock covered by the card check. `live_clause_refuses_close_on_merge_alone` drives real Keeper HTTP fixture doors with missing, unverified, old-epoch, incomplete-host and verified proof. The refusal is already expected at the base through `src/plangraph/keeper/store_review.py::_require_live_evidence`. A no-deploy declaration alone cannot satisfy an explicit Live clause.
-- Keep manifest coverage and first-run tests green. During rollout use host-sync check and status against every enrolled host.
+- X1. E1, changed. cargo target deploy_guard_core::queue_admission_binds_head_and_overdue_deployment. Asserts B1's fresh apply, dry-run, previous release, overdue unit/binary, expired exception, wrong head/base and unavailable host.
+- X2. E2, changed. cargo target site_resume_cli::inventory_debt_agrees_with_status_and_daily_digest. Asserts B2's one inventory projection, matching per-host debt and explicit absent coverage.
+
+| Check | Test file | Marker |
+| --- | --- | --- |
+| X1 | `rust/plangraph-cli/tests/deploy_guard_core.rs` | changed check, new Rust test |
+| X2 | `rust/plangraph-cli/tests/site_resume_cli.rs` | changed check, new Rust test |
 
 ## Non-goals
 
-Per-PR GO rows, duplicate deployment manifests, ad hoc installs and backlog reopening are outside this item.
+The existing inventory guard is not a merge-close veto. No changes to deployed evidence authority, host rollout tooling, manifest coverage semantics or GitHub workflows.
 
 ## Acceptance
 
-Run the card checks and the live readbacks. The installed status identifies per-host debt, the queue preflight reports refusal before admission, and close records a verified production result for the canary.
+| ID | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Queue admission refuses overdue or unverified inventory and accepts a valid dated exception or passing revision. | X1 |
+| B2 | E2 | Status, resume and daily digest use the same fleet debt input. | X2 |
+| I1 | E1 E2 | All enrolled hosts report status and named outstanding entries or dated exceptions. | judged: live hosts provide the coverage / no unexplained debt and the preflight reflects the same pinned readings / deployment status and queue preview |
 
-Integrate the resume-digest changes with the child, friction and Keeper identity additions so each planned source is displayed once.
+## Questions
+
+- Q1. Should the attended gate call a single native command that can enqueue, or keep queue writes in its existing operator procedure following a protected native preflight receipt? Default is the native command already planned in the reviewed spec because it can bind the enqueue to the same reviewed candidate. Keep operator authority over apply in both choices.

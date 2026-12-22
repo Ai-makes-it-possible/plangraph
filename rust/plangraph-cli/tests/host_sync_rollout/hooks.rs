@@ -203,7 +203,7 @@ esac
 }
 
 /// Seed and mount a release from a producer before returning the consumer to its old revision.
-fn use_build_host(fixture: &Fixture) -> PathBuf {
+pub(super) fn use_build_host(fixture: &Fixture) -> PathBuf {
     fixture.checks(Some("success"));
     let producer = fixture.run();
     assert!(producer.status.success(), "{producer:?}");

@@ -61,12 +61,17 @@ impl<'py> Object<'py> {
         for (key, value) in kwargs {
             keywords.method("__setitem__", &[&py.text(key)?, value])?;
         }
-        // SAFETY: all three references belong to the active interpreter.
-        let value = unsafe { (py.0.call)(self.value, positional.value, keywords.value) };
+        self.forward_keywords(&positional, keywords.value)
+    }
+
+    /// Pass through a caller's positional and keyword arguments with its exceptions intact.
+    pub(super) fn forward_keywords(&self, args: &Self, kwargs: Raw) -> Result<Option<Self>> {
+        let py = self.python;
+        let value = unsafe { (py.0.call)(self.value, args.value, kwargs) };
         if value.is_null() {
             return Ok(None);
         }
-        py.object(value, "native Keeper return").map(Some)
+        py.object(value, "native callback return").map(Some)
     }
 
     /// Call with the actual positional tuple, retaining Python refusals through cleanup.
@@ -75,12 +80,9 @@ impl<'py> Object<'py> {
         args: &Self,
         cleanup: impl FnOnce() -> Result<()>,
     ) -> Result<Option<Self>> {
-        let py = self.python;
-        let value = unsafe { (py.0.call)(self.value, args.value, ptr::null_mut()) };
-        if value.is_null() {
-            return py.preserve_error(cleanup);
-        }
-        let value = py.object(value, "native batch return")?;
+        let Some(value) = self.forward_keywords(args, ptr::null_mut())? else {
+            return self.python.preserve_error(cleanup);
+        };
         cleanup()?;
         Ok(Some(value))
     }

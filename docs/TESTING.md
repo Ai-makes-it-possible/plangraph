@@ -14,6 +14,8 @@ the native runner owns its process scope and records its PID and start tick.
 plans, 1,500 otherwise). The runner kills the process group, waits for its live
 members to exit, then reaps the leader and records the result. Reconciliation
 verifies a killed runner's original PID is gone before releasing protection for its run directory.
+When the selected tests require a fleet helper build, the runner keeps the
+caller's Cargo wrapper ahead of a rustup bin directory already on PATH.
 
 The compatibility selector also uses the bounded checkout hash from
 `plangraph affected-tree-hash ROOT` before classifying a retry as flaky.
@@ -69,8 +71,8 @@ The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
 skip when either dependency is missing. An explicit `PLANGRAPH_TEST_PG_DSN`
 selects the authorized database and reports any missing dependency as a failure.
-Rust Keeper integration tests share the affected runner's disposable cluster
-setup. Each test holds its cluster until the fixture command exits.
+Rust Keeper integration tests share the affected runner's disposable cluster setup.
+Fixture commands keep the cluster alive and pass environment values and removals to children.
 
 For a train resolution, set `--base` to the start of the fix range and use
 `--local --files-only --run -n 2`. Run the push checks with

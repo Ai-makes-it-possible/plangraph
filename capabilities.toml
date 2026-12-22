@@ -194,7 +194,10 @@ documentation = "deploy/systemd/README.md#host-release-binaries"
 documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
 
 ["plangraph host-sync --install-release REPO"]
-documentation = "docs/host-tools.md#rust-host-tools-disk-hygiene"
+documentation = "docs/host-tools.md#host-release-activation"
+
+["plangraph host-sync --refresh-main REPO"]
+documentation = "docs/host-tools.md#host-release-activation"
 
 ["plangraph host-sync --check-release REPO HEAD"]
 documentation = "deploy/systemd/README.md#host-release-binaries"
@@ -411,6 +414,18 @@ documentation = "docs/operations/spawner-run-queries.md#checked-review-owner-wir
 
 ["plangraph keeper-outbox part-credit"]
 documentation = "docs/keeper-operations.md#split-review-receipt-read-back"
+
+["plangraph spec render --strict"]
+documentation = "docs/spec-tools.md#declare-dispatch-prerequisites"
+
+["plangraph spec prerequisites-report"]
+documentation = "docs/spec-tools.md#report-prerequisite-drift"
+
+["Keeper spec prerequisite edges"]
+documentation = "docs/contract/keeper-contract-v1-routes.md"
+
+["Keeper spec-blocked ready lanes"]
+documentation = "docs/keeper-operations.md"
 
 ["pg-disk-hygiene --reap-ended-processes"]
 documentation = "docs/operations/worker-disks.md#ended-run-processes"

@@ -124,6 +124,83 @@ fn detached_fixture() -> Fixture {
 }
 
 #[test]
+/// Foreground and detached writer declarations bind the registered ID and reviews clear it.
+fn writer_provenance_hand_run_binds_registered_identity() {
+    let fixture = detached_fixture();
+    let state = fixture.root.path().join("spawner");
+    let writer = fixture.executable(
+        "codex",
+        r#"printf '%s %s\n' "${PG_WRITER_MODEL-}" "${PG_WRITER_RUN_ID-}" > "$HOME/writer-identity"
+test "${1-}" != fail"#,
+    );
+    let identity = fixture.root.path().join("writer-identity");
+    let command = || {
+        let mut command = fixture.command(Some(&fixture.target));
+        command
+            .env("PLANGRAPH_SPAWN_STATE", &state)
+            .env("PG_WRITER_MODEL", "inherited-model")
+            .env("PG_WRITER_RUN_ID", "run-inherited");
+        command
+    };
+    let result = fixture.root.path().join("result");
+    let run = |flags: &[&str]| {
+        let outcome = command()
+            .args(flags)
+            .arg("--")
+            .arg(&writer)
+            .output()
+            .unwrap();
+        assert!(outcome.status.success(), "{outcome:?}");
+    };
+    for flags in [
+        vec!["--writer-model", "fixture-model"],
+        vec![
+            "--writer-model",
+            "fixture-model",
+            "--unit",
+            "fixture-writer",
+            "--result",
+            result.to_str().unwrap(),
+        ],
+    ] {
+        run(&flags);
+        let row = fs::read_to_string(&identity).unwrap();
+        let (model, id) = row.trim_end().split_once(' ').unwrap();
+        assert_eq!(model, "fixture-model");
+        let record: Value = serde_json::from_slice(
+            &fs::read(state.join("runs").join(id).join("record.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(record["run_id"], id);
+        assert_eq!(record["model"], model);
+    }
+    run(&["--review"]);
+    assert_eq!(fs::read_to_string(&identity).unwrap(), " \n");
+    let outcome = command()
+        .args(["--writer-model", "fixture-model", "--"])
+        .arg(&writer)
+        .arg("fail")
+        .output()
+        .unwrap();
+    assert!(!outcome.status.success(), "{outcome:?}");
+    let row = fs::read_to_string(&identity).unwrap();
+    let (model, id) = row.trim_end().split_once(' ').unwrap();
+    let record: Value =
+        serde_json::from_slice(&fs::read(state.join("runs").join(id).join("record.json")).unwrap())
+            .unwrap();
+    assert_eq!(record["run_id"], id);
+    assert_eq!(record["model"], model);
+    assert_eq!(record["status"], "failed");
+    let refusal = command()
+        .args(["--writer-model", "claude-Sonnet-4", "--"])
+        .arg(&writer)
+        .output()
+        .unwrap();
+    assert!(!refusal.status.success(), "{refusal:?}");
+    assert_eq!(fs::read_to_string(identity).unwrap(), row);
+}
+
+#[test]
 fn hand_writer_and_external_review_record_terminal_outcomes() {
     let fixture = detached_fixture();
     let state = fixture.root.path().join("spawner");
