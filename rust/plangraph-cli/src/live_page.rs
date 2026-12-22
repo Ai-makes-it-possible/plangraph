@@ -8,6 +8,18 @@ mod export;
 mod publish;
 #[path = "live_page/state.rs"]
 mod state;
+#[cfg(unix)]
+#[path = "live_page/web.rs"]
+mod web;
+#[cfg(unix)]
+#[path = "live_page/web_build.rs"]
+mod web_build;
+#[cfg(unix)]
+#[path = "live_page/web_release.rs"]
+mod web_release;
+#[cfg(unix)]
+#[path = "live_page/web_source.rs"]
+mod web_source;
 
 pub(crate) use config::require;
 use config::{read_token, Config};
@@ -176,29 +188,37 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    if command == "publish" {
-        return match publish::publish(
-            &cfg,
-            std::path::Path::new(&args[2]),
-            env.get("PLANGRAPH_LOCAL_LIBS")
-                .is_some_and(|value| value == "1"),
-        ) {
-            Ok(warning) => {
-                if let Some(warning) = warning {
-                    eprintln!("live-page: warning: {warning}");
-                }
-                0
-            }
-            Err(error) => {
-                eprintln!("live-page: publish failed: {error}");
-                1
-            }
-        };
-    }
     let runner = Process {
         cfg: &cfg,
         env: &env,
     };
+    if command == "publish" {
+        #[cfg(unix)]
+        let web = match web::Web::read(&env) {
+            Ok(web) => web,
+            Err(error) => {
+                eprintln!("live-page: {error}");
+                return 2;
+            }
+        };
+        let page = std::path::Path::new(&args[2]);
+        let local = env
+            .get("PLANGRAPH_LOCAL_LIBS")
+            .is_some_and(|value| value == "1");
+        match publish::publish(&cfg, page, local) {
+            Ok(Some(warning)) => eprintln!("live-page: warning: {warning}"),
+            Ok(None) => (),
+            Err(error) => {
+                eprintln!("live-page: publish failed: {error}");
+                return 1;
+            }
+        }
+        // The release folder comes second: its faults leave plan-cdn.html published.
+        #[cfg(unix)]
+        return web::publish(&cfg, &web, page, &|message| runner.alert(message));
+        #[cfg(not(unix))]
+        return 0;
+    }
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0., |d| d.as_secs_f64());

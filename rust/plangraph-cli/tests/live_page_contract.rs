@@ -14,6 +14,84 @@ fn deployment<'a>(command: &'a mut Command, root: &Path) -> &'a mut Command {
         .env("PLANGRAPH_GH_TOKEN_FILE", root.join("github-token"))
         .env_remove("PLANGRAPH_ALERT_CMD")
         .env_remove("PG_TOKEN_FILE")
+        .env_remove("PLANGRAPH_WEB_MAIN")
+        .env_remove("PLANGRAPH_WEB_GROUPS")
+        .env("HOME", root.join("test home"))
+}
+
+/// Publish a staged page under the strictest common umask.
+#[cfg(unix)]
+fn publish_under_umask(root: &Path, main: &str) -> std::process::Output {
+    fs::write(root.join("staged.html"), "<html>page</html>").unwrap();
+    let mut shell = Command::new("sh");
+    let command = deployment(&mut shell, root)
+        .args(["-c", r#"umask 077 && exec "$0" "$@""#])
+        .arg(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["live-page", "publish", "--page"])
+        .arg(root.join("staged.html"))
+        .env("PLANGRAPH_WEB_MAIN", main);
+    capture(command, LIMIT).unwrap()
+}
+
+/// The exported libraries and the served folder that publication needs.
+#[cfg(unix)]
+fn publication(root: &Path) {
+    fs::create_dir(root.join("served pages")).unwrap();
+    for library in pg_page_check::GRAPH_LIBRARIES {
+        for (source, name) in library.files() {
+            let original = root.join("state/render-tree").join(source);
+            fs::create_dir_all(original.parent().unwrap()).unwrap();
+            fs::write(original, name).unwrap();
+        }
+    }
+}
+
+/// The web server reads the release whatever the umask of the service is.
+#[cfg(unix)]
+#[test]
+fn publish_makes_a_readable_release_under_a_strict_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = pg_page_check::Scratch::new().unwrap();
+    let root = scratch.path();
+    publication(root);
+    let result = publish_under_umask(root, "old");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let site = root.join("served pages/site");
+    for (path, mode) in [
+        ("", 0o755),
+        ("releases", 0o755),
+        ("current", 0o755),
+        ("current/lib", 0o755),
+        ("current/index.html", 0o644),
+    ] {
+        let found = fs::metadata(site.join(path)).unwrap().permissions().mode();
+        assert_eq!(found & 0o777, mode, "{path}");
+    }
+}
+
+/// A bad setting writes nothing; a fault in the release folder still publishes the old file.
+#[cfg(unix)]
+#[test]
+fn publish_keeps_the_old_way_independent_of_the_release_folder() {
+    let scratch = pg_page_check::Scratch::new().unwrap();
+    let root = scratch.path();
+    publication(root);
+    let page = root.join("served pages/plan-cdn.html");
+
+    let refused = publish_under_umask(root, "both");
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(!page.exists());
+    assert!(!root.join("served pages/site").exists());
+
+    fs::write(root.join("served pages/site"), "not a folder").unwrap();
+    let failed = publish_under_umask(root, "old");
+    assert_eq!(failed.status.code(), Some(1));
+    assert_eq!(fs::read_to_string(&page).unwrap(), "<html>page</html>");
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("web release failed"));
 }
 
 /// Issue a live-page CLI operation with an isolated deployment configuration.

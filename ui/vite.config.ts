@@ -16,7 +16,7 @@ function commit() {
 export default defineConfig({
   base: "./",
   plugins: [react(), tailwindcss()],
-  define: { __BUILD__: JSON.stringify(commit()) },
+  define: { __BUILD__: JSON.stringify(process.env.PLANGRAPH_BUILD_SHA || commit()) },
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   // The layout worker is one large file.
   build: { chunkSizeWarningLimit: 1700 },

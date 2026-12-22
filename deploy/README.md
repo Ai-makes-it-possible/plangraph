@@ -20,7 +20,34 @@ On the render host, edit `~/.config/plangraph/render.env` using `systemd/render.
 
 ### Local graph libraries
 
-The page uses the CDN by default. Create `$PLANGRAPH_OUT/lib/` as the render user before the web container mounts it. If the directory is missing, the container runtime can create it as root. With `PLANGRAPH_LOCAL_LIBS=1`, a directory the render user cannot write causes the entire publish to fail and leaves the live page stale. After the web container can serve the directory with the same login rule as `/plan`, set `PLANGRAPH_LOCAL_LIBS=1` in `render.env`. The publisher copies Cytoscape and elkjs with their licences from the verified export and replaces their script tag URLs with `lib/FILE?v=HASH`, using the first 12 hexadecimal digits of the library's SHA-256. If either script tag is missing or repeated, publication keeps the original HTML and logs a warning. The nginx example includes the authenticated library location.
+The web container serves a folder, so the pages, their data and the graph libraries come from us. After `plan-cdn.html`, `publish` builds one complete release and switches to it in one step:
+
+```text
+$PLANGRAPH_OUT/site/            mount this folder read-only
+  current -> releases/<id>      relative link, replaced by a rename
+  releases/<id>/index.html, assets/     the interface built from ui/
+  releases/<id>/*.json                  its data files
+```
+
+Mount `site/` itself, so that `current` is followed inside the mount. The pages load everything by relative address, so the folder can be served at any path, the root included. `nginx/plan-page.conf.example` serves it at `/plan/`: every path needs the login, there is no folder listing, `index.html` and the JSON files are sent with `Cache-Control: no-cache`, and the files under `assets/`, which carry a hash in their name, are long-lived. `/plan` redirects to `/plan/`, so old links keep working. Create `$PLANGRAPH_OUT/site/` as the render user before the web container mounts it: a container runtime that creates it as root leaves the publisher unable to write it.
+
+A release is written into a temporary folder below `releases/`, checked, synced, renamed and only then linked. A stop at any point leaves the old release served, and the next run removes what was left. The three newest releases stay, among them the one served before the switch. The folders are mode 0755 and the files 0644.
+
+| Data file | Source |
+| --- | --- |
+| `plan.json` | the plan snapshot inside the rendered page, byte for byte |
+| `groups.json` | the private file named by `PLANGRAPH_WEB_GROUPS` |
+| `agents.json` | `~/.local/state/plangraph/agents-view.json`, written by `pg-spawnd agents-view --write` |
+| `pull-requests.json` | `$PLANGRAPH_OUT/pull-requests.json`, written by its own timer |
+| `kg-export.json` | `$PLANGRAPH_OUT/kg-export.json`, beside `plan-cdn.html` |
+
+A missing file is left out. A file that is no JSON object is left out and alerted. A source that is a link or no regular file refuses the release. Nothing else from `$PLANGRAPH_OUT` or from the build reaches a release.
+
+The interface is built from `ui/` of the verified export with `npm ci --ignore-scripts` and `npm run build`: Node 22.18 or newer on the unit's `PATH`, at most 5 minutes, low priority, with only `PATH`, `HOME` and `PLANGRAPH_BUILD_SHA` in its environment. The result is kept in `web-builds/` beside the state file under the hash of the content of `ui/`, so an unchanged `ui/` is not built again. When the build fails, or npm is missing, the last good build is served with fresh data and one alert is sent per content; the output of the failed step is in `web-builds/failed.log`. Without any build nothing is switched. A verified tree without `ui/package-lock.json` is alerted and does not fail the unit.
+
+`PLANGRAPH_WEB_MAIN=old` is the way back: the next publish writes the old page as `index.html` with `lib/` (both graph libraries and their licences) in place of the interface. Unset or `new` means the interface; any other value is refused with exit status 2 before anything is written. A release that fails ends the command with status 1 and alerts through `PLANGRAPH_ALERT_CMD`; `plan-cdn.html` is already published by then.
+
+A server that still mounts the single file `plan-cdn.html` keeps using the CDN by default. Create `$PLANGRAPH_OUT/lib/` as the render user before the web container mounts it. If the directory is missing, the container runtime can create it as root. With `PLANGRAPH_LOCAL_LIBS=1`, a directory the render user cannot write causes the entire publish to fail and leaves the live page stale. Once the server serves the directory with the same login rule, `PLANGRAPH_LOCAL_LIBS=1` makes the publisher copy Cytoscape and elkjs with their licences from the verified export and point the script tags at `lib/FILE?v=HASH`, the first 12 hexadecimal digits of the library's SHA-256. If either script tag is missing or repeated, publication keeps the original HTML and logs a warning.
 
 The export provides Cytoscape and its licence under `vendor/`. The publisher reads elkjs and its licence from `tests/browser/assets/` and serves them as `lib/elk.bundled.js` and `lib/LICENSE.elkjs`.
 

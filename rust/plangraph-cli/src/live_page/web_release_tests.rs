@@ -1,0 +1,155 @@
+use super::*;
+use std::os::unix::fs::{symlink, PermissionsExt};
+
+/// A minimal complete page with a marker that names the publish it came from.
+fn files(marker: &str) -> Files {
+    Files::from([
+        (
+            "index.html".into(),
+            format!("<html>{marker}</html>").into_bytes(),
+        ),
+        ("assets/a.js".into(), marker.as_bytes().to_vec()),
+    ])
+}
+
+fn go(_: Step) -> io::Result<()> {
+    Ok(())
+}
+
+fn served(site: &Path) -> String {
+    fs::read_to_string(site.join("current/index.html")).unwrap()
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_release_is_reached_through_a_relative_link_and_holds_only_files() {
+    let root = tempfile::tempdir().unwrap();
+    let site = root.path().join("site");
+    assert_eq!(publish(&site, "abc", &files("one"), &go).unwrap(), None);
+    let link = fs::read_link(site.join("current")).unwrap();
+    let id = names(&site.join("releases")).remove(0);
+    assert_eq!(link, Path::new("releases").join(&id));
+    assert!(id.ends_with("-abc"), "{id}");
+    assert_eq!(served(&site), "<html>one</html>");
+    for (path, mode) in [
+        (site.clone(), 0o755),
+        (site.join("releases"), 0o755),
+        (site.join("current/assets"), 0o755),
+        (site.join("current/assets/a.js"), 0o644),
+    ] {
+        let found = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(found, mode, "{}", path.display());
+    }
+}
+
+#[test]
+fn a_stop_after_each_step_leaves_one_complete_release_served() {
+    for stopped in [
+        Step::Written,
+        Step::Checked,
+        Step::Synced,
+        Step::Named,
+        Step::Linked,
+        Step::Switched,
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let site = root.path().join("site");
+        publish(&site, "abc", &files("old"), &go).unwrap();
+        let stop = |step| {
+            if step == stopped {
+                Err(io::Error::other("stopped"))
+            } else {
+                Ok(())
+            }
+        };
+        assert!(publish(&site, "abc", &files("new"), &stop).is_err());
+        let expected = if stopped == Step::Switched {
+            "<html>new</html>"
+        } else {
+            "<html>old</html>"
+        };
+        assert_eq!(served(&site), expected, "{stopped:?}");
+
+        publish(&site, "abc", &files("next"), &go).unwrap();
+        assert_eq!(served(&site), "<html>next</html>");
+        assert_eq!(names(&site), ["current", "releases"], "{stopped:?}");
+        assert!(
+            names(&site.join("releases"))
+                .iter()
+                .all(|name| !name.starts_with('.')),
+            "{stopped:?}"
+        );
+    }
+}
+
+#[test]
+fn the_fourth_release_removes_the_first_and_ids_are_never_reused() {
+    let root = tempfile::tempdir().unwrap();
+    let site = root.path().join("site");
+    let mut ids = Vec::new();
+    for marker in ["1", "2", "3", "4"] {
+        publish(&site, "abc", &files(marker), &go).unwrap();
+        ids.push(fs::read_link(site.join("current")).unwrap());
+    }
+    let kept: Vec<_> = names(&site.join("releases"))
+        .into_iter()
+        .map(|name| Path::new("releases").join(name))
+        .collect();
+    assert_eq!(kept, ids[1..]);
+}
+
+/// A clock that went backwards must not cost a reader the release it is still loading.
+#[test]
+fn the_release_served_before_the_switch_is_kept_whatever_its_age() {
+    let root = tempfile::tempdir().unwrap();
+    let site = root.path().join("site");
+    publish(&site, "abc", &files("before"), &go).unwrap();
+    let before = fs::read_link(site.join("current")).unwrap();
+    for name in ["99990101-a", "99990102-b", "99990103-c"] {
+        fs::create_dir(site.join("releases").join(name)).unwrap();
+    }
+    publish(&site, "abc", &files("after"), &go).unwrap();
+    assert!(site.join(before).join("index.html").is_file());
+    assert_eq!(served(&site), "<html>after</html>");
+    assert_eq!(names(&site.join("releases")).len(), 3);
+}
+
+#[test]
+fn an_incomplete_page_or_a_missing_asset_is_never_switched_to() {
+    let root = tempfile::tempdir().unwrap();
+    let site = root.path().join("site");
+    publish(&site, "abc", &files("good"), &go).unwrap();
+    for page in [
+        "<html>cut",
+        r#"<html><script src="./assets/gone.js"></script></html>"#,
+    ] {
+        let mut bad = files("bad");
+        bad.insert("index.html".into(), page.into());
+        assert!(publish(&site, "abc", &bad, &go).is_err(), "{page}");
+        assert_eq!(served(&site), "<html>good</html>");
+    }
+    assert!(publish(&site, "abc", &Files::new(), &go).is_err());
+}
+
+#[test]
+fn a_linked_site_or_releases_folder_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = root.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let site = root.path().join("site");
+    symlink(&elsewhere, &site).unwrap();
+    assert!(publish(&site, "abc", &files("x"), &go).is_err());
+    fs::remove_file(&site).unwrap();
+    fs::create_dir(&site).unwrap();
+    symlink(&elsewhere, site.join("releases")).unwrap();
+    assert!(publish(&site, "abc", &files("x"), &go).is_err());
+    assert!(names(&elsewhere).is_empty());
+}

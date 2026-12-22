@@ -1,0 +1,2 @@
+- **WEB-SERVE-FOLDER:** `plangraph live-page publish` also builds `$PLANGRAPH_OUT/site/`: a complete release with the new interface and its data files, switched in one step. `plan-cdn.html` is written as before.
+- **WEB-SERVE-FOLDER:** `PLANGRAPH_WEB_MAIN=old` serves the old page with local graph libraries instead. The nginx example mounts the folder and serves it at `/plan/`.

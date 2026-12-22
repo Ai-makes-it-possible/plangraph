@@ -1,38 +1,50 @@
-# plangraph static page: serve ONE rendered file at /plan from the web container.
+# plangraph web pages: serve the release folder at /plan/ from the web container.
 # Drop-in fragment — include it from the server block that terminates the public listener, e.g.
 #   include /etc/nginx/conf.d/plan-page.conf;
-# Only the container-side path below is fixed: plan-cdn.html is bind-mounted as a single file, so the
-# publisher overwrites that file in place so the mount keeps serving the current page.
+# Mount $PLANGRAPH_OUT/site read-only as /srv/plan/site. Mount that folder, never `current` or one
+# release: `current` is a relative link that the publisher replaces, and nginx follows it inside the
+# mount. Do not enable open_file_cache for these paths.
 #
-# The page embeds the keeper snapshot, which docs/PUBLIC.md classifies as private: /plan is never served
-# anonymously. Authentication is mandatory below; replace the auth_basic pair by the site's own policy
+# The pages hold the private keeper snapshot (docs/PUBLIC.md), so nothing here is served anonymously.
+# Authentication is mandatory below; replace the auth_basic pair by the site's own policy
 # (e.g. auth_request to the SSO endpoint) if there is one, but never remove the requirement.
+
+# The pages load their files by relative address, so the address ends in a slash. A browser keeps the
+# part after # across this redirect, so old links still open.
 location = /plan {
-    # Anonymous requests get 401. The user file is created on the web host (htpasswd), outside this repository.
+    absolute_redirect off;
+    return 301 /plan/;
+}
+
+# index.html and the data files: always ask whether they changed.
+location /plan/ {
     satisfy all;
     auth_basic "plangraph";
+    # Anonymous requests get 401. The user file is created on the web host (htpasswd), outside this repository.
     auth_basic_user_file /etc/nginx/plan-page.htpasswd;
 
-    alias /srv/plan/plan-cdn.html;
-    default_type text/html;
+    alias /srv/plan/site/current/;
+    index index.html;
+    autoindex off;
+    add_header Cache-Control "private, no-cache" always;
 
-    add_header Cache-Control "private, no-store" always;
-
-    # A plan page is mostly repeated markup: gzip pays for itself here. gzip must be enabled in http{},
-    # and text/html is compressed by default — listed to keep the intent visible if defaults change.
+    # gzip must be enabled in http{}; text/html is compressed by default.
     gzip on;
-    gzip_types text/html;
-
-    # No directory listing, no fallback: /plan is the only path this block owns.
+    gzip_types text/html application/json application/javascript;
     access_log off;
 }
 
-# Mount the published lib directory to enable PLANGRAPH_LOCAL_LIBS=1.
-location ^~ /lib/ {
+# Files here carry a hash of their content in the name.
+location ^~ /plan/assets/ {
     satisfy all;
     auth_basic "plangraph";
     auth_basic_user_file /etc/nginx/plan-page.htpasswd;
-    alias /srv/plan/lib/;
+
+    alias /srv/plan/site/current/assets/;
     autoindex off;
-    add_header Cache-Control "private, max-age=86400" always;
+    add_header Cache-Control "private, max-age=31536000, immutable";
+
+    gzip on;
+    gzip_types text/css application/javascript;
+    access_log off;
 }
