@@ -4,7 +4,8 @@
 
 `skills/host-setup/SKILL.md` sets up a new computer and registers it. A computer that is
 switched off at times, or that its owner also uses, gets `restricted`; a computer that is
-always on and serves only the fleet gets `worker`.
+always on and serves only the fleet gets `worker`. Under WSL the class sets the memory limit
+only: every class gets all logical processors, at Windows priority `Idle`.
 
 ## Migration
 

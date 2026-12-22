@@ -10,6 +10,7 @@ mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
 pub(super) mod named_close;
+mod part_reconcile;
 mod reconcile;
 #[cfg(test)]
 pub(super) mod reconcile_tests;

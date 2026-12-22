@@ -583,3 +583,28 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
+
+## Split-review receipt read-back
+
+The Rust merge-refresh service accepts a `part_review_reconciliation` config
+object with `dispatcher` and `proof_root`. Use a project-scoped spawner
+principal and a private absolute proof directory owned by the service account.
+The service registers the part-credit endpoints when this configuration is present.
+The split supervisor uses the configured `PG_PART_REVIEW_PROOF_ROOT`,
+`PG_URL` and `PG_TOKEN_FILE` to bind the round and send its immutable requests.
+Provision the same protected proof directory for the supervisor and the
+service before enabling delivery.
+
+Use `plangraph keeper-outbox part-credit URL BUNDLE_DIR --dry-run` to validate
+request structure. Live delivery requires the matching full and compact
+generation files. Retrying the same bundle preserves its per-item delivery
+identities. Use an independently authenticated all-project principal to post
+a bounded project window to `/v1/part_review_receipts` after restarting the
+client. Match the event and stored receipt to the exact item, epoch, round,
+head and source run IDs before recording the canary.
+
+The outbox delivers each item independently and returns the persisted receipt
+on exact replay. Retryable delivery failures remain pending for their item.
+The native service also accepts `--ready-file PATH` and writes the bound host
+and port after its authenticated routes are installed. Bind port zero to
+let the operating system allocate a fixture port without a handoff race.

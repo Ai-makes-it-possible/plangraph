@@ -143,6 +143,7 @@ fn round3_copy_registry_outage_preserves_disk_report() {
     .map(str::to_owned);
     let report = execute_with(
         &args,
+        crate::release::ReleasePolicy::Unrestricted,
         root,
         root,
         &root.join("units"),

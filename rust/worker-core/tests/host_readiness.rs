@@ -248,6 +248,7 @@ fn writer_placement_requires_workspace_write_readiness() {
         errors: vec![],
         profile_drift: vec![],
         sandbox_status: pg_worker_core::host_readiness::SandboxStatus::from_probe(Ok(())),
+        postgres_test_fixture: None,
     };
     assert_eq!(record.refusal("worker", WRITER_SANDBOX, 100), None);
     record.sandbox = "danger-full-access".into();
@@ -325,6 +326,7 @@ fn failed_bwrap_probe_is_persisted_and_refuses_placement() {
         errors: report.errors,
         profile_drift: vec![],
         sandbox_status: report.sandbox_status,
+        postgres_test_fixture: None,
     }
     .save(tmp.path())
     .unwrap();

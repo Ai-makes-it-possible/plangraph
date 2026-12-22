@@ -15,13 +15,8 @@ use std::{
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 pub(super) enum Readback {
     Full,
-    Receipted {
-        preview: bool,
-    },
-    Reader,
+    Receipted { preview: bool },
     Artifacts,
-    #[cfg(target_os = "linux")]
-    Promotion,
 }
 
 /// Verify the activated checkout, release stamp and installed executable digests.
@@ -111,16 +106,12 @@ fn readback_with(
     let (process_reader_current, process_reader_artifact_current) = reader_readback(
         matches!(
             scope,
-            Readback::Full | Readback::Reader | Readback::Receipted { preview: false }
+            Readback::Full | Readback::Receipted { preview: false }
         ),
         |_live| {
             #[cfg(target_os = "linux")]
             {
-                if matches!(scope, Readback::Promotion) {
-                    Ok(None)
-                } else {
-                    super::process_reader::current(home, &receipt, _live)
-                }
+                Ok(super::process_reader::current(home, &receipt, _live))
             }
             #[cfg(not(target_os = "linux"))]
             {

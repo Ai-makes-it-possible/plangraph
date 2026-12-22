@@ -1,3 +1,4 @@
+use super::state::{append_event, exit_code, lock, raise_no_progress};
 use super::*;
 
 /// Claim and snapshot transports stop even if curl ignores its own timeout.
@@ -190,4 +191,140 @@ fn relative_repo_is_refused_before_any_read_or_claim() {
     )
     .unwrap_err();
     assert!(error.contains("absolute"));
+}
+
+/// Fixture-required tasks are removed before the batch picker can claim them.
+#[test]
+fn postgres_requirement_filters_before_feeder_claim() {
+    const CHILD: &str = "PLANGRAPH_TEST_NO_WRITER_FIXTURE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "feeder::runtime::tests::postgres_requirement_filters_before_feeder_claim",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+        return;
+    }
+    use crate::feeder::workflow::tick;
+    use crate::feeder::{HostFacts, Policy};
+
+    #[derive(Default)]
+    struct Claims(Vec<String>);
+
+    impl Launch for Claims {
+        /// Record the candidates that reached the Keeper claim boundary.
+        fn claim(&mut self, key: &str) -> Result<u64, ClaimError> {
+            self.0.push(key.into());
+            Err(ClaimError::Refused("fixture rejection".into()))
+        }
+
+        /// The test's Keeper adapter never grants a claim.
+        fn release(&mut self, _: &str, _: u64) -> Result<(), String> {
+            unreachable!()
+        }
+
+        /// The test's Keeper adapter never grants a claim.
+        fn start(
+            &mut self,
+            _: &Value,
+            _: &str,
+            _: &std::collections::BTreeMap<String, u64>,
+        ) -> Result<Value, String> {
+            unreachable!()
+        }
+    }
+
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo.path())
+            .status()
+            .unwrap()
+            .success());
+    };
+    git(&["init", "-q"]);
+    fs::create_dir_all(repo.path().join("docs/specs")).unwrap();
+    fs::write(
+        repo.path().join("docs/specs/REQUIRED.card.yaml"),
+        r#"{"cards":{"REQUIRED":{"check_cmd":"test -n \"$PLANGRAPH_TEST_PG_DSN\""}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        repo.path().join("docs/specs/FREE.card.yaml"),
+        "project: plangraph\ncards:\n  FREE:\n    check_cmd: |\n      echo '$PLANGRAPH_TEST_PG_DSN' # $PLANGRAPH_TEST_PG_DSN\n",
+    )
+    .unwrap();
+    git(&["add", "docs"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "-qm",
+        "trusted",
+    ]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let ready = json!({"items":[
+        {"key":"plangraph:plangraph:REQUIRED","priority":9,"files":["src/a.rs"]},
+        {"key":"plangraph:FREE","priority":8,"files":["src/b.rs"]}
+    ]});
+    let mut claims = Claims::default();
+    let facts: HostFacts = serde_json::from_value(json!({"host":"coding","observed_at":100,"now":100,"free_ram_bytes":20000000000u64,"free_disk_bytes":20000000000u64,"quota_remaining_percent":100.0})).unwrap();
+    let row = tick(
+        &ready,
+        &[],
+        &facts,
+        &Policy::default(),
+        "",
+        repo.path().to_str().unwrap(),
+        "reviews",
+        false,
+        &mut claims,
+    );
+    assert_eq!(claims.0, ["plangraph:FREE"], "{row}");
+    let mut refused = Claims::default();
+    let missing = repo.path().join("missing");
+    let refused_row = tick(
+        &ready,
+        &[],
+        &facts,
+        &Policy::default(),
+        "",
+        missing.to_str().unwrap(),
+        "reviews",
+        false,
+        &mut refused,
+    );
+    assert!(refused.0.is_empty());
+    assert!(refused_row["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["reason"]
+            .as_str()
+            .unwrap()
+            .contains("trusted spec repository unavailable")));
+
+    assert!(row["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["item_key"] == "plangraph:plangraph:REQUIRED"
+            && item["reason"]
+                .as_str()
+                .unwrap()
+                .contains("postgres_test_fixture_unavailable")));
 }

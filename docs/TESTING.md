@@ -179,6 +179,10 @@ tests in local preflight and the affected PR tier. GitHub merge groups use
 [the docs-only exception or the full suite](specs/CI-RUNS-ONCE-PER-TREE.md)
 on the queue candidate. Train and `ci-full` pull requests
 targeting main can also run full CI or reuse a verified dispatch.
+Policy and workflow edits run the matrix, workflow-name and draft-lane checks early. Guarded CI runs upload a
+[head-bound pytest receipt](ci-gate.md#tree-wide-guard-evidence) from a probe that clears the `PYTEST_SHARD` family.
+The Rust fixture uses installed pytest and the real affected wrapper for both routes and checks a prefix-colliding sibling.
+It compares the unsharded collection with the receipt and replays the gate using the workflow's range environment.
 Bounded `plangraph fast-checks` also selects Rust tests that name a changed
 Python input, including the Keeper priority fixture for `store_input.py`.
 The `ci_workflow_rules` suite uses the checkout-built selector to verify that
@@ -356,6 +360,8 @@ answer one real failure.
    resource from a private tempdir. Example: pg-spawnd/src/transport_unix.rs:221
    `concurrent_bind_cannot_replace_live_socket` pins an inode number that the
    filesystem reuses after remove and bind.
+   The Linux idle-target sweep fixture isolates its process so sibling tests
+   cannot recycle descriptors while it scans `/proc/self/fd`.
 7. A test that spawns a child process asserts the child's stderr in the failure
    message and has a deadline that scales with load. Example:
    pg-spawnd/tests/mimo_output_cap.rs:46 prints the child's stderr only after the
@@ -451,6 +457,26 @@ The same service also covers watchdog delivery and hand-run attempt fixtures.
 The `inbox_watermark` integration test uses `PLANGRAPH_TEST_PG_DSN` to start a
 keeper in a disposable schema. It verifies the public 503 response when either
 projection table is missing and checks that reads recover when the table returns.
+The Keeper PostgreSQL job runs both part-credit service tests in
+`keeper_events`. A missing service fails either test. The general Nextest
+`ci` profile leaves these two cases to the PostgreSQL job while keeping the
+part-credit dry run.
+The routed part-credit test requires both native binaries. It starts the
+split route against a disposable checkout and reads both item receipts from
+Keeper after restarting the delivery client. It checks each family's exact
+contributing runs. A family that requests changes can include passing runs
+from other applicable parts, and its receipt must include every dissenting run.
+The retry admission test passes a registry of separate disposable Git roots
+through the real attempt transition. It covers scoped enrollment, a changed
+repository, and the persisted hold when neither checkout is registered.
+The routed review fixtures validate their disposable host registries before
+starting the daemon. The Keeper fixture inherits the repository's patch ignore
+rule from its base commit. Checked split verdict fixtures supply the exact
+reviewed head and terminal serving metadata through the harness stream.
+The checked owner and routed Keeper fixtures create an owner-only socket
+directory within their temporary root. When startup fails, the connection
+wait reports the daemon's captured stderr. The fixtures also print it if a
+later assertion fails, including Keeper assertions after the daemon stops.
 
 ## Replay a Rust test failure
 
@@ -506,3 +532,30 @@ tests still qualify. The compatibility selector calls
 Rust fixtures in relocated test archives resolve checkout files using the
 runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
 fixture uses it before searching the Cargo build directory.
+
+The native per-item credit fixture uses the shared PostgreSQL test runtime
+and requires either an authorized test DSN or local PostgreSQL binaries and
+psycopg. It discovers its service port from the daemon ready file.
+
+Fast-check fixtures copy the production commit gate from the test build's
+source so synthetic checkouts use the same `GATE_PATHS` table.
+
+## Run a selected test with the writer PostgreSQL fixture
+
+From the test checkout, keep the selected check and its required environment
+inside the wrapper. For example, the fixture rehearsal runs this scope.
+
+```sh
+plangraph host-sync --run-writer-test-postgres -- cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test inbox_watermark -- --nocapture
+```
+
+The wrapper reads the writer-owned mode-0600 assignment, probes the live
+database and test interpreter, and serializes selected tests on the host.
+It gives the connection to the selected process through its environment,
+scrubs connection values from captured output, and returns its exit status.
+Do not source the assignment into the writer's global environment. Ordinary
+affected runs continue to support their disposable clusters or explicit opt-in
+connections.
+
+The writer fixture regressions cover both bootstrap and service launch arguments,
+the private socket query, and readiness outcomes from the preflight command.

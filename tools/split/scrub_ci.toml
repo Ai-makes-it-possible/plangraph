@@ -1281,6 +1281,12 @@ value_sha256 = "fc68713c752b31aedec4c2abd5c6dafd04012e357b2a4de0b00b5616c05652f2
 why = "Public systemd journal MESSAGE_ID constants (job finished, unit failed) in a journalctl fixture"
 
 [[scrub.allow_value]]
+path = "rust/plangraph-cli/src/feeder/windows_ram.rs"
+rule = "high-entropy"
+value_sha256 = "05e4d30f3c68edbf929342512ad1ea9fc0ff35a6c0c956f6b1cf54f1812ba97a"
+why = "fixed Windows system path of PowerShell; not a secret"
+
+[[scrub.allow_value]]
 path = "docs/specs/LAND-BUILD-TO-GREEN-TIMELINE.card.yaml"
 rule = "high-entropy"
 value_sha256 = "c5edf807cce722b97d9ae6d0bbaaa30f0a09db636c8cc130ba8e71c24215a174"
