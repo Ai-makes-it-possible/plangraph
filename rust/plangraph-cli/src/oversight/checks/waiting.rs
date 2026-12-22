@@ -3,7 +3,7 @@ use super::repo::checkout;
 use super::{Context, Observation};
 use crate::oversight::finding::{Severity, Signal};
 use chrono::DateTime;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::time::{Duration, Instant};
 
 mod confirm;
@@ -48,7 +48,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     });
     let [alarm_view, watermark, burn_view] = views;
     // Alarms and overdue questions go first: the inbox takes only so many new findings a run.
-    let (found, unjudged) = judged;
+    let (found, unjudged, log) = judged;
     let (mut signals, mut failed) = (Vec::new(), Vec::new());
     let mut take = |name: &str, found: Result<Vec<Signal>, String>| match found {
         Ok(found) => signals.extend(found),
@@ -71,10 +71,32 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let blind = (!failed.is_empty()).then(|| failed.join("; "));
     Ok(Observation {
         signals,
-        data: Value::Null,
+        data: if log.is_empty() {
+            Value::Null
+        } else {
+            json!({ "not_checked": log })
+        },
         complete: blind.is_none(),
         blind,
     })
+}
+
+/// Count what was not checked and name the first two, cut so that the line stays inside the
+/// runner's 150 characters; every name goes to `log`, under the plural of `kind`.
+fn unchecked(kind: &str, why: &str, names: &[String], log: &mut Map<String, Value>) -> String {
+    log.insert(format!("{kind}s"), json!(names));
+    let first: Vec<String> = names
+        .iter()
+        .take(2)
+        .map(|name| name.chars().take(40).collect())
+        .collect();
+    let plural = if names.len() == 1 { "" } else { "s" };
+    let more = if names.len() > 2 { ", ..." } else { "" };
+    let first = first.join(", ");
+    format!(
+        "{} {kind}{plural} not checked{why}: {first}{more}",
+        names.len()
+    )
 }
 
 /// Read one authenticated keeper view and refuse an error answer.

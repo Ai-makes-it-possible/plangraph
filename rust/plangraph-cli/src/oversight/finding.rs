@@ -36,9 +36,25 @@ pub(super) struct Signal {
     pub severity: Severity,
     pub summary: String,
     pub evidence: serde_json::Value,
-    /// Push an urgent line again although the finding is already open.
-    pub remind: bool,
+    /// Push this urgent line again once a day while the finding is open.
+    pub remind: Option<Remind>,
 }
+
+/// Whether a repeated line carries its cause; the first full one after a partial one goes at once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Remind {
+    Full,
+    Partial,
+}
+
+/// The last repeated line of one opening of a finding.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) struct Told {
+    at: i64,
+    partial: bool,
+}
+
+const REMIND_SECONDS: i64 = 86_400;
 
 impl Signal {
     pub(super) fn new(subject: &str, severity: Severity, summary: &str) -> Self {
@@ -49,7 +65,7 @@ impl Signal {
             severity,
             summary: one_line(summary, 200),
             evidence: serde_json::json!({}),
-            remind: false,
+            remind: None,
         }
     }
 }
@@ -106,6 +122,9 @@ pub(super) struct Finding {
     pub(super) revision: u64,
     #[serde(default)]
     pub(super) probe: Option<String>,
+    /// Kept in the finding's own record, so that it cannot outlast or fall behind the finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    told: Option<Told>,
 }
 
 impl Finding {
@@ -147,13 +166,33 @@ impl Finding {
             age_escalated: false,
             revision: 1,
             probe: None,
+            told: None,
         }
     }
 
     /// Whether this pass sends an urgent line: new urgency, a reopening, or a due reminder.
-    pub(super) fn pushes(&self, previous: Severity, reopened: bool, remind: bool) -> bool {
-        let again = reopened || previous != Severity::Urgent || remind && self.ack.is_none();
-        self.severity == Severity::Urgent && again
+    /// `opened` says that the finding is new or reopened; a repeated line is recorded as sent.
+    pub(super) fn pushes(
+        &mut self,
+        previous: Severity,
+        opened: bool,
+        remind: Option<Remind>,
+        now: i64,
+    ) -> bool {
+        let last = self.told.filter(|_| !opened);
+        let partial = remind == Some(Remind::Partial);
+        let due = remind.is_some()
+            && self.ack.is_none()
+            && last.is_none_or(|told| {
+                now.saturating_sub(told.at) >= REMIND_SECONDS || told.partial && !partial
+            });
+        let again = opened || previous != Severity::Urgent || due;
+        let push = self.severity == Severity::Urgent && again;
+        if push && remind.is_some() {
+            let partial = partial && last.is_none_or(|told| told.partial);
+            self.told = Some(Told { at: now, partial });
+        }
+        push
     }
 
     pub(super) fn is_open(&self) -> bool {

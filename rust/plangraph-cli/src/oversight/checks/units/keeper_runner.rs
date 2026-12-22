@@ -1,9 +1,9 @@
 //! The keeper host's oversight runner, watched from another host: a runner cannot report
 //! that it no longer starts.
-use super::{service_failed::due, Context, Observation, Severity};
+use super::{Context, Observation, Severity};
 use crate::deploy_manifest::roles::registry_host_roles;
 use crate::oversight::collect;
-use crate::oversight::finding::Signal;
+use crate::oversight::finding::{Remind, Signal};
 use pg_worker_core::hosts::{HostEntry, HostRegistry};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -17,7 +17,6 @@ const ROLE: &str = "runner-watch";
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Seen {
     failures: i64,
-    reminded: BTreeMap<String, i64>,
 }
 
 /// Alarm when the keeper host's runner heartbeat stays stale or cannot be read.
@@ -40,7 +39,7 @@ pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observ
             }
             let text = format!("oversight runner on keeper host {}: {reason}", host.id);
             let mut signal = Signal::new(&host.id, Severity::Urgent, &text);
-            signal.remind = due(&mut state.reminded, &host.id, ctx.now);
+            signal.remind = Some(Remind::Full);
             signal.evidence = json!({"host": host.id, "failures": state.failures});
             signals.push(signal);
         }

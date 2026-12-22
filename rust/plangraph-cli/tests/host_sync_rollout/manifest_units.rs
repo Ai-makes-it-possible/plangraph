@@ -105,7 +105,7 @@ case "$*" in
         if [ ! -e "$HOME/retired-active" ]; then printf 'inactive\n'; exit 3; fi
         state=$(/usr/bin/cat "$HOME/retired-active")
         printf '%s\n' "${state:-active}"
-        case "$state" in ''|reloading) ;; *) exit 3 ;; esac ;;
+        case "$state" in ''|active|reloading) ;; *) exit 3 ;; esac ;;
       disable) /usr/bin/rm -f "$HOME/retired-enabled" "$HOME/retired-active" ;;
       stop) /usr/bin/rm -f "$HOME/retired-active" ;;
     esac

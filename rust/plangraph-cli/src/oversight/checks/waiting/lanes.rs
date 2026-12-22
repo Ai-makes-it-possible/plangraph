@@ -34,13 +34,16 @@ fn git(probe: &dyn Probe, repo: &Path, args: &[&str], started: Instant) -> Resul
     Ok(output.stdout)
 }
 
+/// A quiet lane that could not be counted, and why.
+pub(super) type Skipped = (String, String);
+
 /// List the quiet lanes from the local remote-tracking refs, without fetching. A lane that
-/// cannot be counted is named beside the others, which are still reported.
+/// cannot be counted is returned beside the others, which are still reported.
 pub(super) fn ahead(
     probe: &dyn Probe,
     repo: &Path,
     now: i64,
-) -> Result<(Vec<Lane>, Option<String>), String> {
+) -> Result<(Vec<Lane>, Vec<Skipped>), String> {
     let started = Instant::now();
     let format = "--format=%(refname) %(committerdate:unix)";
     let listing = git(probe, repo, &["for-each-ref", format, PREFIX], started)?;
@@ -59,10 +62,6 @@ pub(super) fn ahead(
         if !quiet {
             continue;
         }
-        if started.elapsed() >= BUDGET {
-            skipped.push("lane scan ran out of time".to_owned());
-            break;
-        }
         let range = format!("origin/main..origin/lane/{name}");
         let args = ["rev-list", "--count", &range];
         let count = git(probe, repo, &args, started).and_then(|count| {
@@ -77,10 +76,9 @@ pub(super) fn ahead(
                 name: name.into(),
                 commits,
             }),
-            Err(error) => skipped.push(format!("{name} not checked ({error})")),
+            Err(error) => skipped.push((name.into(), error)),
         }
     }
-    let skipped = (!skipped.is_empty()).then(|| skipped.join("; "));
     Ok((lanes, skipped))
 }
 

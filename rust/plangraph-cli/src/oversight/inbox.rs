@@ -1,6 +1,6 @@
 use super::clock::timestamp;
 use super::config::valid_id;
-use super::finding::{Ack, Finding, Severity, Signal, State};
+use super::finding::{Ack, Finding, Signal, State};
 use crate::atomic;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -157,7 +157,7 @@ impl Inbox {
                 finding.severity = finding.severity.raise();
             }
             finding.touch();
-            if finding.pushes(previous, reopened, signal.remind) {
+            if finding.pushes(previous, reopened, signal.remind, reading.now) {
                 changes.urgent.push(finding.clone());
             }
             return;
@@ -167,6 +167,7 @@ impl Inbox {
             return;
         }
         self.new_findings += 1;
+        let remind = signal.remind;
         let mut finding = Finding::new(
             reading.check,
             key,
@@ -176,7 +177,7 @@ impl Inbox {
             signal,
         );
         finding.probe = reading.probe.map(str::to_owned);
-        if finding.severity == Severity::Urgent {
+        if finding.pushes(finding.severity, true, remind, reading.now) {
             changes.urgent.push(finding.clone());
         }
         self.findings.insert(finding.id.clone(), finding);

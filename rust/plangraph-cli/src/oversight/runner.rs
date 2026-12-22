@@ -54,6 +54,9 @@ pub(super) struct RunReport {
     pub dropped: usize,
     elapsed_ms: u64,
     errors: BTreeMap<String, String>,
+    /// Every name a check could not check; its finding line has room for the first two only.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    not_checked: BTreeMap<String, Value>,
     pub shadow: Option<Value>,
     #[serde(skip)]
     pub urgent: Vec<Finding>,
@@ -133,6 +136,7 @@ pub(super) fn run_checks(
         dropped: 0,
         elapsed_ms: 0,
         errors: BTreeMap::new(),
+        not_checked: BTreeMap::new(),
         shadow: None,
         urgent: Vec::new(),
     };
@@ -153,6 +157,9 @@ pub(super) fn run_checks(
                 Some(Ok(observation)) => {
                     if id == checks::feeder_shadow::ID {
                         report.shadow = Some(observation.data.clone());
+                    }
+                    if let Some(names) = observation.data.get("not_checked") {
+                        report.not_checked.insert(id.clone(), names.clone());
                     }
                     let mut dropped = 0;
                     if observation.complete || !observation.signals.is_empty() {

@@ -16,7 +16,7 @@ Run the keeper oversight checks from the installed release in pg-oversight and s
 
 ## State and ownership
 
-`rust/plangraph-cli/src/oversight/inbox.rs::Inbox` owns findings. `keeper.waiting` reads the keeper and the local lane refs and writes nothing. `units.service-failed` and `oversight.keeper-runner` keep reminder times in their check data. Retired unit files are listed in `rust/plangraph-cli/src/deploy_manifest/retired.rs`.
+`rust/plangraph-cli/src/oversight/inbox.rs::Inbox` owns findings. `keeper.waiting` reads the keeper and the local lane refs and writes nothing. The reminder time of a `units.service-failed` or `oversight.keeper-runner` line is part of its finding. Retired unit files are listed in `rust/plangraph-cli/src/deploy_manifest/retired.rs`.
 
 ## Call paths
 
@@ -43,11 +43,11 @@ Run the keeper oversight checks from the installed release in pg-oversight and s
 - X9. E1, changed. cargo target lib::oversight::checks::waiting::tests::an_item_is_called_idle_only_when_the_keeper_confirms_it. Asserts B1's observable result.
 - X10. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::an_unread_cause_does_not_use_up_the_reminder. Asserts B3's observable result.
 - X11. E4, changed. cargo target lib::oversight::checks::units::keeper_runner::tests::a_keeper_without_a_route_is_reported. Asserts B5's observable result.
-- X12. E1, changed. cargo target lib::oversight::checks::waiting::tests::a_slow_source_does_not_delay_the_item_views. Asserts B2's observable result.
+- X12. E1, changed. cargo target lib::oversight::checks::waiting::tests::limits::a_slow_source_does_not_delay_the_item_views. Asserts B2's observable result.
 - X13. E1, changed. cargo target lib::oversight::checks::waiting::tests::an_item_view_without_a_time_is_not_read. Asserts B2's observable result.
 - X14. E1, changed. cargo target lib::oversight::checks::waiting::tests::a_stored_watermark_alarm_is_dropped_only_by_a_fresh_reading. Asserts B1's observable result.
 - X15. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::a_delivered_cause_keeps_its_daily_rhythm. Asserts B3's observable result.
-- X16. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::a_slow_inventory_leaves_the_journal_its_own_limit. Asserts B3's observable result.
+- X16. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit. Asserts B3's observable result.
 - X17. E2, changed. cargo target deploy_manifest::a_missing_checkout_fails_a_unit_that_an_installed_package_would_satisfy. Asserts B3's observable result.
 
 ## Non-goals

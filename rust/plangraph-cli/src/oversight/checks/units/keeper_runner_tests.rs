@@ -1,5 +1,6 @@
 use super::*;
 use crate::oversight::config::{self, Check};
+use crate::oversight::finding::Remind;
 use crate::oversight::probe::Probe;
 use crate::oversight::probe_fake::FakeProbe;
 use serde_json::Value;
@@ -61,14 +62,12 @@ fn a_dead_keeper_runner_is_reported_from_another_host() {
         assert!(first.signals.is_empty());
         let second = run(&probe, first.data);
         assert_eq!(second.signals.len(), 1);
-        assert!(second.signals[0].remind);
+        assert!(second.signals[0].remind == Some(Remind::Full));
         assert!(second.signals[0].severity == Severity::Urgent);
-        let third = run(&probe, second.data);
-        assert!(!third.signals[0].remind);
     }
     let fresh = run(
         &probe(Some("RUNNER OK controller 30s\n[]\n")),
-        json!({"controller":{"failures":5,"reminded":{}}}),
+        json!({"controller":{"failures":5}}),
     );
     assert!(fresh.signals.is_empty());
     assert_eq!(fresh.data["controller"]["failures"], 0);

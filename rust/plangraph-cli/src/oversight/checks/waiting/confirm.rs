@@ -1,8 +1,8 @@
 //! The snapshot feed omits some events, such as reconfirmations: an open item is called idle
 //! only after the keeper's item view shows its newest event.
-use super::{age, items, lanes, list, read, Context};
+use super::{age, items, lanes, list, read, unchecked, Context};
 use crate::oversight::finding::Signal;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -17,17 +17,31 @@ const PARALLEL: usize = 8;
 
 /// The newest event stamp of each asked key, or why it was not read.
 type Views = BTreeMap<String, Result<Value, String>>;
-type Scanned = Result<(Vec<lanes::Lane>, Option<String>), String>;
+type Scanned = Result<(Vec<lanes::Lane>, Vec<lanes::Skipped>), String>;
+/// The signals, one line for each part that could not be judged, and the whole of those lists.
+type Judged = (Vec<Signal>, Vec<String>, Map<String, Value>);
 
-/// Judge items and lanes. An idle claim on an open item stays only when its view was read;
-/// the second value holds one line for each part that could not be judged.
+/// The report line of the lanes that could not be counted; the log also gets why.
+fn lane_gap(skipped: &[lanes::Skipped], log: &mut Map<String, Value>) -> Option<String> {
+    if skipped.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = skipped.iter().map(|(name, _)| name.clone()).collect();
+    let line = unchecked("lane", "", &names, log);
+    let all = skipped.iter().map(|(name, why)| format!("{name} ({why})"));
+    log.insert("lanes".into(), all.collect::<Vec<_>>().into());
+    Some(line)
+}
+
+/// Judge items and lanes. An idle claim on an open item stays only when its view was read.
 pub(super) fn judge(
     ctx: &Context<'_>,
     snapshot: Result<Value, String>,
     open: &Result<Vec<Value>, String>,
     lanes: impl FnOnce() -> Scanned,
     began: Instant,
-) -> (Vec<Signal>, Vec<String>) {
+) -> Judged {
+    let mut log = Map::new();
     let view = snapshot.and_then(|view| {
         let rows = list(&view, "items")?.clone();
         Ok((rows, list(&view, "activity")?.clone()))
@@ -35,10 +49,10 @@ pub(super) fn judge(
     let (rows, activity) = match view {
         Ok(view) => view,
         Err(error) => {
-            let lanes = lanes().map_or_else(Some, |(_, skipped)| skipped);
+            let lanes = lanes().map_or_else(Some, |(_, skipped)| lane_gap(&skipped, &mut log));
             let lanes = lanes.map(|error| format!("lanes: {error}"));
             let failed = [Some(format!("items: {error}")), lanes];
-            return (Vec::new(), failed.into_iter().flatten().collect());
+            return (Vec::new(), failed.into_iter().flatten().collect(), log);
         }
     };
     let asked = open.as_deref().unwrap_or_default();
@@ -49,7 +63,10 @@ pub(super) fn judge(
     // Lane claims are confirmed beside the others, so that a slow scan delays only them.
     let (views, quiet, skipped, second) = std::thread::scope(|scope| {
         let steps = scope.spawn(|| fetch(ctx, open, &first, began));
-        let (quiet, skipped) = lanes().unwrap_or_else(|error| (Vec::new(), Some(error)));
+        let (quiet, skipped) = match lanes() {
+            Ok((quiet, skipped)) => (quiet, Ok(skipped)),
+            Err(error) => (Vec::new(), Err(error)),
+        };
         let claims = lanes::signals(&quiet, &rows, &latest, ctx.now);
         let mut second = idle_keys(&claims, &rows, unasked);
         second.retain(|key| !first.contains(key));
@@ -67,22 +84,23 @@ pub(super) fn judge(
     found.retain(|signal| {
         idle_item(signal, &rows, unasked).is_none_or(|key| matches!(views.get(key), Some(Ok(_))))
     });
-    let mut failed: Vec<String> = skipped
+    let lanes = skipped.map_or_else(Some, |skipped| lane_gap(&skipped, &mut log));
+    let mut failed: Vec<String> = lanes
         .map(|error| format!("lanes: {error}"))
         .into_iter()
         .collect();
-    let unread: Vec<&str> = first
+    let unread: Vec<String> = first
         .iter()
         .chain(&second)
-        .map(String::as_str)
         .filter(|key| !matches!(views.get(*key), Some(Ok(_))))
+        .cloned()
         .collect();
     if let Some(key) = unread.first() {
-        let why = views.get(*key).and_then(|view| view.as_ref().err());
-        let why = why.map_or("read panicked", String::as_str);
-        failed.push(format!("not checked ({why}): {}", unread.join(", ")));
+        let why = views.get(key).and_then(|view| view.as_ref().err());
+        let why = format!(" ({})", why.map_or("read panicked", String::as_str));
+        failed.push(unchecked("item", &why, &unread, &mut log));
     }
-    (found, failed)
+    (found, failed, log)
 }
 
 /// The item a signal calls idle and that needs its view: an open one, as a finished one gets no

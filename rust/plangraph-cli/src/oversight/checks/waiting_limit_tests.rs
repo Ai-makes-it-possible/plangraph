@@ -3,7 +3,7 @@ use super::*;
 use crate::oversight::probe::{CommandOutput, Disk, FileRead, Metadata};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Every keeper read is given the check's limit, item views included.
 #[test]
@@ -22,40 +22,110 @@ fn every_keeper_read_is_given_its_limit() {
     assert!(keeper.iter().all(|(_, limit)| *limit == READ_LIMIT));
 }
 
-/// Each slow lane is ended at its own limit and named; the scan goes on to the next one.
-#[test]
-fn slow_lanes_are_named_and_hide_no_later_lane() {
-    let mut probe = FakeProbe::default();
-    quiet(&mut probe);
-    let lanes = ["a", "b", "c", "d"];
-    let refs: String = lanes
+/// Serve quiet lanes with one commit each; return the query that counts each one.
+fn lanes_ahead(probe: &mut FakeProbe, names: &[String]) -> Vec<String> {
+    let refs: String = names
         .iter()
         .map(|lane| format!("refs/remotes/origin/lane/{lane} {}\n", NOW - 90_000))
         .collect();
     probe.commands.insert(LANES.into(), (0, refs));
-    for lane in lanes {
-        let query = format!(
-            "git -C /fixture/code/plangraph rev-list --count origin/main..origin/lane/{lane}"
-        );
-        probe.commands.insert(query.clone(), (0, "1\n".into()));
-        if lane != "d" {
-            probe.slow.insert(query, Duration::from_secs(60));
-        }
+    names
+        .iter()
+        .map(|lane| {
+            let query = format!(
+                "git -C /fixture/code/plangraph rev-list --count origin/main..origin/lane/{lane}"
+            );
+            probe.commands.insert(query.clone(), (0, "1\n".into()));
+            query
+        })
+        .collect()
+}
+
+/// Each slow lane is ended at its own limit; the scan goes on, and a command that starts with
+/// less than that limit left of the scan gets only the rest.
+#[test]
+fn slow_lanes_are_named_and_hide_no_later_lane() {
+    let mut probe = FakeProbe::default();
+    quiet(&mut probe);
+    let names = ["a", "b", "c", "d", "e"].map(str::to_owned);
+    let queries = lanes_ahead(&mut probe, &names);
+    for query in &queries[..3] {
+        probe.slow.insert(query.clone(), Duration::from_secs(60));
     }
+    probe
+        .slow
+        .insert(queries[3].clone(), Duration::from_secs(1));
     let observation = run(&probe);
     let subjects: Vec<_> = observation
         .signals
         .iter()
         .map(|signal| signal.subject.as_str())
         .collect();
-    assert_eq!(subjects, ["lane_idle:lane:d"]);
+    assert_eq!(subjects, ["lane_idle:lane:d", "lane_idle:lane:e"]);
     let blind = observation.blind.unwrap();
-    for lane in ["a", "b", "c"] {
-        assert!(blind.contains(&format!("{lane} not checked (")), "{blind}");
-    }
+    assert_eq!(blind, "lanes: 3 lanes not checked: a, b, ...");
     let limits = probe.limits.lock().unwrap();
-    let mut git = limits.iter().filter(|(query, _)| query.starts_with("git "));
-    assert!(git.all(|(_, limit)| *limit <= Duration::from_secs(3)));
+    let limit = |asked: &str| limits.iter().find(|(query, _)| query == asked).unwrap().1;
+    assert_eq!(limit(&queries[0]), Duration::from_secs(3));
+    assert!(limit(&queries[4]) <= Duration::from_secs(2), "{limits:?}");
+}
+
+/// Long lane names still fit the finding line; the run's log record holds all of them.
+#[test]
+fn many_unchecked_lanes_are_counted_and_the_log_holds_every_name() {
+    let mut probe = FakeProbe::default();
+    quiet(&mut probe);
+    let names: Vec<String> = (0..10)
+        .map(|lane| format!("{lane}-{}", "long-lane-name-".repeat(6)))
+        .collect();
+    for query in lanes_ahead(&mut probe, &names) {
+        probe.commands.insert(query, (1, String::new()));
+    }
+    let observation = run(&probe);
+    let blind = observation.blind.unwrap();
+    let cut = |name: &str| name.chars().take(40).collect::<String>();
+    let line = format!(
+        "lanes: 10 lanes not checked: {}, {}, ...",
+        cut(&names[0]),
+        cut(&names[1])
+    );
+    assert_eq!(blind, line);
+    assert!(blind.chars().count() < 150);
+    let logged = observation.data["not_checked"]["lanes"].as_array().unwrap();
+    assert_eq!(logged.len(), 10);
+    for (name, row) in names.iter().zip(logged) {
+        let row = row.as_str().unwrap();
+        assert_eq!(row, format!("{name} (git rev-list did not succeed)"));
+    }
+}
+
+/// An item read is not started once the check has no time left for it.
+#[test]
+fn no_item_is_read_after_the_last_start() {
+    let mut probe = FakeProbe::default();
+    quiet(&mut probe);
+    show(&mut probe, "p:GATE", 90_000);
+    let check = Check::test(ID, 1800);
+    let config = config::Config::parse(config::BUILTIN).unwrap();
+    let ctx = Context {
+        check: &check,
+        config: &config,
+        probe: &probe,
+        env: &Default::default(),
+        home: Path::new("/fixture"),
+        host: "fixture",
+        roles: &Default::default(),
+        prior: Value::Null,
+        now: NOW,
+        heartbeat_age: None,
+    };
+    let began = Instant::now() - Duration::from_secs(22);
+    let snapshot = serde_json::from_slice(&idle_gate()).map_err(|_| "snapshot".to_owned());
+    let scan = || Ok((Vec::new(), Vec::new()));
+    let (found, failed, _) = confirm::judge(&ctx, snapshot, &Ok(Vec::new()), scan, began);
+    assert!(found.is_empty());
+    assert_eq!(failed, ["1 item not checked (not read in time): p:GATE"]);
+    assert!(probe.limits.lock().unwrap().is_empty());
 }
 
 /// Without the questions the quiet lane of a finished item is not confirmed, so not reported.

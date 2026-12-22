@@ -261,7 +261,7 @@ fn an_item_is_called_idle_only_when_the_keeper_confirms_it() {
         BTreeSet::from(["critical_idle:p:STILL".into(), "lane_idle:lane:left".into()])
     );
     let blind = observation.blind.unwrap();
-    assert!(blind.contains("not checked ("), "{blind}");
+    assert!(blind.contains("1 item not checked ("), "{blind}");
     assert!(blind.ends_with("): p:DARK"), "{blind}");
     // Without the questions no item is idle; a lane that names no item needs none.
     probe.http.remove(QUESTIONS);
@@ -271,7 +271,7 @@ fn an_item_is_called_idle_only_when_the_keeper_confirms_it() {
         BTreeSet::from(["lane_idle:lane:left".into()])
     );
     let blind = observation.blind.unwrap();
-    let unread = "not checked (open questions not read): p:DARK, p:RAN, p:STILL";
+    let unread = "3 items not checked (open questions not read): p:DARK, p:RAN, ...";
     assert!(blind.contains(unread), "{blind}");
 }
 
@@ -289,7 +289,7 @@ fn an_item_view_without_a_time_is_not_read() {
         assert!(observation.signals.is_empty(), "{body}");
         assert_eq!(
             observation.blind.as_deref(),
-            Some("not checked (no readable last_activity): p:GATE")
+            Some("1 item not checked (no readable last_activity): p:GATE")
         );
     }
 }

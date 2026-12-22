@@ -1,11 +1,12 @@
 use super::*;
 use crate::oversight::config::{self, Check};
+use crate::oversight::inbox::{Reading, Store};
 use crate::oversight::probe_fake::FakeProbe;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-/// Run the check on a keeper host with the given reminder state.
-fn run(probe: &FakeProbe, prior: Value, now: i64) -> Observation {
+/// Run the check on a keeper host.
+fn run(probe: &FakeProbe, now: i64) -> Observation {
     let roles = BTreeSet::from(["keeper".to_owned()]);
     let ctx = Context {
         check: &Check::test(ID, 300),
@@ -15,11 +16,60 @@ fn run(probe: &FakeProbe, prior: Value, now: i64) -> Observation {
         home: std::path::Path::new("/fixture"),
         host: "fixture",
         roles: &roles,
-        prior,
+        prior: Value::Null,
         now,
         heartbeat_age: None,
     };
     evaluate(&ctx).unwrap()
+}
+
+/// Publish one reading into the stored inbox as the runner does; the urgent merge-close lines.
+fn sent(store: &Store, probe: &FakeProbe, now: i64) -> Vec<String> {
+    let observation = run(probe, now);
+    let config = config::Config::parse(config::BUILTIN).unwrap();
+    let check = config.check.iter().find(|check| check.id == ID).unwrap();
+    let reading = Reading {
+        host: "fixture",
+        check: ID,
+        probe: None,
+        dedup: &check.dedup,
+        to: &check.to,
+        now,
+        period: check.period,
+        clear_after: check.clear_after,
+    };
+    let changes = store.edit(|inbox| {
+        Ok(inbox.observe_with_coverage(&reading, observation.signals, observation.complete))
+    });
+    let lines = changes.unwrap().urgent.into_iter();
+    let lines = lines.map(|finding| finding.summary);
+    lines
+        .filter(|line| line.starts_with("pg-merge-close"))
+        .collect()
+}
+
+const READ: &str = "pg-merge-close.service failed: merge-close: keeper request timed out";
+const UNREAD: &str = "pg-merge-close.service failed: cause not read";
+const NONE: [&str; 0] = [];
+const SHOW: &str = "systemctl --user show pg-merge-close.service --property=InvocationID --value";
+
+/// The same host with a journal that does not answer.
+fn unread() -> FakeProbe {
+    let mut probe = probe();
+    probe
+        .commands
+        .retain(|query, _| !query.starts_with("journalctl"));
+    probe
+}
+
+/// The same host once merge-close is no longer failed.
+fn recovered() -> FakeProbe {
+    let mut probe = probe();
+    probe.commands.insert(
+        "systemctl --user --failed --plain --no-legend --no-pager".into(),
+        (0, String::new()),
+    );
+    probe
 }
 
 /// A keeper host whose merge-close unit and one foreign unit are failed.
@@ -61,66 +111,83 @@ fn probe() -> FakeProbe {
 #[test]
 fn a_failed_manifest_unit_alarms_at_the_start_and_once_a_day() {
     let probe = probe();
-    let first = run(&probe, Value::Null, 1000);
+    let first = run(&probe, 1000);
     assert!(first.complete, "{:?}", first.blind);
     let summaries: BTreeSet<_> = first.signals.iter().map(|s| s.summary.as_str()).collect();
     assert_eq!(
         summaries,
-        BTreeSet::from([
-            "pg-merge-close.service failed: merge-close: keeper request timed out",
-            "pganchor.socket failed: no invocation recorded",
-        ])
+        BTreeSet::from([READ, "pganchor.socket failed: no invocation recorded"])
     );
-    assert!(first.signals[0].remind);
-    let later = run(&probe, first.data.clone(), 1000 + 86_399);
-    assert!(!later.signals[0].remind);
-    assert_eq!(later.data, first.data);
-    let next_day = run(&probe, later.data, 1000 + 86_400);
-    assert!(next_day.signals[0].remind);
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    assert_eq!(sent(&store, &probe, 1000), [READ]);
+    assert_eq!(sent(&store, &probe, 1000 + 86_399), NONE);
+    assert_eq!(sent(&store, &probe, 1000 + 86_400), [READ]);
 }
 
 /// A cause that could not be read goes out as soon as it is read.
 #[test]
 fn an_unread_cause_does_not_use_up_the_reminder() {
-    let mut unread = probe();
-    unread
-        .commands
-        .retain(|query, _| !query.starts_with("journalctl"));
-    let merge_close = |observation: &Observation| {
-        let signals = observation.signals.iter();
-        signals
-            .filter(|signal| signal.summary.starts_with("pg-merge-close"))
-            .map(|signal| (signal.summary.clone(), signal.remind))
-            .collect::<Vec<_>>()
-    };
-    let first = run(&unread, Value::Null, 1000);
-    let summary = "pg-merge-close.service failed: cause not read";
-    assert_eq!(merge_close(&first), [(summary.to_owned(), true)]);
-    let second = run(&probe(), first.data, 1300);
-    let summary = "pg-merge-close.service failed: merge-close: keeper request timed out";
-    assert_eq!(merge_close(&second), [(summary.to_owned(), true)]);
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    assert_eq!(sent(&store, &unread(), 1000), [UNREAD]);
+    assert_eq!(sent(&store, &unread(), 1300), NONE);
+    assert_eq!(sent(&store, &probe(), 1600), [READ]);
+    assert_eq!(sent(&store, &probe(), 1900), NONE);
 }
 
 /// A journal that stops answering after the cause went out starts no new alert.
 #[test]
 fn a_delivered_cause_keeps_its_daily_rhythm() {
-    let mut unread = probe();
-    unread
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    assert_eq!(sent(&store, &probe(), 1000), [READ]);
+    assert_eq!(sent(&store, &unread(), 1300), NONE);
+    assert_eq!(sent(&store, &unread(), 1000 + 86_400), [UNREAD]);
+    assert_eq!(sent(&store, &probe(), 1000 + 86_700), NONE);
+}
+
+/// The reminder lasts exactly as long as the finding: a unit that fails again after it closed
+/// starts fresh, and its cause goes out as soon as it is read.
+#[test]
+fn a_reminder_lasts_exactly_as_long_as_its_finding() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    assert_eq!(sent(&store, &probe(), 1000), [READ]);
+    for now in [1300, 1600] {
+        assert_eq!(sent(&store, &recovered(), now), NONE);
+    }
+    assert_eq!(sent(&store, &probe(), 1900), NONE);
+    for now in [2200, 2500, 2800] {
+        assert_eq!(sent(&store, &recovered(), now), NONE);
+    }
+    assert_eq!(sent(&store, &unread(), 3100), [UNREAD]);
+    assert_eq!(sent(&store, &probe(), 3400), [READ]);
+}
+
+/// The journal read gets what the invocation lookup left of the unit's 8 seconds.
+#[test]
+fn the_journal_read_gets_what_the_invocation_lookup_left() {
+    let mut slow = probe();
+    let journal = slow
         .commands
-        .retain(|query, _| !query.starts_with("journalctl"));
-    let merge_close = |observation: &Observation| {
-        let mut signals = observation.signals.iter();
-        let signal = signals.find(|signal| signal.summary.starts_with("pg-merge-close"));
-        signal.unwrap().remind
-    };
-    let first = run(&probe(), Value::Null, 1000);
-    assert!(merge_close(&first));
-    let second = run(&unread, first.data, 1300);
-    assert!(!merge_close(&second));
-    let next_day = run(&unread, second.data, 1000 + 86_400);
-    assert!(merge_close(&next_day));
-    let read_again = run(&probe(), next_day.data, 1000 + 86_700);
-    assert!(!merge_close(&read_again));
+        .keys()
+        .find(|query| query.starts_with("journalctl"))
+        .unwrap()
+        .clone();
+    slow.slow.insert(SHOW.into(), Duration::from_secs(3));
+    slow.slow.insert(journal.clone(), Duration::from_secs(6));
+    let observation = run(&slow, 1000);
+    let mut signals = observation.signals.iter();
+    assert!(signals.any(|signal| signal.summary == UNREAD));
+    let limits = slow.limits.lock().unwrap();
+    let limit = |asked: &str| limits.iter().find(|(query, _)| query == asked).unwrap().1;
+    assert!(limit(SHOW) > Duration::from_secs(7) && limit(SHOW) <= Duration::from_secs(8));
+    assert!(
+        limit(&journal) <= Duration::from_secs(5),
+        "{:?}",
+        limit(&journal)
+    );
 }
 
 /// Slow inventories run beside each other, and a journal that hangs is ended at its own limit
@@ -148,7 +215,7 @@ fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
         Duration::from_secs(60),
     );
     let began = Instant::now();
-    let observation = run(&slow, Value::Null, 1000);
+    let observation = run(&slow, 1000);
     assert!(began.elapsed() < Duration::from_secs(20));
     let summaries: BTreeSet<_> = observation
         .signals
@@ -163,34 +230,6 @@ fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
             "pganchor.socket failed: no invocation recorded",
         ])
     );
-}
-
-/// The reminder time of a unit lasts as long as its finding: three readings without it.
-#[test]
-fn a_reminder_is_forgotten_only_when_the_finding_closes() {
-    let mut gone = probe();
-    gone.commands.insert(
-        "systemctl --user --failed --plain --no-legend --no-pager".into(),
-        (0, String::new()),
-    );
-    let remind = |observation: &Observation| {
-        let mut signals = observation.signals.iter();
-        let signal = signals.find(|signal| signal.summary.starts_with("pg-merge-close"));
-        signal.unwrap().remind
-    };
-    let mut state = run(&probe(), Value::Null, 1000).data;
-    for absent in [1, 2] {
-        for pass in 0..absent {
-            state = run(&gone, state, 1300 + pass).data;
-        }
-        let back = run(&probe(), state, 1900);
-        assert!(!remind(&back), "{absent}");
-        state = back.data;
-    }
-    for pass in 0..3 {
-        state = run(&gone, state, 2200 + pass).data;
-    }
-    assert!(remind(&run(&probe(), state, 3100)));
 }
 
 /// The alarm reaches every owner the manifest names.

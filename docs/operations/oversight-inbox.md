@@ -64,8 +64,9 @@ failed invocation's journal; a unit without an invocation is reported as
 the line says `cause not read` and the error follows once it can be read. The
 inventories of the two managers run beside each other, as do the journal reads,
 each unit with its own limit of 8 seconds. An error that has gone out keeps its
-daily rhythm when a later journal read fails, and a unit's reminder time is
-forgotten only with its finding, after three readings without the unit.
+daily rhythm when a later journal read fails. The time of the last line is part
+of the finding's record: a unit that fails again after its finding closed starts
+fresh.
 
 On the keeper host `keeper.waiting` reports:
 
@@ -83,11 +84,12 @@ On the keeper host `keeper.waiting` reports:
 Cancelled items are ignored. Each keeper read has its own limit of 8 seconds and
 runs beside the others; a read that fails leaves the findings of the other reads
 in the inbox. Each git command of the lane scan has a limit of 3 seconds inside a
-scan of 12; a lane that runs into it is named as `not checked` and the scan goes
-on. Alarms and overdue questions enter the inbox before item and lane findings. An open step, gate or goal item or lane item is called idle only when
+scan of 12; a lane that runs into it is `not checked` and the scan goes on. The
+finding line counts the lanes and items not checked and names the first two; the
+run's record in `runs.jsonl` holds every name under `not_checked`. Alarms and overdue questions enter the inbox before item and lane findings. An open step, gate or goal item or lane item is called idle only when
 the Keeper's view of the item shows no event in that time. An item whose view is
 not read, or carries no readable `last_activity`, and every such item while the
-open questions cannot be read, is named as `not checked`. A stored
+open questions cannot be read, is `not checked`. A stored
 `watermark_stale` alarm is reported only while the watermark cannot be read.
 
 A runner that no longer starts cannot report itself. `oversight.keeper-runner`
