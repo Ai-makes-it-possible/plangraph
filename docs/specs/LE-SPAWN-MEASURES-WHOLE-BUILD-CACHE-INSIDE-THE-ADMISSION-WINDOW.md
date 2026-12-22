@@ -18,8 +18,8 @@ The keeper item: on 2026-12-22 three native writer starts ended `base_admission_
 
 `rust/worker-core/src/cargo_size.rs` owns the size of a Cargo target and the one traversal that `disk_watermark::allocated` shares. The record of a target is `cargo-size/<SHA-256 of the canonical target path>.json` in the account's state folder, replaced atomically: the time of the last announced deletion and, since then, at most one measurement with the directory identity (device, inode, creation time), the allocated bytes and the start of its walk. Times are in nanoseconds. Nothing is stored next to the cache.
 
-- One writer of sizes: the periodic disk hygiene pass, for every shared cache the configuration names and its pool slots, with or without a Cargo marker. A marker decides only what may be deleted. A step after a run and a reclaim store no size.
-- Reset. A step about to delete in a target first removes the stored size and stores the time, before its first deletion and whether or not the deletion succeeds: every journaled removal (`cleanup_policy::remove`) and every walk under a trim lease.
+- One writer of sizes: the periodic disk hygiene pass, for every shared cache the configuration names and its pool slots, with or without a Cargo marker. A marker decides only what may be deleted. A step after a run and a reclaim store no size. A pass holds one measurement lock from its first walk to its last publication, samples the watermark and growth first and stores sizes last, each only before its deadline; a second pass that finds the lock held measures nothing and says so.
+- Reset. A step about to delete in a target first removes the stored size and stores the time, before its first deletion and whether or not the deletion succeeds: every journaled removal (`cleanup_policy::remove`) and every walk under a trim lease. A reset that cannot be recorded stops the deletion that would follow it and reports why; a record is never removed.
 - Publish. The pass notes time and directory identity before its walk and stores only if, under the short lock of the record that resets take too, no reset is as new as that time and the directory still has that identity.
 
 ### Size reading contract
@@ -45,7 +45,7 @@ As on the base commit, the reclaim prunes old `cli-tests` and `policy-bin` build
 
 ## Tests
 
-`cargo test -p pg-worker-core --lib cargo_size` covers allocation counting, a directory that vanishes mid-walk, a stored measurement with its age, the one hour limit, a publish overtaken by a deletion or a replaced directory, the reset of a journaled removal, a replaced target, the walk under the exclusive lease (answers and resets, never ends, fails), the hygiene pass storing a markerless target and its pool slot but no scratch directory, and an unreadable cache. `cargo test -p pg-worker-core --lib worktree::disk::tests` drives the caps of the primary and an extra cache and the runtime monitor over writers. `a_probe_reads_the_stored_size_and_only_a_trim_lease_walks` in `rust/pg-spawnd/tests/host_tools.rs` runs the built `pg-spawnd`.
+`cargo test -p pg-worker-core --lib cargo_size` covers allocation counting, a directory that vanishes mid-walk, a stored measurement with its age, the one hour limit, a publish overtaken by a deletion or a replaced directory, the reset of a journaled removal and its refusal, a second and a late pass, a replaced target, the walk under the exclusive lease (answers and resets, never ends, fails), the hygiene pass storing a markerless target and its pool slot but no scratch directory, and an unreadable cache. `cargo test -p pg-worker-core --lib worktree::disk::tests` drives the caps of the primary and an extra cache and the runtime monitor over writers. `a_probe_reads_the_stored_size_and_only_a_trim_lease_walks` in `rust/pg-spawnd/tests/host_tools.rs` runs the built `pg-spawnd`.
 
 ## Non-goals
 

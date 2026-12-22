@@ -321,7 +321,7 @@ pub fn remove<T>(
             &default
         }
     };
-    crate::cargo_size::reset(state, path);
+    crate::cargo_size::reset(state, path)?;
     let journal = state.join("cleanup.ndjson");
     let log = |event| {
         let mut line = serde_json::to_vec(&serde_json::json!({

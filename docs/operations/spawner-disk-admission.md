@@ -283,6 +283,9 @@ target unmeasured on stderr, and the disk floor alone decides the start.
 Only the disk hygiene pass stores a size, every 30 minutes, for every shared
 cache the configuration names and its pool slots. A removal drops the stored size
 before it deletes, so the target counts as unmeasured until the next pass. A
+removal whose reset cannot be recorded (record lock not free, disk full) is
+refused and the target stays. Passes measure one at a time, samples first and
+sizes last: a second pass measures nothing and says so in its report. A
 decision otherwise lags the real size of a target by the age of its measurement,
 also for a running writer; the 2 GiB free-space stop stays live.
 

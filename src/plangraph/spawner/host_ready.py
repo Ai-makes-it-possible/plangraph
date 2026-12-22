@@ -145,8 +145,7 @@ def cargo_target_size_gb(path):
         return 0
     try:
         return int(subprocess.run([build_target_binary(), 'host', 'cargo-size', str(path.resolve())], stdout=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', timeout=45, check=True).stdout) / (1024 ** 3)
-    except (RuntimeError, subprocess.SubprocessError) as error:
-        raise OSError('disk_low: cargo size probe failed: ' + ((isinstance(error, subprocess.CalledProcessError) and error.stdout) or str(error)).strip().removeprefix('disk_low: ')) from error
+    except (RuntimeError, subprocess.SubprocessError) as error: raise OSError('disk_low: cargo size probe failed: ' + ((isinstance(error, subprocess.CalledProcessError) and error.stdout) or str(error)).strip().removeprefix('disk_low: ')) from error
 
 
 CLEANUP_WAIT_ENV = 'PLANGRAPH_CARGO_CLEANUP_WAIT_S'
@@ -496,7 +495,7 @@ def local_disk_admission(worktree, service, role='implement', movable=False, *, 
                 try:
                     reclaim_cargo_target(target, cap, worktree)
                 except OSError:
-                    return None, measured + '; busy or cleanup unavailable'
+                    return None, str(sys.exc_info()[1]) if str(sys.exc_info()[1]).startswith('disk_low:') else measured + '; busy or cleanup unavailable'
         if building and not os.environ.get(BUILD_MOUNTS):
             # The legacy caches and the pool slots stay under the same cap.
             for extra in _legacy_cache_roots() + _pool_slot_roots(target):

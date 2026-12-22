@@ -98,10 +98,10 @@ fn read(
         return Ok(stored(state, &target));
     }
     // The holder of the lease is about to delete.
-    reset(state, &target);
-    let bytes = walk(&target)
-        .map_err(|error| io::Error::new(error.kind(), format!("{error}; nothing is deleted")))?;
-    Ok(Reading::Walked(bytes))
+    reset(state, &target)
+        .and_then(|()| walk(&target))
+        .map(Reading::Walked)
+        .map_err(|error| io::Error::new(error.kind(), format!("{error}; nothing is deleted")))
 }
 
 fn load(state: &Path, target: &Path) -> Option<Record> {
@@ -124,10 +124,10 @@ fn stored(state: &Path, target: &Path) -> Reading {
 }
 
 /// Measure the shared cache `target` while there is `room` and store its size; in production
-/// only the periodic disk hygiene pass calls this. A deletion announced or a directory
-/// replaced since the walk began discards the result.
+/// only the periodic disk hygiene pass calls this, under its one measurement lock. A deletion
+/// announced or a directory replaced since the walk began discards the result.
 pub fn publish(state: &Path, target: &Path, room: &dyn Fn() -> bool) -> io::Result<()> {
-    publish_walking(state, target, |root| {
+    publish_walking(state, target, room, |root| {
         allocated_bytes_seeing(root, room, |_| {})
     })
 }
@@ -135,6 +135,7 @@ pub fn publish(state: &Path, target: &Path, room: &dyn Fn() -> bool) -> io::Resu
 fn publish_walking(
     state: &Path,
     target: &Path,
+    room: &dyn Fn() -> bool,
     walk: impl FnOnce(&Path) -> io::Result<u64>,
 ) -> io::Result<()> {
     let target = match target.canonicalize() {
@@ -143,10 +144,10 @@ fn publish_walking(
         Err(error) => return Err(error),
     };
     // A deletion during the walk can only reset a record that exists.
-    update(state, &target, |_| {})?;
+    update(state, &target, room, |_| {})?;
     let (started, before) = (now(), identity(&target)?);
     let bytes = walk(&target)?;
-    update(state, &target, |row| {
+    update(state, &target, room, |row| {
         if row.reset_at < started && identity(&target).ok() == Some(before) {
             row.size = Some(Measurement {
                 identity: before,
@@ -158,12 +159,12 @@ fn publish_walking(
 }
 
 /// Announce a deletion at or under `path`, before it starts: the stored size of every
-/// directory holding it goes, and a walk already under way is not stored.
-pub(crate) fn reset(state: &Path, path: &Path) {
+/// directory holding it goes, and a walk already under way is not stored. An error means a
+/// reset was not recorded: the caller must not delete.
+pub(crate) fn reset(state: &Path, path: &Path) -> io::Result<()> {
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     for held in path.ancestors() {
-        let file = record(state, held);
-        if !file.exists() {
+        if !record(state, held).try_exists()? {
             continue;
         }
         let change = |row: &mut Record| {
@@ -172,20 +173,27 @@ pub(crate) fn reset(state: &Path, path: &Path) {
                 size: None,
             }
         };
-        if let Err(error) = update(state, held, change) {
-            // A full disk must not stop the deletion that frees it; unlinking needs no space.
-            let _ = fs::remove_file(&file);
-            eprintln!("cargo size of {} not reset: {error}", held.display());
-        }
+        update(state, held, &|| true, change).map_err(|error| {
+            let told = format!("cargo size of {} not reset: {error}", held.display());
+            io::Error::new(error.kind(), told)
+        })?;
     }
+    Ok(())
 }
 
 /// Rewrite the record of `target` under the short lock that resets and measurements share.
-fn update(state: &Path, target: &Path, change: impl FnOnce(&mut Record)) -> io::Result<()> {
+/// Without `room` neither the lock is taken nor the record written.
+fn update(
+    state: &Path,
+    target: &Path,
+    room: &dyn Fn() -> bool,
+    change: impl FnOnce(&mut Record),
+) -> io::Result<()> {
     let file = record(state, target);
     crate::run::record_io::ensure_private_dir(&state.join("cargo-size"))?;
     let give_up = Instant::now() + LOCK_LIMIT;
     let _lock = loop {
+        in_time(room)?;
         if let Some(lock) = crate::cargo_cache::try_exclusive_lease(&file)? {
             break lock;
         }
@@ -196,6 +204,7 @@ fn update(state: &Path, target: &Path, change: impl FnOnce(&mut Record)) -> io::
     };
     let mut row = load(state, target).unwrap_or_default();
     change(&mut row);
+    in_time(room)?;
     crate::run::record_io::atomic_write_private(&file, &serde_json::to_vec(&row)?)
 }
 
@@ -203,6 +212,13 @@ fn update(state: &Path, target: &Path, change: impl FnOnce(&mut Record)) -> io::
 fn record(state: &Path, target: &Path) -> PathBuf {
     let digest = Sha256::digest(target.as_os_str().as_encoded_bytes());
     state.join("cargo-size").join(format!("{digest:x}.json"))
+}
+
+/// The error of a measurement whose deadline has passed.
+fn in_time(room: &dyn Fn() -> bool) -> io::Result<()> {
+    room()
+        .then_some(())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "disk measurement budget exhausted"))
 }
 
 /// Visit `root` and everything under it while there is `room`; `visit` says whether to read a
@@ -213,14 +229,9 @@ pub(crate) fn walk(
     vanished_dirs_ok: bool,
     visit: &mut dyn FnMut(&Path, &fs::Metadata) -> bool,
 ) -> io::Result<()> {
-    let check = || {
-        room().then_some(()).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::TimedOut, "disk measurement budget exhausted")
-        })
-    };
     let mut pending = vec![root.to_path_buf()];
     while let Some(path) = pending.pop() {
-        check()?;
+        in_time(room)?;
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -235,7 +246,7 @@ pub(crate) fn walk(
             Err(error) => return Err(error),
         };
         for entry in entries {
-            check()?;
+            in_time(room)?;
             pending.push(entry?.path());
         }
     }

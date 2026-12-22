@@ -47,7 +47,7 @@ fn stored_bytes(state: &Path, target: &Path) -> u64 {
 
 /// Publish `bytes` as a hygiene walk of `target` would.
 fn store(state: &Path, target: &Path, bytes: u64) {
-    publish_walking(state, target, move |_| Ok(bytes)).unwrap();
+    publish_walking(state, target, &|| true, move |_| Ok(bytes)).unwrap();
 }
 
 /// Make the stored measurement of `target` `age` seconds old.
@@ -119,58 +119,65 @@ fn a_stored_measurement_answers_with_its_age_until_it_is_an_hour_old() {
 }
 
 #[test]
-fn a_walk_overtaken_by_a_deletion_or_replacement_is_not_stored() {
+fn a_walk_overtaken_by_a_deletion_replacement_or_deadline_is_not_stored() {
     let (_root, state, target) = target_with(16);
     store(&state, &target, 7);
 
-    publish_walking(&state, &target, |root| {
-        reset(&state, &root.join("artifact"));
+    publish_walking(&state, &target, &|| true, |root| {
+        reset(&state, &root.join("artifact"))?;
         Ok(9)
     })
     .unwrap();
     assert_eq!(probe(&state, &target), Reading::Unmeasured);
 
     store(&state, &target, 11);
+    let expired = std::cell::Cell::new(false);
+    let late = publish_walking(&state, &target, &|| !expired.get(), |_| {
+        expired.set(true);
+        Ok(9)
+    });
+    assert_eq!(late.unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert_eq!(stored_bytes(&state, &target), 11);
 
-    publish_walking(&state, &target, |root| {
+    // The walk of the replaced directory must not overwrite the reading of its replacement.
+    publish_walking(&state, &target, &|| true, |root| {
+        // Renaming keeps the old inode in use, so the new directory cannot reuse it.
         fs::rename(root, root.with_file_name("old"))?;
         fs::create_dir(root)?;
+        store(&state, root, 13);
         Ok(9)
     })
     .unwrap();
+    assert_eq!(stored_bytes(&state, &target), 13);
+
+    fs::rename(&target, target.with_file_name("older")).unwrap();
+    fs::create_dir(&target).unwrap();
     assert_eq!(probe(&state, &target), Reading::Unmeasured);
 }
 
 #[test]
-fn a_journaled_removal_drops_the_stored_size_before_it_deletes() {
+fn a_removal_records_its_reset_before_it_deletes_or_deletes_nothing() {
     let (_root, state, target) = target_with(16);
     store(&state, &target, 7);
+    let remove = |operation: &dyn Fn() -> io::Result<()>| {
+        let path = target.join("artifact");
+        crate::cleanup_policy::remove(&path, None, Some(&state), "test", operation)
+    };
 
-    let failed = crate::cleanup_policy::remove(
-        &target.join("artifact"),
-        None,
-        Some(&state),
-        "test",
-        || -> io::Result<()> {
-            assert_eq!(probe(&state, &target), Reading::Unmeasured);
-            Err(io::ErrorKind::PermissionDenied.into())
-        },
-    );
+    let held = removing(&record(&state, &target));
+    let refused = remove(&|| panic!("deleted without a recorded reset")).unwrap_err();
+    assert!(refused.to_string().contains("not reset"), "{refused}");
+    let lease = removing(&target);
+    let refused = size_with(&state, &target, WITHIN, no_walk).unwrap_err();
+    assert!(refused.to_string().contains("not reset"), "{refused}");
+    drop((held, lease));
+    assert_eq!(stored_bytes(&state, &target), 7);
 
+    let failed = remove(&|| {
+        assert_eq!(probe(&state, &target), Reading::Unmeasured);
+        Err(io::ErrorKind::PermissionDenied.into())
+    });
     assert!(failed.is_err());
-    assert_eq!(probe(&state, &target), Reading::Unmeasured);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_replaced_target_drops_the_old_measurement() {
-    let (_root, state, target) = target_with(4096);
-    store(&state, &target, u64::MAX);
-    // Renaming keeps the old inode in use, so the new directory cannot reuse it.
-    fs::rename(&target, target.with_file_name("old")).unwrap();
-    fs::create_dir(&target).unwrap();
-
     assert_eq!(probe(&state, &target), Reading::Unmeasured);
 }
 
@@ -205,16 +212,44 @@ fn the_hygiene_pass_stores_the_size_of_every_shared_cache() {
         fs::create_dir_all(other).unwrap();
         fs::write(other.join("artifact"), [1; 16]).unwrap();
     }
-    let mut report = crate::disk_hygiene::HygieneReport::new(Duration::ZERO, false);
+    let pass = |room: &dyn Fn() -> bool| {
+        let mut report = crate::disk_hygiene::HygieneReport::new(Duration::ZERO, false);
+        crate::disk_watermark::record_configured(
+            &state,
+            [],
+            std::slice::from_ref(&target),
+            std::slice::from_ref(&scratch),
+            &mut report,
+            room,
+        );
+        report.summary.skipped.join("\n")
+    };
+    let lock = state.join("disk-measurement");
+    let locked = || {
+        crate::cargo_cache::try_exclusive_lease(&lock)
+            .unwrap()
+            .is_none()
+    };
 
-    crate::disk_watermark::record_configured(
-        &state,
-        [],
-        std::slice::from_ref(&target),
-        std::slice::from_ref(&scratch),
-        &mut report,
-        || true,
-    );
+    fs::create_dir_all(&state).unwrap();
+    let first = removing(&lock);
+    let skipped = pass(&|| true);
+    assert!(skipped.contains("another disk hygiene pass"), "{skipped}");
+    assert!(!state.join("cargo-size").exists() && !state.join("disk-growth.json").exists());
+    drop(first);
+
+    // The samples come first: a budget that ends with them leaves no size behind.
+    let skipped = pass(&|| {
+        assert!(locked());
+        !state.join("disk-growth.json").exists()
+    });
+    assert!(skipped.contains("cargo sizes not stored"), "{skipped}");
+    assert!(!state.join("cargo-size").exists());
+
+    pass(&|| {
+        assert!(locked());
+        true
+    });
 
     assert!(stored_bytes(&state, &target) >= 4096);
     assert!(stored_bytes(&state, &slot) > 0);

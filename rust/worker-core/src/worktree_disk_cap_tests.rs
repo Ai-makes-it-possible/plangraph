@@ -42,30 +42,7 @@ fn cap_cleanup_ignores_dead_records_and_ps_marks_dead_running_record_stale() {
     let root = tempfile::tempdir().unwrap();
     measured_cache(root.path(), "target");
     measured_cache(root.path(), "target-pool/slot-1");
-    let result = disk_bridge_at(
-        root.path(),
-        statuses,
-        r#"
-import json, os, subprocess, sys
-from pathlib import Path
-from plangraph.spawner import host_ready as h
-from plangraph.spawner.service import SpawnService
-from types import SimpleNamespace
-
-root = Path(sys.argv[1])
-dead = subprocess.Popen([sys.executable, '-c', 'pass'])
-dead.wait()
-records = [dict(status=status, pid=dead.pid, run_id=f'run-{index}') for index, status in enumerate(sys.argv[2].split(','))]
-service = SpawnService(state=root / 'state')
-for record in records:
-    service._save(record)
-target = h.shared_cargo_target()
-assert target.resolve() == (root / 'target').resolve(), target
-os.environ['PLANGRAPH_CARGO_TARGET_CAP_GB'] = '0.000001'
-h.disk_free_gb = lambda path: 41
-print(json.dumps(dict(runs=service.ps()['runs'], refusal=h.local_disk_refusal(root / 'checkout', service), reclaimed=not target.exists())))
-"#,
-    );
+    let result = admit_over_cap(root.path(), statuses);
     assert_eq!(result["reclaimed"], true);
     // The extra caches stay under the same cap.
     assert!(!root.path().join("target-pool/slot-1").exists());
@@ -88,4 +65,58 @@ fn measured_cache(root: &Path, name: &str) {
     fs::create_dir_all(&cache).unwrap();
     fs::write(cache.join("artifact"), [b'x'; 4096]).unwrap();
     crate::cargo_size::publish(&root.join("state"), &cache, &|| true).unwrap();
+}
+
+/// One admission with dead runs of `statuses`, a cap below the target and 41 GB free.
+fn admit_over_cap(root: &Path, statuses: &str) -> serde_json::Value {
+    disk_bridge_at(
+        root,
+        statuses,
+        r#"
+import json, os, subprocess, sys
+from pathlib import Path
+from plangraph.spawner import host_ready as h
+from plangraph.spawner.service import SpawnService
+from types import SimpleNamespace
+
+root = Path(sys.argv[1])
+dead = subprocess.Popen([sys.executable, '-c', 'pass'])
+dead.wait()
+records = [dict(status=status, pid=dead.pid, run_id=f'run-{index}') for index, status in enumerate(sys.argv[2].split(','))]
+service = SpawnService(state=root / 'state')
+for record in records:
+    service._save(record)
+target = h.shared_cargo_target()
+assert target.resolve() == (root / 'target').resolve(), target
+os.environ['PLANGRAPH_CARGO_TARGET_CAP_GB'] = '0.000001'
+h.disk_free_gb = lambda path: 41
+print(json.dumps(dict(runs=service.ps()['runs'], refusal=h.local_disk_refusal(root / 'checkout', service), reclaimed=not target.exists())))
+"#,
+    )
+}
+
+/// A walk that fails during the reclaim keeps the target and refuses with its own reason.
+#[cfg(unix)]
+#[test]
+fn a_failed_reclaim_walk_refuses_disk_low_with_its_reason() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    measured_cache(root.path(), "target");
+    let closed = root.path().join("target/closed");
+    fs::create_dir(&closed).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let result = admit_over_cap(root.path(), "timed_out");
+
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    let refusal = result["refusal"].as_str().unwrap();
+    assert!(
+        refusal.starts_with("disk_low: ") && refusal.contains("nothing is deleted"),
+        "{refusal}"
+    );
+    assert!(root.path().join("target/artifact").exists());
 }

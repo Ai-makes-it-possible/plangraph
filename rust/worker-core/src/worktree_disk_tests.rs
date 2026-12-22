@@ -260,6 +260,7 @@ fn disk_bridge_at(
         .env_remove(BUILD_MOUNTS)
         .env("PLANGRAPH_CARGO_TARGET_DIR", root.join("target"))
         .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "12")
+        .env("PLANGRAPH_DISK_FLOOR_GB", "5")
         .env("XDG_CONFIG_HOME", root.join("config"))
         // Where the stored Cargo sizes are read and written.
         .env("PLANGRAPH_SPAWN_STATE", root.join("state"))

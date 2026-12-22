@@ -220,7 +220,8 @@ pub(crate) fn record_sampled<'a>(
     Ok(events)
 }
 
-/// Sample configured hygiene roots and add new crossings to the report.
+/// Sample configured hygiene roots, add new crossings to the report, then store the sizes of
+/// the shared caches. One pass measures at a time, so an older walk never replaces a newer one.
 pub fn record_configured(
     state: &Path,
     worktrees: impl IntoIterator<Item = PathBuf>,
@@ -229,13 +230,19 @@ pub fn record_configured(
     report: &mut HygieneReport,
     room: impl Fn() -> bool,
 ) {
-    // Spawn admission reads these sizes instead of walking the shared caches itself.
-    for cache in configured_paths([], shared, &[]) {
-        if let Err(error) = crate::cargo_size::publish(state, &cache, &room) {
-            let skipped = format!("{}: size not stored: {error}", cache.display());
-            report.summary.skipped.push(skipped);
+    let lock = crate::run::record_io::ensure_private_dir(state)
+        .and_then(|()| crate::cargo_cache::try_exclusive_lease(&state.join("disk-measurement")));
+    let _measuring = match lock {
+        Ok(Some(lock)) => lock,
+        other => {
+            let reason = other.map_or_else(
+                |error| format!("disk watermark unavailable: {error}"),
+                |_| "disk not measured: another disk hygiene pass holds the lock".into(),
+            );
+            report.summary.skipped.push(reason);
+            return;
         }
-    }
+    };
     let roots = configured_paths(worktrees, shared, scratch);
     let paths = roots.iter().map(PathBuf::as_path);
     match record_crossings(state, paths, &room, &report.kept) {
@@ -250,6 +257,19 @@ pub fn record_configured(
             .summary
             .skipped
             .push(format!("disk watermark unavailable: {error}")),
+    }
+    // Spawn admission reads these sizes instead of walking the shared caches itself. They come
+    // last, so that a large cache does not spend the budget of the samples above.
+    for cache in configured_paths([], shared, &[]) {
+        if !room() {
+            let ended = "cargo sizes not stored: disk measurement budget exhausted";
+            report.summary.skipped.push(ended.into());
+            break;
+        }
+        if let Err(error) = crate::cargo_size::publish(state, &cache, &room) {
+            let skipped = format!("{}: size not stored: {error}", cache.display());
+            report.summary.skipped.push(skipped);
+        }
     }
 }
 
