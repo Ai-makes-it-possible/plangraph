@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Pull requests per list page, and commits per follow-up request for further checks.
 const PAGE: usize = 25;
+/// Commit messages read per pull request: the newest ones, as the list query asks for them.
+const COMMITS: u64 = 100;
 
 macro_rules! contexts {
     () => {
@@ -22,7 +24,7 @@ const LIST: &str = concat!(
     "number title url body isDraft mergeable reviewDecision createdAt updatedAt ",
     "author{__typename login} labels(first:100){nodes{name}} ",
     "baseRefName baseRefOid headRefName headRefOid headRepository{nameWithOwner} ",
-    "history:commits(last:100){nodes{commit{message}}} ",
+    "history:commits(last:100){totalCount nodes{commit{message}}} ",
     "head:commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){",
     contexts!(),
     "}}}}}",
@@ -71,6 +73,8 @@ pub(super) struct Pull {
     pub labels: Vec<String>,
     pub review_decision: Value,
     pub messages: Vec<String>,
+    /// The head has more commits than those whose messages were read.
+    pub older_commits: bool,
     /// The reports of exactly this head; `None` when they cannot be read.
     pub checks: Option<Reports>,
     /// The cursor of the checks still to read.
@@ -229,6 +233,7 @@ fn pull(node: &Value) -> Option<Pull> {
         labels: strings(&node["labels"], "/name"),
         review_decision: node["reviewDecision"].clone(),
         messages: strings(&node["history"], "/commit/message"),
+        older_commits: node["history"]["totalCount"].as_u64()? > COMMITS,
         checks,
         more,
     })

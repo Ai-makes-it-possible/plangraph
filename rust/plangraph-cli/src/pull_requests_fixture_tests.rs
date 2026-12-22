@@ -100,7 +100,7 @@ pub(super) fn pull(number: u64, head: &str) -> Value {
         "author":{"__typename":"User","login":"writer"},"labels":{"nodes":[]},
         "baseRefName":"main","baseRefOid":BASE,"headRefName":"codex/batch-x",
         "headRefOid":head,"headRepository":{"nameWithOwner":SLUG},
-        "history":{"nodes":[{"commit":{"message":"Change\n\nPlan-Item: plangraph:ITEM-ONE\n"}}]},
+        "history":{"totalCount":1,"nodes":[{"commit":{"message":"Change\n\nPlan-Item: plangraph:ITEM-ONE\n"}}]},
         "head":{"nodes":[{"commit":{"oid":head,"statusCheckRollup":
             {"contexts":contexts(json!([passed(1, "ci-gate")]), None)}}}]}})
 }

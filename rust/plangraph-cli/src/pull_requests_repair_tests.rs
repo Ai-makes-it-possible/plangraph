@@ -216,3 +216,29 @@ fn only_the_heads_an_error_names_lose_their_further_checks() {
         .insert((head(3), "100".into()), Value::Null);
     assert_eq!(waits(&world), [ready, ready, lost]);
 }
+
+#[test]
+fn the_body_adds_its_items_when_older_commits_are_not_read() {
+    let mut world = World::new();
+    world.set("body", json!("Plan-Item: plangraph:OLDER-ONE\n"));
+    let history = |total: u64| {
+        json!({"totalCount":total,"nodes":[
+            {"commit":{"message":"Change\n\nPlan-Item: plangraph:NEWER-ONE\n"}}]})
+    };
+    let warnings = |world: &World| {
+        document(Ok(world.listing()), None, SLUG, "2026-12-01T00:00:00Z")["warnings"].clone()
+    };
+    world.set("history", history(101));
+    assert_eq!(
+        world.rows()[0]["items"],
+        json!(["plangraph:NEWER-ONE", "plangraph:OLDER-ONE"])
+    );
+    assert_eq!(
+        warnings(&world),
+        json!([{"code":"incomplete_items","number":1}])
+    );
+    // At 100 commits all of them were read.
+    world.set("history", history(100));
+    assert_eq!(world.rows()[0]["items"], json!(["plangraph:NEWER-ONE"]));
+    assert_eq!(warnings(&world), json!([]));
+}

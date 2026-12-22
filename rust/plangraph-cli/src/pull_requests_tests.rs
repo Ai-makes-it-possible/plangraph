@@ -260,6 +260,7 @@ fn an_unreadable_list_keeps_the_last_good_one_and_its_time() {
     let listing = Listing {
         rows: vec![json!({"number":1})],
         skipped: 2,
+        incomplete: vec![],
     };
     let good = document(Ok(listing), None, SLUG, "2026-12-01T00:00:00Z");
     assert_eq!(good["last_good_at"], "2026-12-01T00:00:00Z");

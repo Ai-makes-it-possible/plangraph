@@ -158,7 +158,14 @@ fn row(
 ) -> Value {
     let rest = &pull.rest;
     let number = rest["number"].as_u64().unwrap_or_default();
-    let found = items(&pull.messages, rest["body"].as_str().unwrap_or_default());
+    let body = rest["body"].as_str().unwrap_or_default();
+    let mut found = items(&pull.messages, body);
+    if pull.older_commits {
+        // The older commits are not read: the body's items are added for them.
+        found.extend(items(&[], body));
+        found.sort();
+        found.dedup();
+    }
     let Wait { code, detail } = reason(pull, number, queue, reviews)
         .unwrap_or_else(|query| wait("unknown", query.to_owned()));
     let labels: Vec<_> = pull
@@ -185,10 +192,12 @@ fn row(
     })
 }
 
-/// The rows of one collection and how many run records it had to leave out.
+/// The rows of one collection, how many run records it had to leave out and which pull
+/// requests have more commits than were read for their items.
 struct Listing {
     rows: Vec<Value>,
     skipped: usize,
+    incomplete: Vec<u64>,
 }
 
 /// All open pull requests, or why the list itself cannot be read.
@@ -208,6 +217,11 @@ fn collect(
             .map(|pull| row(pull, home, &queue, &reviews))
             .collect(),
         skipped: reviews.map_or(0, |reviews| reviews.skipped.len()),
+        incomplete: pulls
+            .iter()
+            .filter(|pull| pull.older_commits)
+            .filter_map(|pull| pull.rest["number"].as_u64())
+            .collect(),
     })
 }
 
@@ -230,12 +244,18 @@ fn document(
             .map_or_else(|| json!([]), |list| json!(list))
     };
     let (rows, warnings, last_good, error) = match listing {
-        Ok(Listing { rows, skipped }) => {
-            let warnings = match skipped {
-                0 => json!([]),
-                count => json!([{"code":"unreadable_run_records","count":count}]),
-            };
-            (json!(rows), warnings, json!(now), Value::Null)
+        Ok(Listing {
+            rows,
+            skipped,
+            incomplete,
+        }) => {
+            let records =
+                (skipped > 0).then(|| json!({"code":"unreadable_run_records","count":skipped}));
+            let items = incomplete
+                .into_iter()
+                .map(|number| json!({"code":"incomplete_items","number":number}));
+            let warnings = records.into_iter().chain(items).collect();
+            (json!(rows), Value::Array(warnings), json!(now), Value::Null)
         }
         Err(error) => (
             kept("pull_requests"),
