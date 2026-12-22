@@ -125,6 +125,10 @@ For `define --check`, the role profile supplies the same URL, token file and
 timeout to the preview command in the running Plangraph binary. The preview resolves definition files
 against the caller's directory, and it supports JSON output and unambiguous
 option abbreviations even when the configured checkout predates previews.
+On Unix, `show`, `ready`, `blocked`, `critical`, `alerts`, and the local
+YAML admin verbs use the native client with the profile's configured Python
+and checkout. This makes deployment details available to the text renderer
+and deployed dependencies available to offline views and YAML round trips.
 
 ### Router evidence
 

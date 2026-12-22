@@ -23,6 +23,23 @@ static READY_DATA: super::MethodDef = keywords(c"native_deployment_ready_data", 
 static SNAPSHOT: super::MethodDef = keywords(c"native_deployment_snapshot", read::snapshot);
 
 impl Python {
+    pub(in super::super) fn deployment_client(&self, args: &[String]) -> Result<i32> {
+        read::install_text(self)?;
+        super::deployment_graph::install_client(self, args)?;
+        let cli = self.module("plangraph.keeper.cli")?;
+        match cli
+            .attr("main")?
+            .call_preserving_error(&[&self.json(&args)?], || Ok(()))?
+        {
+            Some(status) => Ok(status.decode_json::<Option<i32>>()?.unwrap_or(0)),
+            None => {
+                // CPython's command-line handler preserves argparse's SystemExit status.
+                unsafe { (self.0.print_exception)(0) };
+                Ok(1)
+            }
+        }
+    }
+
     /// Install native descriptors before Keeper serves its first request.
     pub(in super::super) fn bind_deployment(&self) -> Result<()> {
         let waiver = self

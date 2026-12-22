@@ -1,12 +1,13 @@
 //! Classify install duties against the pinned delivery tree and enrolled hosts.
 use crate::{
     deploy_manifest::{on_roles, retired_unit, roles::registry_host_roles},
-    land::deploy_derive::Index,
+    land::deploy_derive::{duty_units, Index},
 };
 use pg_worker_core::hosts::HostRegistry;
 use serde::{Deserialize, Serialize};
 mod admin;
 mod rehearsal;
+pub(super) use admin::configured_python;
 pub(crate) use admin::migrate;
 pub(super) use admin::verify_startup;
 pub(crate) use rehearsal::rehearse;
@@ -99,25 +100,41 @@ impl Classification {
         }
         let mut duties = BTreeSet::new();
         let mut unresolved = false;
+        let mut declared = BTreeSet::new();
+        for name in &scope.named {
+            match hosts.resolve(name) {
+                Some(host) => {
+                    declared.insert(&host.id);
+                }
+                None => unresolved = true,
+            }
+        }
+        let mut covered = BTreeSet::new();
         for (status, path) in paths {
             for family in index.families_for(status, path) {
                 if retired_unit(&family.name) || family.roles.is_empty() {
                     continue;
                 }
-                for unit in family.units.iter().filter(|unit| !retired_unit(unit)) {
+                for unit in duty_units(&family) {
                     let scoped = scope.for_unit(unit);
-                    let allowed: BTreeSet<_> = scoped
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|name| hosts.resolve(name).map(|host| &host.id))
-                        .collect();
-                    unresolved |= scoped.is_some_and(|names| allowed.len() < names.len());
+                    let mut allowed = BTreeSet::new();
+                    for name in scoped.into_iter().flatten() {
+                        match hosts.resolve(name) {
+                            Some(host) => {
+                                allowed.insert(&host.id);
+                            }
+                            None => unresolved = true,
+                        }
+                    }
                     let mut matched = false;
+                    let mut unit_covered = BTreeSet::new();
                     for (host, roles) in &roles {
                         if on_roles(&family.roles, roles)
                             && (scoped.is_none() || allowed.contains(host))
                         {
                             matched = true;
+                            covered.insert(*host);
+                            unit_covered.insert(*host);
                             duties.insert(Duty {
                                 host: (*host).clone(),
                                 unit: unit.clone(),
@@ -125,26 +142,33 @@ impl Classification {
                         }
                     }
                     unresolved |= !matched;
+                    if scoped.is_some() && scope.named.is_empty() {
+                        unresolved |= !allowed.is_subset(&unit_covered);
+                    }
                 }
             }
         }
+        unresolved |= !declared.is_subset(&covered);
         if !duties.is_empty() {
             return Self {
                 disposition: "pending",
                 duties,
-                reason: if live {
-                    Some("live_evidence_required")
-                } else {
-                    unresolved.then_some("deployment_hosts_unresolved")
+                reason: match (unresolved, live) {
+                    (true, true) => Some("deployment_hosts_unresolved; live_evidence_required"),
+                    (true, false) => Some("deployment_hosts_unresolved"),
+                    (false, true) => Some("live_evidence_required"),
+                    (false, false) => None,
                 },
             };
         }
-        Self::unknown(if live {
-            "live_duty_unresolved"
-        } else if unresolved {
-            "deployment_hosts_unresolved"
-        } else {
-            "delivery_attribution_unknown"
+        Self::unknown(match (unresolved, live) {
+            (true, true) => "deployment_hosts_unresolved; live_duty_unresolved",
+            (true, false) => "deployment_hosts_unresolved",
+            (false, true) => "live_duty_unresolved",
+            (false, false) => "delivery_attribution_unknown",
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

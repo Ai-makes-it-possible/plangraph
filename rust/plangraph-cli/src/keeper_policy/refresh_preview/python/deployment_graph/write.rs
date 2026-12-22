@@ -83,10 +83,18 @@ pub(super) unsafe extern "C" fn insert(original: Raw, args: Raw) -> Raw {
             return Ok(None);
         };
         let def = args.tuple_at(2)?;
-        if def.method("__contains__", &[&py.text(FIELD)?])?.truth()? {
-            let store = args.tuple_at(0)?;
+        let store = args.tuple_at(0)?;
+        let source = def.method("get", &[&py.text("rehomed_from")?])?;
+        let required = if def.method("__contains__", &[&py.text(FIELD)?])?.truth()? {
+            get(py, &def, FIELD)?.decode_json()?
+        } else if source.truth()? {
+            let mut edges = super::requirements(py, &store, false, Some(&source))?;
+            edges.remove(&py.decode(&source)?).unwrap_or_default()
+        } else {
+            BTreeSet::new()
+        };
+        if !required.is_empty() {
             let key = get(py, &def, "key")?;
-            let required: BTreeSet<String> = get(py, &def, FIELD)?.decode_json()?;
             write_edges(py, &store, &key, Some(&required), None)?;
         }
         Ok(Some(reply))
@@ -124,6 +132,21 @@ pub(super) unsafe extern "C" fn edit(original: Raw, args: Raw, kwargs: Raw) -> R
         {
             return Ok(None);
         }
+        let active = matches!(
+            py.decode(&get(py, &item, "state")?)?.as_str(),
+            "claimed" | "in_review"
+        );
+        if active {
+            let role = py.decode(&principal.attr("role")?)?;
+            let audit_role = principal.attr_or_none("audit_role")?;
+            if role != "router" || (audit_role.truth()? && py.decode(&audit_role)? != "router") {
+                return refused(
+                    py,
+                    "forbidden",
+                    "only the router may edit active deployment requirements",
+                );
+            }
+        }
         let clean = fields.method("copy", &[])?;
         let required = clean.method("pop", &[&py.text(FIELD)?])?;
         let Some(required) = targets(py, &store, &required, &get(py, &item, "project")?)? else {
@@ -136,11 +159,22 @@ pub(super) unsafe extern "C" fn edit(original: Raw, args: Raw, kwargs: Raw) -> R
         if !installed(py, &store)? {
             return refused(py, "unavailable", "deployment schema migration required");
         }
-        // Use the definition edit's scope, lock and epoch handling for edge-only changes.
-        clean.method(
-            "setdefault",
-            &[&py.text("depends_on")?, &get(py, &item, "depends_on")?],
-        )?;
+        // Active edits use the existing dependency amendment and epoch handling.
+        // The priority fast path would otherwise return without a definition event.
+        if active
+            || (clean.method("__len__", &[])?.decode_json::<usize>()? == 1
+                && clean
+                    .method("__contains__", &[&py.text("priority")?])?
+                    .truth()?)
+        {
+            clean.method(
+                "setdefault",
+                &[
+                    &py.text("depends_on")?,
+                    &py.json(&serde_json::json!({"add":[]}))?,
+                ],
+            )?;
+        }
         let args = py.arguments(&[&store, &principal, &key, &clean, &args.tuple_at(4)?])?;
         let key = py.decode(&key)?;
         let previous = EDIT_EDGES.with(|edit| edit.replace(Some((key, required))));

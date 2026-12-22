@@ -324,9 +324,13 @@ fn deployment_state(args: &[String]) -> Result<serde_json::Value, String> {
                 "start Keeper after native migration")
                 .and_then(|()| plangraph_cli::keeper_deploy::verify_migration_startup());
             if let Err(reason) = startup {
-                checked(Command::new("systemctl").args(["--user", "stop", SERVICE]),
-                    "keep Keeper quiesced after failed migration startup")?;
-                return Err(format!("{reason}; Keeper remains offline for protected recovery"));
+                return Err(match checked(
+                    Command::new("systemctl").args(["--user", "stop", SERVICE]),
+                    "keep Keeper quiesced after failed migration startup",
+                ) {
+                    Ok(()) => format!("{reason}; Keeper remains offline for protected recovery"),
+                    Err(stop) => format!("{reason}; {stop}; Keeper may still be running"),
+                });
             }
             Ok(serde_json::json!({"migration": deployment::VERSION,"startup":"verified"}))
         }

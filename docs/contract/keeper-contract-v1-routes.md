@@ -352,7 +352,9 @@ The persisted lifecycle state remains `done`. An explicit deployed dependency
 names a key in the final ordinary dependency list and requires that key's
 effective state to be `deployed`.
 
-`GET /v1/undeployed` accepts optional `project`, `host` and `unit` filters.
+The native daemon implements `GET /v1/undeployed`. The contract lists it
+in `native_routes`, and the Rust contract suite checks its authentication,
+method and result. It accepts optional `project`, `host` and `unit` filters.
 Router and system roles see all projects. L1, worker and reviewer roles see
 their scoped projects. Returns `{items, pair_count, pairs, holds}`, with
 `items` counting distinct keys after filtering.

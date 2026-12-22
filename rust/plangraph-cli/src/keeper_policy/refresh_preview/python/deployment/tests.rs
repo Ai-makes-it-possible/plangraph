@@ -4,10 +4,10 @@ use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for
 
 /// A verified merge with no live proof closes only when the named adapter is active.
 #[test]
-fn verified_merge_closes_without_live_deploy_proof() {
+fn named_adapter_replaces_preview_deployment_guards() {
     let Some(py) = interpreter_for(
         module_path!(),
-        "verified_merge_closes_without_live_deploy_proof",
+        "named_adapter_replaces_preview_deployment_guards",
     ) else {
         return;
     };
@@ -43,7 +43,6 @@ fn verified_merge_closes_without_live_deploy_proof() {
         ("_merge_project", py.text("demo").unwrap()),
         ("_card_requires_non_anthropic_seats", no.owned()),
         ("_assert_unlocked", none.owned()),
-        ("_landing_floor", none.owned()),
         ("_live_status", py.text("live_evidence_missing").unwrap()),
         ("_frozen_release_coverage", py.dict().unwrap()),
         (
@@ -65,6 +64,20 @@ fn verified_merge_closes_without_live_deploy_proof() {
     ];
     for (field, value) in probes {
         store.set(field, &py.select_page(&value).unwrap()).unwrap();
+    }
+    store
+        .set(
+            "_landing_floor",
+            &mock.call(&[], &[("return_value", &none)]).unwrap(),
+        )
+        .unwrap();
+    let store_class = py
+        .module("plangraph.keeper.store")
+        .unwrap()
+        .attr("Store")
+        .unwrap();
+    for field in ["_flags_of", "AUTO_STATES"] {
+        store.set(field, &store_class.attr(field).unwrap()).unwrap();
     }
     let write = py
         .module("contextlib")

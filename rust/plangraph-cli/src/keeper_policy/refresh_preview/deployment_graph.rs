@@ -59,3 +59,30 @@ pub(super) fn waiting_on_deploy(
     }
     waiting
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn waiting_on_deploy_excludes_transitive_work_and_ignores_terminal_sources() {
+        let items = vec![
+            json!({"key":"target","state":"done"}),
+            json!({"key":"first","state":"open","depends_on":["target"]}),
+            json!({"key":"next","state":"open","depends_on":["first"]}),
+            json!({"key":"finished","state":"done","depends_on":["target"]}),
+            json!({"key":"cancelled","state":"cancelled","depends_on":["target"]}),
+            json!({"key":"free","state":"open","depends_on":["finished"]}),
+        ];
+        let unmet = ["first", "finished", "cancelled"]
+            .into_iter()
+            .map(|key| (key.to_owned(), BTreeSet::from(["target".to_owned()])))
+            .collect();
+        assert_eq!(
+            waiting_on_deploy(&items, &unmet),
+            BTreeSet::from(["first".into(), "next".into()])
+        );
+        assert!(waiting_on_deploy(&items, &Requirements::new()).is_empty());
+    }
+}

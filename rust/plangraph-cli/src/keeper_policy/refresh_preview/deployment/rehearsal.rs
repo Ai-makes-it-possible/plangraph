@@ -1,6 +1,6 @@
 //! Read-only Keeper deployment and graph rehearsal.
 use super::super as refresh;
-use super::admin::migration_dsn;
+use super::admin::{admin_python, migration_dsn};
 use std::path::Path;
 
 /// Run read-only close and readiness rehearsal against the authorized copy.
@@ -10,7 +10,7 @@ pub(crate) fn rehearse(
     dsn_file: &Path,
 ) -> refresh::Result<serde_json::Value> {
     use crate::merge_close::named::Request;
-    use refresh::{daemon::named, installation, repos, Options, Python, Session};
+    use refresh::{daemon::named, repos, Session};
     use serde_json::{json, Value};
     use std::{
         collections::{BTreeMap, BTreeSet},
@@ -32,19 +32,7 @@ pub(crate) fn rehearse(
     .map_err(|_| "invalid rehearsal Keeper configuration")?;
     let scratch = tempfile::tempdir().map_err(|_| "cannot create rehearsal Git workspace")?;
     repos::Repositories::new(scratch.path()).project(&mut raw)?;
-    let options = Options {
-        project: String::new(),
-        store: config_path.to_owned(),
-        python: None,
-        cursors: BTreeMap::new(),
-        retry_keys: BTreeSet::new(),
-        full: true,
-        cursor_state: None,
-        bootstrap: false,
-    };
-    let executable = installation::interpreter(&options)?;
-    let py = Python::new(&installation::shared_library(&executable)?, &executable)?;
-    installation::validate_prefix(&py, &py.module("sys")?, &executable)?;
+    let py = admin_python(config_path)?;
     migration_dsn(&py, dsn_file)?;
     py.bind_claim_landings()?;
     py.bind_delivery_gate()?;
@@ -61,7 +49,7 @@ pub(crate) fn rehearse(
     session.server.set("system", &principal)?;
     let reader = session.server.attr("read_store")?;
     let yes = py.module("builtins")?.attr("True")?;
-    let reader = reader.call(&[], &[("defer_audit", &yes)])?;
+    let read_store = || reader.call(&[], &[("defer_audit", &yes)]);
     let read_ready = |store: &refresh::Object<'_>,
                       limit: &refresh::Object<'_>|
      -> refresh::Result<(BTreeSet<String>, u128)> {
@@ -90,11 +78,11 @@ pub(crate) fn rehearse(
         samples.sort_unstable();
         Ok(samples[2])
     };
-    let baseline_us = py.with(&reader, |store| benchmark(&store))?;
+    let baseline_us = py.with(&read_store()?, |store| benchmark(&store))?;
     py.bind_deployment()?;
-    let native_us = py.with(&reader, |store| benchmark(&store))?;
+    let native_us = py.with(&read_store()?, |store| benchmark(&store))?;
     let (items, before_ready, before_us, edge_readback, installed, before_deploy) =
-        py.with(&reader, |store| {
+        py.with(&read_store()?, |store| {
             use refresh::python::deployment::{
                 installed, rehearsal_projection, requirement_overlay,
             };
@@ -179,7 +167,7 @@ pub(crate) fn rehearse(
             item["state"] = json!("done");
         }
     }
-    let (after_ready, after_us) = py.with(&reader, |store| {
+    let (after_ready, after_us) = py.with(&read_store()?, |store| {
         store.set("_all_items", &py.select_page(&py.json(&simulated)?)?)?;
         read_ready(&store, &session.none)
     })?;

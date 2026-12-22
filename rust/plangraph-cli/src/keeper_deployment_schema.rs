@@ -93,7 +93,7 @@ INSERT INTO keeper_deployment_audit (key, event_seq, kind, detail)
 SELECT key, close_seq, 'backfill', '{"disposition":"unknown"}'::jsonb FROM backfill;
 "#;
 
-/// Run native migration administration in the Keeper unit's environment.
+/// Run native migration administration with the caller-provided Keeper environment.
 #[cfg(unix)]
 pub fn migrate(
     config: &std::path::Path,

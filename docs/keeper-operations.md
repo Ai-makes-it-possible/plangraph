@@ -573,3 +573,14 @@ reaper dependency requirements.
 Use `--project`, `--host` and `--unit` to narrow the report. The response includes
 a distinct item count, a pair count and a holds list. Historical unknowns and
 work classified as nothing to deploy are absent from the outstanding pairs.
+
+The native Keeper reads the preceding schema during deployment rollout. The
+deployment-duty endpoint becomes available once the protected migration
+installs its projection. A follow-up pull request will require the migrated
+schema in the Keeper unit after the live migration.
+
+On Unix, `plangraph keeper --as ROLE show KEY` displays a completed item's
+deployment disposition. The same launcher uses explicit deployed edges in
+offline ready, blocked, critical and alerts reads. For local administration,
+`plangraph keeper-policy client --config FILE admin export DIR` and the
+corresponding `admin import` preserve deployed edges in YAML.

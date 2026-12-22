@@ -16,7 +16,7 @@ Builds on docs/SPEC.md (item shape, views) and docs/PROPOSAL.md §3. The keeper 
 | `store.py` | the verbs (below) as methods of `Store(conn, clock=time.time, verifiers=…, ctx=…, batch_roots=…)`, mixed in from `store_create`/`store_verbs`/`store_review`/`store_waiver`/`store_close`/`store_read`/`store_reap`/`store_support`; every verb takes `(principal, …)`; Postgres-only host samples (`store_host_samples`, `host_samples_rollup`): [KEEPER-HOST-SAMPLES.md](KEEPER-HOST-SAMPLES.md) |
 | `store_close.py` | `CloseMixin`: the router-only `close_on_decision` verb for tier-`none` items and the automatic merge-close scan and paging |
 | `evidence.py` | pluggable verifiers (below) |
-| `importer.py` | YAML dir → router-attributed batch; `export_yaml(conn, dir)` for round trip |
+| `importer.py` | YAML dir → router-attributed batch. The [native client](keeper-operations.md#named-merge-close-and-deployment-duties) preserves deployed dependencies in YAML. |
 | `api.py` | HTTP JSON server around `Store` |
 | `cli.py` (`python -m plangraph.keeper.cli` / entry `pg`) | thin client of the API; `cli_admin` and oversight's `db` import are lazy, so remote `whoami` works without POSIX `fcntl` on Windows; local DB commands still require the keeper host; `oversight-check` and `oversight-audit --out-dir DIR --cursor FILE --router-log FILE` live in `cli_oversight.py` |
 | `mcp.py` | stdio MCP server (hand-written JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`; no SDK), same verbs, calls the API; on Linux startup filters drvfs and 9p entries from subprocess PATH; unchanged by the [Rust schema-only slice](keeper/mcp-rust.md) |

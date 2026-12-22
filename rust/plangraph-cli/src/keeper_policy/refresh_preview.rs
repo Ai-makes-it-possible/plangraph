@@ -29,7 +29,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(super) use daemon::serve;
@@ -147,6 +147,24 @@ struct Session<'py> {
     refresh: Object<'py>,
     none: Object<'py>,
     no: Object<'py>,
+}
+
+/// Run the existing Keeper client with the native graph and display adapters.
+pub(super) fn client(args: &[String]) -> Result<i32> {
+    let (executable, rest) = match args {
+        [flag, python, separator, rest @ ..] if flag == "--python" && separator == "--" => {
+            (Some(PathBuf::from(python)), rest)
+        }
+        [separator, rest @ ..] if separator == "--" => (None, rest),
+        _ => (None, args),
+    };
+    let py = deployment::configured_python(Path::new(""), executable)?;
+    let status = py.deployment_client(rest)?;
+    let sys = py.module("sys")?;
+    for stream in ["stdout", "stderr"] {
+        sys.attr(stream)?.method("flush", &[])?;
+    }
+    Ok(status)
 }
 
 impl<'py> Session<'py> {

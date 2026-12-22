@@ -109,6 +109,9 @@ pub(super) fn authorize_at(
         if !rows.method("__contains__", &[&canonical])?.truth()? {
             return Err("merge_close_decision_unrecorded".into());
         }
+        if retired_decision(py, &rows, &canonical)? {
+            return Err("merge_close_decision_superseded".into());
+        }
         let granted = adapter.method("closes", &[&decision])?;
         for key in keys {
             if !granted.method("__contains__", &[&py.text(key)?])?.truth()? {
@@ -117,6 +120,18 @@ pub(super) fn authorize_at(
         }
         Ok(())
     })
+}
+
+/// Check retirement against the same protected rows used to resolve the grant.
+pub(in super::super) fn retired_decision<'py>(
+    py: &'py Python,
+    rows: &Object<'py>,
+    canonical: &Object<'py>,
+) -> Result<bool> {
+    py.module("plangraph.keeper.evidence_decisions")?
+        .method("superseded_map", &[rows])?
+        .method("__contains__", &[canonical])?
+        .truth()
 }
 
 /// Check the named grant again under the writer lock, before transaction entry.

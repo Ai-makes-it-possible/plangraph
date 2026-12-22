@@ -7,12 +7,15 @@ use super::{
 };
 use crate::keeper_policy::refresh_preview::deployment_graph::{unsatisfied, Requirements};
 use serde_json::Value;
+mod client;
 mod write;
 use std::{cell::RefCell, collections::BTreeSet};
 
 const FIELD: &str = "depends_on_deployed";
 const UNMET: &str = " AND NOT EXISTS (SELECT 1 FROM keeper_current_deployment d WHERE d.key=e.dst AND d.disposition='deployed')";
 static CLAIM: super::MethodDef = method(c"native_deployed_claim", claim);
+static FACTS: super::MethodDef = method(c"native_deployed_claim_facts", claim_facts);
+static ALERTS: super::MethodDef = method(c"native_deployed_alerts", alerts);
 static READY: super::MethodDef = keywords(c"native_deployed_ready", ready);
 static TRAIN: super::MethodDef = method(c"native_deployed_train", train);
 static CRITICAL: super::MethodDef = keywords(c"native_deployed_critical", critical_path);
@@ -25,6 +28,8 @@ static INSERT: super::MethodDef = method(c"native_deployed_insert", write::inser
 thread_local! {
     static READY_EDGES: RefCell<Requirements> = const { RefCell::new(Requirements::new()) };
 }
+
+pub(super) use client::install as install_client;
 
 /// Install native hooks at the existing eligibility and graph transaction boundaries.
 pub(super) fn install(py: &Python) -> Result<()> {
@@ -46,8 +51,10 @@ pub(super) fn install(py: &Python) -> Result<()> {
     for (class, name, method) in [
         (&workers, "_claim_train_for", &CLAIM),
         (&context, "_ready_items", &READY),
+        (&context, "_not_open_facts", &FACTS),
         (&read, "blocked", &BLOCKED),
         (&read, "critical_path", &CRITICAL),
+        (&read, "_alerts", &ALERTS),
         (&create, "_normalise_create", &NORMALISE),
         (&create, "_insert_item", &INSERT),
         (&create, "_edit", &EDIT),
@@ -123,6 +130,69 @@ unsafe extern "C" fn claim(original: Raw, args: Raw) -> Raw {
             return Ok(Some(py.module("builtins")?.attr("False")?));
         }
         original.forward_preserving_error(&args, || Ok(()))
+    })
+}
+
+/// Include unmet deployment targets in the existing claim refusal.
+unsafe extern "C" fn claim_facts(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
+            return Ok(None);
+        };
+        let key = get(py, &args.tuple_at(1)?, "key")?;
+        let mut facts = py.decode(&reply)?;
+        let edges = requirements(py, &args.tuple_at(0)?, true, Some(&key))?;
+        for target in unsatisfied(&edges, &py.decode(&key)?) {
+            if !facts.is_empty() {
+                facts.push_str("; ");
+            }
+            facts.push_str(&format!("dep {target} requires deployed"));
+        }
+        Ok(Some(py.text(&facts)?))
+    })
+}
+
+/// Count an open goal as stalled when its only ready items wait on deployment.
+unsafe extern "C" fn alerts(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
+            return Ok(None);
+        };
+        let store = args.tuple_at(0)?;
+        let edges = requirements(py, &store, true, None)?;
+        if edges.is_empty() || get(py, &reply, "stalled")?.truth()? {
+            return Ok(Some(reply));
+        }
+        let project = args.tuple_at(2)?;
+        let filter: Option<String> = project.decode_json()?;
+        let items = store.method("_all_items", &[])?;
+        let graph: Vec<Value> = items.decode_json()?;
+        let scoped = || {
+            graph.iter().filter(|row| {
+                filter
+                    .as_deref()
+                    .is_none_or(|name| row["project"].as_str() == Some(name))
+            })
+        };
+        let goal = scoped().any(|row| {
+            row["kind"] == "goal" && !matches!(row["state"].as_str(), Some("done" | "cancelled"))
+        });
+        let in_flight =
+            scoped().any(|row| matches!(row["state"].as_str(), Some("claimed" | "in_review")));
+        if goal && !in_flight {
+            let ready: Vec<Value> = py
+                .module("plangraph.views")?
+                .method("ready", &[&items, &project])?
+                .decode_json()?;
+            if ready.iter().all(|row| {
+                row["key"]
+                    .as_str()
+                    .is_some_and(|key| edges.contains_key(key))
+            }) {
+                put(py, &reply, "stalled", &py.module("builtins")?.attr("True")?)?;
+            }
+        }
+        Ok(Some(reply))
     })
 }
 

@@ -96,18 +96,55 @@ pub(super) unsafe extern "C" fn snapshot(original: Raw, args: Raw, kwargs: Raw) 
         }
         let store = args.tuple_at(0)?;
         let projections = projections(py, &store, None)?;
-        let requirements = super::super::deployment_graph::requirements(py, &store, false, None)?;
+        let filter = snapshot.method("get", &[&py.text("filter")?])?;
+        let projected = filter.truth()? && get(py, &filter, "fields")?.truth()?;
+        let requirements = if projected {
+            Default::default()
+        } else {
+            super::super::deployment_graph::requirements(py, &store, false, None)?
+        };
+        let selected_states: BTreeMap<String, String> = if projected {
+            #[derive(Deserialize)]
+            struct Key {
+                key: String,
+            }
+            let keys: Vec<_> = items
+                .decode_json::<Vec<Key>>()?
+                .into_iter()
+                .map(|row| row.key)
+                .collect();
+            select(
+                py,
+                &store,
+                "SELECT COALESCE(jsonb_object_agg(key,state), '{}'::jsonb)::text
+                 FROM items WHERE key IN (SELECT jsonb_array_elements_text(?::jsonb))",
+                &[&py.text(&serde_json::to_string(&keys).map_err(|error| error.to_string())?)?],
+            )?
+        } else {
+            BTreeMap::new()
+        };
         let mut counts = BTreeMap::<_, usize>::new();
         let item_count = items.method("__len__", &[])?.decode_json::<i64>()?;
         for i in 0..item_count {
             let row = items.method("__getitem__", &[&py.int(i as _)?])?;
             let key = py.decode(&get(py, &row, "key")?)?;
-            let fields = row.attr_or_none("get")?;
-            if !fields.call(&[&py.text("state")?], &[])?.truth()? {
-                continue;
-            }
-            let state = project_row(py, &row, projections.get(&key))?;
-            super::super::deployment_graph::project(py, &row, requirements.get(&key))?;
+            let projection = projections.get(&key);
+            let state = if projected {
+                let Some(state) = selected_states.get(&key) else {
+                    continue;
+                };
+                if state == "done"
+                    && projection.is_some_and(|entry| entry.disposition == "deployed")
+                {
+                    "deployed".to_owned()
+                } else {
+                    state.clone()
+                }
+            } else {
+                let state = project_row(py, &row, projection)?;
+                super::super::deployment_graph::project(py, &row, requirements.get(&key))?;
+                state
+            };
             *counts.entry(state).or_default() += 1;
         }
         let done = counts.get("done").copied().unwrap_or(0);
@@ -131,6 +168,34 @@ pub(super) unsafe extern "C" fn ready_data(original: Raw, args: Raw, kwargs: Raw
             return Ok(None);
         };
         let store = args.tuple_at(0)?;
+        let principal = args.tuple_at(1)?;
+        let none = py.module("builtins")?.attr("None")?;
+        let filter = |index, name| {
+            if unsafe { (py.0.tuple_size)(args.value) } > index {
+                return args.tuple_at(index);
+            }
+            if !kwargs.is_null() {
+                let name = py.text(name)?;
+                let value = unsafe { (py.0.dict_item)(kwargs, name.value) };
+                if !value.is_null() {
+                    unsafe { (py.0.incref)(value) };
+                    return py.object(value, "ready filter");
+                }
+            }
+            Ok(none.owned())
+        };
+        let project = filter(2, "project")?;
+        let owner = filter(4, "owner")?;
+        let scope = match py.decode(&principal.attr("role")?)?.as_str() {
+            "l1" | "worker" | "reviewer" => {
+                let projects: Option<Vec<String>> = principal.attr("projects")?.decode_json()?;
+                py.text(
+                    &serde_json::to_string(&projects.unwrap_or_default())
+                        .map_err(|error| error.to_string())?,
+                )?
+            }
+            _ => none,
+        };
         let requirements = super::super::deployment_graph::requirements(py, &store, false, None)?;
         for group in ["items", "needs_reconcile", "in_progress", "unknown"] {
             let rows = get(py, &reply, group)?;
@@ -143,22 +208,29 @@ pub(super) unsafe extern "C" fn ready_data(original: Raw, args: Raw, kwargs: Raw
                 }
             }
         }
-        let counts: Value = if installed(py, &store)? {
-            select(py, &store, "SELECT jsonb_build_object(
-                'done', total-deployed, 'deployed', deployed, 'completed', total)::text
-                FROM (SELECT count(*) total, count(*) FILTER (WHERE d.disposition='deployed') deployed
-                FROM items i LEFT JOIN keeper_current_deployment d USING (key)
-                WHERE i.state='done') counts", &[])?
+        let (join, deployed) = if installed(py, &store)? {
+            (
+                "LEFT JOIN keeper_current_deployment d USING (key)",
+                "count(*) FILTER (WHERE d.disposition='deployed')",
+            )
         } else {
-            select(
-                py,
-                &store,
-                "SELECT jsonb_build_object(
-                'done', count(*), 'deployed', 0, 'completed', count(*))::text
-                FROM items WHERE state='done'",
-                &[],
-            )?
+            ("", "0")
         };
+        let counts: Value = select(
+            py,
+            &store,
+            &format!(
+                "WITH scope AS (SELECT ?::text project, ?::text owner, ?::jsonb projects)
+             SELECT jsonb_build_object(
+                'done', total-deployed, 'deployed', deployed, 'completed', total)::text
+             FROM (SELECT count(*) total, {deployed} deployed
+               FROM items i {join} CROSS JOIN scope s WHERE i.state='done'
+               AND (s.project IS NULL OR i.project=s.project)
+               AND (s.owner IS NULL OR i.owner=s.owner)
+               AND (s.projects IS NULL OR jsonb_exists(s.projects, i.project))) counts"
+            ),
+            &[&project, &owner, &scope],
+        )?;
         put(py, &reply, "effective_counts", &py.json(&counts)?)?;
         Ok(Some(reply))
     })

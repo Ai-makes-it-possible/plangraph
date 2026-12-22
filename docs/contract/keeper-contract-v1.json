@@ -9,7 +9,6 @@
   "routes": [
     {"method": "GET", "path": "/v1/health", "roles": "none", "response": "Health"},
     {"method": "GET", "path": "/v1/whoami", "roles": "any", "response": "WhoAmI"},
-    {"method": "GET", "path": "/v1/undeployed", "roles": ["router", "system", "l1", "worker", "reviewer"], "response": "Undeployed"},
     {"method": "GET", "path": "/v1/ready", "roles": "any", "response": "Ready", "query": ["fmt", "project", "n", "all", "mine", "agent", "owner", "include_merged"], "text_default": true},
     {"method": "GET", "path": "/v1/close_pending", "roles": "any", "response": "ClosePending", "query": ["fmt", "project"]},
     {"method": "GET", "path": "/v1/show", "roles": "any", "response": "Show", "query": ["fmt", "key", "brief"], "text_default": true, "note": "also GET /v1/show/<key>; brief=1 returns Brief"},
@@ -53,6 +52,9 @@
     {"method": "POST", "path": "/v1/withdraw_review", "roles": ["router"], "request": "WithdrawBody", "response": "Withdraw"},
     {"method": "POST", "path": "/v1/reopen", "roles": ["router"], "request": "ReopenBody", "response": "Reopen"},
     {"method": "POST", "path": "/v1/set_kind", "roles": ["router"], "request": "SetKindBody", "response": "SetKind"}
+  ],
+  "native_routes": [
+    {"method": "GET", "path": "/v1/undeployed", "roles": ["router", "system", "l1", "worker", "reviewer"], "response": "Undeployed", "query": ["project", "host", "unit"]}
   ],
   "$defs": {
     "DeploymentState": {"type": "object", "properties": {"version": {"const": 1}, "disposition": {"enum": ["unknown", "nothing_to_deploy", "pending", "deployed"]}, "landing": {"type": "array"}, "duties": {"type": "array"}, "reason": {"type": ["string", "null"]}, "close_seq": {"type": "integer"}}, "required": ["version", "disposition", "landing", "duties"]},

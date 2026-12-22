@@ -3,12 +3,19 @@ use super::super as refresh;
 use std::{collections::BTreeMap, path::Path};
 
 /// Use the same configured interpreter for native administration as for the Keeper daemon.
-fn admin_python(config: &Path) -> refresh::Result<refresh::Python> {
+pub(super) fn admin_python(config: &Path) -> refresh::Result<refresh::Python> {
+    configured_python(config, None)
+}
+
+pub(in super::super) fn configured_python(
+    config: &Path,
+    executable: Option<std::path::PathBuf>,
+) -> refresh::Result<refresh::Python> {
     use refresh::{installation, Options, Python};
     let options = Options {
         project: String::new(),
         store: config.to_owned(),
-        python: None,
+        python: executable,
         cursors: Default::default(),
         retry_keys: Default::default(),
         full: false,
@@ -89,13 +96,20 @@ pub(crate) fn migrate(
         .module("plangraph.keeper.config")?
         .method("verifier_context", &[&cfg])?;
     let decisions = ctx.attr("decisions")?;
-    let fields: BTreeMap<String, String> = decisions
-        .method("fields", &[&py.text(decision)?])?
-        .decode_json()?;
-    let cell = fields
-        .get("decision")
-        .ok_or("migration GO must identify one protected decision")?;
-    crate::land::migration_declaration(cell, slug, pr, head, VERSION)?;
+    let decision = py.text(decision)?;
+    py.with(&decisions.method("snapshot", &[])?, |_| {
+        let rows = decisions.method("_rows_strict", &[])?;
+        let canonical = decisions.method("_canonical", &[&decision])?;
+        if refresh::daemon::named::retired_decision(&py, &rows, &canonical)? {
+            return Err("migration GO has been superseded or withdrawn".into());
+        }
+        let fields: BTreeMap<String, String> =
+            decisions.method("fields", &[&decision])?.decode_json()?;
+        let cell = fields
+            .get("decision")
+            .ok_or("migration GO must identify one protected decision")?;
+        crate::land::migration_declaration(cell, slug, pr, head, VERSION)
+    })?;
     let db = py.module("plangraph.keeper.db")?;
     let opts = cfg.attr("db_options")?;
     let pg = py.module("plangraph.keeper.db_pg")?;
@@ -118,22 +132,15 @@ pub(crate) fn migrate(
     )?;
     let runtime = pg.method("_connect", &[&runtime_dsn, &py.int(5000)?])?;
     let admin = pg.method("_connect", &[&dsn, &py.int(5000)?])?;
-    let a = py.decode(&admin.attr("info")?.attr("dbname")?)?;
-    let b = py.decode(&runtime.attr("info")?.attr("dbname")?)?;
-    let same_server = ["host", "port"].into_iter().all(|key| {
-        let get = |connection: &refresh::Object<'_>| {
-            connection
-                .attr("info")
-                .and_then(|info| info.attr(key))
-                .and_then(|value| py.decode(&value))
-        };
-        matches!((get(&admin), get(&runtime)), (Ok(a), Ok(b)) if a == b)
-    });
-    if a != b || !same_server {
-        return Err("migration and runtime connections name different databases".into());
+    let admin_info = admin.attr("info")?;
+    let runtime_info = runtime.attr("info")?;
+    for key in ["host", "port", "dbname"] {
+        if connection_field(&py, &admin_info, key)? != connection_field(&py, &runtime_info, key)? {
+            return Err("migration and runtime connections name different databases".into());
+        }
     }
-    let role = py.decode(&runtime.attr("info")?.attr("user")?)?;
-    if role == py.decode(&admin.attr("info")?.attr("user")?)? {
+    let role = connection_field(&py, &runtime_info, "user")?;
+    if role == connection_field(&py, &admin_info, "user")? {
         return Err("migration requires a separate DDL role".into());
     }
     let command = |sql: &str| admin.method("execute", &[&py.text(sql)?]);
@@ -209,10 +216,20 @@ pub(crate) fn migrate(
     result
 }
 
-/// Use the existing verified backup tool with libpq settings from the same DDL connection.
-fn backup_database(
-    py: &refresh::Python,
-    admin: &refresh::Object<'_>,
+/// Read libpq fields uniformly, including psycopg's integer port.
+fn connection_field<'py>(
+    py: &'py refresh::Python,
+    info: &refresh::Object<'py>,
+    field: &str,
+) -> refresh::Result<String> {
+    let value = info.attr(field)?;
+    py.decode(&py.module("builtins")?.method("str", &[&value])?)
+}
+
+/// Use the existing verified backup tool with settings from the same DDL connection.
+fn backup_database<'py>(
+    py: &'py refresh::Python,
+    admin: &refresh::Object<'py>,
     schema: &str,
     destination: &Path,
 ) -> refresh::Result<String> {
@@ -232,7 +249,7 @@ fn backup_database(
         ("PGDATABASE", "dbname"),
         ("PGPASSWORD", "password"),
     ] {
-        command.env(key, py.decode(&info.attr(attr)?)?);
+        command.env(key, connection_field(py, &info, attr)?);
     }
     command.env(
         "PGSSLMODE",

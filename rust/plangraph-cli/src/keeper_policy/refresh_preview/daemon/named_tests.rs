@@ -18,7 +18,7 @@ fn named_close_hold_requires_authority_for_exact_scope() {
     let decisions = home.path().join("decisions.md");
     fs::write(
         &decisions,
-        "| D-42 | fixture | Closes: demo:A demo:B |\n| D-43 | fixture | Closes: demo:C |\n",
+        "| D-41 | fixture | Closes: demo:A |\n| D-42 | fixture | Closes: demo:A demo:B |\n| D-43 | fixture | Closes: demo:C |\n| D-44 | fixture | withdraws D-41 |\n",
     )
     .unwrap();
     let adapter = py
@@ -43,6 +43,18 @@ fn named_close_hold_requires_authority_for_exact_scope() {
         )
     };
     assert!(verify(&["demo:A"], None).is_ok());
+    assert_eq!(
+        verify(&["demo:A"], Some("D-99")).unwrap_err(),
+        "merge_close_decision_unrecorded"
+    );
+    assert_eq!(
+        verify(&["demo:A"], Some("D-43")).unwrap_err(),
+        "merge_close_decision_scope_mismatch: demo:A"
+    );
+    assert_eq!(
+        verify(&["demo:A"], Some("D-41")).unwrap_err(),
+        "merge_close_decision_superseded"
+    );
     fs::create_dir_all(marker.parent().unwrap()).unwrap();
     symlink("absent", &marker).unwrap();
     for (keys, decision, expected) in [

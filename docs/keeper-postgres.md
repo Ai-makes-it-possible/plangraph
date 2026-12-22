@@ -282,6 +282,8 @@ plangraph keeper-restart --deployment-state --apply --go DECISION PR REPOSITORY 
 The migration checks the protected GO, verifies a fresh archive by restoring it
 to an isolated database, and checks the archive's event sequence against the
 quiesced Keeper. It installs the schema before requesting the native start.
+The shipped Keeper unit accepts the preceding schema during rollout. A follow-up
+pull request will require the new schema in the unit after the live migration.
 Retain the backup receipt and the preceding binary and unit. A failed startup
 leaves traffic stopped. Restore the verified archive, binary and unit under
 the recovery procedure before restoring traffic. Once the candidate accepts

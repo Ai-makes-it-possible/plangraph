@@ -83,6 +83,19 @@ pub(super) fn trailers(message: &str, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Return concrete units for which a deployment observation is possible.
+pub(crate) fn duty_units(family: &Family) -> impl Iterator<Item = &String> {
+    let absent = family.skip.as_deref().is_some_and(|reason| {
+        reason.starts_with("template unit:")
+            || reason.starts_with("not deployed:")
+            || reason == "no unit to enable"
+    });
+    family
+        .units
+        .iter()
+        .filter(move |unit| !absent && !crate::deploy_manifest::retired_unit(unit))
+}
+
 pub(crate) fn unit_family(entry: &UnitEntry) -> Family {
     let mut units: Vec<String> = entry
         .installed_enable_unit()

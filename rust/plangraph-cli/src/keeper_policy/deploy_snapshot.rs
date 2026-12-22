@@ -2,11 +2,12 @@
 pub(super) mod objects;
 pub(super) mod topology;
 
+use crate::land::deploy_derive::{duty_units, Index};
 use objects::{Change, Objects, Read};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
@@ -46,6 +47,7 @@ struct Scan<'a> {
     topology: Topology<'a>,
     tagged: BTreeMap<&'a str, Vec<&'a str>>,
     ranges: RefCell<RangeCache<'a>>,
+    deploy_index: OnceCell<Result<Index, String>>,
 }
 
 impl Request {
@@ -63,6 +65,7 @@ impl Request {
             topology: Topology::new(&self.history, &self.head, deadline)?,
             tagged: BTreeMap::new(),
             ranges: RefCell::default(),
+            deploy_index: OnceCell::new(),
         };
         for (sha, names) in &self.trailed {
             if self.history.contains_key(sha) {
@@ -185,7 +188,7 @@ impl<'a> Scan<'a> {
         let hosts = if explicit_hosts {
             BTreeMap::new()
         } else {
-            part_hosts(objects, &parts)?
+            self.part_hosts(objects, &parts)?
         };
         Ok(json!([[self.request.head, tagged, hosts], paths]))
     }
@@ -334,46 +337,38 @@ impl<'a> Scan<'a> {
         }
         Ok(false)
     }
-}
 
-/// Attach part host declarations only to units touched by that part's own landed diff.
-fn part_hosts(
-    objects: &mut Objects,
-    parts: &BTreeMap<&str, (&str, Paths)>,
-) -> Read<BTreeMap<String, BTreeSet<String>>> {
-    static UNIT: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^deploy/systemd/([^/]+\.(?:service|timer|socket|path))$").unwrap()
-    });
-    static BIN: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^rust/([^/]+)/src/(?:main\.rs|bin/([^/]+)\.rs)$").unwrap()
-    });
-    let mut per_unit = BTreeMap::<_, BTreeSet<_>>::new();
-    for (merge, (part, paths)) in parts {
-        let targets: BTreeSet<_> = paths
-            .iter()
-            .filter_map(|(status, path)| {
-                UNIT.captures(path).map(|m| m[1].to_owned()).or_else(|| {
-                    if *status != 'A' {
-                        return None;
+    /// Attach a part's declared hosts to the concrete units identified by its landed diff.
+    fn part_hosts(
+        &self,
+        objects: &mut Objects,
+        parts: &BTreeMap<&str, (&str, Paths)>,
+    ) -> Read<BTreeMap<String, BTreeSet<String>>> {
+        let mut per_unit = BTreeMap::<_, BTreeSet<_>>::new();
+        for (merge, (part, paths)) in parts {
+            let mut hosts = objects.deployment_hosts(merge)?;
+            if hosts.is_empty() {
+                hosts = objects.deployment_hosts(part)?;
+            }
+            if hosts.is_empty() {
+                continue;
+            }
+            let index = self
+                .deploy_index
+                .get_or_init(|| Index::at(&self.request.repo, &self.request.head))
+                .as_ref()
+                .map_err(|_| "cannot derive deployment scope from the pinned manifest")?;
+            for (status, path) in paths {
+                for family in index.families_for(status.encode_utf8(&mut [0; 4]), path) {
+                    for target in duty_units(&family) {
+                        per_unit
+                            .entry(target.clone())
+                            .or_default()
+                            .extend(hosts.iter().cloned());
                     }
-                    let m = BIN.captures(path)?;
-                    Some(format!("bin:{}", m.get(2).or_else(|| m.get(1))?.as_str()))
-                })
-            })
-            .collect();
-        if targets.is_empty() {
-            continue;
+                }
+            }
         }
-        let mut hosts = objects.deployment_hosts(merge)?;
-        if hosts.is_empty() {
-            hosts = objects.deployment_hosts(part)?;
-        }
-        for target in targets {
-            per_unit
-                .entry(target)
-                .or_default()
-                .extend(hosts.iter().cloned());
-        }
+        Ok(per_unit)
     }
-    Ok(per_unit)
 }

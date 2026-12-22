@@ -41,7 +41,7 @@ fn undeployed_view_uses_scoped_obligations() {
 /// Apply scope before filtering and count each outstanding key once.
 #[cfg(unix)]
 #[test]
-fn scoped_obligations_exclude_unknown_and_no_install_and_report_holds() {
+fn undeployed_view_uses_scoped_obligations_sql() {
     use pg_worker_core::test_postgres::{self, Fixture};
     use plangraph_cli::keeper_deployment_schema::OUTSTANDING;
     use postgres::{Client, NoTls};

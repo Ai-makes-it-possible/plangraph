@@ -6,9 +6,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "deployment/native.rs"]
+mod native;
+
 /// Seed minimal legacy relations so the additive DDL and write fence run in PostgreSQL.
 #[test]
-fn deployed_edge_gates_ready_and_claim() {
+fn deployed_edge_gates_ready_and_claim_database_fence() {
     let python = super::test_python::command();
     let path = python
         .get_envs()

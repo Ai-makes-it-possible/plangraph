@@ -87,6 +87,13 @@ impl Deployment {
 /// Read internal Keeper facts on stdin and return the JSON policy result.
 pub fn run(args: &[String]) -> i32 {
     #[cfg(unix)]
+    if args.first().is_some_and(|action| action == "client") {
+        return refresh_preview::client(&args[1..]).unwrap_or_else(|error| {
+            eprintln!("keeper client: {error}");
+            1
+        });
+    }
+    #[cfg(unix)]
     if args
         .first()
         .is_some_and(|action| action == "serve-merge-refresh")

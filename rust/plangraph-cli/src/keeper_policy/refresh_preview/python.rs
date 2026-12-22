@@ -111,6 +111,7 @@ python_api! {
     restore_error: "PyErr_Restore" => unsafe extern "C" fn(Raw, Raw, Raw),
     normalize_error: "PyErr_NormalizeException" => unsafe extern "C" fn(*mut Raw, *mut Raw, *mut Raw),
     display_error: "PyErr_Display" => unsafe extern "C" fn(Raw, Raw, Raw),
+    print_exception: "PyErr_PrintEx" => unsafe extern "C" fn(c_int),
     set_trace: "PyEval_SetTrace" => unsafe extern "C" fn(Option<TraceFn>, Raw),
     frame_code: "PyFrame_GetCode" => unsafe extern "C" fn(Raw) -> Raw,
     tuple_item: "PyTuple_GetItem" => unsafe extern "C" fn(Raw, isize) -> Raw,
