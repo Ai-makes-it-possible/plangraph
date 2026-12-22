@@ -182,9 +182,9 @@ record can count only when the caller has requested head-based evidence.
 `in_progress` rows with open PRs, `unknown` rows, `spec_blocked` lanes and `spec_notices`.
 HTTP text gives spec blockers and notices their own lines. Missing, incomplete, malformed,
 legacy and unavailable packets keep ordinary eligibility. `-n` caps ready rows after filtering.
-Open definition updates materialize verified required edges and report packet
-notices in the reply. Writer-start admission owns spec confirmation. See [prerequisite drift](spec-tools.md#report-prerequisite-drift) for
-migration evidence. `ready --needs-reconcile` selects reconciliation rows.
+Open definition updates materialize verified edges and return packet notices. An in-flight
+request keeps its observation when the Git ref advances. Writer-start admission owns spec
+confirmation. See [prerequisite drift](spec-tools.md#report-prerequisite-drift) and `ready --needs-reconcile`.
 Untouched age, superseded-premise context and [spec landings](specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md#decision-sources) remain informational, matching claim.
 Merged trailers, branch topology and open PR heads share a per-repository cached
 index (10 seconds), refreshed from origin. All candidate rows are checked;

@@ -216,7 +216,7 @@ impl Python {
         self.bind_spec_prerequisites(&store)?;
         assert_eq!(descriptor()?.value, installed.value);
 
-        definitions::check_holder_dependencies(self, &store)?;
+        definitions::check_definition_and_store_holder_rules(self, &store)?;
         definitions::check_edit_keys(self, &store)?;
         readiness::check_ready_races(self, namespace)?;
         let view = namespace.call(&[], &[])?;

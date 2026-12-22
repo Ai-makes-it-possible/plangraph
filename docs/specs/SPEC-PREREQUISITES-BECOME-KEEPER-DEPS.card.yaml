@@ -67,6 +67,7 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/preflight.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness/tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness/tests/benchmark.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/request_rss.rs",
         "rust/plangraph-cli/tests/spec_tools.rs",
         "rust/plangraph-cli/tests/keeper_merge_refresh.rs",

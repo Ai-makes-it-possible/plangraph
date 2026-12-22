@@ -24,6 +24,7 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/d
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness.rs	write	yes	E3 B3	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/preflight.rs	write	yes	E2 B2 E3 B3 X3	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness/tests.rs	write	yes	E2 B2 E3 B3 X3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness/tests/benchmark.rs	write	yes	E3 B3 X3	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/request_rss.rs	write	yes	E2 B2 E3 B3 X3	changed
 rust/plangraph-cli/tests/spec_tools.rs	write	yes	E1 B1 X1 E4 B4 X4 E5 B5 X5	changed
 rust/plangraph-cli/tests/keeper_merge_refresh.rs	write	yes	E2 E3 B2 B3	changed

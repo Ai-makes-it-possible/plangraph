@@ -45,9 +45,12 @@ pub(super) fn authorize_edit<'py>(
         && check(store, "_may_manage", &[principal, &project])?)
 }
 
-/// Exercise the actual Store's holder validation without a database.
+/// Check non-authoritative policies and the Store's ordinary holder rules.
 #[cfg(test)]
-pub(in super::super) fn check_holder_dependencies(py: &Python, store: &Object<'_>) -> Result<()> {
+pub(in super::super) fn check_definition_and_store_holder_rules(
+    py: &Python,
+    store: &Object<'_>,
+) -> Result<()> {
     use serde_json::json;
 
     for policy in [

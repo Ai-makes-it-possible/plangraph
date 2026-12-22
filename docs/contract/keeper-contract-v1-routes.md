@@ -144,17 +144,18 @@ description is missing. Successful lane definitions can also return
 `403` (project scope, cross-project dependency, tier), `409 conflict|locked`
 (key exists). Atomic: any failure creates nothing.
 
-Native definition creates and edits union canonical item prerequisites from
-the verified spec into `depends_on`. Edits preserve caller edges and use
+Native definition creates and edits of open lanes union canonical item prerequisites
+from the verified spec into `depends_on`. Edits preserve caller edges and use
 the same rule in `apply_ops`. Removing a mandatory edge returns a validation
 refusal such as `demo:WORK: cannot remove mandatory spec prerequisite
-demo:PREDECESSOR`. A changed policy ref returns a retryable conflict.
-Legacy packets use the ordinary definition rules. A malformed declared packet
-or an unavailable preflight observation refuses the affected definition as `bad_state`.
+demo:PREDECESSOR`. A ref advance leaves the in-flight observation in effect.
+The next request reads the new tip. Missing, incomplete, malformed, legacy and
+unavailable packets use ordinary definition rules and add `spec_notices` on success.
 
 Set `check: true` in the object body to validate a create batch with the same
-authorisation and graph checks. Success returns `{checked:[keys]}`. Independent
-row errors are reported together. A check does not create definitions, events,
+authorisation and graph checks. Success returns `{checked:[keys]}` and any
+`spec_notices`. Independent row errors are reported together. A check does
+not create definitions, events,
 or write receipts. The check is a preview of the current graph, so a later
 create runs the validators again.
 

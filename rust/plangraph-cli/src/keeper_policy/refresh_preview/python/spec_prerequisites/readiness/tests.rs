@@ -1,3 +1,5 @@
+mod benchmark;
+
 use super::*;
 
 /// Exercise the ready callback when candidates change or ranking advances the ref.
@@ -47,9 +49,13 @@ pub(in super::super) fn check_ready_races(py: &Python, namespace: &Object<'_>) -
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     };
     git(&["init", "-qb", "main"]);
-    git(&["commit", "--allow-empty", "-qm", "first"]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    held_packet(root.path())?;
+    git(&["add", "docs"]);
+    git(&["commit", "-qm", "hold"]);
     let first = git(&["rev-parse", "HEAD"]);
-    git(&["commit", "--allow-empty", "-qm", "second"]);
+    git(&["rm", "-q", "docs/specs/LANE.card.yaml"]);
+    git(&["commit", "-qm", "incomplete packet"]);
     let second = git(&["rev-parse", "HEAD"]);
     git(&["update-ref", "refs/heads/main", &first]);
 
@@ -96,7 +102,11 @@ pub(in super::super) fn check_ready_races(py: &Python, namespace: &Object<'_>) -
             )?;
         }
         let store = namespace.call(&[], &[("_adapter", &adapter.attr("get")?), ("conn", &conn)])?;
-        let update = advance_ref.then(|| (root.path().join(".git/refs/heads/main"), &second));
+        let update = advance_ref.then(|| {
+            let path = root.path().join(".git/refs/heads/main");
+            std::fs::write(&path, format!("{first}\n")).unwrap();
+            (path, &second)
+        });
         let ranked = builtins.method("iter", &[&py.json(&rankings)?])?;
         let original = py.scoped_callable(&RANK, &py.arguments(&[&ranked, &py.json(&update)?])?)?;
         let group = py.scoped_callable(&GROUPS, &py.arguments(&[&original, &signature])?)?;
@@ -113,15 +123,37 @@ pub(in super::super) fn check_ready_races(py: &Python, namespace: &Object<'_>) -
     };
     let initial = json!({"items":[row]});
     let late = run(false, false, &[initial.clone(), initial.clone()])?.unwrap();
+    let absent = json!({"items":[row],"spec_blocked":[],"spec_notices":[{"key":"demo:LANE","code":"needs_spec"}]});
+    assert_eq!(late, absent);
     let moved = run(true, true, std::slice::from_ref(&initial))?.unwrap();
-    let unavailable = json!({"items":[row],"spec_blocked":[],"spec_notices":[{"key":"demo:LANE","code":"spec_preflight_unavailable"}]});
+    let held = json!([{"key":"demo:LANE","reasons":[{"code":"held_at_dispatch"}]}]);
     assert_eq!(
-        (late, moved),
-        (
-            json!({"items":[row],"spec_blocked":[],"spec_notices":[{"key":"demo:LANE","code":"needs_spec"}]}),
-            json!({"items":[row],"spec_blocked":[],"spec_notices":[{"key":"demo:LANE","code":"needs_spec"}]})
-        )
+        moved,
+        json!({"items":[],"spec_blocked":held,"spec_notices":[]})
     );
+    assert_eq!(
+        run(true, false, std::slice::from_ref(&initial))?.unwrap(),
+        absent
+    );
+
+    let mut additional = row.clone();
+    additional["key"] = json!("demo:ANOTHER");
+    let both = json!({"items":[row,additional]});
+    let retried = run(true, true, &[both.clone(), both.clone()])?.unwrap();
+    assert_eq!(retried["spec_blocked"], held);
+    assert_eq!(retried["items"], json!([additional]));
+    assert_eq!(
+        retried["spec_notices"],
+        json!([{"key":"demo:ANOTHER","code":"needs_spec"}])
+    );
+    let null_kind = json!({"key":"demo:LANE","kind":null});
+    let null_rank = json!({"items":[null_kind]});
+    assert_eq!(
+        run(true, true, &[null_rank])?.unwrap(),
+        json!({"items":[null_kind],"spec_blocked":[],"spec_notices":[]})
+    );
+
+    let unavailable = json!({"items":[row],"spec_blocked":[],"spec_notices":[{"key":"demo:LANE","code":"spec_preflight_unavailable"}]});
     let stale = py.arguments(&[
         &clock,
         &py.json(&json!({"ref":"refs/heads/main","origin_stale":true}))?,
@@ -131,20 +163,44 @@ pub(in super::super) fn check_ready_races(py: &Python, namespace: &Object<'_>) -
         run(true, false, std::slice::from_ref(&initial))?.unwrap(),
         unavailable
     );
-    let mut additional = row;
-    additional["key"] = json!("demo:ANOTHER");
-    let conflict = run(
-        false,
-        false,
-        &[
-            initial.clone(),
-            json!({"items":[initial["items"][0], additional]}),
-        ],
-    )?;
+    let conflict = run(false, false, &[initial, both])?;
     assert_eq!(
         conflict,
         Err("conflict: ready candidates changed during spec preflight; retry ready".into())
     );
+    Ok(())
+}
+
+/// Author a digest-correct held packet before the fixture moves the ref.
+fn held_packet(root: &std::path::Path) -> Result<()> {
+    use crate::runner::download::sha256_bytes;
+    let binary = std::env::var_os("PG_KEEPER_POLICY_BIN").ok_or("missing fixture policy binary")?;
+    let plan = "items: [{id: LANE, title: Fixture, evidence_after_deploy: fixture, files: [src/lib.rs], checks: [{test: 'cargo target fixture::sample', entry: src/lib.rs, result: Sample, command: sample}]}]\n";
+    std::fs::write(root.join("plan.yaml"), plan).unwrap();
+    let mut command = std::process::Command::new(binary);
+    pg_worker_core::git_test_support::configure(&mut command, root);
+    let output = command
+        .env("PLANGRAPH_ENV_FILE", root.join("fixture.env"))
+        .args(["spec", "start", "demo:LANE", ".", "plan.yaml"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let card_path = root.join("docs/specs/LANE.card.yaml");
+    let prose_path = root.join("docs/specs/LANE.md");
+    let original = std::fs::read(&card_path).unwrap();
+    let mut card: Value = serde_json::from_slice(&original).unwrap();
+    card["prerequisites"][0]["value"] = json!(true);
+    let card = card.to_string();
+    let prose = std::fs::read_to_string(&prose_path)
+        .unwrap()
+        .replace("Held at dispatch false", "Held at dispatch true")
+        .replace(&sha256_bytes(&original), &sha256_bytes(card.as_bytes()));
+    std::fs::write(card_path, card).unwrap();
+    std::fs::write(prose_path, prose).unwrap();
     Ok(())
 }
 
@@ -184,177 +240,4 @@ fn fixture_graph(py: &Python) -> Result<Object<'_>> {
         "CREATE TABLE items(key TEXT PRIMARY KEY, project TEXT, state TEXT, kind TEXT, owner TEXT)"
     )?])?;
     Ok(conn)
-}
-
-/// Compare the original grouping method and the installed callback on the same 6,000 rows.
-#[test]
-fn benchmark_ready_packet_projection() {
-    use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_with;
-    let Some(output) = std::env::var_os("PLANGRAPH_TEST_READY_BENCH_OUTPUT") else {
-        return;
-    };
-    let Some(py) = interpreter_with(module_path!(), "benchmark_ready_packet_projection", |_| {})
-    else {
-        return;
-    };
-    std::fs::write(output, run_benchmark(&py).unwrap()).unwrap();
-}
-
-/// Use the original groups and a fixed ranking over a populated SQL projection.
-fn run_benchmark(py: &Python) -> Result<String> {
-    use crate::keeper_policy::refresh_preview::python::batch::invoke;
-    const ITEMS: usize = 6_000;
-    const READY: usize = 425;
-    const SAMPLES: usize = 9;
-
-    /// Rebuild the fixture ranking from the same 6,000 source rows for each call.
-    unsafe extern "C" fn fixture_rank(payload: Raw, args: Raw, _kwargs: Raw) -> Raw {
-        invoke(payload, args, |py, payload, _| {
-            let graph = py.module("copy")?.method("deepcopy", &[&payload])?;
-            let slice = py
-                .module("builtins")?
-                .method("slice", &[&py.int(READY as _)?])?;
-            Ok(Some(graph.method("__getitem__", &[&slice])?))
-        })
-    }
-    static RANK: MethodDef = kw_method(c"fixture_ready_rank", fixture_rank);
-    let conn = fixture_graph(py)?;
-    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .map_err(|err| err.to_string())?;
-    let fixture = tempfile::tempdir().map_err(|err| err.to_string())?;
-    let repo = fixture.path().join("specs");
-    let cloned = pg_worker_core::git_test_support::command(fixture.path())
-        .args(["clone", "--shared", "--no-checkout", "--quiet"])
-        .arg(checkout)
-        .arg(&repo)
-        .output()
-        .map_err(|err| err.to_string())?;
-    assert!(
-        cloned.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cloned.stderr)
-    );
-    let listed = pg_worker_core::git_test_support::command(&repo)
-        .args(["ls-tree", "--name-only", "HEAD:docs/specs"])
-        .output()
-        .map_err(|err| err.to_string())?;
-    assert!(
-        listed.status.success(),
-        "fixture lists specs from the checkout"
-    );
-    let paths = String::from_utf8(listed.stdout).map_err(|err| err.to_string())?;
-    let real_specs: Vec<_> = paths
-        .lines()
-        .filter_map(|name| name.strip_suffix(".md"))
-        .take(324)
-        .collect();
-    let rows: Vec<_> = (0..ITEMS)
-        .map(|index| {
-            let (key, project) = real_specs.get(index).map_or_else(
-                || (format!("demo:LANE-{index:04}"), "demo"),
-                |stem| (format!("plangraph:{stem}"), "plangraph"),
-            );
-            json!({
-                "key": key,
-                "state": if index < READY {"open"} else {"done"},
-                "project":project, "kind":"lane", "owner":"fixture",
-                "depends_on": [], "evidence_kinds": [],
-                "description":"Fixture description for a Keeper lane.",
-                "title":"Fixture lane", "priority":10, "epoch":1, "round":0,
-                "context":{"work_exists":{"commits":[],"prs":[]},"stale":null},
-                "ready_status":"ready", "merged_on_default":false
-            })
-        })
-        .collect();
-    let params: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            json!([
-                row["key"],
-                row["project"],
-                row["state"],
-                row["kind"],
-                row["owner"]
-            ])
-        })
-        .collect();
-    conn.method(
-        "executemany",
-        &[
-            &py.text("INSERT INTO items VALUES (?,?,?,?,?)")?,
-            &py.json(&params)?,
-        ],
-    )?;
-    let adapter = py.dict()?;
-    let git = py
-        .module("plangraph.keeper.evidence_git")?
-        .attr("GitAdapter")?
-        .call(
-            &[&py.json(&json!({"plangraph":{"path":repo,"ref":"HEAD"}}))?],
-            &[],
-        )?;
-    let cache = py.dict()?;
-    let key = py.arguments(&[&py.json(&repo)?, &py.text("HEAD")?])?;
-    let cached = py.arguments(&[
-        &py.module("time")?.method("monotonic", &[])?,
-        &py.json(&json!({"ref":"HEAD","origin_stale":false}))?,
-    ])?;
-    cache.method("__setitem__", &[&key, &cached])?;
-    git.set("_context_work_index", &cache)?;
-    adapter.method("__setitem__", &[&py.text("git")?, &git])?;
-    let namespace = py.module("types")?.attr("SimpleNamespace")?;
-    let graph = py.json(&rows)?;
-    let store = namespace.call(
-        &[],
-        &[
-            ("conn", &conn),
-            ("_adapter", &adapter.attr("get")?),
-            ("_ready_items", &py.scoped_callable(&RANK, &graph)?),
-        ],
-    )?;
-    let original = py
-        .module("plangraph.keeper.store_context")?
-        .attr("ContextMixin")?
-        .attr("_ready_groups")?;
-    let signature = py.module("inspect")?.method("signature", &[&original])?;
-    let wrapped = py.scoped_callable(&GROUPS, &py.arguments(&[&original, &signature])?)?;
-    let args = [
-        &store,
-        &py.module("builtins")?.attr("None")?,
-        &py.module("builtins")?.attr("None")?,
-    ];
-    let first = original.call(&args, &[])?;
-    let second = wrapped.call(&args, &[])?;
-    let first_items = lookup(py, &first, "items")?;
-    let second_items = lookup(py, &second, "items")?;
-    assert_eq!(
-        first_items.decode_json::<Vec<Value>>()?,
-        second_items.decode_json::<Vec<Value>>()?
-    );
-    let notices = lookup(py, &second, "spec_notices")?.decode_json::<Vec<Value>>()?;
-    assert!(notices
-        .iter()
-        .any(|notice| notice["code"] == "legacy_classification_needed"));
-    assert!(notices.iter().any(|notice| notice["code"] == "needs_spec"));
-
-    let encode = py.module("json")?.attr("dumps")?;
-    let mut samples = [[0_u128; 2]; SAMPLES];
-    for (index, sample) in samples.iter_mut().enumerate() {
-        for arm in [index % 2, 1 - index % 2] {
-            let entry = if arm == 0 { &original } else { &wrapped };
-            let start = Instant::now();
-            encode.call(&[&entry.call(&args, &[])?], &[])?;
-            sample[arm] = start.elapsed().as_micros();
-        }
-    }
-    let mut baseline: Vec<_> = samples.iter().map(|sample| sample[0]).collect();
-    let mut revised: Vec<_> = samples.iter().map(|sample| sample[1]).collect();
-    baseline.sort_unstable();
-    revised.sort_unstable();
-    Ok(format!(
-        "ready fixture items={ITEMS} lanes={READY} packet_stems={} samples={SAMPLES} main_median_us={} revised_median_us={} raw_us={samples:?}\n",
-        real_specs.len(), baseline[SAMPLES / 2], revised[SAMPLES / 2]
-    ))
 }

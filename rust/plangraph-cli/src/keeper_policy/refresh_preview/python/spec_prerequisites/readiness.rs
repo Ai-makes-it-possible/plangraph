@@ -3,7 +3,7 @@
 use super::definitions::qualified;
 use super::{
     callback, kw_method, lookup, prepare_before, refuse, resolve, Bound, MethodDef, Object, Policy,
-    Python, Raw, Result, PREFLIGHT_BUDGET,
+    Prepared, Python, Raw, Result, PREFLIGHT_BUDGET,
 };
 use serde_json::{json, Value};
 use std::{
@@ -30,20 +30,23 @@ unsafe extern "C" fn groups(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         let mut keys = candidate_keys(py, &store, project.as_deref(), owner.as_deref())?;
         let deadline = Instant::now() + PREFLIGHT_BUDGET;
         let mut retried = false;
-        let (prepared, base, items) = loop {
-            let prepared = prepare_before(py, &store, &keys, deadline)?;
+        let mut prepared = Prepared::default();
+        let (base, items) = loop {
+            prepared
+                .policies
+                .append(&mut prepare_before(py, &store, &keys, deadline)?.policies);
             let Some(base) = call.forward()? else {
                 return Ok(None);
             };
             let ranked = lookup(py, &base, "items")?;
-            let items = ranked_items(py, &ranked)?;
+            let items = ranked_items(py, &ranked, &none)?;
             let missing: Vec<_> = items
                 .iter()
                 .filter_map(|(_, key)| key.as_ref())
                 .filter(|key| !prepared.policies.contains_key(*key))
                 .collect();
             if missing.is_empty() || Instant::now() >= deadline {
-                break (prepared, base, items);
+                break (base, items);
             }
             // A writer can expose more lanes while preflight has released the lock.
             if retried {
@@ -53,7 +56,8 @@ unsafe extern "C" fn groups(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
                     "ready candidates changed during spec preflight; retry ready",
                 );
             }
-            keys.extend(missing.into_iter().cloned());
+            // Extend the observation for new keys without rereading the first pass.
+            keys = missing.into_iter().cloned().collect();
             retried = true;
         };
         let mut states = None;
@@ -243,15 +247,14 @@ fn collect_column<T: serde::de::DeserializeOwned>(
 fn ranked_items<'py>(
     py: &'py Python,
     rows: &Object<'py>,
+    none: &Object<'py>,
 ) -> Result<Vec<(Object<'py>, Option<String>)>> {
     let len = rows.method("__len__", &[])?.decode_json::<i64>()?;
     let get = rows.attr("__getitem__")?;
-    let lane = py.text("lane")?;
     let mut ranked = Vec::with_capacity(len as usize);
     for i in 0..len {
         let row = get.call(&[&py.int(i)?], &[])?;
-        let kind = lookup(py, &row, "kind")?;
-        let key = if kind.method("__eq__", &[&lane])?.truth()? {
+        let key = if optional_text(py, &row, "kind", none)?.as_deref() == Some("lane") {
             Some(py.decode(&lookup(py, &row, "key")?)?)
         } else {
             None

@@ -102,6 +102,8 @@ report missing or incomplete packets as `needs_spec` and malformed packets as
 Only verified declarations can block ready. A separate writer-start requirement waits
 for a report with zero active legacy lanes. Measure the live request cost with
 `spec_preflight_ms` on Keeper's `request_timing` record when timing is enabled.
+Ready records are logged. Create and edit records can be omitted when lock wait
+plus hold is under 250 ms, even if preflight itself was slow.
 
 Point `PG_URL` and `PG_TOKEN_FILE` at the scratch Keeper for the ready comparison.
 Run the same query before and after switching the serving build.

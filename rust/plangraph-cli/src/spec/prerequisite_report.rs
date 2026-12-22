@@ -1,6 +1,9 @@
 //! Join a reproducible spec inventory to a complete Keeper export without writing.
 
-use super::{prerequisite_git::Inventory, prerequisites::Prerequisites};
+use super::{
+    prerequisite_git::{link_mismatch, Inventory},
+    prerequisites::Prerequisites,
+};
 use pg_worker_core::run::record::valid_item_key as valid_key;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -110,14 +113,10 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
         if item.is_none() {
             findings.push(json!({"key": key, "path": path, "reason": "orphan_packet"}));
         }
-        if let Some(item) = item {
-            if item
-                .design_ref
-                .as_ref()
-                .is_some_and(|link| !link.is_empty() && link != &path)
-            {
-                findings.push(json!({"key": key, "path": path, "reason": "unverified_packet"}));
-            }
+        if requirements.is_some()
+            && item.is_some_and(|item| link_mismatch(&key, item.design_ref.as_deref()))
+        {
+            findings.push(json!({"key": key, "path": path, "reason": "unverified_packet"}));
         }
         match requirements {
             Some(req) => findings.extend(requirements_report(

@@ -188,7 +188,7 @@ fn definition_materializes_spec_edges() {
     let snapshot = keeper.snapshot();
     assert_eq!(
         row(&snapshot, "demo:EDIT")["depends_on"],
-        json!(["demo:DEP", "demo:MANUAL"])
+        json!(["demo:MANUAL"])
     );
     assert!(row(&snapshot, "demo:EDIT")["epoch"].as_u64().unwrap() > claim_epoch);
 

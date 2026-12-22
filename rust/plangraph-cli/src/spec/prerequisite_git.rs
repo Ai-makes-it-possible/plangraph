@@ -92,7 +92,9 @@ impl Inventory {
                             safe_stem(stem).then_some((slot, stem))
                         })
                     {
-                        let blob = matches!(entry.mode().value(), 0o100644 | 0o100755)
+                        let blob = entry
+                            .mode()
+                            .is_blob()
                             .then(|| entry.object_id().to_string());
                         paths.entry(stem.to_owned()).or_default()[slot] =
                             Some(blob.unwrap_or_default());
@@ -211,18 +213,19 @@ pub(crate) fn observe(key: &str, inventory: &Inventory) -> Policy {
 
 /// Bind a spec-backed lane to its own packet, leaving unrelated design references alone.
 pub(crate) fn bind(key: &str, design_ref: Option<&str>, policy: &Policy) -> Policy {
-    if !matches!(policy, Policy::Verified(_)) {
-        return policy.clone();
+    if matches!(policy, Policy::Verified(_)) && link_mismatch(key, design_ref) {
+        Policy::Unverified
+    } else {
+        policy.clone()
     }
-    let Some(path) = design_ref.filter(|path| !path.is_empty()) else {
-        return policy.clone();
-    };
-    if path.starts_with(PREFIX)
-        && key_parts(key).is_ok_and(|(_, stem)| path != format!("{PREFIX}{stem}.md"))
-    {
-        return Policy::Unverified;
-    }
-    policy.clone()
+}
+
+/// Only an explicit link to another packet disagrees with the canonical item.
+pub(super) fn link_mismatch(key: &str, design_ref: Option<&str>) -> bool {
+    design_ref.is_some_and(|path| {
+        path.starts_with(PREFIX)
+            && key_parts(key).is_ok_and(|(_, stem)| path != format!("{PREFIX}{stem}.md"))
+    })
 }
 
 /// Open only the registered repository and use its own object database.

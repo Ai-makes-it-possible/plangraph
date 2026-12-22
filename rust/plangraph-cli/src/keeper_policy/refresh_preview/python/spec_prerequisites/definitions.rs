@@ -8,7 +8,7 @@ use super::{
     Prepared, Python, Raw, Result, PRELOCK,
 };
 #[cfg(test)]
-pub(super) use edges::check_holder_dependencies;
+pub(super) use edges::check_definition_and_store_holder_rules;
 pub(super) use edges::qualified;
 use edges::{authorize_edit, derived_access, required, EDIT_OP, REMOVE_OP};
 use serde_json::{json, Value};

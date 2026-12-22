@@ -201,6 +201,14 @@ fn prerequisites_report_lists_spec_keeper_drift() {
     ];
     assert_eq!(observed(&snapshot, 1), expected);
     assert_eq!(observed(&snapshot, 1), expected);
+    let mut shared_link = snapshot.clone();
+    shared_link["snapshot"]["items"][0]["design_ref"] = json!("docs/design.md");
+    let without_mismatch: Vec<_> = expected
+        .iter()
+        .filter(|finding| finding["reason"] != "unverified_packet")
+        .cloned()
+        .collect();
+    assert_eq!(observed(&shared_link, 1), without_mismatch);
     snapshot["snapshot"]["head_seq"] = json!(41);
     snapshot["snapshot"]["items"][0]["depends_on"] = json!(["demo:ONE", "demo:TWO"]);
     let corrected: Vec<_> = expected
