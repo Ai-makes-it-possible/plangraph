@@ -240,6 +240,8 @@ after the review and outside `--base`. For a two-parent merge, it counts changes
 relative to Git's automatic remerge, so a clean merge of main adds zero lines.
 Binary changes, submodule changes, and merges with more than two parents in the
 fix tail require a fresh review because the gate cannot measure them in lines.
+`plangraph pull-requests` asks this gate for one reviewer family outside the writers, with the same 300-line limit, to
+name the reason a pull request waits; it accepts and lands nothing.
 The command exits 0 on pass, 1 on refusal, and 2 on usage or Git errors.
 The `REVIEW-GATE` result line identifies the candidate and gives the verdict
 and its reason.

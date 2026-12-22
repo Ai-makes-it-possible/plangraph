@@ -157,7 +157,7 @@ describe("times with an offset", () => {
   test("are ordered by the moment, not by their text", () => {
     const early = "2030-01-02T11:00:00+03:00"
     const late = "2030-01-02T09:00:00Z"
-    const pull = (number: number, openedAt: string | null) => ({ number, title: "", url: null, author: null, items: [], openedAt, updatedAt: null, waitsFor: "draft" as const, detail: null, queuePosition: null })
+    const pull = (number: number, openedAt: string | null) => ({ number, title: "", url: null, author: null, items: [], openedAt, updatedAt: null, waitsFor: "draft" as const, detail: null, queuePosition: null, itemsIncomplete: false })
     expect(groupPulls([pull(1, null), pull(2, late), pull(3, early)])[0]!.pulls.map((p) => p.number)).toEqual([3, 2, 1])
     const changed = items([item("A", { updated_at: early }), item("B", { updated_at: late }), item("C")])
     expect(listOrder(changed).map((i) => i.id)).toEqual(["B", "A", "C"])
