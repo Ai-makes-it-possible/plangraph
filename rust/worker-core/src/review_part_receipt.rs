@@ -14,7 +14,7 @@ pub fn compact_receipt(group: &Value) -> Value {
             Some(AnswerDecision::GuardFailure) => "PASS",
             None => "NOREVIEW",
         };
-        serde_json::json!({
+        let mut compact = serde_json::json!({
             "run_id": seat["run_id"], "head_sha": seat["head_sha"], "host":seat["host"],
             "role": seat["role"], "status":seat["status"], "exit_code":seat["exit_code"],
             "verdict": seat["verdict"],
@@ -28,7 +28,17 @@ pub fn compact_receipt(group: &Value) -> Value {
                 review_split::files_read_text(&text).as_deref().unwrap_or("none"),
                 review_split::parse_test_gaming_text(&text).as_str(),
                 answer_verdict),
-        })
+        });
+        if seat["witness_kind"] == "codex_session" {
+            compact["job_id"] = seat["job_id"].clone();
+            compact["card_hash"] = seat["card_hash"].clone();
+            compact["codex_session_witness"] = seat["codex_session_witness"].clone();
+            compact["attempts"] = Value::Array(seat["attempts"].as_array().into_iter().flatten()
+                .map(|attempt| serde_json::json!({"status":attempt["status"], "leg":attempt["leg"],
+                    "codex_session_witness":attempt["codex_session_witness"]}))
+                .collect());
+        }
+        compact
     }).collect();
     let mut receipt = serde_json::json!({
         "seat_group":group["seat_group"], "manifest":group["manifest"], "manifest_digest":group["manifest_digest"],

@@ -236,32 +236,38 @@ impl Runs {
             base["route_reason"] = json!("codex_limited");
         }
         if role == "review" {
-            if let Some(decision) = crate::review_part_cli::effort_decision(&args["card"])
-                .filter(|_| args["card"]["effort"] == leg["effort"])
-            {
+            let effort_decision = crate::review_part_cli::effort_decision(&args["card"])
+                .filter(|_| args["card"]["effort"] == leg["effort"]);
+            if let Some(decision) = effort_decision {
                 base["effort_decision"] = json!(decision);
                 base["review_requested_effort"] = args["card"]["effort"].clone();
-                let diff = &args["card"]["diff_ref"];
-                if base["head_sha"].is_null() {
-                    if let Some(head) = diff
-                        .get("head_sha")
-                        .or_else(|| diff.get("head"))
-                        .and_then(Value::as_str)
-                        .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
-                        .and_then(|head| {
-                            pg_worker_core::run::scrub::resolve_commit_sha(
-                                &diff_repository(diff, &launch.cwd),
-                                head,
-                            )
-                        })
-                    {
-                        base["head_sha"] = json!(head);
-                    }
+            }
+            let diff = &args["card"]["diff_ref"];
+            let codex = crate::codex_review_witness::native_sol(leg)
+                || plan["legs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(crate::codex_review_witness::native_sol);
+            if base["head_sha"].is_null() && (effort_decision.is_some() || codex) {
+                if let Some(head) = diff
+                    .get("head_sha")
+                    .or_else(|| diff.get("head"))
+                    .and_then(Value::as_str)
+                    .filter(|head| codex || pg_worker_core::lane_delete::valid_sha(head))
+                    .and_then(|head| {
+                        pg_worker_core::run::scrub::resolve_commit_sha(
+                            &diff_repository(diff, &launch.cwd),
+                            head,
+                        )
+                    })
+                {
+                    base["head_sha"] = json!(head);
                 }
             }
-            base["review_base"] = args["card"]["diff_ref"]
+            base["review_base"] = diff
                 .get("base_sha")
-                .or_else(|| args["card"]["diff_ref"].get("base"))
+                .or_else(|| diff.get("base"))
                 .cloned()
                 .unwrap_or(Value::Null);
         }
@@ -314,6 +320,7 @@ impl Runs {
         } else {
             crate::gateway_witness::prepare(&mut launch, leg, run_id, job_id)
         };
+        let codex = crate::codex_review_witness::Attempt::prepare(&mut launch, leg, job_id, &base);
         if let Some(warnings) = launch.warnings {
             base["warnings"] = json!(warnings);
         }
@@ -377,7 +384,7 @@ impl Runs {
                 allow_shas.clone(),
                 None,
                 followup,
-                gateway,
+                (gateway, codex),
             );
             if role == "review" {
                 finish = crate::review_cargo::finishing(
@@ -695,11 +702,16 @@ pub(crate) fn finish_with_allowlist(
         "skip_reason":if status == Status::Completed || dry { None } else { record.get("reason") },
         "provider_response":null,"stdout_tail":record.get("stdout_tail"),"stderr_tail":record.get("stderr_tail")});
     let mut completion = completion;
-    if record.get("witness_kind").and_then(Value::as_str) == Some("cli_reported") {
+    if matches!(
+        record.get("witness_kind").and_then(Value::as_str),
+        Some("cli_reported" | "codex_session")
+    ) {
         for key in [
             "served_model",
             "served_family",
             "witness_kind",
+            "served_witness_reason",
+            "codex_session_witness",
             "finish_reason",
             "verdict",
         ] {

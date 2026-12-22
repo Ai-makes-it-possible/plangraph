@@ -55,7 +55,7 @@ def uses_smart_review(card, writers, *, protected):
 
 def pick_native_review_seats(ordered, writers, *, high, smart_first):
     seats, coverage, open_parts = pick_seats(ordered, writers, high=high)
-    return ordered, seats, coverage, open_parts, None
+    return [leg for leg in ordered if not high or pick_seats([leg], writers, high=True)[0]], seats, coverage, open_parts, None
 
 def _valid_diff_path(path):
     """Repo-relative diff pathspec with no option injection or traversal."""
@@ -122,11 +122,11 @@ def pick_seats(ordered, writer_families, *, high):
     seats, families = [], []
     for leg in ordered:
         fam = seat_family(leg.family)
-        if fam in families or (writers and all(fam == w for w in writers)):
+        if fam in families or (writers and all(fam == w for w in writers)) or (high and writers and uncovered(writers, [fam], need=need, sensitive=high)):
             continue
         seats.append(leg)
         families.append(fam)
-        if not uncovered(writers, families):
+        if not uncovered(writers, families, need=need, sensitive=high):
             break
     coverage = tuple({"leg": leg.id, "covers": [w for w in writers if w != seat_family(leg.family)]}
                      for leg in seats)

@@ -451,11 +451,12 @@ The Rust split-review dispatcher first tries the eligible repository leg with
 the highest route preference. A fallback launches another eligible family if
 the required coverage is missing. An explicit pair needs two distinct serving
 families on each scope, including integration. Muse Ember and SubQ use max
-effort, direct Sonnet 5.6 uses high, and native Sol uses medium. Sol is included for Claude-written heads when the route admits it. Candidate admission supplies the
+effort, direct Sonnet 5.6 uses high, and native Sol uses medium. D-7465 places Sol first for Claude-written heads when the route admits it. The supervisor matches the completed attempt's Codex session to its recorded turn model, reviewed head and manifest scope. A missing or different model leaves the scope available for a spare family. Candidate admission supplies the
 available legs and enforces the writer-family and host fences. The order lives in
 `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS`.
 Selected and fallback review dispatch share the same host and queue refusal
 checks when advancing to another leg.
+For an ordinary sensitive review, the selector advances to a seat that satisfies the existing non-Anthropic coverage rule before it books the single seat.
 
 The Rust review route drops retired Antigravity Argon low and medium legs from
 the adapter's route, score candidates, and fallback slots. If that leaves no

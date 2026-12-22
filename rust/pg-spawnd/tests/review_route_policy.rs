@@ -361,7 +361,7 @@ fn owner_review_order_uses_one_outside_family_unless_the_card_requests_a_pair() 
     let policy = root.join("policy.json");
     let bin = root.join("bin");
     fs::create_dir(&bin).unwrap();
-    for name in ["claude", "codex"] {
+    for name in ["agy", "claude", "codex"] {
         write_executable(bin.join(name), "#!/bin/sh\nexit 0\n");
     }
     let python = test_python::command();
@@ -381,7 +381,8 @@ fn owner_review_order_uses_one_outside_family_unless_the_card_requests_a_pair() 
         fs::write(&policy, json!({"paused_harnesses":paused}).to_string()).unwrap();
     };
     set_policy(&pauses);
-    let invoke = |door: &str, writer: &str, pair: bool, state: &str| -> Output {
+    let invoke = |door: &str, writer: &str, mut card: Value, state: &str| -> Output {
+        card["estimate_tokens"] = json!(1000);
         test_python::command()
             .env("PATH", &path)
             .env("XDG_CONFIG_HOME", root.join("config"))
@@ -401,11 +402,7 @@ fn owner_review_order_uses_one_outside_family_unless_the_card_requests_a_pair() 
                 writer,
                 "--card",
             ])
-            .arg(
-                json!({"estimate_tokens":1000,
-                        "required_review_pair":pair})
-                .to_string(),
-            )
+            .arg(card.to_string())
             .args(if door == "spawn" {
                 &["--seats", "fixture review"][..]
             } else {
@@ -415,7 +412,12 @@ fn owner_review_order_uses_one_outside_family_unless_the_card_requests_a_pair() 
             .unwrap()
     };
     let route = |writer, pair| {
-        let output = invoke("route", writer, pair, "route");
+        let output = invoke(
+            "route",
+            writer,
+            json!({"required_review_pair":pair}),
+            "route",
+        );
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
@@ -437,7 +439,12 @@ fn owner_review_order_uses_one_outside_family_unless_the_card_requests_a_pair() 
 
     pauses["codex"] = json!({"allowed_roles":[]});
     set_policy(&pauses);
-    let refused = invoke("spawn", "gpt", true, "refused");
+    let refused = invoke(
+        "spawn",
+        "gpt",
+        json!({"required_review_pair":true}),
+        "refused",
+    );
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
@@ -457,4 +464,25 @@ fn owner_review_order_uses_one_outside_family_unless_the_card_requests_a_pair() 
         assert!(record["job_id"].is_null());
         assert!(record["attempts"].as_array().is_none_or(Vec::is_empty));
     }
+    let auth = json!({"risk":"high","risk_tags":["auth"]});
+    let refused = invoke("route", "gpt", auth.clone(), "sensitive-refused");
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr)
+        .contains("seat coverage unmet for writer parts: openai"));
+
+    pauses.as_object_mut().unwrap().remove("agy");
+    set_policy(&pauses);
+    let sensitive = invoke("route", "gpt", auth, "sensitive");
+    assert!(sensitive.status.success(), "{sensitive:?}");
+    let plan: Value = serde_json::from_slice(&sensitive.stdout).unwrap();
+    assert_eq!(plan["error"], Value::Null);
+    assert_eq!(plan["first_leg"]["id"], "agy-gemini-4-hydrogen-high");
+    assert_eq!(plan["review_seats"], json!([plan["first_leg"]]));
+    assert_eq!(
+        plan["seat_coverage"],
+        json!([
+            {"leg":"agy-gemini-4-hydrogen-high","covers":["openai"]}
+        ])
+    );
 }

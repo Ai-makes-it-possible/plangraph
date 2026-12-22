@@ -15,6 +15,7 @@ crate-type = ["rlib", "cdylib"]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tempfile = "3"
 pg-worker-core = { path = "../worker-core" }
+pg-session-resume = { path = "../pg-session-resume" }
 rmcp = { version = "2.2", default-features = false, features = ["server", "transport-async-rw"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde = "1"

@@ -18,7 +18,7 @@ pub(crate) fn hook_with_group(
     allow_shas: BTreeSet<String>,
     group: Option<(usize, usize, Vec<String>)>,
     mut followup: Option<crate::seat_fallback::Followup>,
-    gateway: Option<crate::gateway_witness::Attempt>,
+    (gateway, codex): crate::codex_review_witness::Witnesses,
 ) -> FinishHook {
     let finish = FinishHook::new(move |record, status| {
         let is_review = record.get("role").and_then(Value::as_str) == Some("review");
@@ -47,10 +47,13 @@ pub(crate) fn hook_with_group(
             && is_review
             && !crate::cli_review::binding_completed(record)
             && weak_acceptance(record);
-        let status = if weak {
+        let rejected =
+            crate::codex_review_witness::finish(codex.as_ref(), record, status, &leg, attempt)
+                .or(weak.then_some("no_verdict: files_read_missing"));
+        let status = if let Some(reason) = rejected {
             record.set("verdict", json!("no_verdict"));
             record.set("review_status", json!("no_verdict"));
-            record.set("reason", json!("no_verdict: files_read_missing"));
+            record.set("reason", json!(reason));
             record.set("exit_code", json!(6));
             Status::Failed
         } else {
@@ -114,7 +117,7 @@ pub(crate) fn hook_with_group(
         let may_retry = can_start
             && args.get("no_fallthrough") != Some(&json!(true))
             && (quota.is_some()
-                || weak
+                || rejected.is_some()
                 || missing_review
                 || exhausted
                 || start_failed
@@ -135,7 +138,9 @@ pub(crate) fn hook_with_group(
                 }
             }
         }
-        if (weak || missing_review) && !record.path().with_file_name("cancelled").exists() {
+        if (rejected.is_some() || missing_review)
+            && !record.path().with_file_name("cancelled").exists()
+        {
             let _ = record.transition(Status::Failed, pg_worker_core::run::finalize::now());
         }
         None
@@ -516,6 +521,7 @@ fn advance(
         &allow_shas,
     )?;
     let gateway = crate::gateway_witness::prepare(&mut launch, &leg, run_id, &job_id);
+    let codex = crate::codex_review_witness::Attempt::prepare(&mut launch, &leg, &job_id, &value);
     let log = record.path().with_file_name("live.log");
     let archive = record
         .path()
@@ -543,6 +549,7 @@ fn advance(
         "exit_code",
         "request_side_model",
         "witness_kind",
+        "codex_session_witness",
         "served_model_mismatch",
         "verdict",
         "findings",
@@ -598,7 +605,7 @@ fn advance(
         allow_shas.clone(),
         group,
         followup.take(),
-        gateway,
+        (gateway, codex),
     );
     let finish =
         crate::review_cargo::finishing(state_of(record), run_id, &launch.env, cargo_target, finish);
@@ -747,7 +754,7 @@ mod tests {
                 BTreeSet::new(),
                 None,
                 None,
-                None,
+                (None, None),
             );
             assert!(finish.run(&mut record, Status::Completed).is_none());
             assert_eq!(

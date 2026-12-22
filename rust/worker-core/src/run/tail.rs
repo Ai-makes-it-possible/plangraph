@@ -2,6 +2,7 @@
 pub const STDOUT_HEAD: usize = 16384;
 pub const STDOUT_TAIL: usize = 49152;
 pub const RECENT: usize = 4096;
+pub const OMITTED_OUTPUT: &str = "\n[... output truncated ...]\n";
 pub struct Keeper {
     head: Vec<u8>,
     tail: Vec<u8>,
@@ -54,7 +55,7 @@ impl Keeper {
             return String::from_utf8(bytes).unwrap();
         }
         format!(
-            "{}\n[... output truncated ...]\n{}",
+            "{}{OMITTED_OUTPUT}{}",
             complete(&self.head),
             complete(&self.tail)
         )

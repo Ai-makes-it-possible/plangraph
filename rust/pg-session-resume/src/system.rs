@@ -326,6 +326,11 @@ pub fn job_state_path(config: &Path, rec: &Record) -> Option<PathBuf> {
 /// `rollout-*-<thread>.jsonl` under ~/.codex/sessions/<year>/<month>/<day>/.
 /// Resolve the local Codex rollout files for a session handle.
 pub fn codex_rollouts(home: &Path, thread: &str) -> Vec<PathBuf> {
+    codex_rollouts_in(&home.join(".codex"), thread)
+}
+
+/// Resolve rollouts using the Codex home of the process that created them.
+pub fn codex_rollouts_in(codex_home: &Path, thread: &str) -> Vec<PathBuf> {
     let list = |dir: &Path| -> Vec<PathBuf> {
         std::fs::read_dir(dir)
             .into_iter()
@@ -334,17 +339,18 @@ pub fn codex_rollouts(home: &Path, thread: &str) -> Vec<PathBuf> {
             .map(|e| e.path())
             .collect()
     };
-    let days = list(&home.join(".codex/sessions"))
+    let days = list(&codex_home.join("sessions"))
         .iter()
         .flat_map(|y| list(y))
         .flat_map(|m| list(&m))
         .collect::<Vec<_>>();
+    let suffix = format!("-{thread}.jsonl");
     days.iter()
         .flat_map(|d| list(d))
         .filter(|f| {
-            f.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.starts_with("rollout-") && n.ends_with(&format!("{thread}.jsonl"))
-            })
+            f.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(&suffix))
         })
         .collect()
 }

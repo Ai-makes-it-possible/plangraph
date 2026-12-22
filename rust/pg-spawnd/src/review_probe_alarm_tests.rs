@@ -57,6 +57,7 @@ fn review_probe_alarm_counts_launch_refusals_in_the_trailing_day() {
         json!({"role":"review","status":"failed","reason":"not_served_on_host","started":time}),
         json!({"role":"review","status":"failed","reason":"client_missing","started":time}),
         json!({"role":"review","status":"refused","placement":{"host":"fixture"},"started":time}),
+        json!({"role":"review","status":"queued","placement":{"host":"fixture"},"started":time}),
         json!({"role":"review","status":"refused","placement":{"host":"fixture"},"started":time,"dry_run":true}),
         json!({"role":"review","status":"refused","started":time}),
         row("review", "completed", time - DAY, false),

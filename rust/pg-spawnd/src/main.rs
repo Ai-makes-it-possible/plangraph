@@ -13,6 +13,7 @@ mod attempt_outcome;
 mod card_sandbox;
 mod cli;
 mod cli_review;
+mod codex_review_witness;
 mod context_usage;
 mod doctor_sources;
 mod empty_diff;

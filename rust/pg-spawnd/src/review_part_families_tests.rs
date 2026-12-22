@@ -352,6 +352,41 @@ fn claude_written_split_uses_admitted_sol_before_the_other_families() {
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert_eq!(plans[0]["first_leg"]["id"], sol);
     assert_eq!(plans[0]["first_leg"]["effort"], "medium");
+
+    let state = tempfile::tempdir().unwrap();
+    let mut scopes = scopes();
+    let mut unwitnessed = seat(sol, "run-unwitnessed", 1, "completed");
+    unwitnessed["served_model"] = json!("unwitnessed");
+    unwitnessed["served_family"] = json!("unwitnessed");
+    unwitnessed["witness_kind"] = Value::Null;
+    let mut groups = vec![json!({"seats":[unwitnessed]})];
+    fill_uncovered(
+        state.path(),
+        &plans[1..],
+        &mut groups,
+        &mut scopes,
+        &Value::Null,
+        (&["anthropic".into()], 1),
+        |route, scope| {
+            assert_eq!(route["first_leg"]["id"], MUSE);
+            assert!(scope.covered.is_empty());
+            let first = pg_worker_core::run::record::new_run_id();
+            let second = pg_worker_core::run::record::new_run_id();
+            Ok(json!({"seats":[seat(MUSE, &first, 1, "completed"),
+                                 seat(MUSE, &second, 2, "completed")]}))
+        },
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let join = evaluate_groups(
+        &scopes.plan.manifest,
+        &groups,
+        &Value::Null,
+        &["anthropic".into()],
+        1,
+    )
+    .unwrap();
+    assert_eq!(joined_verdict(&join), "PASS");
+    assert_eq!(join.passing_families, ["muse".into()].into());
 }
 
 /// S7. No verdict leaves coverage open even when a group summary says otherwise.

@@ -155,6 +155,19 @@ pub fn record_answer(record: &Value) -> Option<String> {
         return crate::muse::answer(raw);
     }
     if raw.trim_start().starts_with('{') {
+        if review_leg(record)["harness"] == "codex" {
+            let tail =
+                raw.rsplit_once(crate::run::tail::OMITTED_OUTPUT)
+                    .map_or(raw, |(_, tail)| {
+                        if let Some((first, rest)) = tail.split_once('\n') {
+                            if serde_json::from_str::<Value>(first).is_err() {
+                                return rest;
+                            }
+                        }
+                        tail
+                    });
+            return codex_json(tail);
+        }
         extract_review_text_from_live_log(raw)
     } else {
         Some(raw.to_owned())

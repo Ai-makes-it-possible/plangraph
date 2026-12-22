@@ -1,7 +1,6 @@
 path	disposition	required	row IDs	label
 docs/keeper-operations.md	read	yes	E1 E3 E4 E8	Review contract
 docs/keeper/keeper-decision-close.md	read	yes	E1 E3 E4 E8	Review contract
-rust/pg-spawnd/Cargo.toml	read	yes	E1 E3 E4 E8	Existing contract
 rust/pg-spawnd/src/adapter.rs	read	yes	E1 E2 E3	Existing contract
 rust/pg-spawnd/src/cli_review_checkout.rs	read	yes	E4 E8	Existing contract
 rust/pg-spawnd/src/launch.rs	read	yes	E4 E8	Existing contract
@@ -16,6 +15,7 @@ rust/pg-spawnd/tests/leg_context.rs	read	yes	E1 E2 E3	Existing contract
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/frozen_apply.rs	read	yes	E1 E3 E4 E8	Review contract
 rust/plangraph-cli/src/land/review_retry_tests.rs	read	yes	E1 E2 E3 E8	Existing contract
 rust/plangraph-cli/src/main.rs	read	yes	E1 E3 E4 E8	Existing contract
+rust/plangraph-cli/src/oversight/checks/sessions/local.rs	read	yes	E1 E2 E3	Slice 1
 rust/plangraph-cli/src/review_gate_join_tests.rs	read	yes	E1 E2 E3 E8	Existing contract
 rust/plangraph-cli/src/review_part_report.rs	read	yes	E1 E2 E3	Existing contract
 rust/plangraph-cli/tests/review_support/mod.rs	read	yes	E1 E2 E3	Existing contract
@@ -24,20 +24,24 @@ rust/test_support/python.rs	read	yes	E1 E2 E3	Existing contract
 rust/worker-core/src/cargo_build_target.rs	read	yes	E4 E8	Existing contract
 rust/worker-core/src/git_test_support.rs	read	yes	E1 E3 E4 E8	Existing contract
 rust/worker-core/src/offline_seat/tests.rs	read	yes	E1 E3 E4 E8	Review contract
+rust/worker-core/src/redact_tokens.rs	read	yes	E1 E2 E3 E6	Slice 1
+rust/worker-core/src/redact_wrapped.rs	read	yes	E1 E2 E3 E6	Slice 1
 rust/worker-core/src/review_part_client.rs	read	yes	E1 E2 E3	Existing contract
 rust/worker-core/src/review_run.rs	read	yes	E4 E8	Existing contract
-rust/worker-core/src/review_text.rs	read	yes	E4 E8	Existing contract
+rust/worker-core/src/run/monitor.rs	read	yes	E1 E2 E3	Slice 1
 rust/worker-core/src/worktree/detached.rs	read	yes	E1 E2 E3	Existing contract
 src/plangraph/keeper/store_review.py	read	yes	E1 E2 E3	Existing contract
 src/plangraph/keeper/store_runs.py	read	yes	E1 E2 E3	Existing contract
 src/plangraph/keeper/store_support.py	read	yes	E4 E8	Existing contract
 src/plangraph/keeper/store_worker_helpers.py	read	yes	E1 E3 E4 E8	Review contract
 src/plangraph/model_admission.py	read	yes	E1 E2 E3	Existing contract
+src/plangraph/planner/provider_stop.py	read	yes	E1 E2 E3 E11	Slice 1
 src/plangraph/planner/route_policy.py	read	yes	E1 E2 E3	Existing contract
 src/plangraph/review/family.py	read	yes	E1 E2 E3	Existing contract
 src/plangraph/routing_support/claude_seat.py	read	yes	E1 E2 E3	Existing contract
 src/plangraph/routing_support/resolver.py	read	yes	E1 E3 E4 E8	Existing contract
 src/plangraph/routing_support/risk.py	read	yes	E1 E3 E4 E8	Existing contract
+src/plangraph/spawner/exit_outcome.py	read	yes	E1 E2 E3	Slice 1
 src/plangraph/spawner/host_ready.py	read	yes	E4 E8	Existing contract
 src/plangraph/spawner/host_ready_source.py	read	yes	E4 E8	Existing contract
 src/plangraph/spawner/launch_spec.py	read	yes	E4 E8	Existing contract
@@ -67,7 +71,10 @@ deploy/systemd/plangraph-review-probe.service	write	yes	E6	Slice 1
 docs-map.d/08831c3f250d44d88ca2d3f2106021506e2ddafc962147c18c63f8914c341cfb.map	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
 docs-map.d/244e8d6ac4d7ad1e947f9d40fe04d9134618734798e305e6a75ba2806b7e7a7e.map	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
 docs-map.d/54d7f70570845f1f0ab30730260cab9a903aac7741b4b3eae0e0f58f191838ff.map	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
+docs-map.d/578ec13f37e44e6152d2bca15095329a29012d798660cbcdc3beb196020c9375.map	write	yes	E1 E2 E3	Slice 1
 docs-map.d/743a1102059bc9c7b3b7ffaa0d8fa457f81405582a03f05171d5b35ac25b4632.map	write	yes	E1 E3 E4 E8	Review contract
+docs-map.d/b7910a11609bd1cbc21ffd3ace62eb9ff401fa0f75f493b832f4c8c972bc50e0.map	write	yes	E1 E2 E3	Slice 1
+docs-map.d/d61c617fdbbf10349a9a1a24201564f65614b56d32b93bd89e2c02462f39a91c.map	write	yes	E1 E2 E3	Slice 1
 docs/KEEPER.md	write	yes	E1 E2 E3 E7	Slice 1
 docs/REVIEW-METHOD.md	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
 docs/SPAWNER.md	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
@@ -78,10 +85,16 @@ docs/routing.md	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
 docs/specs/REVIEW-ROUTE-HELIUM-FIRST.card.yaml	write	yes	E1 E2 E3	Slice 1
 docs/specs/REVIEW-ROUTE-HELIUM-FIRST.md	write	yes	E1 E2 E3	Slice 1
 docs/specs/REVIEW-ROUTE-HELIUM-FIRST.tree.tsv	write	yes	E1 E2 E3	Slice 1
+rust/Cargo.lock	write	yes	E1 E2 E3 E10	Slice 1
+rust/pg-session-resume/src/system.rs	write	yes	E1 E2 E3 E10	Slice 1
+rust/pg-spawnd/Cargo.toml	write	yes	E1 E3 E4 E8 E10	Existing contract
 rust/pg-spawnd/src/cli_review.rs	write	yes	E1 E4	Slice 1
 rust/pg-spawnd/src/cli_review_binding.rs	write	yes	E4 E8	Slice 1
+rust/pg-spawnd/src/cli_review_quota_tests.rs	write	yes	E1 E2 E3 E11	Slice 1
 rust/pg-spawnd/src/cli_review_tests.rs	write	yes	E1 E4	Slice 1
 rust/pg-spawnd/src/cli_review_weak_tests.rs	write	yes	E4 E8	Slice 1
+rust/pg-spawnd/src/codex_review_witness.rs	write	yes	E1 E2 E3 E10	Slice 1
+rust/pg-spawnd/src/codex_review_witness_tests.rs	write	yes	E1 E2 E3 E10	Slice 1
 rust/pg-spawnd/src/main.rs	write	yes	E1 E2 E3	Slice 1
 rust/pg-spawnd/src/manage_key_alert.rs	write	yes	E6	Slice 1
 rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E1 E2 E3	Slice 1
@@ -98,11 +111,11 @@ rust/pg-spawnd/src/review_part_families_tests.rs	write	yes	E1 E2 E3	Slice 1
 rust/pg-spawnd/src/review_part_scope.rs	write	yes	E1 E2 E3	Slice 1
 rust/pg-spawnd/src/review_probe_alarm.rs	write	yes	E6	Slice 1
 rust/pg-spawnd/src/review_probe_alarm_tests.rs	write	yes	E6	Slice 1
-rust/pg-spawnd/src/review_retry.rs	write	yes	E1 E3 E4 E8	Review contract
+rust/pg-spawnd/src/review_retry.rs	write	yes	E1 E3 E4 E8 E10	Review contract
 rust/pg-spawnd/src/review_retry_cargo_tests.rs	write	yes	E4 E8	Review attempt fixtures
 rust/pg-spawnd/src/review_route.rs	write	yes	E1 E2 E3	Slice 1
 rust/pg-spawnd/src/review_test_evidence.rs	write	yes	E1 E2 E3	Slice 1
-rust/pg-spawnd/src/runs.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/src/runs.rs	write	yes	E1 E2 E3 E10	Slice 1
 rust/pg-spawnd/src/seat_admission_tests.rs	write	yes	E3 E5	Slice 1
 rust/pg-spawnd/src/seat_fallback.rs	write	yes	E3 E5	Slice 1
 rust/pg-spawnd/src/seat_fallback_registry_tests.rs	write	yes	E3 E5	Slice 1
@@ -110,15 +123,15 @@ rust/pg-spawnd/src/seat_fallback_tests.rs	write	yes	E3 E5	Slice 1
 rust/pg-spawnd/src/selected_review.rs	write	yes	E1 E2 E3	Slice 1
 rust/pg-spawnd/src/selected_review_tests.rs	write	yes	E1 E2 E3	Slice 1
 rust/pg-spawnd/src/spawn.rs	write	yes	E1 E2 E3	Slice 1
-rust/pg-spawnd/tests/agy_quota.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/tests/agy_quota.rs	write	yes	E1 E2 E3 E11	Slice 1
 rust/pg-spawnd/tests/detached_claude.rs	write	yes	E1 E3 E4 E8	Review contract
 rust/pg-spawnd/tests/review_probe_path.rs	write	yes	E6	Slice 1
-rust/pg-spawnd/tests/review_route_policy.rs	write	yes	E1 E2 E3	Slice 1
+rust/pg-spawnd/tests/review_route_policy.rs	write	yes	E1 E2 E3 E9	Slice 1
 rust/plangraph-cli/src/ci_select/merge_gate.rs	write	yes	E1 E2 E3	Slice 1
 rust/plangraph-cli/src/ci_select/merge_gate/facts.rs	write	yes	E1 E3 E4 E8	Review contract
 rust/plangraph-cli/src/ci_select/merge_gate/tests.rs	write	yes	E1 E3 E4 E8	Review contract
 rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	yes	E1 E2 E3 E7	Slice 1
-rust/plangraph-cli/src/land/review_retry.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/src/land/review_retry.rs	write	yes	E1 E2 E3 E10	Slice 1
 rust/plangraph-cli/src/review.rs	write	yes	E1 E2 E3	Slice 1
 rust/plangraph-cli/src/review_args.rs	write	yes	E1 E2 E3	Slice 1
 rust/plangraph-cli/src/review_dispatch.rs	write	yes	E1 E2 E3	Slice 1
@@ -133,16 +146,20 @@ rust/plangraph-cli/tests/review_cmd/native_muse.rs	write	yes	E3 E8	Review transp
 rust/plangraph-cli/tests/review_cmd_paths.rs	write	yes	E1 E3 E4 E8	Review contract
 rust/plangraph-cli/tests/review_part.rs	write	yes	E1 E2 E3	Slice 1
 rust/plangraph-cli/tests/routing_policy.rs	write	yes	E1 E2 E3	Slice 1
-rust/worker-core/src/review_part_acceptance.rs	write	yes	E1 E2 E3	Slice 1
-rust/worker-core/src/review_part_acceptance_tests.rs	write	yes	E1 E2 E3	Slice 1
-rust/worker-core/src/review_part_receipt.rs	write	yes	E1 E2 E3	Slice 1
+rust/worker-core/src/redact.rs	write	yes	E1 E2 E3 E6	Slice 1
+rust/worker-core/src/redact_diagnostics.rs	write	yes	E1 E2 E3 E6	Slice 1
+rust/worker-core/src/review_part_acceptance.rs	write	yes	E1 E2 E3 E10	Slice 1
+rust/worker-core/src/review_part_acceptance_tests.rs	write	yes	E1 E2 E3 E10	Slice 1
+rust/worker-core/src/review_part_receipt.rs	write	yes	E1 E2 E3 E10	Slice 1
 rust/worker-core/src/review_split.rs	write	yes	E1 E2 E3	Slice 1
+rust/worker-core/src/review_text.rs	write	yes	E10	Slice 1
+rust/worker-core/src/run/tail.rs	write	yes	E10	Slice 1
 src/plangraph/config/spawner-review-order.json	write	yes	E1 E2 E3	Slice 1
-src/plangraph/keeper/coverage.py	write	yes	E1 E2 E3	Slice 1
+src/plangraph/keeper/coverage.py	write	yes	E1 E2 E3 E9	Slice 1
 src/plangraph/keeper/store_waiver.py	write	yes	E1 E2 E3	Slice 1
 src/plangraph/planner/legs.py	write	yes	E1 E2 E3	Slice 1
 src/plangraph/planner/routing.py	write	yes	E1 E2 E3	Slice 1
-src/plangraph/planner/seats.py	write	yes	E1 E2 E3	Slice 1
+src/plangraph/planner/seats.py	write	yes	E1 E2 E3 E9	Slice 1
 src/plangraph/routing_support/clients.py	write	yes	E1 E4	Slice 1
 tests/test_gemini_flash_retired.py	write	yes	E1 E2 E3 E7	Slice 1
 tests/test_keeper_close_merged.py	write	yes	E1 E2 E3	Slice 1

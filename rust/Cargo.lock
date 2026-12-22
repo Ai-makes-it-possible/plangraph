@@ -2546,6 +2546,7 @@ dependencies = [
  "chrono",
  "fancy-regex",
  "libc",
+ "pg-session-resume",
  "pg-worker-core",
  "plangraph-cli",
  "quick-xml",

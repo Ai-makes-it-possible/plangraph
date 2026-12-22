@@ -1,5 +1,5 @@
 //! Require independently served verdicts for every pinned manifest scope.
-use super::{ReviewManifest, SeatVerdict};
+use super::{ReviewManifest, SeatVerdict, CODEX_REVIEW_LEG, CODEX_REVIEW_MODEL};
 use crate::review_text::{completed_seat_verdict, record_answer, AnswerDecision};
 use crate::run::record::valid_run_id;
 use serde_json::Value;
@@ -36,7 +36,7 @@ pub const REQUIRED_LEGS: [ReviewSeat; 5] = [
         effort: Some("high"),
     },
     ReviewSeat {
-        id: "gpt-6.2-sol-medium",
+        id: CODEX_REVIEW_LEG,
         family: "openai",
         effort: Some("medium"),
     },
@@ -288,17 +288,22 @@ pub fn evaluate_review_join<'a>(
             guard_failed = true;
             continue;
         }
+        let leg = record["chosen_leg"]["id"]
+            .as_str()
+            .and_then(required_review_leg)
+            .ok_or("split review serving leg is outside the required chain")?;
+        let codex = leg.id == CODEX_REVIEW_LEG && record["chosen_leg"]["harness"] != "opencode";
+        if codex && !codex_session_witnessed(record) {
+            continue;
+        }
         let family = record["served_family"]
             .as_str()
             .ok_or("split review has no serving family")?;
         let seen = record["head_sha"]
             .as_str()
             .ok_or("split review has no witnessed head")?;
-        let leg = record["chosen_leg"]["id"]
-            .as_str()
-            .and_then(required_review_leg)
-            .ok_or("split review serving leg is outside the required chain")?;
-        let witnessed = record["witness_kind"] == "response-side-gateway-call-log"
+        let witnessed = codex
+            || record["witness_kind"] == "response-side-gateway-call-log"
             || (leg.family == "anthropic"
                 && record["chosen_leg"]["harness"] == "claude"
                 && record["witness_kind"] == "cli_reported"
@@ -358,6 +363,38 @@ pub fn evaluate_review_join<'a>(
         passing_families,
         has_review,
     })
+}
+
+/// Verify the session proof travels with the same job, final attempt and scope.
+fn codex_session_witnessed(record: &Value) -> bool {
+    let proof = &record["codex_session_witness"];
+    let Some(attempts) = record["attempts"].as_array() else {
+        return false;
+    };
+    let Some(attempt) = attempts.last() else {
+        return false;
+    };
+    record["chosen_leg"]["harness"] == "codex"
+        && record["witness_kind"] == "codex_session"
+        && record["served_model"] == CODEX_REVIEW_MODEL
+        && record["served_model_mismatch"] != true
+        && record["served_family"] == "openai"
+        && proof["model"] == CODEX_REVIEW_MODEL
+        && proof["session"]
+            .as_str()
+            .is_some_and(|session| !session.is_empty())
+        && proof["job_id"].is_string()
+        && proof["job_id"] == record["job_id"]
+        && proof["head"].is_string()
+        && proof["head"] == record["head_sha"]
+        && proof["card_hash"].is_string()
+        && proof["card_hash"] == record["card_hash"]
+        && proof["scope"].is_object()
+        && proof["scope"] == record["review_group"]
+        && proof["attempt"] == attempts.len()
+        && attempt["status"] == "completed"
+        && attempt["leg"] == record["chosen_leg"]
+        && attempt["codex_session_witness"] == *proof
 }
 
 #[path = "review_part_receipt.rs"]

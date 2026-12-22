@@ -29,7 +29,7 @@ from .evidence_repo import repo_key, track_key
 __all__ = ["uncovered", "writer_families"]
 
 
-def uncovered(writers, seats, need=1, sensitive=False):
+def uncovered(writers, seats, need=2, sensitive=False):
     """Sorted writer families not covered by *seats*.
 
     Identical in result to ``tools.seat_verdict.coverage``: blank entries are

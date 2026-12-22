@@ -827,3 +827,7 @@ fn agy_cli_selector_refuses_a_stale_neon_route() {
     let route = json!({"first_leg":neon, "legs":[neon]});
     assert!(select(args.as_object().unwrap(), route.to_string()).is_err());
 }
+
+#[cfg(unix)]
+#[path = "cli_review_quota_tests.rs"]
+mod quota_tests;

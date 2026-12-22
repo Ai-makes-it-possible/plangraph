@@ -9,6 +9,8 @@ pub const INLINE_HEADER: &str =
     "NO-tools: Review only the inline diff. No tool calls. Give a verdict.";
 const VERDICT_REMINDER: &str = "Finish with the verdict required by the review brief.";
 pub const DEFAULT_DIFF_CAP: usize = 262_144;
+pub const CODEX_REVIEW_LEG: &str = "gpt-6.2-sol-medium";
+pub const CODEX_REVIEW_MODEL: &str = "gpt-6.2-sol";
 
 /// Identify retired Antigravity Argon review legs by model name or route ID.
 pub fn retired_argon_review(name: &str) -> bool {
