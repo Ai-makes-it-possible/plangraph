@@ -7,11 +7,14 @@ use pg_worker_core::executable_test_support::write_ready_script;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Records the toolchain rustup would select where cargo starts, then runs the real cargo.
+/// Records the pin of the directory cargo starts in, refuses a compiler chosen by hand and runs the real cargo.
 const PINNED_CARGO: &str = r#"#!/bin/sh
 [ -n "${PINS:-}" ] || exit 0
+chosen="${RUSTC-}${CARGO_BUILD_RUSTC-}${RUSTUP_TOOLCHAIN-}"
+case "${1-}" in +*) chosen=$1 ;; esac
+[ -z "$chosen" ] || { echo "cargo shim: the workflow chose a compiler by hand: $chosen" >&2; exit 1; }
 pin=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml 2>/dev/null)
-echo "${RUSTUP_TOOLCHAIN:-${pin:-runner-default}}" >> "$PINS"
+echo "${pin:-runner-default}" >> "$PINS"
 RUSTC="$REAL_RUSTC" exec "$REAL_CARGO" "$@"
 "#;
 

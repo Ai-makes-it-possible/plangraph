@@ -73,7 +73,7 @@ pub fn replay_with(
         }
         gh() {
           local query="repos/fixture/repo/actions/workflows/tests.yml/runs?head_sha=$HEAD_SHA&event=merge_group&per_page=100"
-          [[ "$*" = "api $query" && -n "${RUNS:-}" ]] || return 1
+          [[ $# -eq 2 && "$1" = api && "$2" = "$query" && -n "${RUNS:-}" ]] || return 1
           printf '%s' "$RUNS"
         }
     "#;

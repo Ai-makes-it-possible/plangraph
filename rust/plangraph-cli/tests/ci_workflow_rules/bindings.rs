@@ -130,14 +130,18 @@ fn evaluate(expression: &str, context: &Context) -> String {
     value
 }
 
-/// The environment the step's `env` block gives its script.
+/// The environment the workflow's, the job's and the step's `env` blocks give the step's script.
 pub(super) fn step_env(job: &str, name: &str, context: &Context) -> Context {
     let workflow = workflow();
     let step = step_named(&workflow["jobs"][job], name).unwrap_or_else(|| panic!("{job}: {name}"));
-    step["env"]
-        .as_object()
-        .expect(name)
-        .iter()
-        .map(|(key, value)| (key.clone(), expand(value.as_str().expect(key), context)))
-        .collect()
+    [
+        &workflow["env"],
+        &workflow["jobs"][job]["env"],
+        &step["env"],
+    ]
+    .into_iter()
+    .filter_map(|env| env.as_object())
+    .flatten()
+    .map(|(key, value)| (key.clone(), expand(value.as_str().expect(key), context)))
+    .collect()
 }
