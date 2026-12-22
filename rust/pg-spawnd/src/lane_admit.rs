@@ -5,6 +5,7 @@ use crate::{
     errors::{RefusalKind, ToolError},
     placement::{parameter, Args},
 };
+use pg_worker_core::test_postgres::{local_status, request_bit, Requirements, Status, UNAVAILABLE};
 use serde_json::Value;
 use std::{
     io::{Read, Write},
@@ -13,11 +14,12 @@ use std::{
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 /// The refusal reasons of the lane guard, as they open a refusal message.
-const REASONS: [&str; 4] = [
+const REASONS: [&str; 5] = [
     "lane_unreadable",
     "lane_collision",
     "lane_too_many_keys",
     "keeper_lanes_unknown",
+    UNAVAILABLE,
 ];
 
 /// The stable reason a refusal message opens with, when the lane guard refused.
@@ -132,6 +134,7 @@ fn admit_with(
     let extra = card_keys(card, inherited_item);
     let keys = launch_keys(prompt, &extra).map_err(parameter)?;
     let repo = card["repo"].as_str().map(Path::new);
+    check_postgres_fixture(repo, card, &keys)?;
     let reason = card
         .get("lane_override_reason")
         .map(|value| {
@@ -164,6 +167,37 @@ fn admit_with(
         card.insert("lane_override".into(), Value::String(reason));
     }
     Ok(admitted)
+}
+
+/// Resolve requirements for the real roster and probe the destination before lane admission.
+fn check_postgres_fixture(
+    repo: Option<&Path>,
+    card: &Value,
+    keys: &[String],
+) -> Result<(), ToolError> {
+    let explicit = request_bit(card).map_err(parameter)?;
+    let pinned = if keys.is_empty() {
+        false
+    } else {
+        Requirements::new(repo)
+            .and_then(|specs| specs.batch(keys))
+            .map_err(parameter)?
+    };
+    if explicit || pinned {
+        let status = local_status(repo.unwrap_or(Path::new(".")));
+        if status != Status::Present {
+            let host = std::env::var("PLANGRAPH_HOST_NAME")
+                .ok()
+                .filter(|name| pg_worker_core::fleet_series::valid_host(name))
+                .unwrap_or_else(pg_spawnd::session::local_hostname);
+            return Err(ToolError::Refused {
+                kind: RefusalKind::Lane(UNAVAILABLE),
+                message: format!("{UNAVAILABLE}: {host}: {}", status.label()),
+                legs: vec![],
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Admit against fixture run records and a Keeper response with no open lanes.

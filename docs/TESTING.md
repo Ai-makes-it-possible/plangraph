@@ -501,3 +501,20 @@ tests still qualify. The compatibility selector calls
 Rust fixtures in relocated test archives resolve checkout files using the
 runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
 fixture uses it before searching the Cargo build directory.
+
+## Run a selected test with the writer PostgreSQL fixture
+
+From the test checkout, keep the selected check and its required environment
+inside the wrapper. For example, the fixture rehearsal runs this scope.
+
+```sh
+plangraph host-sync --run-writer-test-postgres -- cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test inbox_watermark -- --nocapture
+```
+
+The wrapper reads the writer-owned mode-0600 assignment, probes the live
+database and test interpreter, and serializes selected tests on the host.
+It gives the connection to the selected process through its environment,
+scrubs connection values from captured output, and returns its exit status.
+Do not source the assignment into the writer's global environment. Ordinary
+affected runs continue to support their disposable clusters or explicit opt-in
+connections.

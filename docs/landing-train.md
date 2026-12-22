@@ -303,6 +303,7 @@ an empty job list and checks earlier attempts for unresolved failures.
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses
 admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
+A paged GitHub observation requires a JSON page, including an empty array when there are no rows.
 
 ## Close a landed train
 

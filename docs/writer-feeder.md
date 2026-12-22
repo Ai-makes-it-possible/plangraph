@@ -398,3 +398,11 @@ when the count exceeds the configured maximum or the projection cannot be read.
 The feeder also skips a family after `barren_family_pause_runs` failed ended
 implement attempts across hosts, among its recent attempts in the last day.
 The skip names the family and observed failure count.
+
+## PostgreSQL test fixture admission
+
+Before forming a batch or claiming work, the feeder reads the selected
+items' trusted cards from `origin/main`. An item whose check requires the
+writer PostgreSQL fixture is skipped with
+`postgres_test_fixture_unavailable` when the local probe fails. Other items
+continue through normal batch selection.

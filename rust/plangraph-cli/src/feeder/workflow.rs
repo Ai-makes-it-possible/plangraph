@@ -1,5 +1,5 @@
 use super::*;
-use std::fmt;
+use std::{fmt, path::Path};
 #[derive(Debug)]
 pub enum ClaimError {
     Refused(String),
@@ -228,6 +228,35 @@ fn batch_brief(items: &[Task], rules: &str, status: &str) -> String {
         "review_wait_seconds":1800, "round_cap":8, "trailers":trailers}});
     format!("PLANGRAPH-BATCH-INPUT-V1\n{input}")
 }
+/// Keep eligible work in order and record fixture refusals before forming a batch.
+fn filter_postgres(items: &mut Vec<Value>, skipped: &mut Vec<Value>, repo: &Path, host: &str) {
+    use pg_worker_core::test_postgres::{local_status, Requirements, Status, UNAVAILABLE};
+    if items.is_empty() {
+        return;
+    }
+    let specs = Requirements::new(Some(repo));
+    let mut fixture = None;
+    items.retain(|item| {
+        let key = item["key"].as_str().expect("validated key");
+        let required = match &specs {
+            Ok(specs) => specs.required(key),
+            Err(error) => Err(*error),
+        };
+        let reason = match required {
+            Ok(true) => {
+                let status = *fixture.get_or_insert_with(|| local_status(repo));
+                (status != Status::Present)
+                    .then(|| format!("{UNAVAILABLE}: {host}: {}", status.label()))
+            }
+            Ok(false) => None,
+            Err(error) => Some(format!("invalid fixture requirement: {error}")),
+        };
+        let Some(reason) = reason else { return true };
+        skipped.push(json!({"item_key":key,"reason":reason}));
+        false
+    });
+}
+
 /// One bounded tick. Refused claims are decisions about that item, not a reason
 /// to starve the rest of the order. Infrastructure/start failures stop the tick.
 #[allow(clippy::too_many_arguments)]
@@ -246,6 +275,12 @@ pub fn tick(
         Ok(v) => v,
         Err(e) => return json!({"decision":"refused","reason":e,"error":true,"refusals":[]}),
     };
+    filter_postgres(
+        ready["items"].as_array_mut().expect("validated items"),
+        &mut skipped,
+        Path::new(repo),
+        &facts.host,
+    );
     let mut sim_runs = runs.to_vec();
     let mut sim_facts = facts.clone();
     if dry {

@@ -38,6 +38,7 @@ pub struct Policy {
     /// Free space and floor in MB, keyed by host. Fleet placement requires both.
     pub disk_space: BTreeMap<String, (u64, u64)>,
     pub require_disk_capacity: bool,
+    pub requires_postgres_test_fixture: bool,
     pub worker_host_state: Option<PathBuf>,
 }
 impl Default for Policy {
@@ -54,6 +55,7 @@ impl Default for Policy {
             allow_fallback: true,
             disk_space: BTreeMap::new(),
             require_disk_capacity: false,
+            requires_postgres_test_fixture: false,
             worker_host_state: None,
         }
     }
@@ -111,6 +113,7 @@ pub struct Choice {
     pub refusals: Vec<Refusal>,
 }
 
+/// Apply the writer host policy, including the fixture gate for required requests.
 pub fn refusal(candidate: &Candidate, policy: &Policy, now: u64) -> Option<String> {
     if let Some(reason) = policy
         .worker_host_state
@@ -118,6 +121,22 @@ pub fn refusal(candidate: &Candidate, policy: &Policy, now: u64) -> Option<Strin
         .and_then(|state| crate::worker_host::placement_refusal(state, &candidate.id))
     {
         return Some(reason.into());
+    }
+    if policy.requires_postgres_test_fixture {
+        use crate::test_postgres::{Status, UNAVAILABLE};
+        let reason = match &candidate.readiness {
+            None => Some("missing readiness"),
+            Some(record) => record
+                .identity_refusal(&candidate.id, WRITER_SANDBOX, now)
+                .or_else(|| match record.postgres_test_fixture {
+                    Some(Status::Present) => None,
+                    Some(status) => Some(status.label()),
+                    None => Some("fixture readiness unknown"),
+                }),
+        };
+        if let Some(reason) = reason {
+            return Some(format!("{UNAVAILABLE}: {}: {reason}", candidate.id));
+        }
     }
     let (floor, reservation) = policy
         .host_limits

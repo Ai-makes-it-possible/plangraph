@@ -727,3 +727,21 @@ sync, and a mask prevents writes to the entire family.
 The timer uses the default `host-sync.json` policy. Each follower waits for
 the configured canary's healthy receipt for the exact candidate revision.
 See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).
+
+## Writer PostgreSQL test readiness
+
+The worker-only fixture uses PostgreSQL 16 server tools and the test checkout's
+Python and psycopg. In the Plangraph checkout, run
+`plangraph host-sync --install-env writer-test-postgres` as the writer account
+after the site package provisioner installs the tools. The manifest then
+activates `plangraph-writer-test-postgres.service`.
+
+Run `pg-host-readiness --project PATH --registry FILE --state DIR --json` on
+the actual writer host. Use the current Plangraph checkout for `PATH`, the
+registry at `~/.config/plangraph/hosts.json` for `FILE`, and the state directory
+at `~/.local/state/plangraph` for `DIR`. The `postgres_test_fixture` field
+contains a fixed category such as `present`, `missing_tools`, or `connection_failed`. Fixture
+availability is independent of general host readiness. The registry binds the
+observation to its `self` host. If the periodic sampler publishes only legacy
+fields, rerun this command on the destination immediately before ranking
+fixture-required work.

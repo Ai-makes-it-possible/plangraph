@@ -372,3 +372,24 @@ documentation = "docs/host-tools.md#worker-environment-from-host-profiles"
 
 ["pg-worktree-sweep --reap-hand-writers"]
 documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"
+
+["plangraph spec batch check"]
+documentation = "docs/spec-tools.md#check-a-proposed-spec-batch"
+
+["plangraph host-sync --install-env writer-test-postgres"]
+documentation = "docs/host-tools.md#writer-postgresql-test-readiness"
+
+["plangraph host-sync --serve-writer-test-postgres"]
+documentation = "deploy/systemd/README.md#writer-postgresql-test-fixture"
+
+["plangraph host-sync --run-writer-test-postgres"]
+documentation = "docs/TESTING.md#run-a-selected-test-with-the-writer-postgresql-fixture"
+
+["pg-host-readiness postgres_test_fixture"]
+documentation = "docs/host-tools.md#writer-postgresql-test-readiness"
+
+["postgres_test_fixture_unavailable placement"]
+documentation = "docs/placement-rules.md#writer-postgresql-test-fixture"
+
+["postgres_test_fixture_unavailable feeder"]
+documentation = "docs/writer-feeder.md#postgresql-test-fixture-admission"

@@ -1,5 +1,6 @@
 //! Build and render the spec set for a Keeper key.
 
+mod batch;
 mod render;
 mod rows;
 mod start;
@@ -29,9 +30,13 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
             })
         }
         [verb, key, options @ ..] if verb == "render" => render::render(key, options),
+        [verb, check, keys @ ..] if verb == "batch" && check == "check" && !keys.is_empty() => {
+            batch::check(keys)
+        }
         _ => Err(concat!(
             "usage: plangraph spec start PROJECT:KEY PLAN_REPO PLAN_PATH [--link]\n",
-            "       plangraph spec render KEY [--head SHA] [--round N] [--findings FILE]"
+            "       plangraph spec render KEY [--head SHA] [--round N] [--findings FILE]\n",
+            "       plangraph spec batch check KEY..."
         )
         .into()),
     };

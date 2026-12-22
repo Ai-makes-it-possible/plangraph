@@ -42,6 +42,7 @@ fn busy_fleet_queues_with_persisted_refusals_without_any_launch() {
                 errors: vec![],
                 profile_drift: vec![],
                 sandbox_status: pg_worker_core::host_readiness::SandboxStatus::from_probe(Ok(())),
+                postgres_test_fixture: None,
             }
             .save(tmp.path())
             .unwrap();
@@ -66,17 +67,21 @@ fn busy_fleet_queues_with_persisted_refusals_without_any_launch() {
         json!({"card":{"x":1},"prompt":"fixture","role":"implement"}).to_string(),
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_pg-package-host"))
-        .current_dir(tmp.path())
-        .env("HOME", tmp.path())
-        .arg("--registry")
-        .arg(registry_path)
-        .arg("--state")
-        .arg(tmp.path())
-        .arg("--spawn")
-        .arg(request)
-        .output()
-        .unwrap();
+    // Drive both requests through the same package command.
+    let spawn = || {
+        Command::new(env!("CARGO_BIN_EXE_pg-package-host"))
+            .current_dir(tmp.path())
+            .env("HOME", tmp.path())
+            .arg("--registry")
+            .arg(&registry_path)
+            .arg("--state")
+            .arg(tmp.path())
+            .arg("--spawn")
+            .arg(&request)
+            .output()
+            .unwrap()
+    };
+    let out = spawn();
     assert_eq!(
         out.status.code(),
         Some(5),
@@ -93,4 +98,22 @@ fn busy_fleet_queues_with_persisted_refusals_without_any_launch() {
         fs::read_dir(tmp.path().join("overflow")).unwrap().count(),
         1
     );
+    fs::write(
+        &request,
+        json!({
+            "card":{"requires_postgres_test_fixture":true},
+            "prompt":"fixture","role":"implement"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let out = spawn();
+    assert_eq!(out.status.code(), Some(5));
+    let outcome: Value = serde_json::from_slice(&out.stdout).unwrap();
+    for refusal in outcome["refusals"].as_array().unwrap() {
+        assert!(refusal["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("postgres_test_fixture_unavailable:"));
+    }
 }

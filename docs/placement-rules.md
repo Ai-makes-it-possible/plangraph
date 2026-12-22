@@ -411,3 +411,17 @@ The Rust report fixture runs the keeper projection with the Cargo-built placemen
 helper and allocates a fresh PostgreSQL schema for each case. It drops the schema
 after the case finishes. It checks class defaults and host overrides using
 synthetic host IDs. The PostgreSQL CI job supplies the disposable database.
+
+## Writer PostgreSQL test fixture
+
+Package placement reads each assigned member's structured selector from its
+card in the pinned `origin/main` tree. A launch can also request the fixture
+with `requires_postgres_test_fixture: true`. A false bit leaves any positive
+card requirement in effect. The whole batch requires a positive, fresh
+`postgres_test_fixture` observation from its candidate host. An unavailable
+fixture appears as `postgres_test_fixture_unavailable` with the host identity
+in the placement report.
+
+Native admission reads the actual member keys and probes the local fixture
+again before admitting a writer. Attended fixture-dependent launches should
+use this native admission path.

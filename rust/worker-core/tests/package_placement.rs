@@ -14,6 +14,7 @@ fn host(id: &str, mem: u64, load: f64) -> Candidate {
             errors: vec![],
             profile_drift: vec![],
             sandbox_status: pg_worker_core::host_readiness::SandboxStatus::from_probe(Ok(())),
+            postgres_test_fixture: None,
         }),
         sample: Some(Sample {
             host: id.into(),
@@ -316,4 +317,35 @@ fn fleet_placement_replays_preference_and_refusals() {
     let result = choose(&[station, fallback], &policy, 100);
     assert_eq!(result.host.as_deref(), Some("fallback"));
     assert_eq!(result.refusals[0].reason, "load gate");
+}
+
+/// Required writers use only a fresh positive fixture record from the candidate.
+#[test]
+fn postgres_requirement_refuses_ineligible_hosts() {
+    use pg_worker_core::test_postgres::Status;
+    let ordinary = host("ordinary", 32000, 0.1);
+    let mut ready = host("ready", 16000, 0.1);
+    ready.readiness.as_mut().unwrap().postgres_test_fixture = Some(Status::Present);
+    let mut stale = ready.clone();
+    stale.id = "stale".into();
+    stale.sample.as_mut().unwrap().host = stale.id.clone();
+    let record = stale.readiness.as_mut().unwrap();
+    record.host = stale.id.clone();
+    record.checked_at = 0;
+    let required = Policy {
+        requires_postgres_test_fixture: true,
+        ..Policy::default()
+    };
+    let hosts = [ordinary, ready, stale];
+    let decision = choose(&hosts, &required, 130);
+    assert_eq!(decision.host.as_deref(), Some("ready"));
+    for id in ["ordinary", "stale"] {
+        assert!(decision.refusals.iter().any(|row| row.host == id
+            && row.reason.contains("postgres_test_fixture_unavailable")
+            && row.reason.contains(id)));
+    }
+    assert_eq!(
+        choose(&hosts, &Policy::default(), 130).host.as_deref(),
+        Some("ordinary")
+    );
 }

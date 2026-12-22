@@ -47,3 +47,18 @@ options.
 Rendering is a local check. Publication and design approval are separate
 steps. A reviewer verifies that cited decisions are still in force and
 resolves the design points before admission.
+
+## Check a proposed spec batch
+
+Run `plangraph spec batch check KEY...` in the configured origin checkout.
+Supply bare item IDs or qualified `plangraph:KEY` values. The command checks the
+pinned `refs/remotes/origin/main` tree and every open pull request for the exact
+`docs/specs/<KEY>.md` path. Deletions and rename sources also occupy the slot.
+A clear result exits zero. A collision or unavailable Git or GitHub evidence exits
+nonzero and names the path, pull request, or failed check.
+
+The attended kit's `mkspecbatch.sh` and any retry that starts a writer must run
+this check after refreshing `origin/main` and before creating a writer checkout
+or starting a seat. Pass the full proposed list, surface the refusal, and abort
+the entire launch on nonzero. Each new attempt takes a fresh observation.
+Concurrent batches can both pass before either publishes a pull request.

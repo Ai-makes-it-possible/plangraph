@@ -98,6 +98,7 @@ pub(crate) fn install(family: &str, home: &Path, args: &[OsString]) -> io::Resul
     // The unit EnvironmentFile= directives use %h/.config.
     let config = home.join(".config/plangraph");
     match (family, args) {
+        ("writer-test-postgres", []) => super::test_postgres::install(home),
         ("state-shadow", [] | [_, _]) => shadow::install(home, &config.join("state-shadow")),
         ("state-shadow", _) => Err(io::Error::other(
             "state-shadow expects zero arguments or the two legacy settings paths",

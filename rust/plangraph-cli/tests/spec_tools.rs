@@ -326,3 +326,7 @@ fn spec_render_rejects_invalid_rows_and_digests() {
         "{stderr}"
     );
 }
+
+#[cfg(unix)]
+#[path = "spec_tools/batch_fixture.rs"]
+mod batch_fixture;

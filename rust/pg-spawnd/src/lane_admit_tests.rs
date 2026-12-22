@@ -115,3 +115,71 @@ fn native_submit_requires_and_keeps_an_explicit_keeper_lane_override() {
     pg_spawnd::lane_guard::publish_marker(&json!(admitted), &mut record);
     assert_eq!(record["lane_override"], "approved parallel repair");
 }
+
+/// A mixed batch with an affirmative trusted card refuses before Keeper admission.
+#[test]
+fn postgres_requirement_refuses_destination_before_admission() {
+    const CHILD: &str = "PLANGRAPH_TEST_NO_WRITER_FIXTURE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "lane_admit::tests::postgres_requirement_refuses_destination_before_admission",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+        return;
+    }
+    let fixture = tempfile::tempdir().unwrap();
+    let repo = fixture.path();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "docs/specs"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-qm",
+            "trusted",
+        ][..],
+        &["update-ref", "refs/remotes/origin/main", "HEAD"][..],
+    ] {
+        if args[0] == "add" {
+            fs::create_dir_all(repo.join("docs/specs")).unwrap();
+            fs::write(
+                repo.join("docs/specs/REQUIRED.card.yaml"),
+                r#"{"cards":{"REQUIRED":{"check_cmd":"test -n \"$PLANGRAPH_TEST_PG_DSN\""}}}"#,
+            )
+            .unwrap();
+        }
+        assert!(std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success());
+    }
+    fs::remove_file(repo.join("docs/specs/REQUIRED.card.yaml")).unwrap();
+    let args = json!({"prompt":"", "card":{"repo":repo, "item_keys":["plangraph:ORDINARY","plangraph:REQUIRED"],
+        "requires_postgres_test_fixture":false}});
+    let result = admit_with(repo, args.as_object().unwrap(), None, |_, _, _| {
+        panic!("required fixture must be checked before Keeper admission")
+    });
+    let error = result.unwrap_err().into_error_data();
+    assert_eq!(
+        error.data.unwrap()["reason"],
+        "postgres_test_fixture_unavailable"
+    );
+    assert!(!repo.join("runs").exists());
+}
