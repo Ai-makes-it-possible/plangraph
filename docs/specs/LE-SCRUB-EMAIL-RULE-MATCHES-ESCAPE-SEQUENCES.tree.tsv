@@ -1,0 +1,54 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/lib.rs	write	yes	D2 E1	changed
+rust/worker-core/src/public_scrub.rs	write	yes	E1 B1 B2 B7	new
+rust/worker-core/src/public_scrub/rules.rs	write	yes	E1 B1 B7 R1	new
+rust/worker-core/src/public_scrub/text.rs	write	yes	E1 B1 B2 B7	new
+rust/worker-core/src/public_scrub/git_input.rs	write	yes	E1 B2 B7 R2	new
+rust/worker-core/Cargo.toml	write	yes	E1 R1	changed
+rust/Cargo.lock	write	yes	E1 R1	changed
+rust/pg-policy/src/main.rs	write	yes	E1 E3	changed
+rust/pg-policy/src/public_scrub_cli.rs	write	yes	E1 E2 E3	new
+.github/workflows/tests.yml	write	yes	E2 E3 B3	changed
+tools/hooks/pre-push	write	yes	E3 B4	changed
+rust/plangraph-cli/src/ci_select/preflight_cargo_commands.rs	write	yes	E3 B4	changed
+rust/pg-spawnd/src/head_gate.rs	write	yes	E4 B5	changed
+rust/pg-spawnd/src/head_gate_tests.rs	write	yes	E4 B5 X7	changed
+rust/pg-hook/src/writer_commit.rs	write	yes	E4 B5	changed
+docs/specs/WS-OPENCODE-GO-LOGIN-LIVE-SEAT.card.yaml	write	yes	E5 B6	changed
+docs/specs/WS-OPENCODE-GO-LOGIN-LIVE-SEAT.md	write	yes	E5 B6	changed
+rust/pg-policy/tests/public_scrub_policy.rs	write	yes	E1 E5 B1 B2 B6 B7 X1 X2 X8 X9 X10	new
+rust/worker-core/tests/public_scrub.rs	write	yes	E2 B3 X3	changed
+rust/pg-policy/tests/pushed_tree.rs	write	yes	E3 B4 X4	changed
+rust/plangraph-cli/tests/preflight_failures.rs	write	yes	E3 B4 X5	changed
+rust/pg-hook/tests/git_install.rs	write	yes	E4 B5 X6	changed
+tests/test_hooks_prepush.py	write	yes	E2 E3 B3	changed
+deploy/manifest.toml	write	yes	E2 E3 R3	changed
+deploy/systemd/README.md	write	yes	E3 R3	changed
+docs/scrub-exceptions.md	write	yes	E1 R1	changed
+docs/ci-gate.md	write	yes	E2 R3	changed
+docs/rust-hooks.md	write	yes	E3 R3	changed
+docs/native-codex-writer.md	write	yes	E4 R3	changed
+capabilities.toml	write	yes	E1 E2 E3 R3	changed
+docs-map.d/<fragment>.map	write	yes	E1 R3	new
+changelog.d/public-scrub-rust.md	write	yes	D1 E1	new
+AGENTS.md	read	yes	D2	existing
+docs/specs/SPAWNER-WRITER-PROVENANCE.md	read	yes	D3	existing
+docs/specs/DUP-GATES.md	read	yes	D3	existing
+tools/split/scrub_check.py	read	yes	E1 R1	existing
+tools/split/manifest.toml	read	yes	D1	existing
+tools/split/scrub_ci.toml	read	yes	D1	existing
+tools/split/make_public.py	read	yes	E1 R1	existing
+tools/dell_ci_run.py	read	yes	E1	existing
+tools/preflight.py	read	yes	E3	existing
+tools/preflight_private_scrub.py	read	yes	E4	existing
+src/plangraph/keeper/credential_guard.py	read	yes	R1	existing
+rust/worker-core/src/run/scrub.rs	read	yes	D2	existing
+rust/worker-core/src/git.rs	read	yes	R2	existing
+rust/worker-core/src/host_command.rs	read	yes	R2	existing
+rust/worker-core/src/workspace_resolver.rs	read	yes	R2	existing
+rust/plangraph-cli/src/ci_select/preflight.rs	read	yes	E3	existing
+tests/test_hooks_prepush_paths.py	read	yes	E3	existing
+tests/test_hooks_prepush_refs.py	read	yes	E3	existing
+tests/test_split_ci_hook.py	read	yes	E3	existing
+tests/test_preflight.py	read	yes	E3	existing
+docs-map.d/policy	read	yes	R3	existing

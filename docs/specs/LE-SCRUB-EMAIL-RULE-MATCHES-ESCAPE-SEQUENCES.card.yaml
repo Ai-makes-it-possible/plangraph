@@ -1,0 +1,79 @@
+project: plangraph
+cards:
+  LE-SCRUB-EMAIL-RULE-MATCHES-ESCAPE-SEQUENCES:
+    outcome: 'Refuse encoded public scrub findings while allowing an exact file reference already tracked on the trusted base.'
+    read_set:
+      - AGENTS.md
+      - docs/specs/SPAWNER-WRITER-PROVENANCE.md
+      - docs/specs/DUP-GATES.md
+      - tools/split/scrub_check.py
+      - tools/split/manifest.toml
+      - tools/split/scrub_ci.toml
+      - tools/split/make_public.py
+      - tools/dell_ci_run.py
+      - tools/preflight.py
+      - tools/preflight_private_scrub.py
+      - src/plangraph/keeper/credential_guard.py
+      - rust/worker-core/src/run/scrub.rs
+      - rust/worker-core/src/git.rs
+      - rust/worker-core/src/host_command.rs
+      - rust/worker-core/src/workspace_resolver.rs
+      - rust/plangraph-cli/src/ci_select/preflight.rs
+      - tests/test_hooks_prepush_paths.py
+      - tests/test_hooks_prepush_refs.py
+      - tests/test_split_ci_hook.py
+      - tests/test_preflight.py
+      - docs-map.d/policy
+    write_set:
+      - rust/worker-core/src/lib.rs
+      - rust/worker-core/src/public_scrub.rs
+      - rust/worker-core/src/public_scrub/rules.rs
+      - rust/worker-core/src/public_scrub/text.rs
+      - rust/worker-core/src/public_scrub/git_input.rs
+      - rust/worker-core/Cargo.toml
+      - rust/Cargo.lock
+      - rust/pg-policy/src/main.rs
+      - rust/pg-policy/src/public_scrub_cli.rs
+      - .github/workflows/tests.yml
+      - tools/hooks/pre-push
+      - rust/plangraph-cli/src/ci_select/preflight_cargo_commands.rs
+      - rust/pg-spawnd/src/head_gate.rs
+      - rust/pg-spawnd/src/head_gate_tests.rs
+      - rust/pg-hook/src/writer_commit.rs
+      - docs/specs/WS-OPENCODE-GO-LOGIN-LIVE-SEAT.card.yaml
+      - docs/specs/WS-OPENCODE-GO-LOGIN-LIVE-SEAT.md
+      - rust/pg-policy/tests/public_scrub_policy.rs
+      - rust/worker-core/tests/public_scrub.rs
+      - rust/pg-policy/tests/pushed_tree.rs
+      - rust/plangraph-cli/tests/preflight_failures.rs
+      - rust/pg-hook/tests/git_install.rs
+      - tests/test_hooks_prepush.py
+      - deploy/manifest.toml
+      - deploy/systemd/README.md
+      - docs/scrub-exceptions.md
+      - docs/ci-gate.md
+      - docs/rust-hooks.md
+      - docs/native-codex-writer.md
+      - capabilities.toml
+      - docs-map.d/<fragment>.map
+      - changelog.d/public-scrub-rust.md
+    exports:
+      - E1 B1 X1 public_scrub_policy::matches_raw_and_decoded_rules
+      - E1 B2 X2 public_scrub_policy::exempts_only_an_exact_base_file
+      - E2 B3 X3 public_scrub::public_scrub_callers_share_one_implementation
+      - E3 B4 X4 pushed_tree::push_scrub_reads_pushed_rules_instead_of_dirty_checkout_rules
+      - E3 B4 X5 preflight_failures::preflight_scrub_uses_merged_main_and_keeps_new_branch_hits
+      - E4 B5 X6 git_install::installed_public_scrub_and_ci_refuse_private_words_without_echoing_them
+      - E4 B5 X7 pg_spawnd::head_gate_refuses_encoded_private_words
+      - E5 B6 X8 public_scrub_policy::restored_card_uses_plain_tracked_paths
+      - E1 B7 X9 public_scrub_policy::allows_tracked_file_citation_near_keyword
+      - E1 B7 X10 public_scrub_policy::refuses_untracked_path_and_pair_near_keyword
+    forbid_paths:
+      - tools/new_code_allowlist.txt
+    smoke_checks:
+      - git diff --check
+    check_cmd: 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test public_scrub_policy --test pushed_tree && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test public_scrub && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test preflight_failures && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test git_install && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib head_gate_refuses_encoded_private_words'
+    window_class: '128k'
+    risk_tags:
+      - public-contract
+    estimate_tokens: 34000
