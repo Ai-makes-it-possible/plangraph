@@ -30,28 +30,33 @@ WSL distribution. No secret.
 
 Two principals: `host-<id>` (role `reader`, used by host-sync `whoami`) and `<id>-spawnd`
 (role `spawner`, project `plangraph`). The router pastes this on the keeper host; each value goes
-through a pipe straight into a 0600 file on the new host:
+through a pipe into a new 0600 file on the new host. An existing token file is kept:
 
 ```sh
 cd <controller-checkout>
 # WSL host, through Windows SSH:
-on_host() { ssh <windows-ssh> wsl -d Ubuntu-24.04 --exec "$@"; }
-# native Linux host instead: on_host() { ssh <fleet-user>@<address> "$@"; }
+on_host() { ssh -T -o BatchMode=yes <windows-ssh> wsl -d Ubuntu-24.04 --exec "$@"; }
+# native Linux host instead: on_host() { ssh -T -o BatchMode=yes <fleet-user>@<address> "$@"; }
 dir=/home/<fleet-user>/.config/plangraph
 mint() {  # name role projects
-  on_host install -d -m 700 $dir </dev/null && on_host install -m 600 /dev/null $dir/$1.token </dev/null || return 1
-  PYTHONPATH=src python3 -m plangraph.keeper.cli --config <keeper-config> \
-    admin add-principal "$1" --role "$2" --projects "$3" |
-    sed -n "s/^$1 token (shown once): //p" | on_host dd of=$dir/$1.token status=none
-  on_host test -s $dir/$1.token </dev/null || echo "FAIL $1: revoke it and mint a new name"
+  f=$dir/$1.token
+  on_host test -s $f </dev/null && { echo "KEEP $1: the token file exists"; return 0; }
+  on_host install -d -m 700 $dir </dev/null && on_host install -m 600 /dev/null $f.new </dev/null || return 1
+  if ( set -o pipefail
+       PYTHONPATH=src python3 -m plangraph.keeper.cli --config <keeper-config> \
+         admin add-principal "$1" --role "$2" --projects "$3" |
+         sed -n "s/^$1 token (shown once): //p" | on_host dd of=$f.new status=none ) &&
+     on_host test -s $f.new </dev/null && on_host mv $f.new $f </dev/null
+  then echo "OK $1"; else echo "FAIL $1: see the message above"; return 1; fi
 }
 mint host-<id> reader ""
 mint <id>-spawnd spawner plangraph
 ```
 
-After `FAIL` the value is lost: run `admin revoke <name>` with the same `--config` and mint under
-a new name. Do not use `plangraph keeper ... token --host`: it mints an ingest-only telemetry
-token, not one of these two principals.
+If the keeper says the principal already exists, or a value was minted and not stored, mint
+under a new name and put that name in `site.toml` or `plangraph.env`; then `admin revoke <old>`
+with the same `--config`. Rotate the same way: new name, point the files at it, verify, revoke.
+Do not use `plangraph keeper ... token --host`: it mints an ingest-only telemetry token.
 Gateway key (`omniroute-client.key`) and `omniroute-base-url`: router or operator places them,
 mode 0600. Never copy a token file from another host.
 
@@ -63,7 +68,9 @@ Fields: `docs/schemas/hosts.schema.json`, example `docs/schemas/examples/hosts.e
 The registry is per host and not in the repository. Two files change:
 
 1. **Controller** (`~/.config/plangraph/hosts.json`): back it up, add the entry below.
-2. **New host**: the same entry, `"self": "<id>"`, `"transport": "local"`, no `ssh_target`.
+2. **New host**: its own file `{"version": 1, "self": "<id>", "hosts": [<the same entry>]}`, where
+   the entry has `"transport": "local"` and neither `ssh_target` nor `wsl_distro` (validation
+   refuses `wsl_distro` on a local entry).
 
 Other hosts need the entry only if they place work on the new host. Nobody edits `ps-hosts.json`
 or `overflow-hosts.json` by hand: `plangraph genconfig write --registry` derives both.
@@ -78,7 +85,8 @@ or `overflow-hosts.json` by hand: `plangraph genconfig write --registry` derives
     "PATH": "<home>/.local/bin:<home>/.cargo/bin:<home>/.opencode/bin:/usr/bin:/bin",
     "PG_HOST_ROLES": "worker",
     "PLANGRAPH_BUILD_MOUNTS": "<work-root>",
-    "PLANGRAPH_WORKTREE_MOUNTS": "<work-root>"
+    "PLANGRAPH_WORKTREE_MOUNTS": "<work-root>",
+    "PLANGRAPH_WORK_MOUNTS": "<work-root>"
   },
   "caps": {"max_runs": 4, "max_writers": 2, "max_seats": 2, "max_sessions": 4, "mem_floor_mb": 6144},
   "warmup": {"warmup_s": 30, "ramp_mb": {"implement": 2048, "review": 1024, "research": 512}},
@@ -95,17 +103,20 @@ or `overflow-hosts.json` by hand: `plangraph genconfig write --registry` derives
 }
 ```
 
-Leave `wsl_distro` out on native Linux. `<work-root>` must be a filesystem of its own, not `/`
+Leave `wsl_distro` out of the controller entry on native Linux. `<work-root>` must be a filesystem of its own, not `/`
 or a folder on it (linux.md L4).
-`remote_placement` stays `false` until R5 passes. Then (controller, and the new host):
+`remote_placement` stays `false` until R5 passes. Run this right after adding the closed entry,
+before any R5 probe (they read `ps-hosts.json`), on the controller and the new host:
 
 ```sh
 plangraph genconfig write --registry ~/.config/plangraph/hosts.json
 plangraph genconfig check --registry ~/.config/plangraph/hosts.json
 ```
 
-If the fleet launch policy lists hosts, an explicit launch on the new host also needs a
-`host_exceptions` row or a policy entry (router; docs/operations/spawner-remote-placement.md).
+If the fleet launch policy lists hosts, a spawn that names the new host needs a
+`host_exceptions` row there with `host`, `decision` (a `D-<n>` id) and `until` (`YYYY-MM-DD`);
+the router records it (docs/operations/spawner-remote-placement.md). A policy host entry alone
+does not permit it.
 The new host gets its copy with `plangraph host-sync --install-host-policy <source-file>`.
 
 The controller needs no restart for a registry change: `pg-spawnd` reads `hosts.json` when it
@@ -147,10 +158,12 @@ PYTHONPATH=src python3 -m plangraph.spawner.host_ready --host <id> --json
 
 Also on the controller: `pg-spawnd worker-liveness` (the new id with `"ssh": true`) and
 `pg-spawnd host check-spawn-host <id>` (prints `null` when the fleet policy lets it be named).
+`systemctl --user is-active host-ready.timer` must print `active`: it is deployed to the `keeper`
+role only. On another controller install it before opening placement, else the record expires.
 
 `"ok": true` passes; each failure prints `HOST-NOT-READY <id> <check> <reason>`. The check
 covers checkout, main SHA, tools, logins, memory and disk. Then set `remote_placement: true`
-on the controller and run `genconfig write` again. The `host-ready.timer` there refreshes the
+on the controller and run `genconfig write` and `check` again. The `host-ready.timer` there refreshes the
 record; a record older than ten minutes does not admit work.
 
 ## R6 first test run (controller)
@@ -166,9 +179,10 @@ plangraph-spawn wait <RUN_ID> --timeout 600
 plangraph-spawn ps --all-hosts
 ```
 
-Proof: the run record names `<id>` as host. Placement picks the host with the most free
-memory, so a run may land elsewhere; to force this host, name it in the request (needs the
-policy exception of R3). Forcing flags: see `spawn --help` in the checkout.
+These commands name no host (the Python `spawn` has no host option), so a run may land
+elsewhere. To name the new host, call the `spawn` tool of `pg-spawnd` with `"host": "<id>"` beside
+`card`, `role` and the prompt; it needs the `host_exceptions` row of R3. Not tried.
+Proof: a finished run whose record names `<id>` as host.
 
 ## R7 when the host disappears in the middle of a run
 
