@@ -7,6 +7,9 @@ documentation = "docs/ci-gate.md#docs-only-workflow-selection"
 ["plangraph ci repository-guards"]
 documentation = "docs/ci-gate.md#pr-repository-guards"
 
+["plangraph ci run-affected-rust --family worker"]
+documentation = "docs/ci-gate.md#event-based-suite-selection"
+
 ["plangraph ci merge-gate"]
 documentation = "docs/offline-merge-gate.md"
 
