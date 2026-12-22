@@ -2,7 +2,7 @@
 
 ## Contents
 
-L1 packages, L1b network and SSH (native Ubuntu), L2 toolchains, L3 agent CLIs, L4 GitHub,
+L1 packages, L1b network and SSH (native Ubuntu or WSL), L2 toolchains, L3 agent CLIs, L4 GitHub,
 repositories and work disk, L5 build, L6 Python, L7 configuration, L8 release and units, L9 git identity and hooks, L10 logins (under WSL too, before readiness). Test record at the end.
 
 Blocks marked `bash` run without logins and without systemd (they were run in a container).
@@ -33,7 +33,7 @@ git --version && gh --version | head -1 && rg --version | head -1
 Fails: `dpkg` lock held means unattended upgrades run; wait and repeat.
 Docker is optional: use it only when `command -v docker` already succeeds. Do not install it.
 
-## L1b network and SSH (native Ubuntu, or a WSL distribution on a shared machine; else windows.md W4, W6)
+## L1b network and SSH (native Ubuntu, or inside WSL in place of windows.md W4 and W6)
 
 Check: `tailscale status` shows the controller and `systemctl is-active ssh ssh.socket` shows one
 `active`. Tailscale first (the operator completes the sign-in):
@@ -41,7 +41,7 @@ Check: `tailscale status` shows the controller and `systemctl is-active ssh ssh.
 ```sh
 command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
 sudo systemctl enable --now tailscaled
-sudo tailscale up
+sudo tailscale up --hostname "${HOST_ID:?}"
 tailscale ip -4
 ```
 
@@ -62,14 +62,14 @@ grep -qxsF "$key" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$key" >> "$HOME
 chmod 600 "$HOME/.ssh/authorized_keys"
 sudo mkdir -p /etc/ssh/sshd_config.d /etc/systemd/system/ssh.service.d
 ts=$(tailscale ip -4 | head -1); [ -n "$ts" ] || { echo "tailscale has no address" >&2; exit 1; }
-printf 'PubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\nAllowUsers %s\nListenAddress %s\n' "$USER" "$ts" |
+printf 'PubkeyAuthentication yes\nPasswordAuthentication no\nPermitRootLogin no\nMaxStartups 60:30:120\nLoginGraceTime 30\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\nAllowUsers %s\nListenAddress %s\n' "$USER" "$ts" |
   sudo tee /etc/ssh/sshd_config.d/00-plangraph.conf >/dev/null
 printf '[Unit]\nAfter=tailscaled.service\n' | sudo tee /etc/systemd/system/ssh.service.d/10-tailscale.conf >/dev/null
 dpkg -s openssh-server >/dev/null 2>&1 || sudo systemctl mask ssh.service ssh.socket
 sudo apt-get install -y -q openssh-server
 sudo install -d -m 0755 /run/sshd
 sudo sshd -t
-sudo sshd -T | grep -Ei '^(passwordauthentication|authenticationmethods|allowusers|listenaddress) '
+sudo sshd -T | grep -Ei '^(passwordauthentication|permitrootlogin|authenticationmethods|allowusers|listenaddress) '
 sudo systemctl unmask ssh.service ssh.socket
 sudo systemctl daemon-reload
 sudo systemctl disable --now ssh.socket || true
@@ -80,7 +80,8 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
 The controller records this host key as in windows.md W6, then
-`ssh -o BatchMode=yes <fleet-user>@<address> true` passes.
+`ssh -o BatchMode=yes <fleet-user>@<address> true` passes. When Windows runs Tailscale too, then
+apply the packet rules of windows.md W6b.
 
 ## L2 toolchains
 
@@ -181,7 +182,7 @@ PY
 `agy` (Antigravity CLI): NOT AUTOMATED YET, no installer is recorded in this repository.
 Follow the vendor's CLI page (https://antigravity.google/docs/cli/reference/), then check `agy --version`.
 `herdr` is needed only where an operator runs interactive fleet sessions on the host; a
-placement worker does not need it. NOT AUTOMATED YET.
+placement worker does not need it. NOT AUTOMATED YET, as is `muse` (the release warns without it).
 Fails: an npm permission error means the `--prefix` was dropped.
 
 ## L4 GitHub, repositories and work disk
@@ -208,7 +209,9 @@ and a bind mount (`work mount is not a separate filesystem`). List the drives fi
 `df -BG -x tmpfs -x devtmpfs -x squashfs -x overlay --output=avail,target,fstype | sort -rn`.
 Use the mount with the most free space that is not `/` as `$WORK_ROOT`, skip the image, and
 format nothing that holds a file system without the owner's typed yes. A machine with one disk
-gets one sparse ext4 image, sized to leave 20 percent free. Under WSL use windows.md W3b. Not tested.
+gets one sparse ext4 image, sized to leave 20 percent free. Under WSL use windows.md W3b, or this
+block (it measures the drive of the distribution; Ubuntu mounts the image with no Windows task). Its
+drive lookup is not tested and cannot run over SSH: there set `DISTRO_DRIVE=/mnt/<drive>`.
 
 The block creates an image only when there is none, as a root-owned mode 0600 file, and formats
 it only then. An existing file that is not ext4 is never written to: the block stops.
@@ -220,9 +223,10 @@ set -eu
 img=/var/lib/plangraph-work.img
 row="$img $WORK_ROOT ext4 loop,nofail 0 2"
 stop() { echo "$*: stopping" >&2; exit 1; }
-disk=/; grep -qi microsoft /proc/version && disk=/mnt/$(powershell.exe -NoProfile -Command "(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | ? { \$_.GetValue('DistributionName') -eq '$WSL_DISTRO_NAME' }).GetValue('BasePath')" | tr -d '\r' | sed -E 's/^(\\\\\?\\)?(.):.*/\L\2/')
+disk=/; grep -qi microsoft /proc/version && disk=${DISTRO_DRIVE:-/mnt/$(powershell.exe -NoProfile -Command "(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | ? { \$_.GetValue('DistributionName') -eq '$WSL_DISTRO_NAME' }).GetValue('BasePath')" | tr -d '\r' | sed -E 's/^(\\\\\?\\)?(.):.*/\L\2/')}
 if ! mountpoint -q "$WORK_ROOT" || sudo test -e "$img"; then
   if ! sudo test -e "$img"; then
+    [ "$disk" != /mnt/ ] || stop "drive of the distribution unknown, set DISTRO_DRIVE"
     gb=$(df -B1G --output=size,avail "$disk" | awk 'NR==2{print $2-int($1/5)-1}')
     [ "$gb" -ge 40 ] || stop "only $gb GB usable, 40 needed"
     new=$(sudo mktemp "$img.new.XXXXXX")
@@ -302,6 +306,8 @@ plangraph setup apply
 plangraph setup check
 ```
 
+`setup apply` creates `plangraph.env` with a `PG_URL` line: change that line, add no second one.
+
 Hand steps, NOT AUTOMATED YET (mode 0600 each; contents: register.md R2 to R4):
 
 | File | Holds |
@@ -319,8 +325,8 @@ Hand steps, NOT AUTOMATED YET (mode 0600 each; contents: register.md R2 to R4):
 would wait forever for a canary receipt. When the files are in place, `plangraph env check`
 reports what is still missing.
 
-Native Linux only: the controller's commands arrive over non-interactive SSH, where Ubuntu's
-`.bashrc` returns early. These lines go above that return:
+Native Linux, and WSL reached over Ubuntu (L1b): the controller's commands arrive over
+non-interactive SSH, where Ubuntu's `.bashrc` returns early. These lines go above that return:
 
 ```bash
 if ! grep -qs 'plangraph-ssh' "$HOME/.bashrc"; then
@@ -337,6 +343,16 @@ fi
 
 Proof, from the controller: `ssh <route> 'command -v plangraph; echo ${PG_URL:+url} ${PG_TOKEN_FILE:+token}'`
 prints the path and `url token`.
+
+Every host, also under WSL: `umask 022` is the first line of `~/.bashrc` and `~/.profile`, because
+the readiness check refuses Ubuntu's 0002. Run this after the block above; `head` shows it for both:
+
+```bash
+for f in "$HOME/.bashrc" "$HOME/.profile"; do
+  [ "$(head -n 1 "$f" 2>/dev/null)" = 'umask 022' ] && continue
+  { echo 'umask 022'; cat "$f" 2>/dev/null || true; } > "$f.new" && mv "$f.new" "$f"
+done; head -n 1 "$HOME/.bashrc" "$HOME/.profile"
+```
 
 ## L8 release, units, lingering
 
@@ -387,9 +403,10 @@ The profile names the build drive: it writes the mount lists into `plangraph.env
 `host-profile.env` and unit drop-ins. It lives outside the repository, so run the command again
 after you edit it. `--install-release` does not create the unit env files; the two
 `--install-env` calls do, for the units a `worker` gets. A `DRIFT` line (exit 1) names a drive
-that is missing or too full. The `wsl` role adds a cache guard (system unit,
-`--install-wsl-guard POLICY HOST`) and `/usr/local/bin/pg-spawnd`; if the receipt holds them,
-report it (NOT AUTOMATED YET).
+that is missing or too full. The `wsl` role adds a cache guard: install it as
+`deploy/systemd/README.md` says (`--install-wsl-guard POLICY HOST`), then run
+`sudo systemctl daemon-reload && sudo systemctl enable --now pg-wsl-cache-guard.timer`; the
+install leaves the timer disabled, so it would be gone after a restart.
 
 `--install-release` installs every host binary and, per role in `host-roles`, the units of
 `deploy/manifest.toml`. A family with a missing input is held and named in its receipt: supply
@@ -424,8 +441,8 @@ While a run and a build are active, `ps -eo ni,comm --sort=ni | grep -E 'claude|
 prints 10 or more for every agent and 15 or more for every build. Start a build by hand as
 `nice -n $((15 - $(nice))) ionice -c 2 -n 7 <command>`. Report any run at 0 (item HOST-RESOURCE-LIMITS).
 
-Non-interactive SSH does not read `~/.profile`. Under WSL placement finds tools through
-`env.PATH` in the registry entry; set it (register.md). Native Linux also needs the L7 lines.
+Non-interactive SSH does not read `~/.profile`. Behind Windows SSH placement finds tools through
+`env.PATH` in the registry entry; set it (register.md). SSH into Ubuntu also needs the L7 lines.
 
 ## L9 git identity and hooks
 
@@ -436,16 +453,17 @@ git config --global init.defaultBranch main
 (
 set -euo pipefail
 cd "$HOME/code/plangraph"
-"$HOME/.local/bin/commit-msg" --install "$HOME/code/plangraph"
 set -a; . "$HOME/.config/plangraph/host-profile.env"; set +a
 CARGO_TARGET_DIR=$(pg-spawnd host build-target | jq -er .primary)
 export CARGO_TARGET_DIR
+tools/hooks/install_hooks.sh --git
 tools/hooks/install_hooks.sh --session-rust
 git config core.hooksPath   # prints tools/hooks
 )
 ```
 
-The release installs `commit-msg`; `--install` sets the hooks of the checkout it is given.
+The release does not install `~/.local/bin/commit-msg`; `--git` builds it and sets the hooks of this
+checkout (an untracked `tools/hooks/pre-commit` stays).
 
 ## L10 logins (operator only)
 
@@ -460,10 +478,10 @@ session does not reach Ubuntu. Check each login and run its line below when the 
 | `opencode` | `opencode auth list` names each provider the fleet routes use |
 
 ```sh
-claude                   # then /login
-codex login              # or: codex login --device-auth
-agy                      # sign in when asked
-opencode auth login      # the providers the fleet routes use
+claude auth login
+codex login --device-auth        # no browser needed on the host
+agy                              # sign in when asked
+opencode auth login <provider>   # each provider the fleet routes use
 ```
 
 The GitHub sign-in is in L4, Tailscale on native Linux in L1b.
@@ -474,24 +492,9 @@ the operator adds an AppArmor profile for `bwrap` (NOT AUTOMATED YET).
 
 ## Test record
 
-2026-12-22, `ubuntu:24.04` containers on a Linux host, normal user with sudo, no logins, no
-systemd.
-
-| What | Result |
-|---|---|
-| All ten `bash` blocks of the version before the review, top to bottom (L1, L2, L3, public clone, L5, L6, L7 setup) | no failed command; release build 8 minutes on 8 CPUs; Codex 0.177.4 |
-| Added by the review, run twice: stable toolchain, Codex config, shared folder, `.bashrc` lines | passed |
-| L8: `host-profile check` and `env`, both `--install-env` calls, `env check` | passed |
-| L8: `--install-host-profile` | failed as expected without systemd |
-| L9: `commit-msg --install` (locally built binary) | passed; leaves an untracked `tools/hooks/pre-commit` |
-| L1b: key-only config before install, `sshd -t`, `sshd -T` | passed |
-
-Changed after the second review and not run again: the SSH mask and unmask lines, the Codex
-config step, the work disk block, the guarded host profile and the build-target check.
-
-An earlier run on `ubuntu:26.04` passed the same first ten blocks and the `pg-host-readiness`
-build of register.md R5.
-
-Never run: WSL, Tailscale, `ufw`, the SSH restart, the GitHub sign-in and private clone, the
-loop image and its mount, the hand files of L7, `--install-release`, any systemd unit, the
-session hooks, L10, `agy`, `herdr`.
+`ubuntu:24.04` containers, no logins, no systemd: L1 to L3, the public clone, L5 to L7 setup,
+`host-profile check` and `env`, `--install-env`, `env check`, L1b's key-only config, `sshd -t`/`sshd -T`
+passed; `--install-host-profile` failed as expected. The first ten blocks and `pg-host-readiness`
+also built on `ubuntu:26.04`. A WSL host reached over Ubuntu ran L1b, the L4 image (drive set by
+hand), the release install, both `install_hooks.sh` steps and R5 (`READY`). Not tested: a computer
+restart, the L4 drive lookup, the current Codex config step, `agy`, `herdr`, `muse`.

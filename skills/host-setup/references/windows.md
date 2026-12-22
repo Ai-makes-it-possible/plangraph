@@ -3,10 +3,11 @@
 ## Contents
 
 W1 WSL features, W2 `.wslconfig`, W2b WSL priority, W3 Ubuntu, W3b work drive, W4 tailscale,
-W5 systemd and keep-alive, W6 OpenSSH server, W7 power, W8 scanner exclusions, Shared machine.
+W5 systemd and keep-alive, W6 OpenSSH server, W6b two Tailscale clients, W7 power, W8 scanner exclusions, Shared
+machine.
 
-Not tested on a fresh machine. "Admin" blocks run in an elevated PowerShell (operator: block 1
-and, after the restart, the rest). Every block can be repeated. The Claude Code session on
+Not tested as a whole on a fresh machine. "Admin" blocks run in an elevated PowerShell (operator:
+block 1 and, after the restart, the rest). Every block can be repeated. The Claude Code session on
 Windows may run the non-elevated checks itself. A shell does not see a program that `winget`
 installed after it started, so the blocks call such programs by full path. Placeholders:
 `<host-id>`, `<fleet-user>` (Linux user inside WSL), `<windows-user>` (SSH account),
@@ -24,8 +25,12 @@ Check: `wsl --status` succeeds and `wsl -l -v` lists a version 2 distribution. T
 dism.exe /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart
 dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart
 wsl --install --no-distribution
-Restart-Computer
 ```
+
+Exit code 3010 from `dism` means "restart needed", not an error. The restart is its own step. Before
+it: `quser` lists no other signed-in user, or they agreed; and the way back in does not depend on
+Tailscale on Windows, which connects only after sign-in unless unattended mode is on. Then
+`Restart-Computer`.
 
 Fails: error `0x80370102` means virtualization is off in the firmware (operator).
 
@@ -33,9 +38,10 @@ Fails: error `0x80370102` means virtualization is off in the firmware (operator)
 
 Check: `Get-Content $env:USERPROFILE\.wslconfig`. Keep an existing file unless its limits are wrong.
 Set `$class` to the class of the host (`restricted` or `worker`, register.md R1). Class `restricted`
-gets at most half of the logical processors and half of the memory. Class `worker` gets all but two
-processors, and all but 8 GB of memory (all but 16 GB from 64 GB up). `memory` and `processors` are
-keys of `[wsl2]`; `memory` takes a size such as `12GB`.
+gets half of the memory, class `worker` all but 8 GB (all but 16 GB from 64 GB up); set `$mem` to
+another figure when the owner names one. Every class gets all logical processors: WSL runs at
+priority `Idle` (W2b), so Windows work goes first. `memory` and `processors` are keys of `[wsl2]`;
+`memory` takes a size such as `12GB`.
 
 ```powershell
 $class = 'worker'   # or 'restricted'
@@ -44,13 +50,13 @@ $swapLine = ''      # shared machine: swapFile=<drive>:\\wsl\\swap.vhdx
 $cfg = "$env:USERPROFILE\.wslconfig"
 $ram = [math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
 $cpu = [Environment]::ProcessorCount
-if ($class -eq 'restricted') { $mem = [math]::Floor($ram / $div); $proc = [math]::Max(1, [math]::Floor($cpu / $div)) }
-else { $reserve = if ($ram -ge 64) { 16 } else { 8 }; $mem = $ram - $reserve; $proc = [math]::Max(2, $cpu - 2) }
+if ($class -eq 'restricted') { $mem = [math]::Floor($ram / $div) }
+else { $reserve = if ($ram -ge 64) { 16 } else { 8 }; $mem = $ram - $reserve }
 if (Test-Path $cfg) { Copy-Item $cfg "$cfg.bak-$(Get-Date -Format yyyyMMddHHmm)" }
 @"
 [wsl2]
 memory=${mem}GB
-processors=$proc
+processors=$cpu
 swap=8GB
 $swapLine
 
@@ -62,39 +68,43 @@ wsl --shutdown
 ```
 
 Read back, after WSL has started again (`wsl -d Ubuntu-24.04 --exec true`):
-`Get-Content $env:USERPROFILE\.wslconfig` shows `memory=<mem>GB` and `processors=<proc>`;
-`wsl -d Ubuntu-24.04 --exec nproc` prints `<proc>`; `wsl -d Ubuntu-24.04 --exec free -g` shows a
+`Get-Content $env:USERPROFILE\.wslconfig` shows `memory=<mem>GB` and `processors=<cpu>`;
+`wsl -d Ubuntu-24.04 --exec nproc` prints `<cpu>`; `wsl -d Ubuntu-24.04 --exec free -g` shows a
 `Mem:` total of `<mem>` or one less (kernel overhead).
 
 A machine with under 16 GB RAM is not worth registering as a writer host.
 
-## W2b WSL runs at low priority (admin)
+## W2b WSL runs at priority Idle (admin)
 
-The WSL virtual machine is the Windows process `vmmemWSL`. A scheduled task sets its priority class
-to `BelowNormal` at logon and every 5 minutes (the process is new after each WSL start). The task
-runs as SYSTEM and starts hidden.
+The WSL virtual machine is the Windows process `vmmemWSL`; WSL has no priority setting of its own.
+A scheduled task sets the priority class to `Idle` at logon and every 5 minutes (the process is new
+after each WSL start). The task runs hidden as SYSTEM: without admin rights Windows answers
+"Access is denied".
 
 ```powershell
-$cmd = 'Get-Process -Name vmmemWSL -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "BelowNormal" }'
+$cmd = 'Get-Process -Name vmmemWSL -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "Idle" }'
 $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
 $a = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -EncodedCommand $enc"
 $t = @((New-ScheduledTaskTrigger -AtLogOn),
   (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 9999)))
 $p = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-Register-ScheduledTask -TaskName "plangraph-wsl-priority" -Action $a -Trigger $t -Principal $p -Force
+$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+Register-ScheduledTask -TaskName "plangraph-wsl-priority" -Action $a -Trigger $t -Principal $p -Settings $s -Force
 Start-ScheduledTask -TaskName "plangraph-wsl-priority"
 Start-Sleep 5
 (Get-Process -Name vmmemWSL).PriorityClass
 ```
 
-Read back: the last line prints `BelowNormal` (the process exists while a distribution runs; start
+Read back: the last line prints `Idle` (the process exists while a distribution runs; start
 one first with `wsl -d Ubuntu-24.04 --exec true`, and keep-alive W5 holds it). The task shows
 `(Get-ScheduledTask -TaskName plangraph-wsl-priority).Triggers.Count` = `2`.
 
 ## W3 Ubuntu
 
 The distribution goes on the drive that `Get-WorkDrive` picks: an SSD with at least 100 GB free,
-the one with the most free space; a hard disk only when no SSD has that much. The function maps
+the one with the most free space; a hard disk only when no SSD has that much. A drive the owner
+names wins. The folder `<d>:\wsl` is created for the owner, SYSTEM and Administrators only; if it
+exists already, check `icacls <d>:\wsl` and stop when it is another user's. The function maps
 each volume to its physical disk (`Get-PhysicalDisk`, `MediaType` is `SSD` or `HDD`). It is used
 again in W3b; define it again in a new session.
 
@@ -109,7 +119,14 @@ function Get-WorkDrive([switch]$NotC, [switch]$All) {
   if ($ssd) { $ssd } else { $v | Sort-Object FreeGB -Descending | Select-Object -First 1 }
 }
 $d = (Get-WorkDrive).Letter    # shared machine: (Get-WorkDrive -NotC).Letter
-$dir = "${d}:\wsl\Ubuntu-24.04"
+$root = "${d}:\wsl"
+if (-not (Test-Path $root)) {
+  New-Item -ItemType Directory $root | Out-Null
+  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  icacls $root /inheritance:r /grant "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "icacls failed on $root" }
+}
+$dir = "$root\Ubuntu-24.04"
 $have = (wsl -l -q) -replace "`0","" | ForEach-Object { $_.Trim() }
 if ($have -notcontains "Ubuntu-24.04") {
   New-Item -ItemType Directory -Force $dir | Out-Null
@@ -120,7 +137,8 @@ wsl --set-default Ubuntu-24.04
 ```
 
 `--no-launch` installs without the first start; start it once with `wsl -d Ubuntu-24.04`: it asks
-for the Linux user name and password, use `<fleet-user>` (operator). Read back: `Get-WorkDrive -All`
+for the Linux user name and password, use `<fleet-user>` (operator); other calls into the
+distribution wait until that is answered. Read back: `Get-WorkDrive -All`
 lists every fixed drive with `Media` and `FreeGB`; `wsl -l -v` lists exactly `Ubuntu-24.04` with
 version 2; the registry value `BasePath` of the distribution
 (`(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | Where-Object { $_.GetValue("DistributionName") -eq "Ubuntu-24.04" }).GetValue("BasePath")`)
@@ -131,7 +149,8 @@ starts with `\\?\<d>:\wsl`.
 Builds and worktrees need their own ext4 file system (linux.md L4). On Windows it is a disk image
 on the drive that `Get-WorkDrive` picks (W3: an SSD with 100 GB free, else the most free space), mounted into WSL under the name `pgwork`, so the work
 root is `/mnt/wsl/pgwork`. Rules: this step creates one new file and formats only that new image;
-it never formats a drive or partition and never touches an existing image. A drive that holds a
+it never formats a drive or partition and never touches an existing image. A `<drive>:\wsl` that
+does not exist yet first gets the rights of W3. A drive that holds a
 file system is formatted only after the owner types a yes in the session.
 
 List the drives (admin not needed; the function is in W3). Read back: one row per fixed drive,
@@ -229,34 +248,40 @@ wsl -d Ubuntu-24.04 -- systemctl is-system-running
 The keep-alive task is its own step, also when systemd already runs. Check:
 `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).State` prints `Running`.
 
-WSL stops when its last process ends. This task keeps one process alive from computer start, with
-no window, and runs whether the owner is signed in or not, so work goes on after a remote desktop
-session is closed. For that Windows needs the owner's account password once (logon type
-`Password`): the owner types it into the `Get-Credential` prompt; it is never printed or stored
-by the agent. Admin:
+WSL stops when its last process ends. This task keeps one process alive without a window, from
+computer start and without a sign-in, and starts it again within 5 minutes when it ended. Logon
+type `S4U` runs it as the owner and stores no password. Ubuntu then starts its own services (SSH,
+tailscaled, `fstab` mounts and, with lingering, the user units). Admin:
 
 ```powershell
-$c = Get-Credential "$env:USERDOMAIN\$env:USERNAME"
-$a = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless wsl.exe -d Ubuntu-24.04 --exec sleep infinity"
-$t = New-ScheduledTaskTrigger -AtStartup
-$s = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-Register-ScheduledTask -TaskName "plangraph-wsl-keepalive" -Action $a -Trigger $t -Settings $s -User $c.UserName -Password $c.GetNetworkCredential().Password -RunLevel Highest -Force | Out-Null
+$a = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless $env:SystemRoot\System32\wsl.exe -d Ubuntu-24.04 --exec sleep infinity"
+$t = @((New-ScheduledTaskTrigger -AtStartup),
+  (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)))
+$p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
+$s = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+Register-ScheduledTask -TaskName "plangraph-wsl-keepalive" -Action $a -Trigger $t -Principal $p -Settings $s -Force
 Start-ScheduledTask -TaskName "plangraph-wsl-keepalive"
 Start-Sleep 5
 ```
 
-Read back: `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).Principal.LogonType` prints `Password`;
+Read back: `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).Principal.LogonType` prints `S4U`;
 `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).Triggers[0].CimClass.CimClassName` prints
 `MSFT_TaskBootTrigger`; `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).State` prints `Running`;
-`wsl -l --running` lists `Ubuntu-24.04`. Fails: a policy that forbids storing passwords gives a
-logon failure; report it. The task `plangraph-work-disk` (W3b) takes the same form (`-AtStartup`,
-same credentials), else the work disk is missing until the owner signs in.
+`wsl -l --running` lists `Ubuntu-24.04`. Not tested: a real restart of the computer, and 10 minutes
+with the remote desktop session closed.
+
+The task `plangraph-work-disk` (W3b) starts only at sign-in. To have its disk after a restart without
+one, give it these triggers and principal with `-RunLevel Highest` (not tested), or use the image of
+linux.md L4, which Ubuntu mounts itself.
 
 ## W6 OpenSSH server with key login only (admin, operator's OK: firewall change)
 
 The fleet reaches a WSL host through Windows SSH and `wsl.exe` (`ssh_target` plus `wsl_distro`
 in the registry). The SSH account `<windows-user>` is the Windows user that owns the distribution.
 W4 must be done first: the firewall rule names the Tailscale interface.
+
+On a shared machine, and when `Add-WindowsCapability` fails with "source files could not be found",
+skip W4 and W6 and take the way in over Ubuntu (Shared machine, rule 7).
 
 `<controller-public-key>` is one line that the attended session on the controller supplies from
 its `*.pub` file. It is a public key, not a secret; the private key never leaves the controller.
@@ -323,7 +348,34 @@ cat "$f" >> ~/.ssh/known_hosts; rm -f "$f"                                  # on
 Proof, from the controller:
 `ssh -o BatchMode=yes <windows-user>@<address> "wsl -d Ubuntu-24.04 --exec id -un"` prints
 `<fleet-user>`. Fails: `Permission denied` means the account is not an administrator or
-`AllowUsers` names another one. A native Linux host: linux.md "Native Ubuntu: network and SSH".
+`AllowUsers` names another one. A native Linux host: linux.md L1b.
+
+## W6b Two Tailscale clients: packet rules (Windows and Ubuntu both run it)
+
+If Windows accepts the subnet route `<controller-lan>`, Ubuntu reaches the controller's LAN address
+through the Windows tunnel, a tunnel in a tunnel: small requests work, SSH stalls in the key
+exchange, packets of 1200 bytes and more are lost. `ufw deny out` is not enough, because `ufw`
+accepts established traffic before user rules. Add these lines to `/etc/ufw/before.rules`, right
+after `# End required lines` (inside Ubuntu):
+
+```
+-A ufw-before-output -o eth0 -d <controller-lan> -j DROP
+-A ufw-before-input -i eth0 -s <controller-lan> -j DROP
+```
+
+```sh
+sudo ufw reload && sudo systemctl restart tailscaled
+sudo tailscale set --accept-routes   # only when the gateway is in <controller-lan>: then over tailscale0
+```
+
+Check, and repeat for at least 3 minutes, because a wrong fix can hold for 2:
+
+```sh
+tailscale status | grep <controller>       # the connection shows a public address, not a LAN one
+ping -M do -c 3 -s 1252 <controller-address>                       # 3 of 3
+ip route get <gateway-ip>                                          # dev tailscale0
+curl -s -o /dev/null -w '%{http_code}\n' <gateway-url>/models      # 401 or 200
+```
 
 ## W7 power (admin)
 
@@ -336,10 +388,11 @@ powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
 powercfg /setactive SCHEME_CURRENT
 ```
 
-## W8 scanner exclusions for build folders (admin, operator's OK)
+## W8 scanner exclusions for build folders (admin, only with the owner's yes)
 
-Builds run inside the WSL disk. Exclude the distribution's virtual disk folder and the WSL
-processes, not the user's profile.
+Ask for exactly this; without a yes skip it and report it as skipped. Not tested. Builds run inside
+the WSL disk. Exclude the distribution's virtual disk folder and the WSL processes, not the user's
+profile.
 
 ```powershell
 $base = (Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss |
@@ -355,16 +408,16 @@ Add-MpPreference -ExclusionProcess "vmmemWSL","wslhost.exe"
 Applies when other people use the computer or hold administrator rights. Every rule below adds
 to the steps above; where it differs, it wins.
 
-1. **No restart by the agent.** Never run `Restart-Computer` or `shutdown`; skip that line of W1.
+1. **No restart by the agent.** Never run `Restart-Computer` or `shutdown`, also not in W1.
    Where a step needs a restart, print `RESTART NEEDED: <step>` and stop. The owner restarts. After
    it, W1 passes its check (`wsl --status` succeeds).
-2. **Limits are a third.** In W2 set `$class = 'restricted'` and `$div = 3`: processors and memory
-   are the logical processors and the memory in GB divided by 3, rounded down, at least 1
-   processor. Example: 36 logical processors and 128 GB give `processors=12` and `memory=42GB`.
-   Read back as in W2: `nproc` prints `12`.
+2. **Memory is a third.** In W2 set `$class = 'restricted'` and `$div = 3`: memory is the memory
+   in GB divided by 3, rounded down (128 GB give `memory=42GB`), unless the owner names another
+   figure. Processors stay all, at priority `Idle` (W2b).
 3. **Work image at most 400 GB.** In W3b set `$max = 400`, also when more is free. Read back:
    `(Get-Item "<drive>:\wsl\pgwork.vhdx").Length / 1GB` prints a size well under 400 (the file
    is sparse), and `wsl -d Ubuntu-24.04 --exec df -BG /mnt/wsl/pgwork` shows at most `400G`.
+   With the image block of linux.md L4 instead, keep `gb` at 400 or less.
 4. **The distribution is not on C:.** In W3 use `(Get-WorkDrive -NotC).Letter`. A distribution
    already on C: moves with `wsl --manage Ubuntu-24.04 --move <dir>` (`wsl --manage` needs WSL 2.5
    or newer, check `wsl --version`). Read back: the `BasePath` of W3 starts with `\\?\<d>:\wsl`,
@@ -380,12 +433,22 @@ to the steps above; where it differs, it wins.
    answers, do not do the tailscale sign-in (W4), the SSH key (W6), the logins of linux.md L4 and
    L10, or the tokens of register.md R2; report them as waiting. If he declines, stop and
    report the host as not registered.
-7. **The way in is over Ubuntu.** Windows SSH (W6) is only the second choice: its
-   `Add-WindowsCapability` can fail with "source files not found". Instead run Tailscale and the
-   SSH server inside the distribution, with systemd on (W5): linux.md L1b (tailscale sign-in and
-   the key wait for rule 6). The host is then registered like a native Linux host (register.md R1
-   to R3): `ssh_target` is `<fleet-user>@<tailnet address of the distribution>`, no `wsl_distro`,
+7. **The way in is over Ubuntu.** Windows SSH (W6) is only the second choice. Run Tailscale and the
+   SSH server inside the distribution, with systemd on (W5): linux.md L1b, then W6b when Windows
+   runs Tailscale too (tailscale sign-in and the key wait for rule 6). The host is then registered
+   like a native Linux host (register.md R1 to R3): `ssh_target` is `<fleet-user>@<tailnet address of the distribution>`, no `wsl_distro`,
    host roles `worker wsl`. sshd takes key login only and listens on the tailnet address only.
    Read back (inside Ubuntu): `sudo sshd -T | grep -Ei '^(passwordauthentication|listenaddress) '`
    prints `passwordauthentication no` and `listenaddress <tailnet address>:22`; from the controller
    `ssh -o BatchMode=yes <fleet-user>@<tailnet address> true` exits 0. W4 and W6 are then skipped.
+8. **Tailscale on Windows serves every account** of the computer. Where it is installed, offer the
+   owner two outbound block rules for the other accounts (admin, only with a yes; services stay
+   exempt, so Tailscale and DNS keep working; local admins can remove the rules). `<owner-sid>` is
+   the SID that `whoami /user` prints, the two ranges are the ones in the Tailscale documentation (IP address pool). Not tested from another account.
+
+```powershell
+$who = "D:(D;;CC;;;<owner-sid>)(D;;CC;;;SY)(D;;CC;;;LS)(D;;CC;;;NS)(D;;CC;;;SU)(A;;CC;;;BU)(A;;CC;;;AU)"
+$common = @{ Group = 'Tailscale owner only'; Direction = 'Outbound'; Action = 'Block'; Profile = 'Any'; LocalUser = $who }
+New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Adapter' -DisplayName 'Tailscale: block other users (adapter)' -InterfaceAlias 'Tailscale'
+New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Address' -DisplayName 'Tailscale: block other users (addresses)' -RemoteAddress '<tailnet IPv4 range>','<tailnet IPv6 range>'
+```

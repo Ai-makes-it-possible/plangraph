@@ -46,7 +46,7 @@ Two principals: `host-<id>` (role `reader`, used by host-sync `whoami`) and `<id
 through a pipe into a new 0600 file on the new host. An existing token file is kept only when it
 authenticates as that principal with that role. The account that runs this block must have
 recorded the new host's key itself and have its own public key accepted there (windows.md W6).
-The reuse and count checks were not tried on a new host:
+The reuse, resume and count checks were not tried on a new host:
 
 ```sh
 cd '<controller-checkout>'
@@ -65,6 +65,9 @@ mint() {  # name role projects
   if on_host test -s $f </dev/null; then
     is_principal $f $1 $2 && { echo "KEEP $1: the token authenticates"; return 0; }
     echo "FAIL $1: the existing file does not authenticate as $1, role $2"; return 1
+  fi
+  if on_host test -s $f.new </dev/null && is_principal $f.new $1 $2; then  # left by a broken link
+    on_host mv $f.new $f </dev/null && echo "OK $1: resumed"; return
   fi
   on_host install -d -m 700 $dir </dev/null && on_host install -m 600 /dev/null $f.new </dev/null || return 1
   if ( set -o pipefail
@@ -159,7 +162,8 @@ write them here by hand, a hand line overrides the profile. `host-roles`: `worke
 `host-sync.json`: see linux.md L7; `whoami` =
 `["plangraph","keeper","--as","host-<id>","whoami"]`, `spawn` =
 `["env","PYTHONPATH=<home>/code/plangraph/src","/usr/bin/python3","-m","plangraph.spawner.cli","spawn","--dry-run"]`.
-For sccache, `SCCACHE_DIR=<work-root>/plangraph/sccache` in `plangraph.env`.
+Write no `SCCACHE_DIR` by hand: the host profile writes it, and a second line makes
+`plangraph-sccache-check` fail with `invalid or duplicate env line`.
 
 ## R5 readiness probes
 
@@ -195,9 +199,10 @@ Also before opening placement, on the new host the build-target probe must retur
 `(set -a; . ~/.config/plangraph/host-profile.env; set +a; pg-spawnd host build-target)`.
 
 `"ok": true` passes; each failure prints `HOST-NOT-READY <id> <check> <reason>`. The check
-covers checkout, main SHA, tools, logins, memory and disk. Then set `remote_placement: true`
-on the controller and run `genconfig write` and `check` again. The `host-ready.timer` there refreshes the
-record; a record older than ten minutes does not admit work.
+covers checkout, main SHA, tools, logins, memory and disk. Then set `remote_placement: true` in
+both `hosts.json` files, the controller's and the new host's own, and run `genconfig write` and
+`check` again on each. The `host-ready.timer` on the controller refreshes the record; a record older
+than ten minutes does not admit work.
 
 ## R6 first test run (controller)
 
@@ -269,4 +274,5 @@ no run on the host. This does not stop running work.
 3. Controller: back up `hosts.json`, remove the entry, `genconfig write` and `check`.
 4. Router, on the keeper host: `PYTHONPATH=src python3 -m plangraph.keeper.cli --config
    <keeper-config> admin revoke host-<id>`, the same for `<id>-spawnd`; rotate any gateway key.
-5. Operator: remove the machine from the tailnet; delete the SSH key line and the scheduled task.
+5. Operator: remove the machine from the tailnet; delete the SSH key line, the scheduled tasks and
+   the firewall rules of windows.md.
