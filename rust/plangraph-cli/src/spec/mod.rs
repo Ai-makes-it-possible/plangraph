@@ -2,7 +2,7 @@
 
 pub mod admission;
 pub(crate) mod refresh;
-mod render;
+pub(crate) mod render;
 mod rows;
 mod start;
 
@@ -100,7 +100,7 @@ fn link(keeper: &impl Transport, key: &str, refs: &serde_json::Value) -> Result<
 }
 
 /// Split a qualified Keeper key and require a safe single filename stem.
-fn key_parts(key: &str) -> Result<(&str, &str), String> {
+pub(crate) fn key_parts(key: &str) -> Result<(&str, &str), String> {
     let (project, id) = key.split_once(':').ok_or("expected PROJECT:KEY")?;
     if !pg_worker_core::run::record::valid_item_key(key) || !safe_stem(id) {
         return Err("item key cannot name a spec set".into());

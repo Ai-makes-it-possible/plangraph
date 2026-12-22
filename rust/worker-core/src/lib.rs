@@ -11,6 +11,7 @@ mod test_python;
 pub mod activity;
 pub mod admission;
 pub mod batch_steps;
+pub mod brief_keys;
 pub mod budget;
 pub mod check;
 pub mod check_role;

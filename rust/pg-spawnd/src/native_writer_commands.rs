@@ -233,6 +233,8 @@ fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<
         .join("worktree"));
     record["status"] = json!("refused");
     record["exit_code"] = json!(5);
+    // The MCP refusal message reads `error`; run reports read `reason`.
+    record["error"] = json!(reason);
     record["reason"] = json!(reason);
     record["requested_model"] = json!(super::WRITER_MODEL);
     record["ended"] = json!(std::time::SystemTime::now()

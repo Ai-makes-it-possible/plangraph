@@ -90,39 +90,7 @@ pub(crate) fn canonical_keys<'a>(keys: impl IntoIterator<Item = &'a String>) -> 
         .collect()
 }
 
-/// The plan-item keys a plain writer brief names, one fixed statement form per line: `## key`,
-/// `### key`, `Plan item: key`, `Item key: key`, each followed by nothing, a space or a bar.
-/// The key is the whole token up to that. Only a `##`/`###` heading with title text after the
-/// token (`## key: title`) reads its last colon as the separator of the title; a token before a
-/// bar (`### key: | title`) or alone on its line keeps it, as run records store it.
-pub fn item_keys(brief: &str) -> Vec<String> {
-    let found: BTreeSet<String> = brief.lines().filter_map(statement_key).collect();
-    found.into_iter().collect()
-}
-
-fn statement_key(line: &str) -> Option<String> {
-    let (heading, rest) = if let Some(rest) = line.strip_prefix("### ").or(line.strip_prefix("## "))
-    {
-        (true, rest)
-    } else {
-        (
-            false,
-            line.strip_prefix("Plan item: ")
-                .or(line.strip_prefix("Item key: "))?,
-        )
-    };
-    let end = rest
-        .find(|c: char| !(c.is_ascii_alphanumeric() || "._:-".contains(c)))
-        .unwrap_or(rest.len());
-    let (token, after) = rest.split_at(end);
-    if !(after.is_empty() || after.starts_with([' ', '\t', '|', '\r'])) {
-        return None;
-    }
-    let title = after.trim_start();
-    let titled = heading && !title.is_empty() && !title.starts_with('|');
-    let key = token.strip_suffix(':').filter(|_| titled).unwrap_or(token);
-    record_key(key)
-}
+pub use pg_worker_core::brief_keys::statement_keys as item_keys;
 
 /// A key as run records keep it: a repeated project prefix of the id part is dropped, so
 /// `demo:demo:ITEM` and `demo:ITEM` are one key. The id part keeps every later colon.

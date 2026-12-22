@@ -37,39 +37,11 @@ pub(super) fn render(key: &str, args: &[String]) -> Result<Value, String> {
         "card": sha256_bytes(card.as_bytes()),
         "tree": sha256_bytes(tree.as_bytes())
     });
-    let heading = format!("# {id}");
-    if spec.lines().next() != Some(heading.as_str()) {
-        return Err(format!("{id}: Markdown heading must name the item"));
-    }
-    let source = header(&spec, "plan_source")?;
-    if !source
-        .split(|c: char| !c.is_ascii_hexdigit())
-        .any(|part| part.len() == 64)
-    {
-        return Err("plan_source: missing SHA-256".into());
-    }
+    let card_doc = validate_packet(id, project, &spec, &card, &tree)?;
     let base = header(&spec, "base commit")?;
-    if !full_sha(base) {
-        return Err("base commit: expected full Git object ID".into());
-    }
-    header(&spec, "evidence_after_deploy")?;
-    for (field, value) in [
-        ("card SHA-256", &digests["card"]),
-        ("tree SHA-256", &digests["tree"]),
-    ] {
-        if header(&spec, field)? != value.as_str().unwrap() {
-            return Err(format!("{field}: digest mismatch"));
-        }
-    }
-    let ids = rows::validate(&spec)?;
-    let yaml = Yaml::load_from_str(&card).map_err(|e| format!("card: {e}"))?;
-    let [card_doc] = yaml.as_slice() else {
-        return Err("card: expected one YAML document".into());
-    };
-    validate_scope(id, project, &tree, card_doc, &ids)?;
     let suffix = run.suffix(base)?;
     let design = if spec_facts::check_prose(&spec)? {
-        spec_facts::render_validated_card(spec, card_doc)?
+        spec_facts::render_validated_card(spec, &card_doc)?
     } else {
         spec
     };
@@ -98,8 +70,47 @@ fn read(root: &Path, path: &Path) -> Result<String, String> {
     std::fs::read_to_string(canonical).map_err(|e| format!("{name}: {e}"))
 }
 
+/// The canonical form of a packet: what every brief is rendered from and the claim gate admits.
+/// The answer is the card document. Errors in a companion start with `card` or `tree`.
+pub(crate) fn validate_packet<'a>(
+    id: &str,
+    project: Option<&str>,
+    spec: &str,
+    card: &'a str,
+    tree: &str,
+) -> Result<Yaml<'a>, String> {
+    let heading = format!("# {id}");
+    if spec.lines().next() != Some(heading.as_str()) {
+        return Err(format!("{id}: Markdown heading must name the item"));
+    }
+    let source = header(spec, "plan_source")?;
+    if !source
+        .split(|c: char| !c.is_ascii_hexdigit())
+        .any(|part| part.len() == 64)
+    {
+        return Err("plan_source: missing SHA-256".into());
+    }
+    if !full_sha(header(spec, "base commit")?) {
+        return Err("base commit: expected full Git object ID".into());
+    }
+    header(spec, "evidence_after_deploy")?;
+    for (field, companion) in [("card SHA-256", card), ("tree SHA-256", tree)] {
+        if header(spec, field)? != sha256_bytes(companion.as_bytes()) {
+            return Err(format!("{field}: digest mismatch"));
+        }
+    }
+    let ids = rows::validate(spec)?;
+    let mut yaml = Yaml::load_from_str(card).map_err(|e| format!("card: {e}"))?;
+    if yaml.len() != 1 {
+        return Err("card: expected one YAML document".into());
+    }
+    let card_doc = yaml.remove(0);
+    validate_scope(id, project, tree, &card_doc, &ids)?;
+    Ok(card_doc)
+}
+
 /// Require a single nonempty header value for a canonical field.
-fn header<'a>(spec: &'a str, label: &str) -> Result<&'a str, String> {
+pub(crate) fn header<'a>(spec: &'a str, label: &str) -> Result<&'a str, String> {
     let prefix = format!("- {label}. ");
     let mut values = spec
         .lines()

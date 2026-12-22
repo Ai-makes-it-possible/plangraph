@@ -1,9 +1,27 @@
 //! The Store connection, lock sections and protected tree the gate reads through.
 use super::super::super::{Object, Python, Result};
 use super::super::lookup;
-use crate::keeper_policy::project_spec_gate::{store::Ledger, Tree};
+use crate::keeper_policy::project_spec_gate::{
+    store::{Judged, Ledger},
+    Tree,
+};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
+
+/// A Python exception is pending; the callback boundary lets it through unchanged.
+const PENDING: &str = "a Store call raised";
+
+/// Call a Store method, leaving its exception pending.
+pub(super) fn call_store<'py>(
+    target: &Object<'py>,
+    name: &str,
+    args: &[&Object<'py>],
+) -> Result<Object<'py>> {
+    target
+        .attr(name)?
+        .call_preserving_error(args, || Ok(()))?
+        .ok_or_else(|| PENDING.into())
+}
 
 /// The relation on the Store's current connection, inside the caller's transaction.
 pub(super) struct DbLedger<'py> {
@@ -26,7 +44,7 @@ impl<'py> DbLedger<'py> {
             .map(|value| self.py.text(value))
             .collect::<Result<Vec<_>>>()?;
         let tuple = self.py.arguments(&values.iter().collect::<Vec<_>>())?;
-        self.conn.method("execute", &[&self.py.text(sql)?, &tuple])
+        call_store(&self.conn, "execute", &[&self.py.text(sql)?, &tuple])
     }
 
     /// Read text columns; SQL NULL reads as an empty string.
@@ -36,7 +54,7 @@ impl<'py> DbLedger<'py> {
         params: &[&str],
         columns: isize,
     ) -> Result<Vec<Vec<String>>> {
-        let rows = self.execute(sql, params)?.method("fetchall", &[])?;
+        let rows = call_store(&self.execute(sql, params)?, "fetchall", &[])?;
         let count: isize = rows.method("__len__", &[])?.decode_json()?;
         (0..count)
             .map(|index| {
@@ -95,14 +113,37 @@ impl Ledger for DbLedger<'_> {
     }
 }
 
-/// Run `work` in the Store's write transaction.
+/// Run `work` in the Store's write transaction. Every failure reaches the transaction's exit, so
+/// nothing of it commits, and a pending exception keeps its class for the callback's caller.
 pub(super) fn write<T>(
     py: &Python,
     store: &Object<'_>,
     work: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
     let manager = store.method("_write", &[])?;
-    py.with(&manager, |_| work())
+    let exit = manager.attr("__exit__")?;
+    call_store(&manager, "__enter__", &[])?;
+    let none = py.module("builtins")?.attr("None")?;
+    let nones = py.arguments(&[&none, &none, &none])?;
+    let value = match work() {
+        Ok(value) => value,
+        Err(error) => {
+            // The exit rolls back only on an exception; a Rust error gets one of its own.
+            let own = !py.pending();
+            if own {
+                py.raise_runtime_error(&error)?;
+            }
+            py.unwind_error(&exit, &nones)?;
+            if own {
+                py.clear_exception();
+            }
+            return Err(error);
+        }
+    };
+    match exit.forward_preserving_error(&nones, || Ok(()))? {
+        Some(_) => Ok(value),
+        None => Err(PENDING.into()),
+    }
 }
 
 /// Run Git reads without holding the request lock.
@@ -138,7 +179,38 @@ pub(super) fn tree_for(py: &Python, store: &Object<'_>, project: &str) -> Result
         return Err(unreadable());
     };
     let head: Option<String> = head.decode_json()?;
-    Tree::read(&path, &head.ok_or_else(unreadable)?)
+    let head = head.ok_or_else(unreadable)?;
+    py.native(|| Tree::read(&path, &head))
+}
+
+/// What reading one key on its project's main gave.
+pub(super) type Read = std::result::Result<Judged, String>;
+
+/// Read each key on one pinned main per project, holding neither the request lock nor, for the
+/// Git work, the interpreter lock.
+pub(super) fn judge(py: &Python, store: &Object<'_>, keys: &[String]) -> Result<Vec<Read>> {
+    unlocked(py, || {
+        let mut trees = BTreeMap::new();
+        Ok(keys
+            .iter()
+            .map(|key| {
+                let project = key.split_once(':').map_or("", |parts| parts.0);
+                let tree = trees
+                    .entry(project)
+                    .or_insert_with(|| tree_for(py, store, project));
+                tree.as_ref()
+                    .map(|tree| py.native(|| Judged::read(tree.clone(), key)))
+                    .map_err(Clone::clone)
+            })
+            .collect())
+    })
+}
+
+/// `judge` for one key.
+pub(super) fn judge_one(py: &Python, store: &Object<'_>, key: &str) -> Result<Read> {
+    judge(py, store, &[key.to_owned()])?
+        .pop()
+        .ok_or_else(|| "no spec reading".into())
 }
 
 /// A text field of a Store row; an absent or non-text value reads as empty.

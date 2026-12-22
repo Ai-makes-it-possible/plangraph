@@ -131,7 +131,12 @@ checked-out branch is ignored in that read. When `PG_URL` is set, an unavailable
 or malformed answer refuses with `keeper_lanes_unknown`. An explicit
 `lane_override_reason` on a native card or `lane_override` on typed fleet input
 can override a reported collision after Keeper has answered for every key. Both
-require a nonblank single-line reason. Native
+require a nonblank single-line reason. The same
+answer carries the [spec claim gate](spec-tools.md#spec-claim-gate) verdict. A
+blocking or malformed verdict on an enforced key refuses the launch, and a lane
+override does not lift it. An answer without a verdict counts as an older Keeper
+only when its lanes are readable. With `PG_URL` unset, plangraph keys are refused
+with `spec_gate_unavailable`. Native
 admission writes an applied reason to the run record as `lane_override`. Fleet
 admission keeps the supplied reason with the admitted launch metadata.
 With `PG_URL` unset, admission reports local-only mode and checks local run records.

@@ -219,13 +219,15 @@ impl Transport for SpecGate {
 struct Gated {
     fake: Fake,
     refreshed: Vec<Vec<String>>,
+    /// Every roster the gate was asked about, before any claim of it.
+    asked: Vec<(Vec<String>, usize)>,
     refuse_claim: Option<&'static str>,
     start_error: Option<(&'static str, bool)>,
 }
 impl Launch for Gated {
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError> {
         if self.refuse_claim == Some(key) {
-            return Err(ClaimError::Refused("item_refused:spec_stale".into()));
+            return Err(ClaimError::Refused("spec_stale: moved".into()));
         }
         self.fake.claim(key)
     }
@@ -234,6 +236,7 @@ impl Launch for Gated {
         keys: &[String],
         owner_named: bool,
     ) -> Result<plangraph_cli::spec::admission::Selection, String> {
+        self.asked.push((keys.to_vec(), self.fake.calls.len()));
         let refreshed = &mut self.refreshed;
         plangraph_cli::spec::admission::select(&SpecGate, keys, owner_named, &mut |due| {
             refreshed.push(due.to_vec());
@@ -311,6 +314,11 @@ fn feeder_preserves_spec_refusal_and_releases_unstarted_claims() {
     );
     assert_eq!(launch.refreshed, [vec!["p:a-held".to_owned()]]);
     assert_eq!(
+        launch.fake.cards[0]["item_keys"],
+        json!(["p:a-1", "p:a-2", "p:a-3", "p:a-4", "p:a-5"])
+    );
+    assert_eq!(launch.fake.cards.len(), 1);
+    assert_eq!(
         row["skipped"],
         json!([{"item_key":"p:a-held","reason":"needs_spec: not on main"}])
     );
@@ -330,6 +338,13 @@ fn feeder_preserves_spec_refusal_and_releases_unstarted_claims() {
     let mut launch = Gated::default();
     gated_tick(&["p:a-held", "p:a-1"], false, &mut launch);
     assert_eq!(claimed(&launch), ["p:a-1"]);
+    let roster = |keys: &[&str]| -> (Vec<String>, usize) {
+        (keys.iter().map(|key| key.to_string()).collect(), 0)
+    };
+    assert_eq!(
+        launch.asked,
+        [roster(&["p:a-held", "p:a-1"]), roster(&["p:a-1"])]
+    );
 
     // A refusal at claim or at start leaves no unstarted claim; an uncertain start keeps it.
     let mut launch = Gated {
@@ -337,7 +352,7 @@ fn feeder_preserves_spec_refusal_and_releases_unstarted_claims() {
         ..Gated::default()
     };
     let row = gated_tick(&["p:a-1", "p:a-2"], false, &mut launch);
-    assert_eq!(row["skipped"][0]["reason"], "item_refused:spec_stale");
+    assert_eq!(row["skipped"][0]["reason"], "spec_stale: moved");
     assert_eq!(
         launch.fake.calls,
         ["claim p:a-1", "release p:a-1 3", "claim p:a-1",]

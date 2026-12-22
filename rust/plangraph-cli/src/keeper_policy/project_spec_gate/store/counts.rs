@@ -1,6 +1,5 @@
 //! Claimable lanes before and after the gate, read from one ledger snapshot.
-use super::{check, confirmation, Ledger};
-use crate::keeper_policy::project_spec_gate::{Tree, CONFIRMATION_SECONDS};
+use super::{check, confirmation, gone, item_id, Judged, Ledger};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,30 +24,29 @@ pub struct Lane<'a> {
     pub key: &'a str,
     pub project: &'a str,
     pub live: bool,
+    pub judged: Result<Judged, String>,
+    /// A refresh run can repair its stale packet.
+    pub refreshable: bool,
 }
 
 /// Compare claimable lanes before and after the gate without writing anything.
-pub fn counts<'a>(
+pub fn counts(
     ledger: &dyn Ledger,
-    lanes: &[Lane<'a>],
-    tree_of: &dyn Fn(&str) -> Result<Tree, String>,
-    refreshable: &dyn Fn(&Tree, &str) -> bool,
+    lanes: &[Lane<'_>],
     now: f64,
 ) -> Result<BTreeMap<String, Counts>, String> {
     let mut report = BTreeMap::<String, Counts>::new();
-    let mut trees = BTreeMap::new();
     let due: BTreeSet<_> = ledger.list("due")?.into_iter().map(|row| row.0).collect();
     for lane in lanes {
-        let tree = trees
-            .entry(lane.project)
-            .or_insert_with(|| tree_of(lane.project));
-        let tree = tree.as_ref().map_err(String::as_str);
-        let verdict = check(ledger, tree, lane.key, now, false)?;
+        let judged = lane.judged.as_ref().map_err(String::as_str);
+        let verdict = check(ledger, judged, lane.key, now, false)?;
         let row = report.entry(lane.project.into()).or_default();
-        row.confirmed += i64::from(
-            confirmation(ledger, lane.key)?
-                .is_some_and(|proof| now - proof.at <= CONFIRMATION_SECONDS),
-        );
+        if let Ok(judged) = judged {
+            let id = item_id(lane.key);
+            let holds = confirmation(ledger, lane.key)?
+                .is_some_and(|proof| proof.holds(&judged.tree, id, now));
+            row.confirmed += i64::from(holds);
+        }
         row.refresh_due += i64::from(due.contains(lane.key));
         match verdict.code {
             Some("needs_spec") => row.needs_spec += 1,
@@ -63,9 +61,11 @@ pub fn counts<'a>(
         }
         row.claimable_before += 1;
         row.claimable_after += i64::from(verdict.code.is_none());
-        if verdict.code == Some("spec_stale") {
-            let stale = tree.is_ok_and(|tree| refreshable(tree, lane.key));
-            row.refreshable_stale += i64::from(stale);
+        if verdict.code == Some("spec_stale") && lane.refreshable {
+            let kept = judged.is_ok_and(|judged| {
+                gone(ledger, judged, lane.key).is_ok_and(|paths| paths.is_empty())
+            });
+            row.refreshable_stale += i64::from(kept);
         }
     }
     for row in report.values_mut() {

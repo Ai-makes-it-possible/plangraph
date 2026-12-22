@@ -1,16 +1,38 @@
 //! Admission decisions over Keeper's persisted confirmations, due list, refresh leases and claims.
-//! Every function takes the ledger of the caller's open transaction.
-use super::{evaluate, spec_paths, Confirmation, Slots, Tree};
+//! Every function takes the ledger of the caller's open transaction and runs no Git command:
+//! the Git reads of a key are done beforehand, as `Judged` and `Verified`.
+use super::{evaluate, Confirmation, Evaluation, Tree};
 use pg_worker_core::spec_gate::ENFORCED_BY_DEFAULT;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 mod counts;
+mod refresh;
 pub use counts::{counts, Counts, Lane};
+pub use refresh::{lease, receipt, release, reserve, verify, Receipt, Reservation, Verified};
 
-/// A refresh reservation or spec lease expires after this long.
-const RESERVATION_SECONDS: f64 = 3600.0;
+/// One key read on a pinned tip.
+pub struct Judged {
+    pub tree: Tree,
+    pub found: Evaluation,
+}
+
+impl Judged {
+    pub fn read(tree: Tree, key: &str) -> Self {
+        let found = evaluate(&tree, key);
+        Self { tree, found }
+    }
+}
+
+/// Paths of the recorded proof, for the same packet, that are gone at the judged tip.
+fn gone(ledger: &dyn Ledger, judged: &Judged, key: &str) -> Result<Vec<String>, String> {
+    Ok(confirmation(ledger, key)?
+        .map_or_else(Vec::new, |proof| proof.vanished(&judged.tree, item_id(key))))
+}
 
 /// The persisted rows, addressed by kind and canonical key.
 pub trait Ledger {
@@ -84,17 +106,17 @@ fn confirmation(ledger: &dyn Ledger, key: &str) -> Result<Option<Confirmation>, 
         .and_then(|row| serde_json::from_value(row).ok()))
 }
 
-/// Admit on a live confirmation, else evaluate in full. `record` saves the confirmation or the
-/// refresh-due entry; read-only callers leave the ledger as it is.
+/// Admit on a live confirmation, else take the full evaluation. `record` saves the confirmation
+/// or the refresh-due entry; read-only callers leave the ledger as it is.
 pub fn check(
     ledger: &dyn Ledger,
-    tree: Result<&Tree, &str>,
+    judged: Result<&Judged, &str>,
     key: &str,
     now: f64,
     record: bool,
 ) -> Result<Verdict, String> {
-    let tree = match tree {
-        Ok(tree) => tree,
+    let judged = match judged {
+        Ok(judged) => judged,
         Err(reason) => {
             return Ok(Verdict {
                 code: Some("spec_gate_unavailable"),
@@ -102,8 +124,9 @@ pub fn check(
             })
         }
     };
-    let id = item_id(key);
-    if let Some(proof) = confirmation(ledger, key)?.filter(|proof| proof.holds(tree, id, now)) {
+    let proof = confirmation(ledger, key)?;
+    let holds = |proof: &&Confirmation| proof.holds(&judged.tree, item_id(key), now);
+    if let Some(proof) = proof.as_ref().filter(holds) {
         if record {
             ledger.remove("due", key)?;
         }
@@ -113,11 +136,20 @@ pub fn check(
             false => Verdict::admit("confirmed"),
         });
     }
-    let found = evaluate(tree, id);
+    let mut found = judged.found.clone();
+    // A path the last proof saw stays missing, even when it was absent at the recorded base.
+    for path in gone(ledger, judged, key)? {
+        if found.code.is_none() {
+            (found.code, found.reason) = (Some("spec_stale"), "spec_moved".into());
+        }
+        if !found.missing.iter().any(|named| named.starts_with(&path)) {
+            found.missing.push(path);
+        }
+    }
     let Some(code) = found.code else {
         if record {
             let proof = Confirmation {
-                tip: tree.tip.clone(),
+                tip: judged.tree.tip.clone(),
                 slots: found.slots,
                 base: found.base.unwrap_or_default(),
                 present: found.present,
@@ -171,15 +203,14 @@ pub fn continues(ledger: &dyn Ledger, key: &str, request: &Request) -> Result<bo
         previous.holder == request.holder
             && request.lapsed
             && (previous.started || request.ran)
-            && (previous.batch.is_empty()
-                || request.batch.iter().all(|k| previous.batch.contains(k)))
+            && previous.batch.iter().collect::<BTreeSet<_>>() == request.batch.iter().collect()
     }))
 }
 
 /// Admit a new implementation claim of a lane.
 pub fn claim(
     ledger: &dyn Ledger,
-    tree: Result<&Tree, &str>,
+    judged: Result<&Judged, &str>,
     key: &str,
     request: &Request,
     now: f64,
@@ -187,7 +218,7 @@ pub fn claim(
     if continues(ledger, key, request)? {
         return Ok(Verdict::admit("continuation"));
     }
-    check(ledger, tree, key, now, true)
+    check(ledger, judged, key, now, true)
 }
 
 /// Bind the granted epoch; a continuation keeps the batch and ran-mark of the original claim.
@@ -208,177 +239,43 @@ pub fn record_claim(
     ledger.put("claim", key, &json!(row))
 }
 
-/// Admit a launch: started work of the current epoch continues, anything else needs a current spec.
+/// The live claim of a lane and the principal asking about it.
+pub struct Held<'a> {
+    pub epoch: i64,
+    pub holder: &'a str,
+    pub delegate: Option<&'a str>,
+    pub asker: &'a str,
+}
+
+/// Admit a launch: the holder's started work of the current epoch continues, anything else needs
+/// a current spec.
 pub fn launch(
     ledger: &dyn Ledger,
-    tree: Result<&Tree, &str>,
+    judged: Result<&Judged, &str>,
     key: &str,
-    claimed_epoch: Option<i64>,
+    held: Option<&Held>,
     ran: bool,
     now: f64,
 ) -> Result<Verdict, String> {
-    if let Some(epoch) = claimed_epoch {
+    let own = held.filter(|held| held.asker == held.holder || held.delegate == Some(held.asker));
+    if let Some(held) = own {
         let marked =
-            claimed(ledger, key)?.is_some_and(|row| row.started && row.epoch == epoch) || ran;
+            claimed(ledger, key)?.is_some_and(|row| row.started && row.epoch == held.epoch) || ran;
         if marked {
             return Ok(Verdict::admit("started"));
         }
     }
-    check(ledger, tree, key, now, false)
+    check(ledger, judged, key, now, false)
 }
 
-/// Mark every claim live at activation as started, once.
-pub fn cutover(ledger: &dyn Ledger, live: &[(String, String, i64)]) -> Result<bool, String> {
+/// Mark every claim live at activation as started, with its batch, once.
+pub fn cutover(ledger: &dyn Ledger, live: &[(String, Claimed)]) -> Result<bool, String> {
     if ledger.get("cutover", "")?.is_some() {
         return Ok(false);
     }
-    for (key, holder, epoch) in live {
-        let row = Claimed {
-            holder: holder.clone(),
-            epoch: *epoch,
-            batch: Vec::new(),
-            started: true,
-        };
+    for (key, row) in live {
         ledger.put("claim", key, &json!(row))?;
     }
     ledger.put("cutover", "", &json!({"claims":live.len()}))?;
     Ok(true)
-}
-
-fn active(row: &Value, now: f64) -> bool {
-    row["at"]
-        .as_f64()
-        .is_some_and(|at| now - at < RESERVATION_SECONDS)
-}
-
-/// The keys this run now owns and the keys another active run already covers.
-#[derive(Debug, Serialize)]
-pub struct Reservation {
-    pub run: String,
-    pub owned: Vec<String>,
-    pub joined: BTreeMap<String, String>,
-}
-
-/// Reserve one refresh run for the keys no active run covers.
-pub fn reserve(
-    ledger: &dyn Ledger,
-    keys: &[String],
-    run: &str,
-    now: f64,
-) -> Result<Reservation, String> {
-    let mut answer = Reservation {
-        run: run.into(),
-        owned: Vec::new(),
-        joined: BTreeMap::new(),
-    };
-    for key in keys {
-        match ledger.get("refresh", key)?.filter(|row| active(row, now)) {
-            Some(row) if row["run"] != run => {
-                let other = row["run"].as_str().unwrap_or_default();
-                answer.joined.insert(key.clone(), other.into());
-            }
-            _ => {
-                ledger.put("refresh", key, &json!({"run":run,"at":now,"batch":keys}))?;
-                answer.owned.push(key.clone());
-            }
-        }
-    }
-    Ok(answer)
-}
-
-/// Grant the spec-only lease of one key; it covers the three spec files and nothing else.
-pub fn lease(
-    ledger: &dyn Ledger,
-    key: &str,
-    holder: &str,
-    run: &str,
-    now: f64,
-) -> Result<[String; 3], String> {
-    if let Some(row) = ledger.get("spec_lease", key)?.filter(|r| active(r, now)) {
-        if row["holder"] != holder || row["run"] != run {
-            return Err(format!("{key}: another spec lease is active"));
-        }
-    }
-    let row = json!({"holder":holder,"run":run,"at":now});
-    ledger.put("spec_lease", key, &row)?;
-    Ok(spec_paths(item_id(key)))
-}
-
-/// What a refresh run reports for one repaired key with unchanged design.
-#[derive(Debug, Deserialize, Serialize)]
-pub struct Receipt {
-    pub key: String,
-    pub run: String,
-    pub tip: String,
-    pub slots: Slots,
-    pub paths: Vec<String>,
-}
-
-/// Turn a verified refresh of the current main packet into a confirmation.
-pub fn receipt(
-    ledger: &dyn Ledger,
-    tree: &Tree,
-    receipt: &Receipt,
-    holder: &str,
-    now: f64,
-) -> Result<(), String> {
-    let Receipt {
-        key,
-        run,
-        tip,
-        slots,
-        paths,
-    } = receipt;
-    ledger
-        .get("spec_lease", key)?
-        .filter(|row| active(row, now) && row["holder"] == holder && row["run"] == *run)
-        .ok_or_else(|| format!("{key}: the run holds no spec lease"))?;
-    let id = item_id(key);
-    if slots.md.is_none() || *slots != tree.slots(id) {
-        return Err(format!("{key}: the spec on main is not the refreshed one"));
-    }
-    if !super::git(&tree.repo, &["merge-base", "--is-ancestor", tip, &tree.tip])
-        .is_ok_and(|(status, _)| status == Some(0))
-    {
-        return Err(format!("{key}: the refreshed tip is not on main"));
-    }
-    if !evaluate(tree, id).missing.is_empty() {
-        return Err(format!(
-            "{key}: declared paths vanished; the design changed"
-        ));
-    }
-    let proof = Confirmation {
-        tip: tip.clone(),
-        slots: slots.clone(),
-        base: tip.clone(),
-        present: paths
-            .iter()
-            .filter(|path| tree.has(path))
-            .cloned()
-            .collect(),
-        at: now,
-        provenance: format!("refresh:{run}:{holder}"),
-    };
-    ledger.put("confirmation", key, &json!(proof))?;
-    ledger.remove("due", key)?;
-    ledger.remove("spec_lease", key)
-}
-
-/// Drop what a finished run still holds, and keep the time of a five-key run.
-pub fn release(
-    ledger: &dyn Ledger,
-    run: &str,
-    elapsed_ms: Option<(usize, u64)>,
-) -> Result<(), String> {
-    for kind in ["refresh", "spec_lease"] {
-        for (key, row) in ledger.list(kind)? {
-            if row["run"] == run {
-                ledger.remove(kind, &key)?;
-            }
-        }
-    }
-    if let Some((5, elapsed)) = elapsed_ms {
-        ledger.put("timing", "five_key_refresh", &json!({"elapsed_ms":elapsed}))?;
-    }
-    Ok(())
 }

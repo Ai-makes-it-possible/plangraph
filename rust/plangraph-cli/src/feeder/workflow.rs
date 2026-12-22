@@ -186,7 +186,11 @@ pub(super) fn spawn_card(items: &[Task], repo: &str, reviews: &str, policy: &Pol
         c["files"] = json!(files);
         c["item_keys"] = json!(items.iter().map(|t| &t.key).collect::<Vec<_>>());
         if items.len() < super::batch_admission::MIN_ITEMS {
-            c["batch_reason"] = json!("no-related-ready-item");
+            if items.iter().any(super::launch::owner_named) {
+                c["owner_named"] = json!(true);
+            } else {
+                c["batch_reason"] = json!("no-related-ready-item");
+            }
         }
     }
     c

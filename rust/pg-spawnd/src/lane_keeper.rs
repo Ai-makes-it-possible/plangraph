@@ -108,6 +108,8 @@ fn unset(keys: &[String]) -> Result<(), Refusal> {
 fn spec_gate(key: &str, show: &Value) -> Result<(), Refusal> {
     let Some(gate) = show.get("spec_gate") else {
         if enforced_by_default(key) {
+            // Only a real `show` answer comes from an older Keeper.
+            lanes_of(key, show).map_err(|error| unavailable(key, &error))?;
             eprintln!("spec notice: {key}: Keeper announces no spec gate");
         }
         return Ok(());

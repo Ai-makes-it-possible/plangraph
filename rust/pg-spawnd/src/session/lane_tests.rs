@@ -56,8 +56,18 @@ fn writer_brief_checks_host_lanes_and_requires_an_explicit_keeper_lane_override(
     assert!(error.contains("demo:FIXTURE is held by live lane writer-fixture"));
 }
 
+/// The prompt of the child process that launches through the production entry.
+const SPEC_PROMPT: &str = "PG_TEST_EXTERNAL_SPEC_PROMPT";
+
 #[test]
 fn external_first_launch_cannot_bypass_spec_policy() {
+    if let Some(prompt) = std::env::var_os(SPEC_PROMPT).map(std::path::PathBuf::from) {
+        match external_run::fresh_prompt(&prompt, prompt.parent().unwrap()) {
+            Ok(_) => println!("spec-admitted"),
+            Err(error) => println!("spec-refused {error}"),
+        }
+        return;
+    }
     let fixture = tempfile::tempdir().unwrap();
     let cwd = fixture.path();
     launch_git(cwd, &["init", "-q"]);
@@ -70,32 +80,47 @@ fn external_first_launch_cannot_bypass_spec_policy() {
     input["lane_override"] = json!("a lane override never admits a missing spec");
     let prompt = cwd.join("prompt");
     std::fs::write(&prompt, format!("{header}\n{input}")).unwrap();
-    let state = cwd.join("state");
-    let start = |admit: bool| {
-        external_run::fresh_prompt_with(&prompt, cwd, |repo, keys, reason| {
-            let fetch: crate::lane_keeper::Fetch = Box::new(move |_| {
-                Ok(
-                    json!({"work_exists":{"lanes":[]},"spec_gate":{"mode":"enforce",
-                    "admit":admit,"code":"spec_stale","detail":"changed: src/a.rs"}}),
-                )
-            });
-            crate::lane_launch::check_writer_lanes(
-                &state,
-                Some(repo),
-                keys,
-                reason,
-                |keys, repo, reason| {
-                    crate::lane_keeper::admit_with(Some(&fetch), keys, repo, reason)
-                },
-            )
-            .map(|_| ())
-            .map_err(|error| std::io::Error::other(error.message))
-        })
-    };
-    let error = start(false).unwrap_err().to_string();
-    assert!(
-        error.starts_with("spec_stale: ") && error.ends_with("changed: src/a.rs"),
-        "{error}"
+    let token = cwd.join("token");
+    std::fs::write(&token, "fixture-token").unwrap();
+    pg_worker_core::executable_test_support::write_ready_script(
+        cwd,
+        "curl",
+        "#!/bin/sh\nIFS= read -r header\nprintf '%s' \"$FIXTURE_REPLY\"\n",
     );
-    start(true).unwrap();
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        std::iter::once(cwd.to_owned()).chain(std::env::split_paths(&inherited)),
+    )
+    .unwrap();
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let start = |admit: bool| {
+        let reply = json!({"work_exists":{"lanes":[]},"spec_gate":{"mode":"enforce",
+            "admit":admit,"code":"spec_stale","detail":"changed: src/a.rs"}});
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("{module}::external_first_launch_cannot_bypass_spec_policy"),
+                "--nocapture",
+            ])
+            .env(SPEC_PROMPT, &prompt)
+            .env("PG_URL", "http://127.0.0.1")
+            .env("PG_TOKEN_FILE", &token)
+            .env("PLANGRAPH_SPAWN_STATE", cwd.join("state"))
+            .env("PATH", &path)
+            .env("FIXTURE_REPLY", reply.to_string())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let refused = start(false);
+    assert!(
+        refused
+            .lines()
+            .any(|line| line.contains("spec-refused spec_stale: ")
+                && line.ends_with("changed: src/a.rs")),
+        "{refused}"
+    );
+    let admitted = start(true);
+    assert!(admitted.contains("spec-admitted"), "{admitted}");
 }

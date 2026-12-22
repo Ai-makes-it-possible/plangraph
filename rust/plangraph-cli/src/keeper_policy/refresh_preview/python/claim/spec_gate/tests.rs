@@ -5,8 +5,10 @@ use super::super::tests::{git, keeper_postgres};
 use super::DbLedger;
 use crate::keeper_policy::project_spec_gate::{migrate, store::Ledger};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
+
+#[path = "../../../../../../tests/spec_gate_support/packet.rs"]
+mod fixture;
 
 /// Land a complete packet for `demo:READY` on main.
 fn packet(repo: &Path) {
@@ -17,18 +19,10 @@ fn packet(repo: &Path) {
     git(repo, &["add", "-A"]);
     git(repo, &["commit", "-qm", "code"]);
     let base = git(repo, &["rev-parse", "HEAD"]);
-    let card = json!({"project":"demo","cards":{"READY":{"write_set":["src/ready.rs"]}}});
-    let card = card.to_string();
-    let rows = "path\tdisposition\trequired\trow IDs\tlabel\n";
-    let digest = |text: &str| format!("{:x}", Sha256::digest(text.as_bytes()));
-    let spec = format!(
-        "# READY\n\n- base commit. {base}\n- card SHA-256. {}\n- tree SHA-256. {}\n",
-        digest(&card),
-        digest(rows)
-    );
-    fs::write(repo.join("docs/specs/READY.card.yaml"), card).unwrap();
-    fs::write(repo.join("docs/specs/READY.tree.tsv"), rows).unwrap();
-    fs::write(repo.join("docs/specs/READY.md"), spec).unwrap();
+    let files = fixture::packet("demo", "READY", &base, &["src/ready.rs"]);
+    for (extension, text) in ["md", "card.yaml", "tree.tsv"].into_iter().zip(files) {
+        fs::write(repo.join(format!("docs/specs/READY.{extension}")), text).unwrap();
+    }
     git(repo, &["add", "-A"]);
     git(repo, &["commit", "-qm", "spec"]);
 }
@@ -148,7 +142,14 @@ fn store_claims_show_ready_and_counts_apply_the_installed_gate() {
     };
     assert_eq!(show("demo:NONE")["spec_gate"]["code"], "needs_spec");
     assert_eq!(show("demo:READY")["spec_gate"]["admit"], true);
-    assert_eq!(show("demo:LIVE")["spec_gate"]["detail"], "started");
+    // Only the claimant continues started work; another reader gets the finding of the spec.
+    let own = store
+        .method("show", &[&claimant, &text("demo:LIVE")])
+        .unwrap()
+        .decode_json::<Value>()
+        .unwrap();
+    assert_eq!(own["spec_gate"]["detail"], "started");
+    assert_eq!(show("demo:LIVE")["spec_gate"]["code"], "needs_spec");
 
     let route = py
         .module("plangraph.keeper.api_routes")

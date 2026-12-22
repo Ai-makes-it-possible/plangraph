@@ -82,7 +82,9 @@ fn admit(
     }
     let read = |path: &Path| std::fs::read_to_string(path).map_err(|e| e.to_string());
     // A card the launcher cannot read is left to the spawner, which names the fault.
-    let Ok(parsed) = serde_json::from_str(&read(&card)?) else {
+    // The spawner reads a card without its byte order mark, so this check does too.
+    let text = read(&card)?;
+    let Ok(parsed) = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)) else {
         return Ok((card, prompt, None));
     };
     let narrowed = plangraph_cli::spec::admission::admit_launch(&env, &parsed, &read(&prompt)?)?;

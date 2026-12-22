@@ -6,6 +6,8 @@ use std::process::Command;
 
 const SERVICE: &str = "plangraph-keeper.service";
 const BUS: &str = "org.freedesktop.systemd1";
+const NOT_THE_DAEMON: &str =
+    "keeper ExecStart must directly invoke the keeper daemon with a literal configuration path";
 
 pub fn run(args: &[String]) -> i32 {
     if let [option, config] = args {
@@ -177,32 +179,91 @@ impl KeeperUnit {
         let [entry] = start.as_slice() else {
             return Err("keeper unit must have a single ExecStart".into());
         };
-        let python = entry[0]
+        let program = entry[0]
             .as_str()
-            .filter(|python| Path::new(python).is_absolute())
-            .ok_or("keeper ExecStart must name an absolute Python interpreter")?;
+            .filter(|program| Path::new(program).is_absolute())
+            .ok_or("keeper ExecStart must name an absolute program")?;
         let argv: Vec<String> = serde_json::from_value(entry[1].clone())
             .map_err(|_| "could not read keeper ExecStart arguments")?;
-        let [argv0, module, daemon, config_flag, config] = argv.as_slice() else {
-            return Err("keeper ExecStart must directly invoke the keeper daemon module".into());
-        };
-        if argv0 != python
-            || module != "-m"
-            || daemon != "plangraph.keeper.daemon"
-            || config_flag != "--config"
-            || config.contains('$')
+        if argv.first().is_none_or(|argv0| argv0 != program)
             || entry[2].as_array().is_none_or(|flags| !flags.is_empty())
         {
-            return Err("keeper ExecStart must directly invoke the keeper daemon module with a literal configuration path".into());
+            return Err(NOT_THE_DAEMON.into());
         }
-        Ok(Self {
+        let mut unit = Self {
             directory: property(directory)?,
-            python: python.into(),
-            config: config.into(),
+            python: String::new(),
+            config: PathBuf::new(),
             environment: property(environment)?,
             files: property(files)?,
             unsets: property(unsets)?,
-        })
+        };
+        let (python, config) = unit.invocation(&argv)?;
+        if config.contains('$') {
+            return Err(NOT_THE_DAEMON.into());
+        }
+        (unit.python, unit.config) = (python, config.into());
+        Ok(unit)
+    }
+
+    /// The interpreter and configuration of the two daemon forms: the Python module, or the
+    /// shipped `serve-merge-refresh` command, which picks its interpreter from `--python`, else
+    /// `PG_KEEPER_PYTHON`, else the system one.
+    fn invocation<'a>(&self, argv: &'a [String]) -> Result<(String, &'a str), String> {
+        match argv {
+            [python, module, daemon, flag, config]
+                if module == "-m" && daemon == "plangraph.keeper.daemon" && flag == "--config" =>
+            {
+                Ok((python.clone(), config))
+            }
+            [_, group, verb, options @ ..]
+                if group == "keeper-policy" && verb == "serve-merge-refresh" =>
+            {
+                let (pairs, rest) = options.as_chunks::<2>();
+                let value = |name: &str| {
+                    let pair = pairs.iter().find(|[flag, _]| flag == name);
+                    pair.map(|[_, value]| value.as_str())
+                };
+                let known = pairs.iter().all(|[flag, _]| {
+                    matches!(flag.as_str(), "--config" | "--cursor-state" | "--python")
+                });
+                let config = value("--config")
+                    .filter(|_| known && rest.is_empty())
+                    .ok_or(NOT_THE_DAEMON)?;
+                let python = match value("--python") {
+                    Some(python) => python.into(),
+                    None => self
+                        .variable("PG_KEEPER_PYTHON")?
+                        .unwrap_or_else(|| "/usr/bin/python3".into()),
+                };
+                Ok((python, config))
+            }
+            _ => Err(NOT_THE_DAEMON.into()),
+        }
+    }
+
+    /// A variable as the unit gives it to the daemon; its files override `Environment=`.
+    fn variable(&self, name: &str) -> Result<Option<String>, String> {
+        if self.unsets.iter().any(|unset| unset == name) {
+            return Ok(None);
+        }
+        let assigned = |line: &str| {
+            let value = line.trim().strip_prefix(name)?.strip_prefix('=')?;
+            Some(value.trim_matches(['"', '\'']).to_owned())
+        };
+        let mut found = self
+            .environment
+            .iter()
+            .filter_map(|line| assigned(line))
+            .last();
+        for (file, optional) in &self.files {
+            match std::fs::read_to_string(file) {
+                Ok(text) => found = text.lines().filter_map(assigned).last().or(found),
+                Err(_) if *optional => {}
+                Err(error) => return Err(format!("keeper environment file: {error}")),
+            }
+        }
+        Ok(found.filter(|value| !value.is_empty()))
     }
 }
 

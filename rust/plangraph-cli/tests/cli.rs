@@ -330,6 +330,52 @@ UNIT_SETTING='configured value' exec "$@"
         );
         assert_eq!(output.status.success(), failure.is_empty());
     }
+
+    // The shipped unit serves through the Rust command and names Python in its environment.
+    let plangraph = root.path().join("bin/plangraph");
+    let served = serde_json::json!([[
+        plangraph,
+        [
+            plangraph.to_str().unwrap(),
+            "keeper-policy",
+            "serve-merge-refresh",
+            "--config",
+            config.to_str().unwrap(),
+            "--cursor-state",
+            "/nonexistent/cursor"
+        ],
+        [],
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ]]);
+    let environment = serde_json::json!([
+        "UNIT_SETTING=configured value",
+        format!("PG_KEEPER_PYTHON={}", interpreter.display())
+    ]);
+    for (file, data) in [("ExecStartEx", served), ("Environment", environment)] {
+        let property = format!("{}\n", serde_json::json!({"data": data}));
+        fs::write(root.path().join(file), property).unwrap();
+    }
+    fs::write(&trace, "").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .env_clear()
+        .env("PATH", root.path())
+        .env("TRACE", &trace)
+        .env("FAIL_STEP", "")
+        .env("UNIT_CHECKOUT", &checkout)
+        .env("FIXTURE", root.path())
+        .env("EXTRA_ENV", &extra_env)
+        .arg("keeper-restart")
+        .args([&checkout, &config, &dsn_file])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(fs::read_to_string(&trace).unwrap().contains(&migrate));
 }
 
 #[cfg(unix)]

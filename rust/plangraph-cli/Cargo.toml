@@ -32,6 +32,8 @@ gix = { version = "0.90", default-features = false, features = ["revision", "sha
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 postgres = "0.19"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"] }
 
 [[bin]]
 name = "plangraph"

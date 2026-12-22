@@ -2,6 +2,10 @@
 
 use super::refresh::ROUTE;
 use crate::feeder::{SlowKeeper, Transport};
+use pg_worker_core::{
+    brief_keys::{batch_payload, card_keys, statement_keys, BATCH_PREFIX},
+    run::record::normalize_item_key,
+};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
@@ -146,8 +150,6 @@ pub fn select_for_launch(
     })
 }
 
-const TYPED_INPUT: &str = "PLANGRAPH-BATCH-INPUT-V1\n";
-
 /// Tell the writer to carry each receipted repair in its pull request.
 pub fn with_repairs(prompt: &str, repairs: &[(String, String)]) -> String {
     let line = |key: &str, tip: &str| {
@@ -157,17 +159,15 @@ pub fn with_repairs(prompt: &str, repairs: &[(String, String)]) -> String {
              pull request."
         )
     };
-    let typed = prompt
-        .strip_prefix(TYPED_INPUT)
-        .and_then(|body| serde_json::from_str::<Value>(body).ok());
+    let typed = batch_payload(prompt).and_then(|body| serde_json::from_str::<Value>(body).ok());
     if let Some(mut input) = typed {
-        for item in input["items"].as_array_mut().into_iter().flatten() {
+        for item in members(&mut input, "items") {
             if let Some((key, tip)) = repairs.iter().find(|(key, _)| item["key"] == **key) {
                 let brief = item["brief"].as_str().unwrap_or_default();
                 item["brief"] = json!(format!("{brief}\n{}", line(key, tip)));
             }
         }
-        return format!("{TYPED_INPUT}{input}");
+        return format!("{BATCH_PREFIX}{input}");
     }
     repairs
         .iter()
@@ -176,28 +176,34 @@ pub fn with_repairs(prompt: &str, repairs: &[(String, String)]) -> String {
         })
 }
 
-/// The keys a hand launch names in its card, its typed batch input or its `Plan item:` lines.
-fn launch_keys(card: &Value, prompt: &str, typed: Option<&Value>) -> Vec<String> {
-    let mut keys: Vec<String> = Vec::new();
-    let card_keys = [&card["item_key"], &card["item"]]
-        .into_iter()
-        .chain(card["item_keys"].as_array().into_iter().flatten());
-    let typed_keys = typed
-        .and_then(|input| input["items"].as_array())
+/// The entries of one array of a caller's batch input; a malformed input has none.
+fn members<'a>(input: &'a mut Value, name: &str) -> impl Iterator<Item = &'a mut Value> {
+    input
+        .get_mut(name)
+        .and_then(Value::as_array_mut)
         .into_iter()
         .flatten()
-        .map(|item| &item["key"]);
-    let lines = prompt
-        .lines()
-        .filter_map(|line| line.strip_prefix("Plan item: "))
-        .filter_map(|rest| rest.split_whitespace().next());
-    for key in card_keys
-        .chain(typed_keys)
-        .filter_map(Value::as_str)
-        .chain(lines)
-    {
-        if key.contains(':') && !keys.iter().any(|known| known == key) {
-            keys.push(key.into());
+}
+
+/// The keys a hand launch assigns, as the spawner reads them: the typed batch members, else the
+/// statement lines of the brief, then the keys of the card.
+fn launch_keys(env: &BTreeMap<String, String>, card: &Value, prompt: &str) -> Vec<String> {
+    let typed = batch_payload(prompt).and_then(|body| serde_json::from_str::<Value>(body).ok());
+    let brief = match &typed {
+        Some(input) => input["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["key"].as_str().map(str::to_owned))
+            .collect(),
+        None => statement_keys(prompt),
+    };
+    let named = card_keys(card, env.get("PLANGRAPH_SPAWN_ITEM").cloned());
+    let mut keys: Vec<String> = Vec::new();
+    for key in brief.iter().chain(&named) {
+        let key = normalize_item_key(key);
+        if pg_worker_core::run::record::valid_item_key(&key) && !keys.contains(&key) {
+            keys.push(key);
         }
     }
     keys
@@ -216,10 +222,9 @@ pub fn admit_launch(
     card: &Value,
     prompt: &str,
 ) -> Result<Narrowed, String> {
-    let typed: Option<Value> = prompt
-        .strip_prefix(TYPED_INPUT)
-        .and_then(|body| serde_json::from_str(body).ok());
-    let keys = launch_keys(card, prompt, typed.as_ref());
+    // The spawner reads a brief without its byte order mark.
+    let prompt = prompt.strip_prefix('\u{feff}').unwrap_or(prompt);
+    let keys = launch_keys(env, card, prompt);
     let repo = Path::new(card["repo"].as_str().unwrap_or("."));
     let selection = select_for_launch(env, repo, &keys, card["owner_named"] == true)?;
     if selection.refreshed {
@@ -242,39 +247,46 @@ pub fn admit_launch(
         return Err("spec gate: no member of this launch starts".into());
     }
     eprintln!("started: {}", selection.start.join(", "));
-    let held = |key: &Value| {
-        key.as_str()
-            .is_some_and(|key| selection.returned.iter().any(|(held, _)| held == key))
+    let returned = |key: &str| {
+        let key = normalize_item_key(key);
+        selection.returned.iter().any(|(held, _)| *held == key)
     };
+    let held = |key: &Value| key.as_str().is_some_and(returned);
     let mut narrowed = Narrowed::default();
-    if card["item_keys"].is_array() || held(&card["item_key"]) {
+    if card["item_keys"].is_array() || held(&card["item_key"]) || held(&card["item"]) {
         let mut card = card.clone();
-        card["item_keys"] = json!(selection.start);
-        card["item_key"] = json!(selection.start[0]);
-        // The spawner accepts a short roster only with this reason, which it verifies.
-        if (2..BATCH_FLOOR).contains(&selection.start.len()) && card["batch_reason"].is_null() {
-            card["batch_reason"] = json!("no-related-ready-item");
+        if let Some(fields) = card.as_object_mut() {
+            fields.remove("item");
+            fields.insert("item_key".into(), json!(selection.start[0]));
+            if selection.start.len() > 1 {
+                fields.insert("item_keys".into(), json!(selection.start));
+            } else {
+                // One item is an ordinary launch: no roster and no batch reason.
+                fields.remove("item_keys");
+                fields.remove("batch_reason");
+            }
         }
         narrowed.card = Some(card);
     }
+    let typed = batch_payload(prompt).and_then(|body| serde_json::from_str::<Value>(body).ok());
     if let Some(mut input) = typed {
-        if let Some(items) = input["items"].as_array_mut() {
+        if let Some(items) = input.get_mut("items").and_then(Value::as_array_mut) {
             items.retain(|item| !held(&item["key"]));
         }
-        if let Some(trailers) = input["run"]["trailers"].as_array_mut() {
+        if let Some(trailers) = input
+            .get_mut("run")
+            .and_then(|run| run.get_mut("trailers"))
+            .and_then(Value::as_array_mut)
+        {
             trailers.retain(|line| {
-                !selection
-                    .returned
-                    .iter()
-                    .any(|(key, _)| line.as_str() == Some(format!("Plan-Item: {key}").as_str()))
+                !line
+                    .as_str()
+                    .and_then(|line| line.strip_prefix("Plan-Item: "))
+                    .is_some_and(returned)
             });
         }
-        narrowed.prompt = Some(format!("{TYPED_INPUT}{input}"));
-    } else if selection
-        .returned
-        .iter()
-        .any(|(key, _)| prompt.contains(key))
-    {
+        narrowed.prompt = Some(format!("{BATCH_PREFIX}{input}"));
+    } else if statement_keys(prompt).iter().any(|key| returned(key)) {
         return Err("spec gate: remove the returned keys from the brief and launch again".into());
     }
     narrowed.prompt = carry(narrowed.prompt);

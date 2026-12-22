@@ -3,6 +3,11 @@ use super::*;
 
 /// Each key with the refreshed tip of the repair its writer carries.
 pub(super) type Repairs = Vec<(String, String)>;
+/// Whether the order names the item on the owner's behalf.
+pub(super) fn owner_named(task: &Task) -> bool {
+    task.fields.get("owner_named") == Some(&json!(true))
+}
+
 /// Keep the members whose spec admits a start; the others go back to the pool before any claim.
 /// Admitted members of a batch below the floor stay in the pool for ordinary selection.
 /// The second value names the receipted repairs the writer carries.
@@ -12,20 +17,31 @@ pub(super) fn spec_ready(
     dropped: &mut Vec<Value>,
 ) -> Result<(Vec<Task>, Repairs), String> {
     let keys: Vec<String> = batch.iter().map(|task| task.key.clone()).collect();
-    let owner_named = batch
-        .iter()
-        .any(|task| task.fields.get("owner_named") == Some(&json!(true)));
-    let selection = launch.spec_admission(&keys, owner_named)?;
+    let named = batch.iter().any(owner_named);
+    let selection = launch.spec_admission(&keys, named)?;
     for (key, reason) in &selection.returned {
         if reason != "below_batch_floor" {
             dropped.push(json!({"item_key":key,"reason":reason}));
         }
     }
-    let batch = batch
+    let mut rest: Vec<Task> = batch
         .into_iter()
         .filter(|task| selection.start.contains(&task.key))
         .collect();
-    Ok((batch, selection.repairs))
+    if rest.is_empty() {
+        return Ok((rest, Vec::new()));
+    }
+    // A held member may have been the only link: what it leaves unrelated waits its own turn.
+    let mut batch = super::selection::take_related(&mut rest, usize::MAX);
+    if named {
+        // The floor was waived for the whole selection, so the card must still say why.
+        for task in &mut batch {
+            task.fields.insert("owner_named".into(), json!(true));
+        }
+    }
+    let mut repairs = selection.repairs;
+    repairs.retain(|(key, _)| batch.iter().any(|task| task.key == *key));
+    Ok((batch, repairs))
 }
 
 /// Claim the card's item and start it; a start that certainly failed releases the claim.

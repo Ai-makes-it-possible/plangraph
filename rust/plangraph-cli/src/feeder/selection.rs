@@ -249,7 +249,7 @@ pub(super) fn related(item: &Task, batch: &[Task]) -> bool {
 }
 
 /// Pull the first connected set out of the priority-ordered candidates, up to the limit.
-fn take_related(rest: &mut Vec<Task>, limit: usize) -> Vec<Task> {
+pub(super) fn take_related(rest: &mut Vec<Task>, limit: usize) -> Vec<Task> {
     let mut batch = vec![rest.remove(0)];
     while batch.len() < limit {
         let Some(at) = rest.iter().position(|item| related(item, &batch)) else {

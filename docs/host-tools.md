@@ -556,6 +556,10 @@ the response supplies an applied version. The quota hold check reads
 The repository checks use `PG_REPO` or the checkout
 under `~/code/plangraph`, independent of the service's working directory.
 
+The `plangraph` binary links rustls with the ring provider for the migration
+connection of [`keeper-restart`](keeper-postgres.md), so a host needs no
+PostgreSQL client library to apply native migrations over TLS.
+
 The keeper host's `ci.variables` check reads the GitHub Actions repository
 variable names for the checkout's `origin` every 30 minutes. The oversight
 inbox gets one finding for each missing variable among `LAND_CREATOR_ID`,

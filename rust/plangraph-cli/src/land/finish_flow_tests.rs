@@ -25,7 +25,7 @@ struct Fake {
     close_fails: bool,
     /// A key whose deployment evidence submission is refused.
     deploy_refused: Option<&'static str>,
-    /// Raised keeper Postgres schema version returned by `train_migration_rise`.
+    /// Raised Keeper schema version of the train.
     migration: Option<u32>,
     #[cfg(unix)]
     rewrite: Vec<(String, String)>,
@@ -71,6 +71,10 @@ impl Host for Fake {
     fn commit_aliases(&self, project: &str) -> Result<Aliases, String> {
         assert_eq!(project, "plangraph");
         Aliases::from_pairs(self.rewrite.iter().map(|(old, new)| (old, new)))
+    }
+
+    fn train_migration(&self, _: &Path, _: &str, _: &str) -> Result<Option<u32>, String> {
+        Ok(self.migration)
     }
 
     fn run(&mut self, command: Command) -> Result<String, String> {
@@ -123,9 +127,6 @@ impl Host for Fake {
             }
             _ if has("merge-close") && self.close_fails => Err("keeper unavailable".into()),
             _ if has("merge-close") => Ok("merged-not-done=0\n".into()),
-            _ if has("-c") && call.iter().any(|a| a.contains("train_migration_rise")) => {
-                Ok(serde_json::to_string(&self.migration).unwrap())
-            }
             _ if has("-c") => {
                 Ok(r#"["plangraph:CI-WAIT-RETURNS-WHEN-CI-ENDS","plangraph:B"]"#.into())
             }

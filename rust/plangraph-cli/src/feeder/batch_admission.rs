@@ -68,9 +68,11 @@ fn check(
     if (MIN_ITEMS..=MAX_ITEMS).contains(&count)
         || (0 < count
             && count < MIN_ITEMS
-            && (reason
-                .strip_prefix("fix-round:")
-                .is_some_and(|detail| !detail.trim().is_empty())
+            // The owner named the item in the authorized order: only the floor is waived.
+            && (card["owner_named"] == true
+                || reason
+                    .strip_prefix("fix-round:")
+                    .is_some_and(|detail| !detail.trim().is_empty())
                 || (reason == "no-related-ready-item" && !related(&keys)?)))
     {
         return Ok(());

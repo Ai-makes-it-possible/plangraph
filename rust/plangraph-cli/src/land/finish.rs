@@ -45,6 +45,19 @@ pub trait Host {
     fn commit_aliases(&self, _project: &str) -> Result<Aliases, String> {
         Ok(Aliases::default())
     }
+    /// The Keeper schema version `head` raises above where it grew from `previous_main`.
+    fn train_migration(
+        &self,
+        repo: &Path,
+        head: &str,
+        previous_main: &str,
+    ) -> Result<Option<u32>, String> {
+        // A main that moved on after the train was built does not read as a regression.
+        let base = super::git::out(repo, &["merge-base", head, previous_main])?;
+        super::keeper_schema::rise(repo, base.trim(), head, &|| {
+            crate::base_fresh::python_command(Some(repo))
+        })
+    }
     /// Run `command`: its stdout, or its first error line when it fails.
     fn run(&mut self, command: Command) -> Result<String, String>;
     /// The newest tests run of `head` on `branch` of `slug`.
@@ -116,14 +129,6 @@ try:
 except (RuntimeError, ValueError) as exc:
     raise SystemExit(str(exc)) from None
 json.dump(delivered, sys.stdout)
-"#;
-
-/// The raised keeper Postgres schema version of `head` above `exclude`, or `null`.
-const TRAIN_MIGRATION: &str = r#"
-import json, sys
-from plangraph.keeper.evidence_git import GitAdapter
-from plangraph.keeper.evidence_pr import train_migration_rise
-json.dump(train_migration_rise(GitAdapter(), sys.argv[1], sys.argv[2], [sys.argv[3]]), sys.stdout)
 "#;
 
 fn git(dir: &Path, args: &[&str]) -> Command {
@@ -215,20 +220,11 @@ fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
         }
         None => return Err(format!("no tests run on head {head}")),
     };
-    let run_py = |host: &mut dyn Host, script: &str| {
-        let mut python = crate::base_fresh::python_command(Some(&f.repo));
-        python
-            .args(["-B", "-P", "-c", script])
-            .arg(&f.repo)
-            .args([&repo_head, &previous_main]);
-        host.run(python)
-    };
     let keys = train_keys(f, host, &repo_head, &previous_main)?;
     if keys.is_empty() {
         return Err(format!("no Plan-Item keys in {previous_main}..{repo_head}"));
     }
-    let migration: Option<u32> = serde_json::from_str(&run_py(host, TRAIN_MIGRATION)?)
-        .map_err(|_| "train migration: invalid keeper output".to_string())?;
+    let migration = host.train_migration(&f.repo, &repo_head, &previous_main)?;
     Ok(Landed {
         slug,
         data_slug,

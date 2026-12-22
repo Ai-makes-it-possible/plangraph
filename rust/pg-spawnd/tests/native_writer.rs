@@ -856,7 +856,9 @@ fn fresh_native_writer_checks_spec_but_same_epoch_resume_continues() {
     pg_worker_core::executable_test_support::write_ready_script(
         temp.path(),
         "curl",
-        "#!/bin/sh\necho asked >> \"$FIXTURE_ASKED\"\nprintf '%s' \"$FIXTURE_REPLY\"\n",
+        // The header arrives on stdin: read it so that the parent's write cannot break.
+        "#!/bin/sh\nIFS= read -r header\necho asked >> \"$FIXTURE_ASKED\"\n\
+         printf '%s' \"$FIXTURE_REPLY\"\n",
     );
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(
@@ -902,7 +904,26 @@ fn fresh_native_writer_checks_spec_but_same_epoch_resume_continues() {
     assert_eq!(fs::read_to_string(&asked).unwrap(), "asked\n");
 
     // The same stopped session resumes its started claim without asking the gate again.
+    let repo = temp.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    for args in [
+        &["init", "-qb", "alpha-good"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "fixture",
+        ],
+    ] {
+        let status = Command::new("git").arg("-C").arg(&repo).args(args).status();
+        assert!(status.unwrap().success());
+    }
     let mut stopped = row.clone();
+    stopped["cwd"] = serde_json::json!(repo);
     stopped["status"] = serde_json::json!("stopped");
     stopped["session_id"] = serde_json::json!("fixture-session");
     fs::write(&record, stopped.to_string()).unwrap();
@@ -910,7 +931,12 @@ fn fresh_native_writer_checks_spec_but_same_epoch_resume_continues() {
     marker["status"] = serde_json::json!("stopped");
     fs::write(run.join("landing-stop.json"), marker.to_string()).unwrap();
     let output = spawnd("writer-resume", &record);
-    assert_eq!(read()["landing_resume"], true, "{output:?}");
-    assert!(!read().to_string().contains("needs_spec"), "{}", read());
+    assert!(output.status.success(), "{output:?}");
+    let resumed = read();
+    assert_eq!(resumed["landing_resume"], true, "{output:?}");
+    // The writer host was set up and ran past admission.
+    assert!(resumed["requested_model"].is_string(), "{resumed}");
+    assert_ne!(resumed["status"], "refused", "{resumed}");
+    assert!(!resumed.to_string().contains("needs_spec"), "{resumed}");
     assert_eq!(fs::read_to_string(&asked).unwrap(), "asked\n");
 }

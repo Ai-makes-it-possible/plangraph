@@ -79,30 +79,8 @@ fn execute_with(
     writeln!(out, "{}", admitted["card"]).map_err(|error| error.to_string())
 }
 
-/// The item keys a launch card names: its singular `item_key` (else `item`, else the key the
-/// spawner inherits from `PLANGRAPH_SPAWN_ITEM`, the precedence of the run record) and each
-/// member of a batch card, those the record grammar accepts.
-pub(crate) fn card_keys(card: &Value, inherited: Option<String>) -> Vec<String> {
-    let blank = |value: &Value| value.is_null() || value.as_str() == Some("");
-    let singular = [&card["item_key"], &card["item"]];
-    let mut keys: Vec<String> = if singular.into_iter().all(blank) {
-        inherited.into_iter().collect()
-    } else {
-        singular
-            .into_iter()
-            .filter_map(|value| value.as_str().map(str::to_owned))
-            .collect()
-    };
-    keys.extend(
-        card["item_keys"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|value| value.as_str().map(str::to_owned)),
-    );
-    keys.retain(|key| crate::records::valid_item(key));
-    keys
-}
+pub(crate) use pg_worker_core::brief_keys::card_keys;
+
 /// Refuse a native writer for an item key another live writer run holds, naming the run; a run
 /// whose liveness cannot be decided refuses with the reason `lane_unreadable`. Check only: the admitted
 /// keys replace the card's `item_keys`, with the mark that they were admitted; any `item_keys`

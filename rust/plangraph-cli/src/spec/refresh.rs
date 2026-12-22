@@ -1,8 +1,9 @@
 //! `spec refresh --batch`: bring stale packets to the current form and file Keeper receipts.
 
+use super::render::{header, validate_packet};
 use crate::feeder::{SlowKeeper, Transport};
 use crate::keeper_policy::project_spec_gate::{
-    card_scope, evaluate, git, header, spec_paths, store::Receipt, tree_current, Tree,
+    card_scope, evaluate, git, spec_paths, store::Receipt, Tree,
 };
 use crate::runner::download::sha256_bytes;
 use saphyr::{LoadableYamlNode, Yaml};
@@ -43,8 +44,12 @@ fn card_from_tree(id: &str, project: &str, md: &str, tree: &str) -> Option<Strin
         .map(|text| text + "\n")
 }
 
-/// Rebuild the tree rows from the card's scope.
-fn tree_from_card(id: &str, card: &str) -> Option<String> {
+/// Rebuild the tree rows from the card's scope, linked to an entry point of the design.
+fn tree_from_card(id: &str, md: &str, card: &str) -> Option<String> {
+    let entry = md.lines().find_map(|line| {
+        let (row, _) = line.strip_prefix("- E")?.split_once(". ")?;
+        row.bytes().all(|byte| byte.is_ascii_digit()).then_some(row)
+    })?;
     let documents = Yaml::load_from_str(card).ok()?;
     let facts = documents
         .first()?
@@ -59,7 +64,7 @@ fn tree_from_card(id: &str, card: &str) -> Option<String> {
             .flatten()
             .filter_map(Yaml::as_str)
         {
-            tree.push_str(&format!("{path}\t{kind}\tyes\tE1\tpredicted\n"));
+            tree.push_str(&format!("{path}\t{kind}\tyes\tE{entry}\tpredicted\n"));
         }
     }
     Some(tree)
@@ -90,74 +95,80 @@ fn with_headers(id: &str, md: &str, fields: &[(&str, String)]) -> String {
 /// Render the current form of a packet with unchanged design, its base pinned to the tip.
 /// A missing Markdown file, a vanished declared path or an unrecoverable scope is refused.
 pub(crate) fn repair(tree: &Tree, id: &str, project: &str) -> Result<[String; 3], String> {
-    let found = evaluate(tree, id);
+    let found = evaluate(tree, &format!("{project}:{id}"));
     let [md_path, card_path, tree_path] = spec_paths(id);
-    let md = tree.text(&md_path).ok_or("needs_spec")?;
+    let md = tree
+        .text(&md_path)?
+        .filter(|md| !md.trim().is_empty())
+        .ok_or("needs_spec")?;
     if !found.missing.is_empty() {
         return Err(format!("declared paths vanished: {}", found.detail()));
     }
-    let old_card = tree.text(&card_path);
-    let old_tree = tree.text(&tree_path);
-    let card = match old_card.filter(|card| card_scope(card, id).is_some()) {
+    let old_tree = tree.text(&tree_path)?;
+    let card = match tree
+        .text(&card_path)?
+        .filter(|card| card_scope(card, id).is_some())
+    {
         Some(card) => card,
         None => old_tree
             .as_deref()
             .and_then(|rows| card_from_tree(id, project, &md, rows))
             .ok_or("scope_unrecoverable: needs a reviewed spec change")?,
     };
-    // Without a usable base the history tells a vanished path from a planned one.
-    if found.reason.starts_with("spec_base") {
-        // A shallow history would hide a removed path; a complete repository refuses the flag.
-        let _ = git(&tree.repo, &["fetch", "--quiet", "--unshallow", "origin"]);
-        for path in card_scope(&card, id).unwrap_or_default() {
-            let seen = git(
-                &tree.repo,
-                &["log", "-1", "--format=%H", &tree.tip, "--", &path],
-            )?;
-            if !tree.has(&path) && !seen.1.is_empty() {
-                return Err(format!("declared path vanished: {path}"));
-            }
+    // The evaluator skips a card it cannot read, so the recovered scope is compared here.
+    let scope = card_scope(&card, id).unwrap_or_default();
+    let vanished = tree.vanished(found.base.as_deref(), &scope)?;
+    if !vanished.is_empty() {
+        return Err(format!("declared paths vanished: {}", vanished.join(", ")));
+    }
+    let render = |rows: String| {
+        let mut fields = vec![
+            ("base commit", tree.tip.clone()),
+            ("card SHA-256", sha256_bytes(card.as_bytes())),
+            ("tree SHA-256", sha256_bytes(rows.as_bytes())),
+        ];
+        if !header(&md, "plan_source")
+            .is_ok_and(|source| source.split(' ').any(|word| word.len() == 64))
+        {
+            let digest = sha256_bytes(md.as_bytes());
+            fields.push(("plan_source", format!("{md_path} SHA-256 {digest}")));
         }
-    }
-    let rows = match old_tree.filter(|rows| tree_current(rows)) {
-        Some(rows) => rows,
-        None => tree_from_card(id, &card).ok_or("tree cannot be rebuilt")?,
+        if header(&md, "evidence_after_deploy").is_err() {
+            fields.push((
+                "evidence_after_deploy",
+                "Open design point: name the live evidence.".into(),
+            ));
+        }
+        let spec = with_headers(id, &md, &fields);
+        validate_packet(id, Some(project), &spec, &card, &rows)
+            .map(drop)
+            .map(|()| [spec, card.clone(), rows])
     };
-    let mut fields = vec![
-        ("base commit", tree.tip.clone()),
-        ("card SHA-256", sha256_bytes(card.as_bytes())),
-        ("tree SHA-256", sha256_bytes(rows.as_bytes())),
-    ];
-    if !header(&md, "plan_source")
-        .is_some_and(|source| source.split(' ').any(|word| word.len() == 64))
-    {
-        let digest = sha256_bytes(md.as_bytes());
-        fields.push(("plan_source", format!("{md_path} SHA-256 {digest}")));
-    }
-    if header(&md, "evidence_after_deploy").is_none() {
-        fields.push((
-            "evidence_after_deploy",
-            "Open design point: name the live evidence.".into(),
-        ));
-    }
-    Ok([with_headers(id, &md, &fields), card, rows])
+    // Kept rows go first; rebuilt ones replace rows of an old form.
+    old_tree.and_then(|rows| render(rows).ok()).map_or_else(
+        || render(tree_from_card(id, &md, &card).ok_or("tree cannot be rebuilt")?),
+        Ok,
+    )
 }
 
-/// Write one repaired file only over the preimage the receipt names.
-fn apply(repo: &Path, path: &str, preimage: Option<&str>, content: &str) -> Result<bool, String> {
-    let target = repo.join(path);
-    let current = if target.exists() {
-        let file = target.to_str().ok_or("spec path is not UTF-8")?;
-        let oid = git(repo, &["hash-object", "--", file])?.1;
+/// Whether the file of `repo` still is the preimage the receipt names.
+fn matches_preimage(repo: &Path, path: &str, preimage: Option<&str>) -> Result<bool, String> {
+    let current = if repo.join(path).exists() {
+        // Git resolves the path inside `repo` itself.
+        let oid = git(repo, &["hash-object", "--", path])?.1;
         Some(String::from_utf8_lossy(&oid).trim().to_owned())
     } else {
         None
     };
-    let expected = preimage.and_then(|slot| slot.rsplit(' ').next());
-    if current.as_deref() != expected {
+    Ok(current.as_deref() == preimage)
+}
+
+/// Write one repaired file only over its preimage.
+fn apply(repo: &Path, path: &str, preimage: Option<&str>, content: &str) -> Result<bool, String> {
+    if !matches_preimage(repo, path, preimage)? {
         return Ok(false);
     }
-    crate::atomic::write(&target, content.as_bytes())
+    crate::atomic::write(&repo.join(path), content.as_bytes())
         .map_err(|error| format!("{path}: {error}"))?;
     Ok(true)
 }
@@ -172,7 +183,10 @@ fn refresh_key(
 ) -> Result<Value, String> {
     let (project, id) = super::key_parts(key)?;
     keeper.call(ROUTE, Some(json!({"op":"lease","run":run,"keys":[key]})))?;
-    let found = evaluate(tree, id);
+    let found = evaluate(tree, key);
+    if found.code == Some("spec_gate_unavailable") {
+        return Err(found.detail());
+    }
     if found.code.is_none() {
         return Ok(json!({"key":key,"status":"current"}));
     }
@@ -192,12 +206,12 @@ fn refresh_key(
         run: run.into(),
         tip: tree.tip.clone(),
         slots: found.slots.clone(),
-        paths: card_scope(&files[1], id)
-            .unwrap_or_default()
-            .into_iter()
-            .collect(),
     };
-    keeper.call(ROUTE, Some(json!({"op":"receipt","receipt":receipt})))?;
+    let receipt = json!({"op":"receipt","receipt":receipt});
+    // Keeper keeps each receipt, so one repeat settles a lost response.
+    keeper
+        .call(ROUTE, Some(receipt.clone()))
+        .or_else(|_| keeper.call(ROUTE, Some(receipt)))?;
     let preimages = [&found.slots.md, &found.slots.card, &found.slots.tree];
     let mut patch = Vec::new();
     for ((path, content), preimage) in spec_paths(id).iter().zip(&files).zip(preimages) {
@@ -221,7 +235,10 @@ pub(crate) fn refresh(
 ) -> Result<Value, String> {
     let started = Instant::now();
     if let Some(branch) = rev.strip_prefix("origin/") {
-        let _ = git(repo, &["fetch", "--quiet", "--no-tags", "origin", branch]);
+        let fetched = git(repo, &["fetch", "--quiet", "--no-tags", "origin", branch])?;
+        if fetched.0 != Some(0) {
+            return Err(format!("cannot fetch {rev}"));
+        }
     }
     let tree = Tree::read(repo, rev)?;
     let reserved = keeper.call(ROUTE, Some(json!({"op":"reserve","keys":keys})))?;
@@ -239,10 +256,7 @@ pub(crate) fn refresh(
         })
         .collect();
     let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    keeper.call(
-        ROUTE,
-        Some(json!({"op":"release","run":run,"keys":results.len(),"elapsed_ms":elapsed})),
-    )?;
+    keeper.call_cleanup(ROUTE, Some(json!({"op":"release","run":run})))?;
     Ok(
         json!({"run":run,"tip":tree.tip,"elapsed_ms":elapsed,"joined":reserved["joined"],
              "results":results}),
@@ -301,19 +315,28 @@ pub(super) fn run_repair(args: &[String]) -> Result<Value, String> {
     };
     let repo = Path::new(repo);
     let tree = Tree::read(repo, rev)?;
-    let mut written = Vec::new();
+    // Every preimage is checked before the first write, so a refusal leaves the checkout as is.
+    let mut writes = Vec::new();
     for key in keys {
         let (project, id) = super::key_parts(key)?;
         let slots = tree.slots(id);
         let preimages = [slots.md, slots.card, slots.tree];
         let files = repair(&tree, id, project)?;
-        for ((path, content), preimage) in spec_paths(id).iter().zip(&files).zip(preimages) {
-            let done = std::fs::read_to_string(repo.join(path)).is_ok_and(|text| text == *content);
-            if !done && !apply(repo, path, preimage.as_deref(), content)? {
+        for ((path, content), preimage) in spec_paths(id).into_iter().zip(files).zip(preimages) {
+            let done = std::fs::read_to_string(repo.join(&path)).is_ok_and(|text| text == content);
+            if !done && !matches_preimage(repo, &path, preimage.as_deref())? {
                 return Err(format!("{path}: differs from {rev}; not overwritten"));
             }
-            written.push(path.clone());
+            writes.push((path, content, done));
         }
+    }
+    let mut written = Vec::new();
+    for (path, content, done) in writes {
+        if !done {
+            crate::atomic::write(&repo.join(&path), content.as_bytes())
+                .map_err(|error| format!("{path}: {error}"))?;
+        }
+        written.push(path);
     }
     Ok(json!({ "written": written }))
 }

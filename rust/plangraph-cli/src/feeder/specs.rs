@@ -29,6 +29,27 @@ pub fn with_spec_write_sets(ready: &Value, repo: &Path) -> (Value, Vec<Value>) {
     (admitted, skipped)
 }
 
+/// A packet from before the card still reaches the spec gate, which can rebuild the card from
+/// these tree rows.
+fn legacy_write_set(specs: &Path, bare: &str) -> Result<Option<Vec<String>>, String> {
+    let read = |name: String| std::fs::read_to_string(specs.join(name));
+    let (Ok(_), Ok(tree)) = (read(format!("{bare}.md")), read(format!("{bare}.tree.tsv"))) else {
+        return Ok(None);
+    };
+    let files: Vec<String> = tree
+        .lines()
+        .skip(1)
+        .filter_map(|row| {
+            let mut columns = row.split('\t');
+            let path = columns.next()?;
+            (columns.next() == Some("write"))
+                .then(|| super::scope::normalized(path))?
+                .map(std::borrow::Cow::into_owned)
+        })
+        .collect();
+    Ok((!files.is_empty()).then_some(files))
+}
+
 /// The write set of the spec card of `key` (`project:KEY`); the card file is JSON, which YAML reads too.
 pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, String> {
     let bare = key.rsplit(':').next().unwrap_or_default();
@@ -36,10 +57,12 @@ pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, S
     if bare.is_empty() || !bare.bytes().all(safe) {
         return Err("no_spec: item key cannot name a spec card".into());
     }
-    let path = repo.join("docs/specs").join(format!("{bare}.card.yaml"));
-    let text = match std::fs::read_to_string(&path) {
+    let specs = repo.join("docs/specs");
+    let text = match std::fs::read_to_string(specs.join(format!("{bare}.card.yaml"))) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return legacy_write_set(&specs, bare)
+        }
         Err(e) => return Err(format!("no_spec: spec card unreadable: {e}")),
     };
     let card: Value =

@@ -102,6 +102,10 @@ pub trait Transport {
     ) -> Result<Value, String> {
         self.call(verb, body)
     }
+    /// A request that hands work back must still be sent after the cutoff for new work.
+    fn call_cleanup(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        self.call(verb, body)
+    }
 }
 pub(super) fn release_claim(keeper: &impl Transport, key: &str, epoch: u64) -> Result<(), String> {
     release_before(keeper, key, epoch, work_deadline())
@@ -144,6 +148,10 @@ impl Transport for Keeper<'_> {
         end: Option<Instant>,
     ) -> Result<Value, String> {
         post(self.env, verb, body, KEEPER_CALL_SECONDS, end)
+    }
+    fn call_cleanup(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        let end = deadlines().map(|d| release_until(d.hard, Instant::now(), 1));
+        self.call_before(verb, body, end)
     }
 }
 impl Transport for SlowKeeper<'_> {
@@ -682,6 +690,7 @@ print(json.dumps(dict(host=decide(100,2000,3000,rows,True).host)))
             ("merge_index_expired", MERGE_INDEX_EXPIRED),
             ("merge_index_running", super::http::MERGE_INDEX_RUNNING),
             ("conflict", "item_refused:conflict"),
+            ("spec_stale", "item_refused:spec_stale: reworded diagnostic"),
         ] {
             let raw = format!("{}\n409", json!({"error":code,"msg":"reworded diagnostic"}));
             assert_eq!(

@@ -3,13 +3,14 @@
 use pg_worker_core::git_test_support;
 use plangraph_cli::keeper_policy::project_spec_gate::Tree;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{BufRead as _, BufReader, Read as _, Write as _},
     net::TcpListener,
     path::Path,
 };
+
+mod packet;
 
 /// Serve JSON POST bodies from `answer` on a loopback URL; an error becomes a 409 refusal.
 pub fn keeper(answer: impl Fn(Value) -> Result<Value, String> + Send + 'static) -> String {
@@ -18,6 +19,12 @@ pub fn keeper(answer: impl Fn(Value) -> Result<Value, String> + Send + 'static) 
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut reader = BufReader::new(stream.unwrap());
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            assert!(
+                request.starts_with("POST /v1/spec_gate?fmt=json "),
+                "{request}"
+            );
             let mut length = 0;
             for header in reader
                 .by_ref()
@@ -94,20 +101,10 @@ impl Repo {
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "--allow-empty", "-m", "code"]);
         let base = self.git(&["rev-parse", "HEAD"]);
-        let card = json!({"project":"plangraph","cards":{(id):{"write_set":paths,"read_set":[]}}})
-            .to_string();
-        let rows = "path\tdisposition\trequired\trow IDs\tlabel\n";
-        let digest = |text: &str| format!("{:x}", Sha256::digest(text.as_bytes()));
-        self.write(&format!("docs/specs/{id}.card.yaml"), &card);
-        self.write(&format!("docs/specs/{id}.tree.tsv"), rows);
-        self.write(
-            &format!("docs/specs/{id}.md"),
-            &format!(
-                "# {id}\n\n- base commit. {base}\n- card SHA-256. {}\n- tree SHA-256. {}\n\nDesign of {id}.\n",
-                digest(&card),
-                digest(rows)
-            ),
-        );
+        let files = packet::packet("plangraph", id, &base, paths);
+        for (extension, text) in ["md", "card.yaml", "tree.tsv"].into_iter().zip(files) {
+            self.write(&format!("docs/specs/{id}.{extension}"), &text);
+        }
         self.commit(&format!("spec {id}"));
     }
 }

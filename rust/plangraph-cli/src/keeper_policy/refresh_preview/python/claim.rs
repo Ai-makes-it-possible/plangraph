@@ -125,10 +125,20 @@ unsafe extern "C" fn note(original: Raw, args: Raw) -> Raw {
         if let Some(info) = &result {
             let item = args.tuple_at(2)?;
             put(py, info, "note", &lookup(py, &item, "note")?)?;
+            let lost = py
+                .module("plangraph.keeper.errors")?
+                .attr("ConnectionLost")?;
             if let Err(error) = spec_gate::annotate(py, &args.tuple_at(0)?, &item, info) {
+                if py.pending() {
+                    // A lost session stays one, so the API answers 503 and recovers.
+                    if unsafe { (py.0.error_matches)(lost.value) } != 0 {
+                        return Ok(None);
+                    }
+                    py.clear_exception();
+                }
                 eprintln!("keeper: spec gate unreadable: {error}");
                 let answer = serde_json::json!({
-                    "mode": "enforce", "admit": false,
+                    "mode": spec_gate::item_mode(py, &item), "admit": false,
                     "code": "spec_gate_unavailable", "detail": "the Keeper gate failed",
                 });
                 put(py, info, "spec_gate", &py.json(&answer)?)?;

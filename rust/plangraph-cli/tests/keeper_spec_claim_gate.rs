@@ -3,7 +3,9 @@
 #[path = "spec_gate_support/mod.rs"]
 mod support;
 
-use plangraph_cli::keeper_policy::project_spec_gate::store::{self, Lane, Ledger, MemLedger};
+use plangraph_cli::keeper_policy::project_spec_gate::store::{
+    self, Claimed, Held, Judged, Lane, Ledger, MemLedger,
+};
 use plangraph_cli::keeper_policy::project_spec_gate::Tree;
 use serde_json::json;
 use support::Repo;
@@ -21,21 +23,21 @@ fn request<'a>(holder: &'a str, batch: &'a [String], lapsed: bool) -> store::Req
 fn define_and_claim_use_protected_current_spec() {
     let repo = Repo::new();
     repo.spec("READY", &["src/ready.rs"]);
+    // Working-tree text is not on main.
+    repo.write("docs/specs/NEW.md", "# NEW\n");
     let tree = repo.tree();
     let ledger = MemLedger::default();
     let keys = ["plangraph:NEW".to_owned()];
     let claim = |key: &str| {
         store::claim(
             &ledger,
-            Ok(&tree),
+            Ok(&Judged::read(tree.clone(), key)),
             key,
             &request("lead", &keys, false),
             100.0,
         )
         .unwrap()
     };
-    // Working-tree text is not on main.
-    repo.write("docs/specs/NEW.md", "# NEW\n");
     let refused = claim("plangraph:NEW");
     assert_eq!(refused.code, Some("needs_spec"));
     assert!(refused.detail.contains("docs/specs/NEW.md is not on main"));
@@ -43,7 +45,7 @@ fn define_and_claim_use_protected_current_spec() {
     assert_eq!(claim("plangraph:READY").code, None);
 
     // A claim to write the spec is its own lease and covers only the three spec files.
-    store::reserve(&ledger, &keys, "run-1", 100.0).unwrap();
+    store::reserve(&ledger, &keys, "run-1", "worker", 100.0).unwrap();
     assert_eq!(
         store::lease(&ledger, "plangraph:NEW", "worker", "run-1", 100.0).unwrap(),
         [
@@ -52,8 +54,10 @@ fn define_and_claim_use_protected_current_spec() {
             "docs/specs/NEW.tree.tsv"
         ]
     );
+    // Neither another run nor another principal naming the run gets the lease.
     assert!(store::lease(&ledger, "plangraph:NEW", "other", "run-2", 101.0).is_err());
-    let retry = store::reserve(&ledger, &keys, "run-2", 101.0).unwrap();
+    assert!(store::lease(&ledger, "plangraph:NEW", "other", "run-1", 101.0).is_err());
+    let retry = store::reserve(&ledger, &keys, "run-2", "other", 101.0).unwrap();
     assert!(retry.owned.is_empty(), "a concurrent retry joins the run");
     assert_eq!(retry.joined["plangraph:NEW"], "run-1");
 
@@ -76,7 +80,10 @@ fn moved_and_missing_files_are_named_and_a_confirmation_outlives_other_code_move
     repo.spec("MOVE", &["src/kept.rs", "src/gone.rs", "src/later.rs"]);
     let ledger = MemLedger::default();
     let key = "plangraph:MOVE";
-    let check = |tree: &Tree, now: f64| store::check(&ledger, Ok(tree), key, now, true).unwrap();
+    let check = |tree: &Tree, now: f64| {
+        let judged = Judged::read(tree.clone(), key);
+        store::check(&ledger, Ok(&judged), key, now, true).unwrap()
+    };
     assert_eq!(check(&repo.tree(), 0.0).code, None);
     repo.write("src/kept.rs", "changed");
     repo.commit("move code");
@@ -116,7 +123,7 @@ fn moved_and_missing_files_are_named_and_a_confirmation_outlives_other_code_move
         repo.commit("move code again");
         assert_eq!(check(&repo.tree(), start + 1.0).detail, "confirmed");
         let path = format!("docs/specs/MOVE.{slot}");
-        let text = repo.tree().text(&path).unwrap();
+        let text = repo.tree().text(&path).unwrap().unwrap();
         repo.write(&path, &format!("{text}\n"));
         repo.commit("new blob");
         assert_eq!(check(&repo.tree(), start + 2.0).code, Some("spec_stale"));
@@ -131,9 +138,13 @@ fn shared_files_stay_current_and_an_unknown_base_is_named() {
     repo.write("src/lib.rs", "changed");
     repo.commit("touch shared files");
     let ledger = MemLedger::default();
-    let check = || store::check(&ledger, Ok(&repo.tree()), "plangraph:SHARED", 0.0, false).unwrap();
+    let check = || {
+        let key = "plangraph:SHARED";
+        let judged = Judged::read(repo.tree(), key);
+        store::check(&ledger, Ok(&judged), key, 0.0, false).unwrap()
+    };
     assert_eq!(check().code, None);
-    let spec = repo.tree().text("docs/specs/SHARED.md").unwrap();
+    let spec = repo.tree().text("docs/specs/SHARED.md").unwrap().unwrap();
     let base = spec
         .lines()
         .find(|line| line.starts_with("- base commit. "))
@@ -158,14 +169,24 @@ fn ready_and_counts_report_spec_findings_without_revoking_leases() {
     repo.git(&["rm", "-q", "src/LOST.rs"]);
     repo.commit("move and remove");
     let ledger = MemLedger::default();
-    let live = [("plangraph:LIVE".to_owned(), "lead".to_owned(), 4)];
+    let started = Claimed {
+        holder: "lead".into(),
+        epoch: 4,
+        batch: vec!["plangraph:LIVE".into()],
+        started: true,
+    };
+    let live = [("plangraph:LIVE".to_owned(), started)];
     assert!(store::cutover(&ledger, &live).unwrap());
     assert!(!store::cutover(&ledger, &[]).unwrap());
 
+    let tree = repo.tree();
+    let judged = |key: &str| Judged::read(tree.clone(), key);
     let lane = |key: &'static str, live| Lane {
         key,
         project: "plangraph",
         live,
+        judged: Ok(judged(key)),
+        refreshable: key == "plangraph:STALE",
     };
     let lanes = [
         lane("plangraph:A", false),
@@ -175,18 +196,17 @@ fn ready_and_counts_report_spec_findings_without_revoking_leases() {
         lane("plangraph:NONE", false),
         lane("plangraph:LIVE", true),
     ];
-    store::release(&ledger, "none", Some((5, 1234))).unwrap();
-    let tree = repo.tree();
-    let report = |lanes: &[Lane]| {
-        store::counts(
-            &ledger,
-            lanes,
-            &|_| Ok(tree.clone()),
-            &|_, key| key == "plangraph:STALE",
-            10.0,
-        )
-        .unwrap()
-    };
+    // Only the run's own principal releases it, and Keeper times the receipted five-key run.
+    let five = ["A", "B", "C", "D", "E"].map(|id| format!("plangraph:{id}"));
+    store::reserve(&ledger, &five, "five", "lead", 0.0).unwrap();
+    ledger
+        .put("receipt", "plangraph:A", &json!({"run":"five"}))
+        .unwrap();
+    store::release(&ledger, "five", "other", 1.0).unwrap();
+    assert_eq!(ledger.list("refresh").unwrap().len(), 5);
+    store::release(&ledger, "five", "lead", 1.234).unwrap();
+    assert!(ledger.list("refresh").unwrap().is_empty());
+    let report = |lanes: &[Lane]| store::counts(&ledger, lanes, 10.0).unwrap();
     let counts = &report(&lanes)["plangraph"];
     assert_eq!(
         (
@@ -212,13 +232,24 @@ fn ready_and_counts_report_spec_findings_without_revoking_leases() {
         Some(json!({"elapsed_ms":1234}))
     );
 
-    // A started claim keeps launching; the same holder recovers only a lapsed lease of its batch.
-    assert_eq!(
-        store::launch(&ledger, Ok(&tree), "plangraph:LIVE", Some(4), false, 10.0e6)
+    // A started claim keeps launching, for its holder or the holder's delegate only.
+    let launch = |asker| {
+        let held = Held {
+            epoch: 4,
+            holder: "lead",
+            delegate: Some("spawner"),
+            asker,
+        };
+        let key = "plangraph:LIVE";
+        store::launch(&ledger, Ok(&judged(key)), key, Some(&held), false, 10.0e6)
             .unwrap()
-            .detail,
-        "started"
-    );
+            .detail
+    };
+    assert_eq!(launch("lead"), "started");
+    assert_eq!(launch("spawner"), "started");
+    assert_ne!(launch("other"), "started");
+
+    // The same holder recovers only a lapsed lease of the same batch.
     let batch = ["plangraph:LIVE".to_owned()];
     let continues = |holder, lapsed| {
         store::continues(&ledger, "plangraph:LIVE", &request(holder, &batch, lapsed)).unwrap()
@@ -226,40 +257,27 @@ fn ready_and_counts_report_spec_findings_without_revoking_leases() {
     assert!(continues("lead", true));
     assert!(!continues("lead", false));
     assert!(!continues("other", true));
-    store::record_claim(
-        &ledger,
-        "plangraph:A",
-        &request("lead", &batch, false),
-        1,
-        false,
-    )
-    .unwrap();
-    assert!(
-        !store::continues(&ledger, "plangraph:A", &request("lead", &batch, true)).unwrap(),
-        "a claim that never started does not continue"
-    );
-    let ran = store::Request {
-        ran: true,
-        ..request("lead", &batch, true)
-    };
-    assert!(
-        store::continues(&ledger, "plangraph:A", &ran).unwrap(),
-        "run evidence marks the claim started"
-    );
     let own = ["plangraph:A".to_owned()];
     store::record_claim(
         &ledger,
         "plangraph:A",
         &request("lead", &own, false),
-        2,
+        1,
         false,
     )
     .unwrap();
-    let wider = ["plangraph:A".to_owned(), "plangraph:B".to_owned()];
-    let again = |batch| store::Request {
+    assert!(
+        !store::continues(&ledger, "plangraph:A", &request("lead", &own, true)).unwrap(),
+        "a claim that never started does not continue"
+    );
+    let ran = |batch| store::Request {
         ran: true,
         ..request("lead", batch, true)
     };
-    assert!(store::continues(&ledger, "plangraph:A", &again(&own)).unwrap());
-    assert!(!store::continues(&ledger, "plangraph:A", &again(&wider)).unwrap());
+    assert!(
+        store::continues(&ledger, "plangraph:A", &ran(&own)).unwrap(),
+        "run evidence marks the claim started"
+    );
+    let wider = ["plangraph:A".to_owned(), "plangraph:B".to_owned()];
+    assert!(!store::continues(&ledger, "plangraph:A", &ran(&wider)).unwrap());
 }

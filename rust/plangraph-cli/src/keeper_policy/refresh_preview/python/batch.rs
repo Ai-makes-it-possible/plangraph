@@ -49,6 +49,17 @@ impl<'py> Object<'py> {
         self.forward_preserving_error(&self.python.arguments(args)?, cleanup)
     }
 
+    /// Call with a callback's own positional tuple and keyword dictionary.
+    pub(super) fn forward_keywords(&self, args: &Self, kwargs: Raw) -> Result<Option<Self>> {
+        let py = self.python;
+        // CPython passes a null keyword dictionary when there are none.
+        let value = unsafe { (py.0.call)(self.value, args.value, kwargs) };
+        if value.is_null() {
+            return Ok(None);
+        }
+        py.object(value, "native callback return").map(Some)
+    }
+
     /// Call with the actual positional tuple, retaining Python refusals through cleanup.
     pub(super) fn forward_preserving_error(
         &self,
@@ -67,6 +78,11 @@ impl<'py> Object<'py> {
 }
 
 impl<'py> Python {
+    /// Whether a Python exception awaits the callback's caller.
+    pub(super) fn pending(&self) -> bool {
+        !unsafe { (self.0.error_set)() }.is_null()
+    }
+
     /// Clear a Python exception that has been classified and will be replaced.
     pub(super) fn clear_exception(&self) {
         unsafe { (self.0.clear)() };
@@ -285,6 +301,17 @@ unsafe extern "C" fn lookup(payload: Raw, args: Raw) -> Raw {
     }
     let original = unsafe { (api.tuple_item)(payload, 0) };
     unsafe { (api.call)(original, args, ptr::null_mut()) }
+}
+
+/// A pending Python exception, such as a refusal or a lost connection, passes through unchanged.
+pub(super) fn passing<'py>(
+    py: &Python,
+    result: Result<Option<Object<'py>>>,
+) -> Result<Option<Object<'py>>> {
+    match result {
+        Err(_) if py.pending() => Ok(None),
+        other => other,
+    }
 }
 
 pub(super) fn invoke<F>(payload: Raw, args: Raw, call: F) -> Raw

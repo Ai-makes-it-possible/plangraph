@@ -154,9 +154,11 @@ its runtime configuration:
     plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE
 
 The command reloads the user systemd manager before reading the unit. It checks
-the unit's working directory and expects a direct Python `-m plangraph.keeper.daemon
---config PATH` command. The admin commands use that interpreter and the user
-manager's environment, including the unit's `Environment`, `EnvironmentFile`
+the unit's working directory and expects either a direct Python `-m
+plangraph.keeper.daemon --config PATH` command or the shipped `plangraph
+keeper-policy serve-merge-refresh` command. For the latter the interpreter is its
+`--python`, else the unit's `PG_KEEPER_PYTHON`, else `/usr/bin/python3`. The admin
+commands use that interpreter and the user manager's environment, including the unit's `Environment`, `EnvironmentFile`
 and `UnsetEnvironment` settings.
 
 The command runs `pg admin migrate --dsn-file FILE --dry-run` to validate the
@@ -166,7 +168,10 @@ It requests the restart only after all checks and the migration succeed. A reloa
 or runtime schema-check failure leaves the existing keeper process running.
 
 Native migration 31 adds `spec_gate_rows` (`kind`, `key`, `body`) to every
-Keeper schema and grants it to the roles that can update `items`.
+Keeper schema the migration role owns and grants it to the roles that can update
+`items`. Its connection reads the same DSN file forms. `sslmode=prefer` and
+`require` encrypt without verifying the server certificate, as in libpq;
+`verify-ca` and `verify-full` are refused.
 `plangraph keeper-restart` applies it after the registry migration, before the
 restart request. Its connection refuses DDL, so a daemon that finds no table
 refuses to start and names the command, also after a plain `admin init`. The

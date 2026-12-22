@@ -123,17 +123,14 @@ fn http_error_body(
     {
         return Err("keeper decisions unavailable".into());
     }
+    if matches!(code, "needs_spec" | "spec_stale" | "spec_gate_unavailable") {
+        // The finding names the changed and missing files.
+        let message = scrubbed_message(body["msg"].as_str().unwrap_or(""));
+        return Err(format!("item_refused:{code}: {message}"));
+    }
     if matches!(
         code,
-        "bad_state"
-            | "conflict"
-            | "epoch_stale"
-            | "stale"
-            | "not_ready"
-            | "locked"
-            | "needs_spec"
-            | "spec_stale"
-            | "spec_gate_unavailable"
+        "bad_state" | "conflict" | "epoch_stale" | "stale" | "not_ready" | "locked"
     ) {
         Err(format!("item_refused:{code}"))
     } else {

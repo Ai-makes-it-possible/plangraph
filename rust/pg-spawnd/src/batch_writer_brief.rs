@@ -1,9 +1,11 @@
 //! The batch writer input shared by the fleet Claude launcher and native Codex.
 
+use pg_worker_core::brief_keys::batch_payload;
+#[cfg(test)]
+use pg_worker_core::brief_keys::BATCH_PREFIX as PREFIX;
 use serde::Deserialize;
 use std::{borrow::Cow, fmt::Write, path::Path};
 
-const PREFIX: &str = "PLANGRAPH-BATCH-INPUT-V1\n";
 const FAST_CHECKS_COMMAND: &str = "plangraph fast-checks --owned-worktree";
 const RUN_WORD_LIMIT: usize = 150;
 
@@ -133,10 +135,7 @@ impl RunValues {
 
 /// The parsed versioned batch input of `text`; none for a plain brief.
 fn parse(text: &str) -> Option<Result<BatchInput, String>> {
-    let payload = text.strip_prefix(PREFIX).or_else(|| {
-        text.strip_prefix(PREFIX.trim_end_matches('\n'))?
-            .strip_prefix("\r\n")
-    })?;
+    let payload = batch_payload(text)?;
     Some(serde_json::from_str(payload).map_err(|err| format!("invalid batch writer input: {err}")))
 }
 
