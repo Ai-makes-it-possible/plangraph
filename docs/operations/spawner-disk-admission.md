@@ -102,6 +102,11 @@ A refusal reports `disk_low` and measured GB and uses RAM's overflow
 or queue mechanism. Remote readiness uses `disk_floor_gb` (default 5) and
 optional `work_drives`; the receiving spawner also checks live disk before launching.
 
+The periodic hygiene report pairs its lowest free-space sample with the mount
+name. Routed hygiene pressure alerts include that mount when it is present in
+the stored event, so the operator can match the alert to the filesystem behind
+a build hold.
+
 Writers and fixers without a worker lease receive the admitted Cargo
 placement in `CARGO_TARGET_DIR`.
 Spawned builds also use host-configured cache variables. See the sccache

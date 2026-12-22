@@ -3,11 +3,12 @@ use super::adapters::{Adapters, Env, Keeper, Transport};
 use super::deadline::{check_work, Deadlines};
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
-use state::{append_event, exit_code, lock, raise_no_progress};
 use std::fs;
 
 mod capacity_line;
 use capacity_line::capacity_line;
+mod command;
+pub use command::run;
 mod state;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -28,7 +29,6 @@ pub(super) struct Options {
     /// Opens `<proc>/pressure/cpu`; tests inject an error here.
     pub(super) open_psi: capacity::OpenPsi,
     clock: fn() -> i64,
-    pub(super) cpu_count: fn() -> std::io::Result<usize>,
     pub(super) disk_usage: fn(&Path) -> std::io::Result<u64>,
     local_quota: sources::LocalQuota,
     landing_backlog: fn(&Path, &Env, Option<usize>) -> backlog::Backlog,
@@ -47,7 +47,6 @@ fn options(home: &Path, args: &[String]) -> Result<Options, String> {
         proc: "/proc".into(),
         open_psi: capacity::open_psi,
         clock: || chrono::Utc::now().timestamp(),
-        cpu_count: || std::thread::available_parallelism().map(std::num::NonZeroUsize::get),
         disk_usage: pg_worker_core::disk_runtime::disk_usage,
         local_quota: super::adapters::quota_snapshots,
         landing_backlog: backlog::sample,
@@ -171,7 +170,11 @@ fn decide(
             .map_err(|_| "invalid host facts")?;
         (sample, None, None)
     };
-    let (outcome, windows) = sources::facts(
+    let sources::TickFacts {
+        outcome,
+        windows,
+        accounts,
+    } = sources::facts(
         env,
         &o.repo,
         sample,
@@ -187,6 +190,27 @@ fn decide(
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
+    let bookings = quota::booked::active_limits(home, env, now);
+    let best_fresh = accounts
+        .iter()
+        .filter(|(name, _)| {
+            !bookings
+                .as_ref()
+                .is_ok_and(|limits| limits.accounts.contains_key(*name))
+        })
+        .filter_map(|(_, account)| account.fresh)
+        .reduce(f64::max);
+    let all_fresh_booked =
+        best_fresh.is_none() && accounts.values().any(|account| account.fresh.is_some());
+    let booked_until = bookings
+        .as_ref()
+        .ok()
+        .and_then(|limits| limits.native_until);
+    facts.quota_remaining_percent = if all_fresh_booked {
+        None
+    } else {
+        best_fresh.or(facts.quota_remaining_percent)
+    };
     let kill_switch_ignored = o.dry && facts.kill_switch;
     if o.dry {
         facts.kill_switch = false;
@@ -198,7 +222,8 @@ fn decide(
     let mut filtered = ready.clone();
     let family_skips = attempts::skip_barren(&mut filtered, &facts.fleet);
     let ready = &filtered;
-    let eligible = pick(ready, running, &policy).is_some();
+    let candidate = pick_batch(ready, running, &policy);
+    let eligible = !candidate.is_empty();
     let configured_cap = writer_limit(&facts.host, &policy);
     let measurement = if let Some(measured) = measured {
         let free_ram_bytes = facts.free_ram_bytes;
@@ -215,10 +240,43 @@ fn decide(
     } else {
         None
     };
-    let windows_error = windows_error
-        .as_deref()
-        .filter(|_| o.readback || measured.is_some_and(|sample| sample.windows.is_none()));
-    let mut reasons = refusals_with_ram(&facts, &policy, stale_quota.as_deref(), windows_error);
+    let mut notices = BTreeMap::new();
+    if let Some(error) = windows_error {
+        notices.insert(
+            "windows_ram_live_probe",
+            format!("windows_ram_live_probe: {error}"),
+        );
+    }
+    let incomplete_quota = accounts.values().any(|account| account.incomplete);
+    if incomplete_quota
+        || (!all_fresh_booked
+            && facts
+                .quota_remaining_percent
+                .is_none_or(|q| !(0.0..=100.0).contains(&q)))
+    {
+        notices.insert(
+            "quota_stale",
+            stale_quota.unwrap_or_else(|| {
+                if incomplete_quota {
+                    "quota_stale: incomplete Codex account observations".into()
+                } else {
+                    "quota_stale: no usable Codex observation".into()
+                }
+            }),
+        );
+    }
+    if let Err(error) = bookings {
+        notices.insert(
+            "quota_booking_unreadable",
+            format!("quota_booking_unreadable: {error}"),
+        );
+    }
+    let mut reasons = refusals(&facts, &policy, None);
+    if (booked_until.is_some() || all_fresh_booked)
+        && !reasons.iter().any(|reason| reason == "provider_quota")
+    {
+        reasons.push("provider_quota".into());
+    }
     if let Some((reason, factor)) = reasons
         .iter_mut()
         .find(|reason| *reason == "max_writers")
@@ -258,10 +316,14 @@ fn decide(
         }
         // Every tick row names its host so the decision log line stands alone.
         row["host"] = json!(facts.host);
+        row["notices"] = json!(notices.values().collect::<Vec<_>>());
+        row["notice_kinds"] = json!(notices.keys().collect::<Vec<_>>());
         row["limits"] = json!({
             "configured_writer_cap": configured_cap,
             "provider_quota_remaining_percent": facts.quota_remaining_percent,
             "provider_quota_floor_percent": policy.quota_floor_percent,
+            "provider_quota_best_fresh_account_percent": best_fresh,
+            "provider_limit_until": booked_until,
             "landing_backlog": backlog,
         });
         if !family_skips.is_empty() {
@@ -288,9 +350,13 @@ fn decide(
     };
     if !eligible || !reasons.is_empty() {
         let reason = reasons.first().map_or("no_eligible_item", String::as_str);
-        return Ok(decorate(json!({
+        let mut row = json!({
             "decision":if eligible {"refused"} else {"idle"},"reason":reason,"refusals":reasons
-        })));
+        });
+        if o.dry && eligible {
+            row["first_refused"] = dry_decision::refused(&candidate, &facts.host, reason);
+        }
+        return Ok(decorate(row));
     }
     let rules = fs::read_to_string(&o.rules).map_err(|_| "house rules unreadable")?;
     let reviews = home.join(".local/share/plangraph/handoffs/plan-order/reviews");
@@ -312,94 +378,6 @@ fn decide(
         },
     );
     Ok(decorate(row))
-}
-
-pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
-    if let [verb, path] = args {
-        if verb == "windows-ram-sample" {
-            return match super::windows_ram::publish_sample(Path::new(path)) {
-                Ok(()) => 0,
-                Err(error) => {
-                    eprintln!("windows-ram-sample: {error}");
-                    2
-                }
-            };
-        }
-    }
-    let start = Instant::now();
-    let mut o = match options(home, args) {
-        Ok(o) => o,
-        Err(e) => {
-            eprintln!("{e}");
-            return 2;
-        }
-    };
-    o.started = Some(start);
-    let state = home.join(".local/state/plangraph/feeder");
-    let mut held_lock = None;
-    let result = (|| {
-        if !o.dry {
-            fs::create_dir_all(&state).map_err(|_| "cannot create feeder state")?;
-            held_lock = Some(lock(&state)?);
-        }
-        decision(home, env, &o, &state)
-    })();
-    let held_on_error = result.is_err() && feeder_off(home);
-    let (mut row, code) = match result {
-        Ok(row) => {
-            let code = exit_code(&row);
-            (row, code)
-        }
-        Err(e) if !o.dry && held_on_error => super::kill_switch::refusal(e),
-        Err(e) => {
-            let code = if o.dry && !o.record_shadow && held_on_error {
-                0
-            } else {
-                2
-            };
-            (
-                json!({"decision":"refused","reason":e,"error":true,"refusals":[e]}),
-                code,
-            )
-        }
-    };
-    raise_no_progress(&mut row);
-    if row["host"]
-        .as_str()
-        .is_none_or(|host| host.trim().is_empty())
-    {
-        // Registry lookup is best-effort here so it cannot replace the tick's original error.
-        let host = sources::host_override(env).map(str::to_owned).or_else(|| {
-            sources::registry_policy(home, &mut Policy::default())
-                .ok()
-                .flatten()
-        });
-        row["host"] = json!(host.as_deref().unwrap_or("unknown"));
-    }
-    row["at"] = json!(chrono::Utc::now().to_rfc3339());
-    row["dry_run"] = json!(o.dry);
-    if o.dry && held_on_error {
-        row["kill_switch_ignored"] = json!(true);
-    }
-    if o.record_shadow {
-        let result = fs::create_dir_all(&state)
-            .and_then(|()| shadow::record(&state.join("shadow.json"), (o.clock)(), &row));
-        if result.is_err() {
-            eprintln!("cannot record feeder shadow");
-            println!("{row}");
-            return 2;
-        }
-    }
-    if !o.dry {
-        let log = append_event(&state, &row);
-        if log.is_err() {
-            eprintln!("cannot append feeder event");
-            println!("{row}");
-            return 2;
-        }
-    }
-    println!("{row}");
-    code
 }
 
 #[cfg(all(test, unix))]

@@ -263,11 +263,13 @@ fn run_checkout(repo: &Path, state: &Path, id: &str) -> std::path::PathBuf {
 
 /// Backdate the terminal checkout and its contents past the retention window.
 fn age_checkout(tree: &Path) {
+    age_checkout_at(tree, SystemTime::now() - Duration::from_secs(4 * 86_400));
+}
+
+/// Apply the same age to the checkout and its fixture files.
+fn age_checkout_at(tree: &Path, at: SystemTime) {
     for path in [tree, &tree.join(".git"), &tree.join(".gitignore")] {
-        fs::File::open(path)
-            .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(4 * 86_400))
-            .unwrap();
+        fs::File::open(path).unwrap().set_modified(at).unwrap();
     }
 }
 
@@ -361,7 +363,7 @@ fn scheduled_run_reaper_preserves_a_checkout_with_corrupt_restore_objects() {
     );
 }
 
-/// A reader outage stops the sweep. With complete evidence, only the idle merged tip is removed.
+/// A reader outage stops the sweep. Readable evidence protects referenced siblings while the idle merged tip is removed.
 #[test]
 fn unavailable_process_reader_keeps_live_and_unmerged_runs_but_sweeps_merged_runs() {
     let (tmp, repo, _) = isolated_fixture!();
@@ -385,7 +387,8 @@ fn unavailable_process_reader_keeps_live_and_unmerged_runs_but_sweeps_merged_run
     }
     let now = SystemTime::now();
     for tree in [&merged, &live, &unmerged, &busy, &pinned, &at_base] {
-        fs::File::open(tree).unwrap().set_modified(now).unwrap();
+        // Past the hygiene floor and within the longer fallback retention window.
+        age_checkout_at(tree, now - Duration::from_secs(25 * 3600));
         let record = tree.parent().unwrap().join("record.json");
         let mut row: serde_json::Value =
             serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
@@ -429,15 +432,8 @@ fn unavailable_process_reader_keeps_live_and_unmerged_runs_but_sweeps_merged_run
     assert_eq!(calls.get(), 1);
     assert!(merged.exists() && busy.exists(), "{report:?}");
     let report = sweep(&|_| {
-        let mut rows = pg_worker_core::disk_hygiene::HygieneInventory::default();
-        rows.degraded = Some("process reader incomplete".into());
-        Ok(rows)
-    });
-    assert!(merged.exists() && busy.exists(), "{report:?}");
-
-    let report = sweep(&|_| {
         let rows = serde_json::json!({"version": 1, "cwds": [busy.as_os_str().as_encoded_bytes()],
-            "open_paths": [], "cargo_targets": []});
+            "open_paths": [], "cargo_targets": [], "unreadable_processes": {"17": "fixture"}});
         pg_worker_core::disk_hygiene::HygieneInventory::decode(rows.to_string().as_bytes())
     });
     assert!(!merged.exists(), "{report:?}");

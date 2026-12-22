@@ -222,6 +222,78 @@ fn terminal_clone(
     (layout, root, row)
 }
 
+/// Read-only checkout verification preserves the age proof in preview and apply.
+#[cfg(target_os = "linux")]
+#[test]
+fn disposable_clone_pass_reclaims_an_idle_clone_and_keeps_a_nested_project() {
+    use std::{
+        fs, io,
+        os::unix::ffi::OsStringExt,
+        path::Path,
+        time::{Duration, Instant, SystemTime},
+    };
+
+    fn age(path: &Path, before: SystemTime) {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        if metadata.is_dir() {
+            for child in fs::read_dir(path).unwrap() {
+                age(&child.unwrap().path(), before);
+            }
+        }
+        if !metadata.is_symlink() {
+            fs::File::open(path).unwrap().set_modified(before).unwrap();
+        }
+    }
+
+    let (source, base) = testutil::repo();
+    for protected in [true, false] {
+        let (layout, root, row) = terminal_clone(source.path(), &base);
+        // Reset the stat cache without changing tracked data, so status would refresh the index.
+        for entry in fs::read_dir(&row.path).unwrap().flatten() {
+            if entry.file_type().unwrap().is_file() {
+                let contents = fs::read(entry.path()).unwrap();
+                fs::write(entry.path(), contents).unwrap();
+            }
+        }
+        if protected {
+            fs::write(row.path.join(".git/info/exclude"), "notes-*\n").unwrap();
+            let nested = std::ffi::OsString::from_vec(b"notes-basic-analysis-\xff".to_vec());
+            fs::write(row.path.join(nested), "keep").unwrap();
+        }
+        let cutoff = SystemTime::now() - crate::disk_hygiene::HYGIENE_IDLE;
+        age(&row.path, cutoff - Duration::from_secs(60));
+        let end = Instant::now() + Duration::from_secs(30);
+        let guard = |path: &Path| crate::disk_hygiene::idle_tree(path, cutoff, end);
+        let none = None::<fn(&WorkCopy) -> io::Result<u64>>;
+        let report = super::reap_candidates(
+            std::slice::from_ref(&row),
+            std::slice::from_ref(&root),
+            end,
+            guard,
+            none,
+        );
+        assert_eq!(report.actions.len(), usize::from(!protected), "{report:?}");
+        let apply = |fresh: &WorkCopy| {
+            super::remove_disposable(
+                fresh,
+                std::slice::from_ref(&root),
+                Some(layout.path()),
+                end,
+                guard,
+            )?;
+            Ok(fresh.size_bytes)
+        };
+        let report = super::reap_candidates(
+            std::slice::from_ref(&row),
+            std::slice::from_ref(&root),
+            end,
+            guard,
+            Some(apply),
+        );
+        assert_eq!(row.path.exists(), protected, "{report:?}");
+    }
+}
+
 /// A clean clone can acquire either working changes or an unpublished commit during inventory.
 #[test]
 fn beta_regression_reaper_rechecks_after_process_inventory() {

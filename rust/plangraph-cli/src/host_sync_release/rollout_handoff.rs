@@ -331,7 +331,7 @@ pub(super) fn verify(
     scope: Readback,
     receipt: &ReleaseReceipt,
 ) -> io::Result<Option<Value>> {
-    if matches!(scope, Readback::Reader) || !has_candidate(repo, &release.head)? {
+    if !has_candidate(repo, &release.head)? {
         return Ok(None);
     }
     let name = executable("plangraph");

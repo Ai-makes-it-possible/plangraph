@@ -12,6 +12,7 @@ mod keeper_restart;
 mod port_commands;
 
 fn main() {
+    pg_worker_core::review_split::take_result_handle();
     std::process::exit(run());
 }
 /// Dispatch the installed CLI and return the selected command's exit status.
