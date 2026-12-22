@@ -190,17 +190,13 @@ impl Server {
             Some((mime, body)) => ("200 OK", mime, body),
             None => ("404 Not Found", "text/plain", Vec::new()),
         };
-        let connection = input.into_inner();
-        connection.stream.set_write_timeout(Some(
-            end.saturating_duration_since(Instant::now())
-                .max(Duration::from_millis(1)),
-        ))?;
+        let mut connection = input.into_inner();
         write!(
-            connection.stream,
+            connection,
             "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         )?;
-        connection.stream.write_all(&body)
+        connection.write_all(&body)
     }
 }
 
@@ -209,15 +205,34 @@ struct Request<'a> {
     end: Instant,
 }
 
-impl Read for Request<'_> {
-    /// Apply one deadline across all reads, even for a client sending partial requests.
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+impl Request<'_> {
+    /// Limit each socket operation to the remainder of the same deadline.
+    fn remaining(&self) -> io::Result<Duration> {
         let remaining = self.end.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        self.stream.set_read_timeout(Some(remaining))?;
+        Ok(remaining)
+    }
+}
+
+impl Read for Request<'_> {
+    /// Apply one deadline across all reads, even for a client sending partial requests.
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.remaining()?))?;
         self.stream.read(bytes)
+    }
+}
+
+impl Write for Request<'_> {
+    /// Apply the request deadline while sending the response.
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.remaining()?))?;
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
     }
 }
 

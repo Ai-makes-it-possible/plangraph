@@ -157,11 +157,20 @@ fn state_and_export_overlap_refusals() {
             path.join(location).display().to_string(),
         );
         let error = Config::read(&env).err().unwrap();
-        assert!(
-            error.contains("must not overlap render-tree"),
-            "{location}: {error}"
-        );
+        let refusal = if location == "private" {
+            "PLANGRAPH_STATE must be outside PLANGRAPH_OUT"
+        } else {
+            "must not overlap render-tree"
+        };
+        assert!(error.contains(refusal), "{location}: {error}");
     }
+    fs::create_dir(path.join("out/archive")).unwrap();
+    symlink(path.join("out/archive"), path.join("private/render-tree")).unwrap();
+    assert!(Config::read(&environment(path))
+        .err()
+        .unwrap()
+        .contains("must not overlap render-tree"));
+    fs::remove_file(path.join("private/render-tree")).unwrap();
     let fake = Fake::new(BTreeMap::new());
     let mut cfg = config(path);
     fs::create_dir(cfg.export()).unwrap();
@@ -200,7 +209,8 @@ fn service_export_failure_preserves_the_page() {
     let result = pg_worker_core::host_command::capture(
         Command::new("bash")
             .args(["-o", "pipefail", "-c", script, "render", "/bin/false"])
-            .env("PLANGRAPH_OUT", &out),
+            .env("PLANGRAPH_OUT", &out)
+            .env("T", &page),
         Duration::from_secs(5),
     )
     .unwrap();
@@ -309,12 +319,10 @@ fn keeper_refusal_names_reason_without_echoing_response() {
                 write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
             }
         });
-        let cfg = config(temp.path());
-        let process = Process {
-            cfg: &cfg,
-            env: &env,
-        };
-        assert!(!process.incident("test"));
+        assert_eq!(
+            deliver_incident(&env, STUCK_ITEM, "test"),
+            Err("keeper rejected or could not confirm the incident".into())
+        );
         assert_eq!(STUCK_ITEM, "plangraph:PH-UI-STABLE");
     });
 }
@@ -330,7 +338,9 @@ fn render_service_reads_env_before_using_its_paths() {
     assert!(unit
         .lines()
         .any(|line| line == "EnvironmentFile=%h/.config/plangraph/render.env"));
-    assert!(!drop_in.lines().any(|line| line.starts_with("EnvironmentFile=")));
+    assert!(!drop_in
+        .lines()
+        .any(|line| line.starts_with("EnvironmentFile=")));
     let out = example
         .lines()
         .find_map(|line| line.strip_prefix("PLANGRAPH_OUT="))

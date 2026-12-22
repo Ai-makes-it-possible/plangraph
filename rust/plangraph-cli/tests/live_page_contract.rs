@@ -4,19 +4,27 @@ use std::{fs, path::Path, process::Command, time::Duration};
 
 const LIMIT: Duration = Duration::from_secs(15);
 
+/// Configure a command with the isolated deployment's paths.
+fn deployment<'a>(command: &'a mut Command, root: &Path) -> &'a mut Command {
+    command
+        .env("PLANGRAPH_LIVE_TREE", root.join("live tree"))
+        .env("PLANGRAPH_OUT", root.join("served pages"))
+        .env("PLANGRAPH_STATE", root.join("state/ledger.json"))
+        .env("PLANGRAPH_REPO", "owner/repo")
+        .env("PLANGRAPH_GH_TOKEN_FILE", root.join("github-token"))
+        .env_remove("PLANGRAPH_ALERT_CMD")
+        .env_remove("PG_TOKEN_FILE")
+}
+
 /// Issue a live-page CLI operation with an isolated deployment configuration.
 fn cli(root: &Path, args: &[&str]) -> std::process::Output {
     capture(
-        Command::new(env!("CARGO_BIN_EXE_plangraph"))
-            .arg("live-page")
-            .args(args)
-            .env("PLANGRAPH_LIVE_TREE", root.join("live tree"))
-            .env("PLANGRAPH_OUT", root.join("served pages"))
-            .env("PLANGRAPH_STATE", root.join("state/ledger.json"))
-            .env("PLANGRAPH_REPO", "owner/repo")
-            .env("PLANGRAPH_GH_TOKEN_FILE", root.join("github-token"))
-            .env_remove("PLANGRAPH_ALERT_CMD")
-            .env_remove("PG_TOKEN_FILE"),
+        deployment(
+            Command::new(env!("CARGO_BIN_EXE_plangraph"))
+                .arg("live-page")
+                .args(args),
+            root,
+        ),
         LIMIT,
     )
     .unwrap()
@@ -156,5 +164,87 @@ fn live_page_cli_reports_state_errors_and_stderr_alerts() {
         assert!(String::from_utf8(failed.stderr)
             .unwrap()
             .contains("state operation failed"));
+    }
+}
+
+/// Drive the real unit script through export, renderer handoff, and in-place publication.
+#[test]
+fn render_unit_hands_off_exact_export_with_each_state_default() {
+    let scratch = pg_page_check::Scratch::new().unwrap();
+    let root = scratch.path();
+    let tree = root.join("live tree");
+    let out = root.join("served pages");
+    let home = root.join("test home");
+    let xdg = root.join("xdg state");
+    fs::create_dir_all(tree.join("vendor")).unwrap();
+    fs::create_dir(&out).unwrap();
+    git(root, &["init", "--quiet"]);
+    for asset in pg_page_check::GRAPH_LIBRARIES {
+        for file in [asset.file, asset.licence] {
+            fs::write(tree.join("vendor").join(file), file).unwrap();
+        }
+    }
+    git(root, &["add", "vendor"]);
+    git(
+        root,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            "assets",
+        ],
+    );
+    let head = git(root, &["rev-parse", "HEAD"]);
+
+    let unit = include_str!("../../../deploy/systemd/plangraph-render.service");
+    let exec = unit
+        .lines()
+        .find_map(|line| line.strip_prefix("ExecStart=:/bin/bash -o pipefail -c '"))
+        .unwrap();
+    let script = exec.rsplit_once("' render ").unwrap().0;
+    let page = out.join("plan-cdn.html");
+    for state in [Some(root.join("state")), Some(xdg.join("plangraph")), None] {
+        let explicit = state.as_ref() == Some(&root.join("state"));
+        let from_xdg = state.as_ref() == Some(&xdg.join("plangraph"));
+        let state_dir = state.unwrap_or_else(|| home.join(".local/state/plangraph"));
+        fs::create_dir_all(&state_dir).unwrap();
+        let state_file = state_dir.join(if explicit {
+            "ledger.json"
+        } else {
+            "live-follow.json"
+        });
+        fs::write(
+            &state_file,
+            json!({"green_sha":head,"green_since":100}).to_string(),
+        )
+        .unwrap();
+        let mut bash = Command::new("bash");
+        let command = deployment(&mut bash, root);
+        command.args(["-o", "pipefail", "-c", script, "render", env!("CARGO_BIN_EXE_plangraph")])
+            .env("BASH_FUNC_python3%%", r#"() { test "$1" = -P && test "$6" = --out && printf '<html>%s|%s</html>' "$PLANGRAPH_BUILD_SHA" "$PYTHONPATH" > "$7"; }"#)
+            .env("HOME", &home)
+            .env_remove("XDG_STATE_HOME");
+        if !explicit {
+            command.env_remove("PLANGRAPH_STATE");
+        }
+        if from_xdg {
+            command.env("XDG_STATE_HOME", &xdg);
+        }
+        let result = capture(command, LIMIT).unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(&page).unwrap(),
+            format!(
+                "<html>{}|{}</html>",
+                &head[..10],
+                state_dir.join("render-tree/src").display()
+            )
+        );
     }
 }

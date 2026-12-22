@@ -238,7 +238,7 @@
     var next = address(urlUI.get(), extras), loc = global.location;
     if (next === loc.pathname + loc.search + loc.hash) return;
     try { global.history[push ? "pushState" : "replaceState"](null, "", next); }
-    catch (e) { /* UI state remains usable when the browser denies history writes. */ }
+    catch (e) { global.console.warn("Could not update the plan page address."); }
     currentAddress = loc.href;
   }
 
