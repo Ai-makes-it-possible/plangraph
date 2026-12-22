@@ -1,5 +1,6 @@
 use super::feeder_safety_support::{tick_row, Feeder, FIXED_FACTS, MARKER, STATE};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 const SPAWNED: &str = r#"{"run_id":"run-1","status":"running"}"#;
 
@@ -155,7 +156,7 @@ fn feeder_backoff_live_reserves_before_spawn_and_reconciles() {
     f.write("ready.json", r#"{"items":[]}"#);
     f.write(
         "runs.json",
-        r#"{"runs":[{"run_id":"run-1","role":"implement","status":"completed","ended":2.0,"exit_code":0}]}"#,
+        r#"{"runs":[{"run_id":"run-1","role":"implement","status":"completed","ended":2.0,"exit_code":0,"item_key":"plangraph:AAA-1","item_keys":["plangraph:AAA-1","plangraph:AAA-2"]}]}"#,
     );
     f.feed(SPAWNED, FIXED_FACTS);
     assert_eq!(ops(&f), ["reserve", "dispatch", "settle", "settle"]);
@@ -217,6 +218,15 @@ fn feeder_backoff_recovers_a_bound_dispatch_without_relaunch() {
     let card = std::fs::read(f.at("card-at-spawn")).unwrap();
     let card: Value = serde_json::from_slice(&card).unwrap();
     let status = card["writer_status_path"].as_str().unwrap();
+    let digest: String = Sha256::digest(status.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(
+        writes(&f)[1]["status"],
+        digest,
+        "the launched writer's path"
+    );
     f.write("ready.json", r#"{"items":[]}"#);
     f.feed(SPAWNED, FIXED_FACTS);
     assert_eq!(
@@ -229,7 +239,8 @@ fn feeder_backoff_recovers_a_bound_dispatch_without_relaunch() {
     f.write(
         "runs.json",
         json!({"runs":[{"run_id":"run-late","role":"implement","status":"failed","ended":2.0,
-            "exit_code":7,"reason":"check_failed","writer_status_path":status}]})
+            "exit_code":7,"reason":"check_failed","writer_status_path":status,
+            "item_key":card["item_key"],"item_keys":card["item_keys"]}]})
         .to_string(),
     );
     for _ in 0..2 {

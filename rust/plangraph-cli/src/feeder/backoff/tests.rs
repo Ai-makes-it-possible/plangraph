@@ -53,18 +53,23 @@ fn only_capacity_refusals_use_no_start() {
 }
 
 /// Records every request and answers each with the same reply.
-struct Keeper(Value, RefCell<Vec<Value>>);
+struct Keeper(Result<Value, String>, RefCell<Vec<Value>>);
 
 impl Transport for Keeper {
     fn call(&self, _verb: &str, body: Option<Value>) -> Result<Value, String> {
         self.1.borrow_mut().push(body.unwrap_or_default());
-        Ok(self.0.clone())
+        self.0.clone()
     }
 }
 
 /// A fake Keeper with no requests yet.
 fn keeper(reply: Value) -> Keeper {
-    Keeper(reply, RefCell::default())
+    Keeper(Ok(reply), RefCell::default())
+}
+
+/// A fake Keeper whose every answer is lost or refused.
+fn failing(error: &str) -> Keeper {
+    Keeper(Err(error.into()), RefCell::default())
 }
 
 /// The one claim every case holds.
@@ -72,41 +77,87 @@ fn claims() -> BTreeMap<String, u64> {
     BTreeMap::from([("p:A".into(), 3)])
 }
 
-/// A saved attempt for that claim.
-fn reservation(dispatched: bool) -> Attempt {
-    Attempt {
-        attempt: "a1".into(),
-        members: claims(),
-        status: Some("first-status".into()),
-        run_id: Some("r1".into()),
-        dispatched,
-        outcome: None,
-        reason: String::new(),
+/// A state directory holding one granted reservation of that claim.
+fn reserved() -> tempfile::TempDir {
+    let state = tempfile::tempdir().unwrap();
+    let granted = keeper(json!({"granted":true}));
+    reserve(&granted, state.path(), "h", &claims(), None).unwrap();
+    state
+}
+
+/// The one attempt record as it is on disk.
+fn record(state: &Path) -> Value {
+    let mut rows = std::fs::read_dir(state).unwrap();
+    let path = rows.next().unwrap().unwrap().path();
+    assert!(rows.next().is_none());
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// Dispatch under `status` and report the result with whether a writer may be running.
+fn grant(state: &Path, keeper: &Keeper, status: &str) -> (Result<(), String>, bool) {
+    let mut may_own = false;
+    let result = dispatch(keeper, state, &claims(), status, None, &mut may_own);
+    (result, may_own)
+}
+
+/// A finished run of `key`, bound to `status`.
+fn done(run_id: &str, key: &str, status: &str) -> Value {
+    json!({"run_id":run_id,"role":"implement","status":"completed","ended":2.0,
+        "exit_code":0,"item_key":key,"writer_status_path":status})
+}
+
+/// The settlements reconciliation sends for this inventory.
+fn settlements(state: &Path, runs: &[Value]) -> Vec<Value> {
+    let settled = keeper(json!({"settled":true}));
+    reconcile(&settled, state, runs, None);
+    settled.1.take()
+}
+
+#[test]
+fn a_lost_dispatch_answer_keeps_the_claims_and_is_never_sent_again() {
+    let state = reserved();
+    let (result, may_own) = grant(state.path(), &failing("keeper request timed out"), "first");
+    result.unwrap_err();
+    assert!(may_own, "the request left this host");
+    let again = keeper(json!({"dispatch":true}));
+    let (result, may_own) = grant(state.path(), &again, "second");
+    result.unwrap_err();
+    assert!(may_own);
+    assert!(again.1.borrow().is_empty());
+    assert_eq!(record(state.path())["status"], "first");
+}
+
+#[test]
+fn only_a_keeper_answer_rules_a_writer_out() {
+    for (reply, may_run) in [
+        (failing("item_refused:epoch_stale"), false),
+        (
+            keeper(json!({"dispatch":false,"reason":"already_settled"})),
+            false,
+        ),
+        (
+            keeper(json!({"dispatch":false,"reason":"already_dispatched"})),
+            true,
+        ),
+        (keeper(json!({"unexpected":true})), true),
+        (failing("keeper request failed: curl_exit=7"), true),
+    ] {
+        let state = reserved();
+        let (result, may_own) = grant(state.path(), &reply, "first");
+        result.unwrap_err();
+        assert_eq!(may_own, may_run, "{:?}", reply.0);
     }
 }
 
 #[test]
-fn dispatch_without_a_readable_reservation_fails_closed() {
+fn dispatch_without_a_readable_reservation_keeps_the_claims() {
     let state = tempfile::tempdir().unwrap();
     let granted = keeper(json!({"dispatch":true}));
     std::fs::write(path(state.path(), "torn"), "{").unwrap();
-    let mut may_own = false;
-    dispatch(&granted, state.path(), &claims(), "s", None, &mut may_own).unwrap_err();
-    assert!(!may_own);
+    let (result, may_own) = grant(state.path(), &granted, "s");
+    result.unwrap_err();
+    assert!(may_own, "an unknown record rules nothing out");
     assert!(granted.1.borrow().is_empty());
-}
-
-#[test]
-fn an_earlier_grant_keeps_the_claims_and_its_status() {
-    let state = tempfile::tempdir().unwrap();
-    save(state.path(), &reservation(false)).unwrap();
-    let replayed = keeper(json!({"dispatch":false,"reason":"already_dispatched"}));
-    let mut may_own = false;
-    dispatch(&replayed, state.path(), &claims(), "s", None, &mut may_own).unwrap_err();
-    assert!(may_own);
-    let record = saved(state.path()).remove(0);
-    assert!(record.dispatched && record.outcome.is_none());
-    assert_eq!(record.status.as_deref(), Some("first-status"));
 }
 
 #[test]
@@ -118,24 +169,76 @@ fn a_refusal_naming_no_claimed_member_is_an_incomplete_reply() {
     }
 }
 
+/// A granted reservation whose admitted run is `r1`.
+fn running() -> tempfile::TempDir {
+    let state = reserved();
+    grant(state.path(), &keeper(json!({"dispatch":true})), "st")
+        .0
+        .unwrap();
+    admitted(state.path(), &claims(), &json!({"run_id":"r1"}));
+    state
+}
+
 #[test]
 fn reconciliation_waits_for_the_proven_end_of_the_last_run() {
-    let state = tempfile::tempdir().unwrap();
-    save(state.path(), &reservation(true)).unwrap();
-    let settled = keeper(json!({"settled":true}));
-    let handed = json!({"run_id":"r1","status":"completed","ended":1.0,"child_run_id":"r2"});
-    for runs in [
-        vec![handed.clone()],
-        vec![handed.clone(), json!({"run_id":"r2","status":"running"})],
-        vec![handed.clone(), json!({"run_id":"r2","status":"failed"})],
-        vec![json!({"run_id":"r1","status":"failed","ended":1.0,
-            "reason":"kill_incomplete","survivors":[42]})],
+    let state = running();
+    let mut handed = done("r1", "p:A", "st");
+    handed["child_run_id"] = json!("r2");
+    let mut child = done("r2", "p:A", "st");
+    for unfinished in [
+        json!({"status":"running","ended":null}),
+        json!({"status":"failed","ended":null}),
+        json!({"status":"failed","reason":"kill_incomplete","survivors":[42]}),
     ] {
-        reconcile(&settled, state.path(), &runs, None);
-        assert!(settled.1.borrow().is_empty(), "{runs:?}");
+        let mut run = child.clone();
+        for (key, value) in unfinished.as_object().unwrap() {
+            run[key] = value.clone();
+        }
+        assert!(settlements(state.path(), &[handed.clone(), run]).is_empty());
     }
-    let child = json!({"run_id":"r2","status":"completed","ended":2.0,"exit_code":0});
-    reconcile(&settled, state.path(), &[handed, child], None);
-    assert_eq!(settled.1.borrow()[0]["outcome"], "success");
-    assert!(saved(state.path()).is_empty());
+    assert!(settlements(state.path(), std::slice::from_ref(&handed)).is_empty());
+    child["child_run_id"] = json!("");
+    let sent = settlements(state.path(), &[handed, child]);
+    assert_eq!(sent[0]["outcome"], "success");
+}
+
+#[test]
+fn a_malformed_continuation_is_not_the_end_of_a_run() {
+    let state = running();
+    for (field, value) in [
+        ("child_run_id", json!(7)),
+        ("child_run_id", json!({"run_id":"r2"})),
+        ("continuation_run_id", json!("unlisted")),
+    ] {
+        let mut run = done("r1", "p:A", "st");
+        run[field] = value;
+        assert!(settlements(state.path(), &[run]).is_empty(), "{field}");
+    }
+}
+
+#[test]
+fn only_a_run_of_this_roster_and_launch_settles_the_reservation() {
+    let state = running();
+    let mut handed = done("r1", "p:A", "st");
+    handed["child_run_id"] = json!("r2");
+    let mut unbound = done("r2", "p:A", "st");
+    unbound
+        .as_object_mut()
+        .unwrap()
+        .remove("writer_status_path");
+    let mut wider = done("r2", "p:A", "st");
+    wider["item_keys"] = json!(["p:A", "p:B"]);
+    for child in [
+        done("r2", "p:B", "st"),
+        done("r2", "p:A", "other"),
+        unbound,
+        wider,
+    ] {
+        let runs = [handed.clone(), child];
+        assert!(settlements(state.path(), &runs).is_empty(), "{runs:?}");
+    }
+    let foreign = done("r1", "p:B", "st");
+    assert!(settlements(state.path(), &[foreign]).is_empty());
+    let sent = settlements(state.path(), &[handed, done("r2", "p:A", "st")]);
+    assert_eq!(sent[0]["outcome"], "success");
 }

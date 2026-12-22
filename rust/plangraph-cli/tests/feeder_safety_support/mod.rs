@@ -131,11 +131,12 @@ case "$verb" in
                     key=${data#*'"key":"'}
                     key=${key%%'"'*}
                     case "$key" in
-                        plangraph:AAA-1|plangraph:AAA-2) ;;
+                        plangraph:AAA-1) member=1 ;;
+                        plangraph:AAA-2) member=2 ;;
                         *) reject 'unknown member' ;;
                     esac
                     case "$reserved" in
-                        *"\"$key\""*) printf '{"settled":true}' ;;
+                        *"$member"*) printf '{"settled":true}' ;;
                         *) reject 'no reservation' ;;
                     esac ;;
                 *'"op":"reserve"'* | *'"op":"dispatch"'*)
@@ -143,18 +144,30 @@ case "$verb" in
                     members=${members%%']'*}
                     one='{"epoch":11,"key":"plangraph:AAA-1"}' two='{"epoch":22,"key":"plangraph:AAA-2"}'
                     uno='{"key":"plangraph:AAA-1","epoch":11}' dos='{"key":"plangraph:AAA-2","epoch":22}'
-                    case "$members" in
-                        "$one"|"$two"|"$one,$two"|"$uno"|"$dos"|"$uno,$dos") ;;
+                    # The Keeper reads a map, so member and field order do not matter.
+                    rest=$members roster=
+                    for pair in "$one" "$uno" "$two" "$dos"; do
+                        case "$rest" in *"$pair"*) ;; *) continue ;; esac
+                        case "$pair" in *AAA-1*) roster=1$roster ;; *) roster=${roster}2 ;; esac
+                        rest=${rest%%"$pair"*}${rest#*"$pair"}
+                    done
+                    case "$rest:$roster" in
+                        :1|:2|,:12) ;;
                         *) reject 'unknown member or epoch' ;;
                     esac
-                    case "$members" in *plangraph:AAA-1*) [ -f "$HOME/held-11" ] || exit 1 ;; esac
-                    case "$members" in *plangraph:AAA-2*) [ -f "$HOME/held-22" ] || exit 1 ;; esac
+                    case "$roster" in *1*) [ -f "$HOME/held-11" ] || exit 1 ;; esac
+                    case "$roster" in *2*) [ -f "$HOME/held-22" ] || exit 1 ;; esac
                     case "$data" in
                         *'"op":"dispatch"'*)
-                            [ "$reserved" = "$members" ] || reject 'not the reservation'
+                            [ "$reserved" = "$roster" ] || reject 'not the reservation'
+                            digest=${data#*'"status":"'}
+                            [ "$digest" != "$data" ] || reject 'no status digest'
+                            digest=${digest%%'"'*}
+                            [ "${#digest}" -eq 64 ] || reject 'no status digest'
+                            case "$digest" in *[!0-9a-f]*) reject 'no status digest' ;; esac
                             printf '{"dispatch":true}' ;;
                         *)
-                            printf '%s %s\n' "$attempt" "$members" >> "$HOME/reserved"
+                            printf '%s %s\n' "$attempt" "$roster" >> "$HOME/reserved"
                             if [ -f "$HOME/reserve-lost" ]; then exit 1; fi
                             printf '{"granted":true}' ;;
                     esac ;;
@@ -176,7 +189,7 @@ case "$*" in
         if [ -f "$HOME/spawns" ] && [ -f "$HOME/list-after-spawn" ]; then
             [ "$4" = --local ] || exit 1
             set -- "$HOME"/.local/share/plangraph/handoffs/plan-order/reviews/status-*/status.txt
-            printf '{"runs":[{"role":"implement","run_id":"run-recovered","status":"running","writer_status_path":"%s"}]}' "$1"
+            printf '{"runs":[{"role":"implement","run_id":"run-recovered","status":"running","item_key":"plangraph:AAA-1","item_keys":["plangraph:AAA-1","plangraph:AAA-2"],"writer_status_path":"%s"}]}' "$1"
         else
             /bin/cat "$HOME/runs.json"
         fi ;;

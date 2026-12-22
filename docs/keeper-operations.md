@@ -540,7 +540,8 @@ feeder starts per item. Its records are Keeper journal events of the frozen
 `kind` `feeder_reserved`, `feeder_dispatched`, `feeder_settled`, `feeder_stopped`
 or `feeder_released`. The count therefore holds across hosts, restarts, released
 claims and item epochs. It needs no schema change, and the offline `admin verify`
-command accepts the records.
+command accepts the records. A journal event whose type is itself `feeder_*` is
+an unreleased form: a request that would read it is refused and names the type.
 
 - An item gets at most two starts in any rolling hour. An attempt settled as
   `capacity` uses no start.
@@ -553,8 +554,9 @@ command accepts the records.
   streak. The starts of the last hour still count.
 - A reservation without a recorded outcome holds the item as
   `feeder_attempt_unresolved`.
-- When the spec packets on main cannot be listed within 5 seconds, the request
-  fails. Nothing is reserved, and the feeder reports the budget as unavailable.
+- The spec packet is read by its three file names, one item at a time. When the
+  reads of one request cannot finish within 5 seconds, the request fails. Nothing
+  is reserved, and the feeder reports the budget as unavailable.
 
 `GET /v1/feeder_backoff?fmt=json&project=plangraph` is read-only. It returns the
 limits and, per unfinished item with history, the count, streak, stop identity,

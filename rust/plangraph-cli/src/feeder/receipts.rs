@@ -1,7 +1,7 @@
 use super::adapters::{release_claim, Transport};
 use super::sources::read_json;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{fmt, fs, io};
 
@@ -68,7 +68,53 @@ pub(super) fn proven_end(run: &Value) -> bool {
     (run["status"] == "refused" || run["ended"].is_number())
         && run["reason"] != "kill_incomplete"
         && run["error"] != "refusal_record_unreadable"
+        && continuation(run) == Ok(None)
         && pg_worker_core::run_finished(run).unwrap_or_default()
+}
+
+/// The run a record hands its work to; `Err` when a link is present but names no single run.
+pub(super) fn continuation(run: &Value) -> Result<Option<&str>, ()> {
+    let mut next = None;
+    for link in [&run["child_run_id"], &run["continuation_run_id"]] {
+        match link {
+            Value::Null => {}
+            Value::String(id) if id.is_empty() => {}
+            Value::String(id) if next.is_none_or(|seen| seen == id) => next = Some(id.as_str()),
+            _ => return Err(()),
+        }
+    }
+    Ok(next)
+}
+
+/// The items a card or run record names: its batch, or else its single item.
+pub(super) fn roster<'a>(keys: &'a Value, lead: &'a Value) -> Option<BTreeSet<&'a str>> {
+    let lead = lead.as_str()?;
+    let members: BTreeSet<&str> = match keys {
+        Value::Null => BTreeSet::from([lead]),
+        Value::Array(keys) => keys.iter().map(Value::as_str).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    members.contains(lead).then_some(members)
+}
+
+/// Whether the record is a run of one launch: an implement run of exactly its items that
+/// carries its status path or, on a record without one, its admitted run ID.
+pub(super) fn bound(
+    run: &Value,
+    members: &BTreeSet<&str>,
+    status: Option<&str>,
+    run_id: Option<&str>,
+) -> bool {
+    let field = |name: &'static str| match &run[name] {
+        Value::Null => &run["card"][name],
+        value => value,
+    };
+    run["role"] == "implement"
+        && roster(field("item_keys"), field("item_key")).as_ref() == Some(members)
+        && match field("writer_status_path") {
+            Value::Null => run_id.is_some() && run["run_id"].as_str() == run_id,
+            path => status.is_some() && path.as_str() == status,
+        }
 }
 
 /// Whether the spawner identifies a run that owns or has used its admission.

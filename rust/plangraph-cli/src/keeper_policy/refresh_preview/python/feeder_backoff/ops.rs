@@ -1,5 +1,5 @@
 //! The journal's four writes. Each runs inside the transaction its POST route opened.
-use super::{input::Packets, policy, refuse, Answer, Caller, Item, Result};
+use super::{policy, refuse, Answer, Caller, Item, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -50,10 +50,9 @@ impl Caller<'_, '_> {
         }
         let mut refusals = Vec::new();
         let mut inputs = Vec::new();
-        let mut packets = Packets::new();
         for (key, epoch, item, history) in &items {
             accept!(self.hold(key, item, *epoch));
-            let input = self.input(key, item, &mut packets)?;
+            let input = self.input(key, item)?;
             let state = history.state(&input, self.now as i64);
             if let Some(reason) = state.refusal {
                 refusals.push(json!({"item_key":key,"reason":reason,"count":state.count,
@@ -82,7 +81,8 @@ impl Caller<'_, '_> {
     /// Who reserved each item of one attempt, at which claim epoch.
     fn reservation(&self, attempt: &str) -> Result<BTreeMap<String, (u64, String)>> {
         let mut reserved = BTreeMap::new();
-        for row in self.rows("WHERE e.payload LIKE ?", Some(&format!("%{attempt}%")))? {
+        // Decoded record by record: a text search of the payload misses escaped IDs.
+        for row in self.rows("WHERE e.key IS NOT NULL", None)? {
             let history = policy::History::read(std::slice::from_ref(&row))?;
             if let Some(found) = history.attempt(attempt) {
                 reserved.insert(row.key, (found.epoch, found.actor.clone()));
@@ -204,10 +204,7 @@ impl Caller<'_, '_> {
     /// Record a newly reached stop and its one incident in the settlement's transaction.
     fn record_stop(&self, key: &str, item: &Item<'_>) -> Result<bool> {
         let history = self.history(key)?;
-        let state = history.state(
-            &self.input(key, item, &mut Packets::new())?,
-            self.now as i64,
-        );
+        let state = history.state(&self.input(key, item)?, self.now as i64);
         let Some(stop) = state.stopped.filter(|stop| !history.stops.contains(stop)) else {
             return Ok(false);
         };
@@ -253,7 +250,7 @@ impl Caller<'_, '_> {
         let history = self.history(key)?;
         let payload = match (text_field(body, "stop"), text_field(body, "attempt")) {
             (Some(stop), None) => {
-                let input = self.input(key, &item, &mut Packets::new())?;
+                let input = self.input(key, &item)?;
                 let state = history.state(&input, self.now as i64);
                 if state.stopped.as_deref() != Some(stop) {
                     return refuse(

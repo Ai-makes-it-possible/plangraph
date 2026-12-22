@@ -416,3 +416,37 @@ fn a_claim_with_unreadable_files_is_a_rival() {
         Some("plangraph:BROKEN")
     );
 }
+
+/// Receipt recovery adopts only a run of the launched roster.
+#[cfg(unix)]
+#[test]
+fn listed_admission_refuses_another_roster_on_the_same_status_path() {
+    let dir = tempfile::tempdir().unwrap();
+    pg_worker_core::executable_test_support::write_private_executable(
+        dir.path().join("python3"),
+        "#!/bin/sh\n/bin/cat \"$FIXTURE\"\n",
+    );
+    let listing = dir.path().join("runs.json");
+    let env = Env::from([
+        ("PATH".into(), dir.path().to_string_lossy().into()),
+        (
+            "PLANGRAPH_PYTHON".into(),
+            dir.path().join("python3").to_string_lossy().into(),
+        ),
+        ("FIXTURE".into(), listing.to_string_lossy().into()),
+    ]);
+    let adapter = Adapters {
+        keeper: Fake(RefCell::new(vec![])),
+        env: &env,
+        repo: dir.path().into(),
+        state: dir.path().into(),
+        host: "fixture".into(),
+    };
+    let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
+    for (key, adopted) in [("plangraph:B", false), ("plangraph:A", true)] {
+        let run = json!({"run_id":"run-a","role":"implement","status":"running",
+            "item_key":key,"writer_status_path":"/fixture/status.txt"});
+        std::fs::write(&listing, json!({"runs":[run]}).to_string()).unwrap();
+        assert_eq!(adapter.listed_admission(&card).is_some(), adopted, "{key}");
+    }
+}

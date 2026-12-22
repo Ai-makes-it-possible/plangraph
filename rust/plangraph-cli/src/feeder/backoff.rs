@@ -3,7 +3,7 @@ use super::Transport;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -21,6 +21,19 @@ const CAPACITY: [&str; 9] = [
     "seat_leg_limited",
 ];
 
+/// Where the attempt's dispatch stands. From the first request on a writer may be running,
+/// until the Keeper refuses the grant or a verified run record ends it.
+#[derive(Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Dispatch {
+    /// Nothing was sent, or the Keeper refused the grant.
+    Unsent,
+    /// A request left this host and no answer settled it; a record without a state reads so.
+    #[default]
+    Unanswered,
+    Granted,
+}
+
 /// One reservation, kept until the Keeper confirms its settlement.
 #[derive(Deserialize, Serialize)]
 struct Attempt {
@@ -28,10 +41,18 @@ struct Attempt {
     members: BTreeMap<String, u64>,
     status: Option<String>,
     run_id: Option<String>,
-    dispatched: bool,
+    #[serde(default)]
+    dispatch: Dispatch,
     outcome: Option<String>,
     #[serde(default)]
     reason: String,
+}
+
+impl Attempt {
+    /// The one question every reader asks before it treats the launch as writer-free.
+    fn may_run(&self) -> bool {
+        self.dispatch != Dispatch::Unsent
+    }
 }
 
 fn post(keeper: &dyn Transport, body: Value, end: Option<Instant>) -> Result<Value, String> {
@@ -190,7 +211,7 @@ pub(super) fn reserve(
             members: claims.clone(),
             status: None,
             run_id: None,
-            dispatched: false,
+            dispatch: Dispatch::Unsent,
             outcome: None,
             reason: String::new(),
         },
@@ -219,7 +240,7 @@ pub(super) fn reserve(
 }
 
 /// Take the single dispatch grant of the reservation; only then may the spawner run.
-/// `may_own` is set when an earlier grant may already have a writer.
+/// `may_own` is set when a request for this attempt may have led to a writer.
 pub(super) fn dispatch(
     keeper: &dyn Transport,
     state: &Path,
@@ -228,16 +249,24 @@ pub(super) fn dispatch(
     end: Option<Instant>,
     may_own: &mut bool,
 ) -> Result<(), String> {
-    const GRANTED: &str = "start budget dispatch was already granted";
-    let mut record = saved(state)
+    let found = saved(state)
         .into_iter()
-        .find(|record| record.members == *claims && record.outcome.is_none())
-        .ok_or("start budget reservation is missing or unreadable")?;
-    if record.dispatched {
+        .find(|record| record.members == *claims && record.outcome.is_none());
+    if found.as_ref().is_some_and(Attempt::may_run) {
+        // Never asked twice: the first request keeps its status path.
         *may_own = true;
-        return Err(GRANTED.into());
+        return Err("start budget dispatch was already requested".into());
     }
-    let earlier = record.status.replace(status.into());
+    if end.is_some_and(|end| Instant::now() >= end) {
+        return Err("start budget dispatch not sent: the launch cutoff passed".into());
+    }
+    let Some(mut record) = found else {
+        // A record nothing can read rules no writer out.
+        *may_own = true;
+        return Err("start budget reservation is missing or unreadable".into());
+    };
+    record.status = Some(status.into());
+    record.dispatch = Dispatch::Unanswered;
     save(state, &record)?;
     let digest = Sha256::digest(status.as_bytes())
         .iter()
@@ -248,24 +277,35 @@ pub(super) fn dispatch(
         json!({"op":"dispatch","attempt":record.attempt,"status":digest,
                "members":members(claims)}),
         end,
-    )
-    .map_err(|error| format!("start budget dispatch failed: {error}"))?;
-    if reply["dispatch"] == true {
-        // Recorded after the grant: the Keeper stays authoritative about an interruption.
-        record.dispatched = true;
-        return save(state, &record);
-    }
-    if reply["reason"] == "already_dispatched" {
-        *may_own = true;
-        record.dispatched = true;
-        record.status = earlier.or(record.status);
-        save(state, &record)?;
-        return Err(GRANTED.into());
-    }
-    Err(format!(
-        "start budget dispatch not granted: {}",
-        reply["reason"]
-    ))
+    );
+    let (answer, failure) = match reply {
+        Ok(reply) if reply["dispatch"] == true => {
+            record.dispatch = Dispatch::Granted;
+            return save(state, &record);
+        }
+        Ok(reply) => {
+            let answer = match reply["reason"].as_str() {
+                Some("already_settled") => Dispatch::Unsent,
+                Some("already_dispatched") => Dispatch::Granted,
+                _ => Dispatch::Unanswered,
+            };
+            let failure = format!("start budget dispatch not granted: {}", reply["reason"]);
+            (answer, failure)
+        }
+        Err(error) => {
+            // A refusal code is the Keeper's answer; any other failure leaves the request open.
+            let answer = if error.starts_with("item_refused:") {
+                Dispatch::Unsent
+            } else {
+                Dispatch::Unanswered
+            };
+            (answer, format!("start budget dispatch failed: {error}"))
+        }
+    };
+    record.dispatch = answer;
+    *may_own = record.may_run();
+    save(state, &record)?;
+    Err(failure)
 }
 
 /// The claims' launch ended without a run: settle it once.
@@ -288,7 +328,7 @@ pub(super) fn abandon(
 pub(super) fn admitted(state: &Path, claims: &BTreeMap<String, u64>, run: &Value) {
     let found = saved(state)
         .into_iter()
-        .find(|record| record.members == *claims && record.dispatched && record.outcome.is_none());
+        .find(|record| record.members == *claims && record.may_run() && record.outcome.is_none());
     if let Some(mut record) = found {
         record.run_id = run["run_id"].as_str().map(str::to_owned);
         if let Err(error) = save(state, &record) {
@@ -350,30 +390,14 @@ pub(super) fn reconcile(
             settle(keeper, state, &record, false, end);
             continue;
         }
-        let run = runs.iter().find(|run| {
-            let by_status = record.status.as_deref().is_some_and(|status| {
-                run["role"] == "implement"
-                    && (run["writer_status_path"] == status
-                        || run["card"]["writer_status_path"] == status)
-            });
-            by_status
-                || record.run_id.is_some() && run["run_id"].as_str() == record.run_id.as_deref()
-        });
-        match run {
-            Some(run) => {
-                let ended = last_run(runs, run).filter(|run| {
-                    super::receipts::proven_end(run)
-                        && run["status"]
-                            .as_str()
-                            .is_some_and(pg_worker_core::run::record::releases_ownership)
-                });
-                if let Some(run) = ended {
-                    let (outcome, reason) = classify(run);
-                    finish(keeper, state, record, outcome, &reason, end);
-                }
+        match proven_run(&record, runs) {
+            Some(Some(run)) => {
+                let (outcome, reason) = classify(run);
+                finish(keeper, state, record, outcome, &reason, end);
             }
-            // No dispatch was recorded: the Keeper accepts the failure once the claim is gone.
-            None if !record.dispatched => {
+            Some(None) => (),
+            // Only the Keeper can say that no grant was given; it refuses to abandon one.
+            None if record.dispatch != Dispatch::Granted => {
                 record.outcome = Some("failure".into());
                 record.reason = "reservation abandoned before dispatch".into();
                 settle(keeper, state, &record, true, end);
@@ -383,13 +407,47 @@ pub(super) fn reconcile(
     }
 }
 
-/// The run a chain of hand-offs ends in; `None` while a named child is not listed.
-fn last_run<'a>(runs: &'a [Value], mut run: &'a Value) -> Option<&'a Value> {
+/// The verified end of the attempt's launch: `None` when the inventory lists no run of it,
+/// `Some(None)` while an end is not proven or its runs do not end in one.
+fn proven_run<'a>(record: &Attempt, runs: &'a [Value]) -> Option<Option<&'a Value>> {
+    let members: BTreeSet<&str> = record.members.keys().map(String::as_str).collect();
+    let status = record.status.as_deref();
+    let admitted = record.run_id.as_deref();
+    let bound = |run: &Value, id| super::receipts::bound(run, &members, status, id);
+    let mut heads: Vec<&Value> = runs
+        .iter()
+        .filter(|run| run["run_id"].as_str() == admitted && bound(run, admitted))
+        .collect();
+    if heads.is_empty() {
+        heads = runs.iter().filter(|run| bound(run, None)).collect();
+    }
+    let mut ends = heads.iter().map(|head| {
+        last_run(runs, head, |run| bound(run, None)).filter(|run| {
+            super::receipts::proven_end(run)
+                && run["status"]
+                    .as_str()
+                    .is_some_and(pg_worker_core::run::record::releases_ownership)
+        })
+    });
+    let first = ends.next()?;
+    Some(first.filter(|first| ends.all(|end| end == Some(*first))))
+}
+
+/// The run a chain of hand-offs ends in; `None` while a link is unreadable or its child is
+/// not listed as a run of this launch.
+fn last_run<'a>(
+    runs: &'a [Value],
+    mut run: &'a Value,
+    bound: impl Fn(&Value) -> bool,
+) -> Option<&'a Value> {
     for _ in runs {
-        let Some(child) = run["child_run_id"].as_str() else {
+        let Some(child) = super::receipts::continuation(run).ok()? else {
             return Some(run);
         };
-        run = runs.iter().find(|next| next["run_id"] == child)?;
+        run = runs
+            .iter()
+            .find(|next| next["run_id"] == child)
+            .filter(|next| bound(next))?;
     }
     None
 }

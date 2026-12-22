@@ -455,6 +455,7 @@ impl<T: Transport> Adapters<'_, T> {
     /// Adopt only a unique admission linked to the status file reserved for this launch.
     fn listed_admission(&self, card: &Value) -> Option<Value> {
         let status_path = card["writer_status_path"].as_str()?;
+        let members = receipts::roster(&card["item_keys"], &card["item_key"])?;
         let end = listing_deadline(Instant::now())?;
         let mut command = spawner_listing(self.env, &self.repo);
         let out = capture_output(command.arg("--local").stdin(Stdio::null()), Some(end)).ok()?;
@@ -463,11 +464,9 @@ impl<T: Transport> Adapters<'_, T> {
         }
         let listing: Value = serde_json::from_slice(&out.stdout).ok()?;
         let mut matching = listing["runs"].as_array()?.iter().filter(|run| {
-            run["role"] == "implement"
-                && run["overflow_remote"] != true
+            run["overflow_remote"] != true
                 && run["origin_receipt"] != true
-                && (run["writer_status_path"] == status_path
-                    || run["card"]["writer_status_path"] == status_path)
+                && receipts::bound(run, &members, Some(status_path), None)
                 && receipts::admitted(run)
         });
         let run = matching.next()?;

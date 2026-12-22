@@ -281,7 +281,9 @@ fn feeder_backoff_cancelled_item_still_gets_its_incident() {
     keeper.start("alpha", "c2", "demo:ONE", "failure");
     keeper.at(7200);
     let epoch = keeper.claim("demo:ONE", "alpha");
-    assert_eq!(keeper.reserve("alpha", "c3", &[("demo:ONE", epoch)])["granted"], true);
+    let members = [("demo:ONE", epoch)];
+    assert_eq!(keeper.reserve("alpha", "c3", &members)["granted"], true);
+    assert_eq!(keeper.dispatch("alpha", "c3", &members).unwrap()["dispatch"], true);
     keeper.sql("UPDATE items SET state='cancelled' WHERE key='demo:ONE'", &[]);
     assert_eq!(keeper.settle("alpha", "c3", "demo:ONE", "failure")["stopped"], true);
     assert_eq!(keeper.count("incident_appended"), 1);
@@ -360,4 +362,64 @@ fn feeder_backoff_spec_packet_reads_dotted_ids_and_fails_closed() {
         "members":members_json(&[("demo:A.1", epoch)])});
     keeper.post("alpha", reserve).unwrap_err();
     assert_eq!(keeper.count("feeder_reserved"), 3);
+}
+
+/// Records are found by their decoded kind and attempt, whatever text the journal also holds.
+#[test]
+fn feeder_backoff_journal_is_read_by_typed_fields() {
+    let Some(py) = test_interpreter("feeder_backoff_journal_is_read_by_typed_fields") else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    // A keyless grant row of the same ledger type that happens to hold the attempt's text.
+    keeper.event("apply_revoked", None, json!({"principal":"feeder_settled-é","project":"demo"}));
+    let epoch = keeper.claim("demo:ONE", "alpha");
+    let members = [("demo:ONE", epoch)];
+    for replay in [false, true] {
+        let reply = keeper.reserve("alpha", "feeder_settled-é", &members);
+        assert_eq!((&reply["granted"], &reply["replay"]), (&json!(true), &json!(replay)));
+    }
+    let granted = keeper.dispatch("alpha", "feeder_settled-é", &members).unwrap();
+    assert_eq!(granted["dispatch"], true, "{granted}");
+    assert_eq!(keeper.count("feeder_reserved"), 1);
+    assert_eq!(keeper.count("feeder_settled"), 0);
+}
+
+/// A record form of an unreleased head is refused by name, never skipped.
+#[test]
+fn feeder_backoff_refuses_the_pre_release_record_form() {
+    let Some(py) = test_interpreter("feeder_backoff_refuses_the_pre_release_record_form") else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    let payload = json!({"attempt":"old","epoch":1,"host":"h","input":"x","spec":null});
+    keeper.event("feeder_reserved", Some("demo:ONE"), payload);
+    let epoch = keeper.claim("demo:ONE", "alpha");
+    let reserve = json!({"op":"reserve","attempt":"new","host":"alpha",
+        "members":members_json(&[("demo:ONE", epoch)])});
+    let refused = keeper.post("alpha", reserve).unwrap_err();
+    assert!(refused.contains("feeder_reserved"), "{refused}");
+    let unread = keeper.inspect("alpha").unwrap_err();
+    assert!(unread.contains("feeder_reserved"), "{unread}");
+    assert_eq!(keeper.count("feeder_reserved"), 1, "only the old row");
+}
+
+/// The lookup asks for the item's own packet, however large the spec directory is.
+#[test]
+fn feeder_backoff_spec_lookup_does_not_depend_on_the_directory_size() {
+    let Some(py) = test_interpreter("feeder_backoff_spec_lookup_does_not_depend_on_the_directory_size")
+    else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    let spec = keeper.root.path().join("docs/specs");
+    std::fs::create_dir_all(&spec).unwrap();
+    // More than the 1 MiB a bounded command may print for a listing of the directory.
+    for n in 0..5000 {
+        std::fs::write(spec.join(format!("OTHER-{n:0>200}.md")), "x").unwrap();
+    }
+    git(keeper.root.path(), &["add", "-A"]);
+    git(keeper.root.path(), &["commit", "-qm", "specs"]);
+    keeper.start("alpha", "big", "demo:ONE", "failure");
+    assert_eq!(keeper.view("demo:ONE")["streak"], 1);
 }

@@ -269,12 +269,23 @@ impl<'py> Journal<'py> {
 
     /// Journal rows of one event type, or of one feeder record kind.
     fn count(&self, kind: &str) -> usize {
-        let tag = format!("%\"{kind}\"%");
+        self.sql("SELECT type,payload FROM events", &[])
+            .iter()
+            .filter(|row| {
+                let payload = row["payload"].as_str().unwrap_or_default();
+                let payload: Value = serde_json::from_str(payload).unwrap_or_default();
+                row["type"] == kind || row["type"] == "apply_revoked" && payload["kind"] == kind
+            })
+            .count()
+    }
+
+    /// Insert one journal row as another writer left it.
+    fn event(&self, kind: &str, key: Option<&str>, payload: Value) {
         self.sql(
-            "SELECT seq FROM events WHERE type=? OR (type='apply_revoked' AND payload LIKE ?)",
-            &[json!(kind), json!(tag)],
-        )
-        .len()
+            "INSERT INTO events(ts,actor,role,key,type,payload,prev_hash,hash) \
+             VALUES(?,'router','router',?,?,?,'','')",
+            &[stamp(0), json!(key), json!(kind), json!(payload.to_string())],
+        );
     }
 
     fn view(&self, key: &str) -> Value {

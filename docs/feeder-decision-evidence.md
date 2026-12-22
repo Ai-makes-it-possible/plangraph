@@ -57,8 +57,16 @@ A live tick claims, reserves one start of every batch member, and takes a single
 dispatch grant before the spawner runs. A refused reservation releases the claims
 before any spawn or model call. The reservation is saved in the state directory as
 `attempt-<id>.json` until the Keeper confirms its settlement; without that record
-nothing is dispatched. The claims are kept when an earlier grant may already have
-a writer. A terminal successful run settles as success; a refusal for host load,
+nothing is dispatched. From the dispatch request on, a writer counts as possibly
+running: the claims are kept and the request is not sent again, until the Keeper
+refuses the grant or a run record proves the end. A lost answer changes nothing,
+also when the Keeper never received the request.
+
+A run record counts for an attempt only when it is an implement run of exactly the
+reserved items and carries the launch's status path. A record without a status
+path counts by the admitted run ID. Each handed-off child needs the items and the
+status path, and an unreadable hand-off link leaves the attempt open. A terminal
+successful run settles as success; a refusal for host load,
 memory, disk, quota or queue length, and a launch cut off by the tick deadline,
 settle as capacity; every other known end, a quota stop inside a run included, is
 a failure. A later tick settles from the spawner inventory once the run, or the

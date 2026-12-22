@@ -6,6 +6,7 @@ use super::{
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 mod input;
 mod ops;
@@ -18,7 +19,10 @@ static TEXT: MethodDef = method(c"native_feeder_backoff_text", text);
 const VERB: &str = "feeder_backoff";
 /// A frozen ledger kind the replay ignores, so the offline verifier accepts feeder records.
 const LEDGER: &str = "apply_revoked";
-const ROWS: &str = "SELECT e.seq,e.ts,e.actor,e.key,e.payload FROM events e";
+const ROWS: &str = "SELECT e.seq,e.ts,e.actor,e.key,e.type,e.payload FROM events e";
+/// The record types of an unreleased form, which no journal is expected to hold.
+const PRE_RELEASE: &str =
+    "'feeder_reserved','feeder_dispatched','feeder_settled','feeder_stopped','feeder_released'";
 /// Stands for a Python exception left pending, so its class reaches the HTTP handler.
 const RAISED: &str = "feeder_backoff: Python exception pending";
 
@@ -63,6 +67,8 @@ struct Caller<'a, 'py> {
     role: String,
     projects: Vec<String>,
     now: f64,
+    /// When the request's spec reads must be over.
+    git_until: Instant,
 }
 
 /// A live item row with its claim.
@@ -84,6 +90,7 @@ impl<'a, 'py> Caller<'a, 'py> {
             role: principal.attr("role")?.decode_json()?,
             projects: principal.attr("projects")?.decode_json()?,
             now: raising(store, "now", &[])?.decode_json()?,
+            git_until: Instant::now() + input::GIT_LIMIT,
         })
     }
 
@@ -105,11 +112,21 @@ impl<'a, 'py> Caller<'a, 'py> {
 
     /// Feeder records in sequence order; `filter` is a `WHERE` clause with at most one parameter.
     fn rows(&self, filter: &str, param: Option<&str>) -> Result<Vec<Row>> {
-        let sql = format!("{ROWS} {filter} AND e.type='{LEDGER}' ORDER BY e.seq");
-        self.query(&sql, param)?
-            .into_iter()
-            .map(|row| serde_json::from_value(row).map_err(|err| format!("feeder journal: {err}")))
-            .collect()
+        let types = format!("e.type IN ('{LEDGER}',{PRE_RELEASE})");
+        let sql = format!("{ROWS} {filter} AND {types} ORDER BY e.seq");
+        let mut rows = Vec::new();
+        for row in self.query(&sql, param)? {
+            if row["type"] != LEDGER {
+                let kind = row["type"].as_str().unwrap_or_default();
+                let message = format!(
+                    "the feeder journal holds a pre-release {kind} record, which is not read"
+                );
+                super::delivery::refused(self.py, "conflict", &message)?;
+                return Err(RAISED.into());
+            }
+            rows.push(serde_json::from_value(row).map_err(|err| format!("feeder journal: {err}"))?);
+        }
+        Ok(rows)
     }
 
     fn history(&self, key: &str) -> Result<History> {
@@ -224,13 +241,12 @@ impl<'a, 'py> Caller<'a, 'py> {
             }
         }
         let mut items = serde_json::Map::new();
-        let mut packets = input::Packets::new();
         for (key, rows) in rows {
             let Some(item) = self.item(&key)? else {
                 continue;
             };
             let history = History::read(&rows)?;
-            let state = history.state(&self.input(&key, &item, &mut packets)?, self.now as i64);
+            let state = history.state(&self.input(&key, &item)?, self.now as i64);
             items.insert(key, history.view(&state));
         }
         Ok(Ok(
