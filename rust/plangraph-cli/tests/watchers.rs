@@ -1,5 +1,9 @@
 use std::process::Command;
 
+#[cfg(target_os = "linux")]
+#[path = "../../test_support/parent_priority.rs"]
+mod parent_priority;
+
 fn cli(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .args(args)
@@ -51,6 +55,55 @@ fn watcher_records_spawn_errors_and_refuses_reexecution() {
         std::fs::read(job.path().join("result.toml")).unwrap(),
         result
     );
+}
+
+/// The watcher door: what `watcher-launch` asks the user manager for, from a normal parent.
+#[cfg(target_os = "linux")]
+#[test]
+fn watcher_launch_asks_for_nice_10_and_best_effort_7() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    std::thread::spawn(|| {
+        if !parent_priority::start_at_normal_priority(
+            "watcher_launch_asks_for_nice_10_and_best_effort_7",
+        ) {
+            return;
+        }
+        let job = tempfile::tempdir().unwrap();
+        write_private_executable(
+            job.path().join("systemd-run"),
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGUMENTS\"\n",
+        );
+        let arguments = job.path().join("arguments");
+        let status = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .env_clear()
+            .env("PATH", job.path())
+            .env("ARGUMENTS", &arguments)
+            .args(["watcher-launch", job.path().to_str().unwrap(), "push"])
+            .args(["--", "true"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let arguments = std::fs::read_to_string(arguments).unwrap();
+        assert_eq!(
+            arguments.lines().take(11).collect::<Vec<_>>(),
+            [
+                "--user",
+                "--quiet",
+                "--collect",
+                "--service-type=exec",
+                "-p",
+                "Nice=10",
+                "-p",
+                "IOSchedulingClass=best-effort",
+                "-p",
+                "IOSchedulingPriority=7",
+                "--unit",
+            ]
+        );
+    })
+    .join()
+    .unwrap();
 }
 
 // Opt-in host integration test: requires a running systemd user manager.

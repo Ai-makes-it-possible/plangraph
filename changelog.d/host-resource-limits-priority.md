@@ -1,0 +1,1 @@
+- **HOST-RESOURCE-LIMITS (part):** Agent runs start at nice 10 and builds, checks and tests at nice 15, both at I/O best-effort level 7 (below normal on Windows); the `run.priority` oversight check lists processes of running run records above agent priority (D-7489).

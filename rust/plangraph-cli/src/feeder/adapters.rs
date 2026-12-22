@@ -438,6 +438,7 @@ impl<T: Transport> Adapters<'_, T> {
         .arg("--prompt-file")
         .arg(prompt_path)
         .args(["--wait", "0"]);
+        pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::AGENT);
         let window = deadlines().map(|d| (d.launch, d.launch));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())

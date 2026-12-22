@@ -24,6 +24,14 @@ fn run() -> i32 {
     if args.first().is_some_and(|arg| arg == "live-page") {
         return plangraph_cli::live_page::run(&args[1..]);
     }
+
+    // Verbs that build or test: their whole process tree runs at build priority.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("affected-test-run" | "ci" | "fast-checks" | "test-vacuity")
+    ) {
+        pg_worker_core::priority::enter(pg_worker_core::priority::Class::BUILD);
+    }
     if let [keeper, define, compat, flags @ ..] = args.as_slice() {
         if keeper == "keeper" && define == "define" && compat == "--compat-preview" {
             return plangraph_cli::keeper_define::run_compat(flags);

@@ -318,7 +318,7 @@ for `/` and `/tmp` before and after.
 A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
-On Linux the build runs at niceness 10 or lower scheduling priority.
+The build runs at [build priority](run-priority.md): nice 15 and I/O best-effort level 7 on Linux.
 
 Native writer admission resolves on the receiving host. It looks up the local
 registry's `self` entry and reads that host's build drives from

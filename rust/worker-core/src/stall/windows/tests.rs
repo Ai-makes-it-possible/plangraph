@@ -269,7 +269,7 @@ fn helper_passes_the_libtest_nocapture_flag() {
     assert!(args.iter().any(|a| a == "--nocapture"), "{args:?}");
 }
 
-/// Assignment replaces the distinguishable IDLE_PRIORITY_CLASS caller flag.
+/// Assignment replaces the caller's IDLE_PRIORITY_CLASS with the fleet's below-normal class.
 #[test]
 #[serial]
 fn caller_creation_flags_do_not_break_supervision() {
@@ -279,10 +279,12 @@ fn caller_creation_flags_do_not_break_supervision() {
     let r = supervise(c, &quick()).unwrap();
     assert_eq!(r.code, Some(7));
     let priority = std::fs::read_to_string(d.path().join("priority")).unwrap();
-    assert_ne!(
-        priority, "64",
-        "caller IDLE_PRIORITY_CLASS survived assignment"
-    );
+    // An idle test runner keeps its child idle (64).
+    // SAFETY: the current-process pseudo handle is valid.
+    let runner =
+        unsafe { windows_sys::Win32::System::Threading::GetPriorityClass(GetCurrentProcess()) };
+    let below = windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
+    assert_eq!(priority, if runner == 64 { 64 } else { below }.to_string());
 }
 
 /// The locally declared snapshot row keeps the layout and size the walk
