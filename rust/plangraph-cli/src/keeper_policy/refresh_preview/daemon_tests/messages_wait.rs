@@ -1,7 +1,8 @@
 mod messages_wait {
+    use super::message_http::{check_timing, constant, namespace, request};
     use pyo3::{
         prelude::*,
-        types::{PyCFunction, PyDict, PyTuple},
+        types::{PyCFunction, PyDict},
     };
     use std::sync::{
         atomic::{AtomicUsize, Ordering::Relaxed},
@@ -59,14 +60,7 @@ mod messages_wait {
             assert_eq!(fixture.views.load(Relaxed), if committed { 2 } else { 0 });
         } else {
             let lines: Vec<String> = output.extract()?;
-            let records: Vec<_> = lines
-                .iter()
-                .filter(|line| {
-                    line.starts_with("keeper: request_timing ") && line.contains(" verb=messages ")
-                })
-                .collect();
-            assert_eq!(records.len(), 1, "{lines:?}");
-            assert!(records[0].ends_with(" principal=router"), "{records:?}");
+            check_timing(lines.iter().map(String::as_str));
         }
         Ok(())
     }
@@ -202,16 +196,6 @@ mod messages_wait {
             } else {
                 "/v1/messages?since=0"
             };
-            let wire = format!("GET {path} HTTP/1.1\r\nHost: fixture\r\nAuthorization: Bearer messages-fixture\r\nConnection: close\r\n\r\n");
-            let bytes_io = py.import("io")?.getattr("BytesIO")?;
-            let input = bytes_io.call1((pyo3::types::PyBytes::new(py, wire.as_bytes()),))?;
-            let output = bytes_io.call0()?;
-            let connection = namespace(py)?;
-            connection.setattr("makefile", constant(py, input.unbind())?)?;
-            connection.setattr("sendall", output.getattr("write")?)?;
-            let handler = py
-                .import("plangraph.keeper.api")?
-                .getattr("KeeperHandler")?;
             let writer = if wait {
                 let options = PyDict::new(py);
                 options.set_item("target", &self.writer)?;
@@ -224,7 +208,7 @@ mod messages_wait {
             } else {
                 None
             };
-            let result = handler.call1((&connection, ("fixture", 0), &self.server));
+            let result = request(&self.server, "messages-fixture", "GET", path, "");
             if let Some(writer) = writer {
                 self.paused.call_method0("set")?;
                 writer.call_method1("join", (2.0 * WAIT_SECONDS,))?;
@@ -234,18 +218,7 @@ mod messages_wait {
                     ));
                 }
             }
-            result?;
-            output.call_method1("seek", (0,))?;
-            connection.setattr("makefile", constant(py, output.unbind())?)?;
-            let response = py
-                .import("http.client")?
-                .call_method1("HTTPResponse", (&connection,))?;
-            response.call_method0("begin")?;
-            let status = response.getattr("status")?.extract()?;
-            let body: Vec<u8> = response.call_method0("read")?.extract()?;
-            let payload = serde_json::from_slice(&body)
-                .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
-            Ok((status, payload))
+            result
         }
     }
 
@@ -270,17 +243,6 @@ mod messages_wait {
         })
     }
 
-    /// Return a fixed fixture value from a callable.
-    fn constant(py: Python<'_>, value: Py<PyAny>) -> PyResult<Bound<'_, PyCFunction>> {
-        PyCFunction::new_closure(py, None, None, move |args: &Bound<'_, PyTuple>, _| {
-            value.clone_ref(args.py())
-        })
-    }
-
-    /// Create an instance with only the attributes required at the fixture seam.
-    fn namespace(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-        py.import("types")?.call_method0("SimpleNamespace")
-    }
 }
 
 /// A competing writer publishes while the poll is outside the request lock.

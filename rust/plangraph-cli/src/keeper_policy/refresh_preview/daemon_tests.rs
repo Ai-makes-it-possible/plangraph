@@ -393,4 +393,6 @@ fn commit(path: &Path, subject: &str) {
     git(path, &["commit", "--allow-empty", "-qm", subject]);
 }
 
+#[path = "daemon_tests/message_http.rs"]
+mod message_http;
 include!("daemon_tests/messages_wait.rs");

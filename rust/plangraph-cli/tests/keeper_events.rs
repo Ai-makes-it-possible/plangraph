@@ -13,6 +13,12 @@ mod contract;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
 #[cfg(unix)]
+#[path = "../src/keeper_policy/refresh_preview/daemon_tests/message_http.rs"]
+mod message_http;
+#[cfg(unix)]
+#[path = "keeper_events/messages_wait.rs"]
+mod messages_wait;
+#[cfg(unix)]
 #[path = "keeper_events/postgres_regressions.rs"]
 mod postgres_regressions;
 #[cfg(unix)]
