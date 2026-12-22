@@ -435,3 +435,23 @@ test("the last order that was read stays after a failed read", async ({ app, pag
   expect(await names(page)).toEqual(["harbour", "alpha", "field-notes"])
   await expect(button(page, "Change order")).toHaveCount(0)
 })
+
+test("an Undo without a confirmed outcome is the same request after a reload", async ({ app, page }) => {
+  service.saveElsewhere(["harbour", "alpha", "field-notes"])
+  service.saveElsewhere(["alpha", "harbour", "field-notes"])
+  service.fail = ["unsent", "unsent", "unsent", "unsent"]
+  await app.open()
+  await button(page, "Undo").click()
+  await expect(button(page, "Undo")).toBeEnabled({ timeout: 15_000 })
+  await page.reload()
+  await button(page, "Undo").click()
+  await expect.poll(() => names(page)).toEqual(["harbour", "alpha", "field-notes"])
+  expect(service.posts).toHaveLength(5)
+  expect(service.posts[4]!.text).toBe(service.posts[0]!.text)
+  // Its outcome is known now, so the next one is new.
+  await expect(button(page, "Undo")).toBeEnabled()
+  await page.reload()
+  await button(page, "Undo").click()
+  await expect.poll(() => service.posts.length).toBe(6)
+  expect(service.posts[5]!.body.request_id).not.toBe(service.posts[0]!.body.request_id)
+})

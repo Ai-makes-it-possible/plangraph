@@ -93,6 +93,32 @@ test("a confirmed save removes only the draft it has sent", async ({ page }) => 
   expect(await page.evaluate((key) => localStorage.getItem(key), STORED)).toContain("typed in another tab")
 })
 
+test("a second tab repeats the pending request without writing over a newer draft", async ({ app, page, context }) => {
+  service.fail = ["unsent", "unsent", "unsent", "unsent"]
+  await radio(page, "Blue").click()
+  await button(page, "Save answer").click()
+  await expect(button(page, "Try again")).toBeEnabled({ timeout: 15_000 })
+
+  // The second tab has read the pending request; it cannot send it before it has read the state.
+  service.unread = 500
+  const second = await context.newPage()
+  await second.route("**/*.json", (route) => {
+    const content = app.files[new URL(route.request().url()).pathname.split("/").at(-1)!]
+    return content === undefined ? route.fulfill({ status: 404 }) : route.fulfill({ contentType: "application/json", body: JSON.stringify(content) })
+  })
+  await service.attach(second)
+  await second.goto(`${app.base}#/questions/${COLOUR}`)
+  await expect(button(second, "Copy answer")).toBeVisible()
+
+  await words(page).fill("typed in the first tab")
+  service.unread = null
+  await focus(second)
+  await expect(words(second)).toHaveValue("typed in the first tab")
+  expect(service.posts).toHaveLength(5)
+  expect(service.posts[4]!.text).toBe(service.posts[0]!.text)
+  expect(await page.evaluate((key) => localStorage.getItem(key), STORED)).toContain("typed in the first tab")
+})
+
 test("the one choice can be taken back, so that words alone are saved", async ({ page }) => {
   await expect(button(page, "Clear choice")).toHaveCount(0)
   await radio(page, "Green").click()
