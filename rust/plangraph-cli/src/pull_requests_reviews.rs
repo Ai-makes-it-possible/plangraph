@@ -4,6 +4,7 @@ use crate::{
     review::{gate, part_report},
 };
 use pg_worker_core::{review_split::SeatVerdict, review_text};
+use serde::de::{Deserializer as _, MapAccess, Visitor};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,25 +20,49 @@ pub(super) struct Reviews {
     pub covered: BTreeSet<String>,
     /// Heads a review asked to change, with the number of open HIGH and MED when it is known.
     pub changes: BTreeMap<String, Option<usize>>,
-    /// Heads named by a run record that cannot be used.
+    /// Heads in the `head_sha` of a run record that cannot be used.
     pub unreadable: BTreeSet<String>,
     /// Run records that cannot be used, whoever they belong to.
     pub skipped: BTreeSet<PathBuf>,
 }
 
 impl Reviews {
-    /// Count a record that cannot be used and charge it only to the heads it names; a record
-    /// that cannot be parsed names a head when its bytes hold it.
-    fn skip(&mut self, path: &Path, head: Option<&str>, heads: &BTreeSet<&str>) {
+    /// Count a receipt that cannot be used. A run record concerns only the head in its
+    /// `head_sha`; a train receipt is the file of the one head `train_head`.
+    fn skip(&mut self, path: &Path, train_head: Option<&str>, heads: &BTreeSet<&str>) {
         self.skipped.insert(path.to_owned());
-        let text = match head {
-            Some(head) => head.as_bytes().to_vec(),
-            None => fs::read(path).unwrap_or_default(),
+        let head = if path.ends_with("record.json") {
+            head_sha(&fs::read(path).unwrap_or_default())
+        } else {
+            train_head.map(str::to_owned)
         };
-        let text = String::from_utf8_lossy(&text);
-        let named = heads.iter().filter(|head| text.contains(**head));
-        self.unreadable.extend(named.map(|head| (*head).to_owned()));
+        self.unreadable
+            .extend(head.filter(|head| heads.contains(head.as_str())));
     }
+}
+
+/// The top-level `head_sha` of a record, also of one that is damaged after it.
+fn head_sha(bytes: &[u8]) -> Option<String> {
+    struct Record<'a>(&'a mut Option<String>);
+    impl<'de> Visitor<'de> for Record<'_> {
+        type Value = ();
+        fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            out.write_str("a run record")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                let value = map.next_value::<Value>()?;
+                if key == "head_sha" {
+                    *self.0 = value.as_str().map(str::to_owned);
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut head = None;
+    // The error of a damaged record comes after the fields that are whole.
+    let _ = serde_json::Deserializer::from_slice(bytes).deserialize_map(Record(&mut head));
+    head
 }
 
 /// Where the stored reviews live and which accept gate counts them.

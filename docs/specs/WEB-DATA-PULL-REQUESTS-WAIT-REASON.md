@@ -22,7 +22,7 @@ The batch brief. Decisions taken by the writer:
 - The queue place is read by GraphQL through the existing `gh` client, every page of it; an answer without the expected form is an error, never an empty queue (a branch without a merge queue included).
 - Checks are all check runs and commit statuses of the head; per name the newest report counts, whatever its kind. Check runs are ordered among themselves by the run's number (`databaseId`); against a commit status a run stands at its completion, else start, else check suite creation time.
 - While `mergeable` is still being computed the reason is decided from the rest and the row says `mergeable: null`.
-- A run record that cannot be used is charged only to the heads it names (`unknown`, `review records`, unless that head has an exact-head acceptance); every such record is counted in the file's `warnings` (`{"code":"unreadable_run_records","count":n}`).
+- A run record that cannot be used is charged only to the head in its `head_sha` (`unknown`, `review records`, unless that head has an exact-head acceptance); every such record is counted in the file's `warnings` (`{"code":"unreadable_run_records","count":n}`).
 - `detail` is a string or null. `head` is the commit, `base` the branch name.
 
 ## State and ownership

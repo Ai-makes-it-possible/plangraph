@@ -124,7 +124,7 @@ fn a_broken_record_only_concerns_the_pull_request_it_names() {
     world.raw_record("run-cut-accepted", &format!("{{\"head_sha\":\"{fourth}\""));
     world.record(
         "run-undated",
-        json!({"repo":SLUG,"reviews":[{"head":third,"verdict":"ACCEPT","head_acceptance":
+        json!({"repo":SLUG,"head_sha":third,"reviews":[{"head":third,"verdict":"ACCEPT","head_acceptance":
             {"head":third,"seat_runs":["run-seat"]}}]}),
     );
     world.raw_record("run-noise", "not json");
@@ -241,4 +241,31 @@ fn the_body_adds_its_items_when_older_commits_are_not_read() {
     world.set("history", history(100));
     assert_eq!(world.rows()[0]["items"], json!(["plangraph:NEWER-ONE"]));
     assert_eq!(warnings(&world), json!([]));
+}
+
+#[test]
+fn a_damaged_record_is_charged_by_its_head_sha_alone() {
+    let (second, third) = (head(2), head(3));
+    let mut world = World::new();
+    world.open(2, &second);
+    world.open(3, &third);
+    // Cut off after naming two other listed heads in other fields.
+    world.raw_record(
+        "run-cut",
+        &format!("{{\"base_sha\":\"{HEAD}\",\"head_sha\":\"{second}\",\"prompt\":\"{third}"),
+    );
+    // A receipt without a time, on a record of another commit.
+    world.record(
+        "run-undated",
+        json!({"repo":SLUG,"head_sha":BASE,"reviews":[{"head":third,"verdict":"ACCEPT",
+            "head_acceptance":{"head":third,"seat_runs":["run-seat"]}}]}),
+    );
+    let listing = world.listing();
+    let waits: Vec<_> = listing
+        .rows
+        .iter()
+        .map(|row| row["waits_for"].as_str().unwrap())
+        .collect();
+    assert_eq!(waits, ["review_missing", "unknown", "review_missing"]);
+    assert_eq!(listing.skipped, 2);
 }
