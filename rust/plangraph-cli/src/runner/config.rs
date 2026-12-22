@@ -15,6 +15,15 @@ pub struct Config {
     pub apt_packages: Vec<String>,
     pub actions_runner: ActionsRunner,
     pub python_seed: PythonSeed,
+    pub repository_runner: Option<Registration>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Registration {
+    pub repository: String,
+    pub user_index: u32,
+    pub label: String,
 }
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -86,6 +95,7 @@ impl Config {
             .join(&self.python_seed.version)
             .join("x64/bin/python")
     }
+    /// Validate all host inputs before they reach privileged filesystem or process operations.
     fn validate(&self) -> Result<(), String> {
         let word = |s: &str| {
             !s.is_empty()
@@ -142,6 +152,14 @@ impl Config {
         }
         if self.count == Some(0) || self.count.is_some_and(|c| c > 64) {
             return Err("config: count must be 1..=64".into());
+        }
+        if let Some(runner) = &self.repository_runner {
+            if !super::queue::repository_slug(&runner.repository)
+                || !(1..=self.count.unwrap_or(64)).contains(&runner.user_index)
+                || !super::queue::per_runner_label(&runner.label)
+            {
+                return Err("config: repository_runner needs an owner/repo, a prepared user index, and one approved label".into());
+            }
         }
         Ok(())
     }

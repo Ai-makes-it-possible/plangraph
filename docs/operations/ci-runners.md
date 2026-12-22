@@ -1,6 +1,6 @@
 # Self-hosted CI runners: Linux host setup
 
-`plangraph runner` sets up the Linux side of a dedicated CI host (a WSL or plain Linux distro, run as root inside it). Every value that names a host, distro, user home or label is configuration, never code.
+`plangraph runner` sets up the Linux side of a dedicated CI host (a WSL or plain Linux distro, run as root inside it). Host-to-label and account mappings live in configuration.
 
 ## Commands
 
@@ -14,7 +14,7 @@ The config defaults to `~/.config/plangraph/ci-runners.toml`; see `docs/operatio
 
 1. apt packages from `apt_packages` (default protobuf-compiler, libprotobuf-dev, git, curl, build-essential), waiting on the dpkg lock.
 2. Users `<user_prefix>1..N` with lingering, and `/etc/sudoers.d/ci-apt` granting each runner user exactly one root command with fixed arguments, `/usr/bin/apt-get -o DPkg::Lock::Timeout=600 install -y protobuf-compiler libprotobuf-dev` (no wildcard, no other apt invocation; the workflow's protoc fallback), checked with `visudo -cf` before it is installed.
-3. The Actions runner tarball (`[actions_runner]` url + sha256) downloaded once into `/var/cache/plangraph-runner`, verified, unpacked into each `~/runner`. The runners are not registered: they are single-use JIT runners (S2).
+3. The Actions runner tarball (`[actions_runner]` url + sha256) downloaded once into `/var/cache/plangraph-runner`, verified and unpacked into each `~/runner` for single-use JIT runners. Repository registration is a separate operation.
 4. The Python tool-cache seed (`[python_seed]` url + size + sha256) verified before `setup.sh` runs, `requirements_file` preinstalled, then the tree is root-owned and read-only. It is re-seeded when the pinned sha or the requirements file changes.
 5. Per user: a writable `~/hostedtoolcache` with a `Python` symlink to the seed, Playwright chromium (needs playwright in the requirements file), the `~/.cache/temporal-cli` symlink to the runner cache, and `~/run-one.sh`.
 6. Once: `playwright install-deps chromium`.
@@ -25,12 +25,53 @@ Plan and install print download URLs as host and path only. A tool-cache or temp
 
 A checksum or size mismatch refuses: a download is kept only when it matches the pin, and a cached file with another sha256 stops the plan.
 
+## Persistent repository registration
+
+D-7396 uses one dedicated, prepared Linux account per enrollment. Set `[repository_runner]` in the host's `ci-runners.toml` with the repository slug, the account's one-based `user_index`, and the approved label for that host (`plangraph-linux-dell` or `plangraph-linux-ws`). Keep the same mapping in `CI_QUEUE_CANARY_LABELS` and the deployment record. Reserve that account for the persistent listener.
+
+Run `runner plan`, `runner install`, then `runner check` before registering. Use the fleet account's authenticated GitHub CLI to obtain a repository registration token.
+
+```bash
+set -euo pipefail
+REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+plangraph runner plan --os linux --count 1 --config ci-runners.toml
+sudo plangraph runner install --os linux --count 1 --config ci-runners.toml
+sudo plangraph runner check --count 1 --config ci-runners.toml
+runner_token=$(mktemp)
+trap 'rm -f -- "$runner_token"' EXIT
+chmod 0600 "$runner_token"
+gh api --method POST "repos/$REPO/actions/runners/registration-token" --jq .token > "$runner_token"
+sudo plangraph runner register --token-file "$runner_token" --config ci-runners.toml
+```
+
+The registration command consumes the token file before reading the host configuration. It verifies the cached tarball and installs an enabled systemd service in the host system manager. GitHub's listener runs as the dedicated account under `~/repository-runner`, with its own `_work` and the prepared tool cache. The host must have `hidepid=2`. The token is passed only to GitHub's configuration process, with its output suppressed. The runner registers with its per-runner label alone, allowing the hosted canary to target it without making it eligible for generic legacy labels. A repeated registration can repair service startup for the same persisted identity. Use `systemctl status plangraph-runner-LABEL.service` and the authenticated runner inventory to diagnose startup.
+
+Use a repository removal token to stop the service and remove its registration. Before removing an admitted runner, turn off `CI_SELF_HOSTED` or drop its canary run ID and refresh the shared pool.
+
+```bash
+runner_token=$(mktemp)
+trap 'rm -f -- "$runner_token"' EXIT
+chmod 0600 "$runner_token"
+gh api --method POST "repos/$REPO/actions/runners/remove-token" --jq .token > "$runner_token"
+sudo plangraph runner unregister --token-file "$runner_token" --config ci-runners.toml
+```
+
+## Merge-queue canary and pool
+
+On protected `main`, dispatch `ci-queue-support.yml` with `operation=canary` and one slot from the JSON object in `CI_QUEUE_CANARY_LABELS`. The hosted resolver runs `plangraph runner canary-label SLOT` and supplies one scalar label to a job that checks the Linux listener and its user ID. Record its green workflow run ID in the JSON array `CI_QUEUE_CANARY_RUNS`. Begin with one enrollment and add the second only after a green merge-group run whose Rust replay job ran on the first.
+
+The `ci-queue-runner-admin` Actions environment must allow deployments from the `main` branch only. It contains the repository-scoped `CI_QUEUE_RUNNER_ADMIN_TOKEN` with Actions read, Administration write and Variables write permissions. The hosted refresh job runs `plangraph runner refresh-pool` every ten minutes and on `operation=refresh`. It joins the pinned successful canary attempt and job to the current runner's ID and label, then assigns `CI_QUEUE_POOL_LABEL` (a configurable scalar beginning `plangraph-queue-`). It revokes that label from ineligible registrations and writes the resulting IDs, canary job IDs, online flags and 15-minute validity window to `CI_QUEUE_LINUX_POOL`. A missing or offline qualified enrollment fails the supplemental refresh after publishing the updated pool state. Subscribe to failures for this workflow as the offline-runner alarm.
+
+Enable `CI_SELF_HOSTED=1` after the first refresh. Clear the stale `CI_LINUX_RUNNER_LABELS` setting before enabling the pilot so legacy Linux jobs stay hosted. Only the merge-group Rust replay job uses the pool. The comparison-base command `plangraph runner select-pool EVENT_FILE` resolves placement from the record and the exact same-repository candidate. Unverified queue membership, expired or invalid records, and an unavailable pool select `ubuntu-24.04`. GitHub's attempt jobs endpoint records which runner executed the job, when it was created and when it started and finished. Join those timestamps with the placement reason in the hosted selector log. If a runner vanishes after scheduling, revoke its eligibility and retry through the merge queue with a new selection.
+
 ## Config keys
 
 `user_prefix` (default `runner`), `count`, `home_base` (default `/home`), `temporal_test_address` (default `127.0.0.1:1`), `apt_packages`; `[actions_runner]` `version`, `url`, `sha256`; `[python_seed]` `version`, `url`, `size`, `sha256`, `requirements_file`, `tool_cache` (default `/opt/hostedtoolcache`).
 
+`[repository_runner]` `repository`, `user_index`, `label`.
+
 ## Not in S1 (slice S2)
 
 - Windows side: `.wslconfig`, distro import, `/etc/wsl.conf`, the supervisor and its logon start, and `--os windows`.
-- JIT config fetching, repository variables (`CI_SELF_HOSTED` and the label variables), the trial dispatch on a branch.
+- JIT config fetching and JIT trial dispatch on a branch.
 - The Settings panel in the app.
