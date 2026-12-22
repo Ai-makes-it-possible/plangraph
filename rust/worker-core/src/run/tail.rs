@@ -2,7 +2,6 @@
 pub const STDOUT_HEAD: usize = 16384;
 pub const STDOUT_TAIL: usize = 49152;
 pub const RECENT: usize = 4096;
-pub const OMITTED_OUTPUT: &str = "\n[... output truncated ...]\n";
 pub struct Keeper {
     head: Vec<u8>,
     tail: Vec<u8>,
@@ -55,10 +54,14 @@ impl Keeper {
             return String::from_utf8(bytes).unwrap();
         }
         format!(
-            "{}{OMITTED_OUTPUT}{}",
+            "{}\n[... output truncated ...]\n{}",
             complete(&self.head),
             complete(&self.tail)
         )
+    }
+    /// Return the complete UTF-8 prefix retained by this keeper.
+    pub(super) fn head(&self) -> &str {
+        complete(&self.head)
     }
     pub fn recent(&self, n: usize) -> String {
         complete(&self.tail[self.tail.len().saturating_sub(n)..]).to_owned()

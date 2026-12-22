@@ -12,6 +12,11 @@ pub const DEFAULT_DIFF_CAP: usize = 262_144;
 pub const CODEX_REVIEW_LEG: &str = "gpt-6.2-sol-medium";
 pub const CODEX_REVIEW_MODEL: &str = "gpt-6.2-sol";
 
+/// Identify the direct Codex Sol review leg.
+pub fn native_sol_review(leg: &Value) -> bool {
+    leg["harness"] == "codex" && leg["id"] == CODEX_REVIEW_LEG
+}
+
 /// Identify retired Antigravity Argon review legs by model name or route ID.
 pub fn retired_argon_review(name: &str) -> bool {
     let name = name

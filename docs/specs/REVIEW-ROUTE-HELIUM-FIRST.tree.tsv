@@ -18,6 +18,7 @@ rust/plangraph-cli/src/main.rs	read	yes	E1 E3 E4 E8	Existing contract
 rust/plangraph-cli/src/oversight/checks/sessions/local.rs	read	yes	E1 E2 E3	Slice 1
 rust/plangraph-cli/src/review_gate_join_tests.rs	read	yes	E1 E2 E3 E8	Existing contract
 rust/plangraph-cli/src/review_part_report.rs	read	yes	E1 E2 E3	Existing contract
+rust/plangraph-cli/tests/review_inspect_run.rs	read	yes	E9 E10	Slice 1
 rust/plangraph-cli/tests/review_support/mod.rs	read	yes	E1 E2 E3	Existing contract
 rust/test_support/build_host.rs	read	yes	E4 E8	Existing contract
 rust/test_support/python.rs	read	yes	E1 E2 E3	Existing contract
@@ -28,8 +29,11 @@ rust/worker-core/src/redact_tokens.rs	read	yes	E1 E2 E3 E6	Slice 1
 rust/worker-core/src/redact_wrapped.rs	read	yes	E1 E2 E3 E6	Slice 1
 rust/worker-core/src/review_part_client.rs	read	yes	E1 E2 E3	Existing contract
 rust/worker-core/src/review_run.rs	read	yes	E4 E8	Existing contract
+rust/worker-core/src/run/livelog.rs	read	yes	E9 E10	Slice 1
 rust/worker-core/src/run/monitor.rs	read	yes	E1 E2 E3	Slice 1
+rust/worker-core/src/run/review_quota.rs	read	yes	E9 E10	Slice 1
 rust/worker-core/src/worktree/detached.rs	read	yes	E1 E2 E3	Existing contract
+src/plangraph/keeper/evidence_spawner.py	read	yes	E9 E10	Slice 1
 src/plangraph/keeper/store_review.py	read	yes	E1 E2 E3	Existing contract
 src/plangraph/keeper/store_runs.py	read	yes	E1 E2 E3	Existing contract
 src/plangraph/keeper/store_support.py	read	yes	E4 E8	Existing contract
@@ -68,12 +72,12 @@ capabilities.toml	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
 catalog/ai-registry.json	write	yes	E1 E4	Slice 1
 changelog.d/REVIEW-ROUTE-HELIUM-FIRST.md	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
 deploy/systemd/plangraph-review-probe.service	write	yes	E6	Slice 1
+docs-map.d/06ca393854c970a0157054e4278f8764fba5c3479f9720f21827b4636ef43ee6.map	write	yes	E9 E10	Slice 1
 docs-map.d/08831c3f250d44d88ca2d3f2106021506e2ddafc962147c18c63f8914c341cfb.map	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
 docs-map.d/244e8d6ac4d7ad1e947f9d40fe04d9134618734798e305e6a75ba2806b7e7a7e.map	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
 docs-map.d/54d7f70570845f1f0ab30730260cab9a903aac7741b4b3eae0e0f58f191838ff.map	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
 docs-map.d/578ec13f37e44e6152d2bca15095329a29012d798660cbcdc3beb196020c9375.map	write	yes	E1 E2 E3	Slice 1
 docs-map.d/743a1102059bc9c7b3b7ffaa0d8fa457f81405582a03f05171d5b35ac25b4632.map	write	yes	E1 E3 E4 E8	Review contract
-docs-map.d/b7910a11609bd1cbc21ffd3ace62eb9ff401fa0f75f493b832f4c8c972bc50e0.map	write	yes	E1 E2 E3	Slice 1
 docs-map.d/d61c617fdbbf10349a9a1a24201564f65614b56d32b93bd89e2c02462f39a91c.map	write	yes	E1 E2 E3	Slice 1
 docs/KEEPER.md	write	yes	E1 E2 E3 E7	Slice 1
 docs/REVIEW-METHOD.md	write	yes	E1 E2 E3 E4 E5 E6 E7	Slice 1
@@ -145,17 +149,19 @@ rust/plangraph-cli/tests/review_cmd.rs	write	yes	E1 E2 E3	Slice 1
 rust/plangraph-cli/tests/review_cmd/native_muse.rs	write	yes	E3 E8	Review transport fixture
 rust/plangraph-cli/tests/review_cmd_paths.rs	write	yes	E1 E3 E4 E8	Review contract
 rust/plangraph-cli/tests/review_part.rs	write	yes	E1 E2 E3	Slice 1
+rust/plangraph-cli/tests/review_seat_compat.rs	write	yes	E9 E10	Slice 1
 rust/plangraph-cli/tests/routing_policy.rs	write	yes	E1 E2 E3	Slice 1
 rust/worker-core/src/redact.rs	write	yes	E1 E2 E3 E6	Slice 1
-rust/worker-core/src/redact_diagnostics.rs	write	yes	E1 E2 E3 E6	Slice 1
 rust/worker-core/src/review_part_acceptance.rs	write	yes	E1 E2 E3 E10	Slice 1
 rust/worker-core/src/review_part_acceptance_tests.rs	write	yes	E1 E2 E3 E10	Slice 1
 rust/worker-core/src/review_part_receipt.rs	write	yes	E1 E2 E3 E10	Slice 1
 rust/worker-core/src/review_split.rs	write	yes	E1 E2 E3	Slice 1
 rust/worker-core/src/review_text.rs	write	yes	E10	Slice 1
+rust/worker-core/src/review_text_tests.rs	write	yes	E9 E10	Slice 1
+rust/worker-core/src/run/capture.rs	write	yes	E9 E10	Slice 1
+rust/worker-core/src/run/finalize.rs	write	yes	E9 E10	Slice 1
 rust/worker-core/src/run/tail.rs	write	yes	E10	Slice 1
 src/plangraph/config/spawner-review-order.json	write	yes	E1 E2 E3	Slice 1
-src/plangraph/keeper/coverage.py	write	yes	E1 E2 E3 E9	Slice 1
 src/plangraph/keeper/store_waiver.py	write	yes	E1 E2 E3	Slice 1
 src/plangraph/planner/legs.py	write	yes	E1 E2 E3	Slice 1
 src/plangraph/planner/routing.py	write	yes	E1 E2 E3	Slice 1

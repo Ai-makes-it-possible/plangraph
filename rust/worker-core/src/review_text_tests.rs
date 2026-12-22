@@ -100,6 +100,19 @@ fn muse_review_uses_only_the_completed_terminal_message() {
     assert_eq!(render_review(&record, &format!("{answer}\n{failed}")), None);
 }
 
+/// The Codex session comes from its startup header, never the user or model text.
+#[test]
+fn codex_session_id_comes_only_from_the_startup_header() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    let header = format!("OpenAI Codex v1\n--------\nsession id: {id}\n--------\n");
+    assert_eq!(
+        codex_session_id(&format!("{header}user\nsession id: invalid\n")).as_deref(),
+        Some(id)
+    );
+    assert!(codex_session_id(&format!("OpenAI Codex v1\nuser\nsession id: {id}\n")).is_none());
+    assert!(codex_session_id(&format!("{header}session id: {id}\n")).is_none());
+}
+
 /// A complete answer following the gap can count. Any gap after it clears the verdict.
 #[test]
 fn opencode_review_recovers_after_redacted_tool_frames() {

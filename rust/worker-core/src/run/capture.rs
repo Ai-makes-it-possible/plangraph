@@ -138,7 +138,7 @@ impl Capture {
             state: Mutex::new(State {
                 inputs: [
                     input(Keeper::new(STDOUT_HEAD, STDOUT_TAIL)),
-                    input(Keeper::new(0, RECENT)),
+                    input(Keeper::new(RECENT, RECENT)),
                 ],
                 scrubber: cfg.scrubber,
                 log: cfg.live_log.map(|p| LiveLog::new(p, cfg.live_cfg)),
@@ -193,6 +193,16 @@ impl Capture {
             stderr_final: s.inputs[1].keeper.recent(RECENT),
             last_activity_ts: s.ts,
             seq: s.seq,
+        }
+    }
+    /// Read the startup header even when later diagnostics displaced it from the tail.
+    pub(super) fn codex_session_id(&self) -> Option<String> {
+        let s = self.state.lock().unwrap();
+        let stdout = crate::review_text::codex_session_id(s.inputs[0].keeper.head());
+        let stderr = crate::review_text::codex_session_id(s.inputs[1].keeper.head());
+        match (stderr, stdout) {
+            (Some(stderr), Some(stdout)) if stderr != stdout => None,
+            (stderr, stdout) => stderr.or(stdout),
         }
     }
     pub fn take_events(&self) -> Vec<Value> {

@@ -60,6 +60,15 @@ pub fn finish(
 ) -> Option<RunSpec> {
     if let Some(c) = capture {
         output(record, c, true);
+        if record.get("role").and_then(Value::as_str) == Some("review")
+            && record
+                .get("attempts")
+                .and_then(Value::as_array)
+                .and_then(|attempts| attempts.last())
+                .is_some_and(|attempt| crate::review_split::native_sol_review(&attempt["leg"]))
+        {
+            record.set("codex_session_id", json!(c.codex_session_id()));
+        }
     }
     let mut code = code;
     let wall_timeout = record.get("review_timeout").is_some_and(Value::is_object);

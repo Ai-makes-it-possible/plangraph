@@ -74,10 +74,6 @@ pub fn redact(text: &str) -> String {
     redact_inner(text, Mode::Full, &BTreeSet::new())
 }
 
-#[path = "redact_diagnostics.rs"]
-mod diagnostics;
-pub use diagnostics::forward_diagnostics;
-
 /// Replace secret-shaped text while preserving exact word-boundary 40-hex shas in `allow_shas`.
 /// Entries that are not exactly 40 hex digits are ignored, so no word can be allowlisted.
 pub fn redact_with_allowlist(text: &str, allow_shas: &BTreeSet<String>) -> String {
@@ -316,18 +312,6 @@ AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         // The line between the two blocks survives; each block is one line now.
         assert_eq!(out.lines().count(), 3, "{out}");
         assert!(out.contains("\nmid\n"), "{out}");
-    }
-
-    #[test]
-    fn forwards_diagnostics_and_hides_multiline_credentials() {
-        let mut output = Vec::new();
-        let bearer = "Authorization: Bearer\n  example-credential-bytes diagnostic continues";
-        let text = format!("starting probe\n{FAKE_PEM}\n{bearer}\nprobe complete\n");
-        forward_diagnostics(text.as_bytes(), &mut output).unwrap();
-        assert_eq!(
-            String::from_utf8(output).unwrap(),
-            "starting probe\n[REDACTED]\nAuthorization: Bearer\n diagnostic continues\nprobe complete\n"
-        );
     }
 
     #[test]

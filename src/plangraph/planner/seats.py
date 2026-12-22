@@ -122,7 +122,7 @@ def pick_seats(ordered, writer_families, *, high):
     seats, families = [], []
     for leg in ordered:
         fam = seat_family(leg.family)
-        if fam in families or (writers and all(fam == w for w in writers)) or (high and writers and uncovered(writers, [fam], need=need, sensitive=high)):
+        if fam in families or (writers and uncovered(writers, [fam], need=need, sensitive=high) == writers):
             continue
         seats.append(leg)
         families.append(fam)

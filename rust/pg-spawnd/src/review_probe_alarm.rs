@@ -3,7 +3,7 @@ use pg_worker_core::run::{finalize::now, record_io::atomic_write_private};
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{self, BufReader, Write},
+    io::{self, Write},
     path::Path,
     process::Stdio,
 };
@@ -23,26 +23,16 @@ pub(crate) fn execute(args: &[std::ffi::OsString], out: &mut dyn Write) -> Resul
     }
     let state = Path::new(state);
     // systemd bounds the sweep. Scrub all diagnostics before publishing them.
-    let mut child = crate::adapter::command(false)
+    let result = crate::adapter::command(false)
         .map_err(|error| error.into_error_data().message.into_owned())?
         .arg("--state")
         .arg(state)
         .args(["probe", "--all-reviewers", "--timeout", "120", "--json"])
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .output()
         .map_err(|error| error.to_string())?;
-    let stderr = child.stderr.take().expect("piped probe diagnostics");
-    let result = std::thread::scope(|scope| {
-        let journal = scope.spawn(move || {
-            pg_worker_core::redact::forward_diagnostics(BufReader::new(stderr), io::stderr().lock())
-        });
-        let result = child.wait_with_output();
-        journal.join().expect("probe diagnostic thread")?;
-        result
-    })
-    .map_err(|error| error.to_string())?;
+    write_diagnostics(&result.stderr, &mut io::stderr().lock())
+        .map_err(|error| error.to_string())?;
     let probe = serde_json::from_slice(&result.stdout).unwrap_or(Value::Null);
     let timestamp = now();
     let records = crate::records::run_record_paths(state)
@@ -54,6 +44,12 @@ pub(crate) fn execute(args: &[std::ffi::OsString], out: &mut dyn Write) -> Resul
         eprintln!("ALERT {alert}");
     }
     Ok(result.status.code().unwrap_or(1))
+}
+
+/// Redact the complete diagnostic stream so credential continuations stay joined.
+fn write_diagnostics(stderr: &[u8], out: &mut dyn Write) -> io::Result<()> {
+    let text = String::from_utf8_lossy(stderr);
+    out.write_all(pg_worker_core::redact::redact(&text).as_bytes())
 }
 
 /// Count non-preview review records started within the trailing day.

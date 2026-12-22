@@ -155,19 +155,6 @@ pub fn record_answer(record: &Value) -> Option<String> {
         return crate::muse::answer(raw);
     }
     if raw.trim_start().starts_with('{') {
-        if review_leg(record)["harness"] == "codex" {
-            let tail =
-                raw.rsplit_once(crate::run::tail::OMITTED_OUTPUT)
-                    .map_or(raw, |(_, tail)| {
-                        if let Some((first, rest)) = tail.split_once('\n') {
-                            if serde_json::from_str::<Value>(first).is_err() {
-                                return rest;
-                            }
-                        }
-                        tail
-                    });
-            return codex_json(tail);
-        }
         extract_review_text_from_live_log(raw)
     } else {
         Some(raw.to_owned())
@@ -191,12 +178,13 @@ pub fn review_leg(record: &Value) -> &Value {
 /// Render the archived log according to the completed run's actual harness.
 pub fn render_review(record: &Value, log: &str) -> Option<String> {
     match review_leg(record)["harness"].as_str() {
-        Some("codex") => codex_json(log).or_else(|| codex_terminal(log)),
+        Some("codex") => codex_terminal(log).or_else(|| codex_json(log)),
         Some("muse") => crate::muse::answer(log),
         harness => extract(log, harness),
     }
 }
 
+/// Read historical Codex archives produced in JSON mode.
 fn codex_json(log: &str) -> Option<String> {
     let mut answer = None;
     let mut completed = None;
@@ -215,6 +203,26 @@ fn codex_json(log: &str) -> Option<String> {
         }
     }
     completed
+}
+
+/// Read the unique session identifier from the Codex exec startup header.
+pub(crate) fn codex_session_id(prefix: &str) -> Option<String> {
+    let text = crate::run::activity::strip_ansi(prefix);
+    let mut ids = text
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| !line.starts_with("OpenAI Codex "))
+        .skip(1)
+        .take_while(|line| !matches!(*line, "user" | "codex" | "exec" | "tokens used"))
+        .filter_map(|line| line.strip_prefix("session id:").map(str::trim));
+    let id = ids.next()?;
+    (ids.next().is_none()
+        && id.len() == 36
+        && id.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        }))
+    .then(|| id.to_owned())
 }
 
 fn codex_terminal(log: &str) -> Option<String> {

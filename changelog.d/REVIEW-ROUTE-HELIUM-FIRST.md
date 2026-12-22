@@ -1,3 +1,4 @@
 Prefer direct Claude Sonnet 5.6 high for independent reviews and GPT-6.2 Sol medium when Claude wrote the head. Use one outside reviewer family for ordinary reviews unless the card requests a pair. Preserve the Keeper's sensitive-card gates. Raise deduplicated alarms when scheduled review sweeps or recent review launches are all refused.
 Launch file-only Sonnet reviews in an exact-head detached checkout and deliver sustained routing alerts through the watchdog outbox.
 Witness native Sol reviews from their Codex sessions and advance to another family when a witness is unavailable. Select an eligible seat for sensitive cards and exclude queued runs from refusal alarms.
+Keep native Sol verdicts in plain text for Keeper, retain mixed-writer coverage, and redact complete probe diagnostics before journaling.

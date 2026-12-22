@@ -1,6 +1,6 @@
 //! A bounded or refused review attempt may move to another eligible seat.
 use crate::{launch::LaunchAdapter, placement::Args, runs};
-use pg_worker_core::review_text::{answer_verdict, record_answer};
+use pg_worker_core::review_text::{answer_verdict, record_answer, review_leg};
 use pg_worker_core::run::{
     record::{new_job_id, RunRecord, Status},
     supervise::{FinishHook, RunSpec},
@@ -212,7 +212,7 @@ fn harness_start_failed(record: &RunRecord, status: Status) -> bool {
 }
 
 fn weak_acceptance(record: &RunRecord) -> bool {
-    use pg_worker_core::review_split::{has_files_read, SeatVerdict};
+    use pg_worker_core::review_split::{has_files_read, native_sol_review, SeatVerdict};
     let Some(state) = record
         .path()
         .parent()
@@ -222,9 +222,12 @@ fn weak_acceptance(record: &RunRecord) -> bool {
         return false;
     };
     let value = record.to_value();
-    crate::review_artifacts::review_text(state, &value).is_ok_and(|text| {
-        answer_verdict(&value, &text) == Some(SeatVerdict::Pass) && !has_files_read(&text)
-    })
+    let text = if native_sol_review(review_leg(&value)) {
+        crate::review_health::answer(state, &value)
+    } else {
+        crate::review_artifacts::review_text(state, &value).unwrap_or_default()
+    };
+    answer_verdict(&value, &text) == Some(SeatVerdict::Pass) && !has_files_read(&text)
 }
 
 /// Reuse the active seat reservation for a bounded same-leg transport retry.
@@ -521,7 +524,7 @@ fn advance(
         &allow_shas,
     )?;
     let gateway = crate::gateway_witness::prepare(&mut launch, &leg, run_id, &job_id);
-    let codex = crate::codex_review_witness::Attempt::prepare(&mut launch, &leg, &job_id, &value);
+    let codex = crate::codex_review_witness::Attempt::prepare(&launch, &leg, &job_id, &value);
     let log = record.path().with_file_name("live.log");
     let archive = record
         .path()
@@ -549,6 +552,7 @@ fn advance(
         "exit_code",
         "request_side_model",
         "witness_kind",
+        "codex_session_id",
         "codex_session_witness",
         "served_model_mismatch",
         "verdict",

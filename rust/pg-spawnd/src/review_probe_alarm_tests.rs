@@ -1,5 +1,24 @@
 use super::*;
 
+/// Journal output redacts credential fragments that span more than one line.
+#[test]
+fn review_probe_diagnostics_use_whole_text_redaction() {
+    let stderr = concat!(
+        "starting probe\nAuthorization: Bearer\nsk-abcdefgh\nijklmnop\n",
+        "quota status\nghp_abcdefgh\nijklmnopqrstuvwxyz0123 rejected by server\n",
+        "quoted \"sk-abc\ndef\",\nfinished probe\n",
+    );
+    let mut journal = Vec::new();
+    write_diagnostics(stderr.as_bytes(), &mut journal).unwrap();
+    let journal = String::from_utf8(journal).unwrap();
+    for hidden in ["ijklmnop", "ijklmnopqrstuvwxyz0123", "def\""] {
+        assert!(!journal.contains(hidden));
+    }
+    assert!(journal.contains("starting probe"));
+    assert!(journal.contains("rejected by server"));
+    assert!(journal.contains("finished probe"));
+}
+
 /// A complete outage must repeat four times, with one notification until recovery.
 #[test]
 fn review_probe_alarm_counts_full_consecutive_sweeps() {

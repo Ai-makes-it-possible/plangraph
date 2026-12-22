@@ -243,12 +243,12 @@ impl Runs {
                 base["review_requested_effort"] = args["card"]["effort"].clone();
             }
             let diff = &args["card"]["diff_ref"];
-            let codex = crate::codex_review_witness::native_sol(leg)
+            let codex = pg_worker_core::review_split::native_sol_review(leg)
                 || plan["legs"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .any(crate::codex_review_witness::native_sol);
+                    .any(pg_worker_core::review_split::native_sol_review);
             if base["head_sha"].is_null() && (effort_decision.is_some() || codex) {
                 if let Some(head) = diff
                     .get("head_sha")
@@ -320,7 +320,7 @@ impl Runs {
         } else {
             crate::gateway_witness::prepare(&mut launch, leg, run_id, job_id)
         };
-        let codex = crate::codex_review_witness::Attempt::prepare(&mut launch, leg, job_id, &base);
+        let codex = crate::codex_review_witness::Attempt::prepare(&launch, leg, job_id, &base);
         if let Some(warnings) = launch.warnings {
             base["warnings"] = json!(warnings);
         }
