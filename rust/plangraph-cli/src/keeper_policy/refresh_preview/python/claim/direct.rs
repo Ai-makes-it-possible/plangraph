@@ -9,9 +9,13 @@ use super::super::{batch::invoke, Object, Python, Raw, Result};
 impl Python {
     /// Read trailers and reverts without resolving a merge for every matching commit.
     pub(in super::super) fn trailer_candidates(&self) -> Result<Object<'_>> {
-        let original = self
-            .module("plangraph.keeper.context_sources")?
-            .attr("plan_item_commits")?;
+        let sources = self.module("plangraph.keeper.context_sources")?;
+        // The daemon's recorder keeps the Python function here; its own stand-in has no code.
+        let saved = sources.attr_or_none("_plan_item_commits")?;
+        let original = match saved.truth()? {
+            true => saved,
+            false => sources.attr("plan_item_commits")?,
+        };
         let globals = original.attr("__globals__")?.method("copy", &[])?;
         let none = self.module("builtins")?.attr("None")?;
         put(self, &globals, "_merge_of", &self.select_page(&none)?)?;

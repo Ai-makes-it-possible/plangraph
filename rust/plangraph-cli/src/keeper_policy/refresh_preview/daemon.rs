@@ -38,8 +38,22 @@ struct Request {
     since: BTreeMap<String, String>,
 }
 
+/// The replacements in place before `daemon.run` starts the listener, ahead of `ready`.
+pub(super) fn before_listening(py: &Python) -> Result<()> {
+    py.bind_claim_landings()?;
+    py.bind_unlocked_reads()
+}
+
 /// Start the installed Keeper daemon with the regular config, locks, and authentication.
 pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
+    serve_through(args, |_, ready| Ok(ready))
+}
+
+/// The whole start of `serve`, with the `ready` hook passed through `hook`.
+pub(super) fn serve_through(
+    args: &[String],
+    hook: impl for<'py> FnOnce(&'py Python, Object<'py>) -> Result<Object<'py>>,
+) -> i32 {
     let result = (|| {
         let mut settings = BTreeMap::new();
         let (pairs, remainder) = args.as_chunks::<2>();
@@ -69,12 +83,12 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
         let executable = installation::interpreter(&options)?;
         let py = Python::new(&installation::shared_library(&executable)?, &executable)?;
         installation::validate_prefix(&py, &py.module("sys")?, &executable)?;
-        py.bind_claim_landings()?;
+        before_listening(&py)?;
         let config = py.module("plangraph.keeper.config")?.method(
             "load_config",
             &[&py.text(&settings.config.to_string_lossy())?],
         )?;
-        let ready = py.daemon_ready(&py.json(&settings)?)?;
+        let ready = hook(&py, py.daemon_ready(&py.json(&settings)?)?)?;
         let result = py
             .module("plangraph.keeper.daemon")?
             .attr("run")?

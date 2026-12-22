@@ -1,7 +1,20 @@
 //! Run embedded Keeper tests in an isolated interpreter.
+#[path = "../../../../../test_support/keeper_postgres.rs"]
+pub(in crate::keeper_policy::refresh_preview) mod keeper_postgres;
+
 use crate::keeper_policy::refresh_preview::{shared_library, Python};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Run Git in an isolated fixture checkout and return its trimmed output.
+pub(in crate::keeper_policy::refresh_preview) fn git(repo: &Path, args: &[&str]) -> String {
+    let output = pg_worker_core::git_test_support::command(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
 
 /// Run an embedded-interpreter test by its defining module and name.
 pub(in crate::keeper_policy::refresh_preview) fn interpreter_for(

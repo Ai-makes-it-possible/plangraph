@@ -12,6 +12,67 @@ path takes the shared request lock briefly for each read on the writer's connect
 With request timing enabled and valid clock samples, a completed authenticated poll
 emits one `request_timing` record with `verb=messages` and the authenticated principal.
 
+## Write requests read before they lock
+
+A write request runs its git, gh and helper reads, its fetches and its
+decisions, Forgejo and semaphore reads with the request lock free. The daemon
+records them per request, from before it listens. A read that would start under
+the lock ends the attempt (its transaction rolls back), runs with the lock free,
+and the whole verb runs again. So every check still happens in one hold, and a
+failed call refuses with its usual code and text. A call the verb already makes
+outside the lock runs as before; only a fetch, the decisions reader and the
+fetching git readers are recorded there too, so that a repeat does not fetch
+again.
+
+These still hold the lock while they run:
+
+- `phase_finish`: the whole verb, including its push, pull request and merge.
+  Its repository lock covers the landing and the evidence attachment.
+- `answer_question` and `resignal_question`: the Temporal signal.
+- `close_merged_auto`: each item's transaction re-reads the default tip with
+  `git rev-parse`. Its refresh control (body `refresh`) runs its own unlocked
+  pass and is not recorded.
+
+Within one request:
+
+- A recorded answer goes only to the identical call, once per repeat: the same
+  program or reader, arguments, folder, environment, input and Python call
+  stack. Only the time limit is left out (the merged-default-ref helper carries
+  it inside its input). `commit_exists`, `is_ancestor`, `merge_commit_of`,
+  `trailers` and `writer_trailers` of the git adapter, `plan_item_commits`, the
+  writers of an item's landed commits, a Forgejo read and a semaphore read each
+  count as one call.
+- A fetch that runs drops the older answers read from its repository, worktrees
+  included, and they are read again, those of a reader that fetched too. Only the
+  fetch itself is kept and is not run again. An answer whose repository cannot be
+  told is dropped by every fetch.
+- The decisions reader reads its document once for the request, itself, within
+  `go_row_read_timeout_s`, at the commit `origin/main` names after its own
+  fetch. The text carries that ref and commit. A read the request has to repeat
+  is of the same commit, whatever has been fetched since.
+- The git adapter's fetch cooldown is unchanged. `commit_exists`, `is_ancestor`
+  and `plan_item_commits` of one repository take turns, so one that meets another
+  request's fetch waits for it.
+- After a repeat, a key of the request whose epoch or state moved since the
+  first attempt is refused `conflict: <key> changed under the transaction`;
+  send the request again. Claims keep their own refusals.
+- Each new call costs one repeat. A request that needs more than 1024 of them, or
+  whose deferred reads together take longer than `claim_preflight_s` (default 30
+  seconds), is answered `conflict: keeper database is busy` and commits nothing.
+  Sending a request that needs as much again gets the same answer: split it (a
+  close batch of many items, for one) or raise `claim_preflight_s`. A process a
+  deferred read starts, with `Popen` too, gets at most the time that is left.
+  The ref-refresh helper gets that limit in its input, so its Git ends with it;
+  the helper may take 5 seconds longer to report.
+- `claim_preflight_s` (30 s) is shorter than `go_row_read_timeout_s` (130 s), so
+  a decisions read longer than the former is answered busy.
+- A read after the request committed gives the lock back where it stands; inside
+  a transaction opened since, it is answered busy.
+- A database lost during a repeat is answered 503 and stops the daemon, as
+  elsewhere.
+- `keeper: unlocked_reads verb=V attempts=N` records a repeated request,
+  `retry_after=N read_s=S` in place of `attempts` one that was asked to retry.
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
