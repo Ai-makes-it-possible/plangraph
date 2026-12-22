@@ -33,14 +33,15 @@ export function parseRef(text: string, project: string): Ref {
   return { kind: "other", text }
 }
 
-/** What running text names: `pr:` and `doc:` forms, keys of known items, `D-<n>` and `#<n>`. */
+/** What running text names: `item:`, `pr:` and `doc:` forms, keys of known items, `D-<n>` and `#<n>`. */
 const NAMED =
-  /(?<![\w./-])(?:pr|doc):[^\s,;()<>"'`]*[\w]|(?<![\w:./-])[a-z0-9][a-z0-9._-]*:[A-Za-z0-9][\w-]*(?:\.[\w-]+)*|(?<![\w-])D-\d+(?![\w-])|(?<![\w&/#-])#\d+(?![\w-])/g
+  /(?<![\w./-])(?:item|pr|doc):[^\s,;()<>"'`]*[\w]|(?<![\w:./-])[a-z0-9][a-z0-9._-]*:[A-Za-z0-9][\w-]*(?:\.[\w-]+)*|(?<![\w-])D-\d+(?![\w-])|(?<![\w&/#-])#\d+(?![\w-])/g
 
 export function namedRefs(text: string, project: string, isItem: (key: string) => boolean): Ref[] {
-  const found = (text.replace(/\bitem:(?=\S)/g, "item: ").match(NAMED) ?? [])
+  // A bare key counts only when it is one; after `item:` it is meant as a reference, as in a `Ref:` line.
+  const found = (text.match(NAMED) ?? [])
     .map((name) => parseRef(name, project))
-    .filter((ref) => ref.kind !== "other" && (ref.kind !== "item" || isItem(ref.key)))
+    .filter((ref) => ref.kind !== "other" && (ref.kind !== "item" || ref.text.startsWith("item:") || isItem(ref.key)))
   return [...new Map(found.map((ref) => [JSON.stringify({ ...ref, text: "" }), ref])).values()]
 }
 

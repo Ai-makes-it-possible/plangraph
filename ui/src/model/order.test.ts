@@ -53,3 +53,10 @@ describe("the order of the projects", () => {
     expect(step(full, shown, "alpha", 1)).toEqual(["quiet", "beta", "alpha", "gamma"])
   })
 })
+
+test("projects that a saved order does not name follow by the name shown", () => {
+  const named = readGroups({ schema: 1, groups: [], projects: [{ project: "alpha", name: "Zinc yard" }, { project: "gamma", name: "Anchor" }] })
+  const listed = orderRows(projectRows(items, named), ["delta"], named).map((r) => r.name)
+  expect(listed).toEqual(["delta", "gamma", "beta", "done-long-ago", "quiet", "alpha"])
+  expect(fullOrder(items, named, saved(["delta"]))).toEqual(listed)
+})
