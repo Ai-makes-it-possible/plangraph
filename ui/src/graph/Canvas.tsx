@@ -22,6 +22,7 @@ import {
   useState,
   type ComponentType,
   type KeyboardEvent,
+  type PointerEvent,
   type Ref,
   type RefObject,
 } from "react"
@@ -146,6 +147,9 @@ function Flow(props: CanvasProps) {
   const connected = useMemo(() => {
     if (active === null) return null
     const ids = new Set([active, ...shown.flatMap((l) => [l.source, l.target])])
+    // An open group shows what it holds.
+    const opened = nodes.find((n) => n.id === active && n.type === "area")
+    if (opened) for (const n of nodes) if (inside(n.rect, opened.rect)) ids.add(n.id)
     // An area stays clear while a box inside it is connected.
     for (const area of nodes.filter((n) => n.type === "area")) {
       if (nodes.some((n) => ids.has(n.id) && inside(n.rect, area.rect))) ids.add(area.id)
@@ -253,6 +257,18 @@ function Flow(props: CanvasProps) {
 
   const boxOfEvent = (target: EventTarget) => (target as HTMLElement).closest("[data-box]")?.getAttribute("data-box") ?? null
 
+  // Where the pointer was at its last event: a box that slides under a resting pointer sends one too.
+  const pointer = useRef("")
+  const onPointer = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") return
+    const at = `${event.screenX},${event.screenY}`
+    const moved = at !== pointer.current
+    pointer.current = at
+    const box = boxOfEvent(event.target)
+    // A resting pointer picks nothing; it only loses the box that has moved away from under it.
+    setHover((held) => (moved || box === held ? box : null))
+  }
+
   return (
     <div
       ref={root}
@@ -266,7 +282,8 @@ function Flow(props: CanvasProps) {
       data-open={open?.join(",")}
       className="relative size-full"
       onKeyDown={onKeyDown}
-      onPointerOver={(e) => e.pointerType === "mouse" && setHover(boxOfEvent(e.target))}
+      onPointerOver={onPointer}
+      onPointerMove={onPointer}
       onPointerLeave={() => setHover(null)}
       onFocus={(e) => {
         const box = e.target.matches(":focus-visible") ? boxOfEvent(e.target) : null

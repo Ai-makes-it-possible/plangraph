@@ -267,3 +267,36 @@ test("only the last pictures are kept: the first of 22 is laid out again", async
   await visit(0)
   expect([await scenes(), await graphs()]).toEqual([2, 2])
 })
+
+/** The phases of one group that are faded. */
+const faded = (page: Page, group: number) => page.locator(`.box-dim [data-box^="p:G${group}P"]`)
+
+test("a box that slides under a resting pointer does not fade the group just opened", async ({ app, page }) => {
+  test.skip(phone(page), "a finger does not rest over the page")
+  app.files = chained(["g0", "g1", "g2", "g3", "g4", "g5"], 3)
+  // Which of the two brings another box under the pointer depends on the size of the window.
+  for (const group of [2, 3]) {
+    await page.goto("about:blank")
+    await graph(app, page, `${PROJECT}?open=g0`)
+    await page.waitForTimeout(350)
+    const card = (await page.locator(`[data-box="g:g${group}"]`).boundingBox())!
+    const size = page.viewportSize()!
+    await page.mouse.click(Math.min(size.width - 10, card.x + card.width / 2), Math.min(size.height - 10, card.y + card.height / 2))
+    await painted(page)
+    await expect(page.locator(`[data-testid="phase-node"][data-phase^="G${group}P"]`)).toHaveCount(3)
+    await page.waitForTimeout(600)
+    await expect(faded(page, group)).toHaveCount(0)
+  }
+})
+
+test("a group opened by keyboard keeps its own boxes clear", async ({ app, page }) => {
+  app.files = chained(["g0", "g1", "g2", "g3", "g4", "g5"], 3)
+  await graph(app, page, `${PROJECT}?open=g0`)
+  await page.locator('[data-box="g:g2"]').focus()
+  await page.keyboard.press("Enter")
+  await painted(page)
+  await expect(page.locator('[data-testid="phase-node"][data-phase^="G2P"]')).toHaveCount(3)
+  await expect(page.locator('[data-box="g:g2"]')).toBeFocused()
+  await page.waitForTimeout(600)
+  await expect(faded(page, 2)).toHaveCount(0)
+})
