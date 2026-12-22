@@ -107,6 +107,7 @@ mod lane_order;
 mod lane_probe;
 mod lane_proof;
 mod lane_remote;
+mod lane_report;
 mod lane_scope;
 pub mod main_gh;
 #[cfg(test)]

@@ -123,28 +123,89 @@ fn a_sha256_repository_is_refused_before_anything_is_listed() {
     assert!(out.stdout.is_empty(), "{out:?}");
 }
 
+/// The exit code, stdout and stderr of an apply run.
+fn apply(f: &Fixture, extra: &[&str]) -> (Option<i32>, String, String) {
+    let out = f
+        .cleanup_command(&["--apply"])
+        .args(extra)
+        .output()
+        .unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn journal(f: &Fixture) -> std::path::PathBuf {
+    f.root.path().join(".local/state/plangraph/cleanup.ndjson")
+}
+
+/// A hook of the bare remote that leaves a directory where the run writes `file` next.
+fn block_in_remote(f: &Fixture, hook: &str, file: &Path, exit: i32) {
+    let file = file.to_str().unwrap();
+    let bare = f.work.parent().unwrap().join("fixture/origin.git");
+    write_script(
+        &bare.join("hooks"),
+        hook,
+        &format!("#!/bin/sh\nrm -f '{file}'\nmkdir -p '{file}'\nexit {exit}\n"),
+    );
+}
+
 #[test]
-fn a_failed_save_after_a_delete_never_hides_the_deletion() {
-    for (saved, journal) in [("state/lane-attempts.json", false), ("cleanup", true)] {
+fn every_exit_two_after_a_delete_names_the_restore_in_the_first_error_line() {
+    for failing in ["journal", "retry order", "probes"] {
         let f = finished(&["a"]);
-        let target = if journal {
-            f.root.path().join(".local/state/plangraph/cleanup.ndjson")
-        } else {
-            f.state.join("lane-attempts.json")
-        };
-        let target = target.to_str().unwrap();
-        // The remote has deleted the branch by now: the file the run writes next cannot be written.
-        let bare = f.work.parent().unwrap().join("fixture/origin.git");
-        write_script(
-            &bare.join("hooks"),
-            "post-receive",
-            &format!("#!/bin/sh\nrm -f '{target}'\nmkdir -p '{target}'\n"),
-        );
+        let tip = git(&f.work, &["rev-parse", "a"]);
+        let mut extra: &[&str] = &[];
+        match failing {
+            "journal" => block_in_remote(&f, "post-receive", &journal(&f), 0),
+            "retry order" => {
+                let order = f.state.join("lane-attempts.json");
+                block_in_remote(&f, "post-receive", &order, 0);
+            }
+            _ => {
+                fs::create_dir_all(&f.state).unwrap();
+                fs::write(f.state.join("probe-prs.jsonl"), "not a record\n").unwrap();
+                extra = &["--close-probes"];
+            }
+        }
         f.hook_on(true);
-        let (code, text) = f.cleanup(&["--apply"]);
-        assert_eq!(code, 2, "{saved}: {text}");
-        assert!(!has(&f, "a"), "{saved}: {text}");
-        assert!(text.contains("merged deleted restore="), "{saved}: {text}");
+        let (code, out, err) = apply(&f, extra);
+        assert_eq!(code, Some(2), "{failing}: {out}{err}");
+        assert!(!has(&f, "a"), "{failing}: {out}{err}");
+        assert!(out.contains("merged deleted restore="), "{failing}: {out}");
+        let first = err.lines().next().unwrap_or_default();
+        assert!(
+            first.starts_with(&format!("restore: refs/heads/a {tip} (git -C ")),
+            "{failing}: {err}"
+        );
+        let spec = format!("push 'origin' 'refs/plangraph/restore/{tip}:refs/heads/a')");
+        assert!(first.ends_with(&spec), "{failing}: {err}");
+    }
+}
+
+/// The retry order is saved, the journal is not: exit 2 and never a refusal of the remote.
+#[test]
+fn a_journal_that_cannot_be_written_ends_the_run_and_refuses_nothing() {
+    for started in [false, true] {
+        let f = finished(&["a", "b"]);
+        if started {
+            // The first line is written; the remote refuses and the second one cannot be.
+            block_in_remote(&f, "update", &journal(&f), 1);
+        } else {
+            fs::create_dir_all(journal(&f)).unwrap();
+        }
+        f.hook_on(true);
+        let (code, out, err) = apply(&f, &[]);
+        assert_eq!(code, Some(2), "{started}: {out}{err}");
+        assert!(has(&f, "a") && has(&f, "b"), "{started}: {out}{err}");
+        assert!(
+            err.starts_with("lane-cleanup: cleanup journal not written"),
+            "{started}: {err}"
+        );
+        assert!(!out.contains("refused"), "{started}: {out}");
+        assert!(f.state.join("lane-attempts.json").is_file(), "{started}");
     }
 }
 

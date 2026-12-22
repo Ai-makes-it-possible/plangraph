@@ -6,10 +6,12 @@ use super::lane_guard::load_protection;
 use super::lane_order::Attempts;
 use super::lane_proof::{out, record_replacement, replacements, Class};
 use super::lane_remote::{land_app, refresh, remote_heads, require_sha1, token};
+use super::lane_report::Report;
 use super::lane_scope::Scope;
 use super::{lane_gate, lane_probe};
 use crate::site::config::SiteConfig;
 use pg_worker_core::{
+    cleanup_policy::JOURNAL_FAILED,
     lane_delete::{self, Outcome},
     lane_repo, lockfile,
     run::record_io,
@@ -66,7 +68,12 @@ pub fn run(args: &[String]) -> i32 {
         Some("record-probe") => lane_probe::record(&args[1..]).map(|_| 0),
         Some("close-probes") => lane_probe::close(&args[1..]),
         Some("delete-gate") => Ok(lane_gate::run(&args[1..])),
-        Some(first) if first.starts_with("--") => sweep(args),
+        Some(first) if first.starts_with("--") => {
+            let mut report = Report::default();
+            let result = sweep(args, &mut report);
+            report.write(matches!(result, Ok(2) | Err(_)));
+            result
+        }
         _ => Err(USAGE.into()),
     };
     match result {
@@ -169,7 +176,7 @@ fn restore_file(cfg: &Cfg, made: &mut Option<PathBuf>) -> Result<PathBuf, String
 }
 
 /// Sweep exact lane refs or perform repository-wide scheduled maintenance.
-fn sweep(args: &[String]) -> Result<i32, String> {
+fn sweep(args: &[String], report: &mut Report) -> Result<i32, String> {
     let cfg = config(args)?;
     let probes = args.iter().any(|arg| arg == "--close-probes");
     if probes && cfg.refs.is_some() {
@@ -199,7 +206,7 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         match lane_probe::close_in(&cfg.state, &cfg.gh_repo, &cfg.gh_target(), cfg.apply) {
             Ok(status) => status,
             Err(error) => {
-                eprintln!("lane-cleanup: probe reconciliation failed: {error}");
+                report.probe_failed(error);
                 2
             }
         }
@@ -321,11 +328,13 @@ fn sweep(args: &[String]) -> Result<i32, String> {
             Ok(Outcome::Deleted) => {
                 tally.deleted += 1;
                 line(&format!("deleted restore={}", file.display()), &why);
+                report.deleted(&cfg.repo, &cfg.remote, reference, sha);
                 attempts.gone(reference)?;
             }
             Ok(Outcome::Unjournaled(error)) => {
                 line(&format!("deleted restore={}", file.display()), &why);
-                return Err(format!("the cleanup journal was not written: {error}"));
+                report.deleted(&cfg.repo, &cfg.remote, reference, sha);
+                return Err(error);
             }
             Ok(Outcome::Absent) => {
                 tally.absent += 1;
@@ -336,7 +345,10 @@ fn sweep(args: &[String]) -> Result<i32, String> {
                 tally.moved += 1;
                 line("kept", &format!("moved-to {now}"));
             }
-            Err(error) if error.starts_with(lane_delete::OPEN_READ_INCOMPLETE) => {
+            Err(error)
+                if error.starts_with(lane_delete::OPEN_READ_INCOMPLETE)
+                    || error.starts_with(JOURNAL_FAILED) =>
+            {
                 return Err(error);
             }
             Err(error) if error.starts_with("protected") => {

@@ -47,7 +47,9 @@ branch right before its push, stops the run. The proofs read Git in a fixed form
 (`--no-replace-objects`, `log.showSignature=false`, the commit date from the raw commit object); a
 value that does not parse keeps the branch. A repository whose object format is not sha1 is refused
 before anything is listed. A confirmed deletion is printed with its restore file before the retry
-order is saved; when that save or the cleanup journal fails, the run ends with exit 2. The run ends
+order is saved; when that save or the cleanup journal fails, the run ends with exit 2. Every run that
+ends with exit 2 after a confirmed deletion names the deleted branches, their commits and the restore
+commands in the first line of stderr, before the reason. The run ends
 with one
 `reconcile heads=… eligible=… protected=… deleted=… absent=… moved=… refused=…
 stale_report_only=… deferred=… remaining=…` line.
@@ -140,7 +142,8 @@ The push uses `--force-with-lease=<ref>:<sha>`. Outcomes: deleted and absent are
 (the remote advanced) is kept and re-evaluated on the next run; refused (hook, ruleset, network) exits 3,
 so a strict settlement step fails and resumes. A sweep takes a held ref only once its hold is over.
 Settlement runs its own sweep while its holds still stand (that sweep keeps them as
-`held-for-settlement`) and releases them afterwards, so the next daily run deletes them. To delete
+`held-for-settlement`) and releases them afterwards, so the next daily run judges each ref again
+before it deletes it. To delete
 them at once, run the sweep by hand after the settlement, with the settlement's `--state`:
 `plangraph lane-cleanup --repo DIR --state DIR --gh-repo OWNER/NAME --remote REMOTE --claims-reader CMD
 --refs refs/heads/lane/NAME:SHA --apply`. Holds: `land` publishes a hold (`refs/heads/<ref>` and the epoch seconds) for every part's lane ref

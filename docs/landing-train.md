@@ -232,8 +232,8 @@ Against a hosted repository that run authenticates as the
 [land App](lane-lifetime.md#the-land-app-token). Without the App's issuer and key it exits 2 and
 deletes nothing, and the cleanup step stays open. Set them, then run the settlement again; the daily
 run never closes the step. Settlement's own sweep still finds its holds and keeps the refs, then it
-releases them: the next daily run or a [sweep by hand](lane-lifetime.md#restore-and-retry) deletes
-them.
+releases them: the next daily run or a [sweep by hand](lane-lifetime.md#restore-and-retry) judges
+them again and deletes those that may still go.
 
 ## Replan after a train lands
 

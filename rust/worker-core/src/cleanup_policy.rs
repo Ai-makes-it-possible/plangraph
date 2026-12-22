@@ -304,6 +304,9 @@ pub fn site_state() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("cleanup state unavailable"))
 }
 
+/// Starts the error of a journal line that could not be written.
+pub const JOURNAL_FAILED: &str = "cleanup journal not written";
+
 /// Journal authorization before mutation so even interrupted recursive removals leave a record.
 pub fn remove<T>(
     path: &Path,
@@ -332,6 +335,7 @@ pub fn remove<T>(
         }))?;
         line.push(b'\n');
         crate::run::record_io::append_private(&journal, &line)
+            .map_err(|e| io::Error::new(e.kind(), format!("{JOURNAL_FAILED}: {e}")))
     };
     log("removal-started")?;
     let result = operation();

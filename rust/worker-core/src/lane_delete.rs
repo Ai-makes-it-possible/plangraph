@@ -326,13 +326,17 @@ pub fn delete_as(
             refused = Some(auth.map_or(text.clone(), |auth| auth.redact(&text)));
             Err(io::Error::other("Git refused lane deletion"))
         });
-    match removal.as_ref() {
+    let error = match removal {
         Ok(()) => return Ok(Outcome::Deleted),
         Err(error) if confirmed => return Ok(Outcome::Unjournaled(error.to_string())),
-        Err(_) => {}
-    }
-    let Some(refused) = refused else {
-        return removal.map(|()| Outcome::Deleted);
+        Err(error) => error,
+    };
+    // A journal line that could not be written is no refusal of the remote.
+    let journal = error
+        .to_string()
+        .starts_with(crate::cleanup_policy::JOURNAL_FAILED);
+    let Some(refused) = refused.filter(|_| !journal) else {
+        return Err(error);
     };
     match remote_sha_as(repo, auth, remote, reference)? {
         None => Ok(Outcome::Absent),
