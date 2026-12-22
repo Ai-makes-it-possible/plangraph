@@ -32,6 +32,14 @@ Every claim cites `path:line` or `path::Symbol` checked at the base commit. Ever
 writer would otherwise make is written as a decision. Tests are named with the entry point
 they drive and fail on the base. Keep the header digests equal to `sha256sum` of card and tree.
 
+Declare dispatch prerequisites in both the card and the Markdown section.
+Include one explicit hold value and place each open operator question's
+options and proposed default in the spec. After updating the card digest,
+run `plangraph spec render PROJECT:KEY --strict`. Review legacy dispatch
+prose before converting a packet. See [the declaration and migration
+procedure](../../docs/spec-tools.md#declare-dispatch-prerequisites).
+Source: `rust/plangraph-cli/tests/spec_tools.rs::spec_render_checks_dispatch_prerequisites`.
+
 ## Before the push
 
 - Public scrub: `PYTHONPATH=tools/split:tools python3 tools/split/scrub_check.py --base origin/main --head HEAD .`

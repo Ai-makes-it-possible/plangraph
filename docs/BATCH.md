@@ -124,6 +124,6 @@ The shipped example test copies the actual batch and its pinned source into
 that fixture and checks the offline operation counts.
 The freshness regression advances its private origin to exercise exit 4.
 Stateful cases use the shared Keeper PostgreSQL fixture, which checks for the
-database and Python driver. Each case runs in a child process with the fixture's
-database environment and its own schema. Embedded Python imports from the source
-checkout so lazy imports continue after a temporary Git checkout is removed.
+database and Python driver. Child processes have their own schema and copy
+environment values and removals from the fixture. Embedded Python imports from the
+source checkout so lazy imports continue after a temporary Git checkout is removed.

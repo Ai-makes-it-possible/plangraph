@@ -28,7 +28,7 @@ the refusal and retry.
 ## Validate and render
 
 Run `plangraph spec render KEY` from the checkout containing the spec set.
-A qualified `PROJECT:KEY` also checks the project's identity in the card.
+A qualified `PROJECT:KEY` also checks the project's identity in the card. Item IDs may contain dots within a single filename stem.
 The command checks the pinned base header, the card and tree digests, the
 scope, and the row links between acceptance results, entry points, and named
 tests. An acceptance row can list multiple entry IDs and matching X rows.
@@ -66,3 +66,67 @@ Concurrent batches can both pass before either publishes a pull request.
 A clear result also requires matching head and base revisions in the pull list
 and post-file readback, an explicit open state in the readback, and a file list
 below the API cap whose length matches the reported changed-file count.
+
+## Declare dispatch prerequisites
+
+New scaffolds contain a top-level card `prerequisites` list and a
+`## Dispatch prerequisites` section in Markdown. Edit both representations,
+update the card digest in Markdown, and run `plangraph spec render PROJECT:KEY
+--strict`. Use the entries below. Include one hold entry even for a spec with
+no dispatch gates.
+
+| Card entry | Markdown line |
+| --- | --- |
+| `{"kind":"item","key":"demo:PREDECESSOR"}` | `- Item demo:PREDECESSOR` |
+| `{"kind":"operator_question","id":"Q1"}` | `- Operator question Q1` |
+| `{"kind":"held_at_dispatch","value":false}` | `- Held at dispatch false` |
+
+Write the question, options and proposed default elsewhere in the spec.
+Record the authorized answer or scope correction in the reviewed revision
+before removing an open question or changing a hold to false. Strict render
+requires the paired declarations. The compatibility invocation without
+`--strict` renders older packets for migration and checks parity whenever
+either representation declares prerequisites. Ordinary references in
+background and post-deploy acceptance carry no dispatch meaning.
+
+## Report prerequisite drift
+
+Capture an authenticated, unfiltered JSON response from `/v1/snapshot?fmt=json`.
+Save it under the `snapshot` field of an export envelope with
+`"route":"/v1/snapshot?fmt=json"` and the `record_count` captured at export.
+Keep the sequence in `snapshot.head_seq` and retain the full `items` and
+`aliases` blocks. Run `plangraph spec prerequisites-report --rev REV
+--snapshot FILE` in the implementation repository with the full immutable Git
+revision of the inventory. The JSON includes the revision, Keeper sequence,
+record count, `active_legacy_lanes` and ordered findings. Missing export coverage
+or a Keeper filter marker makes the command refuse the export.
+
+Review each active legacy match against the approved spec and decision record.
+Start with SEAT-VERDICT-RECORD-IN-RUST, FEEDER-QUOTA-PUSH-TIMER,
+HOST-SYNC-OLD-CLI-INSTALLS-NEXT-RELEASE, MERGE-CLOSES-ITEMS-NO-AGENT-CALL and
+ADMISSION-REFUSES-HOST-NOT-ON-ACTIVATED-RELEASE. Confirm the canonical
+predecessors, decisions that hold dispatch and approved write scopes before
+converting the triplets. Use an explicit hold and open question pending
+clarification. Review orphan and incomplete packets and retain historical
+discrepancies with their authorized dispositions.
+
+The rollout owner lands the reviewed triplet conversions, then sends the
+confirmed missing edges through Keeper `apply_ops` with the export's
+`head_seq` as `base_seq` and a `depends_on` add form. On a sequence refusal or
+partial rollout, export again before preparing the next batch. Keep the
+before and after reports, edit receipts, serving revision and JSON and text
+ready readbacks for blocked and eligible controls. Ready and open definition writes
+report missing or incomplete packets as `needs_spec` and malformed packets as
+`unverified_packet`. Legacy packets and unavailable observations also generate notices.
+Only verified declarations can block ready. A separate writer-start requirement waits
+for a report with zero active legacy lanes. Measure the live request cost with
+`spec_preflight_ms` on Keeper's `request_timing` record when timing is enabled.
+Ready records are logged. Create and edit records can be omitted when lock wait
+plus hold is under 250 ms, even if preflight itself was slow.
+
+Point `PG_URL` and `PG_TOKEN_FILE` at the scratch Keeper for the ready comparison.
+Run the same query before and after switching the serving build.
+
+```sh
+pg ready --all --json | jq '[.items[] | select(.kind == "lane")] | length'
+```
