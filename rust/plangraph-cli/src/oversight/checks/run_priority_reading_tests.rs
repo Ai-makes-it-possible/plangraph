@@ -1,13 +1,15 @@
 //! What one reading of a process means: there, gone or unreadable.
-use super::{found, spawned, Host, Observation, PS, UNSET};
+use super::{found, spawned, Host, Observation, LOWERED, PS, UNSET};
 use crate::oversight::{
-    probe::{CommandOutput, Disk, FileRead, Metadata, Probe},
+    probe::{CommandOutput, Disk, FileRead, Metadata, Probe, SystemProbe},
     probe_fake::FakeProbe,
 };
 use std::{
+    collections::{BTreeMap, BTreeSet},
     ffi::c_long,
+    io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::Mutex,
 };
 
 #[test]
@@ -32,7 +34,7 @@ fn only_a_gone_process_is_left_out_and_an_unreadable_one_leaves_the_run_incomple
     host.probe.file("/proc/11/stat", 1, 0, "11 (node)");
     unread(&mut host);
     // A member.
-    host.stat(11, 1100);
+    host.stat(11, 1, 0, 1100, "node");
     host.probe.file("/proc/12/stat", 1, 0, "12 (cargo)");
     unread(&mut host);
     host.probe.files.remove(Path::new("/proc/12/stat"));
@@ -59,105 +61,144 @@ fn a_missing_cgroup_listing_is_incomplete_while_the_leader_lives() {
     assert_eq!(found(&observation), []);
 }
 
-/// A host whose processes are others once `ps` has run.
-struct Changing<'a> {
-    before: &'a FakeProbe,
+/// A host that changes while the check reads it.
+#[derive(Default)]
+struct Changing {
+    before: FakeProbe,
+    /// What a PID's line says once its I/O priority was read.
     after: FakeProbe,
-    ran: AtomicBool,
+    taken: Mutex<BTreeSet<PathBuf>>,
+    /// A cgroup listing as it stands after the first priority was read.
+    relisted: Option<(PathBuf, &'static str)>,
+    /// A line whose process ends after its file was opened.
+    ending: Option<PathBuf>,
 }
 
-impl Changing<'_> {
-    fn now(&self) -> &FakeProbe {
-        if self.ran.load(Ordering::SeqCst) {
-            &self.after
-        } else {
-            self.before
-        }
-    }
-}
-
-impl Probe for Changing<'_> {
+impl Probe for Changing {
     fn file_chunk(
         &self,
         path: &Path,
         expected: Option<(u64, u64)>,
         offset: u64,
-    ) -> Result<Option<FileRead>, String> {
-        self.now().file_chunk(path, expected, offset)
+    ) -> io::Result<Option<FileRead>> {
+        if self.ending.as_deref() == Some(path) {
+            return Err(io::Error::from_raw_os_error(libc::ESRCH));
+        }
+        let taken = self.taken.lock().unwrap().contains(path);
+        let host = if taken { &self.after } else { &self.before };
+        host.file_chunk(path, expected, offset)
     }
 
     fn stat(&self, path: &Path) -> Result<Option<Metadata>, String> {
-        self.now().stat(path)
+        self.before.stat(path)
     }
 
     fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, String> {
-        self.now().list_dir(path)
+        self.before.list_dir(path)
     }
 
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
-        let output = self.before.run(program, args);
-        self.ran.store(true, Ordering::SeqCst);
-        output
+        self.before.run(program, args)
     }
 
     fn statvfs(&self, path: &Path) -> Result<Disk, String> {
-        self.now().statvfs(path)
+        self.before.statvfs(path)
     }
 
     fn io_priority(&self, pid: u32) -> Option<c_long> {
-        self.now().io_priority(pid)
+        let line = PathBuf::from(format!("/proc/{pid}/stat"));
+        self.taken.lock().unwrap().insert(line);
+        if let Some((group, members)) = &self.relisted {
+            std::fs::write(group.join("cgroup.procs"), members).unwrap();
+        }
+        self.before.io_priority(pid)
     }
 
     fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String> {
-        self.now().http_get(path, authenticated)
+        self.before.http_get(path, authenticated)
     }
 }
 
-/// Observe `host` while `ps` runs, after which the processes are those of `after`.
-fn across_ps(host: &mut Host, after: Host) -> Observation {
+/// Observe `host` through a probe that `change` makes move underneath the check.
+fn changing(mut host: Host, change: impl FnOnce(&mut Changing)) -> Observation {
     host.probe
         .commands
         .insert(PS.into(), (0, host.rows.clone()));
-    host.observe_with(&Changing {
-        before: &host.probe,
-        after: after.probe,
-        ran: AtomicBool::new(false),
-    })
+    let mut probe = Changing {
+        before: std::mem::take(&mut host.probe),
+        ..Changing::default()
+    };
+    change(&mut probe);
+    host.observe_with(&probe)
 }
 
 #[test]
-fn a_pid_taken_by_another_process_across_the_listing_is_left_out() {
-    // A cgroup member: 13 is another process after `ps`, 14 is gone.
+fn a_pid_reused_between_the_readings_gives_no_finding() {
+    // Another process takes 13 between its two readings, and 14 ends.
     let mut host = Host::new();
     let group = tempfile::tempdir().unwrap();
     std::fs::write(group.path().join("cgroup.procs"), "11\n13\n14\n").unwrap();
     host.grouped("run-a", 11, group.path());
-    for pid in [11, 13, 14] {
-        host.process(pid, 1, 0, UNSET, "node");
-    }
+    host.process(11, 1, 10, LOWERED, "claude");
+    host.process(13, 1, 0, UNSET, "node");
+    host.process(14, 1, 0, UNSET, "node");
     let mut after = Host::new();
-    after.process(11, 1, 0, UNSET, "node");
-    after.process(13, 1, 0, UNSET, "node");
-    after.stat(13, 9999);
-    let observation = across_ps(&mut host, after);
-    assert!(observation.complete);
-    assert_eq!(
-        found(&observation),
-        [(
-            "run-a",
-            "run run-a stands above agent priority: node (pid 11, nice 0, io none 0)"
-        )]
-    );
-
-    // A leader without a cgroup: the rows under its PID are another process's tree.
-    let mut host = Host::new();
-    host.record("run-b", &spawned("run-b", 21));
-    host.process(21, 1, 0, UNSET, "bash");
-    host.process(22, 21, 0, UNSET, "make");
-    let mut after = Host::new();
-    after.process(22, 21, 0, UNSET, "make");
-    after.stat(21, 9999);
-    let observation = across_ps(&mut host, after);
+    after.process(11, 1, 10, LOWERED, "claude");
+    after.stat(13, 1, 0, 9999, "other");
+    let observation = changing(host, |probe| probe.after = after.probe);
     assert!(observation.complete);
     assert_eq!(found(&observation), []);
+}
+
+#[test]
+fn a_pid_taken_before_its_first_reading_is_not_a_member() {
+    // A cgroup: the process now holding 13 reads the same twice but is not listed again.
+    let mut host = Host::new();
+    let group = tempfile::tempdir().unwrap();
+    std::fs::write(group.path().join("cgroup.procs"), "11\n13\n").unwrap();
+    host.grouped("run-a", 11, group.path());
+    host.process(11, 1, 10, LOWERED, "claude");
+    host.process(13, 1, 0, UNSET, "other");
+    let mut after = Host::new();
+    after.process(11, 1, 10, LOWERED, "claude");
+    after.process(13, 1, 0, UNSET, "other");
+    let listing = group.path().to_path_buf();
+    let observation = changing(host, |probe| {
+        probe.after = after.probe;
+        probe.relisted = Some((listing, "11\n"));
+    });
+    assert!(observation.complete);
+    assert_eq!(found(&observation), []);
+
+    // A tree: the row says child of 21, the line of the process now holding 22 does not.
+    let mut host = Host::new();
+    host.record("run-b", &spawned("run-b", 21));
+    host.process(21, 1, 10, LOWERED, "bash");
+    host.process(22, 21, 0, UNSET, "make");
+    host.stat(22, 1, 0, 9999, "other");
+    let observation = host.observe();
+    assert!(observation.complete);
+    assert_eq!(found(&observation), []);
+}
+
+#[test]
+fn a_process_that_ends_while_its_line_is_read_is_gone_not_unreadable() {
+    for pid in [11, 12] {
+        let mut host = Host::new();
+        host.record("run-a", &spawned("run-a", 11));
+        host.process(11, 1, 10, LOWERED, "node");
+        host.process(12, 11, 0, UNSET, "cargo");
+        let ending = PathBuf::from(format!("/proc/{pid}/stat"));
+        let observation = changing(host, |probe| probe.ending = Some(ending));
+        assert!(observation.complete);
+        assert_eq!(found(&observation), []);
+    }
+    // The system probe hands the error on with its number: reading unmapped memory is EIO.
+    let probe = SystemProbe {
+        env: BTreeMap::new(),
+    };
+    let error = probe
+        .file_chunk(Path::new("/proc/self/mem"), None, 0)
+        .unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::EIO));
 }

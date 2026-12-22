@@ -2,6 +2,7 @@ use super::probe::{CommandOutput, Disk, FileRead, Metadata, Probe};
 use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::ffi::c_long;
+use std::io;
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
@@ -33,9 +34,9 @@ impl Probe for FakeProbe {
         path: &Path,
         expected: Option<(u64, u64)>,
         offset: u64,
-    ) -> Result<Option<FileRead>, String> {
+    ) -> io::Result<Option<FileRead>> {
         if self.reads_fail {
-            return Err("signal unreadable".into());
+            return Err(io::Error::other("signal unreadable"));
         }
         Ok(self.files.get(path).map(|(meta, bytes)| {
             let start = if expected == Some(meta.id) && offset <= meta.len {

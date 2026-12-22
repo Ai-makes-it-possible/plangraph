@@ -31,35 +31,7 @@ mod linux {
         run::group_unix::{parse_stat, scope_members},
     };
     use serde_json::{json, Value};
-    use std::{
-        collections::{BTreeMap, BTreeSet},
-        ffi::c_long,
-        path::Path,
-    };
-
-    /// One `ps` row.
-    struct Process {
-        parent: u32,
-        nice: i32,
-        command: String,
-    }
-
-    /// Parse `pid ppid ni comm`; the command may hold spaces, a realtime task shows no nice.
-    fn parse(line: &str) -> Option<(u32, Process)> {
-        let mut fields = line.split_whitespace();
-        let pid = fields.next()?.parse().ok()?;
-        let parent = fields.next()?.parse().ok()?;
-        let nice = fields.next()?.parse().unwrap_or(-20);
-        let command = fields.collect::<Vec<_>>().join(" ");
-        Some((
-            pid,
-            Process {
-                parent,
-                nice,
-                command,
-            },
-        ))
-    }
+    use std::{collections::BTreeSet, ffi::c_long, path::Path};
 
     /// The process a running record names and its start time. A fleet session is interactive.
     fn identity(record: &Value) -> Option<(u32, u64)> {
@@ -74,12 +46,33 @@ mod linux {
         Some((u32::try_from(pid.as_u64()?).ok()?, start.as_u64()?))
     }
 
+    /// What one `/proc/<pid>/stat` line says, all of one process.
+    struct Line {
+        state: char,
+        parent: u32,
+        nice: i32,
+        start: u64,
+        command: String,
+    }
+
+    fn parse(stat: &str) -> Option<Line> {
+        let (state, _, start) = parse_stat(stat)?;
+        let (head, fields) = stat.rsplit_once(')')?;
+        let mut fields = fields.split_whitespace();
+        Some(Line {
+            state,
+            // Fields 4 and 19 of the line; the state after the name is field 3.
+            parent: fields.nth(1)?.parse().ok()?,
+            nice: fields.nth(14)?.parse().ok()?,
+            start,
+            command: head.split_once('(')?.1.to_owned(),
+        })
+    }
+
     /// One reading of a process.
-    #[derive(Clone, Copy)]
     enum Reading {
-        /// Its state and start time.
-        There(char, u64),
-        /// Its file does not exist.
+        There(Line),
+        /// Its file does not exist, or it ended while the file was read.
         Gone,
         Unreadable,
     }
@@ -88,59 +81,117 @@ mod linux {
         let path = format!("/proc/{pid}/stat");
         match ctx.probe.file_chunk(Path::new(&path), None, 0) {
             Ok(None) => Reading::Gone,
-            Ok(Some(file)) => parse_stat(&String::from_utf8_lossy(&file.bytes))
-                .map_or(Reading::Unreadable, |(state, _, start)| {
-                    Reading::There(state, start)
-                }),
+            Ok(Some(file)) => parse(&String::from_utf8_lossy(&file.bytes))
+                .map_or(Reading::Unreadable, Reading::There),
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Reading::Gone,
             Err(_) => Reading::Unreadable,
         }
     }
 
     /// Whether a reading shows that the process that started at `start` has ended.
-    fn ended(reading: Reading, start: u64) -> bool {
+    fn ended(reading: &Reading, start: u64) -> bool {
         match reading {
-            Reading::There(state, found) => found != start || matches!(state, 'Z' | 'X'),
+            Reading::There(line) => line.start != start || matches!(line.state, 'Z' | 'X'),
             Reading::Gone => true,
             Reading::Unreadable => false,
         }
     }
 
-    /// Each member that is there, with its start time as it is listed.
-    fn listed(
+    /// A member as first read: its line, then its I/O priority.
+    struct Member {
+        pid: u32,
+        line: Line,
+        io: Option<c_long>,
+    }
+
+    fn member(
         ctx: &Context<'_>,
-        pids: Vec<u32>,
+        pid: u32,
         run: &str,
         unread: &mut BTreeSet<String>,
-    ) -> Vec<(u32, u64)> {
-        let mut members = Vec::new();
-        for pid in pids {
-            match read(ctx, pid) {
-                Reading::There(_, start) => members.push((pid, start)),
-                Reading::Gone => {}
-                Reading::Unreadable => {
-                    unread.insert(format!("process of run {run} not read"));
-                }
+    ) -> Option<Member> {
+        match read(ctx, pid) {
+            Reading::There(line) => Some(Member {
+                pid,
+                line,
+                io: ctx.probe.io_priority(pid),
+            }),
+            Reading::Gone => None,
+            Reading::Unreadable => {
+                unread.insert(format!("process of run {run} not read"));
+                None
             }
         }
-        members.sort_unstable();
+    }
+
+    /// The processes under the leader of a record that names no cgroup. `ps` rows only propose
+    /// them: a member's own line must name its parent, the leader's its recorded start.
+    fn tree(
+        ctx: &Context<'_>,
+        (root, start): (u32, u64),
+        rows: &[(u32, u32)],
+        run: &str,
+        unread: &mut BTreeSet<String>,
+    ) -> Vec<Member> {
+        let mut members = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut next = vec![(root, None)];
+        while let Some((pid, parent)) = next.pop() {
+            let Some(found) = member(ctx, pid, run, unread) else {
+                continue;
+            };
+            let belongs = match parent {
+                None => found.line.start == start,
+                Some(parent) => found.line.parent == parent,
+            };
+            if belongs && seen.insert(pid) {
+                let children = rows.iter().filter(|(_, of)| *of == pid);
+                next.extend(children.map(|(child, _)| (*child, Some(pid))));
+                members.push(found);
+            }
+        }
         members
     }
 
-    /// The processes under `root` by parent ids, for a record that names no cgroup.
-    fn tree(root: u32, processes: &BTreeMap<u32, Process>) -> Vec<u32> {
-        let mut seen = BTreeSet::new();
-        let mut next = vec![root];
-        while let Some(pid) = next.pop() {
-            if seen.insert(pid) {
-                next.extend(
-                    processes
-                        .iter()
-                        .filter(|(_, child)| child.parent == pid)
-                        .map(|(child, _)| *child),
-                );
+    /// The PIDs of a recorded cgroup; `None` when it went with its leader (the run is finished)
+    /// or could not be read, which `unread` then names.
+    fn listing(
+        ctx: &Context<'_>,
+        group: &Path,
+        (pid, start): (u32, u64),
+        run: &str,
+        unread: &mut BTreeSet<String>,
+    ) -> Option<Vec<u32>> {
+        match (
+            scope_members(group),
+            group.join("cgroup.procs").try_exists(),
+        ) {
+            (Ok(pids), Ok(true)) => Some(pids),
+            (Ok(_), Ok(false)) if ended(&read(ctx, pid), start) => None,
+            _ => {
+                unread.insert(format!("cgroup of run {run} not read"));
+                None
             }
         }
-        seen.into_iter().collect()
+    }
+
+    /// The members of a recorded cgroup, listed again after their first reading: a PID that a
+    /// process outside the group took meanwhile is not in that listing.
+    fn grouped(
+        ctx: &Context<'_>,
+        group: &Path,
+        leader: (u32, u64),
+        run: &str,
+        unread: &mut BTreeSet<String>,
+    ) -> Option<Vec<Member>> {
+        let pids = listing(ctx, group, leader, run, unread)?;
+        let mut members: Vec<_> = pids
+            .into_iter()
+            .filter_map(|pid| member(ctx, pid, run, unread))
+            .collect();
+        let again = listing(ctx, group, leader, run, unread)?;
+        members.retain(|member| again.contains(&member.pid));
+        Some(members)
     }
 
     fn io_name(value: c_long) -> String {
@@ -150,42 +201,35 @@ mod linux {
         format!("{class} {}", value & 7)
     }
 
-    /// The members above agent priority. One that ended or whose PID another process took is
-    /// left out; one that cannot be read is named in `unread`.
+    /// The members above agent priority. Each is read a second time: only one that still lives
+    /// with the start time of its first reading is judged by what was read in between.
     fn above(
         ctx: &Context<'_>,
-        members: &[(u32, u64)],
-        processes: &BTreeMap<u32, Process>,
+        members: &[Member],
         run: &str,
         unread: &mut BTreeSet<String>,
     ) -> Vec<(String, Value)> {
         let mut found = Vec::new();
-        for &(pid, start) in members {
-            let io = ctx.probe.io_priority(pid);
-            // Read again after `ps` and the I/O priority: they spoke of this member only if
-            // it still lives with the start time it was listed with.
-            let now = read(ctx, pid);
-            if ended(now, start) {
+        for Member { pid, line, io } in members {
+            let now = read(ctx, *pid);
+            if ended(&now, line.start) {
                 continue;
             }
-            let (Reading::There(..), Some(process)) = (now, processes.get(&pid)) else {
+            if matches!(now, Reading::Unreadable) {
                 unread.insert(format!("process of run {run} not read"));
                 continue;
-            };
-            let Some(io) = io else {
+            }
+            let Some(io) = *io else {
                 unread.insert(format!("I/O priority of run {run} not read"));
                 continue;
             };
-            if process.nice >= Class::AGENT.nice && io_lowered(io) {
+            if line.nice >= Class::AGENT.nice && io_lowered(io) {
                 continue;
             }
             let io = io_name(io);
-            let text = format!(
-                "{} (pid {pid}, nice {}, io {io})",
-                process.command, process.nice
-            );
+            let text = format!("{} (pid {pid}, nice {}, io {io})", line.command, line.nice);
             let evidence =
-                json!({"pid": pid, "command": process.command, "nice": process.nice, "io": io});
+                json!({"pid": pid, "command": line.command, "nice": line.nice, "io": io});
             found.push((text, evidence));
         }
         found
@@ -202,56 +246,39 @@ mod linux {
             (Vec::new(), None)
         };
         let mut unread: BTreeSet<String> = blind.into_iter().collect();
-        let mut runs = Vec::new();
+        let mut rows: Vec<(u32, u32)> = Vec::new();
+        ctx.probe.lines("ps", &["-eo", "pid=,ppid="], &mut |line| {
+            let mut fields = line.split_whitespace().map(str::parse);
+            if let (Some(Ok(pid)), Some(Ok(parent))) = (fields.next(), fields.next()) {
+                rows.push((pid, parent));
+            }
+            Ok(())
+        })?;
+        let mut signals = Vec::new();
         for record in records
             .iter()
             .filter(|record| record["status"] == "running")
         {
-            let (Some(run), Some((pid, start))) = (record["run_id"].as_str(), identity(record))
-            else {
+            let (Some(run), Some(leader)) = (record["run_id"].as_str(), identity(record)) else {
                 continue;
             };
-            match read(ctx, pid) {
-                Reading::There(_, found) if found == start => {}
+            match read(ctx, leader.0) {
+                Reading::There(line) if line.start == leader.1 => {}
                 Reading::Unreadable => {
                     unread.insert(format!("process of run {run} not read"));
                     continue;
                 }
                 _ => continue,
             }
-            // A cgroup's members are listed and read before `ps`.
-            let members = match record["proc"]["group"].as_str().map(Path::new) {
-                None => None,
-                Some(group) => match (
-                    scope_members(group),
-                    group.join("cgroup.procs").try_exists(),
-                ) {
-                    (Ok(pids), Ok(true)) => Some(listed(ctx, pids, run, &mut unread)),
-                    // The group went with its leader: the run is finished.
-                    (Ok(_), Ok(false)) if ended(read(ctx, pid), start) => continue,
-                    _ => {
-                        unread.insert(format!("cgroup of run {run} not read"));
-                        continue;
-                    }
+            let mut members = match record["proc"]["group"].as_str().map(Path::new) {
+                None => tree(ctx, leader, &rows, run, &mut unread),
+                Some(group) => match grouped(ctx, group, leader, run, &mut unread) {
+                    Some(members) => members,
+                    None => continue,
                 },
             };
-            runs.push((run, pid, start, members));
-        }
-        let mut processes = BTreeMap::new();
-        ctx.probe
-            .lines("ps", &["-eo", "pid=,ppid=,ni=,comm="], &mut |line| {
-                processes.extend(parse(line));
-                Ok(())
-            })?;
-        let mut signals = Vec::new();
-        for (run, pid, start, members) in runs {
-            let members = match members {
-                Some(members) => members,
-                // The tree of a leader that ended may belong to another process with its PID.
-                None if ended(read(ctx, pid), start) => continue,
-                None => listed(ctx, tree(pid, &processes), run, &mut unread),
-            };
-            let found = above(ctx, &members, &processes, run, &mut unread);
+            members.sort_by_key(|member| member.pid);
+            let found = above(ctx, &members, run, &mut unread);
             if found.is_empty() {
                 continue;
             }

@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, ffi::c_long, path::Path};
 #[path = "run_priority_reading_tests.rs"]
 mod reading;
 
-const PS: &str = "ps -eo pid=,ppid=,ni=,comm=";
+const PS: &str = "ps -eo pid=,ppid=";
 /// Raw I/O priorities: never set, best-effort level 7 and idle.
 const UNSET: c_long = 0;
 const LOWERED: c_long = (2 << 13) | 7;
@@ -41,15 +41,15 @@ impl Host {
 
     /// Add a live process whose start time is its pid times 100.
     fn process(&mut self, pid: u32, parent: u32, nice: i32, io: c_long, command: &str) {
-        self.rows
-            .push_str(&format!("{pid} {parent} {nice} {command}\n"));
-        self.stat(pid, pid * 100);
+        self.rows.push_str(&format!("{pid} {parent}\n"));
+        self.stat(pid, parent, nice, pid * 100, command);
         self.probe.io.insert(pid, io);
     }
 
-    /// Write the stat line of `pid` as a process that started at `start`.
-    fn stat(&mut self, pid: u32, start: u32) {
-        let line = format!("{pid} (any) S 1 1 1 0 {} {start}", "0 ".repeat(14));
+    /// Write the stat line of `pid` as the process now holding it.
+    fn stat(&mut self, pid: u32, parent: u32, nice: i32, start: u32, command: &str) {
+        let zeros = "0 ".repeat(14);
+        let line = format!("{pid} ({command}) S {parent} {zeros}{nice} 0 0 {start}");
         self.probe.file(format!("/proc/{pid}/stat"), 1, 0, line);
     }
 
