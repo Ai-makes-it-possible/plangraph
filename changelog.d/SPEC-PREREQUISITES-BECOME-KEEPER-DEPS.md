@@ -1,0 +1,2 @@
+- Keeper materializes verified spec prerequisites on open definitions and explains verified blockers in ready. Missing, incomplete, malformed and legacy packets retain ordinary eligibility and generate per-lane notices. Ready reuses its ranked rows and reads a narrow graph projection for prerequisites. Spec tools validate paired declarations and report drift against a pinned Keeper export.
+- Ready preserves verified observations when new candidates require a rerank, and the drift report treats shared design links the same way as Keeper.

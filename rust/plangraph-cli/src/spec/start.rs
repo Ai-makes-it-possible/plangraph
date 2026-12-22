@@ -159,7 +159,7 @@ fn generate(
         writeln!(tree, "{path}\twrite\tyes\t{entry_ids}\tpredicted").unwrap();
     }
     let card = serde_json::to_string_pretty(&json!({
-        "project": project, "cards": {(id): {
+        "project": project, "prerequisites": [super::prerequisites::EMPTY_HOLD], "cards": {(id): {
             "outcome": title, "read_set": [], "write_set": paths, "exports": [],
             "check_cmd": commands.join(" && "), "check_kind": "change"
         }}
@@ -169,8 +169,9 @@ fn generate(
     let evidence = field(item, "evidence_after_deploy")
         .unwrap_or("Open design point: name the live evidence or explain why no deploy is needed.");
     let mut spec = format!(
-        "# {id}\n\nOutcome. {title}\n\n- plan_source. {source} SHA-256 {digest}\n- base commit. {base}\n- card SHA-256. {}\n- tree SHA-256. {}\n- evidence_after_deploy. {evidence}\n\n## Entry points\n\n{entries}\n## Acceptance\n\n{acceptance}\n## Tests\n\n{tests}",
-        sha256_bytes(card.as_bytes()), sha256_bytes(tree.as_bytes())
+        "# {id}\n\nOutcome. {title}\n\n- plan_source. {source} SHA-256 {digest}\n- base commit. {base}\n- card SHA-256. {}\n- tree SHA-256. {}\n- evidence_after_deploy. {evidence}\n\n{}\n\n{}\n\n## Entry points\n\n{entries}\n## Acceptance\n\n{acceptance}\n## Tests\n\n{tests}",
+        sha256_bytes(card.as_bytes()), sha256_bytes(tree.as_bytes()),
+        super::prerequisites::HEADING, super::prerequisites::EMPTY_HOLD.declaration()
     );
     if open_scope || open_checks || field(item, "evidence_after_deploy").is_none() {
         spec.push_str("\n## Open points for design approval\n\n");
