@@ -220,7 +220,7 @@ fn permission_denied_sources_are_unknown() {
         let permissions = fs::metadata(&target).unwrap().permissions();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
         let data = local(&home, &home.join("state"), "local", 0.0);
-        let overflow = configured_hosts(&home.join("overflow.json")).unwrap();
+        let overflow = configured_hosts(&home.join("overflow.json"), &Computer::default()).unwrap();
         fs::set_permissions(&target, permissions).unwrap();
         if path == "overflow.json" {
             assert_eq!(overflow[0]["readable"], false);
@@ -265,12 +265,15 @@ fn config_read_error_is_unknown() {
 fn overflow_config_missing_empty_and_unreadable() {
     let home = fixture();
     let config = home.join("overflow.json");
-    assert_eq!(configured_hosts(&config), None);
+    assert_eq!(configured_hosts(&config, &Computer::default()), None);
     put(&home, "overflow.json", json!({"hosts":{}}));
-    assert_eq!(configured_hosts(&config), Some(vec![]));
+    assert_eq!(
+        configured_hosts(&config, &Computer::default()),
+        Some(vec![])
+    );
     fs::remove_file(&config).unwrap();
     fs::create_dir(&config).unwrap();
-    let hosts = configured_hosts(&config).unwrap();
+    let hosts = configured_hosts(&config, &Computer::default()).unwrap();
     assert_eq!(hosts[0]["readable"], false);
     assert_eq!(hosts[0]["reason"], "source_unreadable");
     cleanup(&home);
@@ -279,13 +282,13 @@ fn overflow_config_missing_empty_and_unreadable() {
 fn local_run_keeps_configured_remote_hosts_visible_as_unknown() {
     let home = fixture();
     let config = home.join("overflow.json");
-    assert_eq!(local_run_hosts(&config), None);
+    assert_eq!(local_run_hosts(&config, &Computer::default()), None);
     put(
         &home,
         "overflow.json",
         json!({"hosts":{"far":{"ssh":"far.invalid","spawner_src":"/x"}}}),
     );
-    let hosts = local_run_hosts(&config).unwrap();
+    let hosts = local_run_hosts(&config, &Computer::default()).unwrap();
     assert_eq!(hosts.len(), 1);
     assert_eq!(hosts[0]["host"], "far");
     assert_eq!(hosts[0]["readable"], false);
@@ -294,7 +297,7 @@ fn local_run_keeps_configured_remote_hosts_visible_as_unknown() {
     fs::remove_file(&config).unwrap();
     fs::create_dir(&config).unwrap();
     assert_eq!(
-        local_run_hosts(&config).unwrap()[0]["reason"],
+        local_run_hosts(&config, &Computer::default()).unwrap()[0]["reason"],
         "source_unreadable"
     );
     cleanup(&home);
@@ -548,7 +551,7 @@ fn publish_enforces_the_current_policy_on_a_stale_inventory() {
 fn local_run_hosts_survive_the_stored_projection() {
     let home = fixture();
     put(&home, "overflow.json", json!({"hosts":{"far":{"ssh":"x"}}}));
-    let hosts = local_run_hosts(&home.join("overflow.json")).unwrap();
+    let hosts = local_run_hosts(&home.join("overflow.json"), &Computer::default()).unwrap();
     let stored = project_view(&json!({"hosts":hosts}));
     assert_eq!(stored["hosts"][0]["host"], "far");
     assert_eq!(stored["hosts"][0]["reason"], "not_collected");

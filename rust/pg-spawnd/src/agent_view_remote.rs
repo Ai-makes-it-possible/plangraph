@@ -3,6 +3,7 @@ use super::agent_view::{read, why};
 use super::agent_view_projection::{
     config_broken, failed_sources, project, unavailable, HOST_CONFIG,
 };
+use pg_worker_core::hosts::HostRegistry;
 use serde_json::{json, Value};
 use std::{
     io::{self, Read},
@@ -150,16 +151,56 @@ pub(super) fn gather_with(
         })
         .collect()
 }
-/// Every configured host, collected; `None` when there is no host configuration.
-pub(super) fn configured_hosts(config: &Path) -> Option<Vec<Value>> {
-    hosts_from(read(config), remote)
+/// This computer: the name it is listed under and which configured names mean it.
+#[derive(Default)]
+pub(super) struct Computer {
+    pub name: String,
+    hostname: String,
+    registry: Option<HostRegistry>,
+}
+
+impl Computer {
+    /// The name the registry beside the hosts file gives this computer (`self`); without a
+    /// usable registry its host name.
+    pub(super) fn read(config: &Path, hostname: String) -> Self {
+        let registry = HostRegistry::load(&config.with_file_name("hosts.json")).ok();
+        let saved = registry.as_ref().map(|registry| registry.self_host.clone());
+        Self {
+            name: saved.unwrap_or_else(|| hostname.clone()),
+            hostname,
+            registry,
+        }
+    }
+
+    /// Whether `name` means this computer: the registry decides for every name it knows.
+    fn is(&self, name: &str) -> bool {
+        let known = self
+            .registry
+            .as_ref()
+            .and_then(|registry| Some(registry.resolve(name)?.id == registry.self_host().id));
+        known.unwrap_or_else(|| name == self.hostname)
+    }
+
+    /// The hosts file without the entries that name this computer.
+    fn others(&self, mut config: Value) -> Value {
+        if let Some(hosts) = config.get_mut("hosts").and_then(Value::as_object_mut) {
+            hosts.retain(|name, _| !self.is(name));
+        }
+        config
+    }
+}
+
+/// Every other configured host, collected; `None` when there is no host configuration.
+pub(super) fn configured_hosts(config: &Path, me: &Computer) -> Option<Vec<Value>> {
+    hosts_from(read(config).map(|config| me.others(config)), remote)
 }
 /// A `--local` run does not reach other hosts: it lists each configured host as unknown
 /// instead of dropping it from the stored inventory.
-pub(super) fn local_run_hosts(config: &Path) -> Option<Vec<Value>> {
-    hosts_from(read(config), |host, _, _| {
-        unavailable(host, "not_collected")
-    })
+pub(super) fn local_run_hosts(config: &Path, me: &Computer) -> Option<Vec<Value>> {
+    hosts_from(
+        read(config).map(|config| me.others(config)),
+        |host, _, _| unavailable(host, "not_collected"),
+    )
 }
 /// How long one remote host may delay the collection.
 fn time_limit() -> Duration {
@@ -191,7 +232,7 @@ pub(super) fn hosts_from(
     })
 }
 /// The other hosts the last written file names; its first entry is the host that wrote it.
-fn named_before(previous: &Value) -> Vec<&str> {
+fn named_before<'a>(previous: &'a Value, me: &Computer) -> Vec<&'a str> {
     previous["hosts"]
         .as_array()
         .into_iter()
@@ -200,15 +241,16 @@ fn named_before(previous: &Value) -> Vec<&str> {
         // The placeholder of an unusable configuration names no host.
         .filter(|old| !(old["host"] == "unknown" && config_broken(old)))
         .filter_map(|old| old["host"].as_str())
+        .filter(|host| !me.is(host))
         .collect()
 }
 /// A configuration that is broken, or `missing` while the last written file names other hosts,
 /// says nothing about them: list those in its place. True when the configuration is of no use.
-pub(super) fn keep_hosts(data: &mut Value, previous: &Value, missing: bool) -> bool {
+pub(super) fn keep_hosts(data: &mut Value, previous: &Value, missing: bool, me: &Computer) -> bool {
     let Some(hosts) = data["hosts"].as_array_mut() else {
         return false;
     };
-    let kept = named_before(previous);
+    let kept = named_before(previous, me);
     let (replaced, entry) = match hosts.iter().position(config_broken) {
         Some(at) => (at..at + 1, hosts[at].clone()),
         None if missing && !kept.is_empty() => (

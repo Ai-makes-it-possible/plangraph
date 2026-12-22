@@ -80,8 +80,13 @@ fn only_the_one_read_says_that_the_configuration_is_missing() {
     // What the read said decides; no file is looked at again.
     let previous = json!({"hosts":[{"host":"here"},{"host":"far"}]});
     let mut data = json!({"hosts":[{"host":"here"}]});
-    assert!(!keep_hosts(&mut data, &previous, false));
-    assert!(keep_hosts(&mut data, &previous, true));
+    assert!(!keep_hosts(
+        &mut data,
+        &previous,
+        false,
+        &Computer::default()
+    ));
+    assert!(keep_hosts(&mut data, &previous, true, &Computer::default()));
     assert_eq!(data["hosts"][1]["host"], "far");
     assert_eq!(
         data["hosts"][1]["failed_sources"],

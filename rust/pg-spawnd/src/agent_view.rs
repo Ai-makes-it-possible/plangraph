@@ -1,7 +1,7 @@
 //! File-only local inventory and bounded SSH collection. Never starts agent runtimes.
 use super::agent_view_liveness::{ended, life, Life, Roster, Source};
 use super::agent_view_projection::{mark_stale, project, project_view};
-use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts};
+use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashSet},
@@ -254,15 +254,17 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| "unknown".into());
     let now = clock()?;
-    let mut hosts = vec![local(&home, &state, &host, now)];
     let config = std::env::var_os("PLANGRAPH_OVERFLOW_HOSTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/overflow-hosts.json"));
+    let me = Computer::read(&config, host);
+    let mut hosts = vec![local(&home, &state, &me.name, now)];
     // Only a run that lists the configured hosts reads the configuration, once.
     let listed = if !seen.contains("--local") {
-        Some(configured_hosts(&config))
+        Some(configured_hosts(&config, &me))
     } else {
-        seen.contains("--write").then(|| local_run_hosts(&config))
+        seen.contains("--write")
+            .then(|| local_run_hosts(&config, &me))
     };
     let missing = matches!(listed, Some(None));
     hosts.extend(listed.flatten().into_iter().flatten());
@@ -278,7 +280,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let mut data = json!({"generated_at":stamp,"hosts":hosts});
     super::agent_view_projection::mask_words(&mut data, &words);
     let previous = read(&stored).unwrap_or_default();
-    let broken_config = keep_hosts(&mut data, &previous, missing);
+    let broken_config = keep_hosts(&mut data, &previous, missing, &me);
     if broken_config || !seen.contains("--local") {
         carry(&mut data, &previous);
     }

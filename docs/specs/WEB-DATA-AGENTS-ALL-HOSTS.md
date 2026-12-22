@@ -19,6 +19,7 @@ The batch brief. Decisions taken by the writer:
 - An absent source directory is a failed source with reason `missing`; it no longer hides the host.
 - A record is judged by every identity it holds (cgroup, child, supervisor, external owner and child). One live identity proves life; death needs every probe to prove it; anything else is `unknown`.
 - A Claude job or a launcher session record is alive only when the daemon roster has a running worker for it (`row_is_live`). An unreadable roster gives `unknown`; a roster that is there but cannot be read or has not the form of one is also the failed source `claude-roster`.
+- This computer is listed under the name the registry `hosts.json` beside the hosts file gives it (`self`), else under its host name, and a hosts-file entry or earlier row that means it is not listed a second time.
 - A process that has exited and is not reaped (state `Z` in `/proc`) is dead.
 - A host configured with `state_dir` is read there with `pg-spawnd agents-view --state`.
 - A broken host configuration keeps the hosts of the last written file with their rows: `readable: false`, `stale: true` and the failed source `host-config`. Without an earlier file it is one `unknown` entry naming that source. A configuration that is gone while the last written file names other hosts counts as broken, with the source word `missing`; only without such a host does a missing file mean there are none (to remove them all, write `{"hosts":{}}`).

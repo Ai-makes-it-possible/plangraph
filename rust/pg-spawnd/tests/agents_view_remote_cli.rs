@@ -173,3 +173,120 @@ fn without_an_earlier_host_a_missing_configuration_means_no_other_hosts() {
         assert_eq!(data["hosts"].as_array().unwrap().len(), 1);
     }
 }
+
+/// A registry in which this computer is `atlas`, also known as `atlas-box`.
+fn registry() -> Value {
+    let host = |id: &str, aliases: Value| {
+        json!({"id":id,"class":"workstation","aliases":aliases,"transport":"local","os":"linux",
+            "state_dir":"","caps":{"max_runs":0,"max_writers":0,"max_seats":0,"max_sessions":0,
+            "mem_floor_mb":0},"warmup":{"warmup_s":0,"ramp_mb":{}},"session_mb":0,"roles":[],
+            "repos":{}})
+    };
+    json!({"version":1,"self":"atlas",
+        "hosts":[host("atlas", json!(["atlas-box"])),host("cedar", json!([]))]})
+}
+
+fn listed_names(data: &Value) -> Vec<&str> {
+    data["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|host| host["host"].as_str().unwrap())
+        .collect()
+}
+
+/// A hosts file that also names this computer in every way it can be named.
+fn hosts_file_naming_this_computer(names: &[&str]) -> Value {
+    let mut hosts = serde_json::Map::new();
+    for name in names.iter().chain(&["cedar"]) {
+        hosts.insert(
+            (*name).to_owned(),
+            json!({"ssh":"far.invalid","spawner_src":"/x"}),
+        );
+    }
+    json!({ "hosts": hosts })
+}
+
+#[test]
+fn this_computer_is_listed_once_under_its_saved_name() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    fs::write(path.join("words.txt"), "# none\n").unwrap();
+    put(path, "hosts.json", registry());
+    put(
+        path,
+        "state/runs/run-one/record.json",
+        json!({"run_id":"run-one","status":"running"}),
+    );
+    put(
+        path,
+        "overflow.json",
+        hosts_file_naming_this_computer(&["atlas", "Atlas-Box", "here"]),
+    );
+    for flags in [&["--json"][..], &["--json", "--write", "--local"]] {
+        let data = run(path, "/nonexistent", flags);
+        assert_eq!(listed_names(&data), ["atlas", "cedar"], "{flags:?}");
+        assert_eq!(data["hosts"][0]["agents"][0]["host"], "atlas");
+    }
+}
+
+#[test]
+fn without_a_usable_registry_this_computer_keeps_its_host_name() {
+    let mut unnamed = registry();
+    unnamed.as_object_mut().unwrap().remove("self");
+    for registry in [None, Some("{".to_owned()), Some(unnamed.to_string())] {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path();
+        fs::write(path.join("words.txt"), "# none\n").unwrap();
+        if let Some(registry) = &registry {
+            fs::write(path.join("hosts.json"), registry).unwrap();
+        }
+        put(
+            path,
+            "overflow.json",
+            hosts_file_naming_this_computer(&["here"]),
+        );
+        let data = run(path, "/nonexistent", &["--json"]);
+        assert_eq!(listed_names(&data), ["here", "cedar"], "{registry:?}");
+    }
+}
+
+#[test]
+fn rows_under_the_old_local_name_do_not_come_back_as_a_second_host() {
+    let row = |name: &str| json!([{"name":name,"state":"running"}]);
+    let seen = "2026-01-01T00:00:00Z";
+    // A usable hosts file, a broken one and none at all.
+    for config in [
+        Some(hosts_file_naming_this_computer(&["here", "atlas"]).to_string()),
+        Some("{".to_owned()),
+        None,
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path();
+        fs::write(path.join("words.txt"), "# none\n").unwrap();
+        put(path, "hosts.json", registry());
+        // A readable source: this computer's rows are the ones it has now.
+        fs::create_dir_all(path.join("state/runs")).unwrap();
+        if let Some(config) = &config {
+            fs::write(path.join("overflow.json"), config).unwrap();
+        }
+        // Written under the host name, with the saved name once listed as another host.
+        put(
+            path,
+            ".local/state/plangraph/agents-view.json",
+            json!({"hosts":[
+                {"host":"here","readable":true,"collected_at":seen,"agents":row("old-local")},
+                {"host":"atlas","readable":true,"collected_at":seen,"agents":row("old-twin")},
+                {"host":"cedar","readable":true,"collected_at":seen,"agents":row("remote")}]}),
+        );
+        for flags in [
+            &["--json", "--write"][..],
+            &["--json", "--write"],
+            &["--publish"],
+        ] {
+            let data = run(path, "/nonexistent", flags);
+            assert_eq!(listed_names(&data), ["atlas", "cedar"], "{config:?}");
+            assert_eq!(data["hosts"][0]["agents"], json!([]), "{config:?}");
+        }
+    }
+}
