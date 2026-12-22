@@ -15,6 +15,8 @@ pub(super) struct FakeProbe {
     pub slow: BTreeMap<String, Duration>,
     /// Each command and keeper view asked for, with the time limit it was given.
     pub limits: Mutex<Vec<(String, Duration)>>,
+    /// A directory put in place once a command runs, so that no file can be written there.
+    pub obstruct: Option<PathBuf>,
 }
 
 impl FakeProbe {
@@ -79,6 +81,9 @@ impl Probe for FakeProbe {
     ) -> Result<CommandOutput, String> {
         let query = format!("{program} {}", args.join(" "));
         self.limit(&query, limit);
+        if let Some(path) = &self.obstruct {
+            std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
+        }
         if let Some(delay) = self.slow.get(&query) {
             std::thread::sleep((*delay).min(limit));
             if *delay > limit {

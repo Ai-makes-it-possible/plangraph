@@ -261,8 +261,8 @@ fn an_item_is_called_idle_only_when_the_keeper_confirms_it() {
         BTreeSet::from(["critical_idle:p:STILL".into(), "lane_idle:lane:left".into()])
     );
     let blind = observation.blind.unwrap();
-    assert!(blind.contains("1 item not checked ("), "{blind}");
-    assert!(blind.ends_with("): p:DARK"), "{blind}");
+    assert!(blind.starts_with("1 item not checked ("), "{blind}");
+    assert!(blind.contains("): p:DARK; 1 lane"), "{blind}");
     // Without the questions no item is idle; a lane that names no item needs none.
     probe.http.remove(QUESTIONS);
     let observation = run(&probe);
@@ -271,7 +271,7 @@ fn an_item_is_called_idle_only_when_the_keeper_confirms_it() {
         BTreeSet::from(["lane_idle:lane:left".into()])
     );
     let blind = observation.blind.unwrap();
-    let unread = "3 items not checked (open questions not read): p:DARK, p:RAN, ...";
+    let unread = "3 items not checked (open questions not read): p:DARK, p:RAN, p:STILL";
     assert!(blind.contains(unread), "{blind}");
 }
 

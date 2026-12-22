@@ -27,7 +27,7 @@ use config::{Config, BUILTIN};
 use finding::Finding;
 use inbox::Store;
 use probe::SystemProbe;
-use runner::{run_checks, runner_line, Runtime};
+use runner::{deliver, run_checks, runner_line, Runtime};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -91,11 +91,9 @@ fn command(
             };
             let report = run_checks(clock, Arc::new(runtime), &store, forced, CHECK_TIMEOUT)?;
             let push_deadline = Instant::now() + Duration::from_secs(8);
-            for (id, reason) in collect::notify_transitions(&report.urgent, |role, message| {
+            deliver(&store, &report.urgent, |role, message| {
                 collect::push(home, role, message, push_deadline)
-            }) {
-                eprintln!("NOTIFY-FAILED {id} {reason}");
-            }
+            })?;
             println!(
                 "OVERSIGHT checked={} blind={} dropped={}",
                 report.checked, report.blind, report.dropped

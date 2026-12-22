@@ -47,7 +47,7 @@ pub(super) enum Remind {
     Partial,
 }
 
-/// The last repeated line of one opening of a finding.
+/// The last repeated line of one opening of a finding that was handed over.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct Told {
     at: i64,
@@ -124,7 +124,10 @@ pub(super) struct Finding {
     pub(super) probe: Option<String>,
     /// Kept in the finding's own record, so that it cannot outlast or fall behind the finding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    told: Option<Told>,
+    pub(super) told: Option<Told>,
+    /// What `told` becomes once the line of this pass has been handed over.
+    #[serde(skip)]
+    pub(super) unsent: Option<Told>,
 }
 
 impl Finding {
@@ -167,11 +170,13 @@ impl Finding {
             revision: 1,
             probe: None,
             told: None,
+            unsent: None,
         }
     }
 
     /// Whether this pass sends an urgent line: new urgency, a reopening, or a due reminder.
-    /// `opened` says that the finding is new or reopened; a repeated line is recorded as sent.
+    /// `opened` says that the finding is new or reopened. A reminder stays due until its line
+    /// has been handed over: this only notes in `unsent` what to record then.
     pub(super) fn pushes(
         &mut self,
         previous: Severity,
@@ -179,19 +184,21 @@ impl Finding {
         remind: Option<Remind>,
         now: i64,
     ) -> bool {
-        let last = self.told.filter(|_| !opened);
+        if opened {
+            self.told = None;
+        }
         let partial = remind == Some(Remind::Partial);
         let due = remind.is_some()
             && self.ack.is_none()
-            && last.is_none_or(|told| {
+            && self.told.is_none_or(|told| {
                 now.saturating_sub(told.at) >= REMIND_SECONDS || told.partial && !partial
             });
         let again = opened || previous != Severity::Urgent || due;
         let push = self.severity == Severity::Urgent && again;
-        if push && remind.is_some() {
-            let partial = partial && last.is_none_or(|told| told.partial);
-            self.told = Some(Told { at: now, partial });
-        }
+        self.unsent = (push && remind.is_some()).then(|| Told {
+            at: now,
+            partial: partial && self.told.is_none_or(|told| told.partial),
+        });
         push
     }
 

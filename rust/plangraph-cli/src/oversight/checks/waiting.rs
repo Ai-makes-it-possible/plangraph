@@ -3,10 +3,11 @@ use super::repo::checkout;
 use super::{Context, Observation};
 use crate::oversight::finding::{Severity, Signal};
 use chrono::DateTime;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 mod confirm;
+mod gaps;
 mod items;
 mod lanes;
 mod steps;
@@ -48,11 +49,11 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     });
     let [alarm_view, watermark, burn_view] = views;
     // Alarms and overdue questions go first: the inbox takes only so many new findings a run.
-    let (found, unjudged, log) = judged;
+    let (found, mut gaps) = judged;
     let (mut signals, mut failed) = (Vec::new(), Vec::new());
-    let mut take = |name: &str, found: Result<Vec<Signal>, String>| match found {
+    let mut take = |name: &'static str, found: Result<Vec<Signal>, String>| match found {
         Ok(found) => signals.extend(found),
-        Err(error) => failed.push(format!("{name}: {error}")),
+        Err(error) => failed.push((name, error)),
     };
     let watermark = watermark.and_then(|view| projector(&view));
     let watermark_read = watermark.is_ok();
@@ -67,36 +68,15 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         burn_view.and_then(|view| Ok(burn(list(&view, "rows")?, &day.to_string()))),
     );
     signals.extend(found);
-    failed.extend(unjudged);
-    let blind = (!failed.is_empty()).then(|| failed.join("; "));
+    gaps.reads.splice(0..0, failed);
+    let blind = gaps.line();
+    let log = gaps.log();
     Ok(Observation {
         signals,
-        data: if log.is_empty() {
-            Value::Null
-        } else {
-            json!({ "not_checked": log })
-        },
+        data: log.map_or(Value::Null, |log| json!({ "not_checked": log })),
         complete: blind.is_none(),
         blind,
     })
-}
-
-/// Count what was not checked and name the first two, cut so that the line stays inside the
-/// runner's 150 characters; every name goes to `log`, under the plural of `kind`.
-fn unchecked(kind: &str, why: &str, names: &[String], log: &mut Map<String, Value>) -> String {
-    log.insert(format!("{kind}s"), json!(names));
-    let first: Vec<String> = names
-        .iter()
-        .take(2)
-        .map(|name| name.chars().take(40).collect())
-        .collect();
-    let plural = if names.len() == 1 { "" } else { "s" };
-    let more = if names.len() > 2 { ", ..." } else { "" };
-    let first = first.join(", ");
-    format!(
-        "{} {kind}{plural} not checked{why}: {first}{more}",
-        names.len()
-    )
 }
 
 /// Read one authenticated keeper view and refuse an error answer.

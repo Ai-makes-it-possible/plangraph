@@ -1,5 +1,6 @@
 use super::checks::{self, Context, Observation};
 use super::clock::{timestamp, Clock};
+use super::collect::notify_transitions;
 use super::config::{Check, Config, RUNNER_PERIOD};
 use super::finding::{one_line, Finding, Severity, Signal};
 use super::inbox::{private_dirs, read_json, write_json, Reading, Store};
@@ -251,6 +252,32 @@ pub(super) fn run_checks(
     heartbeat.runner_version = env!("CARGO_PKG_VERSION").into();
     write_json(&heartbeat_path, &heartbeat)?;
     Ok(report)
+}
+
+/// Hand over the urgent lines of a run, then record the reminders that got through. A run that
+/// ends or cannot write before that record leaves them due: a line may go out twice, never not at
+/// all.
+pub(super) fn deliver(
+    store: &Store,
+    urgent: &[Finding],
+    send: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let failures = notify_transitions(urgent, send);
+    for (id, reason) in &failures {
+        eprintln!("NOTIFY-FAILED {id} {reason}");
+    }
+    let handed: Vec<_> = urgent
+        .iter()
+        .filter(|line| line.unsent.is_some())
+        .filter(|line| !failures.iter().any(|(id, _)| *id == line.id))
+        .collect();
+    if handed.is_empty() {
+        return Ok(());
+    }
+    store.edit(|inbox| {
+        handed.iter().for_each(|line| inbox.handed_over(line));
+        Ok(())
+    })
 }
 
 fn receive_results(

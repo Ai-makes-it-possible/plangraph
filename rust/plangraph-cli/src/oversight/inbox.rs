@@ -183,6 +183,15 @@ impl Inbox {
         self.findings.insert(finding.id.clone(), finding);
     }
 
+    /// Record a reminder line as handed over, unless its finding closed or opened anew since.
+    pub fn handed_over(&mut self, line: &Finding) {
+        let same = |f: &&mut Finding| f.is_open() && f.opened_at == line.opened_at;
+        if let Some(finding) = self.findings.get_mut(&line.id).filter(same) {
+            finding.told = line.unsent;
+            finding.touch();
+        }
+    }
+
     pub fn list(&self, role: &str, now: i64) -> Vec<&Finding> {
         let mut findings: Vec<_> = self
             .findings

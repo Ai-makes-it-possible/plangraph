@@ -1,8 +1,11 @@
 use super::*;
+use crate::oversight::clock::FakeClock;
 use crate::oversight::config::{self, Check};
-use crate::oversight::inbox::{Reading, Store};
+use crate::oversight::inbox::Store;
 use crate::oversight::probe_fake::FakeProbe;
+use crate::oversight::runner::{deliver, run_checks, RunReport, Runtime};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Run the check on a keeper host.
@@ -23,29 +26,38 @@ fn run(probe: &FakeProbe, now: i64) -> Observation {
     evaluate(&ctx).unwrap()
 }
 
-/// Publish one reading into the stored inbox as the runner does; the urgent merge-close lines.
-fn sent(store: &Store, probe: &FakeProbe, now: i64) -> Vec<String> {
-    let observation = run(probe, now);
-    let config = config::Config::parse(config::BUILTIN).unwrap();
-    let check = config.check.iter().find(|check| check.id == ID).unwrap();
-    let reading = Reading {
-        host: "fixture",
-        check: ID,
-        probe: None,
-        dedup: &check.dedup,
-        to: &check.to,
-        now,
-        period: check.period,
-        clear_after: check.clear_after,
+/// One run of the check up to the point where its urgent lines go out.
+fn checked(store: &Store, probe: FakeProbe, now: i64) -> Result<RunReport, String> {
+    let runtime = Runtime {
+        env: Default::default(),
+        home: "/fixture".into(),
+        host: "fixture".into(),
+        roles: BTreeSet::from(["keeper".to_owned()]),
+        config: config::Config::parse(config::BUILTIN).unwrap(),
+        probe: Arc::new(probe),
     };
-    let changes = store.edit(|inbox| {
-        Ok(inbox.observe_with_coverage(&reading, observation.signals, observation.complete))
-    });
-    let lines = changes.unwrap().urgent.into_iter();
-    let lines = lines.map(|finding| finding.summary);
+    let limit = Duration::from_secs(30);
+    run_checks(&FakeClock(now), Arc::new(runtime), store, Some(ID), limit)
+}
+
+/// A whole run as the command makes it; the merge-close lines given to a bus that answers so.
+fn given(store: &Store, probe: FakeProbe, now: i64, answer: Result<(), String>) -> Vec<String> {
+    let report = checked(store, probe, now).unwrap();
+    let mut lines = Vec::new();
+    deliver(store, &report.urgent, |_, message| {
+        let summary = message.splitn(4, ' ').nth(3).unwrap();
+        if summary.starts_with("pg-merge-close") {
+            lines.push(summary.to_owned());
+        }
+        answer.clone()
+    })
+    .unwrap();
     lines
-        .filter(|line| line.starts_with("pg-merge-close"))
-        .collect()
+}
+
+/// The merge-close lines of a run whose notifications go through.
+fn sent(store: &Store, probe: FakeProbe, now: i64) -> Vec<String> {
+    given(store, probe, now, Ok(()))
 }
 
 const READ: &str = "pg-merge-close.service failed: merge-close: keeper request timed out";
@@ -120,9 +132,9 @@ fn a_failed_manifest_unit_alarms_at_the_start_and_once_a_day() {
     );
     let state = tempfile::tempdir().unwrap();
     let store = Store::new(state.path());
-    assert_eq!(sent(&store, &probe, 1000), [READ]);
-    assert_eq!(sent(&store, &probe, 1000 + 86_399), NONE);
-    assert_eq!(sent(&store, &probe, 1000 + 86_400), [READ]);
+    assert_eq!(sent(&store, self::probe(), 1000), [READ]);
+    assert_eq!(sent(&store, self::probe(), 1000 + 86_399), NONE);
+    assert_eq!(sent(&store, self::probe(), 1000 + 86_400), [READ]);
 }
 
 /// A cause that could not be read goes out as soon as it is read.
@@ -130,10 +142,10 @@ fn a_failed_manifest_unit_alarms_at_the_start_and_once_a_day() {
 fn an_unread_cause_does_not_use_up_the_reminder() {
     let state = tempfile::tempdir().unwrap();
     let store = Store::new(state.path());
-    assert_eq!(sent(&store, &unread(), 1000), [UNREAD]);
-    assert_eq!(sent(&store, &unread(), 1300), NONE);
-    assert_eq!(sent(&store, &probe(), 1600), [READ]);
-    assert_eq!(sent(&store, &probe(), 1900), NONE);
+    assert_eq!(sent(&store, unread(), 1000), [UNREAD]);
+    assert_eq!(sent(&store, unread(), 1300), NONE);
+    assert_eq!(sent(&store, probe(), 1600), [READ]);
+    assert_eq!(sent(&store, probe(), 1900), NONE);
 }
 
 /// A journal that stops answering after the cause went out starts no new alert.
@@ -141,10 +153,10 @@ fn an_unread_cause_does_not_use_up_the_reminder() {
 fn a_delivered_cause_keeps_its_daily_rhythm() {
     let state = tempfile::tempdir().unwrap();
     let store = Store::new(state.path());
-    assert_eq!(sent(&store, &probe(), 1000), [READ]);
-    assert_eq!(sent(&store, &unread(), 1300), NONE);
-    assert_eq!(sent(&store, &unread(), 1000 + 86_400), [UNREAD]);
-    assert_eq!(sent(&store, &probe(), 1000 + 86_700), NONE);
+    assert_eq!(sent(&store, probe(), 1000), [READ]);
+    assert_eq!(sent(&store, unread(), 1300), NONE);
+    assert_eq!(sent(&store, unread(), 1000 + 86_400), [UNREAD]);
+    assert_eq!(sent(&store, probe(), 1000 + 86_700), NONE);
 }
 
 /// The reminder lasts exactly as long as the finding: a unit that fails again after it closed
@@ -153,16 +165,57 @@ fn a_delivered_cause_keeps_its_daily_rhythm() {
 fn a_reminder_lasts_exactly_as_long_as_its_finding() {
     let state = tempfile::tempdir().unwrap();
     let store = Store::new(state.path());
-    assert_eq!(sent(&store, &probe(), 1000), [READ]);
+    assert_eq!(sent(&store, probe(), 1000), [READ]);
     for now in [1300, 1600] {
-        assert_eq!(sent(&store, &recovered(), now), NONE);
+        assert_eq!(sent(&store, recovered(), now), NONE);
     }
-    assert_eq!(sent(&store, &probe(), 1900), NONE);
+    assert_eq!(sent(&store, probe(), 1900), NONE);
     for now in [2200, 2500, 2800] {
-        assert_eq!(sent(&store, &recovered(), now), NONE);
+        assert_eq!(sent(&store, recovered(), now), NONE);
     }
-    assert_eq!(sent(&store, &unread(), 3100), [UNREAD]);
-    assert_eq!(sent(&store, &probe(), 3400), [READ]);
+    assert_eq!(sent(&store, unread(), 3100), [UNREAD]);
+    assert_eq!(sent(&store, probe(), 3400), [READ]);
+}
+
+/// A line the bus did not take is still due, at the start and for the daily reminder.
+#[test]
+fn a_failed_notification_leaves_the_reminder_due() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    let down = || Err("bus unavailable".to_owned());
+    assert_eq!(given(&store, probe(), 1000, down()), [READ]);
+    assert_eq!(sent(&store, probe(), 1300), [READ]);
+    assert_eq!(sent(&store, probe(), 1600), NONE);
+    assert_eq!(given(&store, probe(), 1300 + 86_400, down()), [READ]);
+    assert_eq!(sent(&store, probe(), 1600 + 86_400), [READ]);
+    assert_eq!(sent(&store, probe(), 1900 + 86_400), NONE);
+}
+
+/// A run that cannot write its checkpoint after the inbox never sends; the next one does.
+#[test]
+fn a_failed_checkpoint_write_leaves_the_reminder_due() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    let checkpoint = state.path().join("state").join(format!("{ID}.json"));
+    let mut blocked = probe();
+    blocked.obstruct = Some(checkpoint.clone());
+    assert!(checked(&store, blocked, 1000).is_err());
+    std::fs::remove_dir(checkpoint).unwrap();
+    let inbox = store.read().unwrap();
+    assert!(!inbox.list("attended-impl", 1000).is_empty());
+    assert_eq!(sent(&store, probe(), 1300), [READ]);
+    assert_eq!(sent(&store, probe(), 1600), NONE);
+}
+
+/// A run killed before it could notify does not use up the first readable cause.
+#[test]
+fn a_cause_read_by_a_killed_run_still_goes_out() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    assert_eq!(sent(&store, unread(), 1000), [UNREAD]);
+    checked(&store, probe(), 1300).unwrap();
+    assert_eq!(sent(&store, probe(), 1600), [READ]);
+    assert_eq!(sent(&store, probe(), 1900), NONE);
 }
 
 /// The journal read gets what the invocation lookup left of the unit's 8 seconds.
