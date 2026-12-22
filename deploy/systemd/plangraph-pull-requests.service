@@ -1,0 +1,14 @@
+[Unit]
+Description=Every open pull request with the one reason it waits for
+
+[Service]
+Type=oneshot
+# PLANGRAPH_OUT, PLANGRAPH_REPO and PLANGRAPH_GH_TOKEN_FILE: see deploy/systemd/render.env.example.
+EnvironmentFile=%h/.config/plangraph/render.env
+# The checkout holds the stored review approvals.
+WorkingDirectory=-%h/code/plangraph
+ExecStart=%h/.local/bin/plangraph pull-requests --out ${PLANGRAPH_OUT}/pull-requests.json
+TimeoutStartSec=90s
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
