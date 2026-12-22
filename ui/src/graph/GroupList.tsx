@@ -73,6 +73,7 @@ export function GroupList({
                     data-testid="phase-row"
                     data-phase={phase.name}
                     aria-pressed={selected === phase.name}
+                    title={phase.full ?? undefined}
                     onClick={() => openPhase(phase)}
                     className="flex min-h-12 w-full flex-col gap-0.5 rounded-lg border bg-card px-3 py-2 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
                   >

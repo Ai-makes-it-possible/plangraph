@@ -1,6 +1,4 @@
 import {
-  ControlButton,
-  Controls,
   Handle,
   MarkerType,
   Position,
@@ -17,7 +15,20 @@ import {
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 import { Maximize } from "lucide-react"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from "react"
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type KeyboardEvent,
+  type Ref,
+  type RefObject,
+} from "react"
+import { Button } from "@/components/ui/button"
 import { boundsOf, type Rect } from "@/model/geometry"
 import { isArrowKey, nextBox } from "@/model/nav"
 import { AREA, groupBox, type Link } from "@/model/scene"
@@ -82,6 +93,17 @@ export interface CanvasProps {
   onArrows?: (some: boolean) => void
   /** Box to move the keyboard focus to once it is on screen. */
   wanted?: string | null
+  /** Filled with the function that shows the whole picture, for a `FitButton`. */
+  fitRef?: Ref<() => void>
+}
+
+/** Stands beside the graph, so that it covers no box. */
+export function FitButton({ fit }: { fit: RefObject<(() => void) | null> }) {
+  return (
+    <Button variant="outline" size="icon-lg" title="Fit the graph" aria-label="Fit the graph" onClick={() => fit.current?.()}>
+      <Maximize />
+    </Button>
+  )
 }
 
 export function Canvas(props: CanvasProps) {
@@ -282,6 +304,7 @@ function Flow(props: CanvasProps) {
   const [focus, setFocus] = useState<string | null>(null)
   const root = useRef<HTMLDivElement>(null)
   const { ready, fit, show } = useView(props)
+  useImperativeHandle(props.fitRef, () => fit, [fit])
   const placing = useRef(false)
   const present = useMemo(() => new Set(nodes.map((n) => n.id)), [nodes])
   const active = [hover, focus, selected].find((id) => id !== null && present.has(id)) ?? null
@@ -423,13 +446,7 @@ function Flow(props: CanvasProps) {
         disableKeyboardA11y
         // A focused box must not scroll the pane away from its transform.
         onScroll={(e) => e.currentTarget.scrollTo(0, 0)}
-      >
-        <Controls showInteractive={false} showFitView={false} showZoom={false} position="top-right">
-          <ControlButton onClick={fit} title="Fit the graph" aria-label="Fit the graph">
-            <Maximize />
-          </ControlButton>
-        </Controls>
-      </ReactFlow>
+      />
       {heads && <PinnedNames nodes={nodes} heads={heads} />}
     </div>
   )

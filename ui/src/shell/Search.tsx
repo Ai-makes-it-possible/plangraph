@@ -2,23 +2,24 @@ import { Search as SearchIcon } from "lucide-react"
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { STATE } from "@/graph/states"
 import type { Item } from "@/data/plan"
-import { chosen, search } from "@/model/search"
+import { chosen, search, type PlainTitle } from "@/model/search"
 
 interface Props {
   items: Item[]
   project: string | null
   /** The name to show for a project. */
   nameOf: (project: string) => string
+  plainOf: PlainTitle
   pick: (item: Item) => void
 }
 
-export function Search({ items, project, nameOf, pick }: Props) {
+export function Search({ items, project, nameOf, plainOf, pick }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(0)
   const [shown, setShown] = useState(false)
   const wanted = useDeferredValue(query)
-  const results = useMemo(() => search(items, wanted, project), [items, wanted, project])
+  const results = useMemo(() => search(items, wanted, project, plainOf), [items, wanted, project])
   const open = shown && wanted.trim().length >= 2
 
   useEffect(() => {
@@ -50,7 +51,7 @@ export function Search({ items, project, nameOf, pick }: Props) {
       setActive((i) => (results.length ? (i + step + results.length) % results.length : 0))
     } else if (event.key === "Enter") {
       // The rows on screen may still be those of what was typed before.
-      choose(chosen(items, query, { query: wanted, results }, active, project))
+      choose(chosen(items, query, { query: wanted, results }, active, project, plainOf))
     } else if (event.key === "Escape") {
       event.preventDefault()
       setQuery("")
@@ -106,7 +107,9 @@ export function Search({ items, project, nameOf, pick }: Props) {
                 <span className="min-w-0 truncate font-mono">{item.id}</span>
                 <span className="ml-auto max-w-[40%] shrink-0 truncate">{nameOf(item.project)}</span>
               </span>
-              <span className="truncate text-sm">{item.title}</span>
+              <span className="truncate text-sm" title={plainOf(item) ? item.title : undefined}>
+                {plainOf(item) ?? item.title}
+              </span>
             </li>
           ))}
           {!results.length && <li className="px-3 py-3 text-sm text-muted-foreground">No item matches.</li>}

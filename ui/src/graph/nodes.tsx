@@ -138,6 +138,7 @@ const PhaseCard: BoxView = ({ id, data }) => {
       data-phase={phase.name}
       data-hue={hue}
       aria-pressed={selected}
+      title={phase.full ?? undefined}
       onClick={() => open(phase)}
       className={`hue-phase flex size-full cursor-pointer flex-col justify-between rounded-lg bg-card py-2 pr-2.5 pl-3.5 text-left shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring ${selected ? "ring-[3px] ring-ring" : ""} ${quiet(counts) ? "opacity-70" : ""}`}
     >
@@ -155,7 +156,7 @@ const PhaseCard: BoxView = ({ id, data }) => {
         <Needs count={counts.needs} short />
       </span>
       {phase.title && (
-        <span data-testid="phase-title" title={phase.title} className="line-clamp-2 text-[15px] leading-5 font-semibold [overflow-wrap:anywhere]">
+        <span data-testid="phase-title" title={phase.full ?? phase.title} className="line-clamp-2 text-[15px] leading-5 font-semibold [overflow-wrap:anywhere]">
           {phase.title}
         </span>
       )}

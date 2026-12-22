@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
-import { Canvas, nodeTypesOf, type CanvasNode } from "@/graph/Canvas"
+import { Canvas, FitButton, nodeTypesOf, type CanvasNode } from "@/graph/Canvas"
 import { GroupList } from "@/graph/GroupList"
 import { PHASE_VIEWS } from "@/graph/nodes"
 import { PhasePanel } from "@/graph/PhasePanel"
@@ -52,6 +52,7 @@ export function ProjectPage({ items, groups, route }: Props) {
   const shown = useScene(tree, openList, drawn ? size : undefined, beside)
   const [allLinks, setAllLinks] = useStoredFlag("plangraph-ui.all-links")
   const [arrows, setArrows] = useState(false)
+  const fit = useRef<() => void>(null)
   const name = projectName(groups, route.project)
 
   // The box to focus after a step.
@@ -173,12 +174,15 @@ export function ProjectPage({ items, groups, route }: Props) {
         <Legend />
         {/* Keeps its place while hidden, at the end of the line, so that the graph does not move. */}
         {drawn && <p className={`text-xs text-muted-foreground ${arrows ? "" : "invisible"}`}>Arrows point at what waits · thicker = more</p>}
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
           {drawn && (
-            <Button variant="outline" className="h-10" role="switch" aria-checked={allLinks} onClick={() => setAllLinks(!allLinks)}>
-              <span aria-hidden className={`size-3 rounded-sm border ${allLinks ? "border-ring bg-ring" : ""}`} />
-              Show all links
-            </Button>
+            <>
+              <Button variant="outline" className="h-10" role="switch" aria-checked={allLinks} onClick={() => setAllLinks(!allLinks)}>
+                <span aria-hidden className={`size-3 rounded-sm border ${allLinks ? "border-ring bg-ring" : ""}`} />
+                Show all links
+              </Button>
+              <FitButton fit={fit} />
+            </>
           )}
           <Button variant="outline" className="h-10" disabled={!open.size} onClick={closeAll}>
             <X /> Close all
@@ -217,6 +221,7 @@ export function ProjectPage({ items, groups, route }: Props) {
               arrowsOf={arrowsOf}
               selected={route.phase === null ? null : phaseBox(route.phase)}
               wanted={wanted}
+              fitRef={fit}
             />
           ) : (
             <Note>Laying out the graph…</Note>

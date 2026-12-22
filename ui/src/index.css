@@ -112,16 +112,9 @@
 }
 .react-flow {
   --xy-background-color: transparent;
-  --xy-controls-button-background-color: var(--card);
-  --xy-controls-button-background-color-hover: var(--muted);
-  --xy-controls-button-color: var(--foreground);
-  --xy-controls-button-color-hover: var(--foreground);
-  --xy-controls-button-border-color: var(--border);
   --xy-attribution-background-color: transparent;
 }
 .react-flow__node { pointer-events: all !important; }
-.react-flow__controls-button { width: 40px; height: 40px; }
-.react-flow__controls-button svg.lucide { fill: none; max-width: 16px; max-height: 16px; }
 .box { transition: opacity 150ms; }
 .box-dim { opacity: 0.35; }
 

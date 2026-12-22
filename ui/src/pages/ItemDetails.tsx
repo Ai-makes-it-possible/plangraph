@@ -8,7 +8,7 @@ import { day } from "@/lib/format"
 import { hrefOf, type ProjectRoute } from "@/lib/route"
 import { dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
-import { placeOf } from "@/model/tree"
+import { phaseTitle, placeOf } from "@/model/tree"
 
 const SHOWN = 30
 const TEXT = "text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
@@ -99,15 +99,26 @@ export function ItemDetails({
   const needs = unfinishedFirst(dependenciesOf(item, index))
   const neededBy = unfinishedFirst((index.dependents.get(item.key) ?? []).map((i) => ({ key: i.key, item: i })))
   const rows = evidenceRows(item.evidence)
-  const facts = [
+  const { phase } = placeOf(item, groups)
+  const named = phaseTitle(groups, item.project, phase, index.byKey.get(`${item.project}:${phase}`)?.title)
+  const facts: [string, ReactNode][] = [
     ["Priority", item.priority === null ? null : String(item.priority)],
-    ["Phase", placeOf(item, groups).phase],
+    [
+      "Phase",
+      named.title ? (
+        <span title={named.full ?? undefined}>
+          {named.title} <span className="font-mono text-xs text-muted-foreground">{phase}</span>
+        </span>
+      ) : (
+        phase
+      ),
+    ],
     ["Role", item.role],
     ["Claimed by", item.claimedBy],
     ["Created", day(item.createdAt)],
     ["Changed", day(item.updatedAt)],
     ["Done", day(item.doneAt)],
-  ].filter((f): f is [string, string] => Boolean(f[1]))
+  ]
 
   return (
     <article data-testid="details" data-key={item.key} className="flex flex-col gap-4 px-3 py-3">
@@ -145,7 +156,7 @@ export function ItemDetails({
       )}
 
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
-        {facts.map(([name, value]) => (
+        {facts.filter(([, value]) => value).map(([name, value]) => (
           <div key={name} className="contents">
             <dt className="text-muted-foreground">{name}</dt>
             <dd className="[overflow-wrap:anywhere]">{value}</dd>

@@ -28,6 +28,8 @@ export interface GroupsFile {
   phases: Map<string, string>
   /** By `phaseKey`, the phase with which this one is a single box. */
   aliases: Map<string, string>
+  /** By `phaseKey`, the plain title of a phase. */
+  titles: Map<string, string>
   /** Phase by item key; it wins over the item's own. */
   itemPhases: Map<string, string>
   /** Keys of the items that are not sorted into a group yet. */
@@ -43,6 +45,7 @@ export const noGroups = (): GroupsFile => ({
   groups: [],
   phases: new Map(),
   aliases: new Map(),
+  titles: new Map(),
   itemPhases: new Map(),
   unsorted: new Set(),
   projects: new Map(),
@@ -79,6 +82,8 @@ export function readGroups(value: unknown): GroupsFile {
     const group = str(entry.group)
     if (!project || !phase || (group && !known.has(group))) return null
     if (group) result.phases.set(phaseKey(project, phase), group)
+    const title = str(entry.title)
+    if (title) result.titles.set(phaseKey(project, phase), title)
     const target = str(entry.same_as)
     if (target) sameAs.set(phaseKey(project, phase), { project, phase, target })
     return true

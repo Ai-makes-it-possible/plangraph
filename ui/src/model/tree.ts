@@ -13,8 +13,10 @@ export const HUES = 10
 
 export interface PhaseNode {
   name: string
-  /** Title of the item that carries the phase's name. */
+  /** The plain title of the groups file, else the title of the item of the phase's name. */
   title: string | null
+  /** That item's title, where the plain one stands in its place. */
+  full: string | null
   group: string
   counts: Counts
   /** Without cancelled items. */
@@ -53,6 +55,16 @@ export function placeOf(item: Item, groups: GroupsFile): Place {
   return { phase: box, group: OTHER }
 }
 
+/** What the page calls a phase; `own` is the title of the item of the phase's name. */
+export function phaseTitle(file: GroupsFile, project: string, phase: string, own: string | undefined) {
+  const plain = file.titles.get(phaseKey(project, phase))
+  return { title: plain ?? (own || null), full: plain && own && own !== plain ? own : null }
+}
+
+/** The plain title of the phase named like this item; an alias is no phase of its own. */
+export const plainTitle = (file: GroupsFile, { project, id }: Pick<Item, "project" | "id">) =>
+  resolvePhase(file, project, id) === id ? (file.titles.get(phaseKey(project, id)) ?? null) : null
+
 export function buildTree(items: Item[], project: string, file: GroupsFile): Tree {
   const place = new Map<string, Place>()
   const byId = new Map<string, GroupNode>()
@@ -70,7 +82,8 @@ export function buildTree(items: Item[], project: string, file: GroupsFile): Tre
     const group = byId.get(home.group)!
     let phase = phases.get(home.phase)
     if (!phase) {
-      phase = { name: home.phase, title: titles.get(home.phase) || null, group: home.group, counts: noCounts(), items: [] }
+      const named = phaseTitle(file, project, home.phase, titles.get(home.phase))
+      phase = { name: home.phase, ...named, group: home.group, counts: noCounts(), items: [] }
       phases.set(home.phase, phase)
       group.phases.push(phase)
     }

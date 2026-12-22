@@ -20,7 +20,7 @@ The page reads files that lie beside its `index.html`:
 | File | Content | Without it |
 | --- | --- | --- |
 | `plan.json` | the published plan | the page says that there is no plan data |
-| `groups.json` | groups of phases (short and long names), project names, order, hidden, finished and paused projects, phases shown as one box, items not sorted yet | every phase stands in "Not sorted yet" |
+| `groups.json` | groups of phases (short and long names), an optional plain `title` per phase, project names, order, hidden, finished and paused projects, phases shown as one box, items not sorted yet | every phase stands in "Not sorted yet" |
 | `agents.json` | agents per host; optional `host_id`, `last_contact_at` and `resources` (used, allowed and total cores, memory, disk; used and allowed places) | the older `agents_view` of the plan is shown, with its age |
 | `pull-requests.json` | open pull requests of one repository | the page says that there is no data |
 
@@ -41,5 +41,6 @@ npm --prefix ui run test:browser  # browser tests (Playwright) against the build
 ```
 
 `UI_BROWSER` names the Chromium executable for the browser tests; without it Playwright uses its
-own download (`npx playwright install chromium`). The tests serve `dist/` below a folder, use
+own download (`npx playwright install chromium`). Where a display is set and the headless browser
+then paints no frames (seen under WSL), run them with `DISPLAY` and `WAYLAND_DISPLAY` unset. The tests serve `dist/` below a folder, use
 invented data and fail on any console error or request to another server.

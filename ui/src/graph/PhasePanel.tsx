@@ -103,8 +103,18 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
     >
       <div data-hue={hue} className="hue-head flex items-start gap-2 border-b px-3 py-2">
         <div className="min-w-0 flex-1">
-          <h2 className="text-base font-bold break-all">{phase.name}</h2>
-          {phase.title && <p className="line-clamp-2 text-sm break-words">{phase.title}</p>}
+          {phase.title ? (
+            <>
+              <p data-testid="phase-key" className="font-mono text-xs break-all text-muted-foreground">
+                {phase.name}
+              </p>
+              <h2 title={phase.full ?? phase.title} className="line-clamp-2 text-base font-bold break-words">
+                {phase.title}
+              </h2>
+            </>
+          ) : (
+            <h2 className="text-base font-bold break-all">{phase.name}</h2>
+          )}
           <p className="text-xs text-muted-foreground">
             {groupName} · {countsText(phase.counts)}
           </p>

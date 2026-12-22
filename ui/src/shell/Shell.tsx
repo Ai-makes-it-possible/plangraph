@@ -5,6 +5,9 @@ import { Stamp } from "./Stamp"
 
 export interface Crumb {
   label: string
+  /** Shown small behind a plain title. */
+  key?: string
+  tooltip?: string
   /** The last part of the path has none. */
   route?: Route
 }
@@ -31,6 +34,15 @@ function PageLinks({ current, className, link }: { current: Route["page"]; class
         </a>
       ))}
     </nav>
+  )
+}
+
+function CrumbText({ crumb }: { crumb: Crumb }) {
+  return (
+    <>
+      <span className="truncate">{crumb.label}</span>
+      {crumb.key && <span className="ml-1.5 shrink-0 font-mono text-xs font-normal text-muted-foreground">{crumb.key}</span>}
+    </>
   )
 }
 
@@ -63,13 +75,14 @@ export function Shell({
             {crumb.route ? (
               <a
                 href={hrefOf(crumb.route)}
-                className="flex h-10 min-w-10 shrink-0 items-center rounded-md px-1 text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                title={crumb.tooltip}
+                className="flex h-10 max-w-80 min-w-10 shrink-0 items-center rounded-md px-1 text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
-                {crumb.label}
+                <CrumbText crumb={crumb} />
               </a>
             ) : (
-              <span aria-current="location" className="flex h-10 min-w-0 items-center px-1 font-semibold">
-                <span className="truncate">{crumb.label}</span>
+              <span aria-current="location" title={crumb.tooltip} className="flex h-10 min-w-0 items-center px-1 font-semibold">
+                <CrumbText crumb={crumb} />
               </span>
             )}
           </Fragment>

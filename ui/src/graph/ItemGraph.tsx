@@ -1,5 +1,5 @@
 import { Hand } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Item } from "@/data/plan"
 import { spline, curve } from "@/model/curve"
 import { waitsForOwner } from "@/model/counts"
@@ -10,7 +10,7 @@ import { Recent } from "@/model/recent"
 import type { Link } from "@/model/scene"
 import { READABLE_ZOOM } from "@/model/view"
 import { Note } from "@/shell/Note"
-import { Canvas, nodeTypesOf, type BoxView, type CanvasNode } from "./Canvas"
+import { Canvas, FitButton, nodeTypesOf, type BoxView, type CanvasNode } from "./Canvas"
 import { STATE } from "./states"
 
 interface ItemData {
@@ -69,6 +69,7 @@ export function ItemGraph({
   const view = useMemo(() => itemView(items, marked), [items, marked])
   const key = useMemo(() => view.shown.map((i) => i.key).join(" "), [view])
   const [result, setResult] = useState<{ key: string; layout?: Layout; error?: string }>()
+  const fit = useRef<() => void>(null)
 
   useEffect(() => {
     const aspect = Math.max(0.6, innerWidth / Math.max(1, innerHeight))
@@ -127,11 +128,14 @@ export function ItemGraph({
 
   return (
     <div className="flex h-full flex-col">
-      <p data-testid="item-note" className="border-b px-3 py-1.5 text-xs text-muted-foreground">
-        {view.hidden
-          ? `Showing ${view.shown.length} of ${items.length} items · ${view.hidden} hidden (items not done come first)`
-          : `All ${items.length} items shown`}
-      </p>
+      <div className="flex items-center justify-between gap-2 border-b px-3 py-1">
+        <p data-testid="item-note" className="text-xs text-muted-foreground">
+          {view.hidden
+            ? `Showing ${view.shown.length} of ${items.length} items · ${view.hidden} hidden (items not done come first)`
+            : `All ${items.length} items shown`}
+        </p>
+        <FitButton fit={fit} />
+      </div>
       <div className="min-h-0 flex-1">
         {result?.key === key && result.error ? (
           <div className="h-full overflow-auto">
@@ -150,6 +154,7 @@ export function ItemGraph({
             selected={marked !== null && rects.has(marked) ? marked : null}
             readable={READABLE_ZOOM}
             floor={READABLE_ZOOM}
+            fitRef={fit}
           />
         ) : (
           <Note>Laying out the graph…</Note>

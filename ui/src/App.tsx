@@ -5,7 +5,7 @@ import type { Item, PlanFile } from "@/data/plan"
 import { useData, type Data } from "@/data/useData"
 import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
 import { jumpTo } from "@/model/jump"
-import { OTHER, OTHER_NAME, placeOf } from "@/model/tree"
+import { OTHER, OTHER_NAME, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
 import { ProjectList } from "@/pages/ProjectList"
 import { ProjectPage } from "@/pages/ProjectPage"
@@ -15,7 +15,7 @@ import { Search } from "@/shell/Search"
 import { Shell, type Crumb } from "@/shell/Shell"
 
 /** Projects › project › group › phase › item; every part but the last is a link. */
-function pathOf(route: Route, groups: GroupsFile): Crumb[] {
+function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
   if (route.page === "now") return [{ label: "Now" }]
   if (route.page === "pulls") return [{ label: "Pull requests" }]
   const path: Crumb[] = [{ label: "Projects", route: { page: "projects" } }]
@@ -27,7 +27,11 @@ function pathOf(route: Route, groups: GroupsFile): Crumb[] {
       const label = group === OTHER ? OTHER_NAME : (groups.groups.find((g) => g.id === group)?.name ?? OTHER_NAME)
       path.push({ label, route: projectRoute(project, { open: [group] }) })
     }
-    if (phase !== null) path.push({ label: phase, route: projectRoute(project, { open: [group!], phase }) })
+    if (phase !== null) {
+      const { title, full } = phaseTitle(groups, project, phase, items.find((i) => i.project === project && i.id === phase)?.title)
+      const names = title ? { label: title, key: phase, tooltip: full ?? title } : { label: phase }
+      path.push({ ...names, route: projectRoute(project, { open: [group!], phase }) })
+    }
     if (item !== null) path.push({ label: item })
   }
   delete path.at(-1)!.route
@@ -81,13 +85,14 @@ export function App() {
   return (
     <Shell
       route={route}
-      path={pathOf(route, groups)}
+      path={pathOf(route, groups, plan?.items ?? NO_ITEMS)}
       generated={plan?.generated ?? null}
       headSeq={plan?.headSeq ?? null}
       search={
         <Search
           items={searched}
           nameOf={(project) => projectName(groups, project)}
+          plainOf={(item) => plainTitle(groups, item)}
           project={route.page === "project" ? route.project : null}
           pick={(item) => navigate(jumpTo(item, groups, route))}
         />
