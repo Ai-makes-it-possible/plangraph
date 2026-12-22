@@ -3,6 +3,7 @@ import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
 import { useData, type Data } from "@/data/useData"
+import { useNewerQuestions } from "@/data/useNewerQuestions"
 import { useAnswers, type Answers } from "@/data/useAnswers"
 import { useOwner, type Owner } from "@/data/useOwner"
 import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
@@ -89,8 +90,9 @@ export function App() {
   // Hidden projects are not searched.
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
   const now = useNow(60_000)
-  const questions = useMemo(() => (plan && data.groups ? questionsOf(plan.items, groups, now) : null), [plan, data.groups, groups, now])
-  const answers = useAnswers(owner)
+  const { items: asked, learn } = useNewerQuestions(plan?.items ?? NO_ITEMS)
+  const questions = useMemo(() => (plan && data.groups ? questionsOf(asked, groups, now) : null), [plan, asked, data.groups, groups, now])
+  const answers = useAnswers(owner, learn)
   // Before the saved answers are read, the number would count answered questions too.
   const waiting = questions && owner.known ? sections(questions, owner.state?.answers).waiting.length : null
   // The old page's address becomes the address of the item in its project.
@@ -118,7 +120,7 @@ export function App() {
       }
     >
       <div className="flex h-full flex-col">
-        <Page {...{ route, data, plan, groups, owner, answers, questions, now }} />
+        <Page {...{ route, data, plan, asked, groups, owner, answers, questions, now }} />
       </div>
     </Shell>
   )
@@ -129,6 +131,8 @@ interface PageProps {
   route: Route
   data: Data
   plan: PlanFile | null
+  /** The items with the newer questions of the service in place. */
+  asked: Item[]
   groups: GroupsFile
   owner: Owner
   answers: Answers
@@ -136,7 +140,7 @@ interface PageProps {
   now: number
 }
 
-function Page({ route, data, plan, groups, owner, answers, questions, now }: PageProps) {
+function Page({ route, data, plan, asked, groups, owner, answers, questions, now }: PageProps) {
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
@@ -169,7 +173,7 @@ function Page({ route, data, plan, groups, owner, answers, questions, now }: Pag
           route.key === null ? (
             <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} />
           ) : (
-            <OneQuestion itemKey={route.key} questions={questions!} {...{ plan, groups, owner, answers, now }} />
+            <OneQuestion itemKey={route.key} questions={questions!} {...{ plan, asked, groups, owner, answers, now }} />
           )
         ) : route.page === "item" ? (
           !plan.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
@@ -181,11 +185,11 @@ function Page({ route, data, plan, groups, owner, answers, questions, now }: Pag
   )
 }
 
-type OneProps = Pick<PageProps, "groups" | "owner" | "answers" | "now"> & { itemKey: string; plan: PlanFile; questions: Question[] }
+type OneProps = Pick<PageProps, "asked" | "groups" | "owner" | "answers" | "now"> & { itemKey: string; plan: PlanFile; questions: Question[] }
 
 /** Also an item that no longer waits has its address, and shows what was saved. */
-function OneQuestion({ itemKey, plan, questions, now, ...rest }: OneProps) {
-  const index = useMemo(() => indexItems(plan.items), [plan])
+function OneQuestion({ itemKey, plan, asked, questions, now, ...rest }: OneProps) {
+  const index = useMemo(() => indexItems(asked), [asked])
   const item = index.byKey.get(itemKey)
   if (!item) return <Note>There is no item {itemKey} in the plan.</Note>
   const question = questions.find((q) => q.item.key === itemKey) ?? describeQuestion(item, index, now)

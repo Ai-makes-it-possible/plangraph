@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react"
 import { dropStored, readStored, storedKeys, writeStored } from "@/lib/useStored"
-import { isRaw, num, raw, str, strings } from "./check"
-import { noteAnswer, saveAnswer, type Answer, type AnswerRequest } from "./owner"
+import { isRaw, list, num, raw, str, strings, type Raw } from "./check"
+import { digest, noteAnswer, saveAnswer, type Answer, type AnswerRequest } from "./owner"
+import type { Option } from "./plan"
 import type { Owner } from "./useOwner"
 
 const PREFIX = "plangraph-ui.answer:"
 
 /** What is chosen and typed and not confirmed yet; the only thing of an answer the browser keeps. */
 export interface Draft {
-  options: string[]
+  /** The chosen ones as they read when they were chosen. */
+  options: Option[]
   text: string
   /** The number of the answer it was made over. */
   base: number
@@ -23,6 +25,15 @@ export type AnswerStatus =
   | { kind: "unconfirmed" }
   | { kind: "refused"; reason: string }
   | { kind: "conflict"; answer: Answer }
+  | { kind: "changed" }
+
+/** What is on the page when an answer is sent. */
+export interface Sent {
+  /** The chosen options that are offered now. */
+  options: string[]
+  /** The parts of the question. */
+  shown: string[]
+}
 
 function readDraft(key: string): Draft | null {
   let value: unknown
@@ -33,9 +44,14 @@ function readDraft(key: string): Draft | null {
   }
   if (!isRaw(value)) return null
   const sent = raw(value.request)
-  const [id, replaces] = [str(sent.request_id), num(sent.replaces)]
-  const request = id && replaces !== null ? { request_id: id, key, options: strings(sent.options), text: String(sent.text ?? ""), replaces } : null
-  return { options: strings(value.options), text: String(value.text ?? ""), base: num(value.base) ?? 0, request, unsure: value.unsure === true }
+  const [id, shown, replaces] = [str(sent.request_id), str(sent.shown), num(sent.replaces)]
+  const request =
+    id && shown && replaces !== null ? { request_id: id, key, options: strings(sent.options), text: String(sent.text ?? ""), replaces, shown } : null
+  const options = list(value.options).flatMap((entry): Option[] => {
+    const { id, label, consequence } = raw(entry)
+    return typeof id === "string" ? [{ id, label: String(label ?? ""), consequence: String(consequence ?? "") }] : []
+  })
+  return { options, text: String(value.text ?? ""), base: num(value.base) ?? 0, request, unsure: value.unsure === true }
 }
 
 const load = () =>
@@ -55,7 +71,7 @@ interface Kept {
 }
 
 /** The answers being given, over all pages: a request goes on when its question is left. */
-export function useAnswers(owner: Owner) {
+export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => void) {
   const [kept, setKept] = useState<Kept>(() => ({ drafts: load(), statuses: new Map(), busy: new Set() }))
   const held = useRef(kept)
   const { note, read, canWrite } = owner
@@ -86,14 +102,16 @@ export function useAnswers(owner: Owner) {
       else next.busy.delete(key)
     })
 
-  const send = async (key: string) => {
+  const send = async (key: string, page?: Sent) => {
     const draft = held.current.drafts.get(key)
-    if (!draft || held.current.busy.has(key)) return
-    const request = draft.request ?? { request_id: crypto.randomUUID(), key, options: draft.options, text: draft.text, replaces: draft.base }
+    if (!draft || held.current.busy.has(key) || !(draft.request || page)) return
+    mark(key, { kind: "saving" }, true)
+    const request =
+      draft.request ??
+      { request_id: crypto.randomUUID(), key, options: page!.options, text: draft.text, replaces: draft.base, shown: await digest(page!.shown) }
     const sent: Draft = { ...draft, request, unsure: true }
     const id = request.request_id
     put(key, sent)
-    mark(key, { kind: "saving" }, true)
     const outcome = await saveAnswer(request, { unsure: draft.unsure, onUnknown: () => mark(key, { kind: "unconfirmed" }, true) })
     if (outcome.kind === "saved") {
       const { login, at, seq, to, delivery } = outcome
@@ -113,6 +131,10 @@ export function useAnswers(owner: Owner) {
       }
       settle(key, id, { ...draft, base: held?.seq ?? draft.base, request: null, unsure: false })
       mark(key, { kind: "refused", reason: outcome.reason })
+    } else if (outcome.kind === "changed") {
+      learn(key, outcome.question)
+      settle(key, id, { ...draft, request: null, unsure: false })
+      mark(key, { kind: "changed" })
     } else if (outcome.kind === "refused") {
       settle(key, id, { ...sent, unsure: false })
       mark(key, { kind: "refused", reason: outcome.reason })
@@ -134,17 +156,17 @@ export function useAnswers(owner: Owner) {
     status: (key: string) => kept.statuses.get(key),
     busy: (key: string) => kept.busy.has(key),
     /** A changed answer is a new request. */
-    change: (key: string, options: string[], text: string) => {
+    change: (key: string, options: Option[], text: string) => {
       const base = held.current.drafts.get(key)?.base ?? owner.state?.answers.get(key)?.seq ?? 0
       put(key, { options, text, base, request: null, unsure: false })
       mark(key, null)
     },
     save: send,
-    replace: (key: string, answer: Answer) => {
+    replace: (key: string, answer: Answer, page: Sent) => {
       const draft = held.current.drafts.get(key)
       if (!draft) return
       put(key, { ...draft, base: answer.seq, request: null, unsure: false })
-      void send(key)
+      void send(key, page)
     },
     keep: (key: string) => {
       put(key, null)

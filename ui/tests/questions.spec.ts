@@ -10,8 +10,10 @@ const SAVED = "Saved under your login, alex, 2030-01-02 10:00 UTC"
 let service: Stub
 
 test.beforeEach(async ({ app, page }) => {
-  app.files = { "plan.json": plan(items(), extra), "groups.json": { schema: 1, groups: [] } }
+  const file = items()
+  app.files = { "plan.json": plan(file, extra), "groups.json": { schema: 1, groups: [] } }
   service = new Stub()
+  service.items = structuredClone(file)
   await service.attach(page)
 })
 test.afterEach(() => {
@@ -93,7 +95,7 @@ test("answer by pointer: Saved after the reply, then Taken without a reload", as
   await expect(page.getByText("Saved under")).toHaveCount(0)
   release()
   await expect(status(page)).toHaveText(SAVED)
-  expect(bodies()).toEqual([{ request_id: expect.any(String), key: COLOUR, options: ["green"], text: "but a dark green", replaces: 0 }])
+  expect(bodies()).toEqual([{ request_id: expect.any(String), key: COLOUR, options: ["green"], text: "but a dark green", replaces: 0, shown: expect.any(String) }])
   await expect(page.getByTestId("delivery")).toHaveText("Not read by desk yet")
   await expect(page.getByTestId("your-answer")).toContainText("Green")
   await expect(page.getByText(/approved|signed/i)).toHaveCount(0)

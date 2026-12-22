@@ -11,8 +11,10 @@ const STORED = `plangraph-ui.answer:${COLOUR}`
 let service: Stub
 
 test.beforeEach(async ({ app, page }) => {
-  app.files = { "plan.json": plan(items(), extra), "groups.json": { schema: 1, groups: [] } }
+  const file = items()
+  app.files = { "plan.json": plan(file, extra), "groups.json": { schema: 1, groups: [] } }
   service = new Stub()
+  service.items = structuredClone(file)
   await service.attach(page)
   await app.open(`#/questions/${COLOUR}`)
   await expect(page.getByTestId("question-view")).toBeVisible()
@@ -82,7 +84,8 @@ test("a confirmed save removes only the draft it has sent", async ({ page }) => 
   await button(page, "Save answer").click()
   await expect(status(page)).toHaveText("Saving…")
   // Another tab of the same browser types while the reply is under way.
-  const other = { options: ["green"], text: "typed in another tab", base: 0, request: null }
+  const green = { id: "green", label: "Green", consequence: "It matches the sheds." }
+  const other = { options: [green], text: "typed in another tab", base: 0, request: null }
   await page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [STORED, JSON.stringify(other)])
   release()
   await expect(words(page)).toHaveValue("typed in another tab")

@@ -98,6 +98,13 @@ export interface AnswerRequest {
   options: string[]
   text: string
   replaces: number
+  /** The digest of the question that was on the page. */
+  shown: string
+}
+
+export async function digest(parts: string[]): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(parts.join("\u001f")))
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 export interface OrderRequest {
   request_id: string
@@ -124,6 +131,8 @@ export type Outcome =
   | { kind: "refused"; reason: string }
   /** Something else is in effect by now; the state says what. */
   | { kind: "conflict"; reason: string; inEffect?: InEffect }
+  /** The question is not the one that was shown; nothing is stored. */
+  | { kind: "changed"; question: Record<string, unknown> }
   /** It may be saved or not; only the identical request can tell. */
   | { kind: "unknown" }
 
@@ -162,6 +171,7 @@ async function once(path: string, body: string, get: Get, unsure: boolean): Prom
   // After an unknown outcome only the service, which says `saved`, can tell that nothing was saved.
   if (reply.unknown === true || (unsure && reply.saved !== false)) return UNKNOWN
   const reason = str(reply.reason)
+  if (response.status === 409 && reply.changed === true && isRaw(reply.question)) return { kind: "changed", question: reply.question }
   if (response.status === 409) return { kind: "conflict", reason: reason ?? "something else was saved meanwhile", inEffect: inEffect(reply) }
   if (reply.saved === false) return { kind: "refused", reason: reason ?? "the service gave no reason" }
   if (response.status >= 400 && response.status < 500) return { kind: "refused", reason: reason ?? "not allowed" }
