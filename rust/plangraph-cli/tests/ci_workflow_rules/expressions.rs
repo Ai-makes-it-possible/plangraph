@@ -130,10 +130,11 @@ pub(super) fn step_runs(condition: Option<&str>, lookup: &dyn Fn(&str) -> Value)
     let Some(condition) = condition else {
         return succeeded();
     };
-    let states_status = ["success()", "failure()", "always()", "cancelled()"]
-        .iter()
-        .any(|function| condition.contains(function));
-    (states_status || succeeded()) && truthy(&evaluate(condition, lookup))
+    let code = regex::Regex::new(r"'[^']*'")
+        .unwrap()
+        .replace_all(condition, "''");
+    let status = regex::Regex::new(r"\b(success|failure|always|cancelled)\s*\(").unwrap();
+    (status.is_match(&code) || succeeded()) && truthy(&evaluate(condition, lookup))
 }
 
 /// Fill every `${{ }}` of a template the way Actions writes a value into a string.
@@ -231,6 +232,23 @@ fn the_migration_fallback_runs_after_a_failed_step() {
         _ => Value::Null,
     };
     assert!(step_runs(step["if"].as_str(), &after_failure));
+}
+
+/// Without a status call a true condition still waits for `success()`; a quoted name is no call.
+#[test]
+fn a_condition_without_a_status_call_does_not_run_after_a_failed_step() {
+    let after_failure = |key: &str| match key {
+        "github.event_name" => json!("pull_request"),
+        _ => json!(false),
+    };
+    for condition in [
+        "github.event_name == 'pull_request'",
+        "github.event_name != 'cancelled()'",
+    ] {
+        assert!(truthy(&evaluate(condition, &after_failure)), "{condition}");
+        assert!(!step_runs(Some(condition), &after_failure), "{condition}");
+    }
+    assert!(step_runs(Some("!cancelled ( )"), &after_failure));
 }
 
 #[test]

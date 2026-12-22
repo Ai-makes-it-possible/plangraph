@@ -27,11 +27,15 @@ fn predicates(config: &str) -> (usize, Vec<String>) {
     let mut found = Vec::new();
     filters(&table, &mut found);
     let call = regex::Regex::new(r"([A-Za-z_]+)\s*\(").unwrap();
-    let others = found
-        .iter()
-        .flat_map(|filter| call.captures_iter(filter))
+    // A `/regex/` argument is a pattern: its brackets and names are no calls.
+    let pattern = regex::Regex::new(r"\(\s*/(\\.|[^/\\])*/\s*\)").unwrap();
+    let text = pattern.replace_all(&found.join(" | "), "()").into_owned();
+    let unbalanced = text.matches('(').count() != text.matches(')').count();
+    let others = call
+        .captures_iter(&text)
         .map(|found| found[1].to_owned())
         .filter(|name| !["test", "not", "and", "or"].contains(&name.as_str()))
+        .chain(unbalanced.then(|| "unbalanced".to_owned()))
         .collect();
     (found.len(), others)
 }
@@ -52,4 +56,6 @@ fn a_filter_for_a_package_or_binary_is_refused() {
         );
         assert_eq!(predicates(&config), (1, vec![predicate.to_owned()]));
     }
+    assert_eq!(predicates("default-filter = 'test(=a'").1, ["unbalanced"]);
+    assert!(predicates("default-filter = 'test(/a(b)/)'").1.is_empty());
 }
