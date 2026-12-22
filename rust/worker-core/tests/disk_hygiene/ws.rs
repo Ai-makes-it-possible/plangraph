@@ -1,5 +1,64 @@
 use super::*;
 
+/// Reclaim an idle slot under an isolated shared-cache cap.
+#[test]
+fn disk_hygiene_cli_trims_over_cap_idle_pool_slots_beside_the_shared_target() {
+    let (tmp, repo, root) = fixture();
+    let primary = tmp.path().join("cache/cargo-target");
+    let slot = tmp.path().join("cache/cargo-target-pool/slot-1");
+    fs::create_dir_all(slot.join("debug")).unwrap();
+    fs::write(slot.join("debug/blob"), vec![0u8; 16384]).unwrap();
+    fs::write(slot.join(".rustc_info.json"), r#"{"rustc_fingerprint":0}"#).unwrap();
+    fs::write(slot.join("debug/.cargo-lock"), "").unwrap();
+    let old = SystemTime::now() - Duration::from_secs(7200);
+    for entry in ["debug/blob", "debug/.cargo-lock", "debug"] {
+        fs::File::open(slot.join(entry))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    fs::create_dir_all(&primary).unwrap();
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let state = tmp.path().join("state");
+    fs::create_dir_all(&state).unwrap();
+    fs::create_dir_all(tmp.path().join("home")).unwrap();
+    fs::create_dir_all(tmp.path().join("tmp-sweep")).unwrap();
+    let reader = tmp.path().join("process-cwds");
+    pg_worker_core::executable_test_support::write_executable(
+        &reader,
+        "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
+    );
+    let output = support::capture(
+        hygiene_command(&tmp.path().join("home"))
+            .args(["--apply", "--shared-target-cap-bytes", "2048", "--repo"])
+            .arg(&repo)
+            .arg("--root")
+            .arg(&root)
+            .arg("--pins")
+            .arg(&pins)
+            .arg("--tmp-root")
+            .arg(tmp.path().join("tmp-sweep"))
+            .arg("--state")
+            .arg(&state)
+            .env("PG_PROCESS_CWD_READER", &reader)
+            .env("PG_PROCESS_INVENTORY", "reader")
+            .env("PLANGRAPH_CARGO_TARGET_DIR", &primary),
+    );
+    let row: serde_json::Value =
+        serde_json::from_slice(&fs::read(state.join("disk-hygiene.json")).unwrap()).unwrap();
+    assert!(output.status.success(), "{row}");
+    assert!(
+        !slot.join("debug/blob").exists(),
+        "idle over-cap slot must be trimmed: {row}"
+    );
+    assert!(row["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a.as_str().is_some_and(|a| a.contains("pool_"))));
+}
+
 /// Even a fixture configured to apply must clear inherited site roots.
 #[test]
 fn hygiene_fixtures_clear_site_roots() {
@@ -15,6 +74,7 @@ fn hygiene_fixtures_clear_site_roots() {
         ("PG_DISK_FLOOR_GIB", "invalid"),
         ("PG_DISK_HOLD_GIB", "invalid"),
         ("PG_DISK_RESUME_GIB", "invalid"),
+        ("PLANGRAPH_WORK_COPY_DSN", "dbname=fixture invalid-key=1"),
     ];
     let Some(site) = std::env::var_os(SITE).map(PathBuf::from) else {
         let (tmp, repo, _) = fixture();
@@ -52,8 +112,9 @@ fn hygiene_fixtures_clear_site_roots() {
     let row = successful_report(&output);
     assert!(!target.exists(), "{row:#}");
     assert!(!row.to_string().contains(site.to_str().unwrap()), "{row:#}");
+    assert!(!row.to_string().contains("work-copy"), "{row:#}");
 
-    let command = hygiene_command();
+    let command = hygiene_command(tmp.path());
     for (key, value) in settings {
         assert_eq!(
             std::env::var_os(key).map(PathBuf::from),
@@ -137,7 +198,7 @@ fn unusable_pressure_floors_do_not_disable_hygiene() {
                 fs::create_dir(&ledger).unwrap();
             }
         }
-        let output = command.output().unwrap();
+        let output = support::capture(&mut command);
         let row = successful_report(&output);
         assert!(!target.exists(), "{condition}: {row:#}");
         assert!(
@@ -191,10 +252,10 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
         &format!("#!/bin/sh\nprintf '%s\\n' '{references}'\n"),
     );
     let run = |mode| {
-        pressure_cli(tmp.path(), &repo, &roots, &reader, "state", mode)
-            .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers)
-            .output()
-            .unwrap()
+        support::capture(
+            pressure_cli(tmp.path(), &repo, &roots, &reader, "state", mode)
+                .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers),
+        )
     };
     let checkout = idle.parent().unwrap().parent().unwrap();
     let clean = || {

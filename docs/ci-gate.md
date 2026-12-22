@@ -156,6 +156,10 @@ The Rust gate command accepts a GitHub Actions needs object through
 `plangraph ci gate --needs JSON`. The Rust workflow commands also support
 `run-affected-rust --family FAMILY`, which reads Cargo argv arrays on stdin,
 `ci-full` for matching-tree evidence, and `reuse-full` for a verified dispatch.
+Affected worker tests keep Cargo's target and name filters and run against the
+isolated Temporal server. The internal `worker-test-binary` Cargo runner gives
+each selected case 180 seconds and reports `TIMEOUT` with the binary and test
+name before continuing to the remaining cases.
 The workflow command tests check that landing evidence selects only the fast jobs
 for a matching push, and that the dispatch workflow blob reported by GitHub
 matches the blob at the comparison base.
