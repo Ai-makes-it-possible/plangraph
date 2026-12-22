@@ -120,7 +120,7 @@ def test_v_graph_2_covered_node_is_panned_into_view(page, site, size):
 
 # --------------------------------------------------------------------- 5 ----
 
-@_sizes(fail={n: OWNER_EXPAND for n in ALL_SIZES})
+@_sizes(fail={"phone": OWNER_EXPAND})
 def test_v_graph_5_focus_centres_target(page, site, size):
     """[V-GRAPH-5] A focus action expands what is needed, then centres the
     target at zoom >= 0.75."""

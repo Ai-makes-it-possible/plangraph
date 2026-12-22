@@ -427,7 +427,7 @@ def test_v_det_1(page, site, size):
         assert m["pos"] in ("sticky", "relative") and m["x"] + m["width"] > m["vw"] - 3 \
             and 200 < m["width"] < 0.5 * m["vw"], "at %d px expected dock, got %r" % (w, m)
 
-@pytest.mark.parametrize("size", _sizes("UI-GRAPH-CLICK"), indirect=True)
+@pytest.mark.parametrize("size", _sizes(), indirect=True)
 def test_v_det_2(page, site, size):
     """V-DET-2: a dependency key link selects the dep AND focuses it in the graph."""
     _goto(page, site)
