@@ -89,6 +89,8 @@ pub(super) fn remove_old_fast_tree(
                 .map_err(io::Error::other)
         })?;
         report.freed_bytes = report.freed_bytes.saturating_add(bytes);
+    } else {
+        report.projected.project(path, bytes);
     }
     report.actions.push(format!(
         "{} fast-check worktree {} bytes={bytes}",
