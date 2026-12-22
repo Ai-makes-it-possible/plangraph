@@ -4,7 +4,7 @@ use pg_worker_core::host_command::capture;
 use std::{fs, process::Command, time::Duration};
 
 const NPM: &str = r#"#!/bin/sh
-env > "$(dirname "$0")/../npm-env"
+env > "$npm_config_cache/npm-env"
 test "$1" = run || exit 0
 mkdir -p dist/assets
 printf '<html><div id="root"></div><script src="./assets/a.js"></script></html>' > dist/index.html
@@ -17,10 +17,18 @@ echo 1 > dist/assets/a.js
 fn npm_gets_a_home_a_cache_and_no_settings_of_its_own_from_the_service() {
     let scratch = pg_page_check::Scratch::new().unwrap();
     let root = scratch.path();
-    for dir in ["out", "home", "bin", "state/render-tree/ui"] {
+    for dir in [
+        "out",
+        "home",
+        "node/bin",
+        "node/lib/node_modules/npm/bin",
+        "state/render-tree/ui",
+    ] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
-    pg_worker_core::executable_test_support::write_executable(root.join("bin/npm"), NPM);
+    let program = "node/lib/node_modules/npm/bin/npm-cli.js";
+    pg_worker_core::executable_test_support::write_executable(root.join(program), NPM);
+    std::os::unix::fs::symlink(root.join(program), root.join("node/bin/npm")).unwrap();
     fs::write(root.join("state/render-tree/ui/package-lock.json"), "{}").unwrap();
     fs::write(
         root.join("staged.html"),
@@ -34,7 +42,7 @@ fn npm_gets_a_home_a_cache_and_no_settings_of_its_own_from_the_service() {
         .env_clear()
         .env(
             "PATH",
-            format!("{}:/usr/bin:/bin", root.join("bin").display()),
+            format!("{}:/usr/bin:/bin", root.join("node/bin").display()),
         )
         .env("HOME", root.join("home"))
         .env("PLANGRAPH_OUT", root.join("out"))
@@ -52,7 +60,7 @@ fn npm_gets_a_home_a_cache_and_no_settings_of_its_own_from_the_service() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    let seen = fs::read_to_string(root.join("npm-env")).unwrap();
+    let seen = fs::read_to_string(root.join("state/npm-cache/npm-env")).unwrap();
     let value = |name: &str| {
         seen.lines()
             .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))

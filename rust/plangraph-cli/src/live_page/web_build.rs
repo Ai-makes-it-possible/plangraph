@@ -1,17 +1,20 @@
 //! Build the interface of the verified tree once per content and keep the last good build.
 
+#[path = "web_jail.rs"]
+mod jail;
+
 use super::{
     web_check,
     web_release::{self, Files},
     web_source,
 };
+use jail::{Failure, Jail};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs, io,
     os::unix::{fs::DirBuilderExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -20,6 +23,10 @@ pub(super) struct Npm {
     pub path: OsString,
     pub sha: String,
     pub limit: Duration,
+    /// The bubblewrap program.
+    pub bwrap: PathBuf,
+    /// The account's home, which no jail may contain.
+    pub home: PathBuf,
 }
 
 /// Why the interface of this tree could not be built. `failed` is false when it has none.
@@ -56,8 +63,11 @@ pub(super) fn interface(
         }
         tree.retain(|name, _| !name.starts_with("tests/"));
         let built = match recent_failure(cache, &hash) {
-            Some(reason) => Err(reason),
-            None => build(cache, &hash, &tree, npm).inspect_err(|reason| {
+            Some(reason) => Err(Failure::Build(reason)),
+            None => build(cache, &hash, &tree, npm).inspect_err(|failure| {
+                let Failure::Build(reason) = failure else {
+                    return;
+                };
                 let record = format!("{hash}\n{reason}");
                 if let Err(error) = crate::atomic::write(&cache.join(FAILED), record.as_bytes()) {
                     eprintln!(
@@ -72,8 +82,14 @@ pub(super) fn interface(
                 remember(cache, &hash)?;
                 return Ok((Some(built), None));
             }
-            Err(reason) => Fault {
+            Err(Failure::Build(reason)) => Fault {
                 key: hash,
+                reason,
+                failed: true,
+            },
+            // One alert for as long as the host is at fault, whatever the source.
+            Err(Failure::Host(reason)) => Fault {
+                key: "no-jail".into(),
                 reason,
                 failed: true,
             },
@@ -136,8 +152,12 @@ fn remember(cache: &Path, hash: &str) -> io::Result<()> {
 }
 
 /// Build in a private copy, so that no export can change the sources underneath.
-fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, String> {
-    let fail = |what: &str, error: io::Error| format!("{what} ({})", error.kind());
+fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Failure> {
+    let fail = |what: &str, error: io::Error| Failure::Build(format!("{what} ({})", error.kind()));
+    // Real paths: the jail binds each folder under the name npm is told.
+    let cache = &fs::canonicalize(cache).map_err(|error| fail("no build folder", error))?;
+    let state = cache.parent().unwrap_or(cache);
+    let tool = jail::find(&npm.path, &[&npm.home, state])?;
     let scratch = tempfile::Builder::new()
         .prefix(web_release::TEMPORARY)
         .tempdir_in(cache)
@@ -145,16 +165,29 @@ fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Str
     let work = scratch.path().join("ui");
     fs::create_dir(&work).map_err(|error| fail("no build folder", error))?;
     web_release::write(&work, tree).map_err(|error| fail("cannot copy ui", error))?;
-    let own = own_folders(cache).map_err(|error| fail("no home for npm", error))?;
+    let (home, packages) = own_folders(cache).map_err(|error| fail("no home for npm", error))?;
+    let jail = Jail {
+        bwrap: &npm.bwrap,
+        tool: &tool,
+        work,
+        home,
+        packages,
+        path: &npm.path,
+        sha: &npm.sha,
+    };
     let deadline = Instant::now() + npm.limit;
-    for args in [["ci", "--ignore-scripts"], ["run", "build"]] {
-        run(cache, &work, &args, npm, &own, deadline)?;
+    jail.probe(npm.limit)?;
+    for (args, network) in [
+        (["ci", "--ignore-scripts"], true),
+        (["run", "build"], false),
+    ] {
+        run(cache, &jail, &args, network, deadline).map_err(Failure::Build)?;
     }
     let mut built = Files::new();
-    web_source::tree(&work.join("dist"), "", &[], "ui build", &mut built)
+    web_source::tree(&jail.work.join("dist"), "", &[], "ui build", &mut built)
         .map_err(|error| fail("unusable build output", error))?;
     if let Some(reason) = web_check::refusal(&built) {
-        return Err(reason);
+        return Err(Failure::Build(reason));
     }
     let staged = scratch.path().join("out");
     fs::create_dir(&staged).map_err(|error| fail("cannot keep the build", error))?;
@@ -176,36 +209,24 @@ fn own_folders(cache: &Path) -> io::Result<(PathBuf, PathBuf)> {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    fs::DirBuilder::new().mode(0o700).create(&home)?;
-    Ok((home, cache.with_file_name("npm-cache")))
+    let mut folder = fs::DirBuilder::new();
+    folder.mode(0o700).create(&home)?;
+    let packages = cache.with_file_name("npm-cache");
+    folder.recursive(true).create(&packages)?;
+    Ok((home, fs::canonicalize(packages)?))
 }
 
-/// One npm step at low priority, with nothing from the service environment but PATH.
+/// One npm step in the jail at low priority. The time limit ends the whole jail.
 /// Its output can hold registry credentials, so it goes to a private file and into no message.
 fn run(
     cache: &Path,
-    work: &Path,
+    jail: &Jail,
     args: &[&str],
-    npm: &Npm,
-    (home, packages): &(PathBuf, PathBuf),
+    network: bool,
     deadline: Instant,
 ) -> Result<(), String> {
     let step = format!("npm {}", args.join(" "));
-    let mut command = Command::new("npm");
-    command
-        .args(args)
-        .current_dir(work)
-        .env_clear()
-        .env("PATH", &npm.path)
-        .env("HOME", home)
-        .env("npm_config_cache", packages)
-        // Files that are not there: no user or machine setting reaches the build. npm
-        // refuses one path for both.
-        .env("npm_config_userconfig", home.join("no-user-npmrc"))
-        .env("npm_config_globalconfig", home.join("no-global-npmrc"))
-        // Not a secret: the archive has no Git data to take the build stamp from.
-        .env("PLANGRAPH_BUILD_SHA", &npm.sha)
-        .stdin(Stdio::null());
+    let mut command = jail.command(network, &jail.tool.program, args);
     // SAFETY: setpriority is async-signal-safe and touches only the new child.
     unsafe {
         command.pre_exec(|| {
@@ -216,7 +237,6 @@ fn run(
     let left = deadline.saturating_duration_since(Instant::now());
     let output = pg_worker_core::host_command::capture_task(&mut command, left).map_err(
         |error| match error.kind() {
-            io::ErrorKind::NotFound => "npm is not installed or not on PATH".to_owned(),
             io::ErrorKind::TimedOut => format!("{step} did not end in time"),
             kind => format!("{step} could not run ({kind})"),
         },

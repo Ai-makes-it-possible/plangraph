@@ -23,6 +23,8 @@ const BUILD_LIMIT: Duration = Duration::from_secs(300);
 const LOCK_WAIT: Duration = Duration::from_secs(360);
 /// The deadline the renderer gives the same publication step.
 const PUBLISH_LIMIT: Duration = Duration::from_secs(10);
+/// The host permits user namespaces to this path only, so no copy of the program is started.
+const BWRAP: &str = "/usr/bin/bwrap";
 
 pub(super) struct Web {
     /// Serve the old page instead of the interface.
@@ -54,6 +56,8 @@ impl Web {
                 path: words("PATH"),
                 sha,
                 limit: BUILD_LIMIT,
+                bwrap: BWRAP.into(),
+                home: words("HOME").into(),
             },
         })
     }

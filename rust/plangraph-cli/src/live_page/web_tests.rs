@@ -4,19 +4,30 @@ use std::{cell::RefCell, os::unix::fs::symlink};
 
 #[path = "web_build_tests.rs"]
 mod build;
+#[path = "web_jail_tests.rs"]
+mod jail;
 #[path = "web_data_tests.rs"]
 mod switch;
 
 /// Stands in for npm on PATH. The files of the ui/ fixture steer it; it names the bundle by its
-/// content, as the real build does.
+/// content, as the real build does. It keeps its records in its package cache.
 const NPM: &str = r#"#!/bin/sh
-root=$(dirname "$0")/..
-env > "$root/npm-env"
-nice > "$root/npm-nice"
-ls -A "$HOME" > "$root/npm-home-held"
-echo "$*" >> "$root/npm-calls"
+out=$npm_config_cache
+mkdir -p "$out"
+env > "$out/npm-env"
+nice > "$out/npm-nice"
+ls -A "$HOME" > "$out/npm-home-held"
+echo "$*" >> "$out/npm-calls"
+if test -f probe; then
+    echo "$1" >> "$out/looked"
+    while read -r path; do test -e "$path" && echo "$1 sees $path" >> "$out/seen"; done < probe
+    touch "$(dirname "$0")/planted" 2>/dev/null && echo "$1 wrote the node folder" >> "$out/seen"
+fi
+test -f real-home && ls -A "$(cat real-home)" 2>/dev/null | sed "s/^/$1 /" >> "$out/real-home"
+test -f port && { bash -c "exec 3<>/dev/tcp/127.0.0.1/$(cat port)" 2>/dev/null \
+    && echo "$1 connected" || echo "$1 cut off"; } >> "$out/net"
 test -f broken && exit 1
-test -f slow && sleep 30
+test -f slow && { (sleep 3; touch "$out/survived") & sleep 30; }
 test "$1" = run || exit 0
 mkdir -p dist/assets
 word=$(cat src/main.js)
@@ -31,6 +42,19 @@ test -f linked && ln -s ../index.html dist/assets/linked.js
 test -d tests && cp tests/* dist/assets/
 true
 "#;
+
+/// Lay out npm as a node installation does: a link in `bin` to the program under `lib`.
+fn install_npm(prefix: &Path, script: &str) {
+    let program = prefix.join("lib/node_modules/npm/bin/npm-cli.js");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::create_dir_all(prefix.join("bin")).unwrap();
+    pg_worker_core::executable_test_support::write_executable(program, script);
+    symlink(
+        "../lib/node_modules/npm/bin/npm-cli.js",
+        prefix.join("bin/npm"),
+    )
+    .unwrap();
+}
 
 /// Stands in for `pg-spawnd agents-view --publish`: masks the stored view by the current words.
 const SPAWND: &str = r#"#!/bin/sh
@@ -72,7 +96,10 @@ impl Fixture {
             ("PLANGRAPH_BUILD_SHA", "0123456789abcdef".into()),
             ("PLANGRAPH_SCRUB_WORDS", path("scrub-words")),
             ("HOME", path("home")),
-            ("PATH", format!("{}:/usr/bin:/bin", path("bin"))),
+            (
+                "PATH",
+                format!("{}:{}:/usr/bin:/bin", path("node/bin"), path("bin")),
+            ),
         ]
         .map(|(name, value)| (name.to_owned(), value))
         .into();
@@ -87,12 +114,11 @@ impl Fixture {
                 fs::write(original, name).unwrap();
             }
         }
-        for (name, script) in [("npm", NPM), ("pg-spawnd", SPAWND)] {
-            pg_worker_core::executable_test_support::write_executable(
-                root.path().join("bin").join(name),
-                script,
-            );
-        }
+        install_npm(&root.path().join("node"), NPM);
+        pg_worker_core::executable_test_support::write_executable(
+            root.path().join("bin/pg-spawnd"),
+            SPAWND,
+        );
         let fixture = Self {
             root,
             env,
@@ -153,8 +179,13 @@ impl Fixture {
         files.into_keys().collect()
     }
 
+    /// What the stand-in npm noted under this name; nothing when it noted nothing.
+    fn record(&self, name: &str) -> String {
+        fs::read_to_string(self.path("private/npm-cache").join(name)).unwrap_or_default()
+    }
+
     fn npm_calls(&self) -> usize {
-        fs::read_to_string(self.path("npm-calls")).map_or(0, |calls| calls.lines().count())
+        self.record("npm-calls").lines().count()
     }
 
     fn alerts(&self) -> Vec<String> {

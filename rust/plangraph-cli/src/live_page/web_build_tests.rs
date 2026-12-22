@@ -86,7 +86,7 @@ fn npm_sees_no_token_and_runs_at_low_priority() {
         site.env.insert(name.into(), "secret".into());
     }
     assert_eq!(site.publish("one"), 0);
-    let seen = fs::read_to_string(site.path("npm-env")).unwrap();
+    let seen = site.record("npm-env");
     assert!(seen.contains("PLANGRAPH_BUILD_SHA=0123456789\n"));
     for line in seen.lines() {
         let name = line.split_once('=').unwrap().0;
@@ -107,22 +107,26 @@ fn npm_sees_no_token_and_runs_at_low_priority() {
             "{name}"
         );
     }
-    let held = fs::read_to_string(site.path("npm-home-held")).unwrap();
+    let held = site.record("npm-home-held");
     assert_eq!(held, "", "npm gets an empty home of its own");
-    let nice = fs::read_to_string(site.path("npm-nice")).unwrap();
+    let nice = site.record("npm-nice");
     assert!(nice.trim().parse::<i32>().unwrap() >= 10);
 }
 
 #[test]
-fn a_build_that_hangs_is_stopped() {
+fn a_build_that_hangs_is_stopped_with_everything_it_started() {
     let site = Fixture::new();
     site.ui("slow", "");
     let mut web = site.web();
-    web.npm.limit = Duration::from_secs(1);
+    web.npm.limit = Duration::from_secs(2);
     let start = Instant::now();
     assert_eq!(site.publish_with(&web, "one"), 1);
     assert!(start.elapsed() < Duration::from_secs(15));
     assert!(site.alerts()[0].contains("did not end in time"));
+    assert_eq!(site.npm_calls(), 1);
+    // The child npm left behind would write this a second after the limit.
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!site.path("private/npm-cache/survived").exists());
 }
 
 /// The one cached build and the name the cache gives as the last good one.
