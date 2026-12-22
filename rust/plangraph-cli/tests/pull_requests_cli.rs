@@ -86,7 +86,8 @@ fn an_unreadable_token_file_is_an_error_that_keeps_the_last_good_content() {
     fs::write(&empty, "# no token\n").unwrap();
     let good = json!({"schema":1,"last_good_at":"2026-12-01T00:00:00Z",
         "pull_requests":[{"number":7}]});
-    for file in [home.path().join("absent.env"), empty] {
+    // Set to nothing is as unreadable as a file that is not there.
+    for file in [home.path().join("absent.env"), empty, "".into()] {
         fs::write(home.path().join("out.json"), good.to_string()).unwrap();
         let output = run(home.path(), Some(&file));
         assert_eq!(output.status.code(), Some(1), "{output:?}");

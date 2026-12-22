@@ -284,10 +284,7 @@ fn replace(path: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> i
 
 /// The token of `PLANGRAPH_GH_TOKEN_FILE`, when that is set. No error names the file's content.
 fn token(env: &Env) -> Result<Option<String>, String> {
-    let Some(file) = env
-        .get("PLANGRAPH_GH_TOKEN_FILE")
-        .filter(|file| !file.is_empty())
-    else {
+    let Some(file) = env.get("PLANGRAPH_GH_TOKEN_FILE") else {
         return Ok(None);
     };
     fs::read_to_string(file)

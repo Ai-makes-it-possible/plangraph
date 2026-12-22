@@ -27,7 +27,7 @@ The batch brief. Decisions taken by the writer:
 
 ## State and ownership
 
-The command writes only `--out`, by a temporary file in the same folder and a rename, mode 0644. When `PLANGRAPH_GH_TOKEN_FILE` is set, `gh` gets only the token of that file, never one of the environment or its stored login; an unreadable file or one without `GH_TOKEN=` is an error like an unreadable list. The token is never stored, printed or passed as an argument. All GitHub calls share a 60 second limit. When the list cannot be read the previous rows and `last_good_at` are kept, `error` is set and the exit code is 1.
+The command writes only `--out`, by a temporary file in the same folder and a rename, mode 0644. When `PLANGRAPH_GH_TOKEN_FILE` is set, `gh` gets only the token of that file, never one of the environment or its stored login; an unreadable file, one without `GH_TOKEN=` or a variable set to nothing is an error like an unreadable list; only an unset variable leaves the choice to `gh`. The token is never stored, printed or passed as an argument. All GitHub calls share a 60 second limit. When the list cannot be read the previous rows and `last_good_at` are kept, `error` is set and the exit code is 1.
 
 ## Call paths
 
