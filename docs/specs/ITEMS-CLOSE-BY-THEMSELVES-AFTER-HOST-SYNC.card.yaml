@@ -2,76 +2,53 @@
   "project": "plangraph",
   "cards": {
     "ITEMS-CLOSE-BY-THEMSELVES-AFTER-HOST-SYNC": {
-      "outcome": "Close merged items automatically after verified host activation and any required live witness.",
+      "outcome": "Publish authenticated release and Live observations for automatic deployed settlement.",
       "read_set": [
-        "rust/plangraph-cli/src/host_sync_release/publication.rs",
-        "rust/plangraph-cli/src/keeper_policy.rs",
-        "src/plangraph/keeper/evidence.py",
-        "src/plangraph/keeper/evidence_types.py",
-        "src/plangraph/keeper/store_waiver.py",
-        "src/plangraph/keeper/store_close.py",
-        "src/plangraph/keeper/store_verbs.py",
-        "src/plangraph/keeper/events.py",
-        "deploy/systemd/pg-live-probe.service",
-        "rust/worker-core/src/bin/pg-live-probe.rs",
-        "deploy/systemd/pg-live-probe.timer",
         "deploy/manifest.toml",
         "deploy/systemd/plangraph-host-sync.service",
-        "deploy/systemd/plangraph-host-sync.timer",
-        "src/plangraph/keeper/store.py",
-        "rust/plangraph-cli/src/deploy_manifest/stamp.rs"
+        "docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md",
+        "docs/specs/KEEPER-STATE-DEPLOYED.md",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "rust/worker-core/src/bin/pg-live-probe.rs",
+        "rust/worker-core/src/live_probe.rs"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release_live.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release_watch.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs",
-        "rust/plangraph-cli/src/keeper_policy/merge_scope/cursor.rs",
-        "rust/plangraph-cli/src/merge_close/daemon.rs",
-        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
-        "rust/plangraph-cli/src/host_sync_release/readback.rs",
-        "rust/worker-core/src/live_probe.rs",
-        "rust/worker-core/tests/live_probe.rs",
-        "rust/plangraph-cli/tests/keeper_host_sync_close.rs",
-        "rust/plangraph-cli/tests/keeper_host_sync_close/fixtures.rs",
+        "changelog.d/ITEMS-CLOSE-BY-THEMSELVES-AFTER-HOST-SYNC.md",
+        "deploy/systemd/README.md",
+        "docs-map.d/<fragment>.map",
         "docs/KEEPER.md",
+        "docs/keeper-delivery-evidence.md",
         "docs/keeper-operations.md",
-        "docs/live-probes.md",
-        "capabilities.toml",
-        "changelog.d/keeper-host-sync-live-close.md",
-        "docs-map.d/keeper-host-sync-live-close.map",
         "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
+        "rust/plangraph-cli/src/host_sync_release/live_probes.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout.rs",
-        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
-        "rust/plangraph-cli/src/host_sync_release/live_probes.rs"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
+        "rust/plangraph-cli/tests/host_sync_live_probes.rs",
+        "rust/plangraph-cli/tests/keeper_host_sync_evidence.rs"
       ],
       "exports": [
-        "close_merged_auto",
-        "host-sync release receipt",
-        "merged-not-live",
-        "host-sync verified per-host probe snapshot"
+        "E1 bound host-sync result",
+        "E2 Keeper release observation"
       ],
       "forbid_paths": [
-        "src/plangraph/keeper/store_reopen.py",
-        "rust/worker-core/src/host_command.rs",
-        ".github/workflows/tests.yml",
-        "tools/new_code_allowlist.txt"
+        ".github/",
+        "src/plangraph/keeper/"
       ],
       "smoke_checks": [
-        "git diff --check"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_live_probes activation_binding_changes_and_publishes_only_current_witnesses # X1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_host_sync_evidence live_readback_is_bound_to_the_exact_release_and_clause # X2"
       ],
-      "check_cmd": "sh -ec 'result=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_host_sync_close -- --list); printf \"%s\\n\" \"$result\"; for name in host_sync_backlog_uses_the_registered_scope_and_retries_once_per_landing host_sync_activation_holds_explicit_live_until_all_required_witnesses_pass host_sync_confirmed_probe_regression_reopens_once_and_requires_fresh_pass; do printf \"%s\\n\" \"$result\" | rg -Fx \"$name: test\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_host_sync_close; result=$(cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test live_probe bound_probe_runner_records_only_the_observed_revision_and_named_host -- --list); printf \"%s\\n\" \"$result\"; for name in bound_probe_runner_records_only_the_observed_revision_and_named_host; do printf \"%s\\n\" \"$result\" | rg -Fx \"$name: test\"; done; cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test live_probe bound_probe_runner_records_only_the_observed_revision_and_named_host'",
-      "heldout_check": null,
-      "window_class": "256k",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_live_probes --test keeper_host_sync_evidence",
+      "window_class": "128k",
       "risk_tags": [
-        "migration",
-        "public-contract",
-        "live-step"
+        "live-step",
+        "public-contract"
       ],
-      "estimate_tokens": 110000
+      "estimate_tokens": 65000
     }
   }
 }

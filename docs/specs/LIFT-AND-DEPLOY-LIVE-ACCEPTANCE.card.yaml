@@ -1,0 +1,34 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LIFT-AND-DEPLOY-LIVE-ACCEPTANCE": {
+      "outcome": "Record the observed operator gate lift and unchanged authority bindings on the deployed Keeper.",
+      "read_set": [
+        "docs/og-memory-contract.md",
+        "docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md",
+        "docs/specs/KEEPER-STATE-DEPLOYED.md",
+        "docs/specs/LE-KEEPER-OPERATOR-FLAGS-NOT-CLEARABLE.md",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/store_ops.py"
+      ],
+      "write_set": [
+        "changelog.d/LIFT-AND-DEPLOY-LIVE-ACCEPTANCE.md"
+      ],
+      "exports": [
+        "E1 authorized live snapshot and lift audit"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "rust/",
+        "src/"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "plangraph keeper --as router snapshot --json",
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 11000
+    }
+  }
+}

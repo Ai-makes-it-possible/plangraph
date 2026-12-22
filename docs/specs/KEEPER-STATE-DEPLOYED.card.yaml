@@ -1,0 +1,98 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-STATE-DEPLOYED": {
+      "outcome": "Close verified merges through the held named path and install the durable deployment projection.",
+      "read_set": [
+        "deploy/manifest.toml",
+        "deploy/systemd/pg-merge-close-continue.service",
+        "deploy/systemd/pg-merge-close-continue.timer",
+        "deploy/systemd/pg-merge-close.service",
+        "deploy/systemd/pg-merge-close.timer",
+        "docs/specs/FEEDER-LIVE-ALL-HOSTS.md",
+        "docs/specs/KEEPER-REVERT-FALSE-CLOSE.md",
+        "docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md",
+        "docs/specs/LE-DEPLOY-GUARD-CLOSED-UNBUILT.md",
+        "docs/specs/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
+        "rust/plangraph-cli/src/merge_close/deploy_scan.rs",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/events.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/store_review.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "src/plangraph/keeper/store_worker_helpers.py"
+      ],
+      "write_set": [
+        "changelog.d/KEEPER-STATE-DEPLOYED.md",
+        "deploy/systemd/README.md",
+        "deploy/systemd/plangraph-keeper.service",
+        "docs-map.d/<fragment>.map",
+        "docs/KEEPER.md",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/contract/keeper-contract-v1.json",
+        "docs/keeper-delivery-evidence.md",
+        "docs/keeper-operations.md",
+        "docs/keeper-postgres.md",
+        "docs/landing-train.md",
+        "rust/plangraph-cli/src/keeper_deploy.rs",
+        "rust/plangraph-cli/src/keeper_deployment_schema.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment_graph.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/named_close.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs",
+        "rust/plangraph-cli/src/keeper_restart.rs",
+        "rust/plangraph-cli/src/land/keeper_schema.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/merge_close.rs",
+        "rust/plangraph-cli/src/merge_close/daemon.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh.rs",
+        "rust/plangraph-cli/tests/keeper_storage_schema.rs",
+        "rust/plangraph-cli/tests/merge_close.rs"
+      ],
+      "exports": [
+        "E1 held-only named merge close",
+        "E3 deployed dependency",
+        "E4 scoped undeployed list",
+        "E5 migration and named-pass rehearsal"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/keeper/"
+      ],
+      "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh verified_merge_closes_without_live_deploy_proof # X1",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh deployed_edge_gates_ready_and_claim # X3",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close undeployed_view_uses_scoped_obligations # X4",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema deployment_backfill_and_restore_preserve_legacy_rows # X5"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh --test merge_close --test keeper_storage_schema",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 95000
+    }
+  }
+}
