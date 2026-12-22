@@ -23,7 +23,7 @@ The page reads files that lie beside its `index.html`:
 | --- | --- | --- |
 | `plan.json` | the published plan | the page says that there is no plan data |
 | `groups.json` | groups of phases (short and long names), an optional plain `title` per phase, project names, order, hidden, finished and paused projects, phases shown as one box, items not sorted yet | every phase stands in "Not sorted yet" |
-| `agents.json` | agents per host; optional `host_id`, `last_contact_at` and `resources` (used, allowed and total cores, memory, disk; used and allowed places) | the older `agents_view` of the plan is shown, with its age |
+| `agents.json` | agents per host; optional `host_id`, `last_contact_at` and `resources` (used, allowed and total cores, memory, disk; used and allowed places); without `last_contact_at` the `collected_at` of the host is shown as its last contact | the older `agents_view` of the plan is shown, with its age |
 | `pull-requests.json` | open pull requests of one repository | the page says that there is no data |
 
 Each file is read and checked by one module in `src/data/`; no other code touches raw JSON. A file is

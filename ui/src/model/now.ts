@@ -65,11 +65,11 @@ export const meters = (r: Resources, load: HostCard["load"] = { cpu: null, ram: 
 const REASONS: Record<string, string> = {
   not_collected: "Its agents have not been collected.",
   source_unreadable: "No list of its agents was read.",
-  unreadable: "Not all of it could be read.",
+  unreadable: "Its agents are not known in full; the exact reason is not given.",
   invalid_response: "No usable answer from this computer was read.",
   no_route: "No way to reach this computer is set up.",
   ssh_failed: "Asking this computer for its agents failed.",
-  timeout: "No answer from this computer was read in time.",
+  timeout: "Asking this computer for its agents took too long.",
   config_unreadable: "The configuration holds no usable list of computers.",
   missing: "A file or folder of it was not found.",
   denied: "Reading a file or folder of it is not allowed.",
@@ -122,7 +122,8 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       readable: h.readable && !unread,
       reason: !h.readable ? reasonWords(h.reason) : unread ? "Its agents could not be read." : null,
       collectedAt: h.collectedAt,
-      lastContactAt: h.lastContactAt,
+      // Without a last contact, the time of the host's data stands for it.
+      lastContactAt: h.lastContactAt ?? h.collectedAt,
       failed: h.failedSources.map((f) => ({ source: f.source, reason: reasonWords(f.reason) })),
       load: load(id),
       resources: h.resources,

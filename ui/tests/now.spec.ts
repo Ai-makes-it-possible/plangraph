@@ -62,9 +62,11 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   await expect(one.getByTestId("load")).toContainText("12.0 GB")
   await expect(one.getByTestId("load")).toContainText("200.0 GB")
   await expect(one).toContainText("Not read: sessions")
+  await expect(one.getByTestId("last-contact")).toHaveText("Last contact 2 min ago")
   const two = cards.filter({ has: page.getByRole("heading", { name: "host-two" }) })
   await expect(two).toContainText("Its agents have not been collected.")
   await expect(two).toContainText("Last data 3 h 1 min old")
+  await expect(two.getByTestId("last-contact")).toHaveText("Last contact 3 h 1 min ago")
   await expect(two.getByTestId("load")).toContainText("not measured")
   await expect(cards.filter({ hasText: "host-three" })).toContainText("No agent runs.")
   await expect(cards.filter({ hasText: "host-three" }).getByText("0 runs", { exact: true })).toBeVisible()
@@ -98,7 +100,7 @@ test("WEB-NEXT-NOW: without agents.json the plan's older view is shown, without 
   const view = { generated_at: stamp(60), hosts: [{ host: "host-old", readable: false, reason: "unreadable", agents: [] }] }
   app.files = { "plan.json": plan(items, { agents_view: view }) }
   await app.open("#/now")
-  await expect(page.getByTestId("host-card")).toContainText("Not all of it could be read.")
+  await expect(page.getByTestId("host-card")).toContainText("Its agents are not known in full; the exact reason is not given.")
   await expect(page.getByTestId("host-card")).toContainText("Age of its last data unknown")
 
   app.files = { "plan.json": plan(items) }
