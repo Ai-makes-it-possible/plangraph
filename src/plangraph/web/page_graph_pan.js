@@ -96,7 +96,9 @@
         counts.set(item.project, (counts.get(item.project) || 0) + 1);
       }
     });
-    var first = vm.projects.find(function (p) { return p.name === saved.focusProject; });
+    var selected = vm.items.get(saved.sel);
+    var preferred = selected ? selected.project : saved.focusProject;
+    var first = vm.projects.find(function (p) { return p.name === preferred; });
     if (!first) {
       first = vm.projects.reduce(function (best, p) {
         return !best || (counts.get(p.name) || 0) > (counts.get(best.name) || 0) ? p : best;

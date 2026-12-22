@@ -139,6 +139,10 @@ pub const SCRIPT: &str = r#"
       }
       if (stored?.kind === 'opening selection-only link') {
         taskInView(stored.key, 'selection-only link');
+        const open = cy.nodes('.project-compound');
+        if (open.length !== 1 || open[0].data('project') !== vm.items.get(stored.key).project) {
+          error('selection-only link: start opened a different project');
+        }
         resume('opening table selection link', {key: stored.key}, '#v=table&sel=' + encodeURIComponent(stored.key));
         return;
       }
