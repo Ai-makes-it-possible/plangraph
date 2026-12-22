@@ -2,6 +2,8 @@
 use super::fixture::{copy_runtime, fixture_base, git, Keeper};
 #[path = "../../../test_support/review_registry.rs"]
 mod review_registry;
+#[path = "part_credit_fixture_route_sources.rs"]
+mod sources;
 #[path = "../../../test_support/spawnd_socket.rs"]
 mod spawnd_socket;
 use pg_worker_core::{
@@ -358,26 +360,6 @@ pub(super) fn records_two_scoped_decisions() {
             .unwrap();
         assert_eq!(state.get::<_, String>(0), expected);
         assert_eq!(receipt["head_acceptance"].is_null(), item == "demo:REVIEW");
-        let families = receipt["families"].as_array().unwrap();
-        assert_eq!(
-            families
-                .iter()
-                .any(|family| family["disposition"] == "changes_requested"),
-            item == "demo:REVIEW"
-        );
-        for family in families {
-            for run in family["source_run_ids"].as_array().unwrap() {
-                let result = checked
-                    .iter()
-                    .find(|result| result["run_id"] == *run)
-                    .expect("real checked seat");
-                if item == "demo:PASS" {
-                    assert_eq!(result["verdict"], "PASS");
-                }
-                if family["disposition"] == "changes_requested" {
-                    assert_eq!(result["verdict"], "REQUEST_CHANGES");
-                }
-            }
-        }
+        sources::assert_receipt_sources(receipt, checked);
     }
 }

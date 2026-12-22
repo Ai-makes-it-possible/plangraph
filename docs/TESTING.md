@@ -457,7 +457,9 @@ The Keeper PostgreSQL job runs both part-credit service tests in
 part-credit dry run.
 The routed part-credit test requires both native binaries. It starts the
 split route against a disposable checkout and reads both item receipts from
-Keeper after restarting the delivery client.
+Keeper after restarting the delivery client. It checks each family's exact
+contributing runs. A family that requests changes can include passing runs
+from other applicable parts, and its receipt must include every dissenting run.
 The retry admission test passes a registry of separate disposable Git roots
 through the real attempt transition. It covers scoped enrollment, a changed
 repository, and the persisted hold when neither checkout is registered.
