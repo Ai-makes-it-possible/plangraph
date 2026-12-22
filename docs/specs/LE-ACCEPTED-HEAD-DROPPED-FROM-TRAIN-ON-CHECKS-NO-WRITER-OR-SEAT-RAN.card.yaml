@@ -1,0 +1,84 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-ACCEPTED-HEAD-DROPPED-FROM-TRAIN-ON-CHECKS-NO-WRITER-OR-SEAT-RAN": {
+      "outcome": "Give writer checks, the push gate and current merge-candidate preflight one inventory for every applicable per-part landing check.",
+      "read_set": [
+        "AGENTS.md",
+        ".github/workflows/tests.yml",
+        "tools/ci_commit_gate.py",
+        "docs/specs/CI-RUNS-ONCE-PER-TREE.md",
+        "docs/specs/CI-TRAIN-REDS-FOUND-BEFORE-CI.md",
+        "rust/plangraph-cli/tests/fast_checks.rs",
+        "rust/plangraph-cli/src/land/join_regressions.rs",
+        "rust/plangraph-cli/src/ci_watch/timing/mod.rs",
+        "rust/worker-core/src/fast_check_stamp/landing_gate.rs",
+        "rust/plangraph-cli/src/fast_check_worktree.rs",
+        "rust/plangraph-cli/src/ci_watch/mod.rs",
+        "rust/plangraph-cli/tests/fast_checks_foreign_repo.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/fast_check_lane_gate.rs",
+        "rust/worker-core/src/fast_check_stamp/landing_gate/candidate.rs",
+        "rust/pg-hook/src/pre_push.rs",
+        "rust/plangraph-cli/src/ci_watch/open_heads.rs",
+        "skills/batch-writer/SKILL.md",
+        "docs/ci-gate.md",
+        "docs/rust-hooks.md",
+        "docs/landing-train.md",
+        "rust/plangraph-cli/tests/fast_checks/merge_candidate.rs",
+        "rust/pg-hook/tests/per_part_check_inventory.rs",
+        "changelog.d/LE-ACCEPTED-HEAD-DROPPED-FROM-TRAIN-ON-CHECKS-NO-WRITER-OR-SEAT-RAN.md",
+        "CONTRIBUTING.md",
+        "docs/host-tools.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks_foreign_repo --no-tests=fail -E 'test(=merge_candidate::candidate_preflight_covers_seeded_per_part_failures)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-hook --test per_part_check_inventory --no-tests=fail -E 'test(=push_refuses_missing_required_per_part_check)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks_foreign_repo --no-tests=fail -E 'test(=merge_candidate::queue_receipt_records_writer_coverage_for_each_check)'",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 17200
+    }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 E1 B1",
+        "parts": [
+          {
+            "text": "fast_checks_foreign_repo::merge_candidate::candidate_preflight_covers_seeded_per_part_failures in rust/plangraph-cli/tests/fast_checks/merge_candidate.rs (file changed, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X2 E2 B2",
+        "parts": [
+          {
+            "text": "per_part_check_inventory::push_refuses_missing_required_per_part_check in rust/pg-hook/tests/per_part_check_inventory.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X3 E3 B3",
+        "parts": [
+          {
+            "text": "fast_checks_foreign_repo::merge_candidate::queue_receipt_records_writer_coverage_for_each_check in rust/plangraph-cli/tests/fast_checks/merge_candidate.rs (file changed, test new)."
+          }
+        ]
+      }
+    ]
+  }
+}

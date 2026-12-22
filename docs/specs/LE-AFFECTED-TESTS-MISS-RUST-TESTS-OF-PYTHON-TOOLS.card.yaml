@@ -1,0 +1,63 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-AFFECTED-TESTS-MISS-RUST-TESTS-OF-PYTHON-TOOLS": {
+      "outcome": "Select and run Rust consumers of changed Python tools and detect unregistered dynamic Python invocations.",
+      "read_set": [
+        "tools/preflight.py",
+        "tools/affected_tests.py",
+        "tools/merge_batch_util.py",
+        "rust/plangraph-cli/tests/landing_report.rs",
+        "rust/plangraph-cli/src/ci_select/affected.rs",
+        "rust/plangraph-cli/tests/fast_checks.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/fast_check_selector.rs",
+        "rust/plangraph-cli/src/fast_check_python_inputs.tsv",
+        "docs/TESTING.md",
+        "docs/native-codex-writer.md",
+        "rust/plangraph-cli/tests/fast_checks/paths.rs",
+        "rust/plangraph-cli/src/fast_check_affected.rs",
+        "changelog.d/LE-AFFECTED-TESTS-MISS-RUST-TESTS-OF-PYTHON-TOOLS.md",
+        "docs-map.d/*.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks --no-tests=fail -E 'test(=paths::python_tool_change_selects_its_rust_landing_consumer)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib --no-tests=fail -E 'test(=fast_checks::selector::affected_rust::tests::python_launch_inventory_rejects_unaccounted_dynamic_paths)'",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 9700
+    }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 E1 B1",
+        "parts": [
+          {
+            "text": "fast_checks::paths::python_tool_change_selects_its_rust_landing_consumer in rust/plangraph-cli/tests/fast_checks/paths.rs (file changed, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X2 E2 B2",
+        "parts": [
+          {
+            "text": "plangraph_cli::fast_checks::selector::affected_rust::tests::python_launch_inventory_rejects_unaccounted_dynamic_paths in rust/plangraph-cli/src/fast_check_affected.rs (file changed, test new)."
+          }
+        ]
+      }
+    ]
+  }
+}
