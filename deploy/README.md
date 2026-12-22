@@ -20,7 +20,7 @@ On the render host, edit `~/.config/plangraph/render.env` using `systemd/render.
 
 ### Local graph libraries
 
-The page uses the CDN by default. Create `$PLANGRAPH_OUT/lib/` as the render user before the web container mounts it. If the directory is missing, the container runtime can create it as root and prevent subsequent publishes from writing the libraries. After the web container can serve the directory with the same login rule as `/plan`, set `PLANGRAPH_LOCAL_LIBS=1` in `render.env`. The publisher copies Cytoscape and elkjs with their licences from the verified export and replaces their script tag URLs with `lib/FILE?v=HASH`, using the first 12 hexadecimal digits of the library's SHA-256. If either script tag is missing or repeated, publication keeps the original HTML and logs a warning. The nginx example includes the authenticated library location.
+The page uses the CDN by default. Create `$PLANGRAPH_OUT/lib/` as the render user before the web container mounts it. If the directory is missing, the container runtime can create it as root. With `PLANGRAPH_LOCAL_LIBS=1`, a directory the render user cannot write causes the entire publish to fail and leaves the live page stale. After the web container can serve the directory with the same login rule as `/plan`, set `PLANGRAPH_LOCAL_LIBS=1` in `render.env`. The publisher copies Cytoscape and elkjs with their licences from the verified export and replaces their script tag URLs with `lib/FILE?v=HASH`, using the first 12 hexadecimal digits of the library's SHA-256. If either script tag is missing or repeated, publication keeps the original HTML and logs a warning. The nginx example includes the authenticated library location.
 
 ## Host Bootstrap & Spawner Setup
 

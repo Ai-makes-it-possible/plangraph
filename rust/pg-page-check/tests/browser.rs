@@ -227,6 +227,11 @@ window.probeFixtureControls = async ({click, key, inside, ready, error, cy, ui, 
 #[ignore = "requires Chromium headless shell and the Python renderer"]
 fn probe_rejects_startup_fit_and_dependency_faults() {
     let scratch = pg_page_check::Scratch::new().unwrap();
+    let browser = pg_page_check::browser(None).unwrap();
+    let options = pg_page_check::Options {
+        no_sandbox: env::var_os("PLANGRAPH_BROWSER_NO_SANDBOX").is_some(),
+        timeout: None,
+    };
     for (mutation, (stage, expected)) in [
         (
             "cy.pan({ x: -100000, y: -100000 });",
@@ -248,17 +253,22 @@ fn probe_rejects_startup_fit_and_dependency_faults() {
             "const ghost = cy.getElementById('g:sample:A>peer:C');
              if (!ghost.length || !cy.getElementById('p:peer').length) return false;
              cy.remove(ghost);",
-            ("sample|Main", "missing cross-project ghost"),
+            ("sample|Main", "ghost from peer:C"),
+        ),
+        (
+            "const ghost = cy.getElementById('g:sample:A>upstream:D');
+             if (!ghost.length || !cy.getElementById('pc:upstream').length) return false;
+             cy.remove(ghost);",
+            ("sample|Main", "ghost from upstream:D"),
         ),
     ] {
-        let page = render(
-            &scratch,
-            json!({"items": [
-                {"key":"sample:A", "project":"sample", "phase":"Main", "state":"open", "title":"First", "depends_on":["peer:C"]},
-                {"key":"sample:B", "project":"sample", "phase":"Other", "state":"open", "title":"Second"},
-                {"key":"peer:C", "project":"peer", "phase":"Peer", "state":"open", "title":"Dependency"}
-            ]}),
-        );
+        let snapshot = json!({"items": [
+            {"key":"sample:A", "project":"sample", "phase":"Main", "state":"open", "title":"First", "depends_on":["peer:C","upstream:D"]},
+            {"key":"sample:B", "project":"sample", "phase":"Other", "state":"open", "title":"Second"},
+            {"key":"peer:C", "project":"peer", "phase":"Peer", "state":"open", "title":"Dependency"},
+            {"key":"upstream:D", "project":"upstream", "phase":"Upstream", "state":"open", "title":"Dependency"}
+        ]});
+        let page = render(&scratch, snapshot);
         let script = format!(
             r#"
 const idle = window.__pgLayoutIdle;
@@ -271,17 +281,8 @@ window.__pgLayoutIdle = async () => {{
 "#
         );
         append_probe(&page, &script);
-        let faults = pg_page_check::check_with_options(
-            &page,
-            &pg_page_check::browser(None).unwrap(),
-            1600,
-            1000,
-            &pg_page_check::Options {
-                no_sandbox: env::var_os("PLANGRAPH_BROWSER_NO_SANDBOX").is_some(),
-                timeout: None,
-            },
-        )
-        .unwrap();
+        let faults =
+            pg_page_check::check_with_options(&page, &browser, 1600, 1000, &options).unwrap();
         assert!(
             faults
                 .iter()

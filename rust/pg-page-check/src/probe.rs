@@ -131,7 +131,9 @@ pub const SCRIPT: &str = r#"
                 !settings.showAllEdges && dep.state === 'done' && item.state === 'done') continue;
             const from = cross ? 'g:' + item.key + '>' + key : representation(dep, true);
             if (cross && to === 't:' + item.key && descendants.has(to) &&
-                !cy.getElementById(from).length && cy.getElementById('p:' + dep.project).visible()) {
+                !cy.getElementById(from).length &&
+                (cy.getElementById('p:' + dep.project).visible() ||
+                 cy.getElementById('pc:' + dep.project).visible())) {
               error(label + ': missing cross-project ghost from ' + key + ' to ' + to);
               return;
             }
