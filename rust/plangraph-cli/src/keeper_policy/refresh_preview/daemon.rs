@@ -70,6 +70,7 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
         let py = Python::new(&installation::shared_library(&executable)?, &executable)?;
         installation::validate_prefix(&py, &py.module("sys")?, &executable)?;
         py.bind_claim_landings()?;
+        py.bind_snapshot_cache()?;
         let config = py.module("plangraph.keeper.config")?.method(
             "load_config",
             &[&py.text(&settings.config.to_string_lossy())?],

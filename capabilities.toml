@@ -411,3 +411,9 @@ documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
 
 ["plangraph runner select-pool"]
 documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
+
+["GET /v1/snapshot"]
+documentation = "docs/contract/keeper-contract-v1-routes.md#get-v1snapshot"
+
+["plangraph landing report --telemetry"]
+documentation = "docs/landing-train.md#ready-to-green-telemetry-replay"

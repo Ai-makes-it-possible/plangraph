@@ -1,0 +1,1 @@
+- Serve authorized Keeper snapshots from one committed-head capture and reuse prepared signed file bytes and bounded filtered views.

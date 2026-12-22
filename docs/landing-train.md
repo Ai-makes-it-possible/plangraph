@@ -409,6 +409,30 @@ critical path (parallel jobs count once), idle time between stages and the bottl
 critical-path time over the last N trains. The rows live in a JSON-lines ledger under the plangraph state directory; moving
 them into a keeper table needs a keeper schema step that is not part of this change.
 
+### Ready to green telemetry replay
+
+Run `plangraph landing report OWNER/REPO --telemetry --trace FILE` with the
+usual Keeper identity and `PG_TELEMETRY_TOKEN_FILE` for a separate unscoped
+reader. The version 1 index has a `traces` array. Each entry identifies a
+`batch_key` or historical `train_pr`, its exact included `heads` and
+`receipts` identified by `kind`, `source` and `id`. Receipt sources
+are JSON arrays of normalized collector records stored beside the index.
+Optional `actor`, `since` and `until` scope the join to a writer and a
+UTC half-open interval.
+
+Use `--telemetry --fixture` to replay the same facts offline. Supply
+`{version,repo,index,landing,attempts,receipts}` on stdin. The `landing`
+object maps batch keys to Keeper timeline responses and historical PR
+numbers to show responses. `attempts` is the raw attempt telemetry object.
+Only owner receipts with exact repository, item, head and run identity can
+join attempt usage. Their resolved plan supplies work mode.
+
+The report keeps observed stages, failed attempts, alert actions and missing
+coverage. Overlapping intervals count once. Ready-to-green needs observed
+ready and successful CI on the exact merged head. The last-ten aggregate
+uses recorded landing time and lists the slowest measured stages. Historical
+attempts can have null elapsed time, work mode or usage.
+
 ## Cutting a plain branch
 
     plangraph land-train cut --repo DIR --base REV --branch NAME --commits A,B

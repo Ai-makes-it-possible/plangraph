@@ -87,6 +87,21 @@ Any role. [Snapshot]: `{generated, head, head_seq, items[], aliases{}, activity[
 decision_text{}, progress{}}`. `head` is the 64-hex hash of the newest event
 (`null` if none), `head_seq` its `seq`. See contract section 8.
 
+Use `open=1` for nonterminal items or `closed=1` for done and cancelled
+items. `since` is an inclusive UTC timestamp ending in `Z` that selects by
+item update or completion time and cuts the captured activity at that time.
+`fields` is a comma-separated list of item fields and always retains `key`.
+`blocks` selects among `items,aliases,activity,decision_text,progress`.
+Aliases and progress describe the full graph. Decision text covers the
+selected evidence. The [FilteredSnapshot] response echoes the selectors, the
+selected item total and the returned count.
+
+Blank or unknown arguments are ignored. Repeating a nonblank known argument,
+combining `open` and `closed`, providing an invalid selector, or combining
+a selector with `fmt=text` returns HTTP 400 and names the affected parameter.
+Without filters, `fmt=text` uses the existing text formatter and any other
+format value uses JSON.
+
 ### `GET /v1/aliases`
 Any role. Default text. `fmt=json`: `[{old,new,ts,actor,reason}]` left by
 `rehome` [Aliases].

@@ -275,6 +275,23 @@ change is a `priority_set` event with `was` and `reason`. `digest` carries `prio
 items per level) and `level10_warning` when level 10 holds more open items than lanes closed in
 the last 7 days.
 
+## Snapshot cache timing
+
+The installed Keeper serves one canonical capture per committed head and
+retains up to 64 derived views and 64 MiB of view bodies for that head.
+Concurrent readers share a build. HTTP followers wait up to 1.8 seconds and
+receive 503 on expiry. See the [snapshot staleness contract](keeper-snapshot-staleness.md)
+for file publication, idle inputs and render age.
+
+Each configured HTTP snapshot request emits `snapshot_serve_timing`. Each
+file attempt emits `snapshot_file_timing`. Both include `outcome`, `view`,
+`cache`, `serve_ms`, `hold_ms`, `build_ms`, `encode_ms` and `bytes`.
+The new records contain fixed labels and numeric fields. Skipped work
+contributes zero. For the controller rollout retain at least 65 minutes and
+232 authenticated calls. Include misses, filtered calls, failures, timeouts
+and workstation fallbacks. Require all-request p95 below 2,000 ms and no
+snapshot-build lock hold of 10 seconds or longer.
+
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch
@@ -296,6 +313,7 @@ subprocess call and the total within the Rust policy. Rows with the same
 `fetch_pid` in one invocation can represent aliases of the same fetch.
 A failed fetch leaves that repository unavailable to the close pass. Items
 whose own or explicitly named repository failed retain the per-project refusal.
+
 The `deploy_snapshot_ms` counter measures repository deployment history and
 diff work. The `merge_refresh_release_snapshot` record reports the duration
 of the fleet receipt read and coverage indexing, including unavailable hosts.

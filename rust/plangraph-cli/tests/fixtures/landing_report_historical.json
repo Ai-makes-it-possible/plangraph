@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "repo": "example/repo",
+  "index": {
+    "version": 1,
+    "traces": [
+      {
+        "batch_key": "train-1303",
+        "heads": [
+          "579c65923a1cb2421075d2f8c42677c54b7cdf14"
+        ],
+        "receipts": [],
+        "train_pr": 1303
+      },
+      {
+        "batch_key": "train-1304",
+        "heads": [
+          "55ac807e014ee5b332a75939220ad2863abf4796",
+          "7010ce1c76c25a6433abfef76488d7401a656809"
+        ],
+        "receipts": [],
+        "train_pr": 1304
+      }
+    ]
+  },
+  "landing": {
+    "train-1303": {
+      "stages": [],
+      "jobs": [],
+      "accepts": []
+    },
+    "train-1304": {
+      "stages": [],
+      "jobs": [],
+      "accepts": []
+    }
+  },
+  "attempts": {
+    "rows": []
+  },
+  "receipts": []
+}
