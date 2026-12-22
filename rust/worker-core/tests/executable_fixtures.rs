@@ -100,7 +100,7 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
         "plangraph-cli/tests/fast_check_slot_reuse.rs" => {
             line.trim() == "fs::DirBuilder::new().mode(0o700).create(&evidence).unwrap();"
         }
-        "plangraph-cli/tests/land_train_merge_body.rs" => {
+        "pg-spawnd/tests/detached_claude.rs" | "plangraph-cli/tests/land_train_merge_body.rs" => {
             line.trim() == "fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();"
         }
         // Python inside a Rust string: a stand-in for an old installed binary that the code under
