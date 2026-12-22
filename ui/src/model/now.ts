@@ -89,8 +89,8 @@ function run(agent: Agent, index: ItemIndex): Run {
 }
 
 /**
- * One card per host that the agent file or the fleet part of the plan names. Without a list of
- * agents the hosts of the fleet part still stand.
+ * One card per host that the agent file names; the fleet part of the plan then only gives their
+ * load, by id. Where no agent file names a host, the hosts of the fleet part stand.
  */
 export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: ItemIndex): HostCard[] {
   const samples = new Map(fleet.map((s) => [s.host, s]))
@@ -103,11 +103,9 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       disk: size(s?.diskFreeBytes),
     }
   }
-  const known = new Set<string>()
   const cards: HostCard[] = (file?.hosts ?? []).map((h) => {
     // The id the file gives, else exactly the name; nothing is guessed.
     const id = h.hostId ?? h.host
-    known.add(id)
     const unread = h.agents === null
     return {
       host: h.host,
@@ -121,8 +119,8 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       runs: (h.agents ?? []).map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
     }
   })
-  for (const { host } of fleet) {
-    if (known.has(host)) continue
+  // The fleet part may still use older names, which would show one computer twice.
+  for (const { host } of cards.length ? [] : fleet) {
     const reason = file ? "No data about its agents." : "No list of agents."
     cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], load: load(host), resources: null, runs: [] })
   }
