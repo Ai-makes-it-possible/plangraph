@@ -1,0 +1,77 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-CLI-DEP-VERBS": {
+      "outcome": "Expose the keeper's existing add_dep and remove_dep operations as discoverable Rust CLI verbs.",
+      "read_set": [
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/oversight_policy.py",
+        "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "tests/test_keeper_deps_ops.py",
+        "tests/test_keeper_apply_ops_doors.py",
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/store_input.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/events.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "docs/BATCH.md",
+        "tools/apply_batch.py",
+        "tools/apply_batch_atomic.py",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "rust/plangraph-cli/src/site/keeper_as/deps.rs",
+        "rust/plangraph-cli/tests/keeper_dependency_cli.rs",
+        "skills/unattended-orchestration/SKILL.md",
+        "docs/KEEPER.md",
+        "capabilities.toml",
+        "changelog.d/le-keeper-cli-dep-verbs.md",
+        "docs-map.d/<keeper-dependency-cli-rs-fragment>.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/dep_audit.rs",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "docs/keeper-operations.md",
+        "docs/site-config.md",
+        "docs/BATCH.md"
+      ],
+      "exports": [
+        "add-dep",
+        "remove-dep",
+        "POST /v1/apply_ops",
+        "X1 router_remove_dep_records_decision_id (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X2 file_batch_preserves_opaque_source_ref (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X3 dependency_audit_is_atomic_and_scoped (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X4 l1_remove_dep_is_forbidden (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X5 oversight_remove_dep_is_forbidden (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X6 add_dep_refuses_a_cycle (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)",
+        "X7 both_verbs_send_exactly_one_operation (rust/plangraph-cli/tests/keeper_dependency_cli.rs; new)"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_dependency_cli -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 18000
+    }
+  }
+}

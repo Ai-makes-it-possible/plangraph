@@ -1,0 +1,13 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	18	Install native snapshot projection reporting	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/fleet_projection.rs	write	330	Projection diagnostics, publication ownership and alert observation	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register native fleet binding	changed
+src/plangraph/keeper/snapshot_io.py	write	35	Retire the superseded repeated-log path after cutover	changed
+rust/plangraph-cli/tests/keeper_fleet_projection.rs	write	290	Exercise daemon publication with controlled projector outcomes; X1 same_projection_outage_has_one_log_and_one_keeper_alert; X2 recovery_resolves_alert_and_next_outage_logs_once; X3 stale_projection_result_cannot_replace_newer_health; X4 initial_fleet_snapshot_uses_native_observer	new
+docs/keeper-operations.md	write	28	Fleet failure categories, keeper alert and live evidence	changed
+capabilities.toml	write	5	Keeper fleet projection observability	changed
+changelog.d/le-keeper-fleet-snapshot-projection-unavailable.md	write	30	Record the item outcome	new
+docs-map.d/<keeper-fleet-projection-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/keeper_fleet_projection.rs to docs/keeper-operations.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Register snapshot reporting before invoking the daemon factory	new
+docs/KEEPER.md	write	12	Replace existing topic text with a link; zero net new lines	changed

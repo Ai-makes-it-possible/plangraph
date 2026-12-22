@@ -1,0 +1,15 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	18	Bind native cancel read/validate/settle flow	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/cancel.rs	write	320	Authenticated cancel orchestration using existing writer	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register native cancel binding	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	5	Register native cancel graph validation	changed
+rust/plangraph-cli/src/keeper_policy/cancel_validation.rs	write	350	Graph read capture and validation proof	new
+src/plangraph/keeper/store_verbs.py	write	130	Delete retired cancel, _cancel and _cancel_repairs after both Rust call paths pass	changed
+rust/plangraph-cli/tests/keeper_cancel_lock.rs	write	350	Production-size concurrency, timings and write-race fixture; X1 cancel_large_graph_lets_whoami_return; X2 cancel_refuses_or_retries_concurrent_dependent_mutation; X3 cancel_preserves_epoch_and_repair_semantics	new
+docs/keeper-operations.md	write	35	Cancel timing evidence and stale-proof refusal	changed
+changelog.d/le-keeper-cancel-holds-the-global-lock-while-it-validates-the-whole-graph.md	write	30	Record the item outcome	new
+docs-map.d/<cancel-validation-rs-fragment>.map	write	1	Map rust/plangraph-cli/src/keeper_policy/cancel_validation.rs to docs/keeper-operations.md	new
+docs-map.d/<keeper-cancel-lock-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/keeper_cancel_lock.rs to docs/keeper-operations.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Bind native cancel before first request	new
+docs/KEEPER.md	write	12	Replace existing topic text with a link; zero net new lines	changed

@@ -1,0 +1,14 @@
+path	write	budget	entry points	new or changed
+deploy/systemd/plangraph-keeper.service	write	20	Set main checkout and source path	changed
+rust/plangraph-cli/src/keeper_deploy.rs	write	28	Call route parity during existing smoke and rollback	changed
+rust/plangraph-cli/src/keeper_deploy/startup.rs	write	65	Bind route and checkout evidence to invocation	changed
+rust/plangraph-cli/src/keeper_deploy/route_parity.rs	write	250	Compare expected and running method/verb inventories	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	20	Export startup inventory from actual live handler sets	changed
+rust/plangraph-cli/tests/keeper_deploy_smoke.rs	write	10	Register separate route parity fixtures in existing smoke target	changed
+docs/keeper-operations.md	write	38	Announced main deploy and drift readback	changed
+capabilities.toml	write	5	Route parity capability	changed
+changelog.d/le-keeper-live-tree-behind-main.md	write	30	Record the item outcome	new
+rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs	write	220	Missing and mismatched routes, stale invocations and unit override fixtures; X1 missing_main_route_rolls_back_keeper; X2 stale_invocation_inventory_does_not_satisfy_smoke; X3 candidate_main_route_inventory_passes; X4 stale_drop_in_path_refuses_keeper_deploy	new
+docs-map.d/<route-parity-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/keeper_deploy_smoke/route_parity.rs to deploy/systemd/README.md	new
+deploy/systemd/README.md	write	24	Document unit checks, prerequisites and readback	changed
+deploy/systemd/keeper-deploy.md	write	24	Document keeper unit smoke, route verification and rollback	changed

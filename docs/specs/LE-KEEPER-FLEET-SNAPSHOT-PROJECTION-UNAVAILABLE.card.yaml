@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-FLEET-SNAPSHOT-PROJECTION-UNAVAILABLE": {
+      "outcome": "Restore or explicitly disable the live fleet projection and make each outage appear once in the keeper journal and alerts.",
+      "read_set": [
+        "src/plangraph/keeper/snapshot_io.py",
+        "src/plangraph/fleet_snapshot.py",
+        "rust/pg-spawnd/src/fleet_snapshot.rs",
+        "src/plangraph/keeper/store_support.py",
+        "src/plangraph/keeper/store_read.py",
+        "tests/test_keeper_snapshot_writer.py",
+        "CONTRIBUTING.md",
+        "src/plangraph/keeper/daemon.py",
+        "src/plangraph/keeper/api.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "docs/KEEPER.md",
+        "tools/check_file_size.py",
+        "docs/keeper-operations.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/fleet_projection.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "src/plangraph/keeper/snapshot_io.py",
+        "rust/plangraph-cli/tests/keeper_fleet_projection.rs",
+        "docs/keeper-operations.md",
+        "capabilities.toml",
+        "changelog.d/le-keeper-fleet-snapshot-projection-unavailable.md",
+        "docs-map.d/<keeper-fleet-projection-rs-fragment>.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs",
+        "docs/KEEPER.md"
+      ],
+      "exports": [
+        "fleet_error",
+        "keeper fleet projection alert",
+        "X1 same_projection_outage_has_one_log_and_one_keeper_alert (rust/plangraph-cli/tests/keeper_fleet_projection.rs; new)",
+        "X2 recovery_resolves_alert_and_next_outage_logs_once (rust/plangraph-cli/tests/keeper_fleet_projection.rs; new)",
+        "X3 stale_projection_result_cannot_replace_newer_health (rust/plangraph-cli/tests/keeper_fleet_projection.rs; new)",
+        "X4 initial_fleet_snapshot_uses_native_observer (rust/plangraph-cli/tests/keeper_fleet_projection.rs; new)"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_fleet_projection -- --include-ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 31500
+    }
+  }
+}
