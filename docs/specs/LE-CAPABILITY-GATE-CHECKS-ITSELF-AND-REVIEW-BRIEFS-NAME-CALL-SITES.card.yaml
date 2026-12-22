@@ -1,0 +1,77 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CAPABILITY-GATE-CHECKS-ITSELF-AND-REVIEW-BRIEFS-NAME-CALL-SITES": {
+      "outcome": "Verify the ownership gate on its own crate and keep untraced findings and compile failures out of behavioral review evidence.",
+      "read_set": [
+        "docs/specs/DUP-GATES.md",
+        "docs/specs/SKILL-RULES-TO-GATES.md",
+        "rust/pg-policy/src/main.rs",
+        "rust/worker-core/src/review_text.rs",
+        "tools/red_proof.py",
+        "rust/pg-spawnd/src/review_split.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/review_check_receipt.rs",
+        "skills/review/SKILL.md",
+        "skills/review/references/seat-output.md",
+        "docs/ci-gate.md",
+        "docs/operations/spawner-check-role.md",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "rust/pg-policy/tests/capability_self.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/pg-spawnd/src/review_check_receipt_tests.rs",
+        "changelog.d/LE-CAPABILITY-GATE-CHECKS-ITSELF-AND-REVIEW-BRIEFS-NAME-CALL-SITES.md",
+        "docs-map.d/*.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-policy --test capability_self --no-tests=fail -E 'test(=capability_gate_checks_its_own_crate)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd --no-tests=fail -E 'test(=native_review_verdict::tests::untraced_review_finding_is_not_counted)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd --no-tests=fail -E 'test(=review_check_receipt_tests::compile_failure_is_not_behavioral_red)'",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 10500
+    }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 E1 B1",
+        "parts": [
+          {
+            "text": "capability_self::capability_gate_checks_its_own_crate in rust/pg-policy/tests/capability_self.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X2 E2 B2",
+        "parts": [
+          {
+            "text": "pg-spawnd::native_review_verdict::tests::untraced_review_finding_is_not_counted in rust/pg-spawnd/src/native_review_verdict.rs (file changed, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X3 E3 B3",
+        "parts": [
+          {
+            "text": "pg-spawnd::review_check_receipt_tests::compile_failure_is_not_behavioral_red in rust/pg-spawnd/src/review_check_receipt_tests.rs (file changed, test new)."
+          }
+        ]
+      }
+    ]
+  }
+}

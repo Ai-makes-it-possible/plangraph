@@ -211,7 +211,15 @@ and base edits leave the existing gate result in place.
 
 ## Changelog and documentation policy
 
-The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate. The shadow merge gate collects the required jobs and protected-path matcher from Rust before its offline decision. A change to `.docs-map` or `docs-map.d/` fails the protected-path check even when the required jobs are green.
+The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate.
+
+The [offline merge gate](offline-merge-gate.md) evaluates the release's CI floor
+and protected-path policy in process. Changes to `.docs-map` or `docs-map.d/`
+fail the protected-path check even when the required jobs are green.
+Door globs follow Python's `fnmatch` rules, including negation exposed when a
+backwards character range is discarded.
+An unwind during command preparation gives one generic
+`REFUSE ci_pending facts unavailable or invalid` line, exit 1, and empty stderr.
 
 Preflight uses the Rust policy cache key for `pg-policy`. It incorporates workspace and Cargo configuration files, shared checker sources, and the policy crate. If preflight cannot resolve the key, it reports a named policy build failure and runs the independent checks. The cache fixture publishes an old executable with the shared fixture writer and checks that preflight stops selecting it when a build input changes.
 
@@ -374,7 +382,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
-| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test | none |
+| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. Merge groups use the [canary-qualified Linux pool](operations/ci-runners.md#merge-queue-canary-and-pool) when eligible and GitHub-hosted Linux otherwise. | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
 
 

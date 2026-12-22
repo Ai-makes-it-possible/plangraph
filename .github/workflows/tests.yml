@@ -40,6 +40,7 @@ jobs:
       rust: ${{ steps.sel.outputs.rust }}
       rust-worker: ${{ steps.sel.outputs.rust-worker }}
       rust-spike: ${{ steps.sel.outputs.rust-spike }}
+      queue-linux-runner: ${{ steps.spike-runner.outputs.label }}
       browser: ${{ steps.sel.outputs.browser }}
       full: ${{ steps.sel.outputs.full }}
       affected: ${{ steps.sel.outputs.affected }}
@@ -54,6 +55,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
       statuses: read
     steps:
       - uses: actions/checkout@v4
@@ -111,6 +113,22 @@ jobs:
             (cd "$source" && cargo build --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph)
             echo "CI_BASE_POLICY=$source/rust/target/debug/plangraph" >> "$GITHUB_ENV"
           fi
+      - id: spike-runner
+        name: Resolve the merge-queue Rust replay runner
+        if: github.event_name == 'merge_group' && steps.docs-only.outputs.head == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_SELF_HOSTED: ${{ vars.CI_SELF_HOSTED }}
+          CI_QUEUE_LINUX_POOL: ${{ vars.CI_QUEUE_LINUX_POOL }}
+        run: |
+          label=ubuntu-24.04
+          # An older base without the runner policy keeps the hosted route.
+          if [ -n "${CI_BASE_POLICY:-}" ] && selected=$(timeout 40s "$CI_BASE_POLICY" runner select-pool "$GITHUB_EVENT_PATH"); then
+            label="$selected"
+          else
+            echo "::notice title=Queue runner placement::Rust replay uses the hosted runner because the protected placement policy is unavailable"
+          fi
+          printf 'label=%s\n' "$label" >> "$GITHUB_OUTPUT"
       # A push to main of a commit the land App authorized after its full run passed (landing mode tested-ff)
       # runs only the fast jobs; the record is the commit's statuses (plangraph ci select).
       # Without the repository variable LAND_CREATOR_ID nothing is trusted and the affected selection runs.
@@ -1691,10 +1709,10 @@ jobs:
     name: 'Rust replay spike tests'
     needs: select
     if: needs.select.outputs.rust-spike == 'true'
-    runs-on: ${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'merge_group' && (needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}
     timeout-minutes: 30
     env:
-      CI_SELF_HOSTED_RUN: ${{ (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+      CI_SELF_HOSTED_RUN: ${{ (github.event_name == 'merge_group' && needs.select.outputs.queue-linux-runner != '' && needs.select.outputs.queue-linux-runner != 'ubuntu-24.04' || github.event_name != 'merge_group' && vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
       CI_CARGO_TARGET_CAP_GB: ${{ vars.CI_CARGO_TARGET_CAP_GB || '40' }}
     steps:
       - uses: actions/checkout@v4
