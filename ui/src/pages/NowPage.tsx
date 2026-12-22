@@ -94,7 +94,12 @@ function Host({ card, age, contact, groups }: { card: HostCard; age: number | nu
       <header className="flex flex-col gap-1 px-3 py-2 not-last:border-b">
         <div className="flex items-center gap-2">
           <h2 className="min-w-0 flex-1 truncate text-base font-bold">{card.host}</h2>
-          {card.readable ? <Badge variant="outline">{plural(card.runs.length, "run")}</Badge> : <Badge variant="destructive">not read</Badge>}
+          {card.readable ? (
+            // With a source unread, the number is only of what was read.
+            <Badge variant="outline">{plural(card.runs.length, "run") + (card.failed.length ? " read" : "")}</Badge>
+          ) : (
+            <Badge variant="destructive">not read</Badge>
+          )}
         </div>
         {card.resources ? (
           <div data-testid="load" className="flex flex-col gap-1">

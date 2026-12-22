@@ -372,9 +372,6 @@ pushing. The preflight lists unbound reviews, unmet item dependencies, a stale b
 errors together. It names any `MIGRATION <version>` required in the GO row. The landing journal
 returns the keeper's reason and HTTP status on a refusal.
 
-The GitHub reader in `ci_watch/github.rs` also offers a GraphQL read and a deadline that bounds the later `gh` calls of
-its thread; `plangraph pull-requests` sets that deadline.
-
 Native writer startup publishes its owner identity before workspace checks and
 preserves cancellation recorded before the supervisor starts.
 Settlement reuses a cooperative writer-stop receipt for the merge SHA named

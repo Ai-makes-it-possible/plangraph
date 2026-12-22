@@ -61,15 +61,25 @@ export const meters = (r: Resources, load: HostCard["load"] = { cpu: null, ram: 
   meter("Places", "places", r.places, false),
 ]
 
+/** Every reason that `pg-spawnd agents-view` writes for a computer or for one of its sources. */
 const REASONS: Record<string, string> = {
   not_collected: "Its agents have not been collected.",
+  source_unreadable: "Its sources could not be read.",
   unreadable: "Its state could not be read.",
+  invalid_response: "This computer sent an answer that cannot be used.",
+  no_route: "No way to reach this computer is set up.",
+  ssh_failed: "This computer did not answer.",
+  timeout: "This computer did not answer in time.",
+  config_unreadable: "The list of computers could not be read.",
+  missing: "It was not found.",
+  denied: "Reading it is not allowed.",
+  invalid: "What it holds is not valid.",
   scrub_words_unavailable: "The list of words to hold back was missing, so nothing of it is published.",
 }
 const RUNTIMES: Record<string, string> = { claude: "Claude session", opencode: "OpenCode", "spawner-run": "Spawned run" }
 
 const words = (code: string) => code.replaceAll("_", " ")
-export const reasonWords = (code: string | null) => (code === null ? "No reason is given." : (REASONS[code] ?? words(code)))
+export const reasonWords = (code: string | null) => (code === null ? "No reason is given." : (REASONS[code] ?? `Reason: ${code}`))
 export const stateWords = (state: string) => {
   const text = words(state)
   return text.charAt(0).toUpperCase() + text.slice(1)

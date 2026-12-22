@@ -54,6 +54,7 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   await expect(cards).toHaveCount(3)
   const one = cards.filter({ has: page.getByRole("heading", { name: "host-one" }) })
   await expect(one.getByTestId("run")).toHaveCount(2)
+  await expect(one.getByText("2 runs read", { exact: true })).toBeVisible()
   const run = one.getByTestId("run").filter({ hasText: "model-a" }).filter({ hasText: "BUILD-1" })
   await expect(run).toContainText("Claude session")
   await expect(run).toContainText("Build the frame")
@@ -68,6 +69,7 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   await expect(two).toContainText("Last data 3 h 1 min old")
   await expect(two.getByTestId("load")).toContainText("not measured")
   await expect(cards.filter({ hasText: "host-three" })).toContainText("No agent runs.")
+  await expect(cards.filter({ hasText: "host-three" }).getByText("0 runs", { exact: true })).toBeVisible()
   await noSidewaysOverflow(page)
   await touchTargets(page)
 
@@ -81,7 +83,8 @@ test("WEB-NEXT-NOW: a host with a source that was not read is not said to run no
   app.files = { "plan.json": plan(items), "agents.json": { generated_at: ago(60), hosts: [host("host-one", { failed_sources })] } }
   await app.open("#/now")
   const card = page.getByTestId("host-card")
-  await expect(card).toContainText("Not read: sessions")
+  await expect(card).toContainText("Not read: sessions. Reading it is not allowed.")
+  await expect(card.getByText("0 runs read", { exact: true })).toBeVisible()
   await expect(card).toContainText("No runs in what could be read.")
   await expect(card).not.toContainText("No agent runs.")
 })
