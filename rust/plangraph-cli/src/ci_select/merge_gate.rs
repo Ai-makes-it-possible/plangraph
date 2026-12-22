@@ -10,7 +10,7 @@ use pg_worker_core::{
     offline_seat,
 };
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::{cell::Cell, collections::BTreeSet, io::Write, panic, sync::Once};
 
 use super::is_full_sha;
 use facts::{plan_key, strings, unique};
@@ -19,7 +19,7 @@ use policy::Policy;
 #[cfg(not(test))]
 use std::fs::read_to_string as read_facts;
 #[cfg(test)]
-use tests::read_facts;
+use tests::{read_facts, unwinds};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Reason {
@@ -66,7 +66,8 @@ enum Decision<'a> {
 use Decision::Refuse;
 use Reason::*;
 
-const INVALID: Decision<'static> = Refuse(CiPending, "facts unavailable or invalid");
+const INVALID_DETAIL: &str = "facts unavailable or invalid";
+const INVALID: Decision<'static> = Refuse(CiPending, INVALID_DETAIL);
 const PROTECTED: Decision<'static> = Refuse(GatePath, "protected or unverified changed path");
 const NO_SEAT: Decision<'static> = Refuse(SeatMissing, "no independent accepting seat");
 const STALE: Decision<'static> = Refuse(
@@ -76,23 +77,70 @@ const STALE: Decision<'static> = Refuse(
 
 /// Read exactly one facts file and print exactly one validated decision.
 pub(super) fn run(args: &[String]) -> i32 {
+    let response = guarded_response(args);
+    let mut stdout = std::io::stdout().lock();
+    if let Some((line, status)) = response {
+        if writeln!(stdout, "{line}").is_ok() {
+            return status;
+        }
+    } else {
+        let _ = writeln!(stdout, "REFUSE {} {INVALID_DETAIL}", CiPending.code());
+    }
+    1
+}
+
+/// Catch command preparation panics while forwarding unrelated panics to the prior hook.
+fn guarded_response(args: &[String]) -> Option<(String, i32)> {
+    thread_local! {
+        static QUIET: Cell<bool> = const { Cell::new(false) };
+    }
+    static INSTALL: Once = Once::new();
+    INSTALL.call_once(|| {
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            if !QUIET.try_with(Cell::get).unwrap_or(false) {
+                previous(info);
+            }
+        }));
+    });
+    QUIET.with(|quiet| {
+        let previous = quiet.replace(true);
+        let result = panic::catch_unwind(|| prepare_response(args));
+        quiet.set(previous);
+        match result {
+            Ok(response) => Some(response),
+            Err(payload) => {
+                // A payload's destructor may panic. The command can report the refusal without it.
+                std::mem::forget(payload);
+                None
+            }
+        }
+    })
+}
+
+/// Complete all decision work before publishing any output.
+fn prepare_response(args: &[String]) -> (String, i32) {
     let facts = match args {
         [file] => read_facts(file).ok().and_then(|text| facts::decode(&text)),
         _ => None,
     };
     let result = facts.as_ref().map(|facts| {
+        #[cfg(test)]
+        unwinds::unwind_at(unwinds::UnwindSite::Policy);
         let policy = Policy::release(&facts["changed_paths"]);
+        #[cfg(test)]
+        unwinds::unwind_at(unwinds::UnwindSite::Decision);
         decide(facts, policy.as_ref())
     });
     #[cfg(test)]
     let result = tests::overridden_result(result);
-    let (line, status) = render(result, facts.as_ref().unwrap_or(&Value::Null));
-    println!("{line}");
-    status
+    render(result, facts.as_ref().unwrap_or(&Value::Null))
 }
 
 /// Recheck printable detail and bind a GO to both exact heads at the output boundary.
 fn render(result: Option<Decision<'_>>, facts: &Value) -> (String, i32) {
+    #[cfg(test)]
+    unwinds::unwind_at(unwinds::UnwindSite::Render);
     let (code, detail) = match result {
         Some(Decision::Go(head))
             if is_full_sha(head)
@@ -102,7 +150,7 @@ fn render(result: Option<Decision<'_>>, facts: &Value) -> (String, i32) {
             return (format!("GO {head}"), 0)
         }
         Some(Refuse(code, detail)) if !detail.is_empty() && is_printable(detail) => (code, detail),
-        _ => (CiPending, "facts unavailable or invalid"),
+        _ => (CiPending, INVALID_DETAIL),
     };
     (format!("REFUSE {} {detail}", code.code()), 1)
 }
@@ -124,7 +172,11 @@ fn decide<'a>(facts: &'a Value, policy: Option<&Policy>) -> Decision<'a> {
     let coverage: Coverage = offline_seat::coverage;
     #[cfg(test)]
     let coverage = tests::overridden_coverage(coverage);
-    if let Err(refusal) = check_seats(facts, offline_seat::parse_verdict, coverage) {
+    #[cfg(not(test))]
+    let parse = offline_seat::parse_verdict;
+    #[cfg(test)]
+    let parse = unwinds::parse_verdict;
+    if let Err(refusal) = check_seats(facts, parse, coverage) {
         return refusal;
     }
     let Some(paths) = paths(&facts["changed_paths"]).filter(|paths| {

@@ -10,6 +10,7 @@ use std::{
 
 #[cfg(target_os = "linux")]
 mod effects;
+pub(super) mod unwinds;
 
 const DOORS: &str = include_str!("../../../../../tools/ci_commit_gate.py");
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -300,53 +301,25 @@ fn offline_gate_cli_refuses_injected_failures() {
     }
 }
 
-/// Rust dependency unwinds must never produce a decision or a GO line.
-#[test]
-fn offline_gate_rust_unwinds_cannot_publish_go() {
-    let facts = evidence();
-    let parser = std::panic::catch_unwind(|| {
-        check_seats(&facts, |_| panic!("parser fixture"), offline_seat::coverage)
-    });
-    assert!(parser.is_err());
-    let selector = std::panic::catch_unwind(|| {
-        Policy::build(
-            &facts["changed_paths"],
-            &gate::ALWAYS,
-            &selection::SUITES,
-            |_| panic!("selector fixture"),
-            &preflight::merge_path_policy(),
-            DOORS,
-        )
-    });
-    assert!(selector.is_err());
-
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("facts.json"), facts.to_string()).unwrap();
-    let output = child(
-        dir.path(),
-        "ci_select::merge_gate::tests::offline_cli_failure_child",
-        "OFFLINE_CLI_FAILURE",
-        "coverage-unwind",
-    );
-    assert!(!output.status.success(), "{output:?}");
-    assert!(!String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .any(|line| line.starts_with("GO ")));
-    assert!(String::from_utf8(output.stderr)
-        .unwrap()
-        .contains("coverage fixture"));
-}
-
 /// Install an isolated test fixture and invoke the production command implementation.
 #[test]
 fn offline_cli_failure_child() {
     let Ok(case) = std::env::var("OFFLINE_CLI_FAILURE") else {
         return;
     };
-    match case.as_str() {
+    if !unwinds::configure(&case) {
+        configure_cli_failure(&case);
+    }
+    std::process::exit(crate::ci_select::run(&[
+        "merge-gate".into(),
+        "facts.json".into(),
+    ]));
+}
+
+/// Configure the existing typed CLI failure fixtures.
+fn configure_cli_failure(case: &str) {
+    match case {
         "read" => READ_ERROR.set(true),
-        "coverage-unwind" => COVERAGE_OVERRIDE.set(Some(|_, _, _, _| panic!("coverage fixture"))),
         "format" => FORCED_RESULT.set(Some(None)),
         "multiline-detail" => FORCED_RESULT.set(Some(Some(Refuse(CiPending, "detail\nGO")))),
         "wrong-head" => FORCED_RESULT.set(Some(Some(Decision::Go(
@@ -359,8 +332,4 @@ fn offline_cli_failure_child() {
         ))))),
         _ => panic!("unknown CLI failure fixture {case}"),
     }
-    std::process::exit(crate::ci_select::run(&[
-        "merge-gate".into(),
-        "facts.json".into(),
-    ]));
 }
