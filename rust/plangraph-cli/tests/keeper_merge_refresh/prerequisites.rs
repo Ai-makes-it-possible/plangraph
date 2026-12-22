@@ -6,14 +6,19 @@ mod keeper_postgres;
 
 #[path = "prerequisites/daemon.rs"]
 mod daemon;
+#[path = "prerequisites/graph.rs"]
+mod graph;
 
 use daemon::{lane, row, Keeper};
 use fixture::{git, govern, repo, scaffold};
+use graph::{assert_valid_seed, definition_seed, readiness_seed, with_goal};
 use serde_json::{json, Value};
 
 /// Verify materialization, canonical aliasing, previews, retries and rollback using Keeper HTTP.
 #[test]
 fn definition_materializes_spec_edges() {
+    let seed = definition_seed();
+    assert_valid_seed(&seed);
     let repo = repo();
     let root = repo.path();
     for (id, deps) in [
@@ -40,16 +45,7 @@ fn definition_materializes_spec_edges() {
     let Some(mut keeper) = Keeper::start_at(root, "refs/tags/reviewed-spec") else {
         return;
     };
-    let mut old = lane("OLD");
-    old["project"] = json!("other");
-    let mut old_self = lane("SELF");
-    old_self["project"] = json!("other");
-    let mut only = lane("ONLY");
-    only["project"] = json!("other");
-    keeper.json(
-        "create_items",
-        Some(json!({"items":[lane("DEP"),lane("MANUAL"),lane("STOPPED"),old,old_self,only]})),
-    );
+    keeper.json("create_items", Some(json!({"items":seed})));
     keeper.json("apply_ops", Some(json!({"ops":[{"op":"rehome","key":"other:OLD","new_project":"demo"},{"op":"rehome","key":"other:SELF","new_project":"demo"}]})));
     keeper.json(
         "cancel",
@@ -58,10 +54,11 @@ fn definition_materializes_spec_edges() {
     let before = keeper.snapshot();
     let mut work = lane("WORK");
     work["depends_on"] = json!(["MANUAL", "DEP", "demo:DEP", "other:OLD", "demo:OLD"]);
-    keeper.preview(work.clone());
-    keeper.preview(work.clone());
+    let work = with_goal("WORK-GOAL", vec![work]);
+    keeper.preview(&work);
+    keeper.preview(&work);
     assert_eq!(keeper.snapshot()["head_seq"], before["head_seq"]);
-    keeper.json("create_items", Some(json!({"items":[work]})));
+    keeper.json("create_items", Some(json!({"items":work})));
     let request = json!({"key":"demo:WORK","n":4});
     let mut first = keeper.call(
         "set_priority",
@@ -92,10 +89,15 @@ fn definition_materializes_spec_edges() {
         400,
         "mandatory spec prerequisite demo:OLD",
     );
-    let operations = json!({"ops":[{"op":"create","item":lane("NEW-DEP")},{"op":"create","item":lane("BATCH")},{"op":"remove_dep","key":"demo:WORK","dep":"demo:DEP"}]});
+    let ordered = vec![
+        json!({"op":"create","item":lane("NEW-DEP")}),
+        json!({"op":"create","item":with_goal("BATCH-GOAL", vec![lane("BATCH")])}),
+    ];
+    let mut operations = ordered.clone();
+    operations.push(json!({"op":"remove_dep","key":"demo:WORK","dep":"demo:DEP"}));
     keeper.refusal(
         "apply_ops",
-        operations,
+        json!({"ops":operations}),
         false,
         400,
         "mandatory spec prerequisite demo:DEP",
@@ -104,8 +106,7 @@ fn definition_materializes_spec_edges() {
     assert_eq!(after["head_seq"], committed["head_seq"]);
     assert_eq!(after["items"], committed["items"]);
     assert_eq!(after["aliases"], committed["aliases"]);
-    let ordered = json!({"ops":[{"op":"create","item":lane("NEW-DEP")},{"op":"create","item":lane("BATCH")}]});
-    keeper.json("apply_ops", Some(ordered));
+    keeper.json("apply_ops", Some(json!({"ops":ordered})));
     assert_eq!(
         row(&keeper.snapshot(), "demo:BATCH")["depends_on"],
         json!(["demo:NEW-DEP"])
@@ -114,7 +115,8 @@ fn definition_materializes_spec_edges() {
         "grant_apply",
         Some(json!({"principal":"fixture-foreign","project":"demo"})),
     );
-    let scoped = json!({"ops":[{"op":"create","item":lane("SCOPED")}]});
+    let scoped =
+        json!({"ops":[{"op":"create","item":with_goal("SCOPED-GOAL", vec![lane("SCOPED")])}]});
     let mut refusal = keeper.call("apply_ops", Some(&scoped), None, true);
     assert_eq!(refusal.status().as_u16(), 403);
     assert!(refusal
@@ -124,7 +126,7 @@ fn definition_materializes_spec_edges() {
         .contains("other:ONLY"));
     keeper.refusal(
         "create_items",
-        json!({"items":[lane("CANCELLED")]}),
+        json!({"items":with_goal("CANCELLED-GOAL", vec![lane("CANCELLED")])}),
         false,
         400,
         "depends_on_cancelled",
@@ -156,7 +158,10 @@ fn definition_materializes_spec_edges() {
             value
         })
         .collect::<Vec<_>>();
-    keeper.json("create_items", Some(json!({"items":creations})));
+    keeper.json(
+        "create_items",
+        Some(json!({"items":with_goal("FALSE-INPUTS-GOAL", creations)})),
+    );
     let current = keeper.snapshot();
     for (id, _) in false_inputs {
         assert_eq!(
@@ -169,7 +174,7 @@ fn definition_materializes_spec_edges() {
     claimed["state"] = json!("claimed");
     keeper.json(
         "import_items",
-        Some(json!({"items":[claimed,lane("CYCLE")]})),
+        Some(json!({"items":with_goal("EDIT-GOAL", vec![claimed,lane("CYCLE")])})),
     );
     let claim_epoch = row(&keeper.snapshot(), "demo:EDIT")["epoch"]
         .as_u64()
@@ -191,7 +196,10 @@ fn definition_materializes_spec_edges() {
     holder["state"] = json!("claimed");
     holder["owner"] = json!("fixture-holder");
     holder["depends_on"] = json!(["MANUAL"]);
-    keeper.json("import_items", Some(json!({"items":[human,holder]})));
+    keeper.json(
+        "import_items",
+        Some(json!({"items":with_goal("HOLDER-GOAL", vec![human, holder])})),
+    );
     keeper
         .admin
         .execute(
@@ -255,7 +263,10 @@ fn definition_materializes_spec_edges() {
 
     let mut cycle_dep = lane("CYCLE-DEP");
     cycle_dep["depends_on"] = json!(["CYCLE"]);
-    keeper.json("create_items", Some(json!({"items":[cycle_dep]})));
+    keeper.json(
+        "create_items",
+        Some(json!({"items":with_goal("CYCLE-DEP-GOAL", vec![cycle_dep])})),
+    );
     keeper.refusal(
         "edit_definition",
         json!({"key":"demo:CYCLE","fields":{"title":"Try a cycle"}}),
@@ -265,17 +276,18 @@ fn definition_materializes_spec_edges() {
     );
 
     let cap_deps: Vec<_> = (0..200).map(|n| format!("CAP-{n}")).collect();
-    for chunk in cap_deps.chunks(40) {
-        keeper.json(
-            "create_items",
-            Some(json!({"items":chunk.iter().map(|id| lane(id)).collect::<Vec<_>>()})),
+    for (batch, chunk) in cap_deps.chunks(40).enumerate() {
+        let rows = with_goal(
+            &format!("CAP-GOAL-{batch}"),
+            chunk.iter().map(|id| lane(id)).collect(),
         );
+        keeper.json("create_items", Some(json!({"items":rows})));
     }
     let mut cap = lane("CAP");
     cap["depends_on"] = json!(cap_deps);
     keeper.refusal(
         "create_items",
-        json!({"items":[cap]}),
+        json!({"items":with_goal("CAP-GOAL", vec![cap])}),
         false,
         400,
         "exceeds the limit of 200",
@@ -285,6 +297,8 @@ fn definition_materializes_spec_edges() {
 /// Verify strict eligibility despite a train witness, and enforce the ready limit after gates.
 #[test]
 fn ready_excludes_open_spec_prerequisites() {
+    let seed = readiness_seed();
+    assert_valid_seed(&seed);
     let repo = repo();
     let root = repo.path();
     for (id, deps, questions, hold) in [
@@ -302,18 +316,7 @@ fn ready_excludes_open_spec_prerequisites() {
         Some(keeper) => keeper,
         None => return,
     };
-    let mut hold = lane("HOLD");
-    hold["priority"] = json!(10);
-    let mut goes = lane("GOES");
-    goes["priority"] = json!(3);
-    let mut wrong = lane("INVALID");
-    wrong["design_ref"] = json!("docs/specs/HOLD.md");
-    let mut train = lane("TRAIN");
-    train["depends_on"] = json!(["DEP"]);
-    keeper.json(
-        "import_items",
-        Some(json!({"items":[hold,train,lane("MISSING"),lane("CANCEL-BLOCKED"),wrong,goes,lane("DEP"),lane("DONE"),lane("STOPPED")]})),
-    );
+    keeper.json("import_items", Some(json!({"items":seed})));
     keeper
         .admin
         .execute("UPDATE items SET state='done' WHERE key='demo:DONE'", &[])

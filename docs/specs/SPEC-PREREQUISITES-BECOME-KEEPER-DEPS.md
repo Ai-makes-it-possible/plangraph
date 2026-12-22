@@ -2,8 +2,8 @@
 
 - plan_source. Supplied item digest for plangraph:SPEC-PREREQUISITES-BECOME-KEEPER-DEPS, pipeline-plan-1103 via attended-impl-1105, SHA-256 137fc2e1c28369bf8e057d2b899740cdf7cc062acf5adf5a0fdba40151451bb9
 - base commit. 60d33b0c45f649bc3b9244375ea914d8f57ce23f
-- card SHA-256. 1be5154104bb446c4f3572280b427e70568cffdadf18a27015dd35062957d6d2
-- tree SHA-256. b5d4b782d1b2451fd9000ea74202ea6936f620c50004eba7e724c25193a24684
+- card SHA-256. b0ee144eb0c5d21f3816466ba5c9e3884ca004db086094500f3d93726770e7ea
+- tree SHA-256. 217596a10341458fcdb86a653345afe894767f162d610196a5936a4de8342038
 - evidence_after_deploy. Record the merged and green implementation revision, the serving Keeper revision, the pinned back-fill inventory and its before/after Keeper sequences. Retain the authorized edits and ready readbacks for blocked and eligible controls as described under Acceptance.
 
 ## Objective
@@ -82,4 +82,4 @@ This triplet uses the base card format so both present-day validators can load i
 
 Use the existing mappings for `rust/plangraph-cli/src/spec/**` and the spec tools integration tests to `docs/spec-tools.md`, and for `rust/plangraph-cli/src/keeper_policy/refresh_preview/**`, `rust/plangraph-cli/tests/keeper_merge_refresh.rs` and `rust/plangraph-cli/tests/keeper_merge_refresh/**` to `docs/keeper-operations.md`. Put the detailed operator procedure in `docs/spec-tools.md` and update the existing ready section of the operations guide without growing that file. Document the ready and definition behavior in `docs/contract/keeper-contract-v1-routes.md`, including an example refusal, and add the additive ready field to `docs/contract/keeper-contract-v1.json`. Update `skills/spec-creation/SKILL.md` for strict author validation and add the corresponding `capabilities.toml` entries and changelog fragment. The spec tools test modules use the per-change mapping for `rust/plangraph-cli/tests/spec_tools/**`. The Keeper callback and test modules use the existing globs. Cover the shared fixture environment helper and its consumers in the existing testing and batch guides.
 
-The canonical row format uses `changed` for any test added or updated for this task. The two daemon tests are new and live in the new `rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites.rs` file, registered from the existing integration target. The other three run in the existing spec tools target through its prerequisite test module. The scoped preview test covers native hook installation, Store holder validation, a ref moving during ranking, and the retryable conflict when candidates grow again on a ready retry.
+The canonical row format uses `changed` for any test added or updated for this task. The two daemon tests are new and live in the new `rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites.rs` file, registered from the existing integration target. The daemon tests verify fixture goal reachability with Keeper's graph validator before starting PostgreSQL. The other three run in the existing spec tools target through its prerequisite test module. The scoped preview test covers native hook installation, Store holder validation, a ref moving during ranking, and the retryable conflict when candidates grow again on a ready retry.

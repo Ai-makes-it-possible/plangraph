@@ -200,10 +200,10 @@ impl Keeper {
         self.json("snapshot?fmt=json", None)
     }
 
-    /// Run the native definition CLI preview with the fixture credential.
-    pub(super) fn preview(&self, row: Value) {
+    /// Preview the definition batch with the same graph the test will submit.
+    pub(super) fn preview(&self, items: &[Value]) {
         let mut definition = tempfile::NamedTempFile::new_in(self.dir.path()).unwrap();
-        serde_json::to_writer(&mut definition, &json!({"items":[row]})).unwrap();
+        serde_json::to_writer(&mut definition, &json!({"items":items})).unwrap();
         let mut token = tempfile::NamedTempFile::new_in(self.dir.path()).unwrap();
         writeln!(token, "{}", self.token).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
