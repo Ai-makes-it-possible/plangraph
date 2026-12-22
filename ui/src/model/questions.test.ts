@@ -172,9 +172,11 @@ describe("what happens without an answer", () => {
       sentence: "No answer came by 2030-01-09, so this was taken: Blue. You can still change it.",
       short: "Taken after 2030-01-09: Blue",
     })
-    for (const readAt of [null, Date.parse("2030-01-09T23:59:00Z")]) {
-      expect(says({ deadline: "2030-01-09" }, [], readAt)?.sentence).toBe("Without your answer by 2030-01-09: Blue.")
+    // Clocks differ, so a read counts from two minutes past the end of the day.
+    for (const readAt of [null, "2030-01-09T23:59:00Z", "2030-01-10T00:00:40Z", "2030-01-10T00:01:59Z"]) {
+      expect(says({ deadline: "2030-01-09" }, [], readAt === null ? null : Date.parse(readAt))?.sentence, String(readAt)).toBe("Without your answer by 2030-01-09: Blue.")
     }
+    expect(says({ deadline: "2030-01-09" }, [], Date.parse("2030-01-10T00:02:00Z"))?.short).toBe("Taken after 2030-01-09: Blue")
   })
 
   test("the reason for no default, and nothing where there is neither", () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { dropStored, readStored, storedKeys, writeStored } from "@/lib/useStored"
+import { decisionParts } from "@/model/decisionParts"
 import { isRaw, list, num, raw, str, strings, type Raw } from "./check"
 import { digest, noteAnswer, saveAnswer, type Answer, type AnswerRequest } from "./owner"
 import type { Option } from "./plan"
@@ -21,8 +22,8 @@ export interface Draft {
   /** The description on the page when "Save" was pressed. */
   description: string
   /** The service has said that the question changed; kept until a save is confirmed or the draft is dropped. */
-  /** `before`: the description it replaced; null while the description is the same. */
-  changed: { before: string | null } | null
+  /** `differed`: a change brought another description. `hadText`: one so replaced had text of its own. */
+  changed: { differed: boolean; hadText: boolean } | null
 }
 
 export type AnswerStatus =
@@ -63,7 +64,7 @@ function readDraft(key: string): Draft | null {
     request,
     unsure: value.unsure === true,
     description: String(value.description ?? ""),
-    changed: isRaw(value.changed) ? { before: typeof value.changed.before === "string" ? value.changed.before : null } : null,
+    changed: isRaw(value.changed) ? { differed: value.changed.differed === true, hadText: value.changed.hadText === true } : null,
   }
 }
 
@@ -140,8 +141,11 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     } else if (outcome.kind === "changed") {
       learn(key, outcome.question)
       const differs = (str(outcome.question.description) ?? "") !== sent.description
-      // Told against what was on the page last; an unchanged description keeps what an earlier change told.
-      const changed = { before: differs ? sent.description : (draft.changed?.before ?? null) }
+      // A later change adds to what earlier ones told and takes nothing away.
+      const changed = {
+        differed: differs || !!draft.changed?.differed,
+        hadText: !!draft.changed?.hadText || (differs && decisionParts(sent.description).body !== ""),
+      }
       // What was chosen may not mean the same now, so it is chosen anew.
       put(key, { ...sent, options: [], request: null, unsure: false, changed })
       mark(key, null)

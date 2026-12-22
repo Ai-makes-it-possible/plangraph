@@ -62,7 +62,7 @@ test("what was taken is said only after a read of the answers that was made afte
   // The button stands there only once the state has been read.
   await expect(page.getByRole("button", { name: "Save answer" })).toBeVisible()
   service.unread = 500
-  await page.clock.fastForward(121_000)
+  await page.clock.fastForward(181_000)
   await expect(page.getByTestId("question-view")).toContainText("Deadline 2030-01-05, over")
   await expect(sentence).toHaveText("Without your answer by 2030-01-05: Blue.")
   await page.getByRole("link", { name: "All questions" }).click()
@@ -72,6 +72,19 @@ test("what was taken is said only after a read of the answers that was made afte
   await page.evaluate(() => dispatchEvent(new Event("focus")))
   await expect(short(page, COLOUR)).toHaveText("Taken after 2030-01-05: Blue")
   await row(page, COLOUR).getByRole("link").click()
+  await expect(sentence).toHaveText("No answer came by 2030-01-05, so this was taken: Blue. You can still change it.")
+})
+
+test("a clock 40 seconds fast does not say too early what was taken", async ({ app, page }) => {
+  // It is 23:59:30; the computer believes it is ten seconds past midnight.
+  await page.clock.install({ time: new Date("2030-01-06T00:00:10Z") })
+  ;(file.find((i) => i.key === COLOUR)!.choices as { deadline: string }).deadline = "2030-01-05"
+  app.files["plan.json"] = plan(file, extra)
+  await app.open(`#/questions/${COLOUR}`)
+  await expect(page.getByRole("button", { name: "Save answer" })).toBeVisible()
+  const sentence = page.getByTestId("otherwise")
+  await expect(sentence).toHaveText("Without your answer by 2030-01-05: Blue.")
+  await page.clock.fastForward(120_000)
   await expect(sentence).toHaveText("No answer came by 2030-01-05, so this was taken: Blue. You can still change it.")
 })
 

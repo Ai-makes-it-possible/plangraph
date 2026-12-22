@@ -144,6 +144,26 @@ test("after a second change, a description that the first one brought is said to
   await expect(full(page)).toHaveAttribute("open")
 })
 
+test("a later change never takes the removed description away, and a new text stands in its place", async ({ app, page }) => {
+  await open(app, page)
+  await words(page).fill("a dark one")
+  const item = colour(service.items)
+  const save = () => button(page, "Save answer").click()
+  item.description = "Decision parts:\nLive: no"
+  await save()
+  await expect(full(page)).toContainText("The description was removed.")
+  item.description = "Decision parts:\nRef: D-12\nLive: no"
+  await save()
+  await expect(page.getByTestId("references")).toContainText("D-12")
+  await expect(full(page)).toContainText("The description was removed.")
+  await expect(full(page)).toHaveAttribute("open")
+  item.description = "The board has met again.\n\nDecision parts:\nLive: no"
+  await save()
+  await expect(full(page)).toContainText("The board has met again.")
+  await expect(full(page)).not.toContainText("The description was removed.")
+  await expect(full(page)).toHaveAttribute("open")
+})
+
 test("options that may no longer be chosen together are all taken back", async ({ app, page }) => {
   await app.open("#/questions/harbour:Q-DAYS")
   await page.getByRole("checkbox", { name: /^Monday/ }).click()
