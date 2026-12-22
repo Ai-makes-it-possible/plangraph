@@ -1,19 +1,13 @@
 use super::*;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use pg_worker_core::executable_test_support::{
+    write_executable_with_mode, write_private_executable,
+};
 
 /// Populate a token fixture without ever placing its bytes on a process command line.
 fn token_file(dir: &Path, mode: u32) -> PathBuf {
     let path = dir.join("registration-token");
-    let mut file = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&path)
-        .unwrap();
-    file.set_permissions(fs::Permissions::from_mode(mode))
-        .unwrap();
-    file.write_all(b"fixture-token\n").unwrap();
+    write_executable_with_mode(&path, b"fixture-token\n", mode);
+    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, mode);
     path
 }
 
@@ -140,12 +134,13 @@ fn repository_detects_each_missing_launcher() {
     let cfg = super::super::config::sample();
     let registration = fixture_registration();
     let host = fixture_host(dir.path(), &cfg, &registration);
+    let launcher = b"fake launcher";
     for name in ["config.sh", "runsvc.sh"] {
         let path = host.root.join(name);
         assert!(host.launcher_needs_repair());
-        fs::write(&path, "fake launcher").unwrap();
+        fs::write(&path, launcher).unwrap();
         assert!(host.launcher_needs_repair());
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        write_private_executable(path, launcher);
     }
     assert!(!host.launcher_needs_repair());
     fs::remove_file(host.root.join("config.sh")).unwrap();

@@ -48,7 +48,7 @@ fn queue_canary_refuses_label_lists_unknown_slots_and_aliases() {
     let raw = json!({"first": LABEL}).to_string();
     let labels = canary_labels(&raw).unwrap();
     assert_eq!(labels.get("first").unwrap(), LABEL);
-    assert!(labels.get("unknown").is_none());
+    assert!(!labels.contains_key("unknown"));
     for invalid in [
         json!({"first": [LABEL]}),
         json!({"first": "ubuntu-24.04"}),
@@ -186,7 +186,7 @@ fn queue_refresh_rejects_untrusted_canary_readback() {
             refresh(&mut api, 42, POOL, &labels, &[11], || 100).is_err(),
             "{field}"
         );
-        assert!(api.reads.get(POOL_VARIABLE).is_none());
+        assert!(!api.reads.contains_key(POOL_VARIABLE));
     }
     for (field, value) in [
         ("event", json!("pull_request")),
