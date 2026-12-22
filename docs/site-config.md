@@ -110,7 +110,8 @@ Host-run reserves a round-robin cursor under the shared drive cursor lock and re
 a read or write failure before launching work.
 
 `host-run` advances the persisted cursor for a role when its selection rule is
-`round-robin`. For native writer launches and resumes, the receiving host uses
+`round-robin`. Lab writers retain the launcher's model and run ID for managed
+Git attribution. For native writer launches and resumes, the receiving host uses
 its registry `self` entry to locate the product checkout and read the build
 drives in `configuration/hosts/<id>.toml`. When the profile supplies no build
 drives, admission uses `PLANGRAPH_BUILD_MOUNTS` from the host registry or the

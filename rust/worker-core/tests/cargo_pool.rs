@@ -265,7 +265,7 @@ fn pool_reaps_dead_and_terminal_leases_and_bounds_total_size_under_n_times_cap()
         actions: vec![],
         skipped: vec![],
         error: None,
-        projected: Default::default(),
+        ..Default::default()
     };
     let total_after = enforce_pool_cap(&primary, &slots, 2048, true, &mut report).unwrap();
     assert!(

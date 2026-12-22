@@ -227,7 +227,7 @@ mod tests {
             format!("RELEASE STAGED process reader head={head} awaiting owner promotion\n")
         );
         refresh(repo.path(), &host, &receipt, &mut io::sink()).unwrap();
-        oversight::release_recovered(host.home, host.name, false).unwrap();
+        oversight::release_recovered(host.home, host.name, false, &head, &[]).unwrap();
         let inbox = host
             .home
             .join(".local/state/plangraph/oversight/inbox/attended-impl/open");
@@ -240,7 +240,7 @@ mod tests {
             serde_json::from_slice(&fs::read(paths[0].path()).unwrap()).unwrap();
         assert_eq!(finding["evidence"]["sha"], head);
         assert_eq!(finding["count"], 2);
-        oversight::release_recovered(host.home, host.name, true).unwrap();
+        oversight::release_recovered(host.home, host.name, true, &head, &[]).unwrap();
         assert_eq!(fs::read_dir(inbox).unwrap().count(), 0);
     }
 

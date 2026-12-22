@@ -14,11 +14,14 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs	write	yes
 rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	write	yes	E2	changed
 rust/plangraph-cli/tests/host_sync_live_probes.rs	write	yes	E1 X1	new file, changed check X1, new Rust test activation_binding_changes_and_publishes_only_current_witnesses
 rust/plangraph-cli/tests/keeper_host_sync_evidence.rs	write	yes	E2 X2	changed file, changed check X2, new Rust test live_readback_is_bound_to_the_exact_release_and_clause
+rust/worker-core/src/live_probe.rs	write	yes	E1	changed shared bounded executor and typed host probe adapter
+rust/worker-core/tests/live_probe.rs	write	yes	E1 X3	changed file, changed check X3, new Rust test bound_probe_distinguishes_failures_and_preserves_legacy_matching
+rust/worker-core/tests/support/live_probe_child.rs	write	yes	E1 X3	changed fixture for line matching and overflow
 deploy/manifest.toml	read	yes	E1	base context
 deploy/systemd/plangraph-host-sync.service	read	yes	E1	base context
+docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md	read	yes	E1	PR 2 settlement and rollout contract
 docs/specs/KEEPER-STATE-DEPLOYED.md	read	yes	E1	base context
 rust/plangraph-cli/src/deploy_manifest/mod.rs	read	yes	E1	base context
 rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	read	yes	E1	base context
 rust/worker-core/src/bin/pg-live-probe.rs	read	yes	E1	base context
-rust/worker-core/src/live_probe.rs	read	yes	E1	base context
-docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md	read	yes	E1	PR 2 settlement and rollout contract
+rust/worker-core/src/redact.rs	read	yes	E1 E2	existing redactor for argv, expected and witnessed output

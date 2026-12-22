@@ -3,19 +3,9 @@ use super::*;
 /// A broken registry leaves an old, published local run eligible for removal.
 #[test]
 fn registry_outage_preserves_legacy_run_cleanup() {
-    const OUTAGE: &str = "PLANGRAPH_TEST_REGISTRY_OUTAGE_CHILD";
-    if std::env::var_os(OUTAGE).is_none() {
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "protected_projects::registry_outage_preserves_legacy_run_cleanup",
-            ])
-            .env(OUTAGE, "1")
-            .env("PLANGRAPH_WORK_COPY_DSN", "invalid-key=fixture")
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{result:?}");
-        assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+    if !support::isolated_test(|command| {
+        command.env("PLANGRAPH_WORK_COPY_DSN", "invalid-key=fixture");
+    }) {
         return;
     }
     let (tmp, repo, _) = fixture();
@@ -43,7 +33,7 @@ fn registry_outage_preserves_legacy_run_cleanup() {
 /// A linked checkout located outside its protected repository keeps its caches.
 #[test]
 fn disk_hygiene_keeps_external_worktree_of_protected_project() {
-    let (_tmp, repo, root) = fixture();
+    let (_tmp, repo, root) = isolated_fixture!();
     let protected = repo.with_file_name("basic-analysis");
     fs::rename(&repo, &protected).unwrap();
     for name in ["pinned", "dirty", "live", "clean"] {
@@ -75,7 +65,7 @@ fn disk_hygiene_keeps_external_worktree_of_protected_project() {
 /// The scheduled Rust reaper finds native worktrees outside the timer's primary repository.
 #[test]
 fn scheduled_run_reaper_keeps_protected_projects_and_removes_eligible_siblings() {
-    let (tmp, repo, _) = fixture();
+    let (tmp, repo, _) = isolated_fixture!();
     let state = tmp.path().join("state");
     let protected = repo.with_file_name("basic-analysis");
     let normal = run_checkout(&repo, &state, "run-disposable");
@@ -121,7 +111,7 @@ fn scheduled_run_reaper_keeps_protected_projects_and_removes_eligible_siblings()
 /// A published lane and an unpublished local branch receive different cleanup decisions.
 #[test]
 fn scheduled_run_reaper_requires_an_origin_ref_and_logs_published_removal() {
-    let (tmp, repo, _) = fixture();
+    let (tmp, repo, _) = isolated_fixture!();
     let state = tmp.path().join("state");
     let published = run_checkout(&repo, &state, "run-published");
     let unpublished = run_checkout(&repo, &state, "run-unpublished");
@@ -182,7 +172,7 @@ fn scheduled_run_reaper_requires_an_origin_ref_and_logs_published_removal() {
 /// The final probe must keep a checkout whose HEAD changed after publication was checked.
 #[test]
 fn scheduled_run_reaper_keeps_a_head_changed_during_process_inventory() {
-    let (tmp, repo, _) = fixture();
+    let (tmp, repo, _) = isolated_fixture!();
     let state = tmp.path().join("state");
     let tree = run_checkout(&repo, &state, "run-changed");
     let pins = tmp.path().join("pins.json");
@@ -216,7 +206,7 @@ fn scheduled_run_reaper_keeps_a_head_changed_during_process_inventory() {
 /// Keep a checkout if its only publication evidence disappears during the final inventory.
 #[test]
 fn scheduled_run_reaper_keeps_a_head_when_its_origin_ref_disappears() {
-    let (tmp, repo, _) = fixture();
+    let (tmp, repo, _) = isolated_fixture!();
     let state = tmp.path().join("state");
     let tree = run_checkout(&repo, &state, "run-ref-removed");
     let pins = tmp.path().join("pins.json");
@@ -293,10 +283,11 @@ fn round2_scheduled_run_reaper_accepts_flat_native_layout() {
     managed_checkout_reap("run-managed");
 }
 
+/// Exercise the reaper's managed checkout layout inside a private fixture process.
 fn managed_checkout_reap(relative: &str) {
     use std::os::unix::fs::MetadataExt;
 
-    let (tmp, repo, _) = fixture();
+    let (tmp, repo, _) = isolated_fixture!();
     let state = tmp.path().join("state");
     let old = run_checkout(&repo, &state, "run-managed");
     let root = tmp.path().join("managed");
@@ -338,9 +329,10 @@ fn managed_checkout_reap(relative: &str) {
     assert!(log.contains("finished-run-worktree"));
 }
 
+/// Keep a checkout when its restore objects cannot be verified.
 #[test]
 fn scheduled_run_reaper_preserves_a_checkout_with_corrupt_restore_objects() {
-    let (tmp, repo, _) = fixture();
+    let (tmp, repo, _) = isolated_fixture!();
     let state = tmp.path().join("state");
     let tree = run_checkout(&repo, &state, "run-corrupt");
     let pins = tmp.path().join("pins.json");
@@ -372,7 +364,7 @@ fn scheduled_run_reaper_preserves_a_checkout_with_corrupt_restore_objects() {
 /// A reader outage stops the sweep. With complete evidence, only the idle merged tip is removed.
 #[test]
 fn unavailable_process_reader_keeps_live_and_unmerged_runs_but_sweeps_merged_runs() {
-    let (tmp, repo, _) = fixture();
+    let (tmp, repo, _) = isolated_fixture!();
     let state = tmp.path().join("state");
     let merged = run_checkout(&repo, &state, "run-merged");
     let live = run_checkout(&repo, &state, "run-live");

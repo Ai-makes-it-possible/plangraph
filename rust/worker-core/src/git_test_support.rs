@@ -11,6 +11,18 @@ pub fn set_fixture_home(command: &mut Command, root: &Path) {
     command.env("HOME", root).env("USERPROFILE", root);
 }
 
+/// Give a protected policy build fixture its own target and disk-pressure state.
+pub fn configure_publication_build(command: &mut Command, target: &Path, state: &Path) {
+    command
+        .env("PLANGRAPH_CARGO_TARGET_DIR", target)
+        .env("PLANGRAPH_SPAWN_STATE", state)
+        .env("XDG_STATE_HOME", state)
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
+        .env_remove("PLANGRAPH_BUILD_DRIVE_POLICY")
+        .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
+        .env_remove("PG_TEST_BUILD_MOUNT");
+}
+
 /// Discard all caller Git controls, including hook redirects and config injection.
 /// HOME and XDG paths belong to the fixture; neither host config nor hooks participate.
 pub fn configure(command: &mut Command, root: &Path) {

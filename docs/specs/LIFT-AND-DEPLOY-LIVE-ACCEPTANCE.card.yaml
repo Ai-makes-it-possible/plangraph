@@ -8,7 +8,9 @@
         "docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md",
         "docs/specs/KEEPER-STATE-DEPLOYED.md",
         "docs/specs/LE-KEEPER-OPERATOR-FLAGS-NOT-CLEARABLE.md",
+        "rust/plangraph-cli/src/keeper_events.rs",
         "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/store_changelog.py",
         "src/plangraph/keeper/store_ops.py"
       ],
       "write_set": [
@@ -23,7 +25,7 @@
         "src/"
       ],
       "smoke_checks": [],
-      "check_cmd": "plangraph keeper --as router snapshot --json",
+      "check_cmd": "jq -ne --slurpfile snap \"$LIFT_SNAPSHOT\" --slurpfile pages \"$LIFT_EVENTS\" --arg kind \"$LIFT_EVENT_KIND\" --arg actor \"$LIFT_ACTOR\" --arg decision \"$LIFT_DECISION\" --arg field \"$LIFT_DECISION_FIELD\" --argjson since \"$LIFT_SINCE\" '($snap | length) == 1 and ($pages | length) > 0 and ($kind | length) > 0 and ($actor | length) > 0 and ($decision | length) > 0 and ($field | length) > 0 and ($since | type) == \"number\" and ($snap[0].head_seq | type) == \"number\" and $pages[-1].next_cursor >= $snap[0].head_seq and ([ $snap[0].items[] | select(.key == \"plangraph:OG-MEM-SCHEMA-APPLY\") ] | length == 1 and .[0].operator == false and .[0].waits_on_operator == false) and ([ $pages[].rows[] | select(.seq > $since and .seq <= $snap[0].head_seq and .key == \"plangraph:OG-MEM-SCHEMA-APPLY\" and .type == $kind) ] | length == 1 and .[0].role == \"router\" and .[0].actor == $actor and .[0].payload[$field] == $decision)'",
       "window_class": null,
       "risk_tags": [
         "live-step"

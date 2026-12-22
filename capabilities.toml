@@ -7,6 +7,9 @@ documentation = "docs/ci-gate.md#docs-only-workflow-selection"
 ["plangraph ci repository-guards"]
 documentation = "docs/ci-gate.md#pr-repository-guards"
 
+["plangraph ci run-affected-rust --family worker"]
+documentation = "docs/ci-gate.md#event-based-suite-selection"
+
 ["plangraph ci merge-gate"]
 documentation = "docs/offline-merge-gate.md"
 
@@ -188,7 +191,10 @@ documentation = "deploy/systemd/README.md#host-release-binaries"
 documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
 
 ["plangraph host-sync --install-release REPO"]
-documentation = "docs/host-tools.md#rust-host-tools-disk-hygiene"
+documentation = "docs/host-tools.md#host-release-activation"
+
+["plangraph host-sync --refresh-main REPO"]
+documentation = "docs/host-tools.md#host-release-activation"
 
 ["plangraph host-sync --check-release REPO HEAD"]
 documentation = "deploy/systemd/README.md#host-release-binaries"
@@ -396,6 +402,9 @@ documentation = "docs/host-tools.md#worker-environment-from-host-profiles"
 
 ["pg-worktree-sweep --reap-hand-writers"]
 documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"
+
+["pg-disk-hygiene --reap-ended-processes"]
+documentation = "docs/operations/worker-disks.md#ended-run-processes"
 
 ["plangraph runner register"]
 documentation = "docs/operations/ci-runners.md#persistent-repository-registration"

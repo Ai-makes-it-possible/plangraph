@@ -12,7 +12,7 @@
         "docs/specs/KEEPER-STATE-DEPLOYED.md",
         "docs/specs/LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION.md",
         "rust/plangraph-cli/src/deploy_manifest/mod.rs",
-        "rust/plangraph-cli/src/merge_close/deploy_scan.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_hold.rs",
         "src/plangraph/keeper/api_routes.py",
         "src/plangraph/keeper/events.py",
         "src/plangraph/keeper/evidence.py",
@@ -23,6 +23,7 @@
       ],
       "write_set": [
         "changelog.d/KEEPER-STATE-DEPLOYED-SETTLEMENT.md",
+        "deploy/systemd/README.md",
         "docs-map.d/<fragment>.map",
         "docs/KEEPER.md",
         "docs/contract/keeper-contract-v1-routes.md",
@@ -40,12 +41,13 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs",
         "rust/plangraph-cli/src/merge_close/daemon.rs",
+        "rust/plangraph-cli/src/merge_close/deploy_scan.rs",
         "rust/plangraph-cli/tests/keeper_host_sync_evidence.rs",
         "rust/plangraph-cli/tests/keeper_merge_refresh.rs",
         "skills/plangraph-oversight/SKILL.md"
       ],
       "exports": [
-        "E2 host settlement and evidence backfill",
+        "E2 host settlement, protected hold wiring and evidence backfill",
         "E6 shared unit incident and authorized reopen"
       ],
       "forbid_paths": [

@@ -446,6 +446,37 @@ fn private_atomic_projection() {
     cleanup(&home);
 }
 #[test]
+/// Inventory and per-turn checks use the publication vocabulary's XDG location.
+fn inventory_and_head_gate_share_the_xdg_scrub_words() {
+    const CHILD: &str = "PG_SCRUB_XDG_FIXTURE";
+    if let Some(home) = std::env::var_os(CHILD) {
+        let home = Path::new(&home);
+        let expected = home.join("xdg/plangraph/scrub-words.txt");
+        assert_eq!(scrub_words(home), expected);
+        assert_eq!(pg_spawnd::head_gate::scrub_words(), Some(expected));
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let words = home.join("xdg/plangraph/scrub-words.txt");
+    fs::create_dir_all(words.parent().unwrap()).unwrap();
+    fs::write(words, "fixture\n").unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env(CHILD, home)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("XDG_CONFIG_HOME", home.join("xdg"))
+        .env_remove("PLANGRAPH_SCRUB_WORDS")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+}
+
+#[test]
 fn publish_enforces_the_current_policy_on_a_stale_inventory() {
     let home = fixture();
     let stale = ["pre", "existing", "label"].concat();

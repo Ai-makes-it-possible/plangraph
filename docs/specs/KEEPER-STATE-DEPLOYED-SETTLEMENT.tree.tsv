@@ -1,5 +1,6 @@
 path	disposition	required	row IDs	label
 changelog.d/KEEPER-STATE-DEPLOYED-SETTLEMENT.md	write	yes	E2	new
+deploy/systemd/README.md	write	yes	E2	changed protected hold display and scheduled settlement
 docs-map.d/<fragment>.map	write	yes	E2	new
 docs/KEEPER.md	write	yes	E2 E6	changed
 docs/contract/keeper-contract-v1-routes.md	write	yes	E6	changed
@@ -8,7 +9,7 @@ docs/keeper-operations.md	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy/merge_scope/cursor.rs	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E2	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment.rs	write	yes	E2 E6	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment.rs	write	yes	E2 E6	changed settlement wiring, application and protected hold events
 rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/incidents.rs	write	yes	E6	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E6	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment.rs	write	yes	E2	changed
@@ -17,6 +18,7 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs	write	yes
 rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs	write	yes	E2	changed
 rust/plangraph-cli/src/merge_close/daemon.rs	write	yes	E2	changed
+rust/plangraph-cli/src/merge_close/deploy_scan.rs	write	yes	E2	changed settlement report and distinct local owner-hold display
 rust/plangraph-cli/tests/keeper_host_sync_evidence.rs	write	yes	E2 X2	changed file, changed check X2, new Rust test deployment_requires_current_receipts_for_owned_targets
 rust/plangraph-cli/tests/keeper_merge_refresh.rs	write	yes	E6 X6	changed file, changed check X6, new Rust test failed_rollout_incident_and_reopen_are_epoch_bound
 skills/plangraph-oversight/SKILL.md	write	yes	E6	changed
@@ -28,7 +30,7 @@ docs/specs/KEEPER-REVERT-FALSE-CLOSE.md	read	yes	E2	base context
 docs/specs/KEEPER-STATE-DEPLOYED.md	read	yes	E2	base context
 docs/specs/LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION.md	read	yes	E2	base context
 rust/plangraph-cli/src/deploy_manifest/mod.rs	read	yes	E2	base context
-rust/plangraph-cli/src/merge_close/deploy_scan.rs	read	yes	E2	base context
+rust/plangraph-cli/src/keeper_policy/deploy_hold.rs	read	yes	E2	verified reader and record delivered by the preceding hold item
 src/plangraph/keeper/api_routes.py	read	yes	E2	base context
 src/plangraph/keeper/events.py	read	yes	E2	base context
 src/plangraph/keeper/evidence.py	read	yes	E2	base context

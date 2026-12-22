@@ -104,23 +104,29 @@ fn absolute_threshold_boundaries_and_custom_configuration() {
     );
 }
 
+/// Reject invalid thresholds using only paths inside the fixture.
 #[test]
 fn cli_rejects_invalid_byte_thresholds() {
     let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("missing");
     for options in [
         vec!["--alarm-free-bytes", "-1"],
         vec!["--cleanup-free-bytes", "invalid"],
         vec!["--alarm-free-bytes", "0"],
         vec!["--alarm-free-bytes", "11", "--cleanup-free-bytes", "10"],
     ] {
-        let output = support::hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
-            .args([
-                "--repo", "/missing", "--root", "/missing", "--pins", "/missing", "--state",
-            ])
-            .arg(tmp.path())
-            .args(options)
-            .output()
-            .unwrap();
+        let output = support::capture(
+            support::hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"), tmp.path())
+                .arg("--repo")
+                .arg(&missing)
+                .arg("--root")
+                .arg(&missing)
+                .arg("--pins")
+                .arg(&missing)
+                .arg("--state")
+                .arg(tmp.path())
+                .args(options),
+        );
         assert!(!output.status.success());
         let report: serde_json::Value =
             serde_json::from_slice(&std::fs::read(tmp.path().join("disk-hygiene.json")).unwrap())

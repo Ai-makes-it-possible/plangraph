@@ -11,7 +11,7 @@
         "rust/plangraph-cli/src/deploy_manifest/mod.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
         "rust/worker-core/src/bin/pg-live-probe.rs",
-        "rust/worker-core/src/live_probe.rs"
+        "rust/worker-core/src/redact.rs"
       ],
       "write_set": [
         "changelog.d/ITEMS-CLOSE-BY-THEMSELVES-AFTER-HOST-SYNC.md",
@@ -28,11 +28,14 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
         "rust/plangraph-cli/tests/host_sync_live_probes.rs",
-        "rust/plangraph-cli/tests/keeper_host_sync_evidence.rs"
+        "rust/plangraph-cli/tests/keeper_host_sync_evidence.rs",
+        "rust/worker-core/src/live_probe.rs",
+        "rust/worker-core/tests/live_probe.rs",
+        "rust/worker-core/tests/support/live_probe_child.rs"
       ],
       "exports": [
-        "E1 bound host-sync result",
-        "E2 Keeper release observation"
+        "E1 shared bounded executor and safe activation-bound witness",
+        "E2 authenticated Keeper release observation"
       ],
       "forbid_paths": [
         ".github/",
@@ -40,9 +43,10 @@
       ],
       "smoke_checks": [
         "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_live_probes activation_binding_changes_and_publishes_only_current_witnesses # X1",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_host_sync_evidence live_readback_is_bound_to_the_exact_release_and_clause # X2"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_host_sync_evidence live_readback_is_bound_to_the_exact_release_and_clause # X2",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test live_probe bound_probe_distinguishes_failures_and_preserves_legacy_matching # X3"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_live_probes --test keeper_host_sync_evidence",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_live_probes --test keeper_host_sync_evidence && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test live_probe",
       "window_class": "128k",
       "risk_tags": [
         "live-step",

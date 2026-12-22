@@ -77,6 +77,8 @@ fn dry_run_previews_the_exact_release_without_writing_files() {
         "fixture-spawn",
         "fixture-whoami",
         "publish-receipt",
+        "rerun eligible units once",
+        "observe outstanding reruns read-only",
         "rollback",
     ] {
         assert!(

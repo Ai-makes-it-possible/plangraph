@@ -70,6 +70,8 @@ impl Cycle<'_> {
         prior_good: bool,
     ) -> Result<(), String> {
         let config = self.config;
+        let candidate = super::super::rollout_handoff::has_candidate(&config.repo, &self.sha)
+            .map_err(|error| error.to_string())?;
         let mut hook_install = "install candidate hooks before advancing the checkout".to_owned();
         let install = if let Some(source) = source {
             self.trace(
@@ -81,13 +83,14 @@ impl Cycle<'_> {
                     source.receipt.binaries.keys().collect::<Vec<_>>()
                 ),
             );
-            if super::super::claude_hooks::needs_local_build(
-                &config.repo,
-                &self.sha,
-                self.home,
-                source,
-            )
-            .map_err(|error| error.to_string())?
+            if !candidate
+                && super::super::claude_hooks::needs_local_build(
+                    &config.repo,
+                    &self.sha,
+                    self.home,
+                    source,
+                )
+                .map_err(|error| error.to_string())?
             {
                 let (cargo, target) = self.local_build_target("hook build")?;
                 hook_install = format!(
@@ -129,10 +132,17 @@ impl Cycle<'_> {
             "PLAN projections",
             "refresh generated host registry projections if configured",
         );
-        for action in preview_units(&config.repo, &self.sha, self.home, &config.units)
-            .map_err(|error| error.to_string())?
-        {
-            self.trace("PLAN install-units", action);
+        if candidate {
+            self.trace(
+                "PLAN install-units",
+                "candidate planning and hook verification require staged artifacts",
+            );
+        } else {
+            for action in preview_units(&config.repo, &self.sha, self.home, &config.units)
+                .map_err(|error| error.to_string())?
+            {
+                self.trace("PLAN install-units", action);
+            }
         }
         self.trace(
             "PLAN readback",
@@ -164,7 +174,7 @@ impl Cycle<'_> {
         );
         self.trace(
             "PLAN failed-units-after",
-            "check failed units against the baseline, pre-install results and rollout exclusions",
+            "compare the baseline and exclusions, then rerun eligible units once within one 30-second observation window",
         );
         self.trace(
             "PLAN publish-receipt",

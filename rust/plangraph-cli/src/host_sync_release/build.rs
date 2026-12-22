@@ -12,6 +12,25 @@ use std::{
     process::Command,
 };
 
+/// Use the pinned candidate source under a private detached worktree, cleaning it on exit.
+pub(super) fn with_source_at<T>(
+    repo: &Path,
+    head: &str,
+    operation: impl FnOnce(&Path) -> io::Result<T>,
+) -> io::Result<T> {
+    let staging = tempfile::tempdir()?;
+    let source = staging.path().join("candidate");
+    let path = source
+        .to_str()
+        .ok_or_else(|| io::Error::other("candidate path is not UTF-8"))?;
+    super::git(repo, &["worktree", "add", "--detach", path, head])?;
+    let result = operation(&source);
+    let cleanup = super::git(repo, &["worktree", "remove", "--force", path]);
+    let value = result?;
+    cleanup?;
+    Ok(value)
+}
+
 /// Build from `source` and hold the target lease through artifact publication.
 pub(super) fn with_artifacts<T>(
     repo: &Path,
