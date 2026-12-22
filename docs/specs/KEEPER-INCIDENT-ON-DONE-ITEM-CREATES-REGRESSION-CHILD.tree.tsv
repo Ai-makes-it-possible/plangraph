@@ -1,0 +1,20 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	24	Register authenticated incident callback	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/incident.rs	write	300	Run incident reuse or create in the Keeper writer	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register incident module	changed
+rust/plangraph-cli/src/site/mod.rs	write	12	Select native incident CLI	changed
+rust/plangraph-cli/src/site/keeper_as/incident.rs	write	110	Send incident via the existing profile and format returned key	new
+rust/plangraph-cli/src/site/keeper_as.rs	write	6	Expose native incident CLI	changed
+rust/plangraph-cli/src/ci_watch/keeper/incident.rs	write	40	Accept the documented result key	changed
+rust/plangraph-cli/tests/keeper_incident.rs	write	260	Rust CLI and authenticated PostgreSQL daemon fixtures; X1 done_incident_creates_open_linked_regression; X2 second_incident_appends_to_open_regression; X3 closed_regression_allocates_new_suffix; X4 concurrent_done_incidents_converge; X5 incident_preserves_existing_http_refusals	new
+docs/contract/keeper-contract-v1-routes.md	write	25	Incident response and regression link	changed
+docs/KEEPER.md	write	12	Replace existing topic text with a link; zero net new lines	changed
+capabilities.toml	write	6	Incident capability	changed
+changelog.d/keeper-incident-on-done-item-creates-regression-child.md	write	30	Record the item outcome	new
+docs-map.d/<keeper-incident-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/keeper_incident.rs to docs/KEEPER.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Bind incident store callback before HTTP thread starts	new
+docs/contract/keeper-contract-v1.json	write	24	Represent response target and derived regression_of field	changed
+CONTRIBUTING.md	write	8	Revise existing lesson incident bullet; zero net new lines	changed
+docs/keeper-operations.md	write	24	Document the native daemon seam and operational readback	changed
+docs/site-config.md	write	24	Document the authenticated keeper profile and native verb path	changed

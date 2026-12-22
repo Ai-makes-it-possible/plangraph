@@ -1,0 +1,63 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-BASELINE-S0B-HISTORY-PARITY": {
+      "outcome": "Extend the keeper-only Rust baseline with keyed historical flow, WIP age, operator starvation and graph hygiene evidence.",
+      "read_set": [
+        "rust/pg-telemetry/src/lib.rs",
+        "rust/pg-telemetry/tests/postgres.rs",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/oversight.py",
+        "src/plangraph/keeper/store_needs.py",
+        "src/plangraph/views.py",
+        "src/plangraph/views_graph.py",
+        "lessons/catalogue.jsonl",
+        "CONTRIBUTING.md",
+        "tools/check_file_size.py",
+        "rust/pg-telemetry/src/main.rs",
+        "src/plangraph/keeper/store_support.py"
+      ],
+      "write_set": [
+        "rust/pg-telemetry/src/lib.rs",
+        "rust/pg-telemetry/src/history.rs",
+        "rust/pg-telemetry/src/history_graph.rs",
+        "rust/pg-telemetry/tests/postgres.rs",
+        "rust/pg-telemetry/tests/history/mod.rs",
+        "rust/pg-telemetry/tests/history/expected.json",
+        "docs/keeper-postgres.md",
+        "capabilities.toml",
+        "changelog.d/keeper-baseline-s0b-history-parity.md",
+        "docs-map.d/<history-rs-fragment>.map",
+        "docs-map.d/<history-graph-rs-fragment>.map",
+        "docs-map.d/<mod-rs-fragment>.map",
+        "rust/pg-telemetry/src/snapshot.rs",
+        "docs-map.d/<snapshot-rs-fragment>.map",
+        "docs-map.d/<expected-json-fragment>.map"
+      ],
+      "exports": [
+        "q_keeper_flow",
+        "q_wip_age",
+        "q_operator_starvation",
+        "q_graph_hygiene",
+        "as_of",
+        "X1 keeper_history_matches_the_reference_by_key (rust/pg-telemetry/tests/history/mod.rs; new)",
+        "X2 history_window_preserves_full_graph_gauges (rust/pg-telemetry/tests/history/mod.rs; new)",
+        "X3 unprovable_history_reports_unknown_counts (rust/pg-telemetry/tests/history/mod.rs; new)"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p pg-telemetry --test postgres -- --ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 46000
+    }
+  }
+}

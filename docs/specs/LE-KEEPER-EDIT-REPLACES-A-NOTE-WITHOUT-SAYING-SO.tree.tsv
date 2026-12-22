@@ -1,0 +1,18 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	20	Bind native edits and show read projection	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/definition_note.rs	write	300	Validate note edits under mutation and expose the stored note	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	4	Register native notes binding	changed
+rust/plangraph-cli/src/site/mod.rs	write	16	Route native define-edit and show	changed
+rust/plangraph-cli/src/site/keeper_as.rs	write	8	Expose native notes client entry	changed
+rust/plangraph-cli/src/site/keeper_as/definition_note.rs	write	230	Preserve normal CLI input and format compact show	new
+rust/plangraph-cli/tests/keeper_definition_note.rs	write	320	Rust application and direct HTTP note contract fixtures; X1 edit_without_replace_refuses_and_preserves_all_fields; X2 explicit_replace_accepts; X3 append_preserves_exact_prefix; X4 show_provides_compact_and_full_note; X5 batch_note_guard_preserves_atomicity	new
+docs/contract/keeper-contract-v1.json	write	50	Note controls and show result schema	changed
+docs/contract/keeper-contract-v1-routes.md	write	23	edit_definition and show note contract	changed
+docs/KEEPER.md	write	12	Replace existing topic text with a link; zero net new lines	changed
+capabilities.toml	write	8	Note editing and disclosure capability	changed
+changelog.d/le-keeper-edit-replaces-a-note-without-saying-so.md	write	30	Record the item outcome	new
+docs-map.d/<keeper-definition-note-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/keeper_definition_note.rs to docs/KEEPER.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Bind note edit and show handlers before first request	new
+docs/keeper-operations.md	write	24	Document the native daemon seam and operational readback	changed
+docs/site-config.md	write	24	Document the authenticated keeper profile and native verb path	changed
