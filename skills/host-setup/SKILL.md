@@ -28,7 +28,7 @@ admin PowerShell must run as the owner's normal account (windows.md, top).
 | B | after the restart | Ubuntu user name and password (W3) |
 | B | | admin PowerShell: keep-alive task, OpenSSH server, firewall limit, power, scanner exclusions (W5 to W8) |
 | B | | tailscale sign-in |
-| B | | logins: `gh`, `claude`, `codex`, `agy`, `opencode` (linux.md L10) |
+| B | | logins inside Ubuntu, not in the Windows session: `codex login` (phase 6b), `claude`, `agy`, `opencode` (linux.md L10), `gh` (L4) |
 | B | | OK for the router to create this host's tokens and for the gateway key to be placed |
 | later | only if reported | BIOS virtualization; AppArmor profile for `bwrap`; logon after a reboot |
 
@@ -40,13 +40,14 @@ admin PowerShell must run as the owner's normal account (windows.md, top).
 | 2 | Network | `tailscale status` shows the controller | windows W4; native linux L1b | `tailscale ip -4` | operator signs in |
 | 3 | systemd (WSL) | `systemctl is-system-running` | windows W5 | `running` or `degraded` | `/etc/wsl.conf`, then `wsl --shutdown` |
 | 3b | Keep-alive task (WSL), even when systemd already runs | `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).State` | windows W5 | `Running` | register the task as the owner's account |
-| 4 | SSH from the controller | controller runs `ssh -o BatchMode=yes <route> true` | windows W6; native linux L1b | exit 0 | host key not recorded, or wrong account |
+| 4 | SSH from the controller | controller runs, Windows: `ssh -o BatchMode=yes <route> "wsl.exe -d Ubuntu-24.04 --exec id -un"`; native Ubuntu: `ssh -o BatchMode=yes <route> true` | windows W6; native linux L1b | Windows: prints `<fleet-user>`; native: exit 0 | host key not recorded, or wrong account |
 | 5 | Packages and toolchains | versions print | linux L1, L2 | `rustc 1.100.0`, node 22, protoc 29.3 | retry after the apt lock |
 | 6 | Agent CLIs | four `--version` calls | linux L3 | versions | `agy` is a hand step |
+| 6b | Codex and agent logins, inside Ubuntu (also under WSL); required before phase 11 | `codex login status` | linux L10 | logged in | operator runs `codex login --device-auth`; a login in the Windows session does not count |
 | 7 | GitHub sign-in, repositories, work disk | `gh auth status`; `git -C ~/code/plangraph log -1`; `mountpoint` on the work root | linux L4 | head subject, work root has its own device number | operator completes the sign-in |
 | 8 | Binaries and Python | `plangraph --version` | linux L5, L6 | version, `python ok` | fewer Cargo jobs |
 | 9 | Tokens and configuration | `plangraph keeper --as host-<id> whoami` | linux L7, register R1 to R4 | `role reader` | router mints again under a new name |
-| 10 | Release, units, hooks | `plangraph host-sync --check-release "$HOME/code/plangraph" --current` | linux L8, L9 | exit 0; `systemctl --user is-enabled plangraph-host-sync.timer`; `core.hooksPath` is `tools/hooks` | read the receipt: it names missing inputs |
+| 10 | Release, units, hooks | all three: `plangraph host-sync --check-release "$HOME/code/plangraph" --current` exits 0; `systemctl --user is-enabled plangraph-host-sync.timer` prints `enabled`; `git -C ~/code/plangraph config core.hooksPath` prints `tools/hooks` | linux L8, L9 | the three results | read the receipt: it names missing inputs |
 | 11 | Readiness | `pg-host-readiness` prints `READY` | register R5 | `"ok": true` on the controller | fix the named check |
 | 12 | Open for work | `remote_placement: true` | register R5, R6 | a research run recorded on this host | keep it `false`, report the error |
 
