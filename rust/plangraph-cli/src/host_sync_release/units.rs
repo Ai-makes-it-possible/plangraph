@@ -68,7 +68,7 @@ pub(super) fn install(
     if reload {
         systemctl(sys, &["daemon-reload"])?;
     }
-    if reload || !records.is_empty() {
+    if cfg!(target_os = "linux") && (reload || !records.is_empty()) {
         for unit in missing_failed(sys)? {
             systemctl(sys, &["reset-failed", &unit])?;
         }
@@ -169,7 +169,7 @@ pub(super) fn verify(
     if activate.iter().any(|target| target.resume.is_some()) {
         return Err(io::Error::other("released timer hold needs reconciliation"));
     }
-    if !records.is_empty() {
+    if cfg!(target_os = "linux") && !records.is_empty() {
         if let Some(unit) = missing_failed(&RealSys)?.first() {
             return Err(io::Error::other(format!(
                 "{unit} has no unit file and is still failed"
@@ -367,6 +367,10 @@ fn remove_retired(sys: &dyn Sys, paths: &[PathBuf]) -> io::Result<()> {
             systemctl(sys, &["disable", "--now", name])?;
         } else if query(sys, &["is-active", name])?.0 {
             systemctl(sys, &["stop", name])?;
+        }
+        // Cleared while the file exists, so that a run after a failure here finds the unit again.
+        if query(sys, &["is-failed", name])?.0 {
+            systemctl(sys, &["reset-failed", name])?;
         }
     }
     for path in paths {

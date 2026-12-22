@@ -10,7 +10,9 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 pub(in crate::oversight::checks) const ID: &str = "oversight.keeper-runner";
-const ROLE: &str = "attended-impl";
+/// No check sends to this role: the answer is the runner line and an empty list, however large
+/// the real inboxes grow.
+const ROLE: &str = "runner-watch";
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Seen {
@@ -28,7 +30,7 @@ pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observ
     if !ctx.roles.contains("keeper") {
         for host in keepers(ctx)? {
             let state = seen.entry(host.id.clone()).or_default();
-            let Some(reason) = fault(ctx, &host)? else {
+            let Some(reason) = fault(ctx, &host) else {
                 *state = Seen::default();
                 continue;
             };
@@ -74,8 +76,12 @@ fn keepers(ctx: &Context<'_>) -> Result<Vec<HostEntry>, String> {
 }
 
 /// Why the runner on `host` cannot be called alive, or `None` for a fresh heartbeat.
-fn fault(ctx: &Context<'_>, host: &HostEntry) -> Result<Option<&'static str>, String> {
-    let mut command = collect::remote_command(&collect::target(host))?;
+fn fault(ctx: &Context<'_>, host: &HostEntry) -> Option<&'static str> {
+    const UNREADABLE: &str = "its heartbeat cannot be read";
+    // A keeper the registry gives no route is as silent as one that does not answer.
+    let Ok(mut command) = collect::remote_command(&collect::target(host)) else {
+        return Some(UNREADABLE);
+    };
     command.args(["inbox", "--role", ROLE, "--json"]);
     let program = command.get_program().to_string_lossy().into_owned();
     let args: Vec<_> = command
@@ -89,11 +95,11 @@ fn fault(ctx: &Context<'_>, host: &HostEntry) -> Result<Option<&'static str>, St
         .ok()
         .filter(|output| output.code == Some(0))
         .and_then(|output| collect::parse_remote(&output.stdout, &host.id, ROLE).ok());
-    Ok(match report {
-        None => Some("its heartbeat cannot be read"),
+    match report {
+        None => Some(UNREADABLE),
         Some(report) if report.line.starts_with("RUNNER STALE") => Some("its heartbeat is stale"),
         Some(_) => None,
-    })
+    }
 }
 
 #[cfg(test)]

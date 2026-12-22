@@ -2,7 +2,7 @@
 
 - plan_source. Item text for `plangraph:LE-CODING-VM-TIMERS-FAIL-UNOWNED` in writer brief fs1-1124, SHA-256 399f1c1ec155eaa1d933d3310fe8ff3e29be304648d7dd4f76b56b5a004b8072.
 - base commit. f8321a75122029dd7e6daf3793fbce4662d71e07
-- card SHA-256. e357ddeb9a9b30cc297ae4793d150f4a1e9cc5b6e6369dd20ad9a7e79f17a349
+- card SHA-256. ce23538947c8b378a0bda03f4fb7ee0242e46c6aa0e6ad97e89d50afc33cc621
 - tree SHA-256. b0e1e273bf34e236f3e6cd8dd8500a85d9b4a62e8b3a652d64db3c347e466317
 - evidence_after_deploy. A day of reconcile, worker liveness and install check readback: success, or a failure line that names the cause and reached the owner.
 

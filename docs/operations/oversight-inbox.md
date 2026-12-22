@@ -59,7 +59,9 @@ acknowledged. A manifest entry's `owner` names the role that answers for it;
 every owner must be a recipient of this check.
 
 The check also covers failed sockets. The last error line is read from the
-failed invocation's journal.
+failed invocation's journal; a unit without an invocation is reported as
+`no invocation recorded`. When systemd or the journal does not answer in time,
+the line says `journal not read` and the error follows once it can be read.
 
 On the keeper host `keeper.waiting` reports:
 
@@ -75,12 +77,16 @@ On the keeper host `keeper.waiting` reports:
 - a Claude burn index above 1.0 for the day.
 
 Cancelled items are ignored. A read that fails leaves the findings of the other
-reads in the inbox.
+reads in the inbox. A step, a gate or goal item and a lane are called idle only
+when the Keeper's view of the item shows no event in that time. While the open
+questions cannot be read, none of the three is reported.
 
 A runner that no longer starts cannot report itself. `oversight.keeper-runner`
 runs on the worker and WSL hosts, reads the heartbeat of every registry host
 whose `env.PG_HOST_ROLES` names `keeper`, and alarms `attended-impl` and
-`routing` after two stale or unreadable samples, then daily.
+`routing` after two stale or unreadable samples, then daily. A keeper without a
+route counts as unreadable. The query names a role that receives nothing, so the
+answer does not grow with the inboxes.
 
 The Keeper liveness check reads `GET /v1/health`. The endpoint publishes
 `status` and may supply `claim_preflight_s` for claim clients. A successful

@@ -4,7 +4,9 @@ use super::{Context, Observation};
 use crate::oversight::finding::{Severity, Signal};
 use chrono::DateTime;
 use serde_json::{json, Value};
+use std::time::Instant;
 
+mod confirm;
 mod items;
 mod lanes;
 mod steps;
@@ -19,6 +21,7 @@ const BURN_LIMIT: f64 = 1.0;
 
 /// Read the keeper views together; a failed view keeps its earlier findings open.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
+    let started = Instant::now();
     let day = DateTime::from_timestamp(ctx.now, 0)
         .ok_or("invalid clock")?
         .format("%Y-%m-%d");
@@ -66,12 +69,28 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         Ok((rows.clone(), items::latest_events(rows, activity, asked)))
     });
     match keeper {
-        Ok((rows, latest)) => {
-            take("items", Ok(items::signals(&rows, &latest, ctx.now)));
-            take(
-                "lanes",
-                lanes.map(|found| lanes::signals(&found, &rows, &latest, ctx.now)),
-            );
+        Ok((rows, mut latest)) => {
+            let (quiet, skipped) = lanes.unwrap_or_else(|error| (Vec::new(), Some(error)));
+            if let Some(error) = skipped {
+                take("lanes", Err(error));
+            }
+            let judge = |latest: &items::Latest| {
+                let mut found = items::signals(&rows, latest, ctx.now);
+                found.extend(lanes::signals(&quiet, &rows, latest, ctx.now));
+                // A recent question can be the only sign of work: without them nothing is idle.
+                found.retain(|signal| open.is_ok() || !confirm::claims_idle(signal));
+                found
+            };
+            let candidates = judge(&latest);
+            let (unread, error) = confirm::events(ctx, &rows, &candidates, &mut latest, started);
+            let mut found = judge(&latest);
+            found.retain(|signal| {
+                confirm::idle_item(signal, &rows).is_none_or(|key| !unread.contains(key))
+            });
+            take("items", Ok(found));
+            if let Some(error) = error {
+                take("item view", Err(error));
+            }
         }
         Err(error) => take("items", Err(error)),
     }
@@ -108,9 +127,11 @@ fn signal(kind: &str, identity: &str, text: &str) -> Signal {
     signal
 }
 
-/// Forward stalled, merged-open and projector alarms; skip the retired digest's own rows.
+/// Forward stalled, merged-open and projector alarms. The retired digest's rows are skipped,
+/// as is a stored watermark alarm: the watermark read reports that condition.
 fn alarms(rows: &[Value]) -> Vec<Signal> {
     rows.iter()
+        .filter(|row| row["kind"] != "watermark_stale")
         .filter(|row| {
             !row["workflow_id"]
                 .as_str()

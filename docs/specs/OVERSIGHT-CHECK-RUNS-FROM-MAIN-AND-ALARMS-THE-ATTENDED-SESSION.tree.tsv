@@ -1,5 +1,6 @@
 path	disposition	required	row IDs	label
 rust/plangraph-cli/src/oversight/checks/waiting.rs	write	yes	E1	new
+rust/plangraph-cli/src/oversight/checks/waiting/confirm.rs	write	yes	E1	new
 rust/plangraph-cli/src/oversight/checks/waiting/items.rs	write	yes	E1	new
 rust/plangraph-cli/src/oversight/checks/waiting/lanes.rs	write	yes	E1	new
 rust/plangraph-cli/src/oversight/checks/waiting/steps.rs	write	yes	E1	new
@@ -26,6 +27,8 @@ deploy/systemd/plangraph-oversight-check.service	write	yes	E1	delete
 deploy/systemd/plangraph-oversight-check.timer	write	yes	E1	delete
 deploy/systemd/pg-host-link.service	write	yes	E2	skip without its environment file
 deploy/systemd/README.md	write	yes	E1 E2 E3 E4 E5	changed
+deploy/systemd/pg-snapshot-pull.service	write	yes	E2	fail without the checkout
+deploy/systemd/plangraph-prod-checkout.service	write	yes	E2	fail without the checkout
 docs/setup.md	write	yes	E1 E5	changed
 docs/operations/oversight-inbox.md	write	yes	E1 E2 E4	changed
 docs/KEEPER.md	write	yes	E1	changed

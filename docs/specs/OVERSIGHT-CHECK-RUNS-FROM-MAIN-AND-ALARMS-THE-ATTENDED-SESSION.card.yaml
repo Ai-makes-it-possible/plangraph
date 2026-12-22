@@ -11,6 +11,7 @@
       ],
       "write_set": [
         "rust/plangraph-cli/src/oversight/checks/waiting.rs",
+        "rust/plangraph-cli/src/oversight/checks/waiting/confirm.rs",
         "rust/plangraph-cli/src/oversight/checks/waiting/items.rs",
         "rust/plangraph-cli/src/oversight/checks/waiting/lanes.rs",
         "rust/plangraph-cli/src/oversight/checks/waiting/steps.rs",
@@ -36,6 +37,8 @@
         "deploy/systemd/plangraph-oversight-check.service",
         "deploy/systemd/plangraph-oversight-check.timer",
         "deploy/systemd/pg-host-link.service",
+        "deploy/systemd/pg-snapshot-pull.service",
+        "deploy/systemd/plangraph-prod-checkout.service",
         "deploy/systemd/README.md",
         "docs/setup.md",
         "docs/operations/oversight-inbox.md",
@@ -58,7 +61,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test setup_contract",
       "window_class": null,
       "risk_tags": [
         "public-contract",

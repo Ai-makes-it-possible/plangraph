@@ -25,7 +25,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_liveness",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test worker_liveness && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib every_manifest_owner_receives_the_unit_alarm",
       "window_class": null,
       "risk_tags": [
         "public-contract",

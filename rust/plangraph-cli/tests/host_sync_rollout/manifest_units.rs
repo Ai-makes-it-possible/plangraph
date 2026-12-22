@@ -421,6 +421,10 @@ fn release_disarms_installed_retired_landing_timer() {
 fn release_fails_while_a_removed_unit_may_stay_failed() {
     for broken in ["listing-broken", "reset-broken"] {
         let fixture = with_units();
+        let dir = fixture.home.join(".config/systemd/user");
+        fs::create_dir_all(&dir).unwrap();
+        let retired = dir.join("pg-land-train-tick.service");
+        fs::write(&retired, "retired").unwrap();
         fs::write(fixture.home.join(broken), "").unwrap();
         fs::write(
             fixture.home.join("failed-units"),
@@ -429,5 +433,7 @@ fn release_fails_while_a_removed_unit_may_stay_failed() {
         .unwrap();
         let output = fixture.run();
         assert!(!output.status.success(), "{broken}: {output:?}");
+        // A retired file stays until its failed state is cleared, so a retry finds it again.
+        assert_eq!(retired.exists(), broken == "reset-broken", "{broken}");
     }
 }

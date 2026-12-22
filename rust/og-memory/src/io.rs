@@ -209,7 +209,12 @@ impl<T: Transport> Memory<T> {
                 }
                 Err(e) => return Err(e),
             };
-            let after = self.transport.read(&e.project)?;
+            let after = self.transport.read(&e.project);
+            // A failed read-back must not replace what the write itself answered.
+            if after.is_err() && lost.is_some() {
+                self.transport.keep_failure(lost.clone());
+            }
+            let after = after?;
             let Some(verified) = matching(&after, e) else {
                 self.transport.keep_failure(lost);
                 return Err(Error::Unverified);

@@ -107,6 +107,28 @@ fn a_copy_larger_than_the_free_room_names_the_disk_figures() {
     ));
 }
 
+/// Room freed while the body arrives is used instead of refusing with the old figure.
+#[test]
+fn room_freed_during_the_download_lets_the_pull_finish() {
+    let temp = tempfile::tempdir().unwrap();
+    let asked = std::cell::Cell::new(0);
+    let capacity = |_: &Path, _: u64| {
+        asked.set(asked.get() + 1);
+        Ok(if asked.get() == 1 {
+            MAX_HEADER + 1
+        } else {
+            MAX_BYTES
+        })
+    };
+    let result = pull(
+        temp.path(),
+        || 1,
+        capacity,
+        || Ok(Cursor::new(baseline("freed"))),
+    );
+    assert_eq!(result.unwrap().commit, "freed");
+}
+
 /// A fallback can only serve the graph that produced the copy.
 #[test]
 fn central_copy_is_unavailable_to_other_graphs() {

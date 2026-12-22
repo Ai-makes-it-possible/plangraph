@@ -112,19 +112,30 @@ fn pull<R: Read>(
     let _lock = lockfile::try_lock(&directory.join("graph-copy.lock"))
         .map_err(|_| CopyError::Storage)?
         .ok_or(CopyError::InProgress)?;
-    let room = capacity(directory, MAX_HEADER + 1)?;
-    let limit = MAX_BYTES.min(room.saturating_sub(MAX_HEADER));
+    let budget = |room: u64| MAX_BYTES.min(room.saturating_sub(MAX_HEADER));
+    let mut limit = budget(capacity(directory, MAX_HEADER + 1)?);
     let mut bytes = Vec::new();
-    download()?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| CopyError::Incomplete)?;
-    if bytes.len() as u64 > limit {
-        // A limit below the copy cap comes from the disk, so the refusal names its figures.
-        if limit < MAX_BYTES {
-            capacity(directory, MAX_HEADER + bytes.len() as u64)?;
+    let mut body = download()?;
+    loop {
+        (&mut body)
+            .take(limit + 1 - bytes.len() as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| CopyError::Incomplete)?;
+        let read = bytes.len() as u64;
+        if read <= limit {
+            break;
         }
-        return Err(CopyError::SizeLimit { limit_bytes: limit });
+        // Below the copy cap the disk set the limit: a full disk is refused with its figures,
+        // and room freed during the download lets the pull go on.
+        let next = if limit < MAX_BYTES {
+            budget(capacity(directory, MAX_HEADER + read)?)
+        } else {
+            limit
+        };
+        if next < read {
+            return Err(CopyError::SizeLimit { limit_bytes: limit });
+        }
+        limit = next;
     }
     let (commit, _, _) = parse_baseline(&bytes, None)?;
     let info = CopyInfo {

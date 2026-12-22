@@ -47,11 +47,7 @@ fn probe() -> FakeProbe {
     );
     probe.commands.insert(
         "systemctl --system show pganchor.socket --property=InvocationID --value".into(),
-        (0, "\n".into()),
-    );
-    probe.commands.insert(
-        "journalctl --system -u pganchor.socket -n 1 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager".into(),
-        (0, "{\"MESSAGE\":\"Failed to listen.\",\"SYSLOG_IDENTIFIER\":\"systemd\"}\n".into()),
+        (0, format!("{}\n", "0".repeat(32))),
     );
     probe.commands.insert(
         format!("journalctl --user _SYSTEMD_INVOCATION_ID={id} + INVOCATION_ID={id} + USER_INVOCATION_ID={id} -n 30 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager"),
@@ -71,7 +67,7 @@ fn a_failed_manifest_unit_alarms_at_the_start_and_once_a_day() {
         summaries,
         BTreeSet::from([
             "pg-merge-close.service failed: merge-close: keeper request timed out",
-            "pganchor.socket failed: Failed to listen.",
+            "pganchor.socket failed: no invocation recorded",
         ])
     );
     assert!(first.signals[0].remind);
@@ -80,6 +76,28 @@ fn a_failed_manifest_unit_alarms_at_the_start_and_once_a_day() {
     assert_eq!(later.data, first.data);
     let next_day = run(&probe, later.data, 1000 + 86_400);
     assert!(next_day.signals[0].remind);
+}
+
+/// A cause that could not be read goes out as soon as it is read.
+#[test]
+fn an_unread_cause_does_not_use_up_the_reminder() {
+    let mut unread = probe();
+    unread
+        .commands
+        .retain(|query, _| !query.starts_with("journalctl"));
+    let merge_close = |observation: &Observation| {
+        let signals = observation.signals.iter();
+        signals
+            .filter(|signal| signal.summary.starts_with("pg-merge-close"))
+            .map(|signal| (signal.summary.clone(), signal.remind))
+            .collect::<Vec<_>>()
+    };
+    let first = run(&unread, Value::Null, 1000);
+    let summary = "pg-merge-close.service failed: journal not read";
+    assert_eq!(merge_close(&first), [(summary.to_owned(), true)]);
+    let second = run(&probe(), first.data, 1300);
+    let summary = "pg-merge-close.service failed: merge-close: keeper request timed out";
+    assert_eq!(merge_close(&second), [(summary.to_owned(), true)]);
 }
 
 /// The alarm reaches every owner the manifest names.

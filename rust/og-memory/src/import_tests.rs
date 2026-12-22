@@ -191,7 +191,7 @@ impl crate::io::Transport for Down {
 
 /// Rejects the write and then reads back cleanly, which forgets the last failure.
 #[derive(Default)]
-struct Rejecting(std::cell::RefCell<Option<String>>);
+struct Rejecting(std::cell::RefCell<Option<String>>, bool, u32);
 impl crate::io::Transport for Rejecting {
     fn failure_detail(&self) -> Option<String> {
         self.0.borrow().clone()
@@ -201,6 +201,10 @@ impl crate::io::Transport for Rejecting {
     }
     fn read(&mut self, _: &str) -> Result<crate::io::Snapshot, crate::io::Error> {
         self.0.replace(None);
+        if self.1 && self.2 > 0 {
+            self.0.replace(Some("http=503".into()));
+            return Err(crate::io::Error::Outage);
+        }
         Ok(crate::io::Snapshot {
             graph_commit: "head".into(),
             facts: vec![],
@@ -211,6 +215,7 @@ impl crate::io::Transport for Rejecting {
         _: &crate::Validated,
         _: &str,
     ) -> Result<crate::io::Receipt, crate::io::Error> {
+        self.2 += 1;
         self.0.replace(Some("http=400".into()));
         Err(crate::io::Error::Unknown)
     }
@@ -231,6 +236,18 @@ fn a_rejected_write_names_its_status_after_the_read_back() {
         false,
     );
     assert_eq!(entries[0].reason.as_deref(), Some("Unverified (http=400)"));
+}
+
+/// A read-back that fails as well keeps the status of the write.
+#[test]
+fn a_rejected_write_names_its_status_after_a_failed_read_back() {
+    let c = caps();
+    let p = plan("claude-auto-memory@h");
+    let input = files(&[("a.md", mem("project", "A fact."))]);
+    let candidates = prepare(&c, &p, &input);
+    let unreadable = Rejecting(Default::default(), true, 0);
+    let entries = apply(&mut Memory::new(unreadable), &c, &p, candidates, false);
+    assert_eq!(entries[0].reason.as_deref(), Some("Outage (http=400)"));
 }
 
 /// The sync line carries what the first failed request answered.

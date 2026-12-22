@@ -24,15 +24,22 @@ pub(super) fn latest_events(items: &[Value], activity: &[Value], questions: &[Va
         .map(|row| (&row["key"], &row["created_at"]));
     let mut latest = Latest::new();
     for (key, stamp) in evidence.chain(activity).chain(asked) {
-        let at = stamp
-            .as_str()
-            .and_then(|stamp| DateTime::parse_from_rfc3339(stamp).ok());
-        if let (Some(key), Some(at)) = (key.as_str(), at) {
-            let newest = latest.entry(key.to_owned()).or_insert(at.timestamp());
-            *newest = (*newest).max(at.timestamp());
+        if let Some(key) = key.as_str() {
+            note(&mut latest, key, stamp);
         }
     }
     latest
+}
+
+/// Keep `stamp` when it is the newest time seen for `key`.
+pub(super) fn note(latest: &mut Latest, key: &str, stamp: &Value) {
+    let at = stamp
+        .as_str()
+        .and_then(|stamp| DateTime::parse_from_rfc3339(stamp).ok());
+    if let Some(at) = at {
+        let newest = latest.entry(key.to_owned()).or_insert(at.timestamp());
+        *newest = (*newest).max(at.timestamp());
+    }
 }
 
 /// The item's own stamp: its last update, else its creation.
@@ -119,9 +126,10 @@ fn critical_idle(
     latest: &Latest,
     now: i64,
 ) -> Vec<Signal> {
-    let states: BTreeMap<&str, &str> = rows
+    // The path to a gate runs through finished items too.
+    let all: BTreeMap<&str, &Value> = rows
         .iter()
-        .filter_map(|item| Some((item["key"].as_str()?, item["state"].as_str()?)))
+        .filter_map(|item| Some((item["key"].as_str()?, item)))
         .collect();
     let mut todo: Vec<&str> = open
         .iter()
@@ -131,18 +139,16 @@ fn critical_idle(
     let mut on_path = BTreeSet::new();
     while let Some(key) = todo.pop() {
         if on_path.insert(key) {
-            todo.extend(
-                open.get(key)
-                    .into_iter()
-                    .flat_map(|item| dependencies(item)),
-            );
+            todo.extend(all.get(key).into_iter().flat_map(|item| dependencies(item)));
         }
     }
     on_path
         .into_iter()
         .filter_map(|key| Some((key, *open.get(key)?)))
         .filter(|(_, item)| item["state"] != "claimed")
-        .filter(|(_, item)| dependencies(item).all(|dep| states.get(dep) == Some(&"done")))
+        .filter(|(_, item)| {
+            dependencies(item).all(|dep| all.get(dep).is_some_and(|dep| dep["state"] == "done"))
+        })
         .filter(|(key, item)| idle(key, item, latest, now).is_some_and(|age| age > IDLE_WORK))
         .map(|(key, item)| {
             let state = item["state"].as_str().unwrap_or("open");

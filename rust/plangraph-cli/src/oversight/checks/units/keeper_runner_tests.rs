@@ -1,10 +1,11 @@
 use super::*;
 use crate::oversight::config::{self, Check};
+use crate::oversight::probe::Probe;
 use crate::oversight::probe_fake::FakeProbe;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-const QUERY: &str = "ssh -o BatchMode=yes -o ConnectTimeout=5 -- controller ~/.local/bin/plangraph oversight inbox --role attended-impl --json";
+const QUERY: &str = "ssh -o BatchMode=yes -o ConnectTimeout=5 -- controller ~/.local/bin/plangraph oversight inbox --role runner-watch --json";
 
 /// A worker whose registry names one keeper host.
 fn probe(reply: Option<&str>) -> FakeProbe {
@@ -71,6 +72,24 @@ fn a_dead_keeper_runner_is_reported_from_another_host() {
     );
     assert!(fresh.signals.is_empty());
     assert_eq!(fresh.data["controller"]["failures"], 0);
+}
+
+/// A keeper without a route is reported like a silent one and aborts no sample.
+#[test]
+fn a_keeper_without_a_route_is_reported() {
+    let mut probe = probe(Some("RUNNER OK controller 30s\n[]\n"));
+    let path = std::path::Path::new("/fixture/.config/plangraph/hosts.json");
+    let bytes = probe.read_file(path).unwrap().unwrap();
+    let mut registry: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut island = registry["hosts"][1].clone();
+    island["id"] = json!("island");
+    island["transport"] = json!("keeper");
+    registry["hosts"].as_array_mut().unwrap().push(island);
+    probe.file(path, 2, 0, registry.to_string());
+    let first = run(&probe, Value::Null);
+    let second = run(&probe, first.data);
+    let subjects: Vec<_> = second.signals.iter().map(|s| s.subject.as_str()).collect();
+    assert_eq!(subjects, ["island"]);
 }
 
 /// The alarm goes to the attended session and routing from the hosts that are not the keeper.

@@ -401,8 +401,8 @@ keeps the previous copy. The pull caps the copy at 64 MiB and leaves 1 GiB free 
 default. `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` (in `og-memory.env`) sets another positive
 reserve in bytes. A pull that does not fit fails with
 `reason=DiskFloor { free_bytes: N, needed_bytes: M }`. The same reason
-is given when the download outgrows the room above the reserve; `needed_bytes` is
-then the least that would have held what was read.
+is given when the download outgrows the room above the reserve; `needed_bytes`
+then counts what was read, the full header allowance and the reserve.
 Run `og-memory snapshot-pull --dry-run` to plan without network or file writes.
 
 `og-memory recall` tries central access first. During an outage, the CLI can

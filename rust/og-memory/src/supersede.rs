@@ -86,7 +86,11 @@ impl<T: Transport> Memory<T> {
                 Err(Error::Conflict) => continue, // re-read before the next attempt
                 Err(e) => return Err(e),
             }
-            let after = self.transport.read(&target.project)?;
+            let after = self.transport.read(&target.project);
+            if after.is_err() && lost.is_some() {
+                self.transport.keep_failure(lost.clone());
+            }
+            let after = after?;
             return match find(&after, &target) {
                 Some(f) if f.superseded => Ok(()),
                 _ => {

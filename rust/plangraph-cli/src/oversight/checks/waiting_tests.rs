@@ -32,6 +32,15 @@ fn quiet(probe: &mut FakeProbe) {
     probe.commands.insert(LANES.into(), (0, String::new()));
 }
 
+/// Serve the item view naming the item's newest event.
+fn show(probe: &mut FakeProbe, key: &str, seconds: i64) {
+    let body = json!({"last_activity":{"at":ago(seconds)}});
+    probe.http.insert(
+        format!("v1/show?key={key}&fmt=json"),
+        body.to_string().into_bytes(),
+    );
+}
+
 const LANES: &str = "git -C /fixture/code/plangraph for-each-ref --format=%(refname) %(committerdate:unix) refs/remotes/origin/lane/";
 
 /// Run the check over a fixture keeper.
@@ -96,8 +105,9 @@ fn waiting_work_is_reported_and_proven_steps_are_quiet() {
              "depends_on":["p:PROVEN"],"updated_at":ago(10)}
         ],"activity":[]}),
     );
+    show(&mut probe, "p:STEP", 90_000);
     let observation = run(&probe);
-    assert!(observation.complete);
+    assert!(observation.complete, "{:?}", observation.blind);
     let subjects: BTreeSet<_> = observation
         .signals
         .iter()
@@ -158,7 +168,8 @@ fn scheduled_rules_of_the_retired_check_are_kept() {
             {"key":"p:DONE","state":"done"},
             {"key":"p:NEXT","state":"open","depends_on":["p:DONE"],"updated_at":ago(7201)},
             {"key":"p:BUSY","state":"open","depends_on":["p:DONE"],"updated_at":ago(7201)},
-            {"key":"p:GATE","kind":"gate","state":"open","depends_on":["p:NEXT","p:BUSY"],
+            {"key":"p:MID","state":"done","depends_on":["p:NEXT"]},
+            {"key":"p:GATE","kind":"gate","state":"open","depends_on":["p:MID","p:BUSY"],
              "updated_at":ago(10)}
         ],"activity":[{"key":"p:BUSY","ts":ago(60)}]}),
     );
@@ -178,6 +189,7 @@ fn scheduled_rules_of_the_retired_check_are_kept() {
         );
         probe.commands.insert(query, (0, "2\n".into()));
     }
+    show(&mut probe, "p:NEXT", 90_000);
     let observation = run(&probe);
     assert!(observation.complete, "{:?}", observation.blind);
     let subjects: BTreeSet<_> = observation
@@ -194,4 +206,47 @@ fn scheduled_rules_of_the_retired_check_are_kept() {
             "lane_idle:p:NEXT",
         ])
     );
+}
+
+/// A run the snapshot feed omits silences the idle claim; an unreadable item or question
+/// view makes none, and a lane that cannot be counted hides no other.
+#[test]
+fn an_item_is_called_idle_only_when_the_keeper_confirms_it() {
+    let mut probe = FakeProbe::default();
+    quiet(&mut probe);
+    probe.http.insert(
+        SNAPSHOT.into(),
+        json!({"items":[
+            {"key":"p:RAN","state":"open","updated_at":ago(90_000)},
+            {"key":"p:DARK","state":"open","updated_at":ago(90_000)},
+            {"key":"p:STILL","state":"open","updated_at":ago(90_000)},
+            {"key":"p:GATE","kind":"gate","state":"open","updated_at":ago(10),
+             "depends_on":["p:RAN","p:DARK","p:STILL"]}
+        ],"activity":[]})
+        .to_string()
+        .into_bytes(),
+    );
+    show(&mut probe, "p:RAN", 60);
+    show(&mut probe, "p:STILL", 90_000);
+    let refs = format!(
+        "refs/remotes/origin/lane/gone {}\nrefs/remotes/origin/lane/left {0}\n",
+        NOW - 90_000
+    );
+    probe.commands.insert(LANES.into(), (0, refs));
+    probe.commands.insert(
+        "git -C /fixture/code/plangraph rev-list --count origin/main..origin/lane/left".into(),
+        (0, "1\n".into()),
+    );
+    let subjects = |observation: &Observation| -> BTreeSet<String> {
+        let signals = observation.signals.iter();
+        signals.map(|signal| signal.subject.clone()).collect()
+    };
+    let observation = run(&probe);
+    assert!(!observation.complete);
+    assert_eq!(
+        subjects(&observation),
+        BTreeSet::from(["critical_idle:p:STILL".into(), "lane_idle:lane:left".into()])
+    );
+    probe.http.remove(QUESTIONS);
+    assert!(subjects(&run(&probe)).is_empty());
 }

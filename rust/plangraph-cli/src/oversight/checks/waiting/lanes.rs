@@ -28,12 +28,18 @@ fn git(probe: &dyn Probe, repo: &Path, args: &[&str]) -> Result<String, String> 
     Ok(output.stdout)
 }
 
-/// List the quiet lanes from the local remote-tracking refs, without fetching.
-pub(super) fn ahead(probe: &dyn Probe, repo: &Path, now: i64) -> Result<Vec<Lane>, String> {
+/// List the quiet lanes from the local remote-tracking refs, without fetching. A lane that
+/// cannot be counted is named beside the others, which are still reported.
+pub(super) fn ahead(
+    probe: &dyn Probe,
+    repo: &Path,
+    now: i64,
+) -> Result<(Vec<Lane>, Option<String>), String> {
     let started = Instant::now();
     let format = "--format=%(refname) %(committerdate:unix)";
     let listing = git(probe, repo, &["for-each-ref", format, PREFIX])?;
     let mut lanes = Vec::new();
+    let mut skipped = None;
     for line in listing.lines() {
         let Some((reference, stamp)) = line.split_once(' ') else {
             continue;
@@ -48,19 +54,26 @@ pub(super) fn ahead(probe: &dyn Probe, repo: &Path, now: i64) -> Result<Vec<Lane
             continue;
         }
         if started.elapsed() > BUDGET {
-            return Err("lane scan ran out of time".into());
+            skipped = Some("lane scan ran out of time".into());
+            break;
         }
         let range = format!("origin/main..origin/lane/{name}");
-        let count = git(probe, repo, &["rev-list", "--count", &range])?;
-        let commits = count.trim().parse().map_err(|_| "invalid commit count")?;
-        if commits > 0 {
-            lanes.push(Lane {
+        let count = git(probe, repo, &["rev-list", "--count", &range]).and_then(|count| {
+            count
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| "invalid commit count".into())
+        });
+        match count {
+            Ok(0) => {}
+            Ok(commits) => lanes.push(Lane {
                 name: name.into(),
                 commits,
-            });
+            }),
+            Err(error) => skipped = Some(format!("{name}: {error}")),
         }
     }
-    Ok(lanes)
+    Ok((lanes, skipped))
 }
 
 /// Lower case with every other run of characters as one dash, as lane names are formed.

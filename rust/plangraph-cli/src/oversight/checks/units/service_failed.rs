@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 pub(in crate::oversight::checks) const ID: &str = "units.service-failed";
 const DAY: i64 = 86_400;
-/// Time for journal lines, so that many failed units still report within the runner deadline.
-const JOURNAL_BUDGET: Duration = Duration::from_secs(12);
+/// No lookup starts after this: its two commands of 8 s each still end within the runner deadline.
+const JOURNAL_BUDGET: Duration = Duration::from_secs(10);
 
 /// Whether an open condition is due for its start or daily reminder; record it when it is.
 pub(in crate::oversight::checks) fn due(
@@ -28,6 +28,7 @@ pub(in crate::oversight::checks) fn due(
 
 /// Report every unit of `deploy/manifest.toml` that systemd holds as failed on this host.
 pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
+    let started = Instant::now();
     let (units, mut problems) = monitored(ctx, &[".timer", ".service", ".socket"])?;
     let mut failed = BTreeMap::new();
     for scope in [Scope::User, Scope::System] {
@@ -45,7 +46,6 @@ pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observ
             .map_err(|_| "invalid unit reminder state")?
             .unwrap_or_default();
     reminded.retain(|_, at| ctx.now.saturating_sub(*at) < DAY);
-    let started = Instant::now();
     let mut signals = Vec::new();
     for unit in &units {
         let label = scope_label(unit.scope);
@@ -53,17 +53,21 @@ pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observ
             continue;
         };
         let key = format!("{label}/{}", unit.name);
-        let line = if started.elapsed() < JOURNAL_BUDGET {
-            last_error(ctx.probe, scope, &unit.name)
-        } else {
-            "journal not read in time".into()
+        let cause = (started.elapsed() < JOURNAL_BUDGET)
+            .then(|| last_error(ctx.probe, scope, &unit.name))
+            .flatten();
+        // A line without its cause has its own daily cadence: the cause still goes out once read.
+        let cadence = match cause {
+            Some(_) => key.clone(),
+            None => format!("unread/{key}"),
         };
+        let line = cause.unwrap_or_else(|| "journal not read".into());
         let mut signal = Signal::new(
             &key,
             Severity::Urgent,
             &format!("{} failed: {line}", unit.name),
         );
-        signal.remind = due(&mut reminded, &key, ctx.now);
+        signal.remind = due(&mut reminded, &cadence, ctx.now);
         signal.evidence = json!({"unit": unit.name, "scope": label});
         signals.push(signal);
     }
@@ -75,44 +79,46 @@ pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observ
     })
 }
 
-/// The last line of the failed invocation, the program's own before systemd's. Earlier
-/// invocations are excluded: their output says nothing about this failure.
-fn last_error(probe: &dyn Probe, scope: Scope, unit: &str) -> String {
+/// The last line of the failed invocation, the program's own before systemd's; `None` when
+/// systemd or the journal did not answer. Other invocations say nothing about this failure.
+fn last_error(probe: &dyn Probe, scope: Scope, unit: &str) -> Option<String> {
     let manager = match scope {
         Scope::User => "--user",
         Scope::System => "--system",
     };
+    let answer = |program, args: &[&str]| {
+        let output = probe.run(program, args).ok()?;
+        (output.code == Some(0)).then_some(output.stdout)
+    };
     let show = [manager, "show", unit, "--property=InvocationID", "--value"];
-    let invocation = probe
-        .run("systemctl", &show)
-        .ok()
-        .filter(|output| output.code == Some(0))
-        .map(|output| output.stdout.trim().to_owned())
-        .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
-    let matches = invocation.as_ref().map(|id| {
-        [
-            "_SYSTEMD_INVOCATION_ID",
-            "INVOCATION_ID",
-            "USER_INVOCATION_ID",
-        ]
-        .map(|field| format!("{field}={id}"))
-    });
-    // Without an invocation only the newest line is known to belong to the failure.
-    let mut args = vec![manager];
-    match &matches {
-        Some([own, system, user]) => args.extend([own, "+", system, "+", user, "-n", "30"]),
-        None => args.extend(["-u", unit, "-n", "1"]),
+    let id = answer("systemctl", &show)?.trim().to_owned();
+    // Zeros stand for a unit that never ran.
+    let ran = id.len() == 32
+        && id.bytes().all(|b| b.is_ascii_hexdigit())
+        && id.bytes().any(|b| b != b'0');
+    if !ran {
+        return Some("no invocation recorded".into());
     }
-    args.extend([
+    let [own, system, user] = [
+        "_SYSTEMD_INVOCATION_ID",
+        "INVOCATION_ID",
+        "USER_INVOCATION_ID",
+    ]
+    .map(|field| format!("{field}={id}"));
+    let args = [
+        manager,
+        &own,
+        "+",
+        &system,
+        "+",
+        &user,
+        "-n",
+        "30",
         "--output=json",
         "--output-fields=MESSAGE,SYSLOG_IDENTIFIER",
         "--no-pager",
-    ]);
-    let Ok(output) = probe.run("journalctl", &args) else {
-        return "journal unreadable".into();
-    };
-    let rows: Vec<(bool, String)> = output
-        .stdout
+    ];
+    let rows: Vec<(bool, String)> = answer("journalctl", &args)?
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter_map(|row| {
@@ -120,14 +126,11 @@ fn last_error(probe: &dyn Probe, scope: Scope, unit: &str) -> String {
             Some((row["SYSLOG_IDENTIFIER"] != "systemd", message))
         })
         .collect();
-    rows.iter()
-        .rev()
-        .find(|(own, _)| *own)
-        .or(rows.last())
-        .map_or_else(
-            || "no journal line".into(),
-            |(_, message)| pg_worker_core::redact::redact(message),
-        )
+    let line = rows.iter().rev().find(|(own, _)| *own).or(rows.last());
+    Some(line.map_or_else(
+        || "no journal line".into(),
+        |(_, message)| pg_worker_core::redact::redact(message),
+    ))
 }
 
 #[cfg(test)]

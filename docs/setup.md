@@ -79,7 +79,9 @@ findings reach `attended-impl` and `routing`.
 The Python `plangraph-oversight-check` unit is retired (it ran a module outside
 the installed release and needed a driver the host does not have). Host-sync
 removes its unit files. No unit writes its digest files now: before a run of
-`oversight-audit`, write them by hand with `oversight-check --out-dir DIR`.
+`oversight-audit`, write them by hand from a checkout with
+`PYTHONPATH=src python3 -m plangraph.keeper.cli oversight-check --no-alarms --out-dir DIR`
+(with `--config` or `PG_CONFIG`), then give `oversight-audit` the same `--out-dir DIR`.
 
 The `pg define --check` compatibility entry uses the absolute native binary
 from `PLANGRAPH_KEEPER_PARSER` or the local installation, with a 30-second deadline.
