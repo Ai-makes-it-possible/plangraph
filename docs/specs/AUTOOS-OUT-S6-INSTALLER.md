@@ -4,8 +4,8 @@ Outcome. The owner starts one script on a new Windows or Ubuntu computer, answer
 
 - plan_source. Keeper items plangraph:AUTOOS-OUT-S6-INSTALLER and plangraph:HOST-REJOIN-ONBOARDING as supplied with the brief SHA-256 cfc69a5e1a50cf3ae0a4a891bd58dc61b9e2c857c06a9289c9a339b80ced1663 ; field notes of one Windows setup SHA-256 0601bd75782fddcd5b2816c48f0cb2e82673b246cf58fab41df31e658ea3628c
 - base commit. 0ca8eba8792833cd10c9e0c79e52055b7165297e
-- card SHA-256. 62fcfd094b151e9dc18ab8428d82a23bd29a061bf30394af89cb0905bc2334df
-- tree SHA-256. 3eb8c49f04716092735b819deaaa56e18191f4b97572e8e3b5a89cd0ec2a0b83
+- card SHA-256. 9e328e4794fed4ade01a84738d6b08c21f2123dd1bb7fb9c268d8ce2d01afaa2
+- tree SHA-256. 8181e449ce89d86e7da1e899dce4c5b94b070dfd225dcd3d7fdb45a2ede32f0c
 - evidence_after_deploy. The host log of one real Windows computer from first start to readiness, including one real restart and ten minutes with the remote desktop closed, and of one bare Ubuntu computer. Each needs the owner's GO.
 
 ## Dispatch prerequisites
@@ -19,39 +19,65 @@ One PowerShell file and one shell file prepare a computer far enough to build th
 ## Decision sources
 
 - Brief of the owner: one script with a single admin prompt; git, WSL, the Claude CLI inside WSL and usable drives are set up; every run has low priority so the computer stays usable.
-- D-7489 grants exactly two script files, together at most 400 lines. The decision text is not in this repository; the brief is the source. `tools/new_code_decisions_index.txt` does not list D-7489 at the base, and `rust/pg-policy/src/lib.rs::check` reads that index from the base commit and blocks `.sh`. Slice A records the line; slice D, based on main after A, adds the shell file.
+- D-7489 grants exactly two script files, together at most 400 lines. The decision text is not in this repository; the brief is the source.
 - D-5847 and D-7207: all other code is Rust with Rust tests. No Python is added or changed.
 - The field notes are the proven source for the Windows and WSL behaviour. `skills/host-setup/` is the manual procedure the steps are taken from.
 - This spec replaces the earlier spec of this key (a `plangraph install` package installer behind `deploy/bootstrap.*`). Kept from it: explicit consent, bounded HTTPS-only downloads to private temporary files, no streamed script, stop on a failed verification. `deploy/bootstrap.sh` and `deploy/bootstrap.ps1` stay unchanged.
-- The closed phase branch of PR #868 (autoos-out-1b) contributes nothing that can be checked: no ref or object of its installer is in this repository, and `rust/plangraph-cli/src/install.rs` does not exist at the base. The bodies of its four findings (haiku 5; MiMo Pro 4, 6, 7) are not available here; see Q1.
+
+## Decisions
+
+- The closed phase branch of PR #868 contributes nothing: no ref or object of its installer is in this repository and `rust/plangraph-cli/src/install.rs` does not exist at the base. The slice A pull request closes its four findings (haiku 5; MiMo Pro 4, 6, 7) as "the named code is not taken over". A finding body supplied later that names a behaviour of this design becomes an assertion in the tests.
+- D-7489 is recorded as an operator decision. Slice A adds `D-7489 | OPERATOR` to `tools/new_code_decisions_index.txt`; the review checks it against the decision ledger. `rust/pg-policy/src/lib.rs::check` reads the index from the base commit, so slice E starts from main after slice A merged.
+- The Windows work disk is a loop image inside the distribution, so no admin step follows the restart.
+- An existing Windows partition with a file system is used as it is and never offered for formatting.
+- Git for Windows, Windows Tailscale and a Windows SSH server are not installed; all work runs in Ubuntu.
+- `agy` and `muse` are hand steps until an installer is recorded.
+- A PowerShell test without an interpreter outside CI prints `skipped: no PowerShell`; with `CI` set it fails.
+- Root never verifies or runs what the fleet user built: it builds its own copy. The shell file never elevates itself. Both replace guarded handoffs with fewer steps.
 
 ## State and ownership
 
 ### Who does what
 
-- Owner: the question block, the one admin prompt, the typed yes for a restart and for any disk format, the sign-ins, the decision whether other administrators are trusted, and the options for scanner exclusions and firewall rules.
+- Owner: the question block, the one admin prompt, the typed yes for a restart and for any disk format, the sign-ins, the decision whether other administrators are trusted, and the consent for the Linux firewall, scanner exclusions and tailnet firewall rules.
 - Controller: the site sheet, the public key of the controller, token files, gateway files, the registry entry, the placement policy and opening the host.
 - The installer: everything else. It never creates, reads, prints or passes a token or key value.
 
+### Privileged handoffs
+
+Admin and root run only bytes that the unelevated Windows account and the fleet user cannot replace.
+
+- Windows: the SHA-256 of both script files and the site sheet is computed before the question block. The one elevated process is `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -EncodedCommand`. Its command reads each file once, compares the hash, and runs or writes those same bytes. It writes the three files and `answers.json` into `%ProgramData%\plangraph\host-setup`, writable only by Administrators and SYSTEM, readable by Users, without inherited rights; an existing folder with another owner, or a reparse point, stops the run. It writes nowhere under a path the user can change. `-Resume`, the shell file that WSL root runs, the site sheet and the answers are all read from that folder.
+- Linux: root clones the public code repository (`--repo`, HTTPS) into the root-owned `/var/lib/plangraph/host-setup/src`, builds there with a root-owned Rust toolchain, installs `/usr/local/lib/plangraph/plangraph` and `/usr/local/bin/pg-spawnd` (the path `rust/plangraph-cli/src/host_sync_wsl.rs::check_root_binary` requires), and runs only those. Every read or write under the fleet user's home, and every program the fleet user built, runs as that user through `runuser`.
+- The owner starts the shell file with `sudo` from a copy the fleet user cannot write, such as the owner's own download, never from the fleet user's checkout.
+- Limit: under WSL, interop lets any Linux user reach the Windows account and with it `wsl -u root`. This spec does not isolate the fleet user from the Windows owner there.
+
 ### Command
 
-`plangraph host-setup plan|check|apply|card --host ID [--user NAME] [--class worker|restricted] [--site FILE] [--work-root PATH] [--only STEP,...] [--log FILE] [--json] [--yes] [--vendor-installers] [--trusted-admins] [--image-gb N] [--work-device DEVICE] [--memory-gb N] [--opened]`
+`plangraph host-setup plan|check|apply|card --host ID [--user NAME] [--class worker|restricted] [--site FILE] [--repo URL] [--work-root PATH] [--only STEP,...] [--json] [--yes] [--vendor-installers] [--shared] [--trusted-admins] [--firewall] [--image-gb N] [--work-device DEVICE] [--memory-gb N] [--opened]`
 
-- `plan` lists every step with its state and undo text. `check` observes. Neither writes anything.
-- `apply` needs `--yes`. A selected step that needs root refuses before any change when the process is not root. Steps of the fleet user then run through `runuser`, as `rust/plangraph-cli/src/runner/steps.rs::as_user` does.
+- `--host` is required on every call. `plan` lists every step with its state and undo text. `check` observes. Neither changes a persistent file, and both run without root; a step whose observation needs root (`ssh`, `packet-rules`) then reports `wait root`.
+- `apply` needs `--yes`. A selected step that needs root refuses before any change when the process is not root.
 - `card` prints the host card of `skills/host-setup/references/register.md` R1 with the public host key fingerprint and the controller registry entry of R3 with `remote_placement` false.
 - `--user` defaults to the current user when that user is not root and is required for root. `--work-root` defaults to `/mnt/plangraph-work`.
+- `--shared` says other people use or administer the computer. On bare Ubuntu the command also treats the host as shared when the `sudo` group holds an account other than the one that ran `sudo`.
 - Exit codes: 0 all done; 1 `check` found something missing; 2 refused, invalid or failed; 3 only waits remain (owner or controller).
+
+### Saved values
+
+A root `apply` writes `/etc/plangraph/host-setup.toml` (root-owned, 0644): the site sheet values and the non-secret answers (`host`, `user`, `class`, `repo`, `work_root`, `shared`, `trusted_admins`, `firewall`, `vendor_installers`). Later runs use them as defaults. A yes/no flag once saved stays saved when a later run omits it, with one exception: a run that gives `--shared` records `trusted_admins` exactly as given, so a `no` withdraws it. Another `--host` than the saved one exits 2. A run without root never writes the file.
 
 ### Step contract
 
-Each step has an id, a scope (root or user), the steps it needs, `check` (done, missing, wait with a reason), `apply` and an undo text. `apply` runs check first, skips a done step, applies, then checks again. A failed command or a failed second check stops the run with exit 2. A wait does not stop independent steps; a step whose needed step is not done reports `wait <step>`. Every step writes exactly one line per run to one log: `<UTC time> <step> <ok|changed|wait|skip|fail> <detail>`. The detail holds only fixed words and non-secret values; command output is never copied into it. A changed setting records its previous value in the detail, so the undo can restore it.
+Each step has an id, a scope (root or user), the steps it needs, `check` (done, missing, wait with a reason, or skip when it does not apply), `apply` and an undo text. `check` compares the whole wanted state, not one part of it: a unit's content, enabled and active; a task's action, principal, triggers and enabled state. `apply` runs check first, skips a done step, applies, then checks again. A failed command or a failed second check stops the run with exit 2. A wait does not stop independent steps.
 
-Needs: `ssh` and `packet-rules` need `tailscale`; `data-repo` needs `github`; `repos`, `binaries` and `python` need `toolchains`; `config` needs `binaries`; `tokens` needs `config`; `release` needs `tokens`, `repos` and `workdisk`; `wsl-guard`, `spawnd` and `hooks` need `release`; `readiness` needs those three and the sign-ins; `open` needs `readiness`.
+Needs gate `apply` only: before a step is applied, each needed step is checked, whether it is selected or not, and an unselected one is never applied; an unmet need makes the step report `wait <step>`. `plan` and `check` judge every selected step by its own observation and do not evaluate needs.
 
-Undo is printed by `plan` and documented in `docs/host-setup.md`; it is not automated. No undo deletes a work image, a checkout or a distribution.
+Needs: `toolchains` and `repos` need `packages`; `binaries` and `python` need `toolchains` and `repos`; `config` needs `binaries`; `tokens` needs `config`; `data-repo` needs `github`; `ssh` needs `tailscale`; `packet-rules` needs `ssh`; `release` needs `tokens`, `binaries` and `workdisk`; `wsl-guard`, `spawnd` and `hooks` need `release`; `readiness` needs those three and the sign-ins; `open` needs `readiness`.
 
-The only new state is the log, the copy of the site sheet at `~/.config/plangraph/host-setup.toml` (the default of later `--site`) and, on Windows, the answers file for the resume. The log is `%LOCALAPPDATA%\plangraph\host-setup.log` on Windows, and the shell receives that file's WSL path, so one host has one log. On bare Ubuntu it is `~/.local/state/plangraph/host-setup.log` of the fleet user.
+Only `apply` logs: one line `<UTC time> <step> <ok|changed|wait|skip|fail> <detail>` for each step it evaluates; steps after a failure get none. The detail holds only fixed words and non-secret values; command output is never copied into it. A changed setting records its previous value, so the undo can restore it. The Linux log is `/var/log/plangraph/host-setup.log` (root-owned, 0644); a user-scope run without root logs to `~/.local/state/plangraph/host-setup.log`. On Windows the owner reads one log, `%LOCALAPPDATA%\plangraph\host-setup.log`: the unelevated script writes it and appends the new lines of the elevated log in the `%ProgramData%` folder and of the Linux log after each part ends.
+
+Undo is printed by `plan` and documented; it is not automated. No undo deletes a work image, a checkout, a clone or a distribution.
 
 ### Low priority
 
@@ -63,98 +89,108 @@ A TOML file without secrets, unknown keys refused: `keeper_url`, `controller_pub
 
 ### Windows order (`deploy/host-setup.ps1`, at most 270 lines, ASCII only)
 
-1. Check without admin rights and without changes: Windows build at least 22000; firmware virtualization on; the current account is an administrator (otherwise the prompt would ask for another account and tasks would land on it: stop); fixed drives with media type, free space and file system; disks that Windows reports as raw; other signed-in users (`quser`) and other administrator accounts; way back in (remote session or not; Windows Tailscale absent, unattended or only after sign-in; unknown counts as none).
-2. One question block: host id, drive, memory limit, options (processor count or `all`, Linux user name, repository URL, site sheet, firewall rules for the owner's tailnet, scanner exclusions, vendor installers; on a shared computer: trust the other administrators with sign-ins and keys). Defaults follow `skills/host-setup/references/windows.md`: class worker takes all but 2 processors and all but 8 GB (16 GB from 64 GB up); restricted takes half; shared takes a third. Drive: the SSD with at least 100 GB free and the most free space, otherwise the most free space; a shared computer does not use C. Other users or administrators make the computer shared and the class restricted.
+1. Check without admin rights and without changes: Windows build at least 22000; firmware virtualization on; the current account is an administrator (otherwise the prompt would ask for another account and tasks would land on it: stop); fixed drives with media type, free space and file system; raw disks with their `UniqueId` and serial number; an existing `Ubuntu-24.04` with its folder and that folder's rights; other signed-in users (`quser`) and other administrator accounts; way back in (remote session or not; Windows Tailscale absent, unattended or only after sign-in; unknown counts as none).
+2. One question block: host id, drive, memory limit, options (processor count or `all`, Linux user name, repository URL, site sheet, vendor installers, Linux firewall, firewall rules for the owner's tailnet, scanner exclusions; on a shared computer: trust the other administrators with sign-ins and keys). Defaults follow `skills/host-setup/references/windows.md`: class worker takes all but 2 processors and all but 8 GB (16 GB from 64 GB up); restricted takes half; shared takes a third. Drive: the SSD with at least 100 GB free and the most free space, otherwise the most free space; a shared computer does not use C. Other users or administrators make the computer shared and the class restricted. A shared computer passes `--shared`, and `--trusted-admins` only after a yes.
 3. Show the plan with each undo and ask for `yes`.
-4. Copy both scripts and the site sheet to `%LOCALAPPDATA%\plangraph`. When an admin step is missing, start one elevated PowerShell with `-EncodedCommand`: the command reads the script bytes once, compares their SHA-256 with the value computed before the question block, and runs those same bytes as a script block with the values as quoted arguments. A changed file ends with an error before anything runs. Every value passes a fixed pattern before it enters the command. The elevated part reads no file written by the unelevated part, sets `PATH` and `PSModulePath` to system folders only, and stops when its account SID differs from the SID that was passed in.
-5. Restart only after the owner types `yes`; the prompt repeats the way-back-in result. Without it the script prints `RESTART NEEDED` and ends. A current-user `RunOnce` value starts `-Resume` at the next sign-in (its command stays under the 260 character limit). Answers for the resume are in `%LOCALAPPDATA%\plangraph\host-setup.json`, without secrets.
-6. `-Resume` never elevates. It writes `.wslconfig`, installs the distribution, runs the shell file as root, starts the boot task and verifies the priority. A missing admin step is reported; the owner starts the script again.
+4. When an admin step is missing, including a copy in the `%ProgramData%` folder that differs from the files or answers of this run, start the one elevated process of "Privileged handoffs". Every value passes a fixed pattern before it enters the command. The elevated part sets `PATH` and `PSModulePath` to system folders only and stops when its account SID differs from the SID that was passed in.
+5. Restart. A computer that is not shared restarts only after the owner types `yes`; the prompt repeats the way-back-in result. A shared computer is never restarted by the script. Without a restart now the script prints `RESTART NEEDED` and ends. A current-user `RunOnce` value starts the `%ProgramData%` copy with `-NoProfile ... -Resume` at the next sign-in (its command stays under the 260 character limit).
+6. With no restart pending, the same run continues by starting the `%ProgramData%` copy with `-Resume`. `-Resume` never elevates. It writes `.wslconfig`, installs the distribution, runs the shell file as root, starts the boot task and verifies the priority. A missing admin step is reported; the owner starts the script again.
+
+Programs named by a task or an elevated command are given by their full path under `%SystemRoot%`; every PowerShell launch has `-NoProfile`.
 
 | Step | Checks | Changes | Undo | Test | Owner |
 | --- | --- | --- | --- | --- | --- |
 | W1 preflight | listed in 1 | nothing | none | X19 | none |
-| W2 questions and plan | values match patterns | answers file after `yes` | delete the answers file | X19 | answers, `yes` |
-| W3 elevate | some admin step is missing; script hash | one elevated process | none | X20 | admin prompt |
-| W4 raw disk | disk still raw, without partitions, same number and size | GPT, one NTFS partition | not undone, the disk held nothing Windows could read | X22 | types `yes format disk N` |
+| W2 questions and plan | values match patterns | nothing before `yes` | none | X19 | answers, `yes` |
+| W3 elevate | some admin step is missing; file hashes; folder owner and rights | one elevated process; the protected folder | delete the folder | X20 | admin prompt |
+| W4 raw disk | the disk with the consented `UniqueId`, serial number and size; raw, or left partial by this installer (below); no volume with a file system | GPT, one NTFS partition | not undone, the disk held nothing Windows could read | X22 | types `yes format disk N` |
 | W5 WSL features | `wsl --status`; feature state when elevated | `dism` both features with `/norestart` (3010 means restart needed), `wsl --install --no-distribution` | `dism /disable-feature`, restart | X21 | none |
 | W6 power | current AC sleep, hibernate and lid values | AC sleep and hibernate 0, lid action none | restore the values in the log | X21 | yes on a shared computer |
-| W7 low priority | task exists with this action | task `plangraph-wsl-low-priority`: SYSTEM, at startup and every minute, sets `vmmemWSL` to `Idle` | `Unregister-ScheduledTask` | X21 | none |
-| W8 start at boot | task exists with this action | task `plangraph-wsl-boot`: S4U logon of the owner (no stored password), at startup and every 5 minutes, one instance, `conhost.exe --headless wsl.exe -d Ubuntu-24.04 --exec sleep infinity` | `Unregister-ScheduledTask` | X21 | none |
+| W7 low priority | task action, SYSTEM principal, both triggers, enabled | task `plangraph-wsl-low-priority`: SYSTEM, at startup and every minute, sets `vmmemWSL` to `Idle` | `Unregister-ScheduledTask` | X21 | none |
+| W8 start at boot | task action, S4U principal of the owner, both triggers, one instance, enabled | task `plangraph-wsl-boot`: S4U logon (no stored password), at startup and every 5 minutes, `conhost.exe --headless wsl.exe -d Ubuntu-24.04 --exec sleep infinity` | `Unregister-ScheduledTask` | X21 | none |
 | W9 tailnet for the owner only | option chosen; rule group exists | two outbound block rules for other users, group `Tailscale owner only` | `Remove-NetFirewallRule -Group` | X21 | option |
 | W10 scanner exclusions | option chosen; path already excluded | exclude the distribution folder and the WSL processes | `Remove-MpPreference` | X21 | option, default no |
-| W11 resume and restart | restart pending | `RunOnce` value; restart | delete the value | X23 | types `yes` |
-| W12 limits | `.wslconfig` memory and processors | back up, set `memory`, `processors`, `swap`, `autoMemoryReclaim`, `sparseVhd`, keep other keys; `wsl --shutdown` | restore the backup | X24 | none |
-| W13 distribution | `wsl -l -q` lists Ubuntu-24.04 | private folder `<drive>:\wsl\Ubuntu-24.04` (ACL: owner, system, administrators), `wsl --install -d Ubuntu-24.04 --location` there with `--no-launch` | manual only: `wsl --unregister` destroys its data | X24 | none |
-| W14 inside Ubuntu | shell file exit code | `wsl -d Ubuntu-24.04 -u root --exec sh host-setup.sh` with `--user`, `--repo`, `--host`, `--class`, `--site`, `--log`, `--image-gb` and the consent flags; exit 10 means `wsl --shutdown` and run again | per step below | X24 | sign-ins |
+| W11 resume and restart | restart pending; shared or not | `RunOnce` value; restart only when not shared and after `yes` | delete the value | X23 | types `yes`, or restarts a shared computer |
+| W12 limits | `.wslconfig` memory and processors | back up once, set `memory`, `processors`, `swap`, `autoMemoryReclaim`, `sparseVhd`, keep other keys; `wsl --shutdown` | restore the backup | X24 | none |
+| W13 distribution | `Ubuntu-24.04` listed; its folder (`BasePath`) and rights | install with `wsl --install -d Ubuntu-24.04 --location <drive>:\wsl\Ubuntu-24.04 --no-launch` into a folder for owner, system and administrators only; wrong rights on an existing folder are repaired | none; the distribution stays | X24 | none |
+| W14 inside Ubuntu | shell file exit code | `wsl -d Ubuntu-24.04 -u root --exec sh` with the shell file, site sheet and answers of the `%ProgramData%` folder; exit 10 means `wsl --shutdown` and run again | per step below | X24 | sign-ins |
 | W15 running and priority | boot task runs; `vmmemWSL` base priority 4 or `unknown` | start the boot task | stop the task | X23 | none |
 
-Windows drives with a file system are never formatted; no code path does it. Windows Tailscale, a Windows SSH server and Git for Windows are not installed (Q5).
+W4 binds consent to the disk's identity. A disk that reports no `UniqueId` or no serial number is listed and never formatted. The elevated part selects the disk by `UniqueId`, compares serial number and size, and formats that object, not a disk number. Before `Initialize-Disk` it records the `UniqueId` in the `%ProgramData%` folder and removes the record after the format. A disk named by that record that has no volume with a file system is this installer's partial work: the next run shows it again, asks for the phrase again and finishes it. X22 interrupts after initialization and after partitioning.
+
+An existing distribution on C: of a shared computer makes W13 report `wait owner decision` and stops before W14; the owner moves it as rule 4 of "Shared machine" in `skills/host-setup/references/windows.md` says. On a computer that is not shared its drive is accepted and reported.
+
+Windows drives with a file system are never formatted; no code path does it.
 
 ### Shell order (`deploy/host-setup.sh`, at most 130 lines)
 
-The arguments are `--user NAME --repo URL` and the `host-setup` flags. On bare Ubuntu the file re-executes itself once through `sudo`: one password prompt. It sets `umask 022` and `renice -n 10` on itself, so everything it starts has low priority. `--root DIR` moves the files it edits and exists for tests; the PowerShell file never passes it.
+The arguments are `--repo URL` and the `host-setup` flags. A start without root prints the `sudo` command to run and exits 2: one password prompt, and the script has no elevation of its own. It sets `umask 022`, `renice -n 10` and a system-only `PATH` for itself. `--root DIR` moves the files it edits and exists for tests; the PowerShell file never passes it.
 
 | Step | Checks | Changes | Undo | Test | Owner |
 | --- | --- | --- | --- | --- | --- |
-| L1 entry | Ubuntu 24.04 or 26.04; argument patterns | nothing | none | X17 | sudo password on bare Ubuntu |
-| L2 user | `id NAME`; `/etc/wsl.conf` | `useradd -m -s /bin/bash` (no password, no sudo rule); under WSL `[boot] systemd=true` and `[user] default=NAME`; `umask 022` first in `.profile` and `.bashrc`; exit 10 when `wsl.conf` changed | `userdel` by hand; restore `wsl.conf` | X16 | none |
+| L1 entry | root; Ubuntu 24.04 or 26.04; argument patterns | nothing | none | X17 | `sudo` password |
+| L2 user | `id NAME`; `/etc/wsl.conf` | `useradd -m -s /bin/bash` (no password, no sudo rule); under WSL `[boot] systemd=true` and `[user] default=NAME`; exit 10 when `wsl.conf` changed | `userdel` by hand; restore `wsl.conf` | X16 | none |
 | L3 build packages | `dpkg-query` | apt: git curl ca-certificates build-essential clang pkg-config libssl-dev | `apt-get remove` by hand | X17 | none |
-| L4 checkout and Rust | `.git` exists; `rustc` of the pin | as the user: clone to `~/code/plangraph`; rustup downloaded to a private file (needs `--vendor-installers`; without it the run ends here with exit 3); the channel of `rust-toolchain.toml` | delete checkout; `rustup self uninstall` | X17 | none |
-| L5 build and hand over | `plangraph host-setup` runs | `nice -n 15 ionice -c 2 -n 7 cargo build --locked --release` of the `plangraph` binary, install to `~/.local/bin`, then `plangraph host-setup apply` | delete the binary | X17 | none |
+| L4 root checkout and Rust | checkout at the default tip; `rustc` of the pin | clone or update `/var/lib/plangraph/host-setup/src`; rustup fetched with `curl --proto =https --proto-redir =https` under time and size limits into a private file (needs `--vendor-installers`; without it the run ends here with exit 3) | delete the root folder | X17 | none |
+| L5 build and hand over | the two installed binaries match the checkout | `nice -n 15 ionice -c 2 -n 7 cargo build --locked --release` of `plangraph` and `pg-spawnd`, install both, run `plan`, ask `yes` unless `--yes`, then `apply --yes` | delete the binaries | X17 | `yes` |
 
 ### `plangraph host-setup` steps, in order
 
 | Step | Checks | Changes | Undo | Test | Owner or controller |
 | --- | --- | --- | --- | --- | --- |
-| priority | umask line first; slice drop-in | `umask 022` first in both profiles; `user-<uid>.slice` drop-in with `CPUWeight=20`, `IOWeight=20`, and `MemoryHigh` from `--memory-gb` on native Ubuntu | remove the line and drop-in | X4 | none |
+| priority | umask line first; slice drop-in | `umask 022` first in both profiles (no other step or script edits profiles for it); `user-<uid>.slice` drop-in with `CPUWeight=20`, `IOWeight=20`, and `MemoryHigh` from `--memory-gb` on native Ubuntu | remove the line and drop-in | X4 | none |
 | packages | `dpkg-query` per name | apt: gh jq ripgrep bubblewrap python3 python3-dev python3-venv unzip xz-utils openssh-client ufw | by hand | X2 | none |
-| workdisk | own device number at the work root; fstab row | sparse ext4 image as `references/linux.md` L4: size `--image-gb` (Windows: 80 percent of the drive's free space, at most 400 on a shared computer), else free space less 20 percent; stops below 40 GB; or `--work-device` | unmount, remove the fstab row; image and data stay | X5 | types `yes format DEVICE` for any device format |
+| workdisk | own device number at the work root; fstab row | sparse ext4 image as `references/linux.md` L4, formatted under a temporary name and renamed when complete: size `--image-gb` (Windows: 80 percent of the drive's free space, at most 400 on a shared computer), else free space less 20 percent; stops below 40 GB; or `--work-device` | unmount, remove the fstab row; image and data stay | X5 | types `yes format DEVICE` for any device format |
 | linger | `loginctl show-user` | `loginctl enable-linger` | `disable-linger` | X2 | none |
-| toolchains | versions | stable Rust; Node 22 verified against its SHASUMS256; protoc 29.3 with a pinned SHA-256; uv; PATH lines | remove the installed folders | X9 | consent for vendor installers |
+| toolchains | versions | stable Rust and the pin; Node 22 verified against its SHASUMS256; protoc 29.3 with a pinned SHA-256; uv; PATH lines | remove the installed folders | X9 | consent for vendor installers |
 | agent-clis | `claude`, `codex`, `opencode` versions; Codex config | Claude Code (vendor installer), `@openai/codex@0.177.4` through npm, OpenCode (vendor installer), Codex trust config only when no file exists | remove the binaries | X9 | consent |
-| repos | every checkout of this host's `hosts.json` entry (before that file exists: `~/code/plangraph`) is clean and at the fetched default tip | save local changes and local commits (below), then fast-forward only | switch to the saved branch | X12 | none |
-| binaries | each binary runs | build `host-sync`, `pg-spawnd`, `plangraph-spawn`, `pg-host-readiness`, jobs at most half the memory in GB, niced; `plangraph setup apply --component sccache` | delete the binaries | X9 | none |
-| python | `import pytest, xdist` in `.venv` | `uv venv`, `requirements-ci.txt` with `--require-hashes` | delete `.venv` | X9 | none |
+| repos | every checkout of this host's `hosts.json` entry (before that file exists: `~/code/plangraph`) is clean and equals the default tip read with `git ls-remote` | clone a missing checkout; otherwise save and move as below | switch to the saved branch | X12 | none |
+| binaries | each binary runs | build `plangraph`, `host-sync`, `pg-spawnd`, `plangraph-spawn`, `pg-host-readiness`, jobs at most half the memory in GB, niced; `plangraph setup apply --component sccache` | delete the binaries | X25 | none |
+| python | `import pytest, xdist` in `.venv` | `uv venv`, `requirements-ci.txt` with `--require-hashes` | delete `.venv` | X25 | none |
 | tailscale | `tailscale status` | install, enable `tailscaled`, `tailscale up --hostname ID` | `tailscale logout` | X7 | signs in |
-| github | `gh auth status` | `gh auth login --web`, `gh auth setup-git` | `gh auth logout` | X7 | signs in |
+| github | `gh auth status`; the git credential helper for GitHub is `gh` | `gh auth login --web` only when not signed in; `gh auth setup-git` whenever the helper is missing | `gh auth logout` | X7 | signs in |
 | codex-login | `codex login status` | `codex login --device-auth` | `codex logout` | X7 | signs in |
 | claude-login | `claude auth status` | `claude auth login` | `claude auth logout` | X7 | signs in |
 | opencode-login | `opencode auth list` names the providers of the site sheet | `opencode auth login` | `opencode auth logout` | X7 | signs in |
-| data-repo | clone exists | `gh repo clone` of `data_repo` | delete the clone | X7 | none |
-| ssh | `sshd -T` values; service active | `references/linux.md` L1b order (firewall, mask, install, `sshd -t`, unmask) plus `PermitRootLogin no`, `MaxStartups 60:30:120`, `LoginGraceTime 30`; key only; listens on the tailnet address; prints the public host key fingerprint | disable `ssh`, remove the drop-ins and the `ufw` rule | X10 | trusted administrators |
+| data-repo | clone exists | `gh repo clone` of `data_repo` | none; the clone stays | X7 | none |
+| ssh | `sshd -T` values; `ufw` active with the rule; service enabled and active | only with `--firewall`, the owner's approval to enable `ufw`, which denies all other incoming connections (without it the step reports `wait owner decision`): `references/linux.md` L1b order (firewall, mask, install, `sshd -t`, unmask) plus `PermitRootLogin no`, `MaxStartups 60:30:120`, `LoginGraceTime 30`; key only; listens on the tailnet address; prints the public host key fingerprint | disable `ssh`, remove the drop-ins and the `ufw` rule | X10 | `--firewall`; trusted administrators |
 | packet-rules | rules present right after `# End required lines`; accept-routes on | only under WSL with `controller_lan`: `DROP` out and in on `eth0` in `/etc/ufw/before.rules`, `ufw reload`, restart `tailscaled`, `tailscale set --accept-routes`; with `controller_tailnet` three pings of 1252 bytes must pass | restore the backup, `ufw reload` | X11 | none |
 | git-identity | global values | `user.name`, `user.email`, `init.defaultBranch main` | unset | X13 | controller's site sheet |
 | shell-env | lines above the early return of `.bashrc` | PATH and `plangraph.env` lines there, under WSL too | remove the block | X13 | none |
-| config | required keys hold the expected values (other keys are kept); `genconfig check`; `env check` | `plangraph setup apply`; `host-roles`; `PG_URL` (replace the line, never add a second), `PG_TOKEN_FILE`, `PLANGRAPH_HOST_NAME`; `hosts.json` closed; `site.toml`; `host-sync.json`; `host-sync.env`; `genconfig write` | restore backups | X13 | none |
+| config | required keys hold the expected values (other keys are kept); `genconfig check`; `env check` | `plangraph setup apply`; `host-roles`; `PG_URL` (replace the line, never add a second), `PG_TOKEN_FILE`, `PLANGRAPH_HOST_NAME`; `hosts.json`; `site.toml`; `host-sync.json`; `host-sync.env`; `genconfig write`. `remote_placement` is written false only for a new entry; an existing value is kept | restore backups | X13 | none |
 | tokens | the two token files, gateway URL and key exist, regular, mode 0600; `plangraph keeper --as host-ID whoami` says role reader | nothing | none | X13 | controller places them |
 | release | `host-sync --check-release CHECKOUT --current`; timer enabled | host profile (starter only when absent), `--install-host-profile`, both `--install-env`, build-target probe equals the work root, `--install-release`, `run --dry-run` | disable the units | X15 | none |
-| wsl-guard | under WSL: timer active | `host-sync --install-wsl-guard`, then `systemctl enable --now pg-wsl-cache-guard.timer` (the install leaves it disabled) | disable the timer | X15 | controller's placement policy |
-| spawnd | `pg-spawnd-serve.service` active | unit of `references/linux.md` L8, enable and start | disable and delete the unit | X15 | none |
+| wsl-guard | under WSL: timer enabled and active; wait while the controller's policy file is absent | `plangraph host-sync --install-wsl-guard` with that file, then `systemctl enable --now pg-wsl-cache-guard.timer` (the install leaves it disabled) | disable the timer | X15 | controller's placement policy |
+| spawnd | `pg-spawnd-serve.service` content, enabled and active | unit of `references/linux.md` L8, enable and start | disable and delete the unit | X15 | none |
 | hooks | `core.hooksPath` is `tools/hooks`; hook binaries executable | `commit-msg --install`, or `tools/hooks/install_hooks.sh --git` when the binary is absent, then `--session-rust` | unset `core.hooksPath` | X15 | none |
-| readiness | `pg-host-readiness` prints READY | nothing | none | X15 | none |
+| readiness | `pg-host-readiness` prints READY; `plan` and `check` run it without `--registry` and `--state`, so it keeps no record (its own scratch folder is removed) | `apply` runs it with both, which publishes the record | none | X15 | none |
 | open | only with `--opened` | local `hosts.json` `remote_placement` true, `genconfig write` and `check` | set it back | X13 | controller opened the host first |
 
-`agy` has no recorded installer and is reported `skip hand step`. The five sign-ins stand together in this order and are one block for the owner. Without a terminal they report `wait sign-in`; on a shared computer without `--trusted-admins` they, the ssh step and tokens report `wait owner decision`.
+`agy` has no recorded installer and is reported `skip hand step`. The five sign-ins stand together in this order and are one block for the owner. Without a terminal they report `wait sign-in`. On a shared host without `--trusted-admins` the steps `tailscale`, the four logins, `data-repo`, `ssh` and `tokens` report `wait owner decision`.
 
-Saving local changes: when the checkout is dirty, has untracked files or holds commits that the default branch does not, create `host-saved/<UTC>` from `git stash push --include-untracked` (and from HEAD for local commits), verify the ref, then switch to the default branch and merge with `--ff-only`. The JSON report has one row per checkout: `repo`, `default_ref`, `fetched_tip`, `before_head`, `head`, `local_changes`, `saved_ref`, `saved_head`.
+Saving and moving a checkout. A checkout is moved when it is dirty, has untracked files, is behind the fetched tip, or HEAD or the default branch holds commits the tip does not. When there is something to lose, first save without touching the working tree: with a private temporary index add everything (`git add -A`), `git write-tree`, `git commit-tree` with parents HEAD and the local default branch and a fixed installer identity, then `git update-ref refs/heads/host-saved/<HEAD12>-<tree12>`; verify the ref. Only then move the default branch to the fetched tip (`git switch -C`, discarding the saved changes) and remove the saved untracked files (`git clean -fd`). An ignored file at a path the tip tracks makes the step wait. An interruption leaves either the untouched tree or a verified ref, and a repeat run saves what is left before moving on. The JSON report has one row per checkout, changed or not: `repo` (the `hosts.json` repository key), `default_ref`, `fetched_tip`, `before_head`, `head`, `local_changes`, `saved_ref`, `saved_head`, `saved_refs` (every `host-saved/` ref of the checkout).
+
+### Downloads
+
+`rust/plangraph-cli/src/runner/download.rs` keeps one implementation. `fetch_with` takes the expected hash and size when pinned, a byte limit, a total deadline and a rule that accepts or refuses each URL; it follows redirects itself, at most 5, and applies the rule to every one. `fetch` calls it with today's behaviour, so runner callers do not change. Host setup passes `https` only, a byte limit and a deadline, pinned or not.
 
 ## Call paths
 
 - E1. The installed `plangraph host-setup` command through `rust/plangraph-cli/src/main.rs::run`.
 - E2. `plangraph_cli::host_setup::run` with a fake host: system steps.
-- E3. The same entry: tools, network and sign-in steps.
+- E3. The same entry: tools, network and sign-in steps, and the download function.
 - E4. The same entry: repository, configuration, release and unit steps, and `card`.
 - E5. `deploy/host-setup.sh` run by a test with fake commands first on `PATH`.
 - E6. `deploy/host-setup.ps1` dot-sourced by a test that defines a function for every external command and cmdlet.
 
-`host_setup::run(args, host, out)` takes a `Host` trait: captured command, interactive command, apply one `runner::steps::Step`, read one terminal line, file root, user id, bounded download. Production uses fixed commands and root `/`; no flag or environment variable replaces it. Tests pass a fake host that records every call and fails any chosen one. Observations have a time limit through `rust/worker-core/src/host_command.rs::capture`.
+`host_setup::run(args, host, out)` takes a `Host` trait: captured command, interactive command, apply one `runner::steps::Step`, read one terminal line, file root, user id, bounded download. Slice A defines the whole trait. Production uses fixed commands and root `/`; no flag or environment variable replaces it. Tests pass a fake host that records every call, answers by program name and fails any chosen one. Observations have a time limit through `rust/worker-core/src/host_command.rs::capture`.
 
-The PowerShell file ends in `if ($MyInvocation.InvocationName -ne '.') { Invoke-Main }`. It reaches the system only through commands and cmdlets by bare name, `Read-Host` and two own functions (`Get-OwnerSid`, `Get-OsBuild`), so a test function shadows each.
+The PowerShell file ends in `if ($MyInvocation.InvocationName -ne '.') { Invoke-Main }`. It reaches the system only through commands and cmdlets by name, `Read-Host` and two own functions (`Get-OwnerSid`, `Get-OsBuild`), so a test function shadows each.
 
 ## Reuse
 
-- Step values and executor: `rust/plangraph-cli/src/runner/steps.rs::Step` and `execute` (make the module public in `runner/mod.rs`).
-- Pinned downloads: `rust/plangraph-cli/src/runner/download.rs::fetch`. Unpinned vendor installers get a separate bounded function beside the consent check.
+- Step values and executor: `rust/plangraph-cli/src/runner/steps.rs::Step`, `execute` and the `runuser` form of `as_user` (slice A makes `steps` and `download` public in `runner/mod.rs`).
+- Downloads: `rust/plangraph-cli/src/runner/download.rs::fetch`, extended as above.
 - Files, locks and backups: `rust/plangraph-cli/src/atomic.rs`.
 - `plangraph setup apply` and its `sccache` component: `rust/plangraph-cli/src/setup.rs::run_selected`. No second setup manifest.
 - `plangraph host-sync` (`rust/plangraph-cli/src/host_sync.rs::run_cli`): `--install-host-profile`, `--install-env`, `--install-release`, `--check-release`, `--install-wsl-guard`. The installer writes no release unit itself.
@@ -163,7 +199,7 @@ The PowerShell file ends in `if ($MyInvocation.InvocationName -ne '.') { Invoke-
 
 ## Guide compared with the field notes (this branch)
 
-The four guide commits of this branch are not on main yet. "Lacks" names what slice E writes down.
+The four guide commits of this branch are not on main yet. "Lacks" names what slice F writes down.
 
 | Difference in the notes | Guide on this branch |
 | --- | --- |
@@ -194,29 +230,36 @@ The four guide commits of this branch are not on main yet. "Lacks" names what sl
 | `claude auth login`, `codex login --device-auth` | partly (`linux.md:464`) |
 | resume a left-over `.token.new` | lacks: the block overwrites it (`register.md:69`) |
 | Windows SSH capability can fail with "source files not found" | carries (shared rule 7) |
-| `muse` is reported missing by the release | lacks (Q6) |
+| `muse` is reported missing by the release | lacks |
 
 ## Slices
 
-Each slice is one writer session and one review, at most 25 files, in the order A, B, C, D, E. A branch starts from main after the slice before it merged.
+Six slices, dispatched one after the other, each one writer session and one review of at most 25 files. A slice starts from main after the slice before it merged. The card and tree of this spec authorize slice A only. Before a later slice is dispatched, its row and write set below become the card and tree of that dispatch.
 
-| Slice | Content | Tests |
-| --- | --- | --- |
-| A | command, step contract, log, site sheet, priority, packages, workdisk, linger; decision index line | X1 to X6 |
-| B | toolchains, agent-clis, binaries, python, tailscale, sign-ins, data-repo, ssh, packet-rules | X7 to X11 |
-| C | repos, git-identity, shell-env, config, tokens, release, wsl-guard, spawnd, hooks, readiness, open, `card` | X12 to X15 |
-| D | the two script files, their tests, CI input registry, allowlist line, line-ending rule | X16 to X24 |
-| E | `skills/host-setup` points to the scripts and takes in every "lacks" row; `deploy/README.md` | manual review |
+| Slice | Content | Tests it creates | Check | Window and estimate |
+| --- | --- | --- | --- | --- |
+| A | command, step contract, log, saved values, priority, packages, workdisk, linger, decision index line | X1 to X5 | `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test cli --test host_setup` | 256k, 120000 |
+| B | download rule, toolchains, agent-clis, tailscale, sign-ins, data-repo, ssh, packet-rules | X6 to X11 | `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_setup --test host_setup_user --test host_setup_network` | 256k, 135000 |
+| C | repos, binaries, python, git-identity, shell-env, config, tokens | X12, X13, X25 | `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_setup_repos` | 256k, 120000 |
+| D | release, wsl-guard, spawnd, hooks, readiness, open, `card` | X14, X15 | `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_setup_fleet` | 256k, 90000 |
+| E | the two script files, their tests, CI input registry, allowlist line, line-ending rule | X16 to X24 | `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_setup_shell --test host_setup_windows` | 256k, 140000 |
+| F | `skills/host-setup` points to the scripts and takes in every "lacks" row; `deploy/README.md` | none, reviewed by reading | `git diff --check` | 256k, 60000 |
 
-Write set of A (20): `rust/plangraph-cli/src/{main.rs,lib.rs,runner/mod.rs,host_setup/mod.rs,host_setup/site.rs,host_setup/host.rs,host_setup/system.rs,host_setup/disk.rs}`, `rust/plangraph-cli/tests/{host_setup.rs,host_setup_support/mod.rs,cli.rs}`, `capabilities.toml`, `docs/host-setup.md`, `docs/keeper-operations.md` (mapped to `main.rs`), `docs-map.d/e9638934bc65106138a4b0566ffc4c60325dca14ca775f8f97ecd80a4bb381f6.map` (source glob), `docs-map.d/903aef958ab3b7470ac6f53ad8a4fab358914bd196f5c82264dc6d9acb992a3e.map` (tests), `docs-map.d/db2e9c6982d98929add50fcd587b8d9fdd6df49c89cb1203f6a647a61937a4c2.map` (test support), `tools/new_code_decisions_index.txt`, `CONTRIBUTING.md` (mapped to the index), `changelog.d/AUTOOS-OUT-S6-INSTALLER.md`.
+The full check, run after slice E and again after slice F: `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test cli --test host_setup --test host_setup_user --test host_setup_network --test host_setup_repos --test host_setup_fleet --test host_setup_shell --test host_setup_windows`.
 
-Write set of B (10): `host_setup/{mod.rs,tools.rs,network.rs,signin.rs}`, `tests/{host_setup_user.rs,host_setup_network.rs,host_setup_support/mod.rs}`, `docs/host-setup.md`, `rust/plangraph-cli/src/host_setup/host.rs`, `changelog.d/AUTOOS-OUT-S6-INSTALLER-2.md`.
+Each path has one owning slice. The one exception: slices B, C and D each add their `mod` line and registry rows to `host_setup/mod.rs` of slice A, because a Rust module is declared in its parent. For the same reason slice A's three docs-map rules list all five documentation pages, of which a change needs one, so a later slice changes only its own page.
 
-Write set of C (9): `host_setup/{mod.rs,repos.rs,config.rs,release.rs,card.rs}`, `tests/{host_setup_fleet.rs,host_setup_support/mod.rs}`, `docs/host-setup.md`, `changelog.d/AUTOOS-OUT-S6-INSTALLER-3.md`.
+Write set of A (20): `rust/plangraph-cli/src/{main.rs,lib.rs,runner/mod.rs,host_setup/mod.rs,host_setup/site.rs,host_setup/host.rs,host_setup/system.rs,host_setup/disk.rs}`, `rust/plangraph-cli/tests/{host_setup.rs,host_setup_support/mod.rs,cli.rs}`, `capabilities.toml`, `docs/host-setup.md`, `docs/keeper-operations.md` (mapped to `main.rs`), `docs-map.d/e9638934bc65106138a4b0566ffc4c60325dca14ca775f8f97ecd80a4bb381f6.map` (source rule), `docs-map.d/37f402d3c7c81340bac77cd62ff09735dad8780d3af58e40c793b85ff7e1ec0b.map` (test rule), `docs-map.d/db2e9c6982d98929add50fcd587b8d9fdd6df49c89cb1203f6a647a61937a4c2.map` (test support rule), `tools/new_code_decisions_index.txt`, `CONTRIBUTING.md` (mapped to the index), `changelog.d/AUTOOS-OUT-S6-INSTALLER.md`.
 
-Write set of D (12): `deploy/host-setup.ps1`, `deploy/host-setup.sh`, `rust/plangraph-cli/tests/{host_setup_shell.rs,host_setup_windows.rs}`, `rust/plangraph-cli/src/ci_select/rust-inputs.txt`, `docs/ci-gate.md`, `tools/new_code_allowlist.txt` (one line with D-7489 for the shell file), `CONTRIBUTING.md`, `.gitattributes` (`deploy/host-setup.sh text eol=lf`), `docs/host-setup.md`, `docs-map.d/4de8d8ffc3fb870f84dedbaf283c761d82185e6a8db440509becdee0568f6de7.map`, `changelog.d/AUTOOS-OUT-S6-INSTALLER-4.md`.
+Files of B (9): `rust/plangraph-cli/src/{host_setup/tools.rs,host_setup/network.rs,host_setup/signin.rs,runner/download.rs}`, `rust/plangraph-cli/tests/{host_setup_user.rs,host_setup_network.rs}`, `docs/host-setup-user.md`, `changelog.d/AUTOOS-OUT-S6-INSTALLER-2.md`, and the lines in `host_setup/mod.rs`.
 
-Write set of E (7): `skills/host-setup/SKILL.md`, `skills/host-setup/references/{windows.md,linux.md,register.md}`, `deploy/README.md`, `docs/host-classes.md` (mapped to the skill), `changelog.d/AUTOOS-OUT-S6-INSTALLER-5.md`.
+Files of C (6): `rust/plangraph-cli/src/host_setup/{repos.rs,config.rs}`, `rust/plangraph-cli/tests/host_setup_repos.rs`, `docs/host-setup-repos.md`, `changelog.d/AUTOOS-OUT-S6-INSTALLER-3.md`, and the lines in `host_setup/mod.rs`.
+
+Files of D (6): `rust/plangraph-cli/src/host_setup/{release.rs,card.rs}`, `rust/plangraph-cli/tests/host_setup_fleet.rs`, `docs/host-setup-fleet.md`, `changelog.d/AUTOOS-OUT-S6-INSTALLER-4.md`, and the lines in `host_setup/mod.rs`.
+
+Write set of E (12): `deploy/host-setup.ps1`, `deploy/host-setup.sh`, `rust/plangraph-cli/tests/{host_setup_shell.rs,host_setup_windows.rs}`, `rust/plangraph-cli/src/ci_select/rust-inputs.txt`, `docs/ci-gate.md`, `tools/new_code_allowlist.txt` (one line with D-7489 for the shell file), `docs/contributing/HOST-SETUP.md` (covers the `CONTRIBUTING.md` rule of the allowlist), `.gitattributes` (`deploy/host-setup.sh text eol=lf`), `docs/host-setup-scripts.md`, one docs-map fragment for `deploy/host-setup.*`, `changelog.d/AUTOOS-OUT-S6-INSTALLER-5.md`.
+
+Write set of F (7): `skills/host-setup/SKILL.md`, `skills/host-setup/references/{windows.md,linux.md,register.md}`, `deploy/README.md`, `docs/host-classes.md` (mapped to the skill), `changelog.d/AUTOOS-OUT-S6-INSTALLER-6.md`.
 
 ## Tests
 
@@ -224,67 +267,57 @@ No test reaches a live host, a network or a package manager. Every X row fails a
 
 - X1. E1, changed. cargo target cli::host_setup_validates_invocation. Asserts B1's observable result. File `rust/plangraph-cli/tests/cli.rs`.
 - X2. E2, changed. cargo target host_setup::apply_is_check_first_and_repeatable. Asserts B2's observable result. Fake apt, dpkg-query and loginctl.
-- X3. E2, changed. cargo target host_setup::failed_step_stops_the_run. Asserts B2's observable result. Fake host fails one command.
+- X3. E2, changed. cargo target host_setup::failed_step_and_unmet_need_stop_only_what_depends. Asserts B2's observable result. A failed command, `--only` with a done and a missing need, log lines after each.
 - X4. E2, changed. cargo target host_setup::priority_and_limits_come_first. Asserts B3's observable result.
-- X5. E2, changed. cargo target host_setup::disk_format_needs_typed_yes. Asserts B4's observable result. Fake blkid, lsblk, mkfs, mount and terminal.
-- X6. E2, changed. cargo target host_setup::vendor_installer_needs_consent_and_https. Asserts B5's observable result. Fake download.
-- X7. E3, changed. cargo target host_setup_user::sign_ins_wait_for_the_owner. Asserts B6's observable result. Fake tailscale, gh, codex, claude, opencode.
+- X5. E2, changed. cargo target host_setup::disk_format_needs_typed_yes_and_survives_interruption. Asserts B4's observable result. Fake blkid, lsblk, mkfs, mount and terminal; an interrupted image and a second run.
+- X6. E3, changed. cargo target host_setup_user::download_rule_bounds_every_hop. Asserts B5's observable result. A local listener below the real function: refused scheme, redirect to a refused URL, oversize body, stalled body, temporary file removed.
+- X7. E3, changed. cargo target host_setup_user::sign_ins_wait_for_the_owner. Asserts B6's observable result. Fake tailscale, gh, codex, claude, opencode; shared without trust; signed in but no credential helper.
 - X8. E3, changed. cargo target host_setup_user::secrets_never_reach_arguments_or_log. Asserts B6's observable result.
-- X9. E3, changed. cargo target host_setup_user::tools_are_installed_at_the_pins_in_low_priority. Asserts B7's observable result. Fake rustup, npm, uv, cargo.
-- X10. E3, changed. cargo target host_setup_network::ssh_is_key_only_before_first_start. Asserts B8's observable result. Fake apt, sshd, ufw, systemctl.
+- X9. E3, changed. cargo target host_setup_user::tools_are_installed_at_the_pins. Asserts B7's observable result. Fake rustup, npm; no consent, no vendor fetch.
+- X10. E3, changed. cargo target host_setup_network::ssh_waits_for_firewall_consent_and_is_key_only. Asserts B8's observable result. Fake apt, sshd, ufw, systemctl.
 - X11. E3, changed. cargo target host_setup_network::packet_rules_drop_on_eth0_once. Asserts B9's observable result. Fake ufw, ping, tailscale.
-- X12. E4, changed. cargo target host_setup_fleet::local_changes_are_saved_before_fast_forward. Asserts B10's observable result. Real git in a temporary repository.
-- X13. E4, changed. cargo target host_setup_fleet::config_waits_for_controller_files. Asserts B11's observable result.
+- X12. E4, changed. cargo target host_setup_repos::local_changes_are_saved_before_the_branch_moves. Asserts B10's observable result. Real git in a temporary repository: dirty, untracked, a diverged default branch, interruption after the ref and during the move.
+- X13. E4, changed. cargo target host_setup_repos::config_waits_for_controller_files_and_keeps_placement. Asserts B11's observable result.
 - X14. E4, changed. cargo target host_setup_fleet::card_prints_closed_registry_entry. Asserts B12's observable result.
-- X15. E4, changed. cargo target host_setup_fleet::release_units_guard_hooks_and_readiness. Asserts B13's observable result. Fake host-sync, systemctl, install_hooks and readiness.
+- X15. E4, changed. cargo target host_setup_fleet::release_units_guard_hooks_and_readiness. Asserts B13's observable result. Fake host-sync, systemctl, install_hooks and readiness, including its arguments under `check`.
 - X16. E5, changed. cargo target host_setup_shell::creates_the_user_once_and_asks_for_a_restart. Asserts B14's observable result. Fake id, useradd.
-- X17. E5, changed. cargo target host_setup_shell::builds_in_low_priority_and_hands_over. Asserts B15's observable result. Fake sudo, apt-get, git, rustup, cargo, nice.
+- X17. E5, changed. cargo target host_setup_shell::root_builds_its_own_copy_and_hands_over. Asserts B15's observable result. Fake apt-get, git, curl, rustup, cargo, nice, runuser; a start without root.
 - X18. E5, changed. cargo target host_setup_shell::two_scripts_stay_within_400_lines. Asserts B15's observable result.
 - X19. E6, changed. cargo target host_setup_windows::check_and_plan_change_nothing. Asserts B16's observable result.
-- X20. E6, changed. cargo target host_setup_windows::one_elevation_runs_the_checked_bytes. Asserts B16's observable result. Fake Start-Process; the test decodes and runs the command, once unchanged and once after altering the file.
-- X21. E6, changed. cargo target host_setup_windows::admin_steps_are_check_first. Asserts B17's observable result.
-- X22. E6, changed. cargo target host_setup_windows::disk_format_needs_typed_phrase. Asserts B17's observable result.
-- X23. E6, changed. cargo target host_setup_windows::restart_needs_yes_and_resume_stays_unelevated. Asserts B18's observable result.
-- X24. E6, changed. cargo target host_setup_windows::resume_installs_the_distribution_and_runs_the_shell. Asserts B18's observable result.
+- X20. E6, changed. cargo target host_setup_windows::one_elevation_runs_the_checked_bytes. Asserts B16's observable result. Fake Start-Process; the test decodes and runs the command, once unchanged and once after altering each file; `-NoProfile`, the full path, and a pre-made folder of another owner.
+- X21. E6, changed. cargo target host_setup_windows::admin_steps_compare_the_whole_state. Asserts B17's observable result. Tasks with a wrong principal, a missing trigger and a disabled state.
+- X22. E6, changed. cargo target host_setup_windows::disk_format_is_bound_to_the_disk_identity. Asserts B17's observable result. A same-size replacement under the same number, a disk without a serial number, interruption after initialization and after partitioning.
+- X23. E6, changed. cargo target host_setup_windows::restart_needs_yes_and_shared_is_never_restarted. Asserts B18's observable result.
+- X24. E6, changed. cargo target host_setup_windows::resume_installs_the_distribution_and_runs_the_protected_shell. Asserts B18's observable result. An existing distribution with wrong rights and one on C: of a shared computer.
+- X25. E4, changed. cargo target host_setup_repos::binaries_and_python_build_niced_once. Asserts B20's observable result. Fake cargo and uv.
 
-The PowerShell tests run `pwsh`, else `powershell.exe`. A missing interpreter fails the test when `CI` is set and otherwise prints `skipped: no PowerShell` (Q7). The current Windows CI job does not run `plangraph-cli` tests, so these run on the Linux job; the real Windows 5.1 behaviour is proven by B19. The writer of slice D needs an interpreter for the failing-first run.
+The PowerShell tests run `pwsh`, else `powershell.exe`. The current Windows CI job does not run `plangraph-cli` tests, so these run on the Linux job; the real Windows 5.1 behaviour is proven by B19. The writer of slice E needs an interpreter for the failing-first run.
 
 ## Non-goals
 
-Native Windows fleet work, a Windows SSH server, Windows Tailscale, Git for Windows, minting tokens, changing the controller's registry, opening the host, niceness per run (item HOST-RESOURCE-LIMITS), an installer for `agy` or `muse`, automatic undo, and changes to `deploy/bootstrap.*` or `.github/`.
+Native Windows fleet work, minting tokens, changing the controller's registry, opening the host, niceness per run (item HOST-RESOURCE-LIMITS), automatic undo, isolating the fleet user from the Windows owner under WSL, and changes to `deploy/bootstrap.*` or `.github/`.
 
 ## Acceptance
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | An unknown verb, step or flag, apply without --yes and a root step without root exit 2 and write nothing. | X1 |
-| B2 | E2 | A first apply changes each missing step once and verifies it; a second changes nothing; each step has one log line; plan and check write nothing; a failed step stops the run with exit 2. | X2 X3 |
+| B1 | E1 | An unknown verb, step or flag, a call without --host, apply without --yes and a root step without root exit 2 and write nothing. | X1 |
+| B2 | E2 | A first apply changes each missing step once and verifies it; a second changes nothing; apply logs one line per evaluated step; plan and check change no file; a failed step stops the run with exit 2; an unmet need waits and is not applied. | X2 X3 |
 | B3 | E2 | The umask line and slice weights are the first changes; the memory limit appears only on native Ubuntu. | X4 |
-| B4 | E2 | Only the new image of this run is formatted without asking; a device format needs the exact typed phrase; no terminal, a mounted device, the root device and a foreign image refuse. | X5 |
-| B5 | E2 | Without consent no vendor installer is fetched; HTTP and a redirect to HTTP are refused; size and time are bounded; temporary files are removed; nothing is piped to a shell. | X6 |
-| B6 | E3 | Signed-in services are skipped; without a terminal or the decision on other administrators the steps wait; no token or key value appears in an argument or the log. | X7 X8 |
-| B7 | E3 | Pinned versions are installed, builds run niced, an existing Codex config is untouched. | X9 |
-| B8 | E3 | The firewall and key-only settings exist before sshd first starts; it listens on the tailnet address only; without sign-in or trust the step waits. | X10 |
+| B4 | E2 | Only an image of this installer is formatted without asking, and an interrupted one is redone; a device format needs the exact typed phrase; no terminal, a mounted device, the root device and a foreign image refuse. | X5 |
+| B5 | E3 | A refused URL, first or redirected, is not followed; size and time are bounded; temporary files are removed. | X6 |
+| B6 | E3 | Signed-in services are skipped and the credential helper is repaired; without a terminal, or on a shared host without trust, the steps wait; no token or key value appears in an argument or the log. | X7 X8 |
+| B7 | E3 | Pinned versions are installed, an existing Codex config is untouched, and no vendor installer is fetched without consent. | X9 |
+| B8 | E3 | Without the firewall consent the ssh step waits; with it the firewall and key-only settings exist before sshd first starts and it listens on the tailnet address only. | X10 |
 | B9 | E3 | Under WSL with a controller LAN both drop rules stand at the named place once and accept-routes is on; elsewhere nothing changes. | X11 |
-| B10 | E4 | Dirty, untracked and local-commit content is on a verified saved branch before the fast-forward, and the report row names it. | X12 |
-| B11 | E4 | The config files are written with one PG_URL line, no mount or cache variable and the host closed; token steps wait and never read a token; --opened opens only the local file. | X13 |
+| B10 | E4 | Dirty, untracked and local-commit content is on a verified saved ref before the default branch moves to the fetched tip, also when diverged and after an interruption, and the report names it. | X12 |
+| B11 | E4 | The config files are written with one PG_URL line and no mount or cache variable; a new host is closed and an open one stays open; token steps wait and never read a token. | X13 |
+| B20 | E4 | Missing binaries and the Python environment are built niced once. | X25 |
 | B12 | E4 | card prints the host card and a registry entry with remote_placement false and no secret. | X14 |
-| B13 | E4 | Release, units, guard, spawnd, hooks and readiness run in order; a readiness miss fails the run. | X15 |
+| B13 | E4 | Release, units, guard, spawnd, hooks and readiness run in order; check publishes no readiness record; a readiness miss fails the run. | X15 |
 | B14 | E5 | The user is created once without a password, wsl.conf names that user, the run exits 10 and the next run skips. | X16 |
-| B15 | E5 | The build runs niced and hands all flags to plangraph host-setup; sudo is used once; both script files together have at most 400 lines. | X17 X18 |
-| B16 | E6 | Check and plan change nothing without elevation; at most one elevation; a changed script is refused; values are validated; no secret is an argument. | X19 X20 |
-| B17 | E6 | Admin steps skip what is done, never restart, set Idle priority and an S4U boot task; a drive with a file system is never formatted; a raw disk needs the typed phrase; options run only when chosen. | X21 X22 |
-| B18 | E6 | A restart needs a typed yes; resume never elevates, keeps a .wslconfig backup, installs at the chosen location and repeats the shell after exit 10. | X23 X24 |
+| B15 | E5 | A start without root changes nothing; root builds niced from its own checkout, runs only its own binaries and hands all flags on; both script files together have at most 400 lines. | X17 X18 |
+| B16 | E6 | Check and plan change nothing without elevation; at most one profile-free elevation; a changed file or a foreign folder is refused; values are validated; no secret is an argument. | X19 X20 |
+| B17 | E6 | Admin steps compare the whole state, never restart, set Idle priority and an S4U boot task; a drive with a file system is never formatted; a raw disk is formatted only when its identity matches the consent, and partial work is finished. | X21 X22 |
+| B18 | E6 | A restart needs a typed yes and never happens on a shared computer; resume never elevates, keeps a .wslconfig backup, checks the distribution's folder and rights and runs only the protected files. | X23 X24 |
 | B19 | E6 | A real Windows computer and a real Ubuntu computer reach readiness with one admin prompt, survive a restart and stay usable while a run works. | judged: needs real hardware and the owner's GO / both logs end in readiness ok, priority reads Idle on Windows and the work disk is mounted after the restart / the two host logs and the receipt of one research run |
-
-## Open questions
-
-None holds dispatch; each has a default the writer follows.
-
-- Q1. The four PR #868 findings are not in this repository. Default: the slice A writer closes each in the PR as "the named code is not taken over"; if the orchestrator attaches the bodies, each that names a behaviour of this design becomes an assertion in X1 to X6.
-- Q2. Is D-7489 recorded as an operator decision? Default: yes, as the brief states; slice A adds `D-7489 | OPERATOR` and the review checks it against the ledger.
-- Q3. Work disk on Windows: loop image inside the distribution, or the guide's separate disk file? Default: loop image (no admin step after the restart). Other: add the disk file to the elevated part, which needs about 25 more lines in the PowerShell file.
-- Q4. Should an existing Windows partition with a file system be offered for formatting after a typed yes? Default: no, the drive is used as it is.
-- Q5. Git for Windows too? Default: no, all work runs in Ubuntu.
-- Q6. `agy` and `muse`? Default: hand steps until an installer is recorded.
-- Q7. PowerShell tests without an interpreter outside CI: skip with a message (default) or fail?

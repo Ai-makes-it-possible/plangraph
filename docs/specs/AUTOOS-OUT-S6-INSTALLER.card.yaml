@@ -8,25 +8,14 @@
   ],
   "cards": {
     "AUTOOS-OUT-S6-INSTALLER": {
-      "outcome": "One script, one question block and one admin prompt bring a new Windows or Ubuntu computer to a ready host that stays usable while it works.",
+      "outcome": "Slice A: the plangraph host-setup command with its step contract, log and saved values brings the low priority, package, work disk and linger steps to the wanted state, check first.",
       "read_set": [
         "rust/plangraph-cli/src/runner/steps.rs",
-        "rust/plangraph-cli/src/runner/download.rs",
-        "rust/plangraph-cli/src/setup.rs",
         "rust/plangraph-cli/src/atomic.rs",
-        "rust/plangraph-cli/src/host_sync.rs",
-        "rust/plangraph-cli/src/env.rs",
         "rust/worker-core/src/host_command.rs",
         "rust/worker-core/src/wsl.rs",
-        "rust/worker-core/src/host_projection_cli.rs",
         "rust/pg-policy/src/lib.rs",
-        "tools/hooks/install_hooks.sh",
-        "deploy/manifest.toml",
-        "deploy/bootstrap.sh",
-        "rust-toolchain.toml",
-        "docs/schemas/hosts.schema.json",
-        "docs/schemas/examples/hosts.example.json",
-        "examples/site.toml.example"
+        "skills/host-setup/references/linux.md"
       ],
       "write_set": [
         "rust/plangraph-cli/src/main.rs",
@@ -44,45 +33,15 @@
         "docs/host-setup.md",
         "docs/keeper-operations.md",
         "docs-map.d/e9638934bc65106138a4b0566ffc4c60325dca14ca775f8f97ecd80a4bb381f6.map",
-        "docs-map.d/903aef958ab3b7470ac6f53ad8a4fab358914bd196f5c82264dc6d9acb992a3e.map",
+        "docs-map.d/37f402d3c7c81340bac77cd62ff09735dad8780d3af58e40c793b85ff7e1ec0b.map",
         "docs-map.d/db2e9c6982d98929add50fcd587b8d9fdd6df49c89cb1203f6a647a61937a4c2.map",
         "tools/new_code_decisions_index.txt",
         "CONTRIBUTING.md",
-        "changelog.d/AUTOOS-OUT-S6-INSTALLER.md",
-        "rust/plangraph-cli/src/host_setup/tools.rs",
-        "rust/plangraph-cli/src/host_setup/network.rs",
-        "rust/plangraph-cli/src/host_setup/signin.rs",
-        "rust/plangraph-cli/tests/host_setup_user.rs",
-        "rust/plangraph-cli/tests/host_setup_network.rs",
-        "changelog.d/AUTOOS-OUT-S6-INSTALLER-2.md",
-        "rust/plangraph-cli/src/host_setup/repos.rs",
-        "rust/plangraph-cli/src/host_setup/config.rs",
-        "rust/plangraph-cli/src/host_setup/release.rs",
-        "rust/plangraph-cli/src/host_setup/card.rs",
-        "rust/plangraph-cli/tests/host_setup_fleet.rs",
-        "changelog.d/AUTOOS-OUT-S6-INSTALLER-3.md",
-        "deploy/host-setup.ps1",
-        "deploy/host-setup.sh",
-        "rust/plangraph-cli/tests/host_setup_shell.rs",
-        "rust/plangraph-cli/tests/host_setup_windows.rs",
-        "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
-        "docs/ci-gate.md",
-        "tools/new_code_allowlist.txt",
-        ".gitattributes",
-        "docs-map.d/4de8d8ffc3fb870f84dedbaf283c761d82185e6a8db440509becdee0568f6de7.map",
-        "changelog.d/AUTOOS-OUT-S6-INSTALLER-4.md",
-        "skills/host-setup/SKILL.md",
-        "skills/host-setup/references/windows.md",
-        "skills/host-setup/references/linux.md",
-        "skills/host-setup/references/register.md",
-        "deploy/README.md",
-        "docs/host-classes.md",
-        "changelog.d/AUTOOS-OUT-S6-INSTALLER-5.md"
+        "changelog.d/AUTOOS-OUT-S6-INSTALLER.md"
       ],
       "exports": [
-        "plangraph host-setup plan|check|apply|card",
-        "deploy/host-setup.ps1",
-        "deploy/host-setup.sh"
+        "rust/plangraph-cli/src/host_setup/mod.rs:run",
+        "rust/plangraph-cli/src/host_setup/host.rs:Host"
       ],
       "forbid_paths": [
         ".github/",
@@ -93,14 +52,14 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_setup --test host_setup_user --test host_setup_network --test host_setup_fleet --test host_setup_shell --test host_setup_windows --test cli",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test cli --test host_setup",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test setup_contract",
       "window_class": "256k",
       "risk_tags": [
         "public-contract",
-        "live-step",
-        "secrets"
+        "live-step"
       ],
-      "estimate_tokens": 450000
+      "estimate_tokens": 120000
     }
   }
 }
