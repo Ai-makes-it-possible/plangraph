@@ -40,6 +40,7 @@ fn a_log_setting_cannot_make_a_young_commit_look_old() {
         &f.work,
         &["config", "gpg.program", program.to_str().unwrap()],
     );
+    git(&f.work, &["config", "gpg.format", "openpgp"]);
     git(&f.work, &["config", "user.signingkey", "fixture"]);
     git(&f.work, &["commit", "--amend", "--no-edit", "-q", "-S"]);
     git(
@@ -58,6 +59,93 @@ fn a_log_setting_cannot_make_a_young_commit_look_old() {
     assert_eq!(code, 0, "{text}");
     assert!(has(&f, "signed") && !has(&f, "old"), "{text}");
     assert!(text.contains("younger than 72 hours"), "{text}");
+}
+
+#[test]
+fn a_replacement_ref_cannot_put_a_branch_inside_main() {
+    let f = finished(&["other"]);
+    let wip = f.aged("wip", "main", "w.txt");
+    // Stand in for the tip of main a commit that names the unfinished branch as a parent.
+    git(&f.work, &["checkout", "-q", "main"]);
+    let tip = git(&f.work, &["rev-parse", "main"]);
+    let fake = git(
+        &f.work,
+        &[
+            "commit-tree",
+            "main^{tree}",
+            "-p",
+            "main^1",
+            "-p",
+            &wip,
+            "-m",
+            "x",
+        ],
+    );
+    git(&f.work, &["replace", &tip, &fake]);
+    git(&f.work, &["merge-base", "--is-ancestor", &wip, "main"]);
+    f.hook_on(true);
+    let (code, text) = f.cleanup(&["--apply"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(has(&f, "wip") && !has(&f, "other"), "{text}");
+}
+
+#[test]
+fn a_sha256_repository_is_refused_before_anything_is_listed() {
+    let f = Fixture::new();
+    let root = f.root.path().canonicalize().unwrap();
+    let bare = root.join("sha256/fixture/origin.git");
+    let work = root.join("sha256-work");
+    fs::create_dir_all(&bare).unwrap();
+    git(&bare, &["init", "-q", "--bare", "--object-format=sha256"]);
+    git(
+        &root,
+        &[
+            "clone",
+            "-q",
+            bare.to_str().unwrap(),
+            work.to_str().unwrap(),
+        ],
+    );
+    let out = f.cli(&[
+        "lane-cleanup",
+        "--repo",
+        work.to_str().unwrap(),
+        "--state",
+        f.state.to_str().unwrap(),
+        "--gh-repo",
+        "fixture/origin",
+        "--gh-host",
+        "local",
+    ]);
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(text.contains("sha256 object format"), "{text}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+}
+
+#[test]
+fn a_failed_save_after_a_delete_never_hides_the_deletion() {
+    for (saved, journal) in [("state/lane-attempts.json", false), ("cleanup", true)] {
+        let f = finished(&["a"]);
+        let target = if journal {
+            f.root.path().join(".local/state/plangraph/cleanup.ndjson")
+        } else {
+            f.state.join("lane-attempts.json")
+        };
+        let target = target.to_str().unwrap();
+        // The remote has deleted the branch by now: the file the run writes next cannot be written.
+        let bare = f.work.parent().unwrap().join("fixture/origin.git");
+        write_script(
+            &bare.join("hooks"),
+            "post-receive",
+            &format!("#!/bin/sh\nrm -f '{target}'\nmkdir -p '{target}'\n"),
+        );
+        f.hook_on(true);
+        let (code, text) = f.cleanup(&["--apply"]);
+        assert_eq!(code, 2, "{saved}: {text}");
+        assert!(!has(&f, "a"), "{saved}: {text}");
+        assert!(text.contains("merged deleted restore="), "{saved}: {text}");
+    }
 }
 
 #[test]
@@ -186,8 +274,6 @@ fn hook(f: &Fixture, gate: Option<&str>) -> (bool, String) {
     if let Some(script) = gate {
         write_script(&bin, "plangraph", &format!("#!/bin/sh\n{script}\n"));
     }
-    let record = f.root.path().join("record.tsv");
-    fs::write(&record, "").unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/hooks/pre-push");
     let mut child = Command::new("python3")
         .arg(script)
@@ -197,7 +283,6 @@ fn hook(f: &Fixture, gate: Option<&str>) -> (bool, String) {
         .env("HOME", f.root.path())
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("PLANGRAPH_STATE_DIR", f.root.path().join("hook-state"))
-        .env("PLANGRAPH_LANE_DELETE_RECORD", &record)
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .stdout(Stdio::piped())
@@ -226,21 +311,26 @@ fn the_hook_allows_only_a_successful_literal_true() {
     let f = Fixture::new();
     let (allowed, text) = hook(&f, Some("echo true"));
     assert!(allowed, "{text}");
+    let journal = f.root.path().join("hook-state/pre-push-refusals.jsonl");
     for gate in [
-        "echo true; exit 1",
-        "echo true; kill -9 $$",
-        "exit 2",
-        "echo",
+        Some("echo true; exit 1"),
+        Some("echo true; kill -9 $$"),
+        Some("exit 2"),
+        Some("echo"),
+        Some("echo false"),
+        Some("echo 1"),
+        Some("echo '\"true\"'"),
+        Some("echo '{}'"),
+        None,
     ] {
-        let (allowed, text) = hook(&f, Some(gate));
-        assert!(!allowed, "{gate}: {text}");
-    }
-    for gate in [Some("echo false"), None] {
+        let _ = fs::remove_file(&journal);
         let (allowed, text) = hook(&f, gate);
         assert!(!allowed, "{gate:?}: {text}");
         assert_eq!(
             text, "pre-push: refused delete of refs/heads/x\n",
             "{gate:?}"
         );
+        let recorded = fs::read_to_string(&journal).unwrap();
+        assert!(recorded.contains("refused delete"), "{gate:?}: {recorded}");
     }
 }

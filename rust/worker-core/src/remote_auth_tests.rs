@@ -17,14 +17,11 @@ fn isolated(command: &mut Command, home: &Path, global: &Path) {
     ] {
         command.env_remove(name);
     }
-    command
-        .env("HOME", home)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_GLOBAL", global)
-        .env("GIT_CONFIG_NOSYSTEM", "1");
+    crate::git_test_support::configure(command, home);
+    command.env("GIT_CONFIG_GLOBAL", global);
 }
 
-fn fill(auth: &RemoteAuth, path: &str) -> Output {
+fn fill(auth: &RemoteAuth, host: &str, path: &str) -> Output {
     let repo = tempfile::tempdir().unwrap();
     let mut command = git_command(repo.path(), Some(auth));
     command.args(["credential", "fill"]);
@@ -38,7 +35,7 @@ fn fill(auth: &RemoteAuth, path: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let request = format!("protocol=https\nhost=forge.invalid\npath={path}\n\n");
+    let request = format!("protocol=https\nhost={host}\npath={path}\n\n");
     child
         .stdin
         .take()
@@ -52,14 +49,29 @@ fn fill(auth: &RemoteAuth, path: &str) -> Output {
 fn the_helper_answers_for_the_one_address_only() {
     let address = TokenAddress::parse("https://forge.invalid/owner/name.git").unwrap();
     let auth = RemoteAuth::new(VALUE.into(), address);
-    let own = String::from_utf8_lossy(&fill(&auth, "owner/name.git").stdout).into_owned();
+    let asked = |host: &str, path: &str| fill(&auth, host, path);
+    let own =
+        String::from_utf8_lossy(&asked("forge.invalid", "owner/name.git").stdout).into_owned();
     assert!(own.contains("username=x-access-token"), "{own}");
     assert!(own.contains(&format!("password={VALUE}")), "{own}");
     for other in ["owner/other.git", "owner/name", "other/name.git"] {
-        let out = fill(&auth, other);
+        let out = asked("forge.invalid", other);
         let text = format!("{out:?}");
         assert!(!text.contains(VALUE), "{other}: {text}");
     }
+}
+
+#[test]
+fn the_default_port_is_no_part_of_an_address() {
+    let address = TokenAddress::parse("https://Forge.invalid:443/owner/name.git").unwrap();
+    assert_eq!(address.host(), "Forge.invalid");
+    let auth = RemoteAuth::new(VALUE.into(), address);
+    for host in ["Forge.invalid:443", "Forge.invalid"] {
+        let out = String::from_utf8_lossy(&fill(&auth, host, "owner/name.git").stdout).into_owned();
+        assert!(out.contains(&format!("password={VALUE}")), "{host}: {out}");
+    }
+    let other = fill(&auth, "Forge.invalid:8443", "owner/name.git");
+    assert!(!format!("{other:?}").contains(VALUE), "{other:?}");
 }
 
 #[test]

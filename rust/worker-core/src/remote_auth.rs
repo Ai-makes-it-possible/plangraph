@@ -16,7 +16,8 @@ pub struct TokenAddress {
 impl TokenAddress {
     /// `None` unless `url` is https, without credentials or escapes, naming an owner and a name.
     pub fn parse(url: &str) -> Option<Self> {
-        let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+        let (authority, path) = url.strip_prefix("https://")?.split_once('/')?;
+        let host = authority.strip_suffix(":443").unwrap_or(authority);
         let clean = !url.contains(['@', '?', '#', '%', '\\', ' ', '"', '=']);
         let two = path.split('/').count() == 2 && path.split('/').all(|part| !part.is_empty());
         (clean && two && !host.is_empty()).then(|| Self {
@@ -43,7 +44,7 @@ impl TokenAddress {
 }
 
 // Git asks with `key=value` lines; anything but the one address gets no answer.
-const HELPER: &str = r#"!f() { test "$1" = get || return 0; p=; h=; q=; while IFS= read -r line; do case "$line" in '') break ;; protocol=*) p=${line#protocol=} ;; host=*) h=${line#host=} ;; path=*) q=${line#path=} ;; esac; done; if test "$p" = "$PLANGRAPH_APP_PROTOCOL" && test "$h" = "$PLANGRAPH_APP_HOST" && test "$q" = "$PLANGRAPH_APP_PATH"; then printf 'username=x-access-token\npassword=%s\n' "$PLANGRAPH_APP_TOKEN"; fi; }; f"#;
+const HELPER: &str = r#"!f() { test "$1" = get || return 0; p=; h=; q=; while IFS= read -r line; do case "$line" in '') break ;; protocol=*) p=${line#protocol=} ;; host=*) h=${line#host=}; h=${h%:443} ;; path=*) q=${line#path=} ;; esac; done; if test "$p" = "$PLANGRAPH_APP_PROTOCOL" && test "$h" = "$PLANGRAPH_APP_HOST" && test "$q" = "$PLANGRAPH_APP_PATH"; then printf 'username=x-access-token\npassword=%s\n' "$PLANGRAPH_APP_TOKEN"; fi; }; f"#;
 
 #[derive(Clone)]
 pub struct RemoteAuth {

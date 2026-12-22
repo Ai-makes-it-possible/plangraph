@@ -45,7 +45,10 @@ per run (forks' pull requests left out); when it fails, every branch that needs 
 pull requests are read page by page to the end; a read that does not finish, for the run or for one
 branch right before its push, stops the run. The proofs read Git in a fixed form
 (`--no-replace-objects`, `log.showSignature=false`, the commit date from the raw commit object); a
-value that does not parse keeps the branch. The run ends with one
+value that does not parse keeps the branch. A repository whose object format is not sha1 is refused
+before anything is listed. A confirmed deletion is printed with its restore file before the retry
+order is saved; when that save or the cleanup journal fails, the run ends with exit 2. The run ends
+with one
 `reconcile heads=… eligible=… protected=… deleted=… absent=… moved=… refused=…
 stale_report_only=… deferred=… remaining=…` line.
 
@@ -113,7 +116,13 @@ not install it) until the dry run was read. The operator, in this order:
 5. runs `plangraph lane-cleanup ...` without `--apply` and reads the dry run;
 6. runs it once with `--apply` and keeps its `reconcile` line and
    `git ls-remote --heads origin | wc -l` as the first-run evidence;
-7. only then runs `systemctl --user enable --now pg-lane-cleanup.timer` and records
+7. installs the two unit files, which the deploy manifest leaves out on purpose until the App exists:
+   ```sh
+   cp deploy/systemd/pg-lane-cleanup.service ~/.config/systemd/user/
+   cp deploy/systemd/pg-lane-cleanup.timer ~/.config/systemd/user/
+   systemctl --user daemon-reload
+   ```
+8. only then runs `systemctl --user enable --now pg-lane-cleanup.timer` and records
    `systemctl --user list-timers pg-lane-cleanup.timer` as the activation evidence.
 
 Before the push the program itself checks that the branch may be deleted at all, that the remote
@@ -129,8 +138,12 @@ Each delete first pins the commit as `refs/plangraph/restore/<sha>` and syncs a 
 `<state>/sweep/<ts>.tsv` (repo, `-`, ref, sha). Restore: `git push <remote> refs/plangraph/restore/<sha>:refs/heads/<name>`.
 The push uses `--force-with-lease=<ref>:<sha>`. Outcomes: deleted and absent are done; moved
 (the remote advanced) is kept and re-evaluated on the next run; refused (hook, ruleset, network) exits 3,
-so a strict settlement step fails and resumes. Its held refs are retried only by running the settlement
-again: the daily run keeps them. Holds: `land` publishes a hold (`refs/heads/<ref>` and the epoch seconds) for every part's lane ref
+so a strict settlement step fails and resumes. A sweep takes a held ref only once its hold is over.
+Settlement runs its own sweep while its holds still stand (that sweep keeps them as
+`held-for-settlement`) and releases them afterwards, so the next daily run deletes them. To delete
+them at once, run the sweep by hand after the settlement, with the settlement's `--state`:
+`plangraph lane-cleanup --repo DIR --state DIR --gh-repo OWNER/NAME --remote REMOTE --claims-reader CMD
+--refs refs/heads/lane/NAME:SHA --apply`. Holds: `land` publishes a hold (`refs/heads/<ref>` and the epoch seconds) for every part's lane ref
 before the merge (`tools/merge_batch_plan.py::hold_lane_refs`, under a file lock), so no ref is eligible
 for the daily run before writer-stop can use its hosted ref. Settlement releases the holds after the
 lane cleanup ran with recorded writer-stop evidence (`release_lane_refs`); a hold that is never released

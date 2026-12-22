@@ -27,6 +27,8 @@ pub const PIN_PREFIX: &str = "refs/plangraph/restore/";
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Deleted,
+    /// The remote deleted the ref and the cleanup journal could not record it.
+    Unjournaled(String),
     /// The remote has no such ref any more: nothing to do, nothing to retry.
     Absent,
     /// The remote ref points at another SHA: kept, the next run re-evaluates it.
@@ -286,7 +288,7 @@ pub fn delete_as(
     authorize(repo, remote, reference, sha, &record_file)
         .map_err(|why| io::Error::other(format!("delete refused: {why}")))?;
     let lease = format!("--force-with-lease={reference}:{sha}");
-    let mut refused = None;
+    let (mut refused, mut confirmed) = (None, false);
     let rule = if is_lane_ref(reference) {
         "remote-lane-ref"
     } else {
@@ -315,6 +317,7 @@ pub fn delete_as(
             }
             let out = host_command::capture(&mut push, Duration::from_secs(120))?;
             if out.status.success() {
+                confirmed = true;
                 return Ok(());
             }
             let text = String::from_utf8_lossy(&out.stderr)
@@ -323,8 +326,10 @@ pub fn delete_as(
             refused = Some(auth.map_or(text.clone(), |auth| auth.redact(&text)));
             Err(io::Error::other("Git refused lane deletion"))
         });
-    if removal.is_ok() {
-        return Ok(Outcome::Deleted);
+    match removal.as_ref() {
+        Ok(()) => return Ok(Outcome::Deleted),
+        Err(error) if confirmed => return Ok(Outcome::Unjournaled(error.to_string())),
+        Err(_) => {}
     }
     let Some(refused) = refused else {
         return removal.map(|()| Outcome::Deleted);
@@ -356,6 +361,7 @@ pub fn delete_or_err(
     }
     match delete(repo, &remote, reference, sha, record_file)? {
         Outcome::Moved(_) => Err(io::Error::other("remote branch moved: lease refused")),
+        Outcome::Unjournaled(error) => Err(io::Error::other(error)),
         Outcome::Deleted | Outcome::Absent => Ok(()),
     }
 }

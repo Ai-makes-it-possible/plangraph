@@ -424,11 +424,9 @@ def hook_checkout_status():
 
 
 def lane_delete_allowed(remote, remote_ref, remote_sha):
-    record = os.environ.get("PLANGRAPH_LANE_DELETE_RECORD", "")
     try:
-        rows = Path(record).read_text().splitlines()
-        return json.loads(subprocess.run(["plangraph", "lane-cleanup", "delete-gate", remote, remote_ref, remote_sha], check=True, capture_output=True, text=True, timeout=60).stdout)
-    except OSError:
+        return json.loads(subprocess.run(["plangraph", "lane-cleanup", "delete-gate", remote, remote_ref, remote_sha], check=True, capture_output=True, text=True, timeout=60).stdout) is True
+    except (OSError, ValueError, subprocess.SubprocessError):
         return False
 
 

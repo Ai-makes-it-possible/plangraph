@@ -63,11 +63,13 @@ impl Fixture {
             r#"#!/bin/sh
 d="$FAKE_GH_DIR"
 if [ -n "$PLANGRAPH_APP_TOKEN" ]; then echo gh >> "$d/token-leaks"; fi
+limit=30
+page() { awk -v n="$limit" '{ s = s $0 } END { c = split(s, row, /\},\{/); if (c <= n) { print s; exit } out = row[1]; for (i = 2; i <= n; i++) out = out "},{" row[i]; print out "}]" }' "$@"; }
 case "$1 $2" in
   "pr list")
     shift 2; mode=all; name=""; state=open
     while [ $# -gt 0 ]; do
-      case "$1" in --head) mode=head; name="$2"; shift ;; --base) mode=base; name="$2"; shift ;; --state) state="$2"; shift ;; esac
+      case "$1" in --head) mode=head; name="$2"; shift ;; --base) mode=base; name="$2"; shift ;; --state) state="$2"; shift ;; --limit) limit="$2"; shift ;; esac
       shift
     done
     safe="$(echo "$name" | tr / _)"
@@ -80,11 +82,11 @@ case "$1 $2" in
         case "$rows" in "["*"]") rows="${rows#?}"; rows="${rows%?}" ;; *) printf '%s\n' "$rows"; exit 0 ;; esac
         if [ -n "$rows" ]; then out="$out${out:+,}$rows"; fi
       done
-      printf '[%s]\n' "$out"
-    elif [ "$mode" = all ]; then cat "$d/pulls.json"; else
+      printf '[%s]\n' "$out" | page
+    elif [ "$mode" = all ]; then page "$d/pulls.json"; else
       if [ "$mode" = head ] && [ -f "$d/on-head-$safe" ]; then sh "$d/on-head-$safe" >&2; fi
       f="$d/$mode-$safe.json"
-      if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi
+      if [ -f "$f" ]; then page "$f"; else echo '[]'; fi
     fi ;;
   "pr view")
     printf '%s\n' "$@" > "$d/view-args"

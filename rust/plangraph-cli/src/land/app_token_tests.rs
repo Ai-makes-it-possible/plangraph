@@ -137,6 +137,20 @@ fn the_api_is_the_one_of_the_remotes_forge() {
 }
 
 #[test]
+fn a_remote_with_the_default_port_keeps_its_forges_api() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = key(dir.path(), "key.pem", true);
+    assert_eq!(
+        app_at(&path, "github.com:443").api,
+        "https://api.github.com"
+    );
+    assert_eq!(
+        app_at(&path, "forge.invalid:443").api,
+        "https://forge.invalid/api/v3"
+    );
+}
+
+#[test]
 fn the_app_token_is_rs256_backdated_and_at_most_nine_minutes() {
     let dir = tempfile::tempdir().unwrap();
     for traditional in [true, false] {

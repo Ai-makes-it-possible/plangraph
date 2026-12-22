@@ -115,20 +115,23 @@ fn a_token_is_never_asked_for_another_address_than_the_remotes() {
     write_key(&hosted.key, true);
     let user = format!("git{}", '@');
     for url in [
-        format!("{user}{}:fixture/origin", hosted.host),
+        format!("ssh://{user}{}/fixture/origin.git", hosted.host),
         hosted.url(&user),
     ] {
         hosted.urls(&url, &url);
-        let (out, text) = hosted.apply();
-        assert_eq!(out.status.code(), Some(2), "{text}");
-        assert!(hosted.api.requests().is_empty(), "{text}");
+        hosted.refused("must use https URLs");
     }
     // Two spellings of one repository are two addresses.
     hosted.urls(&hosted.url(""), hosted.url("").trim_end_matches(".git"));
     hosted.refused("must use https URLs");
     hosted.urls(&hosted.url(""), &hosted.url(""));
-    hosted.site("issuer = \"4711\"\napi_url = \"https://api.github.com\"");
+    let other = Api::serve(|_, _| (404, "{}".into()));
+    hosted.site(&format!(
+        "issuer = \"4711\"\napi_url = \"{}/api/v3\"",
+        other.url
+    ));
     hosted.refused("is not the API of the delete remote's host");
+    assert!(other.requests().is_empty());
 }
 
 #[test]
@@ -164,9 +167,14 @@ fn every_remote_git_call_carries_the_token_and_nothing_else_does() {
             "{operation}\n{calls}"
         );
     }
-    assert!(!parts
+    let remote_call = |args: &str| {
+        [" fetch --no", " ls-remote origin ", " push --recurse"]
+            .iter()
+            .any(|op| args.contains(op))
+    };
+    assert!(parts
         .iter()
-        .any(|(token, args)| *token == with_token && args.contains("worktree list")));
+        .all(|(token, args)| *token != with_token || remote_call(args)));
     let claims = fs::read_to_string(hosted.f.gh.join("claims-env")).unwrap();
     assert!(!claims.contains(TOKEN) && !claims.contains("PLANGRAPH_APP_TOKEN"));
     assert!(!hosted.f.gh.join("token-leaks").exists());

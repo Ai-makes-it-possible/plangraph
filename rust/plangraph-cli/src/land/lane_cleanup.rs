@@ -5,7 +5,7 @@
 use super::lane_guard::load_protection;
 use super::lane_order::Attempts;
 use super::lane_proof::{out, record_replacement, replacements, Class};
-use super::lane_remote::{land_app, refresh, remote_heads, token};
+use super::lane_remote::{land_app, refresh, remote_heads, require_sha1, token};
 use super::lane_scope::Scope;
 use super::{lane_gate, lane_probe};
 use crate::site::config::SiteConfig;
@@ -181,6 +181,7 @@ fn sweep(args: &[String]) -> Result<i32, String> {
     let policy = pg_worker_core::cleanup_policy::Policy::load().map_err(|e| e.to_string())?;
     // Main, the open-PR evidence and the push destination must be one verified repository.
     lane_repo::verify(&cfg.repo, &cfg.remote, &cfg.gh_host, &cfg.gh_repo)?;
+    require_sha1(&cfg.repo)?;
     let destination = lane_repo::destination(&cfg.repo, &cfg.remote)?;
     if policy.protects_repo(&cfg.repo).map_err(|e| e.to_string())?
         || policy.protects_remote(&destination)
@@ -318,14 +319,18 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         };
         match result {
             Ok(Outcome::Deleted) => {
-                attempts.gone(reference)?;
                 tally.deleted += 1;
                 line(&format!("deleted restore={}", file.display()), &why);
+                attempts.gone(reference)?;
+            }
+            Ok(Outcome::Unjournaled(error)) => {
+                line(&format!("deleted restore={}", file.display()), &why);
+                return Err(format!("the cleanup journal was not written: {error}"));
             }
             Ok(Outcome::Absent) => {
-                attempts.gone(reference)?;
                 tally.absent += 1;
                 line("absent", &why);
+                attempts.gone(reference)?;
             }
             Ok(Outcome::Moved(now)) => {
                 tally.moved += 1;

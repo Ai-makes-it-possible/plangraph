@@ -130,9 +130,7 @@ pub(super) fn adds_nothing(repo: &Path, base: &str, other: &str) -> Result<bool,
 
 /// The old branch's whole delta is in the new branch or in main.
 pub(super) fn preserved_by(repo: &Path, main: &str, old: &str, new: &str) -> Result<bool, String> {
-    Ok(ok(repo, &["merge-base", "--is-ancestor", old, new])?
-        || adds_nothing(repo, new, old)?
-        || adds_nothing(repo, main, old)?)
+    Ok(inside(repo, old, new)? || adds_nothing(repo, new, old)? || adds_nothing(repo, main, old)?)
 }
 
 pub(super) fn stem(reference: &str) -> (&str, u32) {

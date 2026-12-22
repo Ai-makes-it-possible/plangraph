@@ -422,12 +422,13 @@ uses the Cargo-built CLI and a local forge response.
 
 ## Pre-push branch delete check
 
-A delete-only push needs a readable restore record named by `PLANGRAPH_LANE_DELETE_RECORD`;
-without one the hook refuses and starts nothing. With one, it asks
-`plangraph lane-cleanup delete-gate REMOTE REF SHA` and allows the delete only when that exits 0 and
-prints `true` (`rust/plangraph-cli/src/land/lane_gate.rs`). The gate allows a branch that
+For a delete-only push the hook asks `plangraph lane-cleanup delete-gate REMOTE REF SHA`
+(`rust/plangraph-cli/src/land/lane_gate.rs`) and allows the delete only when that exits 0 and replies
+the literal JSON `true`. Every failure of the gate process and every other reply refuse the push with
+the normal message, which the refusal journal records. Without a restore record named by
+`PLANGRAPH_LANE_DELETE_RECORD` the gate replies `false`. The gate allows a branch that
 [may be deleted](lane-lifetime.md#classes) and is not protected by the site config, on a remote
 marked `plangraph-lane-delete=app`, when the record holds that ref and SHA and
 `refs/plangraph/restore/<sha>` pins the commit. The hook calls `plangraph` from `PATH`; the delete
 door puts the directory of its own binary first and hands a relative `PLANGRAPH_SITE_CONFIG` on as an
-absolute path. A missing binary, a failing one and any other answer refuse the push.
+absolute path.

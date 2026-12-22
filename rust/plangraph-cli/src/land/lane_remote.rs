@@ -1,6 +1,7 @@
 //! The delete remote of one run: the land App that authenticates to it, and the fresh `main` and
 //! branch heads read from it.
 use super::app_token::{AppAuth, AppKey};
+use super::lane_proof::out;
 use crate::site::config::LandApp;
 use pg_worker_core::{
     lane_delete::{self, run_git_as},
@@ -25,6 +26,16 @@ pub(super) fn land_app(
 
 pub(super) fn token(app: &mut Option<AppAuth>) -> Result<Option<RemoteAuth>, String> {
     app.as_mut().map(AppAuth::token).transpose()
+}
+
+/// Object names are read as 40 hex digits: another format would list no branch at all.
+pub(super) fn require_sha1(repo: &Path) -> Result<(), String> {
+    match out(repo, &["rev-parse", "--show-object-format"])?.trim() {
+        "sha1" => Ok(()),
+        other => Err(format!(
+            "the repository uses the {other} object format and lane-cleanup supports only sha1"
+        )),
+    }
 }
 
 /// Fetch every branch, so that each head of this run is judged against objects held here.
