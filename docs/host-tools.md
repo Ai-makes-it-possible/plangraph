@@ -612,6 +612,10 @@ policy is queued for native recheck on its owning worker. Without a local
 owner, the finding links to a durable review request for manual dispatch.
 A green PR remains pending while the forge computes mergeability.
 
+`plangraph pull-requests` counts the same exact-head acceptances as the `pr.ready` check, but where the check stops
+on an unreadable record, the list skips and reports it. `oversight/timers.toml` lists `plangraph-pull-requests.timer`,
+so `timer.failed` and `timer.late` cover it.
+
 The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places

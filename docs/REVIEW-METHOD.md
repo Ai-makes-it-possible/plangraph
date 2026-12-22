@@ -212,6 +212,10 @@ only the diff from the last reviewed head to the new head. A stored pass counts 
 unchanged reviewed blobs, including after a main-only merge or a `.docs-map` union.
 Follow the [landing rules](../AGENTS.md#branches-and-landing) for review coverage.
 
+`plangraph pull-requests` reads the same stored records: an `approval-<head>.txt` that passes a head with one reviewer
+family outside the writers and at most 300 changed lines after the review counts as its review, and the HIGH and MED
+lines of stored seat answers give the number of open findings.
+
 ### Legacy train review receipts
 
 The retired train gate reviewed the combined range. Its passing review wrote
