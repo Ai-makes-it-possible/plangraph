@@ -1279,3 +1279,15 @@ path = "rust/plangraph-cli/tests/host_sync_rollout/false_alarm.rs"
 rule = "high-entropy"
 value_sha256 = "fc68713c752b31aedec4c2abd5c6dafd04012e357b2a4de0b00b5616c05652f2"
 why = "Public systemd journal MESSAGE_ID constants (job finished, unit failed) in a journalctl fixture"
+
+[[scrub.allow_value]]
+path = "rust/pg-policy/tests/python_ports/parity.rs"
+rule = "email"
+value_sha256 = "ff5838ced1b334988e943d344371ade555c7304f1c74acd4821623ed30d7adf9"
+why = "pytest decorator after an escaped newline in a synthetic Python fixture; not an address"
+
+[[scrub.allow_value]]
+path = "rust/pg-policy/tests/python_ports/parity.rs"
+rule = "email"
+value_sha256 = "971c75196b3a6a2339dc410a7610695caec49212762be24b7134c101fa8d5374"
+why = "pytest decorator after an escaped newline in a synthetic Python fixture; not an address"
