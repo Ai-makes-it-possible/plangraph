@@ -171,7 +171,7 @@ GitHub sign-in comes before the private clone (the operator completes the browse
 ```sh
 gh auth status || gh auth login --hostname github.com --git-protocol https --web
 gh auth setup-git
-[ -d ~/code/plangraph-data/.git ] || gh repo clone "$DATA_SLUG" ~/code/plangraph-data
+data="$HOME/code/${DATA_SLUG##*/}"; [ -d "$data/.git" ] || gh repo clone "$DATA_SLUG" "$data"
 ```
 
 `$WORK_ROOT` must be a mount with its own device number. Build admission refuses a folder on `/`
