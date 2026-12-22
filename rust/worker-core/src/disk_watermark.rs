@@ -167,7 +167,6 @@ pub(crate) fn record_sampled<'a>(
         let overlaps = roots
             .keys()
             .any(|other| other != path && other.starts_with(path));
-        let started = std::time::SystemTime::now();
         let cached = kept.iter().find(|row| {
             row.path == *path && row.device == Some(device) && !row.bytes_is_lower_bound
         });
@@ -177,12 +176,6 @@ pub(crate) fn record_sampled<'a>(
             .or_else(|| allocated(path, device, &roots, room).ok())
         {
             measured.insert(path.clone(), (device, bytes));
-            // Spawn admission reads these sizes instead of walking the Cargo targets itself.
-            if crate::shared_target::cargo_output(path) {
-                if let Err(error) = crate::cargo_size::store(state, path, bytes, started) {
-                    eprintln!("cargo size of {} not stored: {error}", path.display());
-                }
-            }
         }
     }
     // The cheap capacity probe is independent of the optional directory scan.
@@ -236,6 +229,13 @@ pub fn record_configured(
     report: &mut HygieneReport,
     room: impl Fn() -> bool,
 ) {
+    // Spawn admission reads these sizes instead of walking the shared caches itself.
+    for cache in configured_paths([], shared, &[]) {
+        if let Err(error) = crate::cargo_size::publish(state, &cache, &room) {
+            let skipped = format!("{}: size not stored: {error}", cache.display());
+            report.summary.skipped.push(skipped);
+        }
+    }
     let roots = configured_paths(worktrees, shared, scratch);
     let paths = roots.iter().map(PathBuf::as_path);
     match record_crossings(state, paths, &room, &report.kept) {

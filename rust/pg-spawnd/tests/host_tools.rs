@@ -360,7 +360,8 @@ fn host_readiness_commands_do_not_advance_build_placement() {
     }
 }
 
-/// A probe reads the stored size and never walks; under a trim lease the command walks.
+/// A probe reads the stored size and never walks; under a trim lease the command walks and
+/// drops the stored size.
 #[cfg(unix)]
 #[test]
 fn a_probe_reads_the_stored_size_and_only_a_trim_lease_walks() {
@@ -392,12 +393,13 @@ fn a_probe_reads_the_stored_size_and_only_a_trim_lease_walks() {
     assert!(bytes == 0 && log.contains(" is unmeasured; "), "{log}");
     assert!(!state.exists());
 
-    let now = std::time::SystemTime::now();
-    pg_worker_core::cargo_size::store(&state, &target, 7, now).unwrap();
-    let (bytes, log) = size();
+    pg_worker_core::cargo_size::publish(&state, &target, &|| true).unwrap();
+    std::fs::write(target.join("later"), [1; 1 << 20]).unwrap();
+    let (stored, log) = size();
     assert!(
-        bytes == 7 && log.contains("size reading from a stored measurement "),
-        "{log}"
+        (4096..1 << 20).contains(&stored)
+            && log.contains("size reading from a stored measurement "),
+        "{stored} {log}"
     );
 
     let removing = pg_worker_core::cargo_cache::try_exclusive_lease(&target)
@@ -405,9 +407,10 @@ fn a_probe_reads_the_stored_size_and_only_a_trim_lease_walks() {
         .unwrap();
     let (walked, log) = size();
     assert!(
-        walked >= 4096 && log.contains("size walk under the trim lease took "),
+        walked >= stored + (1 << 20) && log.contains("size walk under the trim lease took "),
         "{walked} {log}"
     );
     drop(removing);
-    assert_eq!(size().0, walked);
+    let (bytes, log) = size();
+    assert!(bytes == 0 && log.contains(" is unmeasured; "), "{log}");
 }

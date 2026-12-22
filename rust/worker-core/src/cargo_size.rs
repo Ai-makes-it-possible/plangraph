@@ -1,5 +1,5 @@
-//! The size of a Cargo target: stored by the steps that measure it outside of any admission,
-//! walked only for a trim or deletion.
+//! The size of a Cargo target: stored by the disk hygiene pass alone, removed by every step
+//! about to delete something, and walked only for a trim or deletion.
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// The longest a caller waits for an answer, whatever the file system does.
@@ -16,12 +16,23 @@ pub const LIMIT: Duration = Duration::from_secs(10);
 /// An older measurement counts as none. Disk hygiene stores one every 30 minutes.
 const STALE_AFTER_SECS: u64 = 3600;
 
-/// One measurement, stored in the account's state folder under the digest of the target path.
-#[derive(Debug, Serialize, Deserialize)]
+/// The longest one writer of a record waits for another.
+const LOCK_LIMIT: Duration = Duration::from_secs(1);
+
+/// What the account's state folder holds about a target, under the digest of its path.
+#[derive(Default, Serialize, Deserialize)]
+struct Record {
+    /// When a step last announced a deletion in the target, in nanoseconds.
+    reset_at: u64,
+    size: Option<Measurement>,
+}
+
+#[derive(Serialize, Deserialize)]
 struct Measurement {
     /// Device, inode and creation time: a replaced directory has no measurement.
     identity: (u64, u64, u64),
     bytes: u64,
+    /// The start of its walk, in nanoseconds.
     measured_at: u64,
 }
 
@@ -41,7 +52,7 @@ pub enum Reading {
 /// The size of `target`, answered within `limit`.
 ///
 /// The measurement stored under `state` answers without a walk. While the target is leased
-/// exclusively, as for a trim or a deletion, only a walk made now answers, and it is stored.
+/// exclusively, as for a trim or a deletion, only a walk made now answers; it is not stored.
 pub fn size(state: &Path, target: &Path, limit: Duration) -> io::Result<Reading> {
     size_with(state, target, limit, allocated_bytes)
 }
@@ -86,25 +97,25 @@ fn read(
     if let Some(_shared) = crate::cargo_cache::try_shared_lease(&target)? {
         return Ok(stored(state, &target));
     }
-    let started = SystemTime::now();
+    // The holder of the lease is about to delete.
+    reset(state, &target);
     let bytes = walk(&target)
         .map_err(|error| io::Error::new(error.kind(), format!("{error}; nothing is deleted")))?;
-    // The walk decides this trim whether or not later starts get to read it.
-    if let Err(error) = store(state, &target, bytes, started) {
-        eprintln!("cargo size of {} not stored: {error}", target.display());
-    }
     Ok(Reading::Walked(bytes))
 }
 
-fn load(state: &Path, target: &Path) -> Option<Measurement> {
-    let identity = identity(target).ok()?;
-    let row: Measurement = serde_json::from_slice(&fs::read(record(state, target)).ok()?).ok()?;
-    (row.identity == identity).then_some(row)
+fn load(state: &Path, target: &Path) -> Option<Record> {
+    serde_json::from_slice(&fs::read(record(state, target)).ok()?).ok()
 }
 
 fn stored(state: &Path, target: &Path) -> Reading {
     load(state, target)
-        .map(|row| (row.bytes, now().saturating_sub(row.measured_at)))
+        .and_then(|row| row.size)
+        .filter(|row| identity(target).ok() == Some(row.identity))
+        .map(|row| {
+            let age = now().saturating_sub(row.measured_at);
+            (row.bytes, Duration::from_nanos(age).as_secs())
+        })
         .filter(|&(_, age)| age <= STALE_AFTER_SECS)
         .map_or(Reading::Unmeasured, |(bytes, age)| Reading::Stored {
             bytes,
@@ -112,20 +123,80 @@ fn stored(state: &Path, target: &Path) -> Reading {
         })
 }
 
-/// Store `bytes`, measured from `started` on, as the size of `target` under `state`; the steps
-/// that measure a target call it. A measurement started later is not replaced.
-pub fn store(state: &Path, target: &Path, bytes: u64, started: SystemTime) -> io::Result<()> {
-    let target = target.canonicalize()?;
-    let row = Measurement {
-        identity: identity(&target)?,
-        bytes,
-        measured_at: seconds(started),
+/// Measure the shared cache `target` while there is `room` and store its size; in production
+/// only the periodic disk hygiene pass calls this. A deletion announced or a directory
+/// replaced since the walk began discards the result.
+pub fn publish(state: &Path, target: &Path, room: &dyn Fn() -> bool) -> io::Result<()> {
+    publish_walking(state, target, |root| {
+        allocated_bytes_seeing(root, room, |_| {})
+    })
+}
+
+fn publish_walking(
+    state: &Path,
+    target: &Path,
+    walk: impl FnOnce(&Path) -> io::Result<u64>,
+) -> io::Result<()> {
+    let target = match target.canonicalize() {
+        Ok(target) => target,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
     };
-    let newer = |old: Measurement| old.measured_at > row.measured_at && old.measured_at <= now();
-    if load(state, &target).is_some_and(newer) {
-        return Ok(());
+    // A deletion during the walk can only reset a record that exists.
+    update(state, &target, |_| {})?;
+    let (started, before) = (now(), identity(&target)?);
+    let bytes = walk(&target)?;
+    update(state, &target, |row| {
+        if row.reset_at < started && identity(&target).ok() == Some(before) {
+            row.size = Some(Measurement {
+                identity: before,
+                bytes,
+                measured_at: started,
+            });
+        }
+    })
+}
+
+/// Announce a deletion at or under `path`, before it starts: the stored size of every
+/// directory holding it goes, and a walk already under way is not stored.
+pub(crate) fn reset(state: &Path, path: &Path) {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    for held in path.ancestors() {
+        let file = record(state, held);
+        if !file.exists() {
+            continue;
+        }
+        let change = |row: &mut Record| {
+            *row = Record {
+                reset_at: now(),
+                size: None,
+            }
+        };
+        if let Err(error) = update(state, held, change) {
+            // A full disk must not stop the deletion that frees it; unlinking needs no space.
+            let _ = fs::remove_file(&file);
+            eprintln!("cargo size of {} not reset: {error}", held.display());
+        }
     }
-    crate::run::record_io::atomic_write_private(&record(state, &target), &serde_json::to_vec(&row)?)
+}
+
+/// Rewrite the record of `target` under the short lock that resets and measurements share.
+fn update(state: &Path, target: &Path, change: impl FnOnce(&mut Record)) -> io::Result<()> {
+    let file = record(state, target);
+    crate::run::record_io::ensure_private_dir(&state.join("cargo-size"))?;
+    let give_up = Instant::now() + LOCK_LIMIT;
+    let _lock = loop {
+        if let Some(lock) = crate::cargo_cache::try_exclusive_lease(&file)? {
+            break lock;
+        }
+        if Instant::now() >= give_up {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    let mut row = load(state, target).unwrap_or_default();
+    change(&mut row);
+    crate::run::record_io::atomic_write_private(&file, &serde_json::to_vec(&row)?)
 }
 
 /// `<state>/cargo-size/<digest of the canonical target path>.json`.
@@ -173,14 +244,18 @@ pub(crate) fn walk(
 
 /// Allocated file bytes under `root`, each inode once, links not followed.
 fn allocated_bytes(root: &Path) -> io::Result<u64> {
-    allocated_bytes_seeing(root, |_| {})
+    allocated_bytes_seeing(root, &|| true, |_| {})
 }
 
-fn allocated_bytes_seeing(root: &Path, mut reached: impl FnMut(&Path)) -> io::Result<u64> {
+fn allocated_bytes_seeing(
+    root: &Path,
+    room: &dyn Fn() -> bool,
+    mut reached: impl FnMut(&Path),
+) -> io::Result<u64> {
     let mut seen = HashSet::new();
     let mut bytes = 0u64;
     // Cargo renames and unlinks temporary files and directories during builds.
-    walk(root, &|| true, true, &mut |path, meta| {
+    walk(root, room, true, &mut |path, meta| {
         reached(path);
         if !meta.is_dir() && !meta.is_symlink() {
             bytes = bytes.saturating_add(file_bytes(meta, &mut seen));
@@ -209,11 +284,7 @@ fn file_bytes(meta: &fs::Metadata, _: &mut HashSet<(u64, u64)>) -> u64 {
 /// What tells a directory from a later one of the same name.
 fn identity(target: &Path) -> io::Result<(u64, u64, u64)> {
     let meta = fs::metadata(target)?;
-    let created = meta
-        .created()
-        .ok()
-        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |at| at.as_nanos() as u64);
+    let created = meta.created().ok().map_or(0, nanos);
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -224,11 +295,12 @@ fn identity(target: &Path) -> io::Result<(u64, u64, u64)> {
 }
 
 fn now() -> u64 {
-    seconds(SystemTime::now())
+    nanos(SystemTime::now())
 }
 
-fn seconds(at: SystemTime) -> u64 {
-    at.duration_since(UNIX_EPOCH).map_or(0, |at| at.as_secs())
+fn nanos(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH)
+        .map_or(0, |at| at.as_nanos() as u64)
 }
 
 #[cfg(test)]

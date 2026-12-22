@@ -280,10 +280,11 @@ writes its age on stderr. A measurement that is missing, older than an hour or o
 a replaced directory counts as unmeasured: the command answers 0, names the
 target unmeasured on stderr, and the disk floor alone decides the start.
 
-The disk hygiene pass stores every Cargo target it measures, every 30 minutes,
-and the post-run and pre-push reclaim store what they leave. A decision therefore
-lags the real size of a target by the age of its measurement, also for a running
-writer; the 2 GiB free-space stop stays live.
+Only the disk hygiene pass stores a size, every 30 minutes, for every shared
+cache the configuration names and its pool slots. A removal drops the stored size
+before it deletes, so the target counts as unmeasured until the next pass. A
+decision otherwise lags the real size of a target by the age of its measurement,
+also for a running writer; the 2 GiB free-space stop stays live.
 
 A stored measurement admits or refuses; it never deletes. While the target is
 leased exclusively, only a walk made during the call answers. A target too slow

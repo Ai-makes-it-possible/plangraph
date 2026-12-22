@@ -196,10 +196,7 @@ fn disk_test_writer_process() {
     // The guard reads the stored size: keep it holding what every writer has written.
     let state = crate::cleanup_policy::site_state().unwrap();
     loop {
-        if let Ok(bytes) = crate::cargo_pool_trim::pool_slot_size(&target) {
-            let now = std::time::SystemTime::now();
-            let _ = crate::cargo_size::store(&state, &target, bytes, now);
-        }
+        let _ = crate::cargo_size::publish(&state, &target, &|| true);
         thread::sleep(Duration::from_millis(100));
     }
 }
@@ -234,13 +231,12 @@ fn disk_bridge(script: &str) -> serde_json::Value {
 /// `arg` is passed to the script as `sys.argv[2]`.
 fn disk_bridge_with(arg: impl AsRef<std::ffi::OsStr>, script: &str) -> serde_json::Value {
     let root = tempfile::tempdir().unwrap();
-    disk_bridge_at(root.path(), &[], arg, script)
+    disk_bridge_at(root.path(), arg, script)
 }
 
-/// Run `script` against the scratch `root`; `env` overrides the fixture's settings.
+/// Run `script` against the scratch `root`.
 fn disk_bridge_at(
     root: &std::path::Path,
-    env: &[(&str, &str)],
     arg: impl AsRef<std::ffi::OsStr>,
     script: &str,
 ) -> serde_json::Value {
@@ -264,11 +260,9 @@ fn disk_bridge_at(
         .env_remove(BUILD_MOUNTS)
         .env("PLANGRAPH_CARGO_TARGET_DIR", root.join("target"))
         .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "12")
-        .env("PLANGRAPH_DISK_FLOOR_GB", "5")
         .env("XDG_CONFIG_HOME", root.join("config"))
         // Where the stored Cargo sizes are read and written.
         .env("PLANGRAPH_SPAWN_STATE", root.join("state"))
-        .envs(env.iter().copied())
         .output()
         .unwrap();
     assert!(

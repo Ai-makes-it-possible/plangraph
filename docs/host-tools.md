@@ -244,7 +244,9 @@ Dry runs report eligible paths. Actual filesystem removals write to
 for unassigned shared caches), `rule`, `time`, and `event`. A
 `removal-started` row is written before the operation, followed by
 `removed` or `removal-failed`. A start row without a result marks an
-interrupted or unconfirmed removal.
+interrupted or unconfirmed removal. A removal also first drops the stored
+[Cargo target size](operations/spawner-disk-admission.md#cargo-target-size) of
+every directory holding the path.
 
 The disk hygiene timer checks terminal native worktrees in run state and on
 configured worktree mounts. A clean checkout registered to its recorded

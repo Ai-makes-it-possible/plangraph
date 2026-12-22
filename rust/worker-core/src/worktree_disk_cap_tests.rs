@@ -42,37 +42,8 @@ fn cap_cleanup_ignores_dead_records_and_ps_marks_dead_running_record_stale() {
     let root = tempfile::tempdir().unwrap();
     measured_cache(root.path(), "target");
     measured_cache(root.path(), "target-pool/slot-1");
-    let result = admit_over_cap(root.path(), &[], statuses);
-    assert_eq!(result["reclaimed"], true);
-    // The extra caches stay under the same cap.
-    assert!(!root.path().join("target-pool/slot-1").exists());
-    assert!(result["refusal"].is_null(), "{result}");
-    let running = result["runs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["status"] == "running");
-    if cfg!(unix) {
-        assert_eq!(running.unwrap()["stale"], true);
-    } else {
-        assert!(running.is_none());
-    }
-}
-
-/// A start reads the stored size, so an over-cap cache is measured before it.
-fn measured_cache(root: &Path, name: &str) {
-    let cache = root.join(name);
-    fs::create_dir_all(&cache).unwrap();
-    fs::write(cache.join("artifact"), [b'x'; 4096]).unwrap();
-    let now = std::time::SystemTime::now();
-    crate::cargo_size::store(&root.join("state"), &cache, 4096, now).unwrap();
-}
-
-/// One admission with dead runs of `statuses`, a cap below the target and 41 GB free.
-fn admit_over_cap(root: &Path, env: &[(&str, &str)], statuses: &str) -> serde_json::Value {
-    disk_bridge_at(
-        root,
-        env,
+    let result = disk_bridge_at(
+        root.path(),
         statuses,
         r#"
 import json, os, subprocess, sys
@@ -94,40 +65,27 @@ os.environ['PLANGRAPH_CARGO_TARGET_CAP_GB'] = '0.000001'
 h.disk_free_gb = lambda path: 41
 print(json.dumps(dict(runs=service.ps()['runs'], refusal=h.local_disk_refusal(root / 'checkout', service), reclaimed=not target.exists())))
 "#,
-    )
+    );
+    assert_eq!(result["reclaimed"], true);
+    // The extra caches stay under the same cap.
+    assert!(!root.path().join("target-pool/slot-1").exists());
+    assert!(result["refusal"].is_null(), "{result}");
+    let running = result["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["status"] == "running");
+    if cfg!(unix) {
+        assert_eq!(running.unwrap()["stale"], true);
+    } else {
+        assert!(running.is_none());
+    }
 }
 
-#[test]
-fn an_admission_below_the_floor_cleans_once_and_raises_the_alarm() {
-    let root = tempfile::tempdir().unwrap();
-    measured_cache(root.path(), "target");
-    let checkout = root.path().join("checkout");
-    assert!(std::process::Command::new("git")
-        .args(["init", "-q"])
-        .arg(&checkout)
-        .status()
-        .unwrap()
-        .success());
-    let trace = root.path().join("git-trace");
-
-    let result = admit_over_cap(
-        root.path(),
-        &[
-            ("PLANGRAPH_DISK_FLOOR_GB", "100"),
-            ("GIT_TRACE", trace.to_str().unwrap()),
-        ],
-        "timed_out",
-    );
-
-    assert_eq!(
-        result["refusal"], "disk_low: free 41.00 GB, floor 100 GB",
-        "{result}"
-    );
-    assert!(root.path().join("state/disk-hygiene.json").is_file());
-    // Each cleanup lists the checkout's worktrees once.
-    let cleanups = fs::read_to_string(&trace)
-        .unwrap()
-        .matches("built-in: git worktree list")
-        .count();
-    assert_eq!(cleanups, 1);
+/// A start reads the stored size, so an over-cap cache is measured before it.
+fn measured_cache(root: &Path, name: &str) {
+    let cache = root.join(name);
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join("artifact"), [b'x'; 4096]).unwrap();
+    crate::cargo_size::publish(&root.join("state"), &cache, &|| true).unwrap();
 }

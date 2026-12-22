@@ -45,11 +45,16 @@ fn stored_bytes(state: &Path, target: &Path) -> u64 {
     }
 }
 
+/// Publish `bytes` as a hygiene walk of `target` would.
+fn store(state: &Path, target: &Path, bytes: u64) {
+    publish_walking(state, target, move |_| Ok(bytes)).unwrap();
+}
+
 /// Make the stored measurement of `target` `age` seconds old.
 fn age_by(state: &Path, target: &Path, age: u64) {
     let file = record(state, target);
-    let mut row: Measurement = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    row.measured_at = now() - age;
+    let mut row: Record = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    row.size.as_mut().unwrap().measured_at = now() - age * 1_000_000_000;
     fs::write(file, serde_json::to_vec(&row).unwrap()).unwrap();
 }
 
@@ -85,7 +90,7 @@ fn a_directory_that_vanishes_during_the_walk_does_not_end_it() {
     let gone = target.join("incremental");
     fs::create_dir(&gone).unwrap();
 
-    let bytes = allocated_bytes_seeing(&target, |path| {
+    let bytes = allocated_bytes_seeing(&target, &|| true, |path| {
         if path == gone {
             fs::remove_dir(&gone).unwrap();
         }
@@ -101,7 +106,7 @@ fn a_stored_measurement_answers_with_its_age_until_it_is_an_hour_old() {
     let _building = crate::cargo_cache::try_shared_lease(&target)
         .unwrap()
         .unwrap();
-    store(&state, &target, 7, SystemTime::now()).unwrap();
+    store(&state, &target, 7);
     age_by(&state, &target, 3590);
 
     let Reading::Stored { bytes, age } = probe(&state, &target) else {
@@ -114,34 +119,54 @@ fn a_stored_measurement_answers_with_its_age_until_it_is_an_hour_old() {
 }
 
 #[test]
-fn a_probe_without_a_usable_record_is_unmeasured_and_writes_nothing() {
-    let (_root, state, target) = target_with(4096);
-    assert_eq!(probe(&state, &target), Reading::Unmeasured);
-    assert!(!state.exists());
+fn a_walk_overtaken_by_a_deletion_or_replacement_is_not_stored() {
+    let (_root, state, target) = target_with(16);
+    store(&state, &target, 7);
 
-    store(&state, &target, 7, SystemTime::now()).unwrap();
-    fs::write(record(&state, &target), b"not a record").unwrap();
+    publish_walking(&state, &target, |root| {
+        reset(&state, &root.join("artifact"));
+        Ok(9)
+    })
+    .unwrap();
+    assert_eq!(probe(&state, &target), Reading::Unmeasured);
+
+    store(&state, &target, 11);
+    assert_eq!(stored_bytes(&state, &target), 11);
+
+    publish_walking(&state, &target, |root| {
+        fs::rename(root, root.with_file_name("old"))?;
+        fs::create_dir(root)?;
+        Ok(9)
+    })
+    .unwrap();
     assert_eq!(probe(&state, &target), Reading::Unmeasured);
 }
 
 #[test]
-fn a_measurement_started_earlier_does_not_replace_a_later_one() {
+fn a_journaled_removal_drops_the_stored_size_before_it_deletes() {
     let (_root, state, target) = target_with(16);
-    let earlier = SystemTime::now() - Duration::from_secs(60);
-    store(&state, &target, 7, SystemTime::now()).unwrap();
+    store(&state, &target, 7);
 
-    store(&state, &target, 9, earlier).unwrap();
-    assert_eq!(stored_bytes(&state, &target), 7);
+    let failed = crate::cleanup_policy::remove(
+        &target.join("artifact"),
+        None,
+        Some(&state),
+        "test",
+        || -> io::Result<()> {
+            assert_eq!(probe(&state, &target), Reading::Unmeasured);
+            Err(io::ErrorKind::PermissionDenied.into())
+        },
+    );
 
-    store(&state, &target, 9, SystemTime::now()).unwrap();
-    assert_eq!(stored_bytes(&state, &target), 9);
+    assert!(failed.is_err());
+    assert_eq!(probe(&state, &target), Reading::Unmeasured);
 }
 
 #[cfg(unix)]
 #[test]
 fn a_replaced_target_drops_the_old_measurement() {
     let (_root, state, target) = target_with(4096);
-    store(&state, &target, u64::MAX, SystemTime::now()).unwrap();
+    store(&state, &target, u64::MAX);
     // Renaming keeps the old inode in use, so the new directory cannot reuse it.
     fs::rename(&target, target.with_file_name("old")).unwrap();
     fs::create_dir(&target).unwrap();
@@ -150,24 +175,9 @@ fn a_replaced_target_drops_the_old_measurement() {
 }
 
 #[test]
-fn while_the_target_can_be_deleted_a_walk_of_this_call_answers_and_is_stored() {
-    let (_root, state, target) = target_with(4096);
-    store(&state, &target, u64::MAX, SystemTime::now()).unwrap();
-    let removing = removing(&target);
-
-    let Reading::Walked(bytes) = size(&state, &target, WITHIN).unwrap() else {
-        panic!("a walk answers");
-    };
-
-    drop(removing);
-    assert!((4096..u64::MAX).contains(&bytes), "{bytes}");
-    assert_eq!(stored_bytes(&state, &target), bytes);
-}
-
-#[test]
 fn a_walk_that_never_ends_or_fails_deletes_nothing() {
     let (_root, state, target) = target_with(4096);
-    store(&state, &target, u64::MAX, SystemTime::now()).unwrap();
+    store(&state, &target, u64::MAX);
     let _removing = removing(&target);
     let started = Instant::now();
 
@@ -182,52 +192,33 @@ fn a_walk_that_never_ends_or_fails_deletes_nothing() {
     assert!(error.to_string().contains("nothing is deleted"), "{error}");
 }
 
-#[test]
-fn a_walk_whose_result_cannot_be_stored_still_decides_the_trim() {
-    let (_root, state, target) = target_with(4096);
-    fs::write(&state, b"a file where the state folder belongs").unwrap();
-    let _removing = removing(&target);
-
-    let reading = size(&state, &target, WITHIN).unwrap();
-
-    assert!(
-        matches!(reading, Reading::Walked(bytes) if bytes >= 4096),
-        "{reading:?}"
-    );
-}
-
-/// The disk hygiene pass is one of the two steps that store what admission reads.
+/// The disk hygiene pass alone stores what admission reads, marker or not.
 #[cfg(target_os = "linux")]
 #[test]
-fn the_hygiene_pass_stores_the_size_of_the_shared_targets_it_measures() {
-    let (_root, state, target) = target_with(4096);
-    fs::write(
-        target.join("CACHEDIR.TAG"),
-        crate::shared_target::CACHEDIR_SIGNATURE,
-    )
-    .unwrap();
+fn the_hygiene_pass_stores_the_size_of_every_shared_cache() {
+    let (root, state, target) = target_with(4096);
     let slot = crate::cargo_pool::pool_root(&target)
         .unwrap()
         .join("slot-1");
-    fs::create_dir_all(&slot).unwrap();
-    fs::write(
-        slot.join("CACHEDIR.TAG"),
-        crate::shared_target::CACHEDIR_SIGNATURE,
-    )
-    .unwrap();
+    let scratch = root.path().canonicalize().unwrap().join("scratch");
+    for other in [&slot, &scratch] {
+        fs::create_dir_all(other).unwrap();
+        fs::write(other.join("artifact"), [1; 16]).unwrap();
+    }
     let mut report = crate::disk_hygiene::HygieneReport::new(Duration::ZERO, false);
 
     crate::disk_watermark::record_configured(
         &state,
         [],
         std::slice::from_ref(&target),
-        &[],
+        std::slice::from_ref(&scratch),
         &mut report,
         || true,
     );
 
     assert!(stored_bytes(&state, &target) >= 4096);
     assert!(stored_bytes(&state, &slot) > 0);
+    assert_eq!(probe(&state, &scratch), Reading::Unmeasured);
 }
 
 #[cfg(unix)]

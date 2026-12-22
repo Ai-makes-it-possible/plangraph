@@ -311,7 +311,6 @@ fn reclaim_admitted_target(
         &pin.primary,
         cap,
         trim,
-        crate::cleanup_policy::site_state().ok().as_deref(),
         host_cache_busy(process_references),
     )
 }
@@ -358,7 +357,6 @@ fn post_run_cargo_using(
     target: &Path,
     cap: u64,
     trim: AdmittedTrim,
-    state: Option<&Path>,
     busy: impl FnMut(&Path) -> io::Result<bool>,
 ) -> io::Result<Report> {
     if crate::cleanup_policy::Policy::load()?.protects_repo(checkout)? {
@@ -378,9 +376,7 @@ fn post_run_cargo_using(
         // Push admission requires space strictly below the cap.
         AdmittedTrim::PrePush => (crate::cargo_pool::watermark_bytes(cap), true),
     };
-    let started = std::time::SystemTime::now();
-    let mut measured = None;
-    let outcome = shared_cache_levels(
+    shared_cache_levels(
         target,
         &guards,
         false,
@@ -390,17 +386,7 @@ fn post_run_cargo_using(
         true,
         &mut report,
         busy,
-        &mut measured,
-    );
-    // Stored for spawn admission, which reads it instead of walking the target.
-    if let (Some(state), Some(bytes)) = (state, measured) {
-        let left = bytes.saturating_sub(report.freed_bytes);
-        if let Err(error) = crate::cargo_size::store(state, target, left, started) {
-            let skipped = format!("{}: size not stored: {error}", target.display());
-            report.skipped.push(skipped);
-        }
-    }
-    outcome?;
+    )?;
     Ok(report)
 }
 /// Above the cap, reclaim oldest idle candidates even without disk pressure.
@@ -450,7 +436,6 @@ fn shared_cache_using(
         apply,
         report,
         host_cache_busy(process_reader),
-        &mut None,
     )
 }
 
@@ -466,7 +451,6 @@ fn shared_cache_levels(
     apply: bool,
     report: &mut Report,
     mut busy: impl FnMut(&Path) -> io::Result<bool>,
-    measured: &mut Option<u64>,
 ) -> io::Result<()> {
     if building {
         return Ok(());
@@ -531,7 +515,6 @@ fn shared_cache_levels(
             return Ok(());
         }
     };
-    *measured = Some(bytes);
     if !pressure && bytes <= variant_cap.min(cap) {
         return Ok(());
     }

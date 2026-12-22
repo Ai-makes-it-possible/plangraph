@@ -63,14 +63,6 @@ fn post_run_caps_inherited_target_only_when_host_builds_are_idle() {
             output.status.success() && stdout.contains("running 1 test"),
             "{stdout}\n{stderr}"
         );
-        // The trim stores what it left, for spawn admission to read without a walk.
-        let left = crate::shared_target::CACHEDIR_SIGNATURE.len() as u64;
-        let stored =
-            crate::cargo_size::size(&root.join("state"), &target, crate::cargo_size::LIMIT);
-        assert!(
-            matches!(stored, Ok(crate::cargo_size::Reading::Stored { bytes, .. }) if bytes == left),
-            "{stored:?}"
-        );
     }
 }
 

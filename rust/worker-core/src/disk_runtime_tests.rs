@@ -525,7 +525,7 @@ fn post_run_caps_identified_debug_only_when_idle() {
     .unwrap();
 
     let run = |building| {
-        post_run_cargo_using(&checkout, &target, 80, AdmittedTrim::PrePush, None, |_| {
+        post_run_cargo_using(&checkout, &target, 80, AdmittedTrim::PrePush, |_| {
             Ok(building)
         })
         .unwrap()
@@ -583,14 +583,9 @@ fn post_run_trim_keeps_the_referenced_target_and_trims_an_idle_one() {
             .unwrap(),
         )
         .unwrap();
-        post_run_cargo_using(
-            &checkout,
-            &target,
-            50,
-            AdmittedTrim::PrePush,
-            None,
-            |scope| Ok(inventory.blocks(scope)),
-        )
+        post_run_cargo_using(&checkout, &target, 50, AdmittedTrim::PrePush, |scope| {
+            Ok(inventory.blocks(scope))
+        })
         .unwrap()
     };
     assert!(trim(&target).actions.is_empty());
@@ -622,7 +617,7 @@ fn routine_cleanup_keeps_warm_outputs_between_watermark_and_cap() {
     fs::write(slot.path.join("keep"), b"leased").unwrap();
 
     let run = |cap| {
-        post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, None, |_| {
+        post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, |_| {
             Ok(false)
         })
         .unwrap()
@@ -682,19 +677,16 @@ fn post_run_trims_stale_build_variants_to_the_cap_keeping_live_ones() {
     let lease = crate::cargo_cache::try_exclusive_lease(&target)
         .unwrap()
         .unwrap();
-    let held = post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, None, |_| {
+    let held = post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, |_| {
         Ok(false)
     })
     .unwrap();
     assert!(held.actions.is_empty() && stale.iter().all(|p| p.exists()));
     drop(lease);
     let building =
-        post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, None, |_| {
-            Ok(true)
-        })
-        .unwrap();
+        post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, |_| Ok(true)).unwrap();
     assert!(building.actions.is_empty() && stale.iter().all(|p| p.exists()));
-    let report = post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, None, |_| {
+    let report = post_run_cargo_using(&checkout, &target, cap, AdmittedTrim::Routine, |_| {
         Ok(false)
     })
     .unwrap();
