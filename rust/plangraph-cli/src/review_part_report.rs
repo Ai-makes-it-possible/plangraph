@@ -26,16 +26,11 @@ struct Head {
 
 pub(crate) fn findings(record: &Value) -> Vec<(String, String)> {
     let text = pg_worker_core::review_text::record_answer(record).unwrap_or_default();
-    text.lines()
+    pg_worker_core::review_split::unquoted_lines(&text)
         .filter_map(|line| {
-            let line = line
-                .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '*' | '>'));
-            let line = line.strip_prefix("FINDING:").unwrap_or(line).trim_start();
-            let level = ["HIGH", "MED", "LOW"].into_iter().find(|level| {
-                line.strip_prefix(level)
-                    .is_some_and(|s| s.starts_with(&[' ', ':', ']'][..]))
-            })?;
-            Some((level.into(), line.trim_end().to_owned()))
+            let (level, tail) = pg_worker_core::review_text::finding_head(line)?;
+            matches!(level, "HIGH" | "MED" | "LOW")
+                .then(|| (level.into(), format!("{level}{}", tail.trim_end())))
         })
         .collect()
 }

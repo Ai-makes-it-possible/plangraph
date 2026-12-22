@@ -1,7 +1,7 @@
 //! Scheduled cleanup of terminal native run worktrees, while retaining their run records.
 use crate::{
     cleanup_policy::{self, Policy},
-    disk_hygiene::{git, scan_until, Guards, HygieneInventory, Report},
+    disk_hygiene::{git, scan_hygiene_tree, Guards, HygieneInventory, Report, HYGIENE_IDLE},
     merged_sweep, reap_journal, reap_run_dirs, sweep_runs, work_copies, worktree,
 };
 use std::{
@@ -161,17 +161,16 @@ pub fn sweep_finished_runs_with_units(
             reap_journal::check_mounts(&worktree)?;
             merged_sweep::verify_checkout(&registration)?;
             verify_published_head(&repo, &registration.head)?;
-            let (bytes, newest) = scan_until(&worktree, &mut |_| Instant::now() < end)?;
-            if !bypass_idle && now.duration_since(newest).unwrap_or_default() <= IDLE {
+            let (bytes, newest) = scan_hygiene_tree(&worktree, end)?;
+            let idle = if bypass_idle { HYGIENE_IDLE } else { IDLE };
+            if now.duration_since(newest).unwrap_or_default() <= idle {
                 return Ok(None);
             }
             reap_journal::verify_restore_objects(&repo, &registration.head, Some(end))?;
             if referenced_by_unit(&worktree)? {
                 return Err(io::Error::other("unit references run worktree"));
             }
-            let processes = inventory(end)
-                .and_then(HygieneInventory::require_complete)
-                .inspect_err(|_| reader_failed = true)?;
+            let processes = inventory(end).inspect_err(|_| reader_failed = true)?;
             if processes.blocks(&worktree) || Instant::now() >= end {
                 return Err(io::Error::other(
                     "process inventory or cleanup budget protects run",
@@ -226,6 +225,8 @@ pub fn sweep_finished_runs_with_units(
                     report.freed_bytes = report.freed_bytes.saturating_add(bytes);
                     let total = freed.entry(device).or_default();
                     *total = total.saturating_add(bytes);
+                } else {
+                    report.projected.project(&worktree, bytes);
                 }
             }
             Ok(None) => {}

@@ -1,4 +1,4 @@
-use super::hygiene::{place, resolve_hygiene, scan_degraded_processes, scan_hygiene_processes};
+use super::hygiene::{place, scan_hygiene_processes};
 use crate::{disk_hygiene::HygieneInventory, proc_mounts::Mount};
 use std::{
     fs, io,
@@ -55,11 +55,13 @@ fn exited_process_with_unreaped_pid_does_not_poison_inventory() {
         format!("101 (live build) S{} 10\n", " 0".repeat(18)),
     )
     .unwrap();
-    assert!(read().is_err());
+    let rows = read().unwrap();
+    assert!(rows.blocks(&busy));
+    assert_eq!(rows.unreadable_processes["101"], "live build");
 }
 
 #[test]
-fn reader_fault_retains_readable_foreign_paths_and_names_the_fault() {
+fn observable_scan_retains_readable_foreign_paths_with_denied_descriptors() {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     let tmp = tempfile::tempdir().unwrap();
@@ -69,54 +71,26 @@ fn reader_fault_retains_readable_foreign_paths_and_names_the_fault() {
     for tree in [&busy, &idle, &foreign_tree] {
         fs::create_dir(tree).unwrap();
     }
-    fs::set_permissions(&idle, fs::Permissions::from_mode(0o700)).unwrap();
     let proc = tmp.path().join("proc");
     process(&proc, 100, uid, "cargo", &busy, false);
-    // Another user's process with a denied fd table: the strict scan cannot see past it.
     process(&proc, 200, uid + 1, "rustc", &foreign_tree, uid != 0);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let fallback = || scan_degraded_processes(&proc, deadline, uid);
-    let strict = scan_hygiene_processes(&proc, deadline);
-    if uid != 0 {
-        assert_eq!(strict.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-    }
-    let old_helper = || Err(io::Error::other("usage: pg-process-cwds [--references]"));
-    let denied = || Err(io::Error::from(io::ErrorKind::PermissionDenied));
-    let rows = resolve_hygiene(denied(), old_helper, fallback).unwrap();
+    let rows = scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(10)).unwrap();
     assert!(rows.blocks(&busy));
-    assert!(!rows.blocks(&idle), "the idle tree is owner-private");
-    assert!(
-        rows.cwds.contains(foreign_tree.as_os_str().as_bytes()),
-        "readable foreign cwd still protects the tree"
-    );
-    let fault = rows.degraded.as_deref().unwrap();
-    assert!(
-        fault.starts_with("process reader incompatible: usage: pg-process-cwds"),
-        "{fault}"
-    );
-    // A working reader stays authoritative and the inventory is not degraded.
-    let reader = || Ok(HygieneInventory::default());
-    let rows = resolve_hygiene(denied(), reader, || panic!("no fallback")).unwrap();
-    assert!(rows.degraded.is_none() && !rows.blocks(&busy));
-    // A readable direct scan needs neither.
-    let direct = resolve_hygiene(fallback(), || panic!("no reader"), || panic!("no fallback"));
-    assert!(direct.unwrap().blocks(&busy));
+    assert!(rows.blocks(&foreign_tree));
+    assert!(rows.building);
+    assert!(!rows.blocks(&idle));
     if uid != 0 {
-        // The missing evidence may cover even private paths if a process can bypass DAC.
-        let status = proc.join("200/status");
-        let row = fs::read_to_string(&status).unwrap();
-        fs::write(&status, row.replace("0000000000000000", "0000000000000004")).unwrap();
-        let error = resolve_hygiene(denied(), old_helper, fallback).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        fs::set_permissions(proc.join("200/fd"), fs::Permissions::from_mode(0o700)).unwrap();
-
-        // The readable cwd still protects the tree despite the denied descriptor table.
-        process(&proc, 300, uid, "gpg-agent", &idle, true);
-        let rows = resolve_hygiene(denied(), old_helper, fallback).unwrap();
-        assert_eq!(rows.unreadable_own_processes, 1);
-        assert!(rows.blocks(&idle));
-        fs::set_permissions(proc.join("300/fd"), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(rows.unreadable_processes["200"], "rustc");
     }
+    // Reading a directory as a maps file fails even for a privileged test runner.
+    fs::create_dir(proc.join("200/maps")).unwrap();
+    fs::write(proc.join("100/comm"), "fixture").unwrap();
+    let rows = scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(10)).unwrap();
+    assert_eq!(rows.unreadable_processes["200"], "rustc");
+    assert!(rows.building);
+    assert!(rows.blocks(&foreign_tree));
+    assert!(!rows.blocks(&idle));
+    fs::set_permissions(proc.join("200/fd"), fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 #[test]
@@ -170,7 +144,7 @@ fn container_references_map_through_both_mount_tables() {
 }
 
 #[test]
-fn round2_degraded_inventory_keeps_exposed_candidates_and_allows_private_idle_ones() {
+fn unreadable_process_does_not_hold_exposed_or_private_idle_candidates() {
     let tmp = tempfile::tempdir().unwrap();
     let exposed = tmp.path().canonicalize().unwrap();
     fs::set_permissions(&exposed, fs::Permissions::from_mode(0o755)).unwrap();
@@ -182,8 +156,9 @@ fn round2_degraded_inventory_keeps_exposed_candidates_and_allows_private_idle_on
     fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
 
     let mut rows = HygieneInventory::default();
-    rows.degraded = Some("reader unavailable".into());
-    assert!(rows.blocks(&public_target), "the other UID could reach it");
+    rows.unreadable_processes
+        .insert("1".into(), "fixture".into());
+    assert!(!rows.blocks(&public_target), "no observable reference");
     assert!(!rows.blocks(&private_target), "private idle target");
     rows.cwds
         .insert(private_target.as_os_str().as_bytes().to_vec());
@@ -195,17 +170,14 @@ fn round2_degraded_inventory_keeps_exposed_candidates_and_allows_private_idle_on
 
 #[test]
 fn round2_reader_timeout_has_a_distinct_kind_and_the_next_call_can_succeed() {
-    use super::hygiene::read_cached_hygiene_processes;
-    use std::sync::OnceLock;
+    use super::hygiene::read_hygiene_processes;
     let tmp = tempfile::tempdir().unwrap();
     let reader = tmp.path().join("reader");
     let write = |script| crate::executable_test_support::write_private_executable(&reader, script);
     write("#!/bin/sh\nif [ ! -f \"$0.tried\" ]; then : > \"$0.tried\"; exec sleep 5; fi\nprintf '%s\\n' '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n");
-    let fault = OnceLock::new();
-    let read = |timeout| read_cached_hygiene_processes(&reader, Instant::now() + timeout, &fault);
+    let read = |timeout| read_hygiene_processes(&reader, Instant::now() + timeout);
     let timed_out = read(Duration::from_millis(400));
     assert_eq!(timed_out.unwrap_err().kind(), io::ErrorKind::TimedOut);
-    assert!(fault.get().is_none());
     assert_eq!(
         read(Duration::from_secs(2)).unwrap(),
         HygieneInventory::default()
@@ -213,7 +185,9 @@ fn round2_reader_timeout_has_a_distinct_kind_and_the_next_call_can_succeed() {
     write("#!/bin/sh\nprintf '%s\\n' 'unsupported option' >&2\nexit 2\n");
     let unsupported = read(Duration::from_secs(2)).unwrap_err();
     assert_eq!(unsupported.kind(), io::ErrorKind::Other);
-    assert_eq!(fault.get(), Some(&unsupported.to_string()));
+    assert!(unsupported
+        .to_string()
+        .contains("--hygiene-references failed"));
 }
 
 #[test]
@@ -289,9 +263,9 @@ fn reader_that_rejects_the_hygiene_flag_is_named_incompatible() {
     );
 }
 
-/// Privileged processes with a matching UID can still reach every cleanup candidate.
+/// A process with inaccessible fields does not invalidate evidence for other paths.
 #[test]
-fn batch_fix_denied_mixed_uid_and_capable_processes_invalidate_inventory() {
+fn denied_mixed_uid_and_capable_processes_are_counted() {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     if uid == 0 {
@@ -305,14 +279,14 @@ fn batch_fix_denied_mixed_uid_and_capable_processes_invalidate_inventory() {
         format!("Uid:\t{uid}\t{uid}\t{uid}\t{uid}\nCapPrm:\t0000000000000080\n"),
     ] {
         fs::write(proc.join("100/status"), status).unwrap();
-        let result = scan_degraded_processes(&proc, Instant::now() + Duration::from_secs(10), uid);
-        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        let rows = scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(10)).unwrap();
+        assert_eq!(rows.unreadable_processes["100"], "fixture-process");
     }
 }
 
-/// A denied process owned by the hygiene user leaves readable evidence in the fallback.
+/// A denied process owned by the hygiene user still contributes readable evidence.
 #[test]
-fn degraded_scan_skips_and_counts_denied_own_process() {
+fn observable_scan_skips_and_counts_denied_own_process() {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     if uid == 0 {
@@ -326,13 +300,11 @@ fn degraded_scan_skips_and_counts_denied_own_process() {
     fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
     let proc = tmp.path().join("proc");
     process(&proc, 100, uid, "gpg-agent", &busy, true);
-    let result = scan_degraded_processes(&proc, Instant::now() + Duration::from_secs(120), uid);
+    let result = scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(120));
     fs::remove_dir(proc.join("100/fd")).unwrap();
     let rows = result.unwrap();
-    assert_eq!(rows.unreadable_own_processes, 1);
+    assert_eq!(rows.unreadable_processes["100"], "gpg-agent");
     assert!(rows.cwds.contains(busy.as_os_str().as_bytes()));
-    let mut rows = rows;
-    rows.degraded = Some("reader unavailable".into());
     assert!(rows.blocks(&busy));
     assert!(
         !rows.blocks(&private),

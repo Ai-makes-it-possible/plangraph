@@ -2,6 +2,36 @@ use pg_worker_core::disk_pressure::{record_with, Limits};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs};
 
+/// The real route keeps old receipts deliverable and names the mount for new hygiene events.
+#[test]
+fn hygiene_pressure_alert_names_the_mount() {
+    let rule = pg_worker_core::host_link::DISK_HYGIENE_ZERO_PROGRESS;
+    let mut event = json!({
+        "kind": "alert", "rule": rule, "host": "fixture", "event_id": "test-event",
+        "recipient": "routing", "item_key": "plangraph:HOST-DISK-HYGIENE",
+        "down_since": 100, "device": 12, "end_free_bytes": 8, "floor_bytes": 20,
+        "freed_bytes": 0, "kept": []
+    });
+    for mount in [None, Some("/work drive")] {
+        if let Some(mount) = mount {
+            event["mount"] = json!(mount);
+        }
+        super::route(
+            serde_json::to_vec(&event).unwrap().as_slice(),
+            &|key| (key == "PG_HOST_LINK_SENDER").then(|| "system".into()),
+            |message| {
+                let summary = message["body"]["text"].as_str().unwrap();
+                assert!(summary.contains("device 12"));
+                if let Some(mount) = mount {
+                    assert!(summary.contains(&format!("mount {mount}")), "{summary}");
+                }
+                Ok(json!({"row": {"msg_id": message["msg_id"]}}))
+            },
+        )
+        .unwrap();
+    }
+}
+
 /// Route the sampler's actual hold, alarm and resume events to Keeper with their exact IDs.
 #[test]
 fn delivers_disk_pressure_transitions_from_the_sampler_outbox() {

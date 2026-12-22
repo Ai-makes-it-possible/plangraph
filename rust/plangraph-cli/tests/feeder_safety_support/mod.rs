@@ -1,5 +1,6 @@
 //! Local CLI transport doubles for feeder integration tests.
 
+mod checkout;
 use pg_worker_core::executable_test_support::write_private_executable;
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf, process::Command};
@@ -20,11 +21,14 @@ pub struct Feeder {
 impl Feeder {
     pub fn new(host: &'static str) -> Self {
         let f = Self {
-            home: tempfile::tempdir().unwrap(),
+            home: checkout::checkout_with_cards(&[
+                ("AAA-1", "src/one.rs"),
+                ("AAA-2", "src/two.rs"),
+            ]),
             now: chrono::Utc::now().timestamp(),
             host,
         };
-        for dir in ["bin", "docs/specs", CONFIG, STATE] {
+        for dir in [CONFIG, STATE] {
             fs::create_dir_all(f.at(dir)).unwrap();
         }
         f.write("token", "fixture-token");
@@ -43,11 +47,6 @@ impl Feeder {
                 "free_disk_bytes":24000000000u64})
             .to_string(),
         );
-        for (number, path) in [(1, "src/one.rs"), (2, "src/two.rs")] {
-            let key = format!("AAA-{number}");
-            let card = json!({"cards":{&key:{"write_set":[path]}}});
-            f.write(&format!("docs/specs/{key}.card.yaml"), card.to_string());
-        }
         f.write("runs.json", r#"{"runs":[]}"#);
         f.write(
             "ready.json",
@@ -169,6 +168,7 @@ esac
             .env("HOME", self.home.path())
             .env("TMPDIR", self.home.path())
             .env("PATH", self.at("bin"))
+            .env("WSL_INTEROP", "fixture")
             .env("PLANGRAPH_HOST_NAME", self.host)
             .env("PLANGRAPH_ENV_FILE", self.at("fixture.env"))
             .env("PG_URL", "http://fixture.invalid")

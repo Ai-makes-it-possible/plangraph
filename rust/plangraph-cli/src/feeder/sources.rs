@@ -239,6 +239,7 @@ pub(super) fn runs(
     decode_runs(&data, ready, &snapshot, &receipts)
 }
 #[allow(clippy::too_many_arguments)]
+/// Merge per-tick accounting and the available quota observation into the host sample.
 fn apply_facts(
     mut f: HostFacts,
     runs: &[Run],
@@ -264,12 +265,21 @@ fn apply_facts(
         .free_ram_bytes
         .saturating_sub(p.ram_per_run_bytes.saturating_mul(unmeasured));
     if let Some(rows) = quota {
-        f.quota_remaining_percent = super::quota::remaining(rows, now, p.quota_max_age_seconds);
+        f.quota_remaining_percent = super::quota::remaining(rows, now, p.quota_max_age_seconds)
+            .or(f.quota_remaining_percent);
     }
     Ok(f)
 }
 pub(super) type LocalQuota = fn(&Env, &Path) -> Result<Value, String>;
 
+#[derive(Debug)]
+pub(super) struct TickFacts {
+    pub outcome: FactsOutcome,
+    pub windows: Vec<Value>,
+    pub accounts: std::collections::BTreeMap<String, quota::AccountQuota>,
+}
+
+/// Collect live inputs with independent affirmative quota evidence and pool telemetry.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn facts(
     env: &Env,
@@ -282,7 +292,7 @@ pub(super) fn facts(
     now: i64,
     off: bool,
     read_quota: LocalQuota,
-) -> Result<(FactsOutcome, Vec<Value>), String> {
+) -> Result<TickFacts, String> {
     check_work()?;
     let mounts = work_disks::placement_disk_with_policy(
         env.get(work_disks::WORKTREE_MOUNTS).map(OsStr::new),
@@ -316,6 +326,13 @@ pub(super) fn facts(
         p.quota_facts_max_age_seconds,
         p.quota_max_age_seconds,
     );
+    let quota_rows = match &rows {
+        Ok(rows) => rows.as_ref(),
+        Err(quota::StaleQuota(_, partial)) => partial.as_ref(),
+    };
+    let accounts = quota_rows.map_or_else(Default::default, |rows| {
+        quota::account_quota(rows, "codex", now, p.quota_max_age_seconds)
+    });
     let windows = rows
         .as_ref()
         .ok()
@@ -328,17 +345,22 @@ pub(super) fn facts(
                 p.quota_max_age_seconds,
             )
         });
-    finish_facts(f, runs, p, now, off, host_override(env).or(local), rows)
-        .map(|outcome| (outcome, windows))
+    let outcome = finish_facts(f, runs, p, now, off, host_override(env).or(local), rows)?;
+    Ok(TickFacts {
+        outcome,
+        windows,
+        accounts,
+    })
 }
 
-/// Quota can refuse admission while the sampled capacity is still usable for diagnostics.
+/// A missing observation preserves the sample and carries its quota diagnostic.
 #[derive(Debug)]
 pub(super) enum FactsOutcome {
     Ready(HostFacts),
     QuotaStale { reason: String, facts: HostFacts },
 }
 
+/// Keep the host facts usable even when quota completeness checks fail.
 fn finish_facts(
     sample: HostFacts,
     runs: &[Run],
@@ -351,7 +373,7 @@ fn finish_facts(
     match quota {
         Ok(rows) => apply_facts(sample, runs, policy, now, off, local, rows.as_ref())
             .map(FactsOutcome::Ready),
-        Err(quota::StaleQuota(reason)) => {
+        Err(quota::StaleQuota(reason, _)) => {
             let facts = apply_facts(sample, runs, policy, now, off, local, None)?;
             Ok(FactsOutcome::QuotaStale { reason, facts })
         }
@@ -465,8 +487,9 @@ mod tests {
         assert!(runs[0].holds("plangraph:ALPHA-1") && runs[0].holds("plangraph:BETA-1"));
     }
 
+    /// Incomplete quota still carries the same local writer count and RAM accounting.
     #[test]
-    fn a_stale_quota_refusal_keeps_the_writers_and_ram_reservation_of_a_fresh_tick() {
+    fn a_stale_quota_notice_keeps_the_writers_and_ram_reservation_of_a_fresh_tick() {
         let sample: HostFacts = serde_json::from_value(json!({
             "host":"dell","free_ram_bytes":20000000000u64,
             "free_disk_bytes":20000000000u64,"observed_at":1000
@@ -500,7 +523,7 @@ mod tests {
         let FactsOutcome::QuotaStale {
             reason,
             facts: stale,
-        } = finish(Err(quota::StaleQuota("quota_stale: fixture".into())))
+        } = finish(Err(quota::StaleQuota("quota_stale: fixture".into(), None)))
         else {
             panic!("stale quota")
         };
@@ -813,10 +836,9 @@ mod tests {
         assert!(apply_facts(f.clone(), &[], &p, 1001, false, Some("other"), None).is_err());
         let stale = json!([{"provider":"codex","connection_id":"a","window_key":"day","created_at":1,"remaining_percentage":99}]);
         p.quota_max_age_seconds = 100;
+        // A stale row is no reading: the sample keeps its own quota, which is above the floor.
         let actual = apply_facts(f, &[], &p, 1001, false, None, Some(&stale)).unwrap();
-        assert_eq!(
-            admit(&actual, &p),
-            Admission::Refuse("provider_quota".into())
-        );
+        assert_eq!(actual.quota_remaining_percent, Some(80.0));
+        assert_eq!(admit(&actual, &p), Admission::Admit);
     }
 }

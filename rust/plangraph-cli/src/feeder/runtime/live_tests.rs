@@ -140,7 +140,7 @@ mod proc_fixture {
     }
     impl Live {
         fn new(host: &str, policy: &str) -> Self {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = pg_worker_core::git_test_support::main_checkout();
             let at = |name: &str| dir.path().join(name);
             fs::create_dir_all(at("proc")).unwrap();
             fs::write(
@@ -148,10 +148,19 @@ mod proc_fixture {
                 "MemTotal: 32000000 kB\nMemAvailable: 16000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
             )
             .unwrap();
+            let mut stat = String::from("cpu 0 0 0 0\n");
+            for index in 0..12 {
+                stat.push_str(&format!("cpu{index} 0 0 0 0\n"));
+            }
+            fs::write(at("proc/stat"), stat).unwrap();
             fs::write(at("policy.toml"), format!("disk_floor_bytes = 1\n{policy}")).unwrap();
             fs::write(at("rules.md"), "rules").unwrap();
             let bin = at("bin");
             fs::create_dir_all(&bin).unwrap();
+            pg_worker_core::executable_test_support::write_executable(
+                bin.join("powershell.exe"),
+                "#!/bin/sh\nexit 1\n",
+            );
             let env = Env::from([
                 ("PLANGRAPH_HOST_NAME".into(), host.into()),
                 ("PATH".into(), bin.to_string_lossy().into()),
@@ -169,7 +178,6 @@ mod proc_fixture {
                 proc: at("proc"),
                 open_psi: capacity::open_psi,
                 clock: || TICK,
-                cpu_count: || Ok(12),
                 disk_usage: |path| {
                     assert!(path.join("proc/meminfo").is_file());
                     Ok(20_000_000_000)
@@ -436,6 +444,7 @@ esac"
         );
     }
 
+    /// A stale quota notice is preserved alongside genuine host refusals.
     #[test]
     fn kill_switch_unknown_host_and_stale_quota_are_listed_together() {
         let mut live = Live::new("fixture-unknown", "[max_writers]\ndell = 5\n");
@@ -452,16 +461,20 @@ esac"
         let row = live.decide();
         assert_eq!(row["reason"], "kill_switch");
         let reasons = row["refusals"].as_array().unwrap();
-        assert_eq!(reasons.len(), 3, "{row}");
+        assert_eq!(reasons.len(), 2, "{row}");
         assert_eq!(reasons[0], "kill_switch");
         assert_eq!(reasons[1], "unknown_host:fixture-unknown");
-        assert!(reasons[2].as_str().unwrap().starts_with("quota_stale:"));
+        assert!(row["notices"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("quota_stale:"));
         live.ready = json!({"items":[]});
         let idle = live.decide();
         assert_eq!(idle["decision"], "idle");
         assert_eq!(idle["refusals"], row["refusals"]);
     }
 
+    /// Expired envelope and observation ages remain visible with a usable capacity sample.
     #[test]
     fn center_quota_drives_live_admission_and_preserves_capacity_when_stale() {
         let mut live = Live::new("dell", "[max_writers]\ndell = 5\n");
@@ -504,8 +517,8 @@ esac"
         ] {
             write(now - envelope_age, now - row_age);
             let stale = decide();
-            assert_eq!(stale["decision"], "refused", "{stale}");
-            let reason = stale["reason"].as_str().unwrap();
+            assert_eq!(stale["decision"], "would_spawn", "{stale}");
+            let reason = stale["notices"][0].as_str().unwrap();
             assert!(reason.starts_with("quota_stale:"), "{reason}");
             assert!(
                 reason.contains(cause)
@@ -520,8 +533,8 @@ esac"
         write(now - 10, now - 20);
         live.options.clock = || TICK + 900;
         let later = live.decision_with_runs(&running).unwrap();
-        assert_eq!(later["decision"], "refused", "{later}");
-        assert!(later["reason"]
+        assert_eq!(later["decision"], "would_spawn", "{later}");
+        assert!(later["notices"][0]
             .as_str()
             .unwrap()
             .contains("snapshot age 910s"));
@@ -549,9 +562,11 @@ esac"
         }
     }
 
+    /// Fresh Windows memory still caps a larger WSL sample before the usual RAM floor.
     #[test]
     fn on_wsl_the_windows_free_memory_less_its_floor_caps_the_sample() {
-        let live = Live::new("dell", "[max_writers]\ndell = 5\n");
+        let mut live = Live::new("dell", "[max_writers]\ndell = 5\n");
+        live.env.insert("WSL_INTEROP".into(), "fixture".into());
         fs::write(
             live.proc("version"),
             "Linux version microsoft-standard-WSL2",
@@ -572,17 +587,19 @@ esac"
         assert!(!live.dir.path().join("state").exists());
     }
 
+    /// Without a Windows reading the normal WSL memory floor still determines admission.
     #[test]
-    fn an_unreadable_windows_side_admits_nothing_and_says_why() {
+    fn an_unreadable_windows_side_uses_wsl_memory_and_says_why() {
         let mut live = Live::new("dell", "[max_writers]\ndell = 5\n");
-        live.options.dry = false;
         live.env
             .insert("WSL_INTEROP".into(), "interop-fixture".into());
-        let reason = live.decision().unwrap_err();
-        assert!(
-            reason.starts_with("windows_ram_unreadable: powershell.exe:"),
-            "{reason}"
-        );
+        let row = live.decide();
+        assert_eq!(row["decision"], "would_spawn", "{row}");
+        assert_eq!(row["capacity"]["slots_by_ram"], 3);
+        assert!(row["notices"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("windows_ram_live_probe: powershell.exe:"));
     }
 
     /// The tick carries the observed backlog and stops before proposing a batch.
@@ -600,7 +617,7 @@ esac"
         assert!(row["would_start"].is_null());
     }
 
-    /// A task-provided sample works without an interop executable and expires on schedule.
+    /// An expired task sample falls back to WSL memory and reports the read failure.
     #[test]
     fn wsl_uses_the_windows_task_sample_without_powershell() {
         let mut live = Live::new("fixture-worker", "[max_writers]\nfixture-worker = 5\n");
@@ -624,8 +641,8 @@ esac"
         for at in [TICK - 301, TICK + 1] {
             write_sample(at);
             let row = live.decide();
-            assert_eq!(row["decision"], "refused", "{row}");
-            assert!(row["refusals"]
+            assert_eq!(row["decision"], "would_spawn", "{row}");
+            assert!(row["notices"]
                 .as_array()
                 .unwrap()
                 .iter()

@@ -56,23 +56,22 @@ fn pre_push_cap_ignores_legacy_run_targets() {
 }
 
 #[test]
-fn disk_hygiene_denied_cwd_needs_authoritative_reader() {
-    let rows = resolve_processes(
-        Err(io::Error::from(io::ErrorKind::PermissionDenied)),
-        || Ok((vec![std::path::PathBuf::from("/protected/tree")], false)),
-    )
-    .unwrap();
-    assert_eq!(rows.0, vec![std::path::PathBuf::from("/protected/tree")]);
-    assert!(resolve_processes::<(Vec<std::path::PathBuf>, bool)>(
-        Err(io::Error::from(io::ErrorKind::PermissionDenied)),
-        || Err(io::Error::other("reader unavailable"))
-    )
-    .is_err());
-    let rows = resolve_processes(Ok((Vec::<std::path::PathBuf>::new(), false)), || {
-        panic!("reader should not run")
-    })
-    .unwrap();
-    assert!(rows.0.is_empty());
+fn process_path_reader_accepts_partial_and_legacy_replies() {
+    for (payload, count) in [
+        (r#"[["/protected/tree"],false]"#, 0),
+        (r#"[["/protected/tree"],false,3]"#, 3),
+    ] {
+        let rows = cwds::decode_legacy_paths(payload.as_bytes()).unwrap();
+        assert_eq!(
+            rows,
+            (
+                vec![std::path::PathBuf::from("/protected/tree")],
+                false,
+                count
+            )
+        );
+    }
+    assert!(cwds::decode_legacy_paths(br#"[["relative"],false,3]"#).is_err());
 }
 #[test]
 #[cfg(unix)]
@@ -162,19 +161,25 @@ fn disk_hygiene_shared_cache_apply_rechecks_builds_cwds_and_symlinks() {
 fn disk_hygiene_process_inventory_reads_builds_and_cwds() {
     let tmp = tempfile::tempdir().unwrap();
     let pid = tmp.path().join("123");
-    fs::create_dir(&pid).unwrap();
+    fs::create_dir_all(pid.join("fd")).unwrap();
+    fs::write(
+        pid.join("stat"),
+        format!("123 (fixture) S {} 42\n", "0 ".repeat(18)),
+    )
+    .unwrap();
+    fs::write(pid.join("environ"), "").unwrap();
     fs::write(pid.join("comm"), "cargo\n").unwrap();
     std::os::unix::fs::symlink("/protected/tree", pid.join("cwd")).unwrap();
-    let (cwds, building) = scan_process_paths(tmp.path(), false).unwrap();
+    let (cwds, building, _) = scan_process_paths(tmp.path(), false).unwrap();
     assert!(building);
     assert_eq!(cwds, vec![std::path::PathBuf::from("/protected/tree")]);
     fs::remove_file(pid.join("cwd")).unwrap();
     fs::write(pid.join("comm"), "node\n").unwrap();
-    let (cwds, building) = scan_process_paths(tmp.path(), false).unwrap();
+    let (cwds, building, _) = scan_process_paths(tmp.path(), false).unwrap();
     assert!(!building);
     assert!(cwds.is_empty());
     fs::create_dir(pid.join("cwd")).unwrap();
-    assert!(scan_process_paths(tmp.path(), false).is_err());
+    assert_eq!(scan_process_paths(tmp.path(), false).unwrap().2, 1);
 }
 
 #[test]
@@ -239,18 +244,16 @@ fn hygiene_inventory_matches_environment_and_fd_per_path() {
         crate::executable_test_support::write_script(tmp.path(), "reader", &reader_script(payload));
     };
     write_reader(&payload);
-    let denied = || Err(io::Error::from(io::ErrorKind::PermissionDenied));
-    assert_eq!(
-        resolve_processes(denied(), || read_hygiene_processes(&reader, deadline)).unwrap(),
-        rows
-    );
+    assert_eq!(read_hygiene_processes(&reader, deadline).unwrap(), rows);
     fs::remove_file(&reader).unwrap();
     write_reader("[[],false]");
-    assert!(resolve_processes(denied(), || read_hygiene_processes(&reader, deadline)).is_err());
-    // A surviving PID with failed metadata cannot yield a partial inventory.
+    assert!(read_hygiene_processes(&reader, deadline).is_err());
+    // A surviving PID with failed metadata still contributes its readable paths.
     fs::remove_file(pid.join("environ")).unwrap();
     fs::create_dir(pid.join("environ")).unwrap();
-    assert!(scan_hygiene_processes(&proc, deadline).is_err());
+    let partial = scan_hygiene_processes(&proc, deadline).unwrap();
+    assert_eq!(partial.unreadable_processes["123"], "worker ) name");
+    assert!(partial.blocks(&target));
 }
 
 #[test]
@@ -287,7 +290,7 @@ fn hygiene_fd_only_cargo_lock_protects_target() {
 }
 #[test]
 #[cfg(target_os = "linux")]
-fn disk_hygiene_denied_foreign_cwd_cannot_be_ignored() {
+fn disk_hygiene_denied_foreign_cwd_is_counted() {
     use std::os::unix::fs::MetadataExt;
     // A real root-owned proc entry models the inode-owner mismatch of
     // non-dumpable processes without needing root/chown in the fixture.
@@ -298,12 +301,8 @@ fn disk_hygiene_denied_foreign_cwd_cannot_be_ignored() {
     assert_eq!(probe.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     let tmp = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink("/proc/1", tmp.path().join("1")).unwrap();
-    let result = scan_process_paths(tmp.path(), false);
-    assert!(
-        result.is_err(),
-        "denied foreign cwd must not disappear from inventory"
-    );
-    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    let (_, _, unreadable) = scan_process_paths(tmp.path(), false).unwrap();
+    assert_eq!(unreadable, 1);
 }
 
 #[test]
@@ -493,12 +492,17 @@ fn reaper_inventory_includes_open_files_and_executables() {
     let tmp = tempfile::tempdir().unwrap();
     let pid = tmp.path().join("42");
     fs::create_dir_all(pid.join("fd")).unwrap();
+    fs::write(
+        pid.join("stat"),
+        format!("42 (example) S {} 42\n", "0 ".repeat(18)),
+    )
+    .unwrap();
     fs::write(pid.join("comm"), "example").unwrap();
     symlink("/", pid.join("cwd")).unwrap();
     symlink("/candidate/program", pid.join("exe")).unwrap();
     symlink("/candidate/file", pid.join("fd/4")).unwrap();
     symlink("pipe:[123]", pid.join("fd/5")).unwrap();
-    let (paths, _) = scan_process_paths(tmp.path(), true).unwrap();
+    let (paths, _, _) = scan_process_paths(tmp.path(), true).unwrap();
     assert!(paths.contains(&PathBuf::from("/candidate/program")));
     assert!(paths.contains(&PathBuf::from("/candidate/file")));
     assert!(paths.iter().all(|p| p.is_absolute()));

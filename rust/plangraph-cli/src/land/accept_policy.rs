@@ -209,11 +209,7 @@ fn reviewer_family(record: &Value) -> Option<&str> {
         .get("served_family")
         .unwrap_or(&record["chosen_leg"]["family"]);
     let family = witness.as_str()?.trim();
-    (!family.is_empty()
-        && !["unknown", "unwitnessed", "unsure"]
-            .iter()
-            .any(|name| family.eq_ignore_ascii_case(name)))
-    .then_some(family)
+    pg_worker_core::review_text::known_identity(family).then_some(family)
 }
 
 #[cfg(test)]

@@ -45,6 +45,15 @@ config_files = ["host-sync.json"]
 first_run = "the host-sync timer reports an installed SHA or a finding in the attended inbox"
 
 [[unit]]
+name = "plangraph-writer-test-postgres"
+files = ["plangraph-writer-test-postgres.service"]
+enable = "plangraph-writer-test-postgres.service"
+hosts = ["worker"]
+env_files = ["writer-test-postgres.env"]
+env_family = "writer-test-postgres"
+first_run = "pg-host-readiness reports postgres_test_fixture present and the scoped Keeper selector executes"
+
+[[unit]]
 name = "liveness-watchdog"
 dir = "liveness"
 files = ["liveness-watchdog@.service", "liveness-watchdog@.timer"]
@@ -487,7 +496,7 @@ first_run = "pg-placement-rules prints the rules"
 [[binary]]
 package = "pg-worker-core"
 bin = "pg-process-cwds"
-install_paths = [{ path = "~/.local/bin/pg-process-cwds", hosts = ["all"] }, { path = "/usr/local/libexec/pg-process-cwds", hosts = ["all"] }]
+install_paths = [{ path = "~/.local/bin/pg-process-cwds", hosts = ["all"] }]
 hosts = ["all"]
 first_run = "pg-process-cwds lists process working directories"
 

@@ -121,16 +121,21 @@ fn reap_candidates(
             Ok(row.size_bytes)
         });
         match result {
-            Ok(bytes) => report.actions.push(format!(
-                "{} {} bytes={}",
+            Ok(bytes) => {
                 if report.dry_run {
-                    "would-remove"
-                } else {
-                    "removed"
-                },
-                row.path.display(),
-                bytes,
-            )),
+                    report.projected.project(&row.path, bytes);
+                }
+                report.actions.push(format!(
+                    "{} {} bytes={}",
+                    if report.dry_run {
+                        "would-remove"
+                    } else {
+                        "removed"
+                    },
+                    row.path.display(),
+                    bytes,
+                ));
+            }
             Err(error) => report
                 .skipped
                 .push(format!("{}: {error}", row.path.display())),
@@ -175,9 +180,17 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
         Some(base) => verify_published_clone(repo, path, base)?,
         None => verify_empty_clone(path)?,
     }
-    if !git(path, &["status", "--porcelain=v1", "--untracked-files=all"])
-        .map_err(io::Error::other)?
-        .is_empty()
+    if !git(
+        path,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+        ],
+    )
+    .map_err(io::Error::other)?
+    .is_empty()
     {
         return Err(io::Error::other("checkout has working changes"));
     }

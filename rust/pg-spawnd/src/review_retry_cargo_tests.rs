@@ -195,6 +195,7 @@ fn review_resources_survive_until_group_exit(
             None,
             None,
             &mut None,
+            crate::checked_run_result::repository,
         )
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
         // The public supervisor starter initializes a record. Carry forward the
