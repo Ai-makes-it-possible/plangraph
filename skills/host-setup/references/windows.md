@@ -2,8 +2,8 @@
 
 ## Contents
 
-W1 WSL features, W2 `.wslconfig`, W3 Ubuntu, W4 tailscale, W5 systemd and keep-alive,
-W6 OpenSSH server, W7 power, W8 scanner exclusions.
+W1 WSL features, W2 `.wslconfig`, W2b WSL priority, W3 Ubuntu, W3b work drive, W4 tailscale,
+W5 systemd and keep-alive, W6 OpenSSH server, W7 power, W8 scanner exclusions.
 
 Not tested on a fresh machine. "Admin" blocks run in an elevated PowerShell (operator: block 1
 and, after the restart, the rest). Every block can be repeated. The Claude Code session on
@@ -29,21 +29,26 @@ Restart-Computer
 
 Fails: error `0x80370102` means virtualization is off in the firmware (operator).
 
-## W2 `.wslconfig` (leave room for the user)
+## W2 `.wslconfig` (limits from the first minute)
 
 Check: `Get-Content $env:USERPROFILE\.wslconfig`. Keep an existing file unless its limits are wrong.
-Memory: installed RAM minus 8 GB (minus 16 GB from 64 GB up). Processors: all but two.
+Set `$class` to the class of the host (`restricted` or `worker`, register.md R1). Class `restricted`
+gets at most half of the logical processors and half of the memory. Class `worker` gets all but two
+processors, and all but 8 GB of memory (all but 16 GB from 64 GB up). `memory` and `processors` are
+keys of `[wsl2]`; `memory` takes a size such as `12GB`.
 
 ```powershell
+$class = 'worker'   # or 'restricted'
 $cfg = "$env:USERPROFILE\.wslconfig"
 $ram = [math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
-$reserve = if ($ram -ge 64) { 16 } else { 8 }
 $cpu = [Environment]::ProcessorCount
+if ($class -eq 'restricted') { $mem = [math]::Floor($ram / 2); $proc = [math]::Max(1, [math]::Floor($cpu / 2)) }
+else { $reserve = if ($ram -ge 64) { 16 } else { 8 }; $mem = $ram - $reserve; $proc = [math]::Max(2, $cpu - 2) }
 if (Test-Path $cfg) { Copy-Item $cfg "$cfg.bak-$(Get-Date -Format yyyyMMddHHmm)" }
 @"
 [wsl2]
-memory=$($ram - $reserve)GB
-processors=$([Math]::Max(2, $cpu - 2))
+memory=${mem}GB
+processors=$proc
 swap=8GB
 
 [experimental]
@@ -53,7 +58,35 @@ sparseVhd=true
 wsl --shutdown
 ```
 
+Read back, after WSL has started again (`wsl -d Ubuntu-24.04 --exec true`):
+`Get-Content $env:USERPROFILE\.wslconfig` shows `memory=<mem>GB` and `processors=<proc>`;
+`wsl -d Ubuntu-24.04 --exec nproc` prints `<proc>`; `wsl -d Ubuntu-24.04 --exec free -g` shows a
+`Mem:` total of `<mem>` or one less (kernel overhead).
+
 A machine with under 16 GB RAM is not worth registering as a writer host.
+
+## W2b WSL runs at low priority (admin)
+
+The WSL virtual machine is the Windows process `vmmemWSL`. A scheduled task sets its priority class
+to `BelowNormal` at logon and every 5 minutes (the process is new after each WSL start). The task
+runs as SYSTEM and starts hidden.
+
+```powershell
+$cmd = 'Get-Process -Name vmmemWSL -ErrorAction SilentlyContinue | ForEach-Object { $_.PriorityClass = "BelowNormal" }'
+$enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+$a = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -EncodedCommand $enc"
+$t = @((New-ScheduledTaskTrigger -AtLogOn),
+  (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5) -RepetitionDuration (New-TimeSpan -Days 9999)))
+$p = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+Register-ScheduledTask -TaskName "plangraph-wsl-priority" -Action $a -Trigger $t -Principal $p -Force
+Start-ScheduledTask -TaskName "plangraph-wsl-priority"
+Start-Sleep 5
+(Get-Process -Name vmmemWSL).PriorityClass
+```
+
+Read back: the last line prints `BelowNormal` (the process exists while a distribution runs; start
+one first with `wsl -d Ubuntu-24.04 --exec true`, and keep-alive W5 holds it). The task shows
+`(Get-ScheduledTask -TaskName plangraph-wsl-priority).Triggers.Count` = `2`.
 
 ## W3 Ubuntu
 
@@ -66,6 +99,68 @@ wsl --set-default Ubuntu-24.04
 
 The first start asks for the Linux user name and password: use `<fleet-user>` (operator).
 Proof: `wsl -l -v` lists exactly `Ubuntu-24.04` with version 2.
+
+## W3b work drive (disk image on the drive with the most free space)
+
+Builds and worktrees need their own ext4 file system (linux.md L4). On Windows it is a disk image
+on the fixed drive with the most free space, mounted into WSL under the name `pgwork`, so the work
+root is `/mnt/wsl/pgwork`. Rules: this step creates one new file and formats only that new image;
+it never formats a drive or partition and never touches an existing image. A drive that holds a
+file system is formatted only after the owner types a yes in the session.
+
+List the drives (admin not needed). Read back: one row per fixed drive, most free first.
+
+```powershell
+Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter } | Sort-Object SizeRemaining -Descending |
+  Format-Table DriveLetter, FileSystemType, @{n='FreeGB';e={[math]::Floor($_.SizeRemaining/1GB)}}, @{n='SizeGB';e={[math]::Floor($_.Size/1GB)}} -AutoSize
+```
+
+Create, format and mount (admin; Ubuntu from W3 exists). The image is sparse (`expandable`) and
+takes 80 percent of the free space; it stops below 40 GB.
+
+```powershell
+& {
+$v = Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter } | Sort-Object SizeRemaining -Descending | Select-Object -First 1
+$gb = [math]::Floor($v.SizeRemaining / 1GB * 0.8)
+if ($gb -lt 40) { throw "only $gb GB usable on $($v.DriveLetter):, 40 needed" }
+$img = "$($v.DriveLetter):\wsl\pgwork.vhdx"
+if (Test-Path $img) { "image exists, not touched: $img"; return }
+New-Item -ItemType Directory -Force (Split-Path $img) | Out-Null
+$dp = Join-Path $env:TEMP "pgwork.dsp"
+"create vdisk file=`"$img`" maximum=$($gb * 1024) type=expandable" | Set-Content -Encoding ascii $dp
+diskpart /s $dp
+Remove-Item $dp
+$before = @(wsl -d Ubuntu-24.04 --exec lsblk -dn -o NAME)
+wsl --mount --vhd $img --bare
+$dev = @(wsl -d Ubuntu-24.04 --exec lsblk -dn -o NAME) | Where-Object { $before -notcontains $_ }
+if (@($dev).Count -ne 1) { throw "cannot tell the new disk: $dev" }
+wsl -d Ubuntu-24.04 -u root --exec sh -c "[ -z `"`$(blkid -p /dev/$dev)`" ] && mkfs.ext4 -q /dev/$dev"
+wsl --unmount $img
+$a = New-ScheduledTaskAction -Execute "wsl.exe" -Argument "--mount --vhd $img --name pgwork"
+$t = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -RunLevel Highest
+Register-ScheduledTask -TaskName "plangraph-work-disk" -Action $a -Trigger $t -Principal $p -Force
+Start-ScheduledTask -TaskName "plangraph-work-disk"
+}
+```
+
+Read back: `wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE,TARGET /mnt/wsl/pgwork` prints
+`ext4 /mnt/wsl/pgwork`; `(Get-ScheduledTask -TaskName plangraph-work-disk).State` prints `Ready`.
+Set `WORK_ROOT=/mnt/wsl/pgwork`; the L4 image block is then skipped (the mount exists).
+`wsl --shutdown` detaches the disk: run `Start-ScheduledTask -TaskName plangraph-work-disk` again.
+The host profile gets the keys the profile schema has, no others (`plangraph host-profile check <file>` rejects
+an unknown key):
+
+```toml
+[[drives]]
+path = "/mnt/wsl/pgwork"
+roles = ["build", "worktree"]
+order = 1
+min_free_gb = 20
+[drives.wsl]
+vhdx = '<drive>:\wsl\pgwork.vhdx'
+task = "plangraph-work-disk"
+```
 
 ## W4 tailscale (on Windows, operator signs in)
 

@@ -11,14 +11,25 @@ All of R1 to R8 is NOT AUTOMATED YET except where a command does it.
 
 ## R1 host card (host writes it, controller reads it)
 
+The host reads its hardware with commands and sends it with the registration. Nobody asks the
+owner for cores, memory, drives, GPU or laptop.
+
 ```sh
 echo "id=$HOST_ID os=linux cores=$(nproc) mem_mb=$(free -m | awk '/^Mem:/{print $2}')"
-df -BG --output=avail "$WORK_ROOT" | tail -1
+df -BG --output=avail,target "$WORK_ROOT" | tail -1
+df -BG -x tmpfs -x devtmpfs -x squashfs -x overlay --output=avail,target,fstype | sort -rn
+{ command -v nvidia-smi >/dev/null && nvidia-smi -L; [ -e /dev/dxg ] && echo "gpu: wsl passthrough"; } | head -1
 tailscale ip -4   # on Windows, in PowerShell: & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
 ```
 
-Send to the controller: id, class, OS, cores, memory, free disk, roles, caps, ssh target,
-WSL distribution. No secret.
+On Windows also read, in PowerShell: laptop = `[bool](Get-CimInstance Win32_Battery)`
+(`True` on a laptop); drives = the list of windows.md W3b; GPU =
+`(Get-CimInstance Win32_VideoController).Name`. Expected: one line per GPU, an empty result for
+none. Put what you read into the host profile `[traits]` (keys `arch`, `cpus`, `ram_gb`, `gpu`,
+`net`, `low_power`; `low_power = true` on a laptop) and run the L8 install command again.
+
+Send to the controller: id, class, OS, cores, memory, drives with free space, GPU, laptop or not,
+roles, caps, ssh target, WSL distribution. No secret.
 
 - `class`: `restricted` for a borrowed machine or one its owner also uses (the registry then
   enforces at most 4 runs, 2 writers, 2 seats, 5 sessions, and a memory floor of at least

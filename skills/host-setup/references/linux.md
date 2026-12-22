@@ -201,11 +201,12 @@ gh auth setup-git
 data="$HOME/code/${DATA_SLUG##*/}"; [ -d "$data/.git" ] || gh repo clone "$DATA_SLUG" "$data"
 ```
 
-`$WORK_ROOT` must be a mount with its own device number. Build admission refuses a folder on `/`
-and a bind mount (`work mount is not a separate filesystem`), so without it every build is
-refused. A real second drive is the better choice; use its mount and skip the image. A machine
-with one disk gets one sparse ext4 image, sized to leave 20 percent of the disk free. Under WSL
-the image counts against the Windows disk. Not tested.
+`$WORK_ROOT` must be a mount with its own device number: build admission refuses a folder on `/`
+and a bind mount (`work mount is not a separate filesystem`). List the drives first, largest free space first:
+`df -BG -x tmpfs -x devtmpfs -x squashfs -x overlay --output=avail,target,fstype | sort -rn`.
+Use the mount with the most free space that is not `/` as `$WORK_ROOT`, skip the image, and
+format nothing that holds a file system without the owner's typed yes. A machine with one disk
+gets one sparse ext4 image, sized to leave 20 percent free. Under WSL use windows.md W3b. Not tested.
 
 The block creates an image only when there is none, as a root-owned mode 0600 file, and formats
 it only then. An existing file that is not ext4 is never written to: the block stops.
@@ -384,7 +385,8 @@ The profile names the build drive: it writes the mount lists into `plangraph.env
 `host-profile.env` and unit drop-ins. It lives outside the repository, so run the command again
 after you edit it. `--install-release` does not create the unit env files; the two
 `--install-env` calls do, for the units a `worker` gets. A `DRIFT` line (exit 1) names a drive
-that is missing or too full. The `wsl` role adds a cache guard (system unit,
+that is missing or too full. A WSL disk image (windows.md W3b) adds `[drives.wsl]` under its drive
+row, with `vhdx` and `task`; edit the profile and run the install command again. The `wsl` role adds a cache guard (system unit,
 `--install-wsl-guard POLICY HOST`) and `/usr/local/bin/pg-spawnd`; if the receipt holds them,
 report it (NOT AUTOMATED YET).
 
@@ -402,6 +404,9 @@ Description=pg-spawnd serve
 
 [Service]
 Restart=always
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
 WorkingDirectory=%h/code/plangraph
 Environment=PYTHONPATH=%h/code/plangraph/src
 Environment=PATH=%h/.local/bin:%h/.cargo/bin:%h/.opencode/bin:/usr/local/bin:/usr/bin:/bin
@@ -414,7 +419,12 @@ UNIT
 systemctl --user daemon-reload
 systemctl --user enable --now pg-spawnd-serve.service
 systemctl --user is-active pg-spawnd-serve.service
+systemctl --user show pg-spawnd-serve.service -p Nice -p IOSchedulingClass -p IOSchedulingPriority
 ```
+
+The read-back prints `active`, `Nice=10`, `IOSchedulingClass=best-effort`, `IOSchedulingPriority=7`.
+Agent runs inherit them. Start a build as `nice -n $((15 - $(nice))) ionice -c 2 -n 7 <command>`;
+with `sh -c 'nice; ionice'` as the command it prints `15` and `best-effort: prio 7`.
 
 Non-interactive SSH does not read `~/.profile`. Under WSL placement finds tools through
 `env.PATH` in the registry entry; set it (register.md). Native Linux also needs the L7 lines.

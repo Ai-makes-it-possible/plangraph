@@ -26,7 +26,7 @@ admin PowerShell must run as the owner's normal account (windows.md, top).
 | A | start | Windows: admin PowerShell for features and WSL (windows.md W1), then restart |
 | A | start | Linux: a sudo-capable fleet user exists |
 | B | after the restart | Ubuntu user name and password (W3) |
-| B | | admin PowerShell: keep-alive task, OpenSSH server, firewall limit, power, scanner exclusions (W5 to W8) |
+| B | | admin PowerShell: WSL priority task and work disk (W2b, W3b), keep-alive task, OpenSSH server, firewall limit, power, scanner exclusions (W5 to W8) |
 | B | | tailscale sign-in |
 | B | | logins inside Ubuntu, not in the Windows session: `codex login` (phase 6b), `claude`, `agy`, `opencode` (linux.md L10), `gh` (L4) |
 | B | | OK for the router to create this host's tokens and for the gateway key to be placed |
@@ -36,7 +36,7 @@ admin PowerShell must run as the owner's normal account (windows.md, top).
 
 | # | Phase | Check (skip when it passes) | Where | Proof | When it fails |
 |---|---|---|---|---|---|
-| 1 | WSL, memory limit (Windows) | `wsl -l -v` shows version 2 | windows W1 to W3 | distribution listed, `.wslconfig` present | virtualization off in firmware |
+| 1 | WSL, limits and low priority (Windows) | `wsl -l -v` shows version 2 | windows W1 to W3 | distribution listed, `.wslconfig` present with limits for the class, `(Get-Process vmmemWSL).PriorityClass` prints `BelowNormal` | virtualization off in firmware |
 | 2 | Network | `tailscale status` shows the controller | windows W4; native linux L1b | `tailscale ip -4` | operator signs in |
 | 3 | systemd (WSL) | `systemctl is-system-running` | windows W5 | `running` or `degraded` | `/etc/wsl.conf`, then `wsl --shutdown` |
 | 3b | Keep-alive task (WSL), even when systemd already runs | `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).State` | windows W5 | `Running` | register the task as the owner's account |
@@ -44,7 +44,7 @@ admin PowerShell must run as the owner's normal account (windows.md, top).
 | 5 | Packages and toolchains | versions print | linux L1, L2 | `rustc 1.100.0`, node 22, protoc 29.3 | retry after the apt lock |
 | 6 | Agent CLIs | four `--version` calls | linux L3 | versions | `agy` is a hand step |
 | 6b | Codex and agent logins, inside Ubuntu (also under WSL); required before phase 11 | all four: `claude auth status`; `codex login status`; `agy -p "reply ok"` answers; `opencode auth list` names the providers of the fleet routes | linux L10 | the four results | operator runs the L10 line of each failed check; a login in the Windows session does not count |
-| 7 | GitHub sign-in, repositories, work disk | `gh auth status`; `git -C ~/code/plangraph log -1`; `mountpoint` on the work root | linux L4 | head subject, work root has its own device number | operator completes the sign-in |
+| 7 | GitHub sign-in, repositories, work disk (WSL: W3b first) | `gh auth status`; `git -C ~/code/plangraph log -1`; `mountpoint` on the work root | linux L4 | head subject, work root has its own device number | operator completes the sign-in |
 | 8 | Binaries and Python | `plangraph --version` | linux L5, L6 | version, `python ok` | fewer Cargo jobs |
 | 9 | Tokens and configuration | `plangraph keeper --as host-<id> whoami` | linux L7, register R1 to R4 | `role reader` | router mints again under a new name |
 | 10 | Release, units, hooks | all three: `plangraph host-sync --check-release "$HOME/code/plangraph" --current` exits 0; `systemctl --user is-enabled plangraph-host-sync.timer` prints `enabled`; `git -C ~/code/plangraph config core.hooksPath` prints `tools/hooks`, with `test -x ~/code/plangraph/tools/hooks/commit-msg` and `test -x ~/.local/share/plangraph/hooks/pg-hook` both passing | linux L8, L9 | the three results | read the receipt: it names missing inputs |
