@@ -1,0 +1,31 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW": {
+      "outcome": "Emit one refusal per new clone pair and one aggregate count for previously baselined pairs on the merge path.",
+      "read_set": [
+        "rust/pg-policy/src/main.rs",
+        "docs/ci-gate.md"
+      ],
+      "write_set": [
+        "docs/specs/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.md",
+        "docs/specs/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.card.yaml",
+        "docs/specs/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.tree.tsv"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - identify and verify the existing clone checker and merge helper owner' >&2; exit 1; fi"
+      ],
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - identify and verify the existing clone checker and merge helper owner' >&2; exit 1; fi",
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - identify and verify the existing clone checker and merge helper owner' >&2; exit 1; fi",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 21000
+    }
+  }
+}

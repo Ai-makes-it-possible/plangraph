@@ -1,21 +1,20 @@
-path	disposition	required	row IDs	label
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_idle.rs	write	yes	E1	new
-rust/plangraph-cli/src/oversight/checks/keeper.rs	write	yes	E2	changed
-docs/keeper-operations.md	write	yes	E1 E2	changed
-capabilities.toml	write	yes	E1	changed
-rust/plangraph-cli/tests/keeper_claim_idle.rs	write	yes	E1 B1 X1 X2	new | X1 new idle_claim_alerts_once_then_releases_with_incident | X2 new verified_trailer_commit_resets_idle_window
-rust/plangraph-cli/src/oversight/checks/keeper_tests.rs	write	yes	E2 B2 X3	changed | X3 new keeper_digest_reports_idle_age_and_epoch
-changelog.d/LE-CLAIM-HEARTBEAT-WITHOUT-WORK.md	write	yes	E1	new
-docs/host-tools.md	write	yes	E1	changed
-docs-map.d/*.map	write	yes	E1	new
-src/plangraph/keeper/store_reap.py	read	yes	E1	base input
-src/plangraph/keeper/store_verbs.py	read	yes	E1	base input
-src/plangraph/keeper/store_context.py	read	yes	E1	base input
-src/plangraph/keeper/api.py	read	yes	E1	base input
-docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md	read	yes	E1	base input
-docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md	read	yes	E1	base input
-deploy/systemd/plangraph-keeper.service	read	yes	E1	base input
-src/plangraph/keeper/cli_verbs.py	read	yes	E1	base input
-docs/specs/LE-IN-KEEPER-MERGE-REFRESH-HOLDS-THE-LOCK-AND-GROWS-THE-HEAP.md	read	yes	E1	base input
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	required	E1 B1 X1	changed
+changelog.d/LE-CLAIM-HEARTBEAT-WITHOUT-WORK.md	write	required	E1 B1 X1	new
+deploy/systemd/README.md	write	required	E1 B1 X1	changed
+deploy/systemd/plangraph-crit-path-stall.service	write	required	E1 B1 X1	changed
+docs-map.d/<fragment>.map	write	required	E1 B1 X1	new
+docs/KEEPER.md	write	required	E1 B1 X1	changed
+docs/keeper-operations.md	write	required	E1 B1 X1	changed
+docs/keeper/crit-path-stall.md	write	required	E1 B1 X1	changed
+docs/site-config.md	write	required	E1 B1 X1	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	required	E1 B1 X1	changed
+rust/plangraph-cli/src/keeper_policy/claim_activity.rs	write	required	E1 B1 X1	new
+rust/plangraph-cli/src/keeper_policy/claim_watchdog.rs	write	required	E1 B1 X1	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	required	E1 B1 X1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity.rs	write	required	E1 B1 X1	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	required	E1 B1 X1	changed
+rust/plangraph-cli/src/site/keeper_as.rs	write	required	E1 B1 X1	changed
+rust/plangraph-cli/src/site/keeper_as/router_write.rs	write	required	E1 B1 X1	changed
+rust/plangraph-cli/src/site/mod.rs	write	required	E1 B1 X1	changed
+rust/plangraph-cli/tests/keeper_claim_activity.rs	write	required	B1 X1 E1	new

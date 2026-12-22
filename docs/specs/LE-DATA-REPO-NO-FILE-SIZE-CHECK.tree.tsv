@@ -1,0 +1,14 @@
+path	disposition	budget	entry points	new or changed
+capabilities.toml	write	required	E1 B1	changed
+changelog.d/LE-DATA-REPO-NO-FILE-SIZE-CHECK.md	write	required	E1 B1	new
+docs-map.d/<fragment>.map	write	required	E1 B1 X1	new
+docs/SPAWNER.md	write	required	E1 B1 X1	changed
+docs/TESTING.md	write	required	E1 B1	changed
+docs/ci-gate.md	write	required	E1 B1 X1	changed
+docs/site-scripts-inventory.md	write	required	E1 B1	changed
+rust/pg-policy/src/main.rs	write	required	E1 B1	changed
+rust/pg-policy/tests/data_file_size.rs	write	required	E1 B1	new
+rust/worker-core/src/lib.rs	write	required	E1 B1	changed
+rust/worker-core/src/writer_file_size.rs	write	required	E1 B1	changed
+rust/worker-core/src/writer_file_size_tests.rs	write	required	E1 B1 X1	changed
+rust/worker-core/src/writer_result.rs	write	required	E1 B1	changed

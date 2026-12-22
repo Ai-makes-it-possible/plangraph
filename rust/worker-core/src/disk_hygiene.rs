@@ -211,7 +211,7 @@ mod hygiene_report {
         pub cleanup_floor_bytes: u64,
         pub freed_bytes: u64,
         pub projected_bytes: u64,
-        #[serde(skip)]
+        #[serde(serialize_with = "serialize_path")]
         pub root: PathBuf,
         #[serde(skip)]
         pub(super) observed_at: u64,

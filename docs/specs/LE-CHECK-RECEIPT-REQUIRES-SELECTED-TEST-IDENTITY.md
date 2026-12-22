@@ -2,7 +2,7 @@
 
 - plan_source. Controller show digest for `plangraph:LE-CHECK-RECEIPT-REQUIRES-SELECTED-TEST-IDENTITY`, description and done criteria.
 - base commit. 5303b2902ab8c834b39aaccd3ba7e3485e4bd309
-- card SHA-256. 79a9cc8b054f3a9909b4716613469ccd20e8fbe59be8486855960a5116e28a04
+- card SHA-256. eff819cdc4955a7979521c4a7bfb43a8d1a9e97fda67a67311b08fd38b67adc7
 - tree SHA-256. db896a08ea542b30034997809b58a59d272195d387c19c7825a83aa12e326ac2
 - evidence_after_deploy. On an authorized review host, attach one admitted receipt with the exact test tuple and one refusal for a zero-match replay of the same head.
 
@@ -32,7 +32,7 @@ Use existing exact-head resolution, preparation and fixture setup from `cli_revi
 
 ## Tests
 
-- Register `review_check_receipt` and the test-only `review_check_receipt_tests` in the binary crate root. The existing `runs` and `review_retry` modules are registered there (`rust/pg-spawnd/src/main.rs:74`, `:80`). Use ordinary runnable tests in the test module. Add the XML parser to the binary crate dependencies and update the root Rust workspace lockfile (`rust/pg-spawnd/Cargo.toml:11`). Add an explicit Cargo `[[test]]` named `review_check_receipt` with `path = "src/main.rs"` and `test = false` in the existing manifest, which already declares an explicit test target (`rust/pg-spawnd/Cargo.toml:54`, `:55`). Use the default libtest harness. Sharing the binary crate root preserves the tests’ access to the private admission and retry paths. The normal binary test suite still includes these cases. The extra target runs only when Cargo explicitly selects it.
+- Register `review_check_receipt` and the test-only `review_check_receipt_tests` in the binary crate root alongside `runs` and `review_retry` (`rust/pg-spawnd/src/main.rs`). The binary's default libtest harness gives these tests access to the private admission and retry paths. Select it with `cargo test -p pg-spawnd --bin pg-spawnd`. Add the XML parser to the binary crate dependencies and update the root Rust workspace lockfile.
 - `review_check_receipt_tests::review_check_receipt_refuses_empty_or_wrong_selection` calls `runs::start_prepared` with an exact-head stamp and fake nextest. Feed zero matches, a lookalike from a wrong package, a sibling binary, a wrong test name, duplicate exact rows and an ignored row. Assert distinct structured reasons, no test-run command for those inventory cases, and no seat launch or passing receipt. For an admitted inventory, feed a skipped case, a failed or error case, a nonzero run exit, malformed XML, and missing, duplicate or wrong-identity report cases. Assert the structured result refusal, no seat launch and no passing receipt even when the fake command exits zero.
 - `review_check_receipt_tests::review_check_receipt_binds_native_retry_to_head_and_identity` drives native review retry admission with an exact matching fixture. Assert receipt tuple, count one and pinned SHA. Change the requested head and replay the old witness to assert refusal. Refuse a lost expectation on retry. Exercise a legacy request without a tuple and a dry run, which both avoid the targeted test runner. The base gate accepts a generic green stamp without this tuple or count (`rust/pg-spawnd/src/cli_review.rs:118`, `:139`, `rust/pg-spawnd/src/review_retry.rs:346`).
 
@@ -49,8 +49,8 @@ Keep the push receipt format and legacy review admission behavior for requests t
 
 ## Acceptance
 
-Run the exact command below. Cargo must select the named target and return zero. The check also requires a passing libtest result line for each exact test name, so a missing, skipped or zero-selection case fails acceptance. At the pinned base, Cargo reports the missing `review_check_receipt` target before building or selecting tests. Nextest remains the runner under test and is faked by these fixtures.
+Run the exact command below. Cargo must select the binary test harness and return zero. The check also requires a passing libtest result line for each exact test name, so a missing, skipped or zero-selection case fails acceptance. The fixtures fake the nextest runner used by review admission.
 
 ```sh
-a=review_check_receipt_tests::review_check_receipt_refuses_empty_or_wrong_selection b=review_check_receipt_tests::review_check_receipt_binds_native_retry_to_head_and_identity; result=$(cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test review_check_receipt -- --exact --format pretty --color never "$a" "$b") && printf '%s\n' "$result" && printf '%s\n' "$result" | grep -Fxq "test $a ... ok" && printf '%s\n' "$result" | grep -Fxq "test $b ... ok"
+a=review_check_receipt_tests::review_check_receipt_refuses_empty_or_wrong_selection b=review_check_receipt_tests::review_check_receipt_binds_native_retry_to_head_and_identity; result=$(cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --exact --format pretty --color never "$a" "$b") && printf '%s\n' "$result" && printf '%s\n' "$result" | grep -Fxq "test $a ... ok" && printf '%s\n' "$result" | grep -Fxq "test $b ... ok"
 ```

@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CATEGORY-BACKFILL-LIVE": {
+      "outcome": "Classify nonterminal Keeper items using auditable rules and a sampled review before committing one category batch.",
+      "read_set": [
+        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "src/plangraph/keeper/store_metrics.py",
+        "src/plangraph/keeper/cli_output_verbs.py",
+        "src/plangraph/keeper/api_routes.py",
+        "deploy/manifest.toml",
+        "docs/keeper-backup.md",
+        "docs/specs/CATEGORY-RANK-CORE.md",
+        "src/plangraph/keeper/store_ops.py",
+        "tools/apply_batch.py",
+        "rust/plangraph-cli/tests/apply_batch_freshness.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/category_backfill.rs",
+        "rust/plangraph-cli/tests/category_backfill.rs",
+        "docs/keeper-operations.md",
+        "changelog.d/CATEGORY-BACKFILL-LIVE.md",
+        "docs/keeper/category-backfill.md",
+        "docs-map.d/aa771f36ff2916995e5e295d20fbd0c211850470091924bcbdf9cfa31c43435d.map",
+        "docs-map.d/a0e97ac3f816aaec4fb86dac23580987ad80c65309d4b0889e9218f1a875af74.map"
+      ],
+      "exports": [
+        "rust/plangraph-cli/tests/category_backfill.rs:category_backfill_dry_run_classifies_keys_and_tracks_without_writes",
+        "rust/plangraph-cli/tests/category_backfill.rs:category_backfill_batch_refuses_changed_or_terminal_rows"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category API and coherent snapshot required' >&2; exit 1; fi"
+      ],
+      "check_cmd": "# X1 category_backfill_dry_run_classifies_keys_and_tracks_without_writes\n# X2 category_backfill_batch_refuses_changed_or_terminal_rows\nif true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category API and coherent snapshot required' >&2; exit 1; fi",
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - CATEGORY-RANK-CORE native category API and coherent snapshot required' >&2; exit 1; fi",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "migration"
+      ],
+      "estimate_tokens": 25000
+    }
+  }
+}

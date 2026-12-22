@@ -76,7 +76,8 @@ Owned fast checks reuse the target. Pool cleanup and disk hygiene protect the
 target of an unfinished run even between leases. The worker releases the writer
 lease before host push preflight and acquires a target lease for the Git push.
 At terminal exit the worker can remove the target under its lease. A live Cargo
-lock defers removal to the idle-target sweep. The worker drives the batch writer loop itself (R-batch-01..04, 06;
+lock defers removal to the idle-target sweep. Removal also requires process evidence that no
+process still references the target; without that evidence the target stays for the sweep. The worker drives the batch writer loop itself (R-batch-01..04, 06;
 `rust/pg-spawnd/src/native_writer.rs`). The worker reads the writer's status file for each batch item. A turn that commits
 and leaves items open continues in the same session with the remaining keys, with
 up to six continuation turns. A turn with no commit beyond the base runs no gate.
@@ -437,6 +438,10 @@ delimited blocks. They use the same delimiter escaping as inline review
 diffs, including when a writer restarts with open findings.
 
 ## Test selection
+
+Fast checks on a `batch/*` branch validate open part heads against the same
+record as the [pre-push open PR check](rust-hooks.md#pre-push-open-pr-check)
+before running tests for the batch diff.
 
 `pg-spawnd head-gate --worktree DIR --base REV --head SHA --brief FILE`
 runs the same completed-head checks used by native writers. It emits a JSON

@@ -410,8 +410,8 @@ replaces the watcher state file. Routing reads one `reconcile-merged` JSON
 batch line per pass from `journalctl --user -u pg-reconcile-merged.service`
 or reads the latest batch from `watch.json` in the unit's state directory.
 Each batch contains the merged-open count, refusal counts, and proposed
-actions. Deployment and seat blockers appear in the refusal counts under
-`deploy_pending` and `seats_missing`.
+actions. Deployment and seat blockers appear under `deploy_pending` and `seats_missing`.
+The `deployment_pending` array keeps each blocked item's reason, including unavailable host-sync receipts, across passes.
 The Keeper raises `merged_open_reconcile` on the second consecutive nonzero
 pass and clears it after a zero pass. Routing applies any proposed action
 under its own GO decision.
@@ -581,6 +581,12 @@ An authorized `--force-stale` claim records the override reason.
 Ready orders eligible items by descending [effective priority](#effective-priority-priority-inherit-effective)
 before using staleness to break ties and applying the requested limit. An
 untouched blocker with higher inherited priority can still appear first.
+
+The native Keeper shows `spec landed SHA` in `ready` and `show` when the
+default branch has only landed the item's specification. Such a landing
+changes only `docs/specs/`, `changelog.d/`, or direct `.map` fragments in
+`docs-map.d/`. A commit that also changes another path still counts as
+delivery. Open PRs and stale premises can still block a claim.
 
 The keeper setting `claim_preflight_s` defaults to 30 seconds and accepts a positive
 JSON integer. The daemon applies it at startup to claim, worker claim, and claim

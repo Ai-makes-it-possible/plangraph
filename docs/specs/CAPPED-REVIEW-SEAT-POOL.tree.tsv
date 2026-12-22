@@ -1,0 +1,36 @@
+path	disposition	required	row IDs	label
+docs/specs/LE-REVIEW-SHARED-CARGO-TARGET-IN-TMP-UNBOUNDED.md	read	yes	E1	Pinned source or prerequisite
+src/plangraph/spawner/launch_spec.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/routing_support/claude_seat.py	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/launch_io.rs	read	yes	E1	Pinned source or prerequisite
+deploy/manifest.toml	read	yes	E1	Pinned source or prerequisite
+deploy/systemd/pg-disk-hygiene.service	read	yes	E1	Pinned source or prerequisite
+docs/ci-gate.md	read	yes	E4 E5	File-size check at the pinned base
+tools/check_file_size.py	read	yes	E1	Existing lane documentation cap and reserved headroom
+docs/specs/LE-DISK-HYGIENE-DEFERS-ALL-CLEANUP-WHILE-ANY-BUILD-RUNS.tree.tsv	read	yes	E3 E6	Pinned source or regression fixture
+rust/pg-spawnd/src/launch.rs	write	yes	E1 E2 E4 E5	changed. Bind caller-owned target during prepare [legacy no-growth ceiling 406; keep new behavior in scoped bounded files]
+rust/pg-spawnd/src/review_cargo.rs	write	yes	E1 E2 E4 E5	changed. Allocate, move and finish fallback lease [final line budget 400]
+rust/pg-spawnd/src/runs.rs	write	yes	E1 E3 E4 E5	changed. Queue and split ownership handoff [legacy no-growth ceiling 784; keep new behavior in scoped bounded files]
+rust/pg-spawnd/src/review_retry.rs	write	yes	E4 E5	changed. Retry handoff [legacy no-growth ceiling 983; extract retry run-spec handoff before adding behavior; keep new behavior in scoped bounded files]
+rust/pg-spawnd/src/review_retry/cargo_handoff.rs	write	yes	E4 E5	new. Extract and extend retry run-spec construction and lease finish handoff [final line budget 160]
+rust/pg-spawnd/src/host_tools.rs	write	yes	E1	changed. Resolve startup probe path [final line budget 295]
+rust/pg-spawnd/src/runs_review_cargo_tests.rs	write	yes	E1 X1 E2 X2 E3 X3	changed. Adapter, queue and split regressions / X1 new test test_fallback_review_card_resolves_inside_the_capped_home_pool / X2 new test test_launch_spec_write_or_flush_failure_releases_caller_owned_slot / X3 new test queued_empty_slot_survives_hygiene [final line budget 398]
+rust/pg-spawnd/src/review_retry_cargo_tests.rs	write	yes	E4 E5	changed. Register bounded retry pool cases and retain existing survivor fixture [final line budget 400]
+rust/worker-core/src/cargo_pool.rs	write	yes	E1 E3 E4 E5 E6	changed. Forward existing pool entry points to the extracted fixed layout and admission child [legacy no-growth ceiling 776; keep new behavior in scoped bounded files]
+rust/worker-core/src/cargo_cache.rs	write	yes	E1 E3 E4 E5 E6	changed. Remove temporary fallback classifier after switching callers [legacy no-growth ceiling 579; keep new behavior in scoped bounded files]
+rust/worker-core/src/cargo_pool_trim.rs	write	yes	E3 E6	changed. Forward existing trim entry to the extracted review budget child [legacy no-growth ceiling 530; keep new behavior in scoped bounded files]
+rust/worker-core/src/cargo_pool_trim_tests.rs	write	yes	E6	changed. Register bounded aggregate-cap cases and move related fixtures [legacy no-growth ceiling 419; move related coverage to the scoped child]
+rust/worker-core/src/disk_hygiene_plan_discovery.rs	write	yes	E3 E6	changed. Replace fallback lookup with the common layout in place [legacy no-growth ceiling 817; keep new behavior in scoped bounded files]
+docs/SPAWNER.md	write	yes	E1 E2 E3 E4 E5 E6	changed. Ownership handoff [final line budget 667, replace existing wording]
+docs/host-tools.md	write	yes	E3 E6	changed. Cap and hygiene behavior [legacy no-growth ceiling 713; keep new behavior in scoped bounded files]
+docs/operations/spawner-disk-admission.md	write	yes	E1 E3 E6	changed. Settings and pr2 deployment responsibility [final line budget 334]
+changelog.d/CAPPED-REVIEW-SEAT-POOL.md	write	yes	E1 E2 E3 E4 E5 E6	new. Release note and deployment action [final line budget 12]
+rust/pg-spawnd/src/review_retry/cargo_pool_tests.rs	write	yes	E4 X4 E5 X5	new. X4 new test split_and_retry_keep_the_lease_until_supervisor_accepts / X5 new test survivor_evidence_prevents_slot_reuse [final line budget 150]
+rust/worker-core/src/cargo_pool_trim/review_budget_tests.rs	write	yes	E6 X6	new. X6 new test abandoned_subcap_slots_respect_the_fixed_budget [final line budget 150]
+rust/worker-core/src/cargo_pool/review_fixed.rs	write	yes	E1 E3 E4 E5 E6	new. Extract review layout and centralize fixed-slot admission and discovery [final line budget 320]
+rust/worker-core/src/cargo_pool_trim/review_budget.rs	write	yes	E3 E6	new. Extract review-slot trim and add aggregate budgeting under the lease [final line budget 300]
+docs-map.d/e7d6ffd1bb4cafd1c9e4eef32a926cc75f86ac3e96d5830915f0f6fdd543f06d.map	write	yes	E4 E5	new. rust/pg-spawnd/src/review_retry/cargo_handoff.rs -> docs/operations/spawner-disk-admission.md [final line budget 1]
+docs-map.d/abc2de4db09b9af009bf6eeb83c1155615c7df15ae2949a627586251a6246a8b.map	write	yes	E4 E5	new. rust/pg-spawnd/src/review_retry/cargo_pool_tests.rs -> docs/operations/spawner-disk-admission.md [final line budget 1]
+docs-map.d/0a066d84a8f021024312e824dd597d34e8955c92a18b9938c675c5f375461683.map	write	yes	E6	new. rust/worker-core/src/cargo_pool_trim/review_budget_tests.rs -> docs/operations/spawner-disk-admission.md [final line budget 1]
+docs-map.d/68abf5fda3aa50de926c1ad8917e1e92416723dd6c5f2805ca4b0b355dcdc68b.map	write	yes	E1 E3 E4 E5 E6	new. rust/worker-core/src/cargo_pool/review_fixed.rs -> docs/operations/spawner-disk-admission.md [final line budget 1]
+docs-map.d/b03f9cf3887bea94eb2a88f88912f69cc43d66e3a25c94102c40e6e384e0ec49.map	write	yes	E3 E6	new. rust/worker-core/src/cargo_pool_trim/review_budget.rs -> docs/operations/spawner-disk-admission.md [final line budget 1]

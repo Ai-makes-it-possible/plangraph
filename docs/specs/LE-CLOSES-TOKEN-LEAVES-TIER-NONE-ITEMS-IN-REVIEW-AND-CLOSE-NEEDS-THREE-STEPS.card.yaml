@@ -1,0 +1,53 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CLOSES-TOKEN-LEAVES-TIER-NONE-ITEMS-IN-REVIEW-AND-CLOSE-NEEDS-THREE-STEPS": {
+      "outcome": "Apply a merged Closes token to an eligible tier-none item in one sync pass or report the exact blocker.",
+      "read_set": [
+        "capabilities.toml",
+        "docs/keeper-operations.md",
+        "docs/keeper/keeper-decision-close.md",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/evidence_decisions.py",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_decision_close.py",
+        "src/plangraph/keeper/store_ops.py",
+        "tools/apply_batch.py",
+        "tools/md_sync.py",
+        "tools/md_sync_dclose.py",
+        "tools/md_sync_plan.py"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "changelog.d/LE-CLOSES-TOKEN-LEAVES-TIER-NONE-ITEMS-IN-REVIEW-AND-CLOSE-NEEDS-THREE-STEPS.md",
+        "docs-map.d/<fragment>.map",
+        "docs/keeper-operations.md",
+        "docs/keeper/keeper-decision-close.md",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/decision_sync.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_sync.rs",
+        "rust/plangraph-cli/tests/keeper_decision_sync.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "printf '%s\\n' 'E1 merged_closes_token_finishes_in_one_sync_pass' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_decision_sync merged_closes_token_finishes_in_one_sync_pass && printf '%s\\n' 'B1 merged_closes_token_logs_precise_missing_proof' && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_decision_sync merged_closes_token_logs_precise_missing_proof",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 45000
+    }
+  }
+}

@@ -2,6 +2,15 @@
 
 See [Keeper](KEEPER.md) for the storage model and verb contracts.
 
+## Message long polling
+
+`GET /v1/messages?since=SEQ&wait_ms=MS` releases the Keeper request lock
+while waiting. It re-reads periodically when no notification arrives. The
+configured path opens a fresh committed read view on each pass. The legacy
+path takes the shared request lock briefly for each read on the writer's connection.
+With request timing enabled and valid clock samples, a completed authenticated poll
+emits one `request_timing` record with `verb=messages` and the authenticated principal.
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
@@ -176,7 +185,7 @@ separate, indented Needs reconcile, In progress and Unknown sections; only
 startable rows retain the top-level `key | ...` line format. `-n` caps only
 startable work. `ready --needs-reconcile` prints only dropped rows and their
 reconciliation reasons (also available as JSON); it requires the keeper.
-Untouched age and superseded-premise context remain informational, matching claim.
+Untouched age, superseded-premise context and [spec landings](specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md#decision-sources) remain informational, matching claim.
 Merged trailers, branch topology and open PR heads share a per-repository cached
 index (10 seconds), refreshed from origin. All candidate rows are checked;
 ready performs no per-item git/gh calls. Failed origin fetches never classify
@@ -444,7 +453,15 @@ The deploy smoke requires `keeper: native merge refresh installed` in the journa
 for the restarted invocation. Verify that record before comparing scan counts.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
-It warms the range before locking, closes in pages, and publishes or queues the snapshot after unlocking.
+It warms the range, selects candidates and prepares their Git evidence on a
+committed reader. The existing Store transaction borrows the writer connection
+for current-item, pinned-ref and review checks and writes. It reuses the merge
+proof and cited Git parts for that pinned item. The watched
+`reconcile-merged --dry-run` computes the report outside the writer lock and
+takes the lock briefly to record the alert observation.
+Native Keeper `request_timing` records include signed `rss_delta_kib` when both
+process RSS samples are available. Concurrent requests and background refreshes
+can affect this process-wide number.
 A first scheduled pass reads verified merge-close evidence from Keeper and
 takes the newest recorded merge on each repository's first-parent history.
 The pass also revisits earlier pending deliveries and initializes repositories

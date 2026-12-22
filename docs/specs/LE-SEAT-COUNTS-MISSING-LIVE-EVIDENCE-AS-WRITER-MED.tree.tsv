@@ -1,0 +1,34 @@
+path	disposition	required	row IDs	label
+skills/review/SKILL.md	write	yes	E1	changed
+src/plangraph/review/review_brief.md	write	yes	E1	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E1	changed
+rust/pg-spawnd/src/round_progress_verdict.rs	write	yes	E2	changed
+rust/pg-spawnd/src/native_writer.rs	write	yes	E2	changed
+rust/worker-core/src/review_text.rs	write	yes	E2	changed
+rust/pg-spawnd/src/round_progress_tests.rs	write	yes	E2 B1 X1	new
+rust/worker-core/src/review_text_tests.rs	write	yes	E2 B1 X2	new
+rust/pg-spawnd/src/native_writer_host_review_tests.rs	write	yes	E1 B2 X3	new
+docs/REVIEW-METHOD.md	write	yes	E1 E2	changed
+docs/native-writer-progress-admission.md	write	yes	E2	changed
+docs/native-codex-writer.md	write	yes	E2	changed
+changelog.d/LE-SEAT-COUNTS-MISSING-LIVE-EVIDENCE-AS-WRITER-MED.md	write	yes	B1 B2	new
+rust/pg-spawnd/src/native_review_verdict.rs	write	yes	E2 B1 X4	new
+docs/specs/FIX-ROUNDS-ESCALATE-AFTER-THREE.md	read	yes	E1	reference
+rust/worker-core/src/writer_families.rs	read	yes	E1	reference
+rust/pg-spawnd/src/pre_review.rs	read	yes	E1	reference
+skills/review/SKILL.md	read	yes	E1	reference
+src/plangraph/review/review_brief.md	read	yes	E1	reference
+rust/pg-spawnd/src/native_writer_review.rs	read	yes	E1	reference
+rust/pg-spawnd/src/round_progress_verdict.rs	read	yes	E1	reference
+rust/pg-spawnd/src/native_writer.rs	read	yes	E1	reference
+rust/worker-core/src/review_text.rs	read	yes	E1	reference
+rust/pg-spawnd/src/round_progress_tests.rs	read	yes	E1	reference
+rust/worker-core/src/review_text_tests.rs	read	yes	E1	reference
+rust/pg-spawnd/src/native_writer_host_review_tests.rs	read	yes	E1	reference
+docs/REVIEW-METHOD.md	read	yes	E1	reference
+docs/native-writer-progress-admission.md	read	yes	E1	reference
+docs/native-codex-writer.md	read	yes	E1	reference
+docs/SPAWNER.md	read	yes	E1	reference
+rust/worker-core/src/review_split.rs	read	yes	E1	reference
+rust/pg-spawnd/src/native_review_verdict.rs	read	yes	E1	reference
+rust/pg-spawnd/src/review_artifacts.rs	read	yes	E1	reference

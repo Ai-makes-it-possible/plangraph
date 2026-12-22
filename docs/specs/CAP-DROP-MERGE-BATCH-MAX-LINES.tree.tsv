@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/merge_batch_plan.rs	write	yes	E1 E2 E3	changed after cutover (provisional 40-line delta) — remove line-based grouping and build refusal
+rust/plangraph-cli/src/merge_batch_plan/cli.rs	write	yes	E1 E2 E3	changed after cutover (provisional 25-line delta) — remove the --max-lines flag and line-only diagnostics
+rust/plangraph-cli/tests/merge_batch_line_ceiling.rs	write	yes	X1 X2 X3	new (210 lines) — focused CLI and build-admission replay — plan_ignores_aggregate_line_totals, build_admits_large_standard_batch, plan_retains_count_tier_and_stack_rules
+docs/batch-merge-check.md	write	yes	E1 E2 E3	changed (22 lines) — count-only batch planning
+docs/ci-gate.md	write	yes	E1 E2 E3	changed (15 lines) — build policy and trigger
+changelog.d/CAP-DROP-MERGE-BATCH-MAX-LINES.md	write	yes	E1	new (12 lines) — remove batch diff ceiling
+tools/merge_batch.py	read	yes	E1	base reference
+tools/merge_batch_plan.py	read	yes	E1	base reference
+tools/merge_batch_build.py	read	yes	E1	base reference
+tools/merge_batch_land.py	read	yes	E1	base reference
+tests/test_merge_batch_plan.py	read	yes	E1	base reference
+tests/test_merge_batch_build.py	read	yes	E1	base reference
+rust/plangraph-cli/src/batch_size.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/land/go_land.rs	read	yes	E1	base reference
+changelog.d/MERGE-BATCH-SPLIT-AND-SIZE.md	read	yes	E1	base reference
+rust/plangraph-cli/src/lib.rs	read	yes	E1	native planner module declaration supplied by the prerequisite
+rust/plangraph-cli/src/port_commands.rs	read	yes	E1 E2	production plan and build dispatch supplied by the prerequisite

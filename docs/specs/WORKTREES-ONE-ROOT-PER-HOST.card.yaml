@@ -1,0 +1,53 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WORKTREES-ONE-ROOT-PER-HOST": {
+      "outcome": "Route each new writer, train, review and adapter checkout through the configured work-root policy on its owning host.",
+      "read_set": [
+        "rust/worker-core/src/hosts.rs",
+        "rust/plangraph-cli/tests/site_host_run.rs",
+        "docs/specs/HOST-PROFILES-DRIVES-ORDER-AND-TRAITS-IN-CONFIGURATION.md",
+        "docs/specs/WS-WORK-DRIVES-BUILD-POOL.md",
+        "rust/pg-repo-sync/src/refresh.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/work_disks.rs",
+        "rust/worker-core/src/work_disks/placement.rs",
+        "rust/worker-core/src/workspace_launch.rs",
+        "rust/plangraph-cli/src/work_root.rs",
+        "rust/plangraph-cli/tests/site_host_run/work_root.rs",
+        "rust/worker-core/tests/work_disks/admission.rs",
+        "rust/worker-core/src/workspace_launch_path_tests.rs",
+        "docs/host-tools.md",
+        "docs/site-config.md",
+        "docs/operations/spawner-disk-admission.md",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/tests/native_writer.rs",
+        "changelog.d/WORKTREES-ONE-ROOT-PER-HOST.md",
+        "rust/worker-core/src/work_copies/disposable.rs",
+        "rust/plangraph-cli/src/land/git.rs",
+        "rust/plangraph-cli/src/land/docs_fold_git.rs",
+        "rust/plangraph-cli/src/land/finish_data.rs",
+        "rust/pg-spawnd/src/cli_review_checkout.rs",
+        "docs/landing-train.md"
+      ],
+      "exports": [
+        "X1 E1 B1 managed_checkout_refuses_unconfigured_and_picks_ordered_eligible_root",
+        "X2 E2 B1 registered_workspace_uses_the_admitted_project_runs_root",
+        "X3 E3 B1 adapter_creates_under_managed_root_and_reports_outside_copy",
+        "X4 E2 B1 native_run_records_project_root_before_creating_checkout"
+      ],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'one() { result=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p \"$@\") || { printf \"%s\\n\" \"$result\"; return 1; }; printf \"%s\\n\" \"$result\"; printf \"%s\\n\" \"$result\" | grep -Eq \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"; }; one pg-worker-core --features test-support --test work_disks managed_checkout_refuses_unconfigured_and_picks_ordered_eligible_root; one pg-worker-core --features test-support --lib registered_workspace_uses_the_admitted_project_runs_root; one plangraph-cli --test site_host_run adapter_creates_under_managed_root_and_reports_outside_copy; one pg-spawnd --test native_writer native_run_records_project_root_before_creating_checkout'",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "migration"
+      ],
+      "estimate_tokens": 28000
+    }
+  }
+}

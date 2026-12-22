@@ -1,0 +1,87 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CODING-VM-DISK-FULL-FROM-LANE-AND-REVIEW-CARGO-TARGETS": {
+      "outcome": "Apply a configured disk admission floor to Rust-building runs and stop the verified fastest-growing build at the hard floor.",
+      "read_set": [
+        "capabilities.toml",
+        "configuration/hosts/example-host.toml",
+        "deploy/systemd/README.md",
+        "deploy/systemd/disk-hygiene.env.example",
+        "deploy/systemd/pg-disk-hygiene.service",
+        "docs/SPAWNER.md",
+        "docs/host-tools.md",
+        "docs/operations/spawner-disk-admission.md",
+        "docs/operations/worker-disks.md",
+        "docs/spawner-operations.md",
+        "docs/specs/LE-DISK-HYGIENE-DEFERS-ALL-CLEANUP-WHILE-ANY-BUILD-RUNS.md",
+        "docs/specs/LE-FALSE-DISK-LOW-ENDS-EVERY-WRITER-AFTER-TURN-ONE.md",
+        "docs/specs/PLACEMENT-DISK-ADMISSION-COUNTS-A-COLD-PRIVATE-TARGET.md",
+        "rust/pg-spawnd/src/jobs.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/launch_io.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/tools_list.json",
+        "rust/pg-spawnd/src/transport_unix.rs",
+        "rust/pg-spawnd/tests/placement_spawn.rs",
+        "rust/worker-core/src/bin/pg-disk-hygiene.rs",
+        "rust/worker-core/src/disk_growth.rs",
+        "rust/worker-core/src/disk_hygiene.rs",
+        "rust/worker-core/src/disk_runtime_inventory.rs",
+        "rust/worker-core/src/disk_watermark.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/run/supervisor.rs",
+        "rust/worker-core/src/work_disks.rs",
+        "rust/worker-core/src/work_disks/placement.rs"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "changelog.d/LE-CODING-VM-DISK-FULL-FROM-LANE-AND-REVIEW-CARGO-TARGETS.md",
+        "configuration/hosts/example-host.toml",
+        "deploy/systemd/README.md",
+        "deploy/systemd/disk-hygiene.env.example",
+        "deploy/systemd/pg-disk-hygiene.service",
+        "docs-map.d/<fragment>.map",
+        "docs/SPAWNER.md",
+        "docs/host-tools.md",
+        "docs/operations/spawner-disk-admission.md",
+        "docs/operations/worker-disks.md",
+        "docs/spawner-operations.md",
+        "rust/pg-spawnd/src/jobs.rs",
+        "rust/pg-spawnd/src/launch_io.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_session.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/tools_list.json",
+        "rust/pg-spawnd/src/transport_unix.rs",
+        "rust/pg-spawnd/tests/disk_pressure_admission.rs",
+        "rust/pg-spawnd/tests/disk_pressure_control.rs",
+        "rust/worker-core/src/bin/pg-disk-hygiene.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/build_pressure.rs",
+        "rust/worker-core/src/disk_growth.rs",
+        "rust/worker-core/src/disk_pressure_control.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/work_disks.rs",
+        "rust/worker-core/src/work_disks/placement.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "printf '%s\\n' 'E1 rust_build_admission_redirects_below_profile_floor' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test disk_pressure_admission rust_build_admission_redirects_below_profile_floor && printf '%s\\n' 'B1 allocated_disk_counts_live_private_and_shared_targets_once' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-disk-hygiene allocated_disk_counts_live_private_and_shared_targets_once && printf '%s\\n' 'X1 hard_disk_floor_stops_the_verified_fastest_build_once' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-disk-hygiene hard_disk_floor_stops_the_verified_fastest_build_once && printf '%s\\n' 'X2 pressure_stop_revalidates_and_reaches_run_owner' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test disk_pressure_control pressure_stop_revalidates_and_reaches_run_owner",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 45000
+    }
+  }
+}

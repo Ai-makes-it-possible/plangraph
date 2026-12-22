@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "TRAIN-RED-ESCALATION-AFTER-TWO-ROUNDS": {
+      "outcome": "Escalate a train lineage after two red CI rounds and require fresh exact-tree proof for the replacement that lands.",
+      "read_set": [
+        "rust/pg-train-model/dynamics.md",
+        "rust/plangraph-cli/src/land/failure_attribution.rs",
+        "rust/plangraph-cli/src/land/ci_full.rs",
+        "rust/plangraph-cli/src/land/driver_test_fixture.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/land/tick_recovery.rs",
+        "rust/plangraph-cli/src/land/tick_forge.rs",
+        "rust/plangraph-cli/src/land/tick.rs",
+        "rust/plangraph-cli/src/land/tick_tests.rs",
+        "rust/plangraph-cli/src/land/tick_plan.rs",
+        "rust/plangraph-cli/src/land/train_pace.rs",
+        "rust/plangraph-cli/src/land/driver_recovery.rs",
+        "rust/plangraph-cli/src/land/driver.rs",
+        "rust/plangraph-cli/src/land/driver_tests.rs",
+        "rust/plangraph-cli/src/land/split.rs",
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "rust/plangraph-cli/src/land/mod.rs",
+        "rust/plangraph-cli/src/land/red_escalation_tests.rs",
+        "docs/landing-train.md",
+        "docs-map.d/<red-escalation-tests>.map",
+        "capabilities.toml",
+        "changelog.d/TRAIN-RED-ESCALATION-AFTER-TWO-ROUNDS.md"
+      ],
+      "exports": [
+        "LandingForge::red_recovery",
+        "Pace lineage round journal and replayable recovery outcome"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib red_escalation",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 40352
+    }
+  }
+}

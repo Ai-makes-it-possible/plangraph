@@ -1,0 +1,12 @@
+path	disposition	budget	entry_points	label
+rust/worker-core/src/work_copies.rs	write	-	E1 candidate lookup and verification	changed
+rust/worker-core/src/work_copies_tests.rs	write	-	E1 B1, X1 E1 B1 affinity_candidates_exclude_vanished_and_wrong_head_rows	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	-	E2 resume affinity	changed
+rust/pg-spawnd/src/cli_review_checkout.rs	write	-	E3 review affinity and checkout reuse	changed
+rust/pg-spawnd/src/cli_review.rs	write	-	E3 verified review routing	changed
+rust/pg-spawnd/tests/native_resume_route.rs	write	-	E2 B2, X2 E2 B2 resume_prefers_verified_registered_host_with_room	changed
+rust/pg-spawnd/src/cli_review_tests.rs	write	-	E3 B2, X3 E3 B2 review_reuses_registered_checkout_only_at_the_requested_head	changed
+docs/host-tools.md	write	-	E1 registry reconciliation and listing	changed
+docs/operations/spawner-remote-placement.md	write	-	E2 E3 affinity and fallback	changed
+rust/pg-spawnd/src/native_writer_review.rs	write	-	E3 native review preflight and actual spawn select the same verified host	changed
+changelog.d/WORK-COPY-REGISTRY-ALL-HOSTS.md	write	400	Release and deployment note	new

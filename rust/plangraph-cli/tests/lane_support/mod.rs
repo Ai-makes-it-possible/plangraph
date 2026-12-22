@@ -74,6 +74,7 @@ case "$1 $2" in
       if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi
     fi ;;
   "pr view")
+    printf '%s\n' "$@" > "$d/view-args"
     c="$d/count-pr-$3"; n=$(cat "$c" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$c"
     if [ "$n" -gt 1 ] && [ -f "$d/pr-$3.then.json" ]; then cat "$d/pr-$3.then.json"; else cat "$d/pr-$3.json"; fi ;;
   "run view")
@@ -82,7 +83,10 @@ case "$1 $2" in
     if [ "$n" -eq 2 ] && [ -f "$d/on-run-$3.second" ]; then
       read src dst < "$d/on-run-$3.second"; cp "$d/$src" "$d/$dst"
     fi ;;
-  "pr close") echo "$3" >> "$d/closed.log" ;;
+  "pr close")
+    printf '%s\n' "$@" > "$d/close-args"
+    if [ -f "$d/refuse-close" ]; then echo 'fixture close denied' >&2; exit 3; fi
+    echo "$3" >> "$d/closed.log" ;;
   *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac
 "#,

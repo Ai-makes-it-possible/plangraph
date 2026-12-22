@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/launch.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/cli.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/errors.rs	write	yes	E1	changed (budget 60 lines)
+rust/pg-spawnd/src/review_launch_policy.rs	write	yes	E1	new (budget 160 lines)
+rust/pg-spawnd/tests/review_permission_launch.rs	write	yes	E1 B1 B2 B3 B4 X1 X2 X3 X4	new (budget 200 lines)
+docs/spawner-seats.md	write	yes	E1	changed (budget 45 lines)
+capabilities.toml	write	yes	E1	changed (budget 45 lines)
+changelog.d/review-read-only-launch-policy.md	write	yes	E1	new (budget 1 lines)
+docs-map.d/<fragment>.map	write	yes	E1	new (budget 2 one-line fragments)
+src/plangraph/spawner/runner.py	read	yes	E1	base
+src/plangraph/spawner/opencode_isolation.py	read	yes	E1	base
+tests/test_opencode_served_witness.py	read	yes	E1	base
+rust/pg-spawnd/src/review_retry.rs	read	yes	E1	base
+src/plangraph/spawner/launch_spec.py	read	yes	E1	base
+src/plangraph/spawner/service.py	read	yes	E1	base
+src/plangraph/spawner/seat_spawn.py	read	yes	E1	base

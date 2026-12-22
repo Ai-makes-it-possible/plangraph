@@ -1,0 +1,14 @@
+path	disposition	budget (changed lines)	entry and row IDs	new or changed
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	22	E1 E2	changed
+rust/plangraph-cli/src/host_sync_release/rollout_config.rs	write	12	E1 E2	changed
+rust/plangraph-cli/src/host_sync_release/process_reader.rs	write	18	E1 E2	changed
+rust/plangraph-cli/src/oversight/inbox.rs	write	38	E1 E2	changed
+rust/plangraph-cli/src/oversight/release.rs	write	45	E1 E2	changed
+rust/plangraph-cli/tests/host_sync_rollout/timer_canary.rs	write	107	X1 E1 B1 | X2 E2 B2 | X3 E2 B3	X1 timer_waits_for_exact_canary_receipt_on_each_follower changed | X2 timer_reports_inbox_contention_without_failing_a_good_sync new | X3 timer_config_refusal_keeps_its_status_when_the_inbox_is_busy new
+deploy/systemd/README.md	write	14	E1 E2	changed
+docs/host-tools.md	write	10	E1 E2	changed
+docs/operations/oversight-inbox.md	write	10	E1 E2	changed
+changelog.d/host-sync-timer-canary-first-followup.md	write	30	E1 E2	new
+rust/plangraph-cli/src/host_sync_release/rollout_cli.rs	write	24	E1 E2 B3	changed
+rust/plangraph-cli/src/host_sync_profile.rs	write	44	X4 E2 B4	X4 profile_report_does_not_propagate_a_broken_inbox changed
+rust/plangraph-cli/src/oversight/inbox_tests.rs	write	45	X5 E2 B5	X5 release_observations_distinguish_lock_contention_from_invalid_storage new

@@ -1,0 +1,25 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/lib.rs	write	yes	E1	changed (7 lines) — declare namespace module
+rust/plangraph-cli/src/port_commands.rs	write	yes	E1	changed (10 lines) — namespace dispatch
+rust/plangraph-cli/src/namespace.rs	write	yes	E1	new (330 lines) — inventory, check, dry-run and apply
+rust/plangraph-cli/src/namespace_order.rs	write	yes	E1	new (200 lines) — imports and limit path guards
+rust/plangraph-cli/src/namespace_transaction.rs	write	yes	E1	new (260 lines) — rollback and restart
+rust/plangraph-cli/src/namespace_tests.rs	write	yes	X3	new (180 lines) — transaction failure fixtures — namespace_tests::namespace_transaction_recovers_without_overwrite
+rust/plangraph-cli/tests/namespace.rs	write	yes	X1	new (220 lines) — namespace CLI contract — namespace_preview_and_apply_contract
+rust/plangraph-cli/tests/namespace_order.rs	write	yes	X2	new (200 lines) — import marker and active limit cases — namespace_requires_gate_visible_import_markers
+setup/manifest.toml	write	yes	E1 E2 E5	changed (100 lines) — namespace inventory rows
+docs/namespace-cutover.md	write	yes	E1	new (150 lines) — operator sequence and rollback
+docs/host-tools.md	write	yes	E1	changed (12 lines) — namespace command index
+capabilities.toml	write	yes	E1	changed (9 lines) — namespace command registration
+docs-map.d/<fragment>.map	write	yes	E1	new (8 lines) — map namespace source
+changelog.d/HOST-NAMESPACE-MIGRATE.md	write	yes	E1	new (15 lines) — guarded namespace migration
+docs/TESTING.md	write	yes	E1	changed (25 lines) — selected namespace CLI cases
+rust/plangraph-cli/tests/cli.rs	write	yes	X4	changed (25 lines) — command ownership and invalid invocation — namespace_validates_invocation
+rust/plangraph-cli/src/main.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/setup.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/paths.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/atomic.rs	read	yes	E1	base reference
+rust/worker-core/src/lockfile.rs	read	yes	E1	base reference
+docs/specs/AUTOOS-OUT-S3-COST-GATE.md	read	yes	E1	base reference
+docs/unit-breaker.md	read	yes	E1	base reference
+rust/plangraph-cli/tests/setup_contract.rs	read	yes	X5	preserved — embedded_manifest_and_partial_failure

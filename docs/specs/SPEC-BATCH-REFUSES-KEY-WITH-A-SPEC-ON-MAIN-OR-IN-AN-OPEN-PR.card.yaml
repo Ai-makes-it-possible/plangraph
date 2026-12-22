@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SPEC-BATCH-REFUSES-KEY-WITH-A-SPEC-ON-MAIN-OR-IN-AN-OPEN-PR": {
+      "outcome": "Refuse spec-batch writer launch when a requested Markdown spec already exists on main or is touched by an open pull request.",
+      "read_set": [
+        "rust/plangraph-cli/src/spec/start.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/ci_watch/mod.rs",
+        "rust/plangraph-cli/src/ci_watch/open_heads.rs",
+        "rust/plangraph-cli/src/ci_watch/github.rs",
+        "docs/specs/LAUNCH-PATHS-CONSUME-THE-APPROVED-SPEC-PACKET.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/spec/mod.rs",
+        "rust/plangraph-cli/src/spec/batch.rs",
+        "rust/plangraph-cli/tests/spec_tools.rs",
+        "rust/plangraph-cli/tests/spec_tools/batch_fixture.rs",
+        "docs/spec-tools.md",
+        "capabilities.toml",
+        "docs-map.d/<fragment>.map",
+        "changelog.d/SPEC-BATCH-REFUSES-KEY-WITH-A-SPEC-ON-MAIN-OR-IN-AN-OPEN-PR.md"
+      ],
+      "exports": [
+        "E1 plangraph spec batch check KEY...",
+        "E2 attended spec-batch caller",
+        "B1 main path refusal",
+        "B2 open PR refusal",
+        "B3 clear keys pass",
+        "B4 missing evidence refusal",
+        "B5 all launch callers enforce gate",
+        "X1 changed batch_check_refuses_main_spec",
+        "X2 changed batch_check_refuses_open_pr_spec",
+        "X3 changed batch_check_accepts_clear_keys",
+        "X4 changed batch_check_refuses_incomplete_evidence"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools batch_check_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 28000
+    }
+  }
+}

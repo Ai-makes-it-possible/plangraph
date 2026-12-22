@@ -384,6 +384,7 @@ Completed Rust ports remove only their own Python waiver from
 `tools/new_code_allowlist.txt`; preserve unrelated exceptions when merging main.
 `tools/new_code_decisions_index.txt` lists the OPERATOR decision ids a `Python-Edit` or allowlist
 line may cite; a new id takes effect only after its own index change has merged.
+D-7358 lets one pull request change up to ten Python lines when that is the only way to unblock a merge.
 Merge in-flight test entries additively so each active lane retains its own coverage.
 SPAWNER-RUST-PORT slice 2 also removes the stale doctor-source waiver retired by
 slice 1; its changelog fragment accounts for all four named Python waivers.

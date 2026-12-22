@@ -3,6 +3,50 @@ use super::{fs, install, Command, Path};
 #[path = "../../../test_support/python.rs"]
 mod test_python;
 
+/// A fresh user installation supplies every path expanded by the daily sweep unit.
+#[test]
+fn generated_disk_environment_also_supplies_the_worktree_sweep() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let manifest = plangraph_cli::deploy_manifest::Manifest::parse(include_str!(
+        "../../../../deploy/manifest.toml"
+    ))
+    .unwrap();
+    let entry = manifest
+        .unit
+        .iter()
+        .find(|unit| unit.name == "pg-worktree-sweep")
+        .unwrap();
+    let output = install(
+        home,
+        entry
+            .env_family
+            .as_deref()
+            .expect("sweep environment installer"),
+    );
+    assert!(output.status.success(), "{output:?}");
+    let unit = include_str!("../../../../deploy/systemd/pg-worktree-sweep.service");
+    let env = unit
+        .lines()
+        .filter_map(|line| line.strip_prefix("EnvironmentFile=-%h/"))
+        .filter_map(|path| fs::read_to_string(home.join(path)).ok())
+        .collect::<String>();
+    let command = unit
+        .lines()
+        .find(|line| line.starts_with("ExecStart="))
+        .unwrap();
+    for key in command
+        .split_whitespace()
+        .filter_map(|arg| arg.strip_prefix("${").and_then(|arg| arg.strip_suffix('}')))
+    {
+        assert!(
+            env.lines()
+                .any(|line| line.starts_with(&format!("{key}=\""))),
+            "missing {key}"
+        );
+    }
+}
+
 #[test]
 fn disk_hygiene_environment_matches_unit_and_preserves_existing_configuration() {
     let temp = tempfile::tempdir().unwrap();
@@ -10,6 +54,7 @@ fn disk_hygiene_environment_matches_unit_and_preserves_existing_configuration() 
     let config = home.join(".config/plangraph");
     let env = config.join("disk-hygiene-service.env");
     let shared = config.join("disk-hygiene.env");
+    let hand_writers = config.join("hand-writer-reaper.env");
     let output = install(&home, "disk-hygiene");
     assert!(output.status.success(), "{output:?}");
     assert!(
@@ -41,8 +86,13 @@ fn disk_hygiene_environment_matches_unit_and_preserves_existing_configuration() 
             "-%h/.config/plangraph/plangraph.env",
             "-%h/.config/plangraph/host-link.env",
             "-%h/.config/plangraph/disk-hygiene.env",
+            "-%h/.config/plangraph/hand-writer-reaper.env",
             "-%h/.config/plangraph/disk-hygiene-service.env",
         ]
+    );
+    assert_eq!(
+        fs::read(&hand_writers).unwrap().as_slice(),
+        include_bytes!("../../../../deploy/systemd/hand-writer-reaper.env.example")
     );
     if Path::new("/usr/bin/systemd-analyze").is_file() {
         let service = temp.path().join("pg-disk-hygiene.service");
@@ -58,9 +108,15 @@ fn disk_hygiene_environment_matches_unit_and_preserves_existing_configuration() 
             .unwrap();
         assert!(verify.status.success(), "{verify:?}");
     }
+    let writer_settings = format!(
+        "PLANGRAPH_HAND_WRITER_ROOTS=\"{}\"\n",
+        home.join("writers").display()
+    );
+    fs::write(&hand_writers, &writer_settings).unwrap();
     fs::write(&env, "PG_REPO=existing\n").unwrap();
     assert!(install(&home, "disk-hygiene").status.success());
     assert_eq!(fs::read_to_string(&env).unwrap(), "PG_REPO=existing\n");
+    assert_eq!(fs::read_to_string(&hand_writers).unwrap(), writer_settings);
     let token = config.join("sweep.token");
     fs::write(&token, "fixture").unwrap();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -92,7 +148,7 @@ fn disk_hygiene_environment_matches_unit_and_preserves_existing_configuration() 
     assert!(sweep.status.success(), "{sweep:?}");
     let sweep_env = fs::read_to_string(&shared).unwrap();
     let sweep_unit = include_str!("../../../../deploy/systemd/pg-worktree-sweep.service");
-    assert!(sweep_unit.contains("EnvironmentFile=%h/.config/plangraph/disk-hygiene.env"));
+    assert!(sweep_unit.contains("EnvironmentFile=-%h/.config/plangraph/disk-hygiene.env"));
     let exec = sweep_unit
         .lines()
         .find_map(|line| line.strip_prefix("ExecStart="))
@@ -117,4 +173,5 @@ fn disk_hygiene_environment_matches_unit_and_preserves_existing_configuration() 
         "installer overrode a usable legacy environment"
     );
     assert_eq!(fs::read_to_string(shared).unwrap(), sweep_env);
+    assert_eq!(fs::read_to_string(hand_writers).unwrap(), writer_settings);
 }

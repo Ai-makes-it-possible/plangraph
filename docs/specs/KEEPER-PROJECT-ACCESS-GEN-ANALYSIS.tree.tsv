@@ -1,0 +1,11 @@
+path	disposition	required	row IDs	label
+docs/keeper/gen-analysis-access-receipt.tsv	write	yes	E1 E2 B1 B2	new, exactly five lines
+changelog.d/KEEPER-PROJECT-ACCESS-GEN-ANALYSIS.md	write	yes	E2 B2	new, one sanitized entry
+CONTRIBUTING.md	read	yes	E2	base
+docs/site-config.md	read	yes	E1	base
+rust/plangraph-cli/src/keeper_define.rs	read	yes	E1	base
+rust/plangraph-cli/src/keeper_events.rs	read	yes	E1	base
+rust/plangraph-cli/src/main.rs	read	yes	E1	base
+rust/plangraph-cli/src/site/keeper_as.rs	read	yes	E1	base
+src/plangraph/keeper/auth.py	read	yes	E2	base
+src/plangraph/keeper/cli_admin.py	read	yes	E2	base

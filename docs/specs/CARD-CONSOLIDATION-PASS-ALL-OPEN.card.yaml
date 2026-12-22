@@ -1,0 +1,38 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CARD-CONSOLIDATION-PASS-ALL-OPEN": {
+      "outcome": "Consolidate duplicate open lanes through one audited router batch and require an explicit answer on high-similarity definitions.",
+      "read_set": [
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/api.py",
+        "rust/plangraph-cli/src/router_batch.rs",
+        "rust/plangraph-cli/src/apply_batch_dry_run.rs",
+        "docs/specs/KEEPER-HYGIENE.card.yaml",
+        "docs/specs/ITEM-SUPERSEDE-GATE.md",
+        "docs/specs/ITEM-SUPERSEDE-GATE.card.yaml",
+        "src/plangraph/keeper/store_ops.py"
+      ],
+      "write_set": [
+        "docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.md",
+        "docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.card.yaml",
+        "docs/specs/CARD-CONSOLIDATION-PASS-ALL-OPEN.tree.tsv"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - ITEM-SUPERSEDE-GATE native create path and verified integration scope required' >&2; exit 1; fi"
+      ],
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - ITEM-SUPERSEDE-GATE native create path and verified integration scope required' >&2; exit 1; fi",
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - ITEM-SUPERSEDE-GATE native create path and verified integration scope required' >&2; exit 1; fi",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 38000
+    }
+  }
+}

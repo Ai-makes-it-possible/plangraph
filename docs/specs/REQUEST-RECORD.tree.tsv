@@ -1,0 +1,27 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/lib.rs	write	yes	E1 E2 E3 E4	changed; register the proposed Rust request module
+rust/plangraph-cli/src/port_commands.rs	write	yes	E1 E2 E3 E4	changed; proposed request command dispatch through the existing CLI
+rust/plangraph-cli/src/keeper_requests.rs	write	yes	E1 E2 E3 E4	new; proposed request service, persistence and transactional conversion
+rust/plangraph-cli/tests/keeper_requests.rs	write	yes	X1 X2 X3 X4	new file; request_migration_preserves_existing_keeper (new test) / request_dedup_returns_canonical_record (new test) / request_convert_retry_creates_once (new test) / request_rollback_preserves_planned_state (new test)
+docs/KEEPER.md	write	yes	E1 E2 E3 E4	changed; request lifecycle, conversion and telemetry query
+docs/keeper-postgres.md	write	yes	E1 E2 E3 E4	changed; migration, deployment and rollback contract
+capabilities.toml	write	yes	E1 E2 E3 E4	changed; update or register the user-facing command or behavior
+changelog.d/REQUEST-RECORD.md	write	yes	E1 E2 E3 E4	new; document behavior and deploy evidence
+docs/TESTING.md	write	yes	E1 E2 E3 E4	changed; document the focused command regression
+docs-map.d/4e2a3c7b733aa92225ba30efd5de865423e7686035427ad3d9dc36fb54b25efb.map	write	yes	E1 E2 E3 E4	new; rust/plangraph-cli/src/keeper_requests.rs mapped to docs/keeper-postgres.md
+docs-map.d/2d4d323bafe4618b35f7eb3a567b695e18fa254d578e10c5891890e4144817d1.map	write	yes	E1 E2 E3 E4	new; rust/plangraph-cli/tests/keeper_requests.rs mapped to docs/keeper-postgres.md
+capabilities.toml	read	yes	E1 E2 E3 E4	base reference
+docs/KEEPER.md	read	yes	E1 E2 E3 E4	base reference
+docs/TESTING.md	read	yes	E1 E2 E3 E4	base reference
+docs/keeper-postgres.md	read	yes	E1 E2 E3 E4	base reference
+rust/plangraph-cli/src/land/keeper_schema.rs	read	yes	E1 E2 E3 E4	base reference
+rust/plangraph-cli/src/lib.rs	read	yes	E1 E2 E3 E4	base reference
+rust/plangraph-cli/src/port_commands.rs	read	yes	E1 E2 E3 E4	base reference
+rust/plangraph-cli/tests/keeper_storage_schema.rs	read	yes	E1 E2 E3 E4	base reference
+rust/test_support/keeper_postgres.rs	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/keeper/api.py	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/keeper/api_routes.py	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/keeper/item_fields.py	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/keeper/schema_pg.py	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/keeper/store.py	read	yes	E1 E2 E3 E4	base reference
+src/plangraph/keeper/store_create.py	read	yes	E1 E2 E3 E4	base reference

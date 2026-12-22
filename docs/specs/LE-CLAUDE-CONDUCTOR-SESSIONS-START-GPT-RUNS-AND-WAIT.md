@@ -1,72 +1,48 @@
 # LE-CLAUDE-CONDUCTOR-SESSIONS-START-GPT-RUNS-AND-WAIT
 
-Resume existing writer sessions for fix rounds and count conductor waits
-
-- plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 b816d82235458ef83444510ed2b6db14b909e460d87f1d8e217aab37bee7382b.
-- base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 3ace32e48f4ec0a674ec7ed42d126a81c5f5fdfb20807fc42bd2fb7d0537b39d
-- tree SHA-256. 835f88fff8bb18824373daa6b439c7730af49767484ba1d7f21cedb629fc8a9d
-- spec format. typed-facts
-- evidence_after_deploy. Record one production day of served waits/polls, acknowledged resumes, new writer starts and alert counts by verified parent session. Require a positive count of resumed fix rounds and no Claude parent session exceeding the approved bound.
+- plan_source. Supplied keeper digest for `plangraph:LE-CLAUDE-CONDUCTOR-SESSIONS-START-GPT-RUNS-AND-WAIT`.
+- base commit. `38e38aaee`.
+- card SHA-256. cbb073d816a3260e777e77f872052bf86ede8d42cad31a6213b62a1a7c3b5b7f
+- tree SHA-256. 017ad7eb810ee51de86ba14875d5fea1607215f27bbe3186a9a494c5d51c13a8
+- evidence_after_deploy. Record one full fleet day of starts, acknowledged fix resumes, waits and polls by parent session. Show positive fix resumes, apply the approved baseline-derived bound and cite any resulting alert.
 
 ## Objective
 
-Use the same resumable writer for fix rounds and measure per-parent spawn, resume and wait activity.
+Make Claude fix rounds reuse the admitted GPT writer session and expose per-parent conductor activity.
 
 ## Decision sources
 
-D-7020 and rule 3.104 supply the reuse requirement. The recorded historical sample reports 58 starts, zero resumes and 690 wait calls. Current `skills/batch-writer/SKILL.md` already assigns the fix round to the same writer. Extend its enforcement to parent sessions. The threshold must come from a comparable fleet baseline and its approved policy input.
+D-7020 and rule 3.104 require fix rounds to resume their writer and disallow Claude conductors waiting on GPT. Authorize by the Keeper identity checked when admitting the run and persisted as `keeper_parent_principal` (`src/plangraph/spawner/overflow.py:973` and `rust/pg-spawnd/src/native_writer_scope.rs:63`). For a run-bound caller, resolve its authenticated `run:<run_id>` principal to the owned admitted run record and use that record's session and model family (`src/plangraph/keeper/auth.py:57`, `src/plangraph/keeper/store_read.py::whoami`). For ordinary principals, require a daemon-owned association created when the parent is admitted. The same-UID transport or a shared principal alone cannot prove an individual session. Treat the display string from `--parent` (`rust/pg-spawnd/src/session/external_run.rs:169`) as metadata. Resume's existing host and prior writer-session checks (`rust/pg-spawnd/src/native_writer_remote_resume.rs::Request::check`) are independent of caller authentication.
+
+Use a runtime implement spawn card field `conductor_exception` with a D-id and a nonblank reason. Validate it in `rust/pg-spawnd/src/spawn.rs::validate`. Require the protected decision to name the authenticated parent and exact item scope, and store its decision ID and reason on the admitted run. This is a runtime launch-card extension, outside the Keeper planning-card schema.
+
+Open question. Which sample defines the alert threshold? Default: measure a representative fleet day with command and parent attribution, then have routing approve the threshold. Alternative: replay a comparable recorded baseline with equivalent coverage. Until approval, collect counters and leave the alert disabled.
 
 ## State and ownership
 
-Key events by a verified principal and session pair, repository, sorted canonical item set and run identity. Count starts on admission, resumes on the existing acknowledgment and waits/polls when served. Record timed waits and immediate reads separately. Keep counters restart-safe and write an alert once per over-bound window without an acknowledged resume. After the launch cutover in Activation, serialize the intersecting-item check, resumable-run lookup and run reservation on the host that will own the run. Hold the same Rust guard until its run ownership is durably recorded. Release the reservation on refusal or failure before ownership is written. Preserve the Keeper lane checks. Remote launches must reach the same owner boundary. Return a stable resume hint identifying the prior run without creating another record. Distinguish terminal/unrecoverable runs and authorized replacements from resumable ones.
-
-Generate one canonical docs-map fragment per source for `rust/pg-spawnd/src/conductor_activity.rs`, `rust/pg-spawnd/src/conductor_activity_tests.rs`. Each maps to `docs/SPAWNER.md`. The card glob authorizes the generated map filenames.
+The run-owning daemon serializes reservations by authenticated principal, session binding and exact active item keys. Derive the binding at the trusted launcher or Keeper adapter and verify it again after forwarding. Unknown caller sessions, invalid/missing exception proofs and inconsistent ownership cannot inherit another parent's counters or override. Count all authorized invocations at the serving owner and deduplicate retries by request ID. Track acknowledged resumes separately from rejected requests. A readable legacy record without verified identity can display counters as unattributed and cannot authorize a duplicate-spawn exception.
 
 ## Call paths
 
-- E1. After the cutover, route the authenticated spawn request to the Rust launch owner that performs admission and persists ownership in one process. The base `rust/pg-spawnd/src/spawn.rs::spawn` delegates native requests to placement. It does not call `rust/pg-spawnd/src/lane_admit.rs::admit_lane`. Reuse the Rust lane checks in the future owner. The standalone lane-admit CLI cannot hold a guard across launch registration.
-- E2. Create a verified parent context at the approved Rust transport boundary in `rust/pg-spawnd/src/serve.rs`. Pass it explicitly through `rust/pg-spawnd/src/tools.rs::dispatch`, which has no such parameter at the base. Count only requests actually served under that verified context. Keep unauthenticated legacy calls out of per-parent totals and enforcement. Keep the context-free dispatch and spawn wrapper signatures for existing callers. Make those wrappers delegate to the same internal paths with an absent identity. Only the authenticated service invocation passes a verified identity.
-- E3. Report restart-safe parent counters through the current spawner readback. Route a Keeper alert only through the approved owner and threshold.
+Apply the gate at native implement admission after trusted identity resolution and before allocating a second writer. Route CLI, MCP and forwarded authorizations through the same gate. Intercept installed implement spawn/resume in the Rust dispatcher before its compatibility handoff, preserving other verbs and nonadmitted legacy status reads. Verify the Keeper parent with the authenticated adapter identity lookup before allowing a typed writer launch or recording a resume; the display stanza is diagnostic only. Legacy launches with no verified binding use the unchanged route without an affirmative conductor admission receipt. They cannot bypass a previously verified active binding on the same admitted scope. A live resumable record for that parent and exact scope returns the resume hint. Allow the verified exception through the Rust spawn validator. Count wait and status/result/ps serves at the owner, then return the normal replies. Guard the final forwarded resume at the admitted owner and count only a successful acknowledgement. Update the skills to read the completion status once and let the delegated run own review and checks.
 
 ## Reuse
 
-Use `rust/pg-spawnd/src/native_writer_remote_resume.rs::acknowledged` for resume credit, `rust/pg-spawnd/src/records_inventory.rs::checked_runs` for existing records, and the canonical lane keys and Keeper checks in `rust/pg-spawnd/src/lane_admit.rs::admit_lane`. On the base, the compatibility writer gets its verified `keeper_parent_principal` from Keeper in `src/plangraph/spawner/overflow.py:973`. `src/plangraph/spawner/notify.py:452` obtains a session label from caller data. Preserve those as reference inputs. A record's parent, card field or claimed MCP session is insufficient proof of the identity making the current request.
+Reuse the authenticated parent field at `rust/pg-spawnd/src/native_writer_scope.rs:63`, `rust/pg-spawnd/src/native_writer_remote_resume.rs::launch`, `rust/pg-spawnd/src/tools.rs::dispatch` and `rust/pg-spawnd/src/runs.rs::wait`. The trusted path accepts no caller-provided display name as identity.
 
 ## Tests
 
-- X1. E1, changed. cargo target native_resume_route::same_parent_writer_spawn_requires_resume_for_overlapping_item. Asserts B1's result. File `rust/pg-spawnd/tests/native_resume_route.rs` (changed). Test new. Admit a fixture writer, race two duplicate spawn calls and require the resume hint and original record. Confirm authorized replacement and different parent cases preserve existing admission. After the cutover, drive the active production Rust launch owner with the verified transport fixture. Prove the refused contender cannot pass the guard between the successful contender's lookup and durable ownership write. The detached CLI subprocess is outside this proof. A caller-supplied parent label cannot claim another session or affect its counters.
-- X2. E2, changed. cargo target pg-spawnd::conductor_activity_tests::parent_activity_counts_only_served_calls_and_acknowledged_resumes. Asserts B2's result. File `rust/pg-spawnd/src/conductor_activity_tests.rs` (new). Test new. Replay wait/poll/status call identities and restart; confirm parent isolation and no resume credit for refusal. Reject mismatched and caller-supplied session claims and distinguish anonymous legacy requests.
-- X3. E3, changed. cargo target pg-spawnd::conductor_activity_tests::conductor_alert_uses_the_published_baseline_bound. Asserts B3's result. File `rust/pg-spawnd/src/conductor_activity_tests.rs` (new). Test new. Test exact-bound/over-bound behavior, deduplication, reset, and missing baseline as observation-only.
+- E1 · new · `rust/pg-spawnd/tests/conductor_admission.rs` · `repeat_writer_spawn_requires_the_authenticated_parent_to_resume`. Drive CLI and MCP admission and the forwarded owner. Verify same-scope refusal, valid and malformed exceptions, and that a forged parent display value or another principal cannot consume the original binding.
+- B1 · new · `rust/pg-spawnd/tests/conductor_activity.rs` · `conductor_counters_are_durable_and_alert_once_per_window`. Serve status/result/ps and wait through owner fixtures. Verify restart, rejected resume, acknowledged resume, threshold suppression, and no double-count on forwarded retry.
 
 ## Non-goals
 
-Card selection, model subscription policy and caller authorization remain with the active spawner policy.
+Keep the current review-family policy, writer admission priorities, completion wait primitives and status record authority.
 
 ## Acceptance
 
-After activation, run the exact Rust selections below and compare one day of production evidence with the selected baseline policy. Record the decision and measured bound before enabling alerts.
+Run the card’s `check_cmd` and require each named case to run and pass. Record the live evidence listed above.
 
+The native work assumes the admitted parent and item keys are available through the Rust spawn and forwarded resume paths. Reuse the existing native run ownership protocol. If a compatibility entry still drops those fields, resolve its Rust cutover before enforcing the gate there.
 
-- `cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_resume_route --no-tests=fail -E 'test(=same_parent_writer_spawn_requires_resume_for_overlapping_item)'`
-- `cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd --no-tests=fail -E 'test(=conductor_activity_tests::parent_activity_counts_only_served_calls_and_acknowledged_resumes)'`
-- `cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd --no-tests=fail -E 'test(=conductor_activity_tests::conductor_alert_uses_the_published_baseline_bound)'`
-
-| ID | Entry | Observable result | Evidence |
-| --- | --- | --- | --- |
-| B1 | E1 | An active resumable write scope returns its owned run as a resume hint before another starts. | X1 |
-| B2 | E2 | Served requests and acknowledged resumes are counted once per parent session. | X2 |
-| B3 | E3 | An approved bound drives one routed alert for repeated waits without a resume. | X3 |
-
-## Questions
-
-- Which Rust launch cutover will own admission and durable registration for every production route in scope? Keep B1 blocked pending the named owner and verified cutover.
-- Who supplies the authenticated parent session assertion? Option A (default) would require the approved session-service identity and Keeper principal binding before dispatch. Option B would keep legacy transport observation aggregate-only while the operator scopes a Rust migration.
-- What fleet baseline authorizes the wait threshold? Option A (default) would gather a representative day and publish the threshold before activation. Option B would extend a sparse sample.
-- Which exception and alert routes are authorized? Option A (default) would require a recorded operator override for replacement and the existing authorized oversight delivery path. Option B would collect counts while the operator records a different owner and typed route.
-
-## Activation
-
-The current card forbids every implementation edit until an approved activation revision removes the temporary denial and enables the exact checks. The write set records the candidate scope for review.
-
-Before dispatch, the operator must identify the trusted Rust transport assertion and its owner for both the parent principal and session. Record the production routes where that assertion is available, along with the agreed scope for legacy or anonymous callers. Keep the card check blocked pending that decision. The trusted context must cross the serve, tools and admission boundaries named in the card. A notification or authenticated transport alone does not unblock E1. In the base `src/plangraph/spawner/overflow.py:892` invokes lane-admit in a subprocess. The child returns before the outer native writer admission and ownership-registration path at `src/plangraph/spawner/overflow.py:986`. A Rust guard acquired by lane-admit ends at that process boundary. B1 stays blocked until the production writer routes in scope use one Rust launch owner for both admission and durable registration. Require the operator to name a separate D-7207-compliant Rust cutover, its target-host entry points and exact scope. Confirm both local and forwarded routes reach the same owner, then update this card and X1 against the landed entry point. This card leaves the frozen compatibility path read-only.
+Update the mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.

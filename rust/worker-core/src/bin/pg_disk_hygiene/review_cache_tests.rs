@@ -72,6 +72,7 @@ fn execute_with_caps_legacy_review_target_oldest_first_and_respects_its_lease() 
             &path("home"),
             &path("units"),
             vec![],
+            &[],
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| Ok(HygieneInventory::default()),
@@ -197,6 +198,7 @@ fn fourth_pass_ranks_ordinary_variants_by_size_and_legacy_variants_by_age() {
         &root.join("home"),
         &root.join("units"),
         vec![],
+        &[],
         &budget,
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
@@ -290,6 +292,7 @@ fn pressure_reclaims_displaced_default_cache_and_its_idle_pool_slot() {
         home,
         &home.join("units"),
         vec![],
+        &[],
         &Budget::new(Instant::now(), &Instant::now),
         Duration::ZERO,
         |_| {

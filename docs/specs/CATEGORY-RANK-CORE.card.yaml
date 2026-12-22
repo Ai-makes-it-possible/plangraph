@@ -1,0 +1,72 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CATEGORY-RANK-CORE": {
+      "outcome": "Persist per-project category ordering in Keeper and expose one rank projection to ready, snapshot and feeder consumers. Capture merge-time category provenance for the experiment.",
+      "read_set": [
+        "docs/specs/ITEM-CATEGORY-RANKED.md",
+        "docs/specs/PRIORITY-INHERIT-EFFECTIVE.md",
+        "src/plangraph/keeper/schema.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/store_input.py",
+        "src/plangraph/views.py",
+        "src/plangraph/keeper/cli_admin.py",
+        "src/plangraph/keeper/store_metrics.py",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "rust/plangraph-cli/tests/keeper_storage_schema.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "docs/keeper-postgres.md",
+        "docs/specs/CATEGORY-BACKFILL-LIVE.md",
+        "docs/specs/IMPROVE-INVESTIGATION-RECORD.md",
+        "rust/plangraph-cli/src/merge_close.rs",
+        "src/plangraph/keeper/store_close.py",
+        "rust/plangraph-cli/src/throughput/database.rs"
+      ],
+      "write_set": [
+        "docs/specs/CATEGORY-RANK-CORE.md",
+        "docs/specs/CATEGORY-RANK-CORE.card.yaml",
+        "docs/specs/CATEGORY-RANK-CORE.tree.tsv",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/category.rs",
+        "rust/plangraph-cli/src/keeper_policy/category/ready.rs",
+        "rust/plangraph-cli/src/keeper_policy/category/landing.rs",
+        "rust/plangraph-cli/src/keeper_policy/native_migrations.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/plangraph-cli/src/feeder/form.rs",
+        "rust/plangraph-cli/tests/item_categories.rs",
+        "docs/contract/keeper-contract-v1.json",
+        "docs/keeper-operations.md",
+        "docs/KEEPER.md",
+        "docs/keeper/category-rank.md",
+        "docs/writer-feeder.md",
+        "changelog.d/CATEGORY-RANK-CORE.md",
+        "docs-map.d/39407f44ccfb58d4daf49c7ec5e6b1af47a65121fb326f5bac36ea97d6632279.map",
+        "docs-map.d/b6c7fe7939194b181c015e0a056b5e07f134a79afa7f964e0d29d3d1ca3f8143.map",
+        "docs-map.d/2d5d7d474cc7bac71b430d27e4cc0e55a63e47b2b2df0d41cba79dae233c2e25.map",
+        "docs-map.d/c76621398cda8b288b42fd381f2b2e9236c354288cf8636454c74f7e5bc10f76.map"
+      ],
+      "exports": [
+        "rust/plangraph-cli/tests/item_categories.rs:category_landing_preserves_merge_time_provenance"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - native PostgreSQL migration, Keeper transaction and snapshot projection required' >&2; exit 1; fi"
+      ],
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - native PostgreSQL migration, Keeper transaction and snapshot projection required' >&2; exit 1; fi",
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - native PostgreSQL migration, Keeper transaction and snapshot projection required' >&2; exit 1; fi",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 49000
+    }
+  }
+}

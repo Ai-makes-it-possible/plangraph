@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "QUOTA-FEASIBILITY-TABLE": {
+      "outcome": "Report per-subscription-window feasibility at 500 and 1,000 landed commits per day, with explicit unknown outcomes where observations cannot support attribution.",
+      "read_set": [
+        "docs/specs/THROUGHPUT-TELEMETRY.md",
+        "skills/evidence-acquisition/SKILL.md",
+        "skills/evidence-article/SKILL.md",
+        "src/plangraph/routing_support/quota_snapshots.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "rust/plangraph-cli/src/feeder/quota.rs",
+        "rust/plangraph-cli/src/throughput/landings.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/throughput.rs",
+        "rust/plangraph-cli/src/throughput/runs.rs",
+        "rust/plangraph-cli/src/throughput/database.rs",
+        "rust/plangraph-cli/src/throughput/subscriptions.rs",
+        "rust/plangraph-cli/src/throughput/report.rs",
+        "rust/plangraph-cli/tests/throughput.rs",
+        "docs/throughput-telemetry.md",
+        "capabilities.toml",
+        "changelog.d/QUOTA-FEASIBILITY-TABLE.md"
+      ],
+      "exports": [
+        "plangraph throughput export-quota",
+        "plangraph throughput collect",
+        "plangraph throughput report"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test throughput quota_feasibility",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 24000
+    }
+  }
+}

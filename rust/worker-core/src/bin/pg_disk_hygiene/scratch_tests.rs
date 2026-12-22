@@ -1,8 +1,10 @@
 use super::*;
+use crate::execute_with;
 use pg_worker_core::{
     disk_hygiene::{reclaim_with_final_protection, Layout},
     disk_runtime::{disk_space, disk_usage, DiskSpace},
 };
+use std::{env, path::PathBuf};
 
 pub(super) fn mark_pytest(path: &Path) {
     use std::os::unix::ffi::OsStrExt;
@@ -26,6 +28,166 @@ pub(super) fn mark_pytest(path: &Path) {
         )
     };
     assert_eq!(result, 0, "{}", io::Error::last_os_error());
+}
+
+#[test]
+fn disk_hygiene_discovers_stale_fast_check_targets_in_configured_cache() {
+    let Some(configured) = env::var_os("PG_TEST_CONFIGURED_FC_CACHE").map(PathBuf::from) else {
+        let root = tempfile::tempdir().unwrap();
+        let configured = root.path().join("configured");
+        let output = std::process::Command::new(env::current_exe().unwrap())
+            .args([
+                "disk_hygiene_discovers_stale_fast_check_targets_in_configured_cache",
+                "--nocapture",
+            ])
+            .env("PG_TEST_CONFIGURED_FC_CACHE", &configured)
+            .env("XDG_CACHE_HOME", &configured)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    };
+    let (tmp, repo, roots) = support::fixture();
+    let legacy = tmp.path().join(".cache");
+    let stale = [
+        configured.join("plangraph/fc-configured"),
+        legacy.join("plangraph/fc-legacy"),
+    ];
+    let live = configured.join("plangraph/fc-live");
+    let unmarked = legacy.join("plangraph/fc-unmarked");
+    let outside = tmp.path().join("outside");
+    let link = configured.join("plangraph/fc-symlink");
+    let empty = legacy.join("plangraph/fc-");
+    let old = SystemTime::now() - Duration::from_secs(2 * 86_400);
+    for target in stale.iter().chain([&live, &outside, &empty]) {
+        fs::create_dir_all(target.join("debug")).unwrap();
+        fs::write(target.join(".rustc_info.json"), "{}").unwrap();
+        age_tree(target, old);
+    }
+    fs::create_dir_all(unmarked.join("debug")).unwrap();
+    age_tree(&unmarked, old);
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let args = [
+        "--repo",
+        repo.to_str().unwrap(),
+        "--root",
+        roots.to_str().unwrap(),
+        "--pins",
+        pins.to_str().unwrap(),
+        "--apply",
+    ]
+    .map(str::to_owned);
+    let report = execute_with(
+        &args,
+        tmp.path(),
+        tmp.path(),
+        &tmp.path().join("units"),
+        vec![],
+        &[],
+        &Budget::new(Instant::now(), &Instant::now),
+        Duration::ZERO,
+        |_| {
+            HygieneInventory::decode(
+                &serde_json::to_vec(&serde_json::json!({
+                    "version": 1, "cwds": [live.as_os_str().as_encoded_bytes()],
+                    "cargo_targets": [], "open_paths": []
+                }))
+                .unwrap(),
+            )
+        },
+        |_| {
+            Ok(DiskSpace {
+                free: 100 << 30,
+                total: 160 << 30,
+            })
+        },
+        || Ok((vec![], vec![], None)),
+        Default::default(),
+    )
+    .unwrap();
+    for target in stale {
+        assert!(
+            !target.exists(),
+            "stale target {} survived: {report:?}",
+            target.display()
+        );
+    }
+    for target in [live, unmarked, outside, link, empty] {
+        assert!(
+            target.exists(),
+            "protected target {} disappeared: {report:?}",
+            target.display()
+        );
+    }
+}
+
+/// Old fast-check caches are maintenance candidates above the disk floor.
+#[test]
+fn idle_fast_check_cache_is_swept_without_disk_pressure() {
+    let (tmp, repo, _) = support::fixture();
+    let cache = tmp.path().join("cache");
+    let legacy = tmp.path().join(".cache");
+    fs::create_dir(&legacy).unwrap();
+    let stale = cache.join("plangraph/fc-fixture");
+    let other = cache.join("plangraph/unrelated-target");
+    let now = SystemTime::now();
+    for target in [&stale, &other] {
+        fs::create_dir_all(target.join("debug")).unwrap();
+        fs::write(target.join(".rustc_info.json"), "{}").unwrap();
+        age_tree(target, now - Duration::from_secs(2 * 86_400));
+    }
+    let layout = Layout {
+        repo: &repo,
+        roots: &[],
+        scratch: &[],
+        shared: &[],
+        home: tmp.path(),
+        cache: Some(&cache),
+        shm: None,
+        cap: 1,
+    };
+    let start = Instant::now();
+    let clock = || start;
+    let budget = Budget::new(start, &clock);
+    let mut report = HygieneReport::new(Duration::ZERO, false);
+    let sample = |_: &Path| {
+        Ok(DiskSpace {
+            free: 100 << 30,
+            total: 160 << 30,
+        })
+    };
+    let found = layout
+        .discover(&mut report, &budget, Thresholds::default(), sample, None)
+        .unwrap();
+    let checks = ReclaimChecks {
+        inventory: &|_| Ok(HygieneInventory::default()),
+        protection: &|item, end| layout.protection(item, tmp.path(), end),
+        space: &|path| sample(path).map(|value| value.free),
+    };
+    assert!(reclaim_with_final_protection(
+        &mut report,
+        found,
+        &budget,
+        &checks,
+        checks.protection,
+        Some(tmp.path())
+    ));
+    assert!(!stale.exists(), "{report:?}");
+    assert!(other.exists(), "{report:?}");
+    assert!(
+        report
+            .kept
+            .iter()
+            .all(|entry| entry.path != legacy.join("plangraph")),
+        "{report:?}"
+    );
 }
 
 #[test]

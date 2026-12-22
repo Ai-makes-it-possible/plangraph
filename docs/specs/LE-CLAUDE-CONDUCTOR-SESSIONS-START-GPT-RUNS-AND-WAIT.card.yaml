@@ -2,92 +2,76 @@
   "project": "plangraph",
   "cards": {
     "LE-CLAUDE-CONDUCTOR-SESSIONS-START-GPT-RUNS-AND-WAIT": {
-      "outcome": "Blocked pending activation. Use the same resumable writer for fix rounds and measure per-parent spawn, resume and wait activity.",
+      "outcome": "Make Claude fix rounds reuse the admitted GPT writer session and expose per-parent conductor activity.",
       "read_set": [
-        "rust/pg-spawnd/src/records_inventory.rs",
-        "rust/pg-spawnd/src/session/external_run.rs",
-        "rust/pg-spawnd/tests/native_resume_route.rs",
-        "rust/pg-spawnd/src/cli.rs",
-        "src/plangraph/spawner/overflow.py",
-        "src/plangraph/spawner/notify.py",
-        "rust/pg-spawnd/src/native_writer_scope.rs",
-        "rust/pg-spawnd/src/lane_launch.rs",
-        "rust/pg-spawnd/src/lane_keeper.rs",
-        "rust/pg-spawnd/src/serve.rs",
-        "rust/pg-spawnd/src/spawn.rs",
-        "rust/pg-spawnd/src/lane_admit.rs",
-        "rust/pg-spawnd/src/settings_web.rs",
-        "rust/pg-spawnd/src/reconcile_supervisors.rs",
-        "rust/pg-spawnd/src/named_host_spawn_tests.rs",
-        "rust/pg-spawnd/src/serve_rss_tests.rs",
-        "rust/pg-spawnd/src/launch_tests.rs",
-        "rust/pg-spawnd/src/leg_ref_admission_tests.rs",
-        "rust/pg-spawnd/src/placement.rs"
-      ],
-      "write_set": [
-        "rust/pg-spawnd/src/tools.rs",
-        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        "capabilities.toml",
+        "docs/SPAWNER.md",
+        "docs/native-codex-writer.md",
+        "docs/operations/spawner-run-queries.md",
+        "docs/spawner-sessions.md",
+        "rust/pg-spawnd/src/bin/plangraph-spawn.rs",
         "rust/pg-spawnd/src/main.rs",
-        "rust/pg-spawnd/src/conductor_activity.rs",
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        "rust/pg-spawnd/src/native_writer_scope.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/records_inventory.rs",
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/tools_list.json",
+        "rust/pg-spawnd/src/transport_unix.rs",
+        "rust/pg-spawnd/tests/native_resume_route.rs",
         "skills/batch-writer/SKILL.md",
         "skills/unattended-orchestration/SKILL.md",
-        "docs/SPAWNER.md",
-        "docs/operations/spawner-run-queries.md",
+        "src/plangraph/keeper/auth.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/planner/card.py",
+        "src/plangraph/spawner/notify.py",
+        "src/plangraph/spawner/overflow.py"
+      ],
+      "write_set": [
         "capabilities.toml",
-        "rust/pg-spawnd/tests/native_resume_route.rs",
-        "rust/pg-spawnd/src/conductor_activity_tests.rs",
         "changelog.d/LE-CLAUDE-CONDUCTOR-SESSIONS-START-GPT-RUNS-AND-WAIT.md",
-        "rust/pg-spawnd/src/serve.rs",
+        "docs-map.d/<fragment>.map",
+        "docs/SPAWNER.md",
+        "docs/native-codex-writer.md",
+        "docs/operations/spawner-run-queries.md",
+        "docs/spawner-sessions.md",
+        "rust/pg-spawnd/src/bin/plangraph-spawn.rs",
+        "rust/pg-spawnd/src/conductor_activity.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/native_writer_remote_resume.rs",
+        "rust/pg-spawnd/src/native_writer_scope.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/run_query_cli.rs",
+        "rust/pg-spawnd/src/runs.rs",
         "rust/pg-spawnd/src/spawn.rs",
-        "rust/pg-spawnd/src/lane_admit.rs",
-        "docs-map.d/*.map"
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/tools_list.json",
+        "rust/pg-spawnd/src/transport_unix.rs",
+        "rust/pg-spawnd/tests/conductor_activity.rs",
+        "rust/pg-spawnd/tests/conductor_admission.rs",
+        "skills/batch-writer/SKILL.md",
+        "skills/unattended-orchestration/SKILL.md"
       ],
       "exports": [],
       "forbid_paths": [
-        ".github",
-        "tools/new_code_allowlist.txt",
-        "**"
+        ".github/",
+        "tools/new_code_allowlist.txt"
       ],
-      "smoke_checks": [],
-      "check_cmd": "printf '%s\\n' 'Blocked pending trusted Rust parent identity and production caller approval' >&2 && false",
-      "heldout_check": null,
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "printf '%s\\n' 'E1 repeat_writer_spawn_requires_the_authenticated_parent_to_resume' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test conductor_admission repeat_writer_spawn_requires_the_authenticated_parent_to_resume && printf '%s\\n' 'B1 conductor_counters_are_durable_and_alert_once_per_window' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test conductor_activity conductor_counters_are_durable_and_alert_once_per_window",
       "window_class": null,
       "risk_tags": [
-        "public-contract"
+        "public-contract",
+        "live-step"
       ],
-      "estimate_tokens": 16000
+      "estimate_tokens": 45000
     }
-  },
-  "spec_facts": {
-    "scope_exclusions": [],
-    "scope": [],
-    "decisions": [],
-    "open_approvals": [],
-    "verification": [
-      {
-        "label": "X1 E1 B1",
-        "parts": [
-          {
-            "text": "native_resume_route::same_parent_writer_spawn_requires_resume_for_overlapping_item in rust/pg-spawnd/tests/native_resume_route.rs (file changed, test new)."
-          }
-        ]
-      },
-      {
-        "label": "X2 E2 B2",
-        "parts": [
-          {
-            "text": "pg-spawnd::conductor_activity_tests::parent_activity_counts_only_served_calls_and_acknowledged_resumes in rust/pg-spawnd/src/conductor_activity_tests.rs (file new, test new)."
-          }
-        ]
-      },
-      {
-        "label": "X3 E3 B3",
-        "parts": [
-          {
-            "text": "pg-spawnd::conductor_activity_tests::conductor_alert_uses_the_published_baseline_bound in rust/pg-spawnd/src/conductor_activity_tests.rs (file new, test new)."
-          }
-        ]
-      }
-    ]
   }
 }

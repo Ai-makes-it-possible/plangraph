@@ -74,7 +74,7 @@ with freed bytes. Give the heartbeat collector the newest `disk-hygiene.json`
 report for that host and surface its `alarm` or failure.
 
 The hygiene report's `free_bytes` is the lowest final free-space sample. The
-`devices` rows show start and end samples and reclaimed or projected bytes for
+`devices` rows name the sampled path as `root` and show start and end samples and reclaimed or projected bytes for
 each filesystem. The `kept` rows give the paths and reasons for retained caches.
 In apply mode, zero bytes reclaimed below a device's cleanup floor queues a
 Keeper routing alert and makes the run fail. Positive reclamation that leaves
@@ -99,6 +99,49 @@ A completed measurement can be reused for the same root when it has no nested
 diagnostic roots. If the deadline interrupts the scan, the previous rows stay
 available. A sample at or below 85% drops its row on a completed pass. The flow
 watchdog reads these rows locally (see `docs/flow-watchdog.md`).
+
+### Build pressure sampler
+
+The manifest ships `pg-disk-pressure.timer` as a user unit. Every 20 seconds it
+runs `pg-disk-hygiene --sample-pressure`, which samples the root and configured
+worktree, hand-writer and build filesystems by device. A configured mount is
+measured even when its worktree container has yet to be created. Oversight checks the sampler's timer
+for failures and late ticks. Set `PG_DISK_FLOOR_GIB`,
+`PG_DISK_HOLD_GIB`, and `PG_DISK_RESUME_GIB` in the disk hygiene environment
+to override the default 5, 10 and 15 GiB lines. The hold starts at the hold line
+or when two consecutive samples project crossing the floor within ten minutes.
+It clears once the device reaches the resume line and the projection clears.
+An unavailable configured mount or a device identity change during sampling
+preserves an established hold. A complete
+sample retires device IDs that disappeared after a mount was reconfigured.
+
+The hold closes native and child Cargo placement and requests
+`pg-disk-hygiene.service` immediately. Hygiene raises the cleanup floor on
+the held device to at least its resume line. If reading the pressure ledger
+or its configured limits fails, hygiene reports the error and uses its ordinary
+cleanup floors. The normal timer still performs periodic maintenance.
+The sampler keeps its latest device readings in
+`disk-build-pressure.json` under `PLANGRAPH_SPAWN_STATE` and queues hold, resume
+and floor alerts for both routing and the attended inbox through the existing
+host-link bridge. Both inboxes receive independent delivery receipts. Give the
+sampler, hygiene, builds and watchdog the same state directory.
+
+Set `PG_DISK_PAUSE_BUILDS=1` to pause running builds on held work devices. Each
+tick selects the youngest running Cargo build under a verified configured work
+root on each held device and pauses its observed process tree. It uses
+`--target-dir`, `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, then the
+build's current directory, in that order. Paused builds keep their leases.
+While held, the sampler retries stops for recorded tasks that are still running
+or blocked in disk I/O and visits their newly observed descendants. It resumes
+recorded tasks after recovery or opt-out, including tasks with a pending stop.
+Releasing recorded tasks uses their saved identities and works even when
+the sampler cannot inspect its own process ancestry.
+If the pause journal cannot be read, the sampler logs a warning, preserves it
+and retries on the next tick. Only verified task identities receive signals.
+The sampler excludes its own process and ancestor builds from pause selection.
+The pressure CLI smoke test uses a disposable Cargo process and a local
+cleanup-command fixture to exercise hold, opt-in and opt-out through
+`pg-disk-hygiene --sample-pressure`.
 
 ## Build caches
 

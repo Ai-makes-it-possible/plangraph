@@ -1,0 +1,17 @@
+path	write	budget	entry_points	new_or_changed
+rust/pg-spawnd/src/session/placement.rs	edit	140	route selection, placement or job admission boundary	changed
+rust/pg-spawnd/src/session/mod.rs	edit	140	session launch or route report dispatch	changed
+rust/pg-spawnd/src/place.rs	edit	140	project selected host and reason into the route decision	changed
+rust/pg-spawnd/src/placement.rs	edit	140	route selection, placement or job admission boundary	changed
+docs/spawner-sessions.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+docs/placement-rules.md	edit	35	document the decision, refusal, recovery and acceptance contract	changed
+src/plangraph/spawner/overflow.py	deletions plus one Rust call line	1 added line; displaced deletions	reuse Rust candidate chooser at the compatibility boundary	changed
+rust/worker-core/src/package_placement.rs	edit	140	select candidate by admitted memory headroom	changed
+rust/pg-spawnd/tests/fleet_launch_parity.rs	edit	150	E1 new unnamed_session_selects_best_admitted_host	changed
+rust/pg-spawnd/tests/placement_tools.rs	edit	100	E2 new route_reports_selected_host_and_memory_refusal	changed
+changelog.d/PLACEMENT-DELL-FIRST-DEFAULT.md	add	5	changelog	new
+docs/spawner/RAM-DEFAULT.md	add	55	Document the amended spawner contract through the area fragment	new
+rust/pg-spawnd/tests/fleet_launch/remote.rs	edit	100	Update remote selection and interrupted SSH fixtures for the admitted byte floor	changed
+rust/pg-spawnd/tests/fleet_launch/restart.rs	edit	45	Supply admitting probe data for forwarding and restart policy fixtures	changed
+rust/pg-spawnd/tests/fleet_launch/resume.rs	edit	35	Supply admitting probe data for saved remote target and respawn fixtures	changed
+rust/pg-spawnd/src/session/tests.rs	edit	100	E3 changed legacy_fallback_compares_byte_floors_and_refuses_without_headroom	changed

@@ -1,0 +1,61 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SESSION-AUTO-CLOSE-S5-ORCHESTRATOR-DELIVER": {
+      "outcome": "Make the fleet fix-round handoff use one exact-head deliver call.",
+      "read_set": [
+        "docs/SESSION-LIFECYCLE.md",
+        "docs/specs/FIX-ROUND-RESUME-THROUGH-SPAWNER.md",
+        "tests/test_skill_rule_disposition.py",
+        "skills/unattended-orchestration/cards/batch.md",
+        "skills/phase-batch-orchestration/SKILL.md",
+        "skills/batch-writer/SKILL.md",
+        "skills/batch-writer/references/procedures.md",
+        "docs/skills/rule-disposition.md",
+        "docs/general-skills.md",
+        "rust/pg-policy/tests/repository_configuration.rs"
+      ],
+      "write_set": [
+        "skills/unattended-orchestration/cards/batch.md",
+        "skills/phase-batch-orchestration/SKILL.md",
+        "skills/batch-writer/SKILL.md",
+        "skills/batch-writer/references/procedures.md",
+        "docs/skills/rule-disposition.md",
+        "changelog.d/SESSION-AUTO-CLOSE-S5.md",
+        "docs/general-skills.md",
+        "rust/pg-policy/tests/repository_configuration.rs"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "python3 -m pytest -q tests/test_skill_rule_disposition.py"
+      ],
+      "check_cmd": "cargo nextest run --offline --locked --manifest-path rust/Cargo.toml --no-tests=fail -p pg-policy -E 'binary(=repository_configuration) & test(=fleet_fix_round_skills_name_head_bound_deliver)'",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 9200
+    }
+  },
+  "spec_facts": {
+    "verification": [
+      {
+        "id": "X1",
+        "entry": [
+          "E1"
+        ],
+        "acceptance": "B1",
+        "path": "rust/pg-policy/tests/repository_configuration.rs",
+        "name": "fleet_fix_round_skills_name_head_bound_deliver",
+        "label": "new",
+        "detail": "Require the literal head-bound command in the actual fleet fix-round sections and a refusal path that preserves the same lane. Remove or alter the command in fixture text and assert the same checker fails.",
+        "cargo_target": "repository_configuration",
+        "test_path": "fleet_fix_round_skills_name_head_bound_deliver"
+      }
+    ]
+  }
+}

@@ -1,0 +1,62 @@
+project: plangraph
+cards:
+  LE-KEEPER-MERGED-HINT-TRAILER-ONLY:
+    outcome: Use one per-item Git delivery rule for Keeper hints, claim gating, close and replan.
+    read_set:
+      - deploy/systemd/plangraph-keeper.service
+      - docs/specs/KEEPER-REVERT-FALSE-CLOSE.md
+      - docs/specs/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md
+      - docs/specs/MERGE-CLOSE-NAMED-KEYS-PASS.md
+      - rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs
+      - rust/plangraph-cli/src/keeper_policy/deploy_snapshot/topology.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/plain.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile.rs
+      - rust/plangraph-cli/src/merge_close.rs
+      - rust/pg-policy/src/known_plan_item_keys.rs
+      - rust/test_support/keeper_postgres.rs
+      - rust/test_support/python.rs
+      - src/plangraph/keeper/api.py
+      - src/plangraph/keeper/api_routes.py
+      - src/plangraph/keeper/context_sources.py
+      - src/plangraph/keeper/store_close.py
+      - src/plangraph/keeper/store_context.py
+      - src/plangraph/keeper/store_waiver.py
+    write_set:
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/cache.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/direct.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/index.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/manual.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile_tests.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs
+      - rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery/trailers.rs
+      - docs/KEEPER.md
+      - docs/keeper-operations.md
+      - capabilities.toml
+      - skills/batch-writer/SKILL.md
+      - skills/unattended-orchestration/SKILL.md
+      - changelog.d/LE-KEEPER-MERGED-HINT-TRAILER-ONLY-2.md
+    exports:
+      - trailer only SHORT_SHA with subject and changed paths
+      - already merged SHORT_SHA with subject and changed paths
+      - Frozen close refusal spec_only_landing
+    forbid_paths: [src/, .github/]
+    smoke_checks: [git diff --check]
+    check_cmd: |
+      # E1
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_allows_spec_only_claims_and_surfaces_the_landing_sha &&
+      # B1
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch &&
+      # X1 exercises the watched report fixture in python/reconcile_tests.rs.
+      cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib watched_reconcile_reuses_published_index_without_holding_writer_lock
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [public-contract, live-step]
+    estimate_tokens: 15000

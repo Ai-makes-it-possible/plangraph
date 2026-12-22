@@ -1,5 +1,5 @@
 //! Attach native observation preparation to a private Keeper scan.
-use super::{cstr, MethodCall, MethodDef, Object, Python, Raw, Result, CALLBACK_API};
+use super::{MethodCall, MethodDef, Object, Python, Raw, Result, CALLBACK_API};
 use std::{marker::PhantomData, ptr};
 
 static SNAPSHOT: MethodDef = method(c"native_refresh_snapshot", snapshot);
@@ -33,26 +33,164 @@ impl Python {
 }
 
 impl<'py> Object<'py> {
+    /// Read an optional attribute without displaying an AttributeError on ordinary absence.
+    pub(in super::super) fn attr_or_none(&self, name: &str) -> Result<Self> {
+        let py = self.python;
+        let builtins = py.module("builtins")?;
+        builtins.method("getattr", &[self, &py.text(name)?, &builtins.attr("None")?])
+    }
+
     /// Leave a Python exception set for the native callback's caller after restoring its adapter.
     pub(in super::super) fn call_preserving_error(
         &self,
         args: &[&Self],
         cleanup: impl FnOnce() -> Result<()>,
     ) -> Result<Option<Self>> {
+        self.forward_preserving_error(&self.python.arguments(args)?, cleanup)
+    }
+
+    /// Call with the actual positional tuple, retaining Python refusals through cleanup.
+    pub(super) fn forward_preserving_error(
+        &self,
+        args: &Self,
+        cleanup: impl FnOnce() -> Result<()>,
+    ) -> Result<Option<Self>> {
         let py = self.python;
-        let args = py.arguments(args)?;
         let value = unsafe { (py.0.call)(self.value, args.value, ptr::null_mut()) };
         if value.is_null() {
-            let (mut kind, mut error, mut trace) =
-                (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
-            unsafe { (py.0.fetch_error)(&mut kind, &mut error, &mut trace) };
-            let _ = cleanup();
-            unsafe { (py.0.restore_error)(kind, error, trace) };
-            return Ok(None);
+            return py.preserve_error(cleanup);
         }
         let value = py.object(value, "native batch return")?;
         cleanup()?;
         Ok(Some(value))
+    }
+}
+
+impl<'py> Python {
+    /// Clear a Python exception that has been classified and will be replaced.
+    pub(super) fn clear_exception(&self) {
+        unsafe { (self.0.clear)() };
+    }
+
+    fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
+        let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+        unsafe {
+            (self.0.fetch_error)(&mut kind, &mut error, &mut trace);
+            (self.0.normalize_error)(&mut kind, &mut error, &mut trace);
+        }
+        let trace = (!trace.is_null())
+            .then(|| self.object(trace, "exception traceback"))
+            .transpose()?;
+        Ok((
+            self.object(kind, "exception class")?,
+            self.object(error, "exception")?,
+            trace,
+        ))
+    }
+
+    /// Consume the pending error and report only its class and Keeper contract details.
+    pub(in super::super) fn exception_summary(&self) -> Result<String> {
+        let (kind, error, _) = self.take_exception()?;
+        let name = self.decode(&kind.attr("__name__")?)?;
+        if !matches!(name.as_str(), "Refused" | "ConnectionLost") {
+            return Ok(name);
+        }
+        let errors = self.module("plangraph.keeper.errors")?;
+        if kind.value != errors.attr(&name)?.value {
+            return Ok(name);
+        }
+        let builtins = self.module("builtins")?;
+        if name == "ConnectionLost" {
+            let phase = error.attr_or_none("phase")?;
+            let yes = builtins.attr("True")?;
+            for allowed in ["statement", "commit"] {
+                if self.text(allowed)?.method("__eq__", &[&phase])?.value == yes.value {
+                    return Ok(format!("{name}: {allowed}"));
+                }
+            }
+            return Ok(name);
+        }
+        let Some(message) = builtins
+            .attr("str")?
+            .call_preserving_error(&[&error], || Ok(()))?
+        else {
+            self.clear_exception();
+            return Ok(name);
+        };
+        self.decode(&message)
+    }
+
+    /// Pass the pending error into the transaction's exit handlers so a refusal rolls back.
+    pub(super) fn unwind_error<'a>(
+        &'a self,
+        exit: &Object<'a>,
+        fallback: &Object<'a>,
+    ) -> Result<Option<Object<'a>>> {
+        let prepared = (|| {
+            let (kind, error, trace) = self.take_exception()?;
+            let none = fallback.tuple_at(2)?;
+            let args = self.arguments(&[&kind, &error, trace.as_ref().unwrap_or(&none)])?;
+            Ok((kind, error, trace, args))
+        })();
+        let (kind, error, trace, args) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.rollback(exit, fallback);
+                return Err(error);
+            }
+        };
+        self.rollback(exit, &args);
+        let transfer = |object: Object<'_>| {
+            let raw = object.value;
+            std::mem::forget(object);
+            raw
+        };
+        unsafe {
+            (self.0.restore_error)(
+                transfer(kind),
+                transfer(error),
+                trace.map_or(ptr::null_mut(), transfer),
+            )
+        };
+        Ok(None)
+    }
+
+    /// Run the ExitStack with an exception, keeping cleanup diagnostics separate.
+    pub(super) fn rollback<'a>(&'a self, exit: &Object<'a>, args: &Object<'a>) {
+        let result =
+            exit.forward_preserving_error(args, || Ok(()))
+                .and_then(|result| match result {
+                    Some(_) => Ok(()),
+                    None => Err(self.exception_summary()?),
+                });
+        if let Err(error) = result {
+            eprintln!(
+                "keeper: merge transaction cleanup failed: {}",
+                pg_worker_core::redact::redact(&error)
+            );
+        }
+    }
+
+    /// Expose a Rust callback error to the existing Python exception handlers.
+    pub(super) fn raise_runtime_error(&self, error: &str) -> Result<()> {
+        let kind = self.module("builtins")?.attr("RuntimeError")?;
+        let message = self.text(error)?;
+        unsafe { (self.0.set_exception)(kind.value, message.value) };
+        Ok(())
+    }
+
+    /// Let the current Python exception reach the caller after releasing native resources.
+    pub(super) fn preserve_error(
+        &self,
+        cleanup: impl FnOnce() -> Result<()>,
+    ) -> Result<Option<Object<'py>>> {
+        let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+        unsafe { (self.0.fetch_error)(&mut kind, &mut error, &mut trace) };
+        if let Err(error) = cleanup() {
+            eprintln!("keeper: merge callback cleanup failed: {error}");
+        }
+        unsafe { (self.0.restore_error)(kind, error, trace) };
+        Ok(None)
     }
 }
 
@@ -176,12 +314,7 @@ where
         }
         Ok(None) => ptr::null_mut(),
         Err(error) => {
-            if let (Ok(kind), Ok(message)) = (
-                py.module("builtins").and_then(|m| m.attr("RuntimeError")),
-                cstr(error),
-            ) {
-                unsafe { (api.set_error)(kind.value, message.as_ptr()) };
-            }
+            let _ = py.raise_runtime_error(&error);
             ptr::null_mut()
         }
     }

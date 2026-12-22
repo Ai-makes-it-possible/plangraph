@@ -126,20 +126,24 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
             {
                 Some(delivery) if delivery.delivers(&key) => accepted.push(proof),
                 Some(_) => (),
-                None => return refused(py, DIFF_UNAVAILABLE),
+                None => return refused(py, "evidence_unverified", DIFF_UNAVAILABLE),
             }
         }
         if accepted.is_empty() {
-            return refused(py, SPEC_ONLY_LANDING);
+            return refused(py, "evidence_unverified", SPEC_ONLY_LANDING);
         }
         Ok(Some(py.json(&accepted)?))
     })
 }
 
 /// Let the existing close loop list and audit the refusal for this item.
-fn refused<'py>(py: &'py Python, reason: &str) -> Result<Option<Object<'py>>> {
+pub(super) fn refused<'py>(
+    py: &'py Python,
+    code: &str,
+    reason: &str,
+) -> Result<Option<Object<'py>>> {
     let kind = py.module("plangraph.keeper.errors")?.attr("Refused")?;
-    let error = kind.call(&[&py.text("evidence_unverified")?, &py.text(reason)?], &[])?;
+    let error = kind.call(&[&py.text(code)?, &py.text(reason)?], &[])?;
     unsafe { (py.0.set_exception)(kind.value, error.value) };
     Ok(None)
 }

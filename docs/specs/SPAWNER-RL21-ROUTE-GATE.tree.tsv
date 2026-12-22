@@ -1,0 +1,22 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed (3 lines)
+rust/pg-spawnd/src/route_gate.rs	write	yes	E1 E2 E3 X1 X2 X3	new (340 lines)
+rust/pg-spawnd/src/runs.rs	write	yes	E1	changed (30 lines)
+rust/pg-spawnd/src/review_retry.rs	write	yes	E2	changed (22 lines)
+rust/pg-spawnd/src/reconcile_serve.rs	write	yes	E3	changed (20 lines)
+rust/worker-core/src/run/supervise.rs	write	yes	E2	changed (20 lines)
+rust/worker-core/src/run/monitor.rs	write	yes	E2	changed (22 lines)
+docs/spawner-reliability.md	write	yes	E3	changed (15 lines)
+changelog.d/SPAWNER-RL21-ROUTE-GATE.md	write	yes	E1	new (8 lines)
+rust/worker-core/src/run/supervisor.rs	write	yes	E2	changed (35 lines)
+rust/worker-core/src/run/supervise_tests.rs	write	yes	E2 X4	changed (85 lines)
+rust/pg-spawnd/src/serve.rs	write	yes	E1 E2	changed (35 lines)
+docs/routing.md	write	yes	E2	changed (8 lines)
+docs-map.d/2d69015d9029e7e933c9a4df1dfa2db5d4ebeaf4f8c372700640bde0a76f45bd.map	write	yes	E1 E2 E3	new (1 line)
+capabilities.toml	write	yes	E1 E2	changed (4 lines)
+rust/worker-core/src/lockfile.rs	read	yes	E1	existing
+rust/worker-core/src/run/slot_bind.rs	read	yes	E3	existing
+rust/worker-core/src/health_until.rs	read	yes	E1	existing
+rust/pg-spawnd/src/leg_ref.rs	read	yes	E1	existing
+src/plangraph/planner/legs.py	read	yes	E1	existing
+src/plangraph/planner/routing.py	read	yes	E1	existing

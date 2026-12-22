@@ -19,6 +19,31 @@ fn install(home: &Path, family: &str) -> Output {
 mod disk;
 
 #[test]
+fn wsl_guard_dry_run_lists_the_environment_receipt_install() {
+    let temp = tempfile::tempdir().unwrap();
+    let policy = temp.path().join("policy.json");
+    fs::write(
+        &policy,
+        r#"{"hosts":[{"name":"fixture","memory_source":"windows"}]}"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_host-sync"))
+        .arg("--install-wsl-guard")
+        .arg(policy)
+        .args(["fixture", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line == "PLAN install /etc/systemd/system/pg-wsl-cache-guard.env-present"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn keeper_backup_installs_only_empty_connection_keys_with_private_mode() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();

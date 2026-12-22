@@ -1,63 +1,47 @@
 # LE-CLAIM-HEARTBEAT-WITHOUT-WORK
 
-Detect and release idle high-priority claims kept alive by heartbeats
-
-- plan_source. Supplied sb14-1102 item brief and the sb14f-1102 review order. Reviewed item specification SHA-256 8686e7e1c279283babcc93b8ff4dfb2ac91b195b9c85b42c2af950f145171020.
-- base commit. 38e38aaeec06debd679eec24dfd8741763d6d1ad
-- card SHA-256. 533acd432853267578a5aba34bec99bf0a98d43fe612f19584bfec860adf2cbf
-- tree SHA-256. 88060f2ac61b728b9f5b22971ac1e7c6b117cff326fb1bdcf2f69eec60ae3b91
-- spec format. typed-facts
-- evidence_after_deploy. The workstation/controller oversight digest reports current idle claims and hours idle with matching Keeper claim epoch, alert and release incident.
+- plan_source. Supplied keeper digest for `plangraph:LE-CLAIM-HEARTBEAT-WITHOUT-WORK`.
+- base commit. `38e38aaee`.
+- card SHA-256. 04df112123e2986153786f5e7001ec2dcbc50ade92556b6a7e5b8db9be18fe02
+- tree SHA-256. dced1180c7abb0ec477ea5bc478a159f677639a595cf77ab0e032126263a91c4
+- evidence_after_deploy. Read the scheduled watchdog digest on the controller and record the item, claim epoch, idle hours, alert delivery, and any resulting release incident.
 
 ## Objective
 
-Alert once after two hours without work and release an unheld p9 or p10 idle claim after six hours.
+Detect live leases with no claim work after two hours and release eligible high-priority claims after six.
 
 ## Decision sources
 
-The supplied contract distinguishes claim activity from lease renewals. `src/plangraph/keeper/store_verbs.py::_heartbeat_batch` renews claims, `src/plangraph/keeper/store_context.py::_last_activity` reads the newest event, and `src/plangraph/keeper/store_reap.py::_reap` expires leases. Compute the work watermark from qualifying events tied to the current claimant and epoch or verified trailer commits on registered lanes. Use existing routing authority for dated holds. Reconcile ownership with `docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md`. Retain its roster/renewal scope.
+The Keeper claim row is authoritative for state, holder, epoch, priority and lease expiry (`src/plangraph/keeper/store_read.py:205`). Read current rows from the authenticated snapshot and reread full items via show or the store inside mutation. Determine successful renewal separately from Keeper's audit records (`src/plangraph/keeper/store_verbs.py:289`, `src/plangraph/keeper/store_verbs.py:391`), matching key and current claim interval. Extend the native heartbeat path to record an explicit epoch-bound renewal observation for subsequent batches and single renewals. The item event feed supplies qualifying work only. Start the idle clock at claim acquisition or the latest qualifying work, whichever is later. Count attributable evidence, incidents, delegate runs and recorded status observations. For commits, use the pinned project repository and lane refs, matching whole Plan-Item trailers and recording the first verified observation within this epoch. A commit discovered through any registered lane qualifies. An unreadable or incomplete scan leaves the release ineligible.
+
+An expiring routing hold names the item, epoch and UTC expiry through a protected decision row. Recheck it at the release boundary. The existing critical-path watchdog (`src/plangraph/keeper/crit_path_stall.py::_scan`) retains its dependency scope and 12/24-hour escalation. The live-lease policy covers renewed claims at 2/6 hours. One scheduled service runs both modes, with separate kinds and state. The live-lease alert never substitutes for a critical-path escalation.
 
 ## State and ownership
 
-Use the current claim epoch as the idempotency boundary. Base idle age on the latest verified work at or after claim start, or claim start if no work arrived. Events carrying commits, evidence, incidents, delegated runs or real status progress qualify. Heartbeats, watchdog reports and its own incident do not. Missing Git/lane evidence marks the observation incomplete and defers releases. At release, recheck epoch, claimant, priority, hold deadline and activity watermark in the existing Keeper transaction. Emit one alert addressed to holder and routing, and one release incident per qualifying epoch. Work or a new epoch resolves the old alert. A crash before commit leaves no release.
-
-Generate one canonical docs-map fragment per source for `rust/plangraph-cli/tests/keeper_claim_idle.rs`. Each maps to `docs/keeper-operations.md`. The card glob authorizes the generated map filenames.
+The installed Keeper owns all claim writes. Serialize the epoch-bound renewal observation with the lease write. For an idle release, recheck holder, current live expiry, successful renewal in this epoch, latest work observation, priority 9/10 and any hold in the same transaction as release. Pin and recheck the observed project refs before applying a release and refuse when completeness cannot be established. Use the existing release primitive and publish one incident with it in the same transaction. Persist alert delivery with a stable item/epoch/last-work identity. A released or newly active claim ends the old alert episode.
 
 ## Call paths
 
-E1. Install the Rust idle-claim projection at the existing native keeper daemon ready boundary and use the active reaper's lifecycle. Collect lane and work facts outside the global lock. Serialize the final comparison and transition with the regular lease/reaper path. E2. Include readback in the heartbeat-batch response and oversight digest in `rust/plangraph-cli/src/oversight/checks/keeper.rs`, preserving ordinary renewal fields.
+E1. Use the existing critical-path timer and service. Its new Rust watchdog command invokes the existing critical-path mode and evaluates renewed claims from the native authenticated Keeper command. Surface its digest and deliver once to routing and the holder.
 
-- E1. Keeper reaper and live claim activity.
-- E2. Heartbeat and oversight readback.
+B1/X1. Bind Rust callbacks from the installed Keeper daemon ready hook (`rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs::ready`). Port the lease-batch projection at the store boundary and the scoped idle-release transaction into the listed claim-activity module. Preserve the existing principal checks, idempotency replay, refusal codes and per-key response ordering. Use the existing daemon control transport for a narrowly typed controller release action, authorized for its configured routing principal. Ordinary CLI/API release keeps its existing contract. Emit `idle_hours` and renewed idle rows in the heartbeat response. Expose them through the native `plangraph keeper --as ROLE heartbeat-batch` renderer and the existing JSON heartbeat output for legacy callers. The frozen direct CLI's text renderer (`src/plangraph/keeper/fmt.py:388`) has a fixed row format. Invoking it directly in text mode still shows only its existing columns.
 
 ## Reuse
 
-Use the established FFI callback pattern in `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs` and existing Keeper alert, incident, lease and cleared execution records. If keeper event-fold work is landed first use its Rust mutation boundary and revise the scoped attachment. Dispatch after LE-IN-KEEPER-MERGE-REFRESH-HOLDS-THE-LOCK-AND-GROWS-THE-HEAP lands. Rebase onto that change and extend its callback registration in python/daemon.rs and python.rs. Keep claim callbacks separate from merge-close timing and verify the previous slice's lock checks.
+Use the existing snapshot/show route and Keeper transaction and event primitives (`src/plangraph/keeper/store_verbs.py::_release_claim`). Reuse `rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs::trailer_values` within the policy module and the registered project/ref machinery. Use the existing fleet-bus adapter and preserve the critical-path reader’s state and redelivery contract.
 
 ## Tests
 
-- X1. E1, changed. cargo target keeper_claim_idle::idle_claim_alerts_once_then_releases_with_incident. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_claim_idle.rs` (new). Test new. Drive a real fixture reaper at 3 h and 6 h with successful renewals, assert one alert and one p10 release, and verify dated hold, p8 and changed epoch are protected.
-- X2. E1, changed. cargo target keeper_claim_idle::verified_trailer_commit_resets_idle_window. Asserts B1's result. File `rust/plangraph-cli/tests/keeper_claim_idle.rs` (new). Test new. Verify a trailer commit on another registered lane resets the current epoch's age, while stale events and heartbeat-only activity do not. Simulate unavailable Git facts and require no release.
-- X3. E2, changed. cargo target plangraph_cli::oversight::checks::keeper_tests::keeper_digest_reports_idle_age_and_epoch. Asserts B2's result. File `rust/plangraph-cli/src/oversight/checks/keeper_tests.rs` (changed). Test new. Project the fixture heartbeat summary in the digest with exact idle age and epoch; distinguish no idle rows from unavailable observation.
+- E1 · new · `rust/plangraph-cli/tests/keeper_claim_activity.rs` · `idle_claim_digest_uses_current_claim_and_verified_work`. Drive the scheduled command at three hours. Verify one idle alert, a separate critical-path escalation, suppression after a tagged commit on another lane, and no alert from a renewal in a prior epoch.
+- B1 · new · `rust/plangraph-cli/tests/keeper_claim_activity.rs` · `idle_release_is_atomic_and_fenced_by_current_claim`. Use the installed daemon API to release one six-hour priority-10 claim with an incident, and cover priority 8, a hold, and work or epoch changes between scan and write.
+- X1 · new · `rust/plangraph-cli/tests/keeper_claim_activity.rs` · `heartbeat_batch_reports_renewed_idle_claims_through_normal_verb`. Drive the HTTP verb and native text client. Assert existing results and exit codes, idle hours for successful current renewals, and no idle annotation on refusals or incomplete observations.
 
 ## Non-goals
 
-Ordinary expiry, priority inheritance and the holder renewal policy retain their current ownership.
+Preserve the ordinary watchdog lease-lapse rule, priority scale, and holder authorization. Keep existing historical activity views compatible.
 
 ## Acceptance
 
-Run the named Rust test targets and retain the live digest with idle hours, alert recipient and release incident if applicable.
+Run the card check. The test fixture starts the real native Keeper daemon and uses the same transport and callbacks as the deployed service. Read back the normal critical-path escalation and renewed-claim digest separately. Coordinate shared daemon bindings with the decision-close and deploy-hold work packets.
 
-| ID | Entry | Observable result | Evidence |
-| --- | --- | --- | --- |
-| B1 | E1 | Lease renewals alone yield one alert and, for an eligible claim, one incident and release. Verified work prevents it. | X1 X2 |
-| B2 | E2 | The digest reflects current epoch and hours idle. It names unavailable evidence. | X3 |
-
-## Questions
-
-- Which typed status or incident events qualify as work and which dated hold is canonical? Option A (default) would use current-epoch events linked to verifiable progress and an existing authorized, expiring routing hold. Option B would require an explicit work receipt and hold schema migration with separate keeper approval.
-- How should the frozen heartbeat-batch CLI surface its new report field? Option A (default) would confirm its existing format already prints extension fields, then wire only the Rust callback. Option B would approve a Rust heartbeat-batch entry point, including its dispatcher and callers, before activating that part.
-
-## Activation
-
-Wait for the merge-lock slice to land before assigning this card. Use the landed callback registration for the claim and renewal paths. An overlapping callback change requires a refreshed card before dispatch.
+Update mapped reference docs and the capability entry, and add the item changelog fragment. Map new source in `docs-map.d/<fragment>.map`.

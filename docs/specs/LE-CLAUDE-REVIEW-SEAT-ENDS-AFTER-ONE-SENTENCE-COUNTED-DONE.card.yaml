@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-CLAUDE-REVIEW-SEAT-ENDS-AFTER-ONE-SENTENCE-COUNTED-DONE": {
+      "outcome": "Retry a pinned Claude review once on its admitted leg when usable HEAD and VERDICT evidence is missing.",
+      "read_set": [
+        "capabilities.toml",
+        "docs/REVIEW-METHOD.md",
+        "docs/SPAWNER.md",
+        "docs/spawner-seats.md",
+        "rust/pg-spawnd/src/cli_review.rs",
+        "rust/pg-spawnd/src/native_review_verdict.rs",
+        "rust/pg-spawnd/src/review_part_attempt.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/worker-core/src/review_text.rs",
+        "rust/worker-core/src/run/supervise.rs"
+      ],
+      "write_set": [
+        "capabilities.toml",
+        "changelog.d/LE-CLAUDE-REVIEW-SEAT-ENDS-AFTER-ONE-SENTENCE-COUNTED-DONE.md",
+        "docs-map.d/<fragment>.map",
+        "docs/SPAWNER.md",
+        "docs/spawner-seats.md",
+        "rust/pg-spawnd/src/review_no_verdict_retry_tests.rs",
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/review_retry/no_verdict.rs",
+        "rust/pg-spawnd/src/runs.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "printf '%s\\n' 'E1 pinned_claude_empty_text_fails_and_retries_same_leg_once' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd pinned_claude_empty_text_fails_and_retries_same_leg_once && printf '%s\\n' 'B1 pinned_claude_valid_review_finishes_and_end_line_names_mismatch' && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd pinned_claude_valid_review_finishes_and_end_line_names_mismatch",
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 45000
+    }
+  }
+}

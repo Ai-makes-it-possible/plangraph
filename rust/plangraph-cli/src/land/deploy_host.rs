@@ -1,11 +1,13 @@
 //! `land-train deploy-host --op check|install|read|disable --unit U --repo CHECKOUT --rev LANDED`
 //! runs on the installing host from a checkout that contains the landed revision.
 //!
-//! Deployment copies changed family files to the user unit directory, enables and restarts the
-//! manifest's enabled unit, and reports its new invocation. A oneshot runs once. `bin:<name>` is
-//! built and published by `host-sync --install-release` and verified by `host-sync --check-release`
-//! against the landed revision. The `check` dry run reports `MISSING binary|file|env|path NAME`
-//! for each missing dependency.
+//! A unit is one the deploy manifest names; its family's files are copied into the user unit directory when
+//! they differ, the enabled unit is enabled, and the unit is restarted (a oneshot runs once); `install`
+//! prints the invocation the restart started. `bin:<name>` is built and published by
+//! `host-sync --install-release` and read back with `host-sync --check-release`, so `installed` means the
+//! published binary was built from a tree that contains the landed revision. `check` is the install dry
+//! run: `MISSING binary|file|env|path NAME` for an absent prerequisite and
+//! `UNVERIFIED file NAME` when permissions prevent establishing presence.
 use super::deploy_derive::Crates;
 use super::deploy_run::{RunRead, ABSENT};
 use crate::deploy_manifest::systemd::Properties;
@@ -15,9 +17,32 @@ use std::path::PathBuf;
 
 /// The commands a host step runs, so tests see them without a host.
 pub trait Sys {
-    /// Runs `argv`; returns whether it exited 0 and its stdout.
+    /// Run a host command and return its exit status and detail.
     fn run(&self, argv: &[&str]) -> Result<(bool, String), String>;
     fn home(&self) -> PathBuf;
+
+    /// Root used to resolve the explicit paths of the privileged WSL guard.
+    fn system_root(&self) -> PathBuf {
+        PathBuf::from("/")
+    }
+
+    /// Read the privileged executable's owner from its filesystem metadata.
+    fn system_file_uid(&self, metadata: &std::fs::Metadata) -> std::io::Result<u32> {
+        crate::host_sync::wsl_guard::owner_uid(metadata)
+    }
+
+    fn read_guard_environment(&self, path: &std::path::Path) -> std::io::Result<String> {
+        std::fs::read_to_string(path)
+    }
+
+    fn guard_environment_visible(&self, path: &std::path::Path) -> bool {
+        super::deploy_host_check::visible_guard_environment(path)
+    }
+
+    /// Emit an advisory without changing the host check's machine-readable findings.
+    fn check_notice(&self, notice: &str) {
+        eprintln!("{notice}");
+    }
 
     /// Check for the existing root-owned reader enrolled by the operator.
     #[cfg(target_os = "linux")]
@@ -79,10 +104,17 @@ impl RealSys {
                 run(Command::new(bundled).arg("host-sync").args(args))
             })
             .map_err(|e| format!("{cmd}: {e}"))?;
-        Ok((
-            out.status.success(),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-        ))
+        let ok = out.status.success();
+        let detail = if !ok
+            && *cmd == "host-sync"
+            && args.first() == Some(&"--install-env")
+            && !out.stderr.is_empty()
+        {
+            &out.stderr
+        } else {
+            &out.stdout
+        };
+        Ok((ok, String::from_utf8_lossy(detail).into_owned()))
     }
 }
 
@@ -278,7 +310,7 @@ impl Step<'_> {
         }
         let entry = self.entry(&manifest, unit)?;
         Ok(super::deploy_host_check::check_unit(
-            &self.repo, &home, &entry,
+            &self.repo, &home, &entry, self.sys,
         ))
     }
 
@@ -295,6 +327,12 @@ impl Step<'_> {
             return Ok(None);
         }
         let entry = self.entry(&self.manifest()?, unit)?;
+        if let Some(family) = &entry.env_family {
+            let (ok, detail) = self.sys.run(&["host-sync", "--install-env", family])?;
+            if !ok {
+                return Err(format!("host-sync --install-env {family} failed: {detail}"));
+            }
+        }
         let dir = self.sys.home().join(".config/systemd/user");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         for file in entry.files.iter().filter(|f| !f.ends_with(".in")) {

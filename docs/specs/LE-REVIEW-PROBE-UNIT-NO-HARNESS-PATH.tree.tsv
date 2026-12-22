@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/tests/review_probe_path.rs	write	yes	E1 B1 X1	changed
+deploy/systemd/README.md	write	yes	E1	changed
+changelog.d/LE-REVIEW-PROBE-UNIT-NO-HARNESS-PATH.md	write	yes	E1	changed
+docs/spawner/LE-REVIEW-PROBE-UNIT-NO-HARNESS-PATH.md	write	yes	E1	new
+src/plangraph/spawner/host_ready.py	read	yes	E1	observed
+src/plangraph/spawner/launch_spec.py	read	yes	E1	observed
+src/plangraph/routing_support/clients.py	read	yes	E1	observed
+deploy/systemd/plangraph-review-probe.service	read	yes	E1	observed
+deploy/systemd/claude-daemon.service	read	yes	E1	observed
+deploy/systemd/pg-fleet-lifecycle.service	read	yes	E1	observed
+rust/pg-spawnd/src/cli.rs	read	yes	E1	observed
+src/plangraph/spawner/leg_probe.py	read	yes	E1	observed

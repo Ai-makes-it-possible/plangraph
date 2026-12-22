@@ -1,0 +1,24 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/plan_order_launch.rs	write	yes	E1	changed (65 lines)
+rust/plangraph-cli/tests/plan_order_launch.rs	write	yes	E1 X1	changed (95 lines)
+rust/pg-spawnd/src/run_query_cli.rs	write	yes	E1	changed (45 lines)
+rust/pg-spawnd/src/tools.rs	write	yes	E1	changed (32 lines)
+rust/pg-spawnd/src/spawn.rs	write	yes	E2 E3 X2 X3	changed (95 lines)
+rust/pg-spawnd/src/runs.rs	write	yes	E2	changed (50 lines)
+rust/pg-spawnd/src/placement.rs	write	yes	E2	changed (70 lines)
+rust/pg-spawnd/src/native_steer.rs	write	yes	E3	changed (35 lines)
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E3	changed (40 lines)
+docs/operations/spawner-writer-launch.md	write	yes	E1	changed (25 lines)
+changelog.d/SPAWNER-ORCHESTRATOR-PARITY.md	write	yes	E1	new (8 lines)
+docs/SPAWNER.md	write	yes	E1 E2	changed (12 lines)
+docs/operations/spawner-run-queries.md	write	yes	E1	changed (12 lines)
+capabilities.toml	write	yes	E1 E3	changed (5 lines)
+rust/pg-spawnd/tests/orchestrator_parity.rs	write	yes	E1 X4	new (100 lines)
+docs-map.d/0cdbd067f7c7d0f938dc88ed335b8c9babedcdc77c62296048100242767e222f.map	write	yes	E1	new (1 line)
+src/plangraph/spawner/mcp.py	read	yes	E1	existing
+rust/pg-spawnd/src/seat_fallback.rs	read	yes	E2	existing
+rust/pg-spawnd/src/review_part_executor.rs	read	yes	E2	existing
+rust/pg-spawnd/src/run_owner_client.rs	read	yes	E2	existing
+skills/attended-implementer/references/placement.md	read	yes	E1	existing
+rust/pg-spawnd/src/tools_list.json	read	yes	E1	existing
+tests/test_spawnd_tools_fixture.py	read	yes	E1	existing

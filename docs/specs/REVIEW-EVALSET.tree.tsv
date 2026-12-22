@@ -1,0 +1,49 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/review.rs	write	yes	E1	changed (budget 60 lines)
+rust/plangraph-cli/src/review_evalset.rs	write	yes	E1	new (budget 160 lines)
+rust/plangraph-cli/src/review_evalset_corpus.rs	write	yes	E1	new (budget 160 lines)
+rust/plangraph-cli/src/review_evalset_metrics.rs	write	yes	E1	new (budget 160 lines)
+rust/plangraph-cli/tests/review_evalset.rs	write	yes	E1 B1 B2 B3 X1 X2 X3	new (budget 200 lines)
+rust/plangraph-cli/tests/fixtures/review-evalset/manifest.json	write	yes	E1	new (budget 200 lines)
+rust/pg-spawnd/src/review_route.rs	write	yes	E2	changed (budget 60 lines)
+rust/pg-spawnd/src/placement.rs	write	yes	E2	changed (budget 60 lines)
+rust/worker-core/src/lib.rs	write	yes	E1	changed (budget 60 lines)
+rust/worker-core/src/review_evalset_receipt.rs	write	yes	E1 E2	new (budget 160 lines)
+docs/REVIEW-METHOD.md	write	yes	E1	changed (budget 45 lines)
+capabilities.toml	write	yes	E1	changed (budget 45 lines)
+changelog.d/review-evalset.md	write	yes	E1	new (budget 1 lines)
+docs/routing.md	write	yes	E1	changed (budget 45 lines)
+rust/pg-spawnd/tests/review_evalset_eligibility.rs	write	yes	E2 B4 X4	new (budget 200 lines)
+rust/plangraph-cli/src/keeper_outbox/mod.rs	write	yes	E1	changed (budget 60 lines)
+rust/plangraph-cli/src/keeper_outbox/transport.rs	write	yes	E1	changed (budget 60 lines)
+rust/plangraph-cli/src/keeper_policy/local.rs	write	yes	E1	changed (budget 60 lines)
+rust/plangraph-cli/src/review_outcome.rs	write	yes	E2	changed (budget 60 lines)
+rust/pg-spawnd/src/main.rs	write	yes	E2	changed (budget 60 lines)
+rust/pg-spawnd/src/launch.rs	write	yes	E2	changed (budget 60 lines)
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E2	changed (budget 60 lines)
+rust/pg-spawnd/src/native_writer_review_record.rs	write	yes	E2	changed (budget 60 lines)
+rust/pg-spawnd/src/review_part_scope.rs	write	yes	E2	changed (budget 60 lines)
+rust/pg-spawnd/src/review_retry.rs	write	yes	E2	changed (budget 60 lines)
+rust/pg-spawnd/src/runs.rs	write	yes	E2	changed (budget 60 lines)
+rust/worker-core/src/review_split.rs	write	yes	E1 E2	changed (budget 60 lines)
+rust/worker-core/src/review_part_acceptance.rs	write	yes	E1 E2	changed (budget 60 lines)
+catalog/ai-registry.json	write	yes	E2	changed (budget 60 lines)
+catalog/ai-registry.schema.json	write	yes	E2	changed (budget 60 lines)
+rust/pg-spawnd/src/review_evalset.rs	write	yes	E2	new (budget 180 lines)
+docs/keeper-operations.md	write	yes	E1	changed (budget 45 lines)
+docs/SPAWNER.md	write	yes	E1	changed (budget 45 lines)
+docs-map.d/<fragment>.map	write	yes	E1 E2	new (budget 7 one-line fragments)
+rust/pg-spawnd/src/review_health.rs	read	yes	E1	base
+rust/pg-spawnd/src/review_part_cli.rs	read	yes	E1	base
+src/plangraph/review/tail.md	read	yes	E1	base
+rust/plangraph-cli/src/ci_watch/keeper.rs	read	yes	E1	base
+rust/plangraph-cli/src/lib.rs	read	yes	E2	base
+rust/plangraph-cli/src/review_seat_completion.rs	read	yes	E2	base
+rust/pg-spawnd/src/prompt.rs	read	yes	E2	base
+rust/pg-spawnd/src/gateway_witness.rs	read	yes	E2	base
+rust/worker-core/src/lockfile.rs	read	yes	E2	base
+rust/worker-core/src/run/record_io.rs	read	yes	E2	base
+src/plangraph/keeper/evidence.py	read	yes	E1	base
+src/plangraph/keeper/store_read.py	read	yes	E1	base
+src/plangraph/keeper/store_verbs.py	read	yes	E1	base
+rust/plangraph-cli/src/site/config.rs	read	yes	E1	base

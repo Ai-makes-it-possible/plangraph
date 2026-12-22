@@ -15,6 +15,53 @@ use std::{
     time::Instant,
 };
 
+/// If a descendant still has a build artifact open after fast checks, retain the target for hygiene.
+#[cfg(target_os = "linux")]
+#[test]
+fn temporary_check_target_survives_an_open_artifact() {
+    const CHILD: &str = "PG_TEST_TEMPORARY_CHECK_TARGET";
+    if std::env::var_os(CHILD).is_none() {
+        let state = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "temporary_check_target_survives_an_open_artifact",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("PLANGRAPH_SPAWN_STATE", state.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let primary = temp.path().join("target");
+    let check =
+        pg_worker_core::cargo_pool::acquire_temporary_check_target(&primary, "test-check").unwrap();
+    let target = check.path.clone();
+    let artifact = target.join("output");
+    let _reader = fs::File::create(&artifact).unwrap();
+    pg_worker_core::disk_runtime::test_support::with_current_process(|| drop(check));
+    assert!(artifact.is_file());
+
+    let check =
+        pg_worker_core::cargo_pool::acquire_temporary_check_target(&primary, "idle-check").unwrap();
+    let idle = check.path.clone();
+    let lock = pg_worker_core::cargo_cache::lease_lock_path(&idle).unwrap();
+    let reader = fs::File::create(idle.join("output")).unwrap();
+    drop(reader);
+    assert!(lock.is_file());
+    pg_worker_core::disk_runtime::test_support::with_current_process(|| drop(check));
+    assert!(!idle.exists());
+    assert!(lock.is_file());
+}
+
 #[test]
 fn slot_limit_follows_cores_and_ram_without_a_fixed_three() {
     let gib = 1u64 << 30;
