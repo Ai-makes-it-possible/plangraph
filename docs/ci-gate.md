@@ -156,6 +156,18 @@ The Rust gate command accepts a GitHub Actions needs object through
 `plangraph ci gate --needs JSON`. The Rust workflow commands also support
 `run-affected-rust --family FAMILY`, which reads Cargo argv arrays on stdin,
 `ci-full` for matching-tree evidence, and `reuse-full` for a verified dispatch.
+Affected worker tests keep Cargo's target and name filters and run against the
+isolated Temporal server. The internal `worker-test-binary` Cargo runner executes
+cases serially with a 333-second default deadline, three times the 111-second
+hosted measurement. The named override for
+`admission_policy_guard_probes::admission_guard_rejects_bypass_probes` gives its
+nested checks 600 seconds. The runner reports the case name and measured elapsed
+time when it terminates a case and continues with the remaining cases. It accepts
+positional filters, `--exact`, `--skip`, `--ignored` and `--include-ignored`.
+Other libtest options are rejected explicitly. Cases exceeding 1 MiB per stream
+retain a diagnostic excerpt.
+Each Cargo target emits one libtest summary so prior CI can replay every named
+failure and baseline replay can attribute a single failure to its target.
 The workflow command tests check that landing evidence selects only the fast jobs
 for a matching push, and that the dispatch workflow blob reported by GitHub
 matches the blob at the comparison base.
@@ -249,7 +261,8 @@ in a job that terminates the tree when its supervisor exits.
 Private records are written atomically through the worker-core record helper. A
 caller that manages its own state directory, such as the spawner daemon's RSS
 publisher, uses `atomic_write_private_in_existing_dir`. It gets a write error
-if its directory is absent.
+if its directory is absent. The record helper also bounds reads from regular
+files for [ended-run process cleanup](operations/worker-disks.md#ended-run-processes).
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
 contention, probe exclusive ownership during policy staging, and verify that

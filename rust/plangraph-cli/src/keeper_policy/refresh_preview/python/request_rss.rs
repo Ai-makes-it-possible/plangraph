@@ -1,11 +1,34 @@
-//! Add process RSS samples to Keeper's existing per-verb request timing record.
+//! Add native measurements to Keeper's existing per-verb request timing record.
 use super::{
     batch::{invoke, method},
     MethodDef, Object, Python, Raw, Result,
 };
+use std::time::Duration;
 
 static ENTER: MethodDef = method(c"native_timing_enter", enter);
 static EMIT: MethodDef = method(c"native_timing_emit", emit);
+
+/// Accumulate spec observation time across attempts in the current request.
+pub(super) fn note_spec_preflight(
+    py: &Python,
+    timing: &Object<'_>,
+    elapsed: Duration,
+) -> Result<()> {
+    let builtins = py.module("builtins")?;
+    let parts = timing
+        .attr("_context")?
+        .call(&[], &[("get", &builtins.attr("True")?)])?;
+    if parts.value != builtins.attr("None")?.value {
+        let field = "_spec_preflight_ms";
+        let previous = parts
+            .attr_or_none(field)?
+            .decode_json::<Option<u64>>()?
+            .unwrap_or(0);
+        let elapsed = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        parts.set(field, &py.json(&previous.saturating_add(elapsed))?)?;
+    }
+    Ok(())
+}
 
 fn request_event(py: &Python, event: &Object<'_>) -> Result<bool> {
     let builtins = py.module("builtins")?;
@@ -59,7 +82,7 @@ unsafe extern "C" fn enter(original: Raw, args: Raw) -> Raw {
     })
 }
 
-/// Append the signed delta to the same queued line the original emitter produced.
+/// Append native measurements to the same queued line the original emitter produced.
 unsafe extern "C" fn emit(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let args = [
@@ -81,12 +104,19 @@ unsafe extern "C" fn emit(original: Raw, args: Raw) -> Raw {
         let parts = &args[4];
         let builtins = py.module("builtins")?;
         let sample = parts.attr_or_none("_rss_kib")?;
-        if builtins.method("type", &[&sample])?.value != builtins.attr("int")?.value {
-            return forward();
-        }
-        let mut overflow = 0;
-        let before = unsafe { (py.0.integer_value)(sample.value, &mut overflow) };
-        if overflow != 0 || before < 0 {
+        let before = if builtins.method("type", &[&sample])?.value == builtins.attr("int")?.value {
+            let mut overflow = 0;
+            let sample = unsafe { (py.0.integer_value)(sample.value, &mut overflow) };
+            (overflow == 0 && sample >= 0).then_some(sample)
+        } else {
+            None
+        };
+        let spec_ms = parts
+            .attr_or_none("_spec_preflight_ms")?
+            .decode_json::<Option<u64>>()
+            .ok()
+            .flatten();
+        if before.is_none() && spec_ms.is_none() {
             return forward();
         }
         let pending = parts.attr_or_none("pending")?;
@@ -96,22 +126,30 @@ unsafe extern "C" fn emit(original: Raw, args: Raw) -> Raw {
         let count = pending.method("__len__", &[])?.decode_json::<i64>()?;
         let result = forward()?;
         if result.is_some() && pending.method("__len__", &[])?.decode_json::<i64>()? > count {
-            if let Some(after) = rss_kib() {
-                append(py, &pending, count, after - before)?;
+            use std::fmt::Write as _;
+            let mut suffix = String::new();
+            if let Some((before, after)) = before.zip(rss_kib()) {
+                write!(suffix, " rss_delta_kib={}", after - before).unwrap();
+            }
+            if let Some(ms) = spec_ms {
+                write!(suffix, " spec_preflight_ms={ms}").unwrap();
+            }
+            if !suffix.is_empty() {
+                append(py, &pending, count, &suffix)?;
             }
         }
         Ok(result)
     })
 }
 
-/// Append the delta only to the line newly queued by the original emitter.
-fn append(py: &Python, pending: &Object<'_>, index: i64, delta: i64) -> Result<()> {
+/// Append fields only to the line newly queued by the original emitter.
+fn append(py: &Python, pending: &Object<'_>, index: i64, suffix: &str) -> Result<()> {
     let index = py.int(index as _)?;
     let line = py.decode(&pending.method("__getitem__", &[&index])?)?;
     if line.starts_with("keeper: request_timing ") {
         pending.method(
             "__setitem__",
-            &[&index, &py.text(&format!("{line} rss_delta_kib={delta}"))?],
+            &[&index, &py.text(&format!("{line}{suffix}"))?],
         )?;
     }
     Ok(())
@@ -195,6 +233,14 @@ pub(in super::super) fn exercise_emissions<'py>(py: &'py Python) -> Result<()> {
             assert_eq!(lines.len(), 1);
             assert!(lines[0].contains(" rss_delta_kib="), "{lines:?}");
         }
+        pending.method("clear", &[])?;
+        unsampled.set("verb", &py.text("ready")?)?;
+        unsampled.set("total_ms", &zero)?;
+        unsampled.set("_spec_preflight_ms", &py.int(12)?)?;
+        emit(&request, &unsampled)?;
+        let lines = pending.decode_json::<Vec<String>>()?;
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].ends_with(" spec_preflight_ms=12"), "{lines:?}");
         let messages = py.decode(&capture.method("getvalue", &[])?)?;
         assert!(messages.is_empty(), "{messages}");
         Ok(())

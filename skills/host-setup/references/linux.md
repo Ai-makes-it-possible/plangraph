@@ -1,0 +1,489 @@
+# Linux part (Ubuntu 26.04 or 24.04, native or inside WSL2)
+
+## Contents
+
+L1 packages, L1b network and SSH (native Ubuntu), L2 toolchains, L3 agent CLIs, L4 GitHub,
+repositories and work disk, L5 build, L6 Python, L7 configuration, L8 release and units, L9 git identity and hooks, L10 logins (under WSL too, before readiness). Test record at the end.
+
+Blocks marked `bash` run without logins and without systemd (they were run in a container).
+Blocks marked `sh` need a login, systemd, a token or a second host.
+Run as the fleet user, a normal user with sudo. Every block can be repeated.
+
+Set these first in every shell (values come from the operator or the controller session):
+
+```sh
+export REPO_SLUG='<owner>/plangraph'      # public code repository
+export DATA_SLUG='<owner>/<data-repo>'    # private router data repository
+export HOST_ID='<host-id>'                # lowercase, letters digits hyphens
+export WORK_ROOT='<work-root>'            # own filesystem (L4); loop image: /mnt/plangraph-work
+```
+
+## L1 packages
+
+Check: `command -v git gh jq rg clang cc bwrap` prints seven lines. Then skip.
+
+```bash
+export DEBIAN_FRONTEND=noninteractive
+sudo apt-get update -q
+sudo apt-get install -y -q git gh jq curl ca-certificates build-essential clang pkg-config \
+  libssl-dev unzip xz-utils python3 python3-dev python3-venv ripgrep bubblewrap openssh-client
+git --version && gh --version | head -1 && rg --version | head -1
+```
+
+Fails: `dpkg` lock held means unattended upgrades run; wait and repeat.
+Docker is optional: use it only when `command -v docker` already succeeds. Do not install it.
+
+## L1b network and SSH (native Ubuntu only; under WSL Windows does this, windows.md W4 and W6)
+
+Check: `tailscale status` shows the controller and `systemctl is-active ssh ssh.socket` shows one
+`active`. Tailscale first (the operator completes the sign-in):
+
+```sh
+command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
+sudo systemctl enable --now tailscaled
+sudo tailscale up
+tailscale ip -4
+```
+
+Then SSH (operator's OK: firewall change). The firewall and key-only login are in place before
+the server is installed, and a fresh install is masked so it cannot start before the checks pass.
+`ufw` denies all other incoming connections too. The block stops at the first error:
+
+```sh
+(
+set -eu
+key='<controller-public-key>'
+case "$key" in ssh-*|ecdsa-*) ;; *) echo "set key to the controller's public key line" >&2; exit 1 ;; esac
+sudo apt-get install -y -q ufw
+sudo ufw allow in on tailscale0 to any port 22 proto tcp
+sudo ufw --force enable
+install -d -m 0700 "$HOME/.ssh"
+grep -qxsF "$key" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$key" >> "$HOME/.ssh/authorized_keys"
+chmod 600 "$HOME/.ssh/authorized_keys"
+sudo mkdir -p /etc/ssh/sshd_config.d
+printf 'PubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\nAllowUsers %s\n' "$USER" |
+  sudo tee /etc/ssh/sshd_config.d/00-plangraph.conf >/dev/null
+dpkg -s openssh-server >/dev/null 2>&1 || sudo systemctl mask ssh.service ssh.socket
+sudo apt-get install -y -q openssh-server
+sudo install -d -m 0755 /run/sshd
+sudo sshd -t
+sudo sshd -T | grep -Ei '^(passwordauthentication|authenticationmethods|allowusers) '
+sudo systemctl unmask ssh.service ssh.socket
+sudo systemctl daemon-reload
+sudo systemctl disable --now ssh.socket || true
+sudo systemctl enable ssh.service
+sudo systemctl restart ssh.service
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+)
+```
+
+The controller records this host key as in windows.md W6, then
+`ssh -o BatchMode=yes <fleet-user>@<address> true` passes.
+
+## L2 toolchains
+
+Check: `rustc +1.100.0 --version; cargo +stable --version; node --version; uv --version; protoc --version`.
+Skip only what prints.
+The Rust pin is `rust-toolchain.toml`; keep the number below equal to its `channel`.
+
+```bash
+mkdir -p "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+grep -qs 'plangraph-path' "$HOME/.profile" || \
+  echo 'export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" # plangraph-path' >> "$HOME/.profile"
+command -v rustup >/dev/null || curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+rustup toolchain install 1.100.0 --profile minimal -c rustfmt -c clippy
+rustup default 1.100.0
+rustup toolchain install stable --profile minimal
+cargo +stable --version   # readiness checks the pin and stable
+command -v uv >/dev/null || curl -fsSL https://astral.sh/uv/install.sh | sh
+```
+
+Node 22 (official tarball, checksum verified; works on both Ubuntu releases):
+
+```bash
+if ! node --version 2>/dev/null | grep -q '^v22\.'; then
+  d=$(mktemp -d)
+  base=https://nodejs.org/dist/latest-v22.x
+  curl -fsSL "$base/SHASUMS256.txt" -o "$d/sums"
+  f=$(awk '/linux-x64.tar.xz$/{print $2}' "$d/sums")
+  curl -fsSL "$base/$f" -o "$d/$f"
+  (cd "$d" && grep " $f\$" sums | sha256sum -c -)
+  mkdir -p "$HOME/.local/node"
+  tar -xJf "$d/$f" -C "$HOME/.local/node" --strip-components=1
+  for b in node npm npx; do ln -sfn "$HOME/.local/node/bin/$b" "$HOME/.local/bin/$b"; done
+  rm -rf "$d"
+fi
+node --version
+```
+
+protoc 29.3 (the distribution package is older than the fleet uses):
+
+```bash
+if ! protoc --version 2>/dev/null | grep -q '29\.3'; then
+  d=$(mktemp -d)
+  curl -fsSL https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-linux-x86_64.zip -o "$d/p.zip"
+  unzip -oq "$d/p.zip" 'bin/*' 'include/*' -d "$HOME/.local"
+  rm -rf "$d"
+fi
+protoc --version
+```
+
+## L3 agent CLIs
+
+Check: `claude --version; codex --version; opencode --version; agy --version`.
+
+```bash
+command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash
+command -v codex >/dev/null || npm install -g --prefix "$HOME/.local" @openai/codex@0.177.4
+command -v opencode >/dev/null || [ -x "$HOME/.opencode/bin/opencode" ] || curl -fsSL https://opencode.ai/install | bash
+grep -qs '\.opencode/bin' "$HOME/.profile" || \
+  echo 'export PATH="$HOME/.opencode/bin:$PATH" # plangraph-opencode' >> "$HOME/.profile"
+export PATH="$HOME/.opencode/bin:$PATH"
+claude --version && codex --version && opencode --version
+```
+
+Readiness needs Codex to trust the checkout and to skip its update prompt. The block writes
+`~/.codex/config.toml` only when there is none (never print this file):
+
+```bash
+(
+umask 077; mkdir -p "$HOME/.codex"; f="$HOME/.codex/config.toml"
+if [ -e "$f" ]; then
+  echo "config.toml exists: edit it by hand"
+else
+  printf 'check_for_update_on_startup = false\n\n[projects."%s/code/plangraph"]\ntrust_level = "trusted"\n' "$HOME" > "$f"
+fi
+)
+```
+
+When the file exists, work on its real path and make a new backup for every attempt:
+`f=$(readlink -f ~/.codex/config.toml); b=$(mktemp "$f.bak.XXXXXX") && cat "$f" > "$b"`. Edit a copy
+in the folder of `$f`, validate the copy with the block below (set `CONFIG` to it) and move it
+onto `$f` only when it prints ok, so that a link to a managed file stays a link.
+Change only these two keys with your edit tool: the top-level `check_for_update_on_startup = false`
+and `trust_level = "trusted"` under `[projects."<home>/code/plangraph"]`. Search for those names
+and print no other content.
+
+```bash
+CONFIG="${CONFIG:-$HOME/.codex/config.toml}" python3 - <<'PY' 2>/dev/null && echo "codex config ok" || { echo "codex config NOT ok" >&2; false; }
+import os, tomllib
+home = os.path.expanduser("~")
+with open(os.environ["CONFIG"], "rb") as f:
+    c = tomllib.load(f)
+assert c["check_for_update_on_startup"] is False
+assert c["projects"][home + "/code/plangraph"]["trust_level"] == "trusted"
+PY
+```
+
+`agy` (Antigravity CLI): NOT AUTOMATED YET, no installer is recorded in this repository.
+Follow the vendor's CLI page (https://antigravity.google/docs/cli/reference/), then check `agy --version`.
+`herdr` is needed only where an operator runs interactive fleet sessions on the host; a
+placement worker does not need it. NOT AUTOMATED YET.
+Fails: an npm permission error means the `--prefix` was dropped.
+
+## L4 GitHub, repositories and work disk
+
+Check: `gh auth status` passes and `git -C ~/code/plangraph rev-parse --short HEAD` prints.
+
+```bash
+mkdir -p "$HOME/code" "$HOME/code/plangraph-worktrees"
+[ -d "$HOME/code/plangraph/.git" ] || git clone "https://github.com/${REPO_SLUG:?}.git" "$HOME/code/plangraph"
+git -C "$HOME/code/plangraph" fetch -q origin
+git -C "$HOME/code/plangraph" log -1 --oneline
+```
+
+GitHub sign-in comes before the private clone (the operator completes the browser step):
+
+```sh
+gh auth status || gh auth login --hostname github.com --git-protocol https --web
+gh auth setup-git
+data="$HOME/code/${DATA_SLUG##*/}"; [ -d "$data/.git" ] || gh repo clone "$DATA_SLUG" "$data"
+```
+
+`$WORK_ROOT` must be a mount with its own device number. Build admission refuses a folder on `/`
+and a bind mount (`work mount is not a separate filesystem`), so without it every build is
+refused. A real second drive is the better choice; use its mount and skip the image. A machine
+with one disk gets one sparse ext4 image, sized to leave 20 percent of the disk free. Under WSL
+the image counts against the Windows disk. Not tested.
+
+The block creates an image only when there is none, as a root-owned mode 0600 file, and formats
+it only then. An existing file that is not ext4 is never written to: the block stops.
+
+```sh
+(
+set -eu
+: "${WORK_ROOT:?}"
+img=/var/lib/plangraph-work.img
+row="$img $WORK_ROOT ext4 loop,nofail 0 2"
+stop() { echo "$*: stopping" >&2; exit 1; }
+disk=/; grep -qi microsoft /proc/version && disk=/mnt/c
+if ! mountpoint -q "$WORK_ROOT" || sudo test -e "$img"; then
+  if ! sudo test -e "$img"; then
+    gb=$(df -B1G --output=size,avail "$disk" | awk 'NR==2{print $2-int($1/5)-1}')
+    [ "$gb" -ge 40 ] || stop "only $gb GB usable, 40 needed"
+    new=$(sudo mktemp "$img.new.XXXXXX")
+    sudo truncate -s "${gb}G" "$new"
+    sudo mkfs.ext4 -q -F "$new"
+    sudo mv -n "$new" "$img"
+  fi
+  [ "$(sudo stat -c '%F %U %a' "$img")" = "regular file root 600" ] || stop "$img is not a root-owned 0600 file"
+  [ "$(sudo blkid -p -s TYPE -o value "$img")" = ext4 ] || stop "$img is not ext4, nothing written"
+  have=$(awk -v i="$img" -v m="$WORK_ROOT" '$1 !~ /^#/ && ($1==i || $2==m) {print $1" "$2" "$3" "$4}' /etc/fstab)
+  case "$have" in
+    "") echo "$row" | sudo tee -a /etc/fstab >/dev/null ;;
+    "$img $WORK_ROOT ext4 loop,nofail") ;;
+    *) stop "conflicting /etc/fstab rows for $img or $WORK_ROOT" ;;
+  esac
+  sudo mkdir -p "$WORK_ROOT"
+  mountpoint -q "$WORK_ROOT" || sudo mount "$WORK_ROOT"
+fi
+mountpoint -q "$WORK_ROOT" || stop "$WORK_ROOT is not mounted"
+[ "$(stat -c %d "$WORK_ROOT")" != "$(stat -c %d "$(dirname "$WORK_ROOT")")" ] || stop "$WORK_ROOT has no own device"
+src=$(findmnt -n -o SOURCE "$WORK_ROOT")
+if sudo test -e "$img"; then
+  [ "$(sudo losetup -n -O BACK-FILE "$src")" = "$img" ] || stop "$WORK_ROOT is mounted from $src, not from $img"
+fi
+sudo chown "$USER:" "$WORK_ROOT"
+sudo install -d -o "$USER" "$WORK_ROOT/plangraph" "$WORK_ROOT/plangraph/worktrees" \
+  "$WORK_ROOT/plangraph/cache" "$WORK_ROOT/plangraph/cargo-target" "$WORK_ROOT/plangraph/sccache"
+echo "work disk ok"
+)
+```
+
+## L5 build the binaries
+
+No download of prebuilt binaries exists: every host builds. NOT AUTOMATED YET before `plangraph` exists.
+Check: `plangraph --version && pg-spawnd --version && plangraph-spawn --version` runs. Then skip to L6.
+One Cargo build at a time; the first one takes many minutes.
+
+```bash
+cd "$HOME/code/plangraph"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/plangraph/cargo-target}"
+cargo build --locked --release --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph --bin host-sync
+cargo build --locked --release --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd --bin plangraph-spawn
+for b in plangraph host-sync pg-spawnd plangraph-spawn; do install -m 0755 "$CARGO_TARGET_DIR/release/$b" "$HOME/.local/bin/$b"; done
+plangraph --version
+plangraph host-sync --check-protoc
+```
+
+Then the pinned compiler cache:
+
+```bash
+plangraph setup apply --component sccache
+plangraph setup check --component sccache
+```
+
+Fails: out of memory means too many jobs; repeat with `CARGO_BUILD_JOBS=4`.
+
+## L6 Python environment
+
+The spawner and the readiness probe still import the checkout's Python sources.
+Check: `~/code/plangraph/.venv/bin/python -c 'import pytest, xdist'`.
+
+```bash
+cd "$HOME/code/plangraph"
+[ -x .venv/bin/python ] || uv venv --seed .venv
+uv pip install --python .venv/bin/python --require-hashes -r requirements-ci.txt
+.venv/bin/python -c 'import pytest, xdist; print("python ok")'
+PYTHONPATH=src .venv/bin/python -c 'import plangraph; print("spawner sources ok")'
+```
+
+## L7 configuration
+
+Files live in `~/.config/plangraph/`. Never print them. List names with `ls`.
+
+```bash
+install -d -m 0700 "$HOME/.config/plangraph" "$HOME/.local/state/plangraph/shared"
+plangraph setup apply
+plangraph setup check
+```
+
+Hand steps, NOT AUTOMATED YET (mode 0600 each; contents: register.md R2 to R4):
+
+| File | Holds |
+|---|---|
+| `host-roles` | `worker`; under WSL `worker wsl` |
+| `plangraph.env` | `PG_URL`, `PG_TOKEN_FILE`, `PLANGRAPH_HOST_NAME` (L8 adds the mount block) |
+| `hosts.json` | this host's registry entry, `self` = host id |
+| `site.toml` | from `examples/site.toml.example`: `[keeper] url`, `[keeper.profiles.host-<id>] token_file` |
+| `host-sync.json` | `repo`, `github_repo`, `host`, `canary` (= host id), `shared_state` (`<home>/.local/state/plangraph/shared`, absolute; rollout refuses a missing folder), `whoami`, `spawn` |
+| `host-sync.env` | `PATH` with `~/.local/bin` and `~/.cargo/bin`, `CARGO_TARGET_DIR` |
+| `host-<id>.token`, `<id>-spawnd.token` | written by the router, see register.md |
+| `omniroute-base-url`, `omniroute-client.key` | gateway legs; the router or operator places them |
+
+`canary` is this host because `shared_state` is not mounted from another host; a follower
+would wait forever for a canary receipt. When the files are in place, `plangraph env check`
+reports what is still missing.
+
+Native Linux only: the controller's commands arrive over non-interactive SSH, where Ubuntu's
+`.bashrc` returns early. These lines go above that return:
+
+```bash
+if ! grep -qs 'plangraph-ssh' "$HOME/.bashrc"; then
+  { cat <<'RC'
+# plangraph-ssh
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.opencode/bin:$PATH"
+if [ -r "$HOME/.config/plangraph/plangraph.env" ]; then set -a; . "$HOME/.config/plangraph/plangraph.env"; set +a; fi
+RC
+    cat "$HOME/.bashrc" 2>/dev/null || true
+  } > "$HOME/.bashrc.new"
+  mv "$HOME/.bashrc.new" "$HOME/.bashrc"
+fi
+```
+
+Proof, from the controller: `ssh <route> 'command -v plangraph; echo ${PG_URL:+url} ${PG_TOKEN_FILE:+token}'`
+prints the path and `url token`.
+
+## L8 release, units, lingering
+
+Needs L7, the L4 sign-in and systemd (`systemctl --user show-environment` succeeds; in WSL see windows.md W5).
+
+The block writes a starter profile only when there is none; an existing profile is applied as it
+is, so edit only what you mean to change. It stops at the first error.
+
+```sh
+(
+set -euo pipefail
+sudo loginctl enable-linger "$USER"
+cd ~/code/plangraph
+if [ ! -e ~/.config/plangraph/host-profile.toml ]; then
+cat > ~/.config/plangraph/host-profile.toml <<TOML
+host = "$HOST_ID"
+python_env = "\$HOME/code/plangraph/.venv"
+max_writers = 2
+
+[[drives]]
+path = "$WORK_ROOT"
+roles = ["build", "worktree"]
+order = 1
+min_free_gb = 20
+
+[checkouts]
+plangraph = "\$HOME/code/plangraph"
+TOML
+fi
+plangraph host-sync --install-host-profile ~/.config/plangraph/host-profile.toml
+plangraph host-sync --install-env disk-hygiene
+plangraph host-sync --install-env worktree-sweep
+set -a; . ~/.config/plangraph/host-profile.env; set +a
+CARGO_TARGET_DIR=$(pg-spawnd host build-target | jq -er --arg m "$WORK_ROOT" \
+  'select(.mount == $m and .primary == $m + "/plangraph/cargo-target") | .primary')
+export CARGO_TARGET_DIR
+plangraph host-sync --install-release ~/code/plangraph
+plangraph host-sync --check-release "$HOME/code/plangraph" --current
+plangraph host-sync run --dry-run
+systemctl --user list-timers --no-pager
+)
+```
+
+If it stops at `CARGO_TARGET_DIR`, the build-target probe did not return `.mount` = `$WORK_ROOT`
+and `.primary` = `$WORK_ROOT/plangraph/cargo-target`: fix the work disk and keep placement closed.
+
+The profile names the build drive: it writes the mount lists into `plangraph.env`,
+`host-profile.env` and unit drop-ins. It lives outside the repository, so run the command again
+after you edit it. `--install-release` does not create the unit env files; the two
+`--install-env` calls do, for the units a `worker` gets. A `DRIFT` line (exit 1) names a drive
+that is missing or too full. The `wsl` role adds a cache guard (system unit,
+`--install-wsl-guard POLICY HOST`) and `/usr/local/bin/pg-spawnd`; if the receipt holds them,
+report it (NOT AUTOMATED YET).
+
+`--install-release` installs every host binary and, per role in `host-roles`, the units of
+`deploy/manifest.toml`. A family with a missing input is held and named in its receipt: supply
+the file and run the same command again. Do not copy unit files by hand.
+
+The spawner daemon has no tracked unit (NOT AUTOMATED YET). Write it so it survives a restart:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/pg-spawnd-serve.service <<'UNIT'
+[Unit]
+Description=pg-spawnd serve
+
+[Service]
+Restart=always
+WorkingDirectory=%h/code/plangraph
+Environment=PYTHONPATH=%h/code/plangraph/src
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:%h/.opencode/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.config/plangraph/plangraph.env
+ExecStart=%h/.local/bin/pg-spawnd serve
+
+[Install]
+WantedBy=default.target
+UNIT
+systemctl --user daemon-reload
+systemctl --user enable --now pg-spawnd-serve.service
+systemctl --user is-active pg-spawnd-serve.service
+```
+
+Non-interactive SSH does not read `~/.profile`. Under WSL placement finds tools through
+`env.PATH` in the registry entry; set it (register.md). Native Linux also needs the L7 lines.
+
+## L9 git identity and hooks
+
+```sh
+git config --global user.name  "<fleet commit name>"
+git config --global user.email "<fleet commit address>"
+git config --global init.defaultBranch main
+(
+set -euo pipefail
+cd "$HOME/code/plangraph"
+"$HOME/.local/bin/commit-msg" --install "$HOME/code/plangraph"
+set -a; . "$HOME/.config/plangraph/host-profile.env"; set +a
+CARGO_TARGET_DIR=$(pg-spawnd host build-target | jq -er .primary)
+export CARGO_TARGET_DIR
+tools/hooks/install_hooks.sh --session-rust
+git config core.hooksPath   # prints tools/hooks
+)
+```
+
+The release installs `commit-msg`; `--install` sets the hooks of the checkout it is given.
+
+## L10 logins (operator only)
+
+Run these inside Ubuntu, after L3 and before readiness (register.md R5); a login in the Windows
+session does not reach Ubuntu. Check each login and run its line below when the check fails:
+
+| Login | Check |
+|---|---|
+| `claude` | `claude auth status` exits 0 |
+| `codex` | `codex login status` exits 0 |
+| `agy` | `agy -p "reply ok"` answers (not tried) |
+| `opencode` | `opencode auth list` names each provider the fleet routes use |
+
+```sh
+claude                   # then /login
+codex login              # or: codex login --device-auth
+agy                      # sign in when asked
+opencode auth login      # the providers the fleet routes use
+```
+
+The GitHub sign-in is in L4, Tailscale on native Linux in L1b.
+
+Proof: the four checks above pass.
+Ubuntu restricts unprivileged user namespaces; if readiness reports `sandbox_unavailable`,
+the operator adds an AppArmor profile for `bwrap` (NOT AUTOMATED YET).
+
+## Test record
+
+2026-12-22, `ubuntu:24.04` containers on a Linux host, normal user with sudo, no logins, no
+systemd.
+
+| What | Result |
+|---|---|
+| All ten `bash` blocks of the version before the review, top to bottom (L1, L2, L3, public clone, L5, L6, L7 setup) | no failed command; release build 8 minutes on 8 CPUs; Codex 0.177.4 |
+| Added by the review, run twice: stable toolchain, Codex config, shared folder, `.bashrc` lines | passed |
+| L8: `host-profile check` and `env`, both `--install-env` calls, `env check` | passed |
+| L8: `--install-host-profile` | failed as expected without systemd |
+| L9: `commit-msg --install` (locally built binary) | passed; leaves an untracked `tools/hooks/pre-commit` |
+| L1b: key-only config before install, `sshd -t`, `sshd -T` | passed |
+
+Changed after the second review and not run again: the SSH mask and unmask lines, the Codex
+config step, the work disk block, the guarded host profile and the build-target check.
+
+An earlier run on `ubuntu:26.04` passed the same first ten blocks and the `pg-host-readiness`
+build of register.md R5.
+
+Never run: WSL, Tailscale, `ufw`, the SSH restart, the GitHub sign-in and private clone, the
+loop image and its mount, the hand files of L7, `--install-release`, any systemd unit, the
+session hooks, L10, `agy`, `herdr`.

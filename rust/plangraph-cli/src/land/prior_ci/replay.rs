@@ -345,6 +345,28 @@ pub(super) fn assert_libtest_replay() {
     );
 }
 
+/// One affected-worker Cargo hint must replay all failures, including the timed-out case.
+#[cfg(test)]
+#[test]
+fn affected_worker_replays_every_failed_case_from_one_target() {
+    let log = concat!(
+        "worker test timed out after 333.125s: process_crash-123abc::tests::slow (deadline 333s)\n",
+        "test tests::slow ... FAILED\n",
+        "test tests::red ... FAILED\n",
+        "test tests::green ... ok\n",
+        "test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out\n",
+        "error: test failed, to rerun pass `-p pg-worker --test process_crash`\n",
+        "error: 1 target failed:\n    `-p pg-worker --test process_crash`\n",
+    );
+    assert_eq!(
+        named(log),
+        BTreeSet::from([
+            Check::Rust("pg-worker::process_crash tests::red".into()),
+            Check::Rust("pg-worker::process_crash tests::slow".into()),
+        ])
+    );
+}
+
 /// Keep the Windows job bound to its failed step even if other job steps passed.
 #[cfg(test)]
 pub(super) fn assert_windows_step() {

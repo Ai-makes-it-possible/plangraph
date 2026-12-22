@@ -307,6 +307,39 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
 
+    /// Bind an affected worker failure to the one Cargo target with several case rows.
+    #[test]
+    fn affected_worker_baseline_identifies_the_failing_case_in_a_target() {
+        let argv = ["cargo", "test", "-p", "pg-worker"].map(String::from);
+        let cwd = Path::new(".");
+        let output = Output {
+            status: std::process::ExitStatus::from_raw(101 << 8),
+            stderr: b"Running tests/process_crash.rs (target/debug/deps/process_crash-123abc)\n"
+                .to_vec(),
+            stdout: concat!(
+                "running 3 tests\n",
+                "test cases::first ... ok\n",
+                "worker test timed out after 333.125s: process_crash-123abc::cases::stuck (deadline 333s)\n",
+                "test cases::stuck ... FAILED\n",
+                "test cases::last ... ok\n",
+                "test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n",
+            )
+            .as_bytes()
+            .to_vec(),
+        };
+        let result = parse("head", cwd, cwd, &argv, &output, None);
+        assert_eq!(result.outcome, "failed");
+        assert_eq!(result.test_count, Some(3));
+        assert_eq!(
+            result.failed_test,
+            Some(FailedTest {
+                package: "pg-worker".into(),
+                binary: "process_crash".into(),
+                test: "cases::stuck".into(),
+            })
+        );
+    }
+
     /// A passing doctest phase must preserve the identity of a failing unit test.
     #[test]
     fn review_regression_baseline_failure_followed_by_doctests() {

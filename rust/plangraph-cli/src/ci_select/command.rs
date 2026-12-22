@@ -377,6 +377,10 @@ pub(super) fn run(argv: &[String]) -> i32 {
             Ok(failed) => return i32::from(failed),
             Err(error) => Err(error),
         },
+        "worker-test-binary" => match affected::run_worker_test_binary(args) {
+            Ok(failed) => return i32::from(failed),
+            Err(error) => Err(error),
+        },
         _ => Err(format!("unknown command: {command}")),
     };
     if let Err(error) = result {
