@@ -147,7 +147,14 @@ pub const SCRIPT: &str = r#"
         }
       };
       const close = async (node, id, label) => {
-        const b = box(node);
+        let b = box(node);
+        const headerPixels = 44 * cy.zoom();
+        if (headerPixels < 12) {
+          // Zoom in when the header is too thin to tap reliably.
+          cy.zoom({level: 1, renderedPosition: {x: (b.x1 + b.x2) / 2, y: b.y1 + headerPixels / 2}});
+          await ready();
+          b = box(node);
+        }
         // Keep the tap above the first task card in a small phase.
         let point = {x: (b.x1 + b.x2) / 2, y: b.y1 + 10 * cy.zoom()};
         const zoom = cy.zoom();
