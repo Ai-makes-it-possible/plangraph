@@ -86,6 +86,24 @@ fn main_dispatch_refuses_a_head_without_a_first_parent() {
     );
 }
 
+/// The workflow gives a refused main dispatch its own check context.
+#[test]
+fn completion_batch_main_dispatch_refusal_cannot_publish_ci_gate() {
+    main_dispatch_refuses_a_head_without_a_first_parent();
+    let workflow = workflow();
+    let gate = &workflow["jobs"]["ci-gate"];
+    assert_eq!(gate["if"], "${{ always() }}");
+    let display_name = gate["name"].as_str().unwrap();
+    assert!(
+        display_name.contains(concat!(
+            "github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && ",
+            "needs.select.result == 'failure' && needs.select.outputs.base == '' && ",
+            "'ci-dispatch-refused' || 'ci-gate'"
+        )),
+        "the failed selector would still produce the protected check: {display_name}"
+    );
+}
+
 /// Every selection mode preserves the explicit base in the Actions output file.
 #[test]
 fn selector_publishes_the_explicit_base_across_output_paths() {

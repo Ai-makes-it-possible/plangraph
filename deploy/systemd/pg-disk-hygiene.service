@@ -7,5 +7,6 @@ EnvironmentFile=-%h/.config/plangraph/plangraph.env
 EnvironmentFile=-%h/.config/plangraph/host-link.env
 # Existing sweep deployments supply disk settings through the shared file.
 EnvironmentFile=-%h/.config/plangraph/disk-hygiene.env
+EnvironmentFile=-%h/.config/plangraph/hand-writer-reaper.env
 EnvironmentFile=-%h/.config/plangraph/disk-hygiene-service.env
 ExecStart=%h/.local/bin/pg-disk-hygiene --repo ${PG_REPO} --root ${PG_WORKTREES} --pins ${PG_PINS} --apply

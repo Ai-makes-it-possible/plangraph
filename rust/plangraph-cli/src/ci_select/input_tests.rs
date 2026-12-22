@@ -225,6 +225,7 @@ fn ci_select_registered_input_cases() {
         "rust-toolchain.toml",
         "deploy/manifest.toml",
         "deploy/systemd/disk-hygiene.env.example",
+        "deploy/systemd/hand-writer-reaper.env.example",
         "deploy/systemd/keeper-backup.env.example",
         "deploy/systemd/pg-disk-hygiene.service",
         "deploy/systemd/pg-keeper-backup.service",
