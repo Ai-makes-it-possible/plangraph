@@ -134,3 +134,92 @@ fn the_stale_mark_follows_the_rows_and_leaves_the_numbers() {
     let described = schema["description"].as_str().unwrap_or_default();
     assert!(described.contains("last_contact_at"), "{described}");
 }
+
+/// Whether the process `pid` still runs; an ended one that no parent has reaped does not.
+fn running(pid: &str) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit(')')
+            .next()
+            .is_some_and(|tail| !tail.trim_start().starts_with('Z'))
+    })
+}
+
+#[test]
+fn no_process_of_the_measurement_survives_a_hung_program() {
+    for program in ["mountpoint", "systemctl"] {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path();
+        computer(path, "box-a", "");
+        let drive = path.canonicalize().unwrap().join("drive");
+        fs::create_dir_all(drive.join("plangraph/worktrees")).unwrap();
+        let search = mounted(path, &[&drive]);
+        hanging(path, program);
+        let mut run = command(path, &search);
+        run.args(["agents-view", "--json", "--local"]);
+        if program == "mountpoint" {
+            run.env("PLANGRAPH_WORKTREE_MOUNTS", &drive);
+        }
+        let data = printed(run);
+        assert_eq!(data["hosts"][0]["readable"], true, "{data}");
+        let pids = fs::read_to_string(path.join("pids")).unwrap();
+        assert_eq!(pids.lines().count(), 2, "{program}: {pids}");
+        // A kill signal takes a moment to arrive.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let survivors: Vec<_> = pids.lines().filter(|pid| running(pid)).collect();
+        assert!(survivors.is_empty(), "{program}: {survivors:?}");
+    }
+}
+
+#[test]
+fn the_rows_of_other_hosts_do_not_wait_for_the_measurement() {
+    let near = tempfile::tempdir().unwrap();
+    let far = tempfile::tempdir().unwrap();
+    computer(near.path(), "box-a", "");
+    computer(far.path(), "far", "");
+    hang(&near.path().join("checkout/configuration/hosts/box-a.toml"));
+    let search = ssh_to(near.path(), far.path(), 0);
+    let data = view(near.path(), &search, &["--json"]);
+    let host = &data["hosts"][1];
+    assert_eq!(host["readable"], true, "{data}");
+    // Collected beside this computer's measurement, not after its 3 seconds.
+    let waited = seconds(&host["last_contact_at"]) - seconds(&data["generated_at"]);
+    assert!(waited < 3, "{data}");
+}
+
+#[test]
+fn a_measurement_takes_at_most_a_quarter_of_the_time_of_the_caller() {
+    let near = tempfile::tempdir().unwrap();
+    let far = tempfile::tempdir().unwrap();
+    computer(near.path(), "box-a", "");
+    computer(far.path(), "far", "");
+    for (home, name) in [(near.path(), "box-a"), (far.path(), "far")] {
+        hang(&home.join(format!("checkout/configuration/hosts/{name}.toml")));
+    }
+    let search = ssh_to(near.path(), far.path(), 0);
+    let mut run = command(near.path(), &search);
+    run.args(["agents-view", "--json"])
+        .env("PLANGRAPH_AGENTS_TIMEOUT_S", "2");
+    let data = printed(run);
+    // The other host learns the caller's time, so its answer arrives within it.
+    let far = &data["hosts"][1];
+    assert_eq!(far["readable"], true, "{data}");
+    assert_eq!(far["resources"]["places"]["allowed"], Value::Null, "{data}");
+    let waited = seconds(&data["hosts"][0]["last_contact_at"]) - seconds(&data["generated_at"]);
+    assert!(waited <= 1, "{data}");
+}
+
+#[test]
+fn one_measurement_reads_the_registry_once() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    let registry = computer(path, "box-a", "writer_places = 3\n").to_string();
+    // A pipe that is written once: a second reading of the registry gets nothing.
+    let pipe = path.join(".config/plangraph/hosts.json");
+    hang(&pipe);
+    std::thread::spawn(move || fs::write(pipe, registry));
+    let data = view(path, "", &["--json", "--local"]);
+    let resources = &data["hosts"][0]["resources"];
+    for name in ["cores", "memory_gb", "places"] {
+        assert!(resources[name]["allowed"].is_number(), "{name}: {data}");
+    }
+}

@@ -70,6 +70,8 @@ pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
     if let Some(env) = config["env_file"].as_str() {
         command += &format!("set -a && . {} && set +a && ", quote(env));
     }
+    // The other host keeps its measurement within the time that this collector waits.
+    command += &format!("PLANGRAPH_AGENTS_TIMEOUT_S={} ", timeout.as_secs());
     command += "pg-spawnd agents-view --json --local";
     if let Some(state) = config["state_dir"].as_str().filter(|s| !s.is_empty()) {
         command += &format!(" --state {}", quote(state));
@@ -219,7 +221,7 @@ pub(super) fn local_run_hosts(config: &Path, me: &Computer) -> Option<Vec<Value>
     )
 }
 /// How long one remote host may delay the collection.
-fn time_limit() -> Duration {
+pub(super) fn time_limit() -> Duration {
     let seconds = std::env::var("PLANGRAPH_AGENTS_TIMEOUT_S")
         .ok()
         .and_then(|text| text.parse::<u64>().ok())

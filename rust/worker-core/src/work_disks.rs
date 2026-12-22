@@ -19,7 +19,7 @@ pub use placement::{
     repository_directory_with_probe,
 };
 use reading::drive_rules;
-pub use reading::{next_writer_drive, DriveReading};
+pub use reading::{manager_drive_variables, next_writer_drive, DriveReading, DRIVE_VARIABLES};
 #[cfg(windows)]
 mod windows;
 pub use inventory::{outside_work_root, outside_work_roots};

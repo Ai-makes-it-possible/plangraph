@@ -1,31 +1,22 @@
 //! How full this computer is: what is in use on it, and how far the spawner's own gates let
 //! that use go. Every number that cannot be measured or looked up is null, never zero.
-//!
-//! The measurement runs in a process of its own under one time limit, so that a file system
-//! that hangs costs neither the agent rows nor the answer of this computer.
 use super::agent_view::read;
 use crate::{native_writer::DISK_FLOOR_GB, native_writer_policy as policy};
 use pg_worker_core::{
     disk_runtime::{disk_space, DiskSpace},
-    host_probe::{probe_load_optional, HostProbe},
+    host_probe::HostProbe,
     host_profile::HostProfile,
     work_disks,
 };
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    env, fs,
-    io::{self, BufRead, BufReader, Write},
+    env, fs, io,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 const GIB: f64 = 1_073_741_824.0;
-/// What the whole measurement may take.
-const LIMIT: Duration = Duration::from_secs(3);
 
 /// One decimal place: finer steps say nothing about how full a computer is.
 fn tenth(number: f64) -> f64 {
@@ -43,7 +34,7 @@ fn set(name: &str) -> Option<String> {
 }
 
 /// What the registry and the host profile say about this computer.
-struct Configured {
+pub(super) struct Configured {
     registry: Value,
     name: Option<String>,
     row: Option<Value>,
@@ -53,7 +44,7 @@ struct Configured {
 
 impl Configured {
     /// Read the registry that admission reads; a missing or broken one configures nothing.
-    fn read(home: &Path) -> Self {
+    pub(super) fn read(home: &Path) -> Self {
         let config = set("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
         let registry = read(&config.join("plangraph/hosts.json")).unwrap_or_default();
         let name =
@@ -89,13 +80,14 @@ impl Configured {
     }
 }
 
-/// What a section of the measurement reads from.
-struct Sources {
-    host: Configured,
-    probe: Option<HostProbe>,
-    home: PathBuf,
-    state: PathBuf,
-    until: Instant,
+/// What the sections of one measurement read from.
+pub(super) struct Sources {
+    pub(super) host: Configured,
+    pub(super) probe: Option<HostProbe>,
+    pub(super) home: PathBuf,
+    pub(super) state: PathBuf,
+    /// By when the programs that a section runs have ended.
+    pub(super) until: Instant,
 }
 
 /// The load at which the check dispatcher stops placing builds here, as a number of cores.
@@ -127,10 +119,18 @@ fn memory(from: &Sources) -> Value {
 }
 
 /// The work drive of the next writer and what admission keeps free on it, as admission reads
-/// both; without a drive list the worktrees stay on the filesystem of the state directory.
+/// both; without a drive list the worktrees stay on the filesystem of the state directory. A
+/// process without drive variables takes those of the user manager, else of the host profile.
 fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64)> {
     let drive = work_disks::next_writer_drive(
-        || from.host.profiled_drives(&from.home),
+        || {
+            let held = work_disks::manager_drive_variables(from.until);
+            if held.is_empty() {
+                from.host.profiled_drives(&from.home)
+            } else {
+                held
+            }
+        },
         |mount| work_disks::mounted_space_before(mount, Some(from.until), None),
     )?;
     if let Some(drive) = drive {
@@ -213,93 +213,10 @@ fn places(from: &Sources) -> Value {
 }
 
 type Section = (&'static str, fn(&Sources) -> Value);
-const SECTIONS: [Section; 4] = [
+/// The numbers of one computer, each under its name in the inventory.
+pub(super) const SECTIONS: [Section; 4] = [
     ("cores", cores),
     ("memory_gb", memory),
     ("disk_gb", disk),
     ("places", places),
 ];
-
-/// The measuring process: print each section as one line as soon as it is known, until the
-/// time limit. A section that hangs holds back only itself.
-pub(super) fn report(home: &Path, state: &Path, out: &mut dyn Write) -> Result<(), String> {
-    let until = Instant::now() + LIMIT;
-    let (sender, lines) = mpsc::channel();
-    for (name, measure) in SECTIONS {
-        let (sender, home, state) = (sender.clone(), home.to_owned(), state.to_owned());
-        thread::spawn(move || {
-            let from = Sources {
-                host: Configured::read(&home),
-                probe: probe_load_optional("local", Path::new("/proc")).ok(),
-                home,
-                state,
-                until,
-            };
-            let _ = sender.send(json!({name: measure(&from)}));
-        });
-    }
-    drop(sender);
-    while let Ok(line) = lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        writeln!(out, "{line}")
-            .and_then(|()| out.flush())
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(())
-}
-
-/// A measurement under way.
-pub(super) struct Measurement {
-    lines: mpsc::Receiver<String>,
-    process: Option<Child>,
-    until: Instant,
-}
-
-/// Start measuring this computer in a process of its own.
-pub(super) fn start(state: &Path) -> Measurement {
-    let until = Instant::now() + LIMIT;
-    let mut process = env::current_exe()
-        .and_then(|program| {
-            Command::new(program)
-                .args(["agents-view", "--measure", "--state"])
-                .arg(state)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-        })
-        .ok();
-    let (sender, lines) = mpsc::channel();
-    if let Some(stdout) = process.as_mut().and_then(|child| child.stdout.take()) {
-        thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let _ = sender.send(line);
-            }
-        });
-    }
-    Measurement {
-        lines,
-        process,
-        until,
-    }
-}
-
-impl Measurement {
-    /// The numbers that arrived within the time limit; what is late is null.
-    pub(super) fn finish(self) -> Value {
-        let mut found = Map::new();
-        while let Ok(line) = self
-            .lines
-            .recv_timeout(self.until.saturating_duration_since(Instant::now()))
-        {
-            if let Ok(Value::Object(section)) = serde_json::from_str(&line) {
-                found.extend(section);
-            }
-        }
-        if let Some(mut process) = self.process {
-            // A process stuck in a file system call cannot be waited for.
-            let _ = process.kill();
-            let _ = process.try_wait();
-        }
-        super::agent_view_projection::resources(&Value::Object(found))
-    }
-}

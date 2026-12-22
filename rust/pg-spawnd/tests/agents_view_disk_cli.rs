@@ -170,3 +170,48 @@ fn walk(root: &Path) -> Vec<PathBuf> {
         })
         .collect()
 }
+
+#[test]
+fn the_drive_variables_of_the_spawner_come_from_the_user_manager() {
+    let home = tempfile::tempdir().unwrap();
+    computer(home.path(), "box-a", "");
+    let drive = home.path().canonicalize().unwrap().join("work drive");
+    fs::create_dir_all(drive.join("plangraph/worktrees")).unwrap();
+    let search = mounted(home.path(), &[&drive]);
+    let space = disk_space(&drive).unwrap();
+    // The manager quotes a value with a space, and holds names that are none of the disk's.
+    let mut lines = vec![
+        format!("PLANGRAPH_WORKTREE_MOUNTS=$'{}'", drive.display()),
+        "PLANGRAPH_WORKTREE_DRIVE_POLICY=ordered:7".to_owned(),
+        "PLANGRAPH_HOST_NAME=elsewhere".to_owned(),
+        "OTHER_TOKEN=never-printed".to_owned(),
+    ];
+    manager(home.path(), &lines);
+    let args = ["agents-view", "--json", "--local"];
+    let output = finished(on_drives(home.path(), &search, &args, &[]));
+    let printed = String::from_utf8(output.stdout).unwrap();
+    let data: Value = serde_json::from_str(&printed).unwrap();
+    let resources = &data["hosts"][0]["resources"];
+    assert_eq!(resources["disk_gb"]["allowed"], allowed(space, 7 << 30));
+    assert!(
+        resources["memory_gb"]["allowed"].as_f64().is_some(),
+        "{data}"
+    );
+    for private in ["never-printed", "work drive", "elsewhere"] {
+        assert!(!printed.contains(private), "{private}: {printed}");
+    }
+    // A free share from the manager is applied as admission applies it.
+    lines.push("PLANGRAPH_DISK_MIN_FREE_PERCENT=99".to_owned());
+    manager(home.path(), &lines);
+    let data = view(home.path(), &search, &args[1..]);
+    let disk = &data["hosts"][0]["resources"]["disk_gb"];
+    assert!(disk["used"].as_f64().unwrap() > disk["allowed"].as_f64().unwrap());
+    // A process that has disk variables of its own asks no manager.
+    let own = [
+        ("PLANGRAPH_WORKTREE_MOUNTS", drive.display().to_string()),
+        ("PLANGRAPH_WORKTREE_DRIVE_POLICY", "ordered:6".to_owned()),
+    ];
+    let data = self::printed(on_drives(home.path(), &search, &args, &own));
+    let disk = &data["hosts"][0]["resources"]["disk_gb"];
+    assert_eq!(disk["allowed"], allowed(space, 6 << 30));
+}

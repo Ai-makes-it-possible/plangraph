@@ -741,6 +741,12 @@ the drive policies, and the configured writer cap. An eligible build drive
 also supplies the default Cargo target. Host sync preserves other assignments
 and verifies the environment of any active service it restarts.
 
+Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
+`PLANGRAPH_WORKTREE_DRIVE_POLICY`, `PLANGRAPH_WORKTREE_MOUNT_SELECTION` and
+`PLANGRAPH_DISK_MIN_FREE_PERCENT`. The agent inventory's unit and an SSH
+session do not carry them. A collector with none of them reads these names, and
+no other, from `systemctl --user show-environment`.
+
 `plangraph host-profile drift PROFILE` checks the generated files, active
 services, and drive floors. A missing WSL mount finding names its logon task.
 Host sync records these findings in the oversight inbox so each distinct drift

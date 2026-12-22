@@ -13,7 +13,54 @@ use std::{
     ffi::{OsStr, OsString},
     io,
     path::Path,
+    process::Command,
+    time::{Duration, Instant},
 };
+
+/// The variables that choose the worktree drive and its floor. Admission and the inventory read
+/// these names, in this order, and no other.
+pub const DRIVE_VARIABLES: [&str; 4] = [
+    WORKTREE_MOUNTS,
+    WORKTREE_POLICY,
+    WORKTREE_SELECTION,
+    "PLANGRAPH_DISK_MIN_FREE_PERCENT",
+];
+
+/// The drive variables that the user manager of this computer holds; no other name is taken.
+/// A manager that cannot be asked before `deadline` holds none.
+pub fn manager_drive_variables(deadline: Instant) -> BTreeMap<String, String> {
+    let mut command = Command::new("systemctl");
+    command.args(["--user", "show-environment"]);
+    let limit = Duration::from_secs(5);
+    let held = crate::host_command::output_before(&mut command, limit, Some(deadline));
+    String::from_utf8_lossy(&held.unwrap_or_default())
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(name, _)| DRIVE_VARIABLES.contains(name))
+        .filter_map(|(name, value)| Some((name.to_owned(), unquoted(value)?)))
+        .collect()
+}
+
+/// A value as `show-environment` prints it: bare, or within `$'...'` with C escapes.
+fn unquoted(value: &str) -> Option<String> {
+    let Some(quoted) = value.strip_prefix("$'") else {
+        return Some(value.to_owned());
+    };
+    let mut characters = quoted.strip_suffix('\'')?.chars();
+    let mut plain = String::new();
+    while let Some(character) = characters.next() {
+        plain.push(match character {
+            '\\' => match characters.next()? {
+                'n' => '\n',
+                't' => '\t',
+                escaped @ ('\\' | '\'' | '"') => escaped,
+                _ => return None,
+            },
+            character => character,
+        });
+    }
+    Some(plain)
+}
 
 impl DiskSpace {
     /// The free bytes that a byte floor and a free percentage keep back on this filesystem.
@@ -45,26 +92,24 @@ pub struct DriveReading {
 }
 
 /// Read the drive that admission would choose for the next writer, by the drive variables of
-/// this process, or by `fallback` (the host profile's generated ones) where it has none. No
-/// round-robin turn is taken. Where admission refuses every drive, a mounted one is reported,
+/// this process, or by those `fallback` gives where it has none. No round-robin turn is taken. Where admission refuses every drive, a mounted one is reported,
 /// with less free than it requires. `None` means no drive list; an error, no drive to read.
 pub fn next_writer_drive(
     fallback: impl FnOnce() -> BTreeMap<String, String>,
     mut sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<DriveReading>> {
-    let own = [WORKTREE_MOUNTS, WORKTREE_POLICY]
+    let own = DRIVE_VARIABLES
         .iter()
-        .any(|key| env::var_os(key).is_some());
-    let generated = if own { BTreeMap::new() } else { fallback() };
-    let value = |key: &str| {
+        .any(|name| env::var_os(name).is_some());
+    let other = if own { BTreeMap::new() } else { fallback() };
+    let [mounts, policy, selection, percent] = DRIVE_VARIABLES.map(|name| {
         if own {
-            env::var_os(key)
+            env::var_os(name)
         } else {
-            generated.get(key).map(OsString::from)
+            other.get(name).map(OsString::from)
         }
-    };
-    let policy = value(WORKTREE_POLICY);
-    let Some(mounts) = configured_list(value(WORKTREE_MOUNTS).as_deref()) else {
+    });
+    let Some(mounts) = configured_list(mounts.as_deref()) else {
         if policy.is_some() {
             return Err(io::Error::other(
                 "disk_low: generated worktree policy has no mount list",
@@ -72,8 +117,7 @@ pub fn next_writer_drive(
         }
         return Ok(None);
     };
-    let rule = Selection::of_order(value(WORKTREE_SELECTION).and_then(|v| v.into_string().ok()));
-    let percent = env::var_os("PLANGRAPH_DISK_MIN_FREE_PERCENT");
+    let rule = Selection::of_order(selection.and_then(|v| v.into_string().ok()));
     let (percent, policy) = drive_rules(mounts.len(), percent.as_deref(), policy.as_deref(), rule)?;
     let policy = policy.map(DrivePolicy::preview);
     let candidates: Vec<_> = mounts.iter().map(|mount| mount.as_path()).collect();

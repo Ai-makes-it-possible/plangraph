@@ -99,7 +99,8 @@ pub fn tenth(number: f64) -> f64 {
     (number * 10.0).round() / 10.0
 }
 
-/// A search path on which `ssh` runs the remote command line here, in `far`, after `delay`.
+/// A search path on which `ssh` runs the remote command line here, in `far`, after `delay`. Like
+/// ssh, it carries none of the caller's variables over.
 pub fn ssh_to(near: &Path, far: &Path, delay: u32) -> String {
     let bin = near.join("bin");
     fs::create_dir_all(&bin).unwrap();
@@ -107,7 +108,8 @@ pub fn ssh_to(near: &Path, far: &Path, delay: u32) -> String {
         &bin,
         "ssh",
         &format!(
-            "#!/bin/sh\nfor last; do :; done\nsleep {delay}\nHOME='{}' exec /bin/sh -c \"$last\"\n",
+            "#!/bin/sh\nfor last; do :; done\nsleep {delay}\nexec env -i HOME='{0}' HOSTNAME=far PATH=\"$PATH\" \
+             PLANGRAPH_SCRUB_WORDS='{0}/words.txt' /bin/sh -c \"$last\"\n",
             far.display()
         ),
     );
@@ -134,5 +136,34 @@ pub fn mounted(home: &Path, mounts: &[&Path]) -> String {
         "mountpoint",
         &format!("#!/bin/sh\nfor last; do :; done\ncase \"$last\" in\n{cases}esac\nexit 1\n"),
     );
+    // No user manager answers unless a test gives one.
+    write_ready_script(&bin, "systemctl", "#!/bin/sh\nexit 1\n");
     format!("{}:/usr/bin:/bin", bin.display())
+}
+
+/// Give the search path of [`mounted`] a user manager whose environment is `lines`.
+pub fn manager(home: &Path, lines: &[String]) {
+    put(home, "manager.env", lines.join("\n") + "\n");
+    write_ready_script(
+        &home.join("bin"),
+        "systemctl",
+        &format!(
+            "#!/bin/sh\n[ \"$*\" = '--user show-environment' ] || exit 2\nexec cat '{}'\n",
+            home.join("manager.env").display()
+        ),
+    );
+}
+
+/// Make `program` on the search path of [`mounted`] hang, with a child of its own; both write
+/// their process ids to `pids` below `home`.
+pub fn hanging(home: &Path, program: &str) {
+    let pids = home.join("pids");
+    write_ready_script(
+        &home.join("bin"),
+        program,
+        &format!(
+            "#!/bin/sh\n[ $# -gt 0 ] || exit 0\necho $$ >> '{0}'\nsleep 40 &\necho $! >> '{0}'\nwait\n",
+            pids.display()
+        ),
+    );
 }

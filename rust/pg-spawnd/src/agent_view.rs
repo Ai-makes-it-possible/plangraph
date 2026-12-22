@@ -235,6 +235,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     }
     let mut seen = HashSet::new();
     let mut state_flag = None;
+    let mut measure_until = None;
     let mut words = args.iter();
     while let Some(arg) = words.next() {
         if ![
@@ -253,6 +254,9 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         if arg == "--state" {
             state_flag = Some(words.next().ok_or("missing --state value")?.as_str());
         }
+        if arg == "--measure" {
+            measure_until = Some(words.next().ok_or("missing --measure value")?);
+        }
     }
     if seen.contains("--publish") && args.len() > 1 {
         return Err("--publish takes no other flag".into());
@@ -265,8 +269,8 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         return publish(&home, &scrub_words(&home), out);
     }
     let state = crate::state::resolve_state(state_flag, |key| std::env::var_os(key))?;
-    if seen.contains("--measure") {
-        return super::agent_view_resources::report(&home, &state, out);
+    if let Some(deadline) = measure_until {
+        return super::agent_view_measure::report(&home, &state, deadline, out);
     }
     let host = std::env::var("HOSTNAME")
         .or_else(|_| fs::read_to_string("/etc/hostname").map(|s| s.trim().to_owned()))
@@ -277,18 +281,25 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/overflow-hosts.json"));
     let me = Computer::read(&config, host);
-    // The measurement runs while the rows are read, and costs them nothing but its time limit.
-    let measurement = super::agent_view_resources::start(&state);
+    // The measurement runs while the rows are collected, here and on the other hosts.
+    let measurement = super::agent_view_measure::start(&state);
     let mut hosts = vec![local(&home, &state, &me.name, now)];
-    hosts[0]["resources"] = measurement.finish();
-    hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
-    // Only a run that lists the configured hosts reads the configuration, once.
-    let listed = if !seen.contains("--local") {
-        Some(configured_hosts(&config, &me))
-    } else {
-        seen.contains("--write")
-            .then(|| local_run_hosts(&config, &me))
-    };
+    let listed = std::thread::scope(|scope| {
+        // Only a run that lists the configured hosts reads the configuration, once.
+        let others = scope.spawn(|| {
+            if !seen.contains("--local") {
+                Some(configured_hosts(&config, &me))
+            } else {
+                seen.contains("--write")
+                    .then(|| local_run_hosts(&config, &me))
+            }
+        });
+        hosts[0]["resources"] = measurement.finish();
+        hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
+        others
+            .join()
+            .map_err(|_| "host collection failed".to_owned())
+    })?;
     let missing = matches!(listed, Some(None));
     hosts.extend(listed.flatten().into_iter().flatten());
     let started = stamp(now)?;

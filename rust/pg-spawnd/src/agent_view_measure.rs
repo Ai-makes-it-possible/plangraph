@@ -1,0 +1,185 @@
+//! The measurement of this computer as a process of its own under one time limit, so that a
+//! file system or a program that hangs costs neither the agent rows nor the answer of this
+//! computer. Each program that the measurement runs has to end before the measuring process
+//! does, and that before the collector stops waiting for it.
+use super::agent_view_resources::{Configured, Sources, SECTIONS};
+use pg_worker_core::host_probe::{probe_load_optional, HostProbe};
+use serde_json::{json, Map, Value};
+use std::{
+    env,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{mpsc, Arc},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+/// What the whole measurement may take at most.
+const LIMIT: Duration = Duration::from_secs(3);
+
+/// The time of one measurement: never more than a quarter of what the caller of the collection
+/// gives one computer.
+fn budget() -> Duration {
+    LIMIT.min(super::agent_view_remote::time_limit() / 4)
+}
+
+/// The measuring process. It ends before `deadline`, milliseconds since the epoch, at which
+/// the collector stops waiting.
+pub(super) fn report(
+    home: &Path,
+    state: &Path,
+    deadline: &str,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let deadline = deadline.parse().map_err(|_| "invalid measure deadline")?;
+    let left = (UNIX_EPOCH + Duration::from_millis(deadline))
+        .duration_since(SystemTime::now())
+        .unwrap_or_default();
+    measure(
+        home.to_owned(),
+        state.to_owned(),
+        Instant::now() + left,
+        Configured::read,
+        || probe_load_optional("local", Path::new("/proc")).ok(),
+        out,
+    )
+}
+
+/// Read the registry and `/proc` once, then print each section as one line as soon as it is
+/// known. A section that hangs holds back only itself. The programs that the sections run are
+/// ended a third of the budget before `until`, and this returns a sixth before it.
+fn measure(
+    home: PathBuf,
+    state: PathBuf,
+    until: Instant,
+    registry: impl FnOnce(&Path) -> Configured + Send + 'static,
+    probe: impl FnOnce() -> Option<HostProbe> + Send + 'static,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let before = |part: u32| {
+        until
+            .checked_sub(budget() / part)
+            .unwrap_or_else(Instant::now)
+    };
+    let (commands, end) = (before(3), before(6));
+    let (sender, lines) = mpsc::channel();
+    thread::spawn(move || {
+        let from = Arc::new(Sources {
+            host: registry(&home),
+            probe: probe(),
+            home,
+            state,
+            until: commands,
+        });
+        for (name, section) in SECTIONS {
+            let (sender, from) = (sender.clone(), from.clone());
+            thread::spawn(move || {
+                let _ = sender.send(json!({name: section(&from)}));
+            });
+        }
+    });
+    while let Ok(line) = lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        writeln!(out, "{line}")
+            .and_then(|()| out.flush())
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// A measurement under way.
+pub(super) struct Measurement {
+    lines: mpsc::Receiver<String>,
+    process: Option<Child>,
+    until: Instant,
+}
+
+/// Start measuring this computer in a process of its own.
+pub(super) fn start(state: &Path) -> Measurement {
+    let budget = budget();
+    let until = Instant::now() + budget;
+    let deadline = (SystemTime::now() + budget)
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .to_string();
+    let mut process = env::current_exe()
+        .and_then(|program| {
+            Command::new(program)
+                .args(["agents-view", "--measure", &deadline, "--state"])
+                .arg(state)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        })
+        .ok();
+    let (sender, lines) = mpsc::channel();
+    if let Some(stdout) = process.as_mut().and_then(|child| child.stdout.take()) {
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let _ = sender.send(line);
+            }
+        });
+    }
+    Measurement {
+        lines,
+        process,
+        until,
+    }
+}
+
+impl Measurement {
+    /// The numbers that arrived within the time limit, waiting only for what is left of it;
+    /// what is late is null.
+    pub(super) fn finish(self) -> Value {
+        let mut found = Map::new();
+        while let Ok(line) = self
+            .lines
+            .recv_timeout(self.until.saturating_duration_since(Instant::now()))
+        {
+            if let Ok(Value::Object(section)) = serde_json::from_str(&line) {
+                found.extend(section);
+            }
+        }
+        if let Some(mut process) = self.process {
+            // A process stuck in a file system call cannot be waited for.
+            let _ = process.kill();
+            let _ = process.try_wait();
+        }
+        super::agent_view_projection::resources(&Value::Object(found))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Every section works from the one reading of the registry and of `/proc`.
+    #[test]
+    fn one_measurement_reads_the_registry_and_proc_once() {
+        let home = tempfile::tempdir().unwrap();
+        let reads = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+        let (registry, probe) = (reads.clone(), reads.clone());
+        let mut printed = Vec::new();
+        measure(
+            home.path().to_owned(),
+            home.path().join("state"),
+            Instant::now() + LIMIT,
+            move |home| {
+                registry[0].fetch_add(1, Ordering::SeqCst);
+                Configured::read(home)
+            },
+            move || {
+                probe[1].fetch_add(1, Ordering::SeqCst);
+                None
+            },
+            &mut printed,
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(printed).unwrap().lines().count(), 4);
+        assert_eq!(reads[0].load(Ordering::SeqCst), 1);
+        assert_eq!(reads[1].load(Ordering::SeqCst), 1);
+    }
+}
