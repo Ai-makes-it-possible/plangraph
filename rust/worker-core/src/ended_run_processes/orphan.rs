@@ -4,6 +4,7 @@ use super::{
     processes::{Process, Snapshot},
     Policy,
 };
+use crate::run::record_io::read_bounded_regular;
 use serde::Deserialize;
 use std::{
     fs,
@@ -35,13 +36,7 @@ fn watcher_receipt(policy: &Policy, directory: &Path, unit: &str) -> Option<Watc
     if !policy.enrolled(directory) {
         return None;
     }
-    let read = |name| {
-        let path = directory.join(name);
-        let meta = path.symlink_metadata().ok()?;
-        (meta.is_file() && meta.len() <= 65536)
-            .then(|| fs::read_to_string(path).ok())
-            .flatten()
-    };
+    let read = |name| read_bounded_regular(&directory.join(name), 64 * 1024).ok();
     let request: WatcherRequest = toml::from_str(&read("request.toml")?).ok()?;
     let _: WatcherResult = toml::from_str(&read("result.toml")?).ok()?;
     (!request.argv.is_empty()
@@ -133,18 +128,19 @@ pub(super) fn orphan(
             pipe_anchor.is_some_and(|tail| {
                 tail.stat.pid == p.stat.pid
                     || (p.program() == "grep"
-                        && p.path(policy).is_some()
                         && p.input_pipe.is_some()
                         && p.input_pipe == tail.output_pipe)
             })
         };
         if members.iter().all(|p| {
+            if p.path(policy).is_none() {
+                return false;
+            }
             if matches!(p.program(), "tail" | "grep") {
                 return pipe_pair(p);
             }
-            p.path(policy).is_some()
-                && (p.stat.pid == anchor.stat.pid
-                    || ancestry(snapshot, p).any(|ancestor| ancestor.stat.pid == anchor.stat.pid))
+            p.stat.pid == anchor.stat.pid
+                || ancestry(snapshot, p).any(|ancestor| ancestor.stat.pid == anchor.stat.pid)
         }) && pipe_anchor.is_none_or(|_| {
             members
                 .iter()

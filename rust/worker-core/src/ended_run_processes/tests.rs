@@ -3,6 +3,9 @@ use ownership::Run;
 use processes::{Process, Snapshot};
 use std::{collections::BTreeMap, path::PathBuf};
 
+#[path = "safety_tests.rs"]
+mod safety;
+
 /// Model a departed writer and a sandbox with a search child in its process group.
 fn fixture() -> (Policy, Snapshot, Vec<Run>) {
     let root = PathBuf::from("/fixture/writers");
@@ -50,6 +53,26 @@ fn keeps_protected_or_ambiguous_processes() {
     snapshot.processes.get_mut(&31).unwrap().stat.tty = 0;
     snapshot.processes.get_mut(&31).unwrap().cwd = Some("/elsewhere".into());
     assert!(ownership::select(&policy, &snapshot, &runs, 30).is_err());
+    snapshot.processes.get_mut(&31).unwrap().cwd = Some(runs[0].paths[0].clone());
+    snapshot.processes.get_mut(&31).unwrap().owner =
+        Some(runs[0].record.with_file_name("unknown-record.json"));
+    assert_eq!(
+        ownership::select(&policy, &snapshot, &runs, 30).unwrap_err(),
+        "run still owns the group or activation is uncertain"
+    );
+    assert_eq!(
+        ownership::select(&policy, &snapshot, &[], 30).unwrap_err(),
+        "conflicting or unknown run ownership"
+    );
+    snapshot
+        .processes
+        .get_mut(&31)
+        .unwrap()
+        .eligible_uid_namespace = false;
+    assert_eq!(
+        ownership::select(&policy, &snapshot, &runs, 30).unwrap_err(),
+        "interactive or ambiguous process group"
+    );
 }
 
 use std::{

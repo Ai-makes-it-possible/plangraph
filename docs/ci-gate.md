@@ -241,7 +241,8 @@ in a job that terminates the tree when its supervisor exits.
 Private records are written atomically through the worker-core record helper. A
 caller that manages its own state directory, such as the spawner daemon's RSS
 publisher, uses `atomic_write_private_in_existing_dir`. It gets a write error
-if its directory is absent.
+if its directory is absent. The record helper also bounds reads from regular
+files for [ended-run process cleanup](operations/worker-disks.md#ended-run-processes).
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
 contention, probe exclusive ownership during policy staging, and verify that

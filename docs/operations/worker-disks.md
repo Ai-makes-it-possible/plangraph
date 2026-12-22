@@ -178,6 +178,8 @@ Set `PG_ENDED_RUN_PROCESS_ROOTS` to canonical hand-writer, review or brief
 directories, separated by colons, and set a positive
 `PG_ENDED_RUN_PROCESS_MIN_AGE_SECS` for orphaned anchors. A host with empty
 roots reports that the pass is disabled. The example age is one hour.
+Protected project paths are excluded from root enrollment and candidate
+selection, including reserved names and entries in `protected-projects.json`.
 
 Read the first scheduled tick with `journalctl --user -u pg-disk-hygiene.service`.
 The `ended-run-process-reap` JSON rows record mode and disposition, plus the PID,
@@ -189,10 +191,11 @@ is logged and the service continues with filesystem hygiene.
 An ended local run requires a terminal record, departed writer identities and
 a verified process group. Live or resumable records, checkout ownership
 conflicts, interactive sessions and active watchers protect their groups.
-Apply serializes with the run's writer transition and sends signals through
-Linux pidfds. TERM gets a shared five-second grace period. A surviving member
-gets KILL only after the group and ownership are checked again. The pass has
-a 30-second budget.
+Apply holds the writer-supervisor lock and any existing writer-control lock
+through the final readback and sends signals through Linux pidfds. An unavailable
+supervisor lock defers the run. TERM gets a shared five-second grace period.
+A surviving member gets KILL only after the group and ownership are checked
+again. The pass has a 30-second budget.
 
 For one supervised tick, the operator may put boot-scoped legacy orphan
 evidence in the private service environment as `PG_ENDED_RUN_PROCESS_ORPHANS`.

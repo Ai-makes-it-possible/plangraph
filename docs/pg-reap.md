@@ -205,7 +205,8 @@ reader where needed.
 The scheduled reaper and host-sync cache pass start in report-only mode.
 Inspect `kept_counts` and `top_by_size` in the journal after the first pass on
 each host. The journal lists up to ten of the largest eligible paths by
-estimated reclaimable bytes and samples the detailed outcomes. The complete
+estimated reclaimable bytes and samples up to ten outcomes per action mode,
+so mixed host-sync passes show both proposals and removals. The complete
 list, including nested paths, is replaced atomically in the private
 `hand-writer-reap.json` file under the spawner state directory.
 Host-sync writes its separate complete cache report to `host-sync-reap.json`

@@ -1,5 +1,5 @@
 //! Process-specific Linux inventory and exact identity evidence for signalling.
-use super::Policy;
+use super::{arguments, Policy};
 use crate::run::{
     group_member::Member,
     group_unix::{parse_process_stat, ProcStat, CGROUP_V2_PREFIX},
@@ -51,40 +51,39 @@ impl Process {
 
     /// Match cwd or a supported argument position to a configured root.
     pub(super) fn path(&self, policy: &Policy) -> Option<&Path> {
-        if let Some(cwd) = self.cwd.as_deref().filter(|path| policy.enrolled(path)) {
-            return Some(cwd);
-        }
-        let argv = self.argv.as_slice();
-        match self.program() {
-            "tail" => self.follow_path().filter(|p| policy.enrolled(p)),
-            "plangraph" if argv.get(1).is_some_and(|arg| arg == "watcher-run") => {
-                argv.get(2).map(Path::new).filter(|p| policy.enrolled(p))
+        let cwd = self.cwd.as_deref();
+        let enrolled_cwd = cwd.filter(|path| policy.enrolled(path));
+        let program = self.program();
+        let wrapper_cwd = arguments::cwd(program, &self.argv).ok()?;
+        let argument = match program {
+            "tail" => self.follow_path(),
+            "plangraph" if self.argv.get(1).is_some_and(|arg| arg == "watcher-run") => {
+                match self.argv.as_slice() {
+                    [_, _, path] => Some(Path::new(path)),
+                    _ => return None,
+                }
             }
-            "bwrap" | "codex" => argv
-                .windows(2)
-                .filter(|args| matches!(args[0].to_str(), Some("--chdir" | "--cd" | "-C")))
-                .map(|args| Path::new(&args[1]))
-                .find(|path| policy.enrolled(path)),
-            _ => None,
+            _ => wrapper_cwd,
+        };
+        if let Some(argument) = argument {
+            if !policy.enrolled(argument) || cwd.is_some_and(|path| policy.protected(path)) {
+                return None;
+            }
+            if wrapper_cwd.is_some()
+                && enrolled_cwd
+                    .is_some_and(|path| !path.starts_with(argument) && !argument.starts_with(path))
+            {
+                return None;
+            }
         }
+        enrolled_cwd.or(argument)
     }
 
     /// Accept an explicit follow option and one unambiguous absolute operand.
     pub(super) fn follow_path(&self) -> Option<&Path> {
-        let args = self.argv.get(1..)?;
-        if self.program() != "tail"
-            || !args.iter().any(|arg| {
-                matches!(
-                    arg.to_str(),
-                    Some("-f" | "-F" | "--follow" | "--follow=name" | "--follow=descriptor")
-                )
-            })
-        {
-            return None;
-        }
-        let mut absolute = args.iter().map(Path::new).filter(|arg| arg.is_absolute());
-        let path = absolute.next()?;
-        absolute.next().is_none().then_some(path)
+        (self.program() == "tail")
+            .then(|| arguments::followed_file(&self.argv))
+            .flatten()
     }
 
     #[cfg(test)]
@@ -291,17 +290,7 @@ fn inspect(dir: &Path, namespace: &fs::Metadata, uid: u32, row: &mut Process) ->
     }
     row.cwd = Some(cwd);
     let env = read_vector(&dir.join("environ"))?;
-    let mut owners = env.split(|byte| *byte == 0).filter_map(|item| {
-        item.strip_prefix(HELPER_OWNER_ENV.as_bytes())?
-            .strip_prefix(b"=")
-    });
-    if let Some(owner) = owners.next() {
-        let path = PathBuf::from(OsStr::from_bytes(owner));
-        if owners.next().is_some() || !path.is_absolute() {
-            return Err(io::Error::other("ambiguous inherited owner"));
-        }
-        row.owner = Some(path);
-    }
+    row.owner = inherited_owner(&env)?;
     row.cgroup = fs::read_to_string(dir.join("cgroup"))?
         .lines()
         .find_map(|line| line.strip_prefix(CGROUP_V2_PREFIX))
@@ -324,6 +313,22 @@ fn inspect(dir: &Path, namespace: &fs::Metadata, uid: u32, row: &mut Process) ->
     row.output_pipe = pipe(dir, "1");
     row.eligible_uid_namespace = true;
     Ok(())
+}
+
+/// Accept at most one absolute inherited owner-record path.
+pub(super) fn inherited_owner(env: &[u8]) -> io::Result<Option<PathBuf>> {
+    let mut owners = env.split(|byte| *byte == 0).filter_map(|item| {
+        item.strip_prefix(HELPER_OWNER_ENV.as_bytes())?
+            .strip_prefix(b"=")
+    });
+    let Some(owner) = owners.next() else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(OsStr::from_bytes(owner));
+    if owners.next().is_some() || !path.is_absolute() {
+        return Err(io::Error::other("ambiguous inherited owner"));
+    }
+    Ok(Some(path))
 }
 
 /// Protect explicit interactive shell and terminal-session commands even without a TTY.

@@ -154,15 +154,12 @@ pub(super) fn runs(state: &Path, host: &str, end: Instant) -> io::Result<Vec<Run
             continue;
         };
         let path = entry.path().join("record.json");
-        let metadata = path.symlink_metadata();
-        if !entry.file_type()?.is_dir()
-            || !metadata.is_ok_and(|meta| meta.is_file() && meta.len() <= 8 * 1024 * 1024)
-        {
+        if !entry.file_type()?.is_dir() {
             return Err(io::Error::other(
                 "run record unavailable or not a regular file",
             ));
         }
-        let row = RunRecord::read(state, id)
+        let row = RunRecord::read_bounded(&path, 8 * 1024 * 1024)
             .map_err(|_| io::Error::other("unreadable run record"))?
             .to_value();
         if row["run_id"] != id {

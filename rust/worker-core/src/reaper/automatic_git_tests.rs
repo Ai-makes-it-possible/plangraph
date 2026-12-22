@@ -314,3 +314,60 @@ fn hand_writer_default_branch_rechecks_cargo_lease_before_removal() {
     let report = fixture.reap(Mode::ClonesAndTargets, None);
     assert!(!target.exists() && !clone.exists(), "{report:?}");
 }
+
+/// A pin or user unit added after planning vetoes both source and cache unlink.
+#[test]
+fn hand_writer_refresh_keeps_a_pin_or_unit_added_at_unlink() {
+    for (mode, default_branch) in [
+        (Mode::ClonesAndTargets, false),
+        (Mode::TargetsOnly, false),
+        (Mode::TargetsOnly, true),
+    ] {
+        let fixture = Fixture::new();
+        let clone = fixture.clone("late-reference");
+        if default_branch {
+            git(&clone, &["switch", "main"]);
+        }
+        let path = if mode == Mode::TargetsOnly {
+            cache(&clone)
+        } else {
+            clone.clone()
+        };
+        let pins = fixture.state.join("pins.json");
+        let units = fixture.state.join("units");
+        fs::write(&pins, "[]").unwrap();
+        fs::create_dir(&units).unwrap();
+        let checked = std::cell::Cell::new(false);
+        let in_use = |candidate: &Path, _| {
+            assert!(candidate == path || (default_branch && candidate == clone));
+            if mode == Mode::TargetsOnly && !default_branch {
+                fs::write(
+                    units.join("late.service"),
+                    format!("[Service]\nWorkingDirectory={}\n", path.display()),
+                )?;
+            } else {
+                let pinned = clone.join("source");
+                fs::write(&pins, serde_json::to_vec(&[pinned])?)?;
+            }
+            Ok(false)
+        };
+        let refresh = |candidate: &Path| {
+            checked.set(true);
+            if default_branch {
+                assert_eq!(candidate, clone);
+            }
+            let units = sweep_facts::unit_file_refs(&units, fixture.tmp.path())?;
+            Ok(Guards::load(&pins, &fixture.state)?.protects(candidate)
+                || !sweep_facts::unit_names(&units, candidate, candidate).is_empty())
+        };
+        let cleanup = Cleanup {
+            refresh_guards: Some(&refresh),
+            ..fixture.cleanup(&in_use)
+        };
+        let mut report = Report::default();
+        fixture.inspect(&cleanup, mode, &|_, _, _| Ok(closed()), &mut report);
+        assert!(checked.get() && path.exists(), "{report:?}");
+        kept(&report, &path, "pinned or referenced by a run or user unit");
+        assert!(report.actions.is_empty(), "{report:?}");
+    }
+}

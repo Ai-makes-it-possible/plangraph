@@ -21,6 +21,7 @@ fn service_entry_uses_independent_apply_gate() {
             .env("PG_ENDED_RUN_PROCESS_ROOTS", &roots)
             .env("PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", "3600")
             .env_remove("PG_ENDED_RUN_PROCESS_APPLY")
+            .env_remove("PG_ENDED_RUN_PROCESS_ORPHANS")
             .arg("--reap-ended-processes");
         if let Some(value) = gate {
             command.env("PG_ENDED_RUN_PROCESS_APPLY", value);
@@ -43,6 +44,41 @@ fn service_entry_uses_independent_apply_gate() {
             );
         }
         assert!(!command.arg("--apply").output().unwrap().status.success());
+    }
+}
+
+/// An explicit apply enrollment cannot override reserved or configured project boundaries.
+#[test]
+fn service_entry_refuses_protected_enrollment_roots() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().canonicalize().unwrap();
+    let config = state.join("plangraph");
+    fs::create_dir(&config).unwrap();
+    fs::write(
+        config.join("protected-projects.json"),
+        r#"["fixture-project"]"#,
+    )
+    .unwrap();
+    for root in [
+        state.join("basic-analysis"),
+        state.join("old-basic_analysis-checkout/writers"),
+        state.join("fixture-project/writers"),
+    ] {
+        fs::create_dir_all(&root).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
+            .arg("--reap-ended-processes")
+            .env("XDG_CONFIG_HOME", &state)
+            .env("PLANGRAPH_SPAWN_STATE", &state)
+            .env("PG_ENDED_RUN_PROCESS_ROOTS", &root)
+            .env("PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", "3600")
+            .env("PG_ENDED_RUN_PROCESS_APPLY", "1")
+            .env_remove("PG_ENDED_RUN_PROCESS_ORPHANS")
+            .output()
+            .unwrap();
+        let journal = String::from_utf8(output.stdout).unwrap();
+        assert!(!output.status.success(), "{root:?}: {journal}");
+        assert!(journal.contains("protected project"), "{journal}");
+        assert!(!state.join("ended-run-processes.lock").exists());
     }
 }
 

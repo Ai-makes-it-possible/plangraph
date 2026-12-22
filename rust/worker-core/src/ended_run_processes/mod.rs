@@ -1,4 +1,5 @@
 //! Report or stop proven abandoned process groups from the scheduled host hygiene service.
+mod arguments;
 mod backend;
 mod orphan;
 mod ownership;

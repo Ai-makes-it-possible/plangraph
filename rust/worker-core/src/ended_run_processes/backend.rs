@@ -60,11 +60,21 @@ impl Backend for Linux {
     /// Hold the activation's transition locks through final readback and signalling.
     fn lock_run(&self, id: &str) -> io::Result<Self::Locks> {
         let directory = record::run_dir(&self.state, id).map_err(io::Error::other)?;
+        crate::reap_journal::directory(&directory)?;
         let control = directory.join("writer-control.lock");
         let supervisor = directory.join("writer-supervisor.lock");
-        let before = (lock_identity(&control)?, lock_identity(&supervisor)?);
+        // Launch and resume both take the supervisor lock. The control lock
+        // is created lazily for checkout mutations and may never have existed.
+        let supervisor_id = lock_identity(&supervisor)?
+            .ok_or_else(|| io::Error::other("writer supervisor lock unavailable"))?;
+        let control_id = lock_identity(&control)?;
         let locks = reap_run_dirs::lock_writer(&directory)?;
-        if locks.len() < 2 || before != (lock_identity(&control)?, lock_identity(&supervisor)?) {
+        let holds = |identity| locks.iter().any(|lock| lock.holds_identity(identity));
+        if lock_identity(&supervisor)? != Some(supervisor_id)
+            || lock_identity(&control)? != control_id
+            || !holds(supervisor_id)
+            || control_id.is_some_and(|identity| !holds(identity))
+        {
             return Err(io::Error::other("writer transition locks changed"));
         }
         Ok(locks)
@@ -91,12 +101,12 @@ impl Backend for Linux {
     }
 }
 
-/// Recheck that both transition lock paths still refer to the original files.
-fn lock_identity(path: &Path) -> io::Result<(u64, u64)> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.is_file() {
-        Ok((meta.dev(), meta.ino()))
-    } else {
-        Err(io::Error::other("writer transition lock unavailable"))
+/// Distinguish a lazy lock that has never existed from an unsafe or unreadable anchor.
+fn lock_identity(path: &Path) -> io::Result<Option<(u64, u64)>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(Some((meta.dev(), meta.ino()))),
+        Ok(_) => Err(io::Error::other("writer transition lock unavailable")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }

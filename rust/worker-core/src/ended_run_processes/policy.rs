@@ -1,4 +1,5 @@
 //! Parse explicit Linux process-reaping authority and host enrollment.
+use crate::cleanup_policy;
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
@@ -12,6 +13,7 @@ pub(super) struct Policy {
     pub(super) apply: bool,
     pub(super) orphans: Vec<OrphanEnrollment>,
     pub(super) self_pid: u32,
+    projects: cleanup_policy::Policy,
     #[cfg(test)]
     fixture_paths: bool,
 }
@@ -37,10 +39,11 @@ impl Policy {
             env::var_os("PG_ENDED_RUN_PROCESS_ROOTS").as_deref(),
         )
         .unwrap_or_default();
-        for root in &roots {
-            crate::automatic_reap::validate_hand_writer_root(root)
-                .map_err(|_| io::Error::other("invalid PG_ENDED_RUN_PROCESS_ROOTS"))?;
-        }
+        let projects = if roots.is_empty() {
+            cleanup_policy::Policy::from_entries(vec![])?
+        } else {
+            cleanup_policy::Policy::load()?
+        };
         let min_age = match env::var("PG_ENDED_RUN_PROCESS_MIN_AGE_SECS") {
             Err(env::VarError::NotPresent) if roots.is_empty() => 0,
             Ok(age) => age
@@ -66,9 +69,17 @@ impl Policy {
             apply,
             orphans,
             self_pid: std::process::id(),
+            projects,
             #[cfg(test)]
             fixture_paths: false,
         };
+        for root in &policy.roots {
+            crate::automatic_reap::validate_hand_writer_root(root)
+                .map_err(|_| io::Error::other("invalid PG_ENDED_RUN_PROCESS_ROOTS"))?;
+            if policy.protected(root) {
+                return Err(cleanup_policy::protected());
+            }
+        }
         let mut identities = BTreeSet::new();
         if policy.orphans.iter().any(|entry| {
             entry.pid <= 1
@@ -91,6 +102,7 @@ impl Policy {
             .roots
             .iter()
             .any(|root| path.starts_with(root) && path != root)
+            || self.protected(path)
         {
             return false;
         }
@@ -99,6 +111,12 @@ impl Policy {
             return true;
         }
         path.canonicalize().is_ok_and(|resolved| resolved == path)
+    }
+
+    /// Veto reserved paths and site-configured project names or path globs.
+    pub(super) fn protected(&self, path: &Path) -> bool {
+        cleanup_policy::Policy::contains_reserved_project_name(&path.to_string_lossy())
+            || self.projects.protects_path(path)
     }
 
     #[cfg(test)]
@@ -110,6 +128,7 @@ impl Policy {
             apply,
             orphans: Vec::new(),
             self_pid: u32::MAX,
+            projects: cleanup_policy::Policy::from_entries(vec![]).unwrap(),
             fixture_paths: true,
         }
     }

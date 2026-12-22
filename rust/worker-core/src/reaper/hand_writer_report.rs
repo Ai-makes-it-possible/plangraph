@@ -49,7 +49,7 @@ impl AutomaticDetails {
 /// Bound text before JSON escaping, including worst-case expansion of control characters.
 fn excerpt(text: &str) -> String {
     let mut chars = text.chars();
-    let mut sample: String = chars.by_ref().take(200).collect();
+    let mut sample: String = chars.by_ref().take(160).collect();
     if chars.next().is_some() {
         sample.push('…');
     }
@@ -65,17 +65,20 @@ pub fn hand_writer_summary(report: &Report) -> Value {
         .take(10)
         .map(|row| json!({"path": excerpt(&row.path), "bytes": row.bytes}))
         .collect();
-    let (would_remove, removed): (Vec<_>, Vec<_>) = report
-        .actions
-        .iter()
-        .take(10)
-        .map(|line| excerpt(line))
-        .partition(|line| line.starts_with("would remove "));
+    let sample_actions = |proposal| -> Vec<_> {
+        report
+            .actions
+            .iter()
+            .filter(|line| line.starts_with("would remove ") == proposal)
+            .take(10)
+            .map(|line| excerpt(line))
+            .collect()
+    };
     let kept: Vec<_> = report.skipped.iter().take(10).map(|s| excerpt(s)).collect();
     json!({
         "report_only": report.dry_run,
-        "removed": removed,
-        "would_remove": would_remove,
+        "removed": sample_actions(false),
+        "would_remove": sample_actions(true),
         "removal_count": removals.len(),
         "kept": kept,
         "kept_counts": report.automatic.kept_counts,
@@ -163,5 +166,34 @@ mod tests {
         let full: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
         assert_eq!(full["details"]["removed"].as_array().unwrap().len(), 25);
         assert_eq!(full["report"]["skipped"].as_array().unwrap().len(), 25);
+    }
+
+    /// Both action modes stay visible when either one fills the first ten rows.
+    #[test]
+    fn hand_writer_summary_samples_each_action_mode_within_the_journal_limit() {
+        let escaped = "\u{1}".repeat(240);
+        for (first, second) in [("removed", "would remove"), ("would remove", "removed")] {
+            let mut report = Report::default();
+            for verb in [first, second] {
+                for size in 0..12 {
+                    report
+                        .actions
+                        .push(format!("{verb} {escaped} bytes={size}"));
+                }
+            }
+            report.skipped = vec![escaped.clone(); 10];
+            report.error = Some(escaped.clone());
+            report.automatic.file = Some(PathBuf::from(&escaped));
+            report.automatic.removed = (0..10)
+                .map(|bytes| Removal {
+                    path: escaped.clone(),
+                    bytes,
+                })
+                .collect();
+            let summary = hand_writer_summary(&report);
+            assert_eq!(summary["removed"].as_array().unwrap().len(), 10);
+            assert_eq!(summary["would_remove"].as_array().unwrap().len(), 10);
+            assert!(format!("hand-writer-reap {summary}").len() < 48000);
+        }
     }
 }

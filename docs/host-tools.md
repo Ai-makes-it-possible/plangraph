@@ -232,6 +232,8 @@ Cargo target after the run ends. Invalid site protection data blocks cleanup.
 
 The hand-writer reaper requires the site list for both clones and Cargo
 caches. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+Ended-run process cleanup uses this policy to reject protected enrollment roots
+and candidate paths. See [ended run processes](operations/worker-disks.md#ended-run-processes).
 
 Dry runs report eligible paths. Actual filesystem removals write to
 `cleanup.ndjson` in Plangraph state. Records contain `path`, `repo` (null
