@@ -9,7 +9,10 @@ mod tests;
 use super::{batch::method, Object, Python, Raw, Result};
 use record::{keywords, Request, REQUESTS};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::{
+    sync::atomic::{AtomicI64, AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
 
 static WRITE: super::MethodDef = method(c"native_unlocked_write", write);
 static RUN: super::MethodDef = keywords(c"native_recorded_run", record::run);
@@ -19,8 +22,9 @@ static STORE_RUN: super::MethodDef = keywords(c"native_checked_run", store_run);
 static CHECKED: super::MethodDef = method(c"native_checked_verb", checked);
 static CONTROL: super::MethodDef = method(c"native_transaction_seen", control);
 static NEXT: AtomicI64 = AtomicI64::new(1);
-/// A request whose verb still needs a new call after this many repeats is asked to retry.
-const REPLAYS: usize = 64;
+/// How many reads one request may defer; one that needs another is asked to retry, as is one
+/// whose deferred reads together take longer than the handler's `claim_preflight_s`.
+static READS: AtomicUsize = AtomicUsize::new(1024);
 /// The retry answer the Keeper gives a request that lost the race for its database.
 const BUSY: &str = "keeper database is busy";
 
@@ -104,6 +108,13 @@ impl Python {
             (
                 "plangraph.keeper.evidence_git",
                 "GitAdapter",
+                "writer_trailers",
+                "writers",
+                &READ,
+            ),
+            (
+                "plangraph.keeper.evidence_git",
+                "GitAdapter",
                 "is_ancestor",
                 record::GIT,
                 &READ,
@@ -114,6 +125,13 @@ impl Python {
                 "_request_write",
                 "write",
                 &WRITE,
+            ),
+            (
+                "plangraph.keeper.store",
+                "Store",
+                "_landed_writer_families",
+                record::FAMILIES,
+                &READ,
             ),
             ("plangraph.keeper.store", "Store", "_run", "run", &STORE_RUN),
             (
@@ -128,6 +146,14 @@ impl Python {
             let payload = self.arguments(&[&shared, &owner.attr(name)?, &self.text(label)?])?;
             install(&owner, name, definition, &payload)?;
         }
+        // The one git-only module function: `_landing_floor` reads a merge's commits with it,
+        // three processes a commit. `trailer_candidates` rebuilds the original from its code.
+        let sources = self.module("plangraph.keeper.context_sources")?;
+        let original = sources.attr("plan_item_commits")?;
+        sources.set("_plan_item_commits", &original)?;
+        let label = self.text(record::PLAN)?;
+        let payload = self.arguments(&[&shared, &original, &label])?;
+        sources.set("plan_item_commits", &self.scoped_callable(&READ, &payload)?)?;
         Ok(())
     }
 
@@ -247,6 +273,17 @@ unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
         };
         let reply = (|| {
             let copy = py.module("copy")?.attr("deepcopy")?;
+            let budget: f64 = store.attr("claim_preflight_s")?.decode_json()?;
+            let budget = Duration::try_from_secs_f64(budget)
+                .map_err(|_| "invalid Keeper claim_preflight_s")?;
+            let mut spent = Duration::ZERO;
+            let retry = |attempt, spent: Duration| {
+                let seconds = spent.as_secs_f64();
+                eprintln!(
+                    "keeper: unlocked_reads verb={verb} retry_after={attempt} read_s={seconds:.3}"
+                );
+                super::delivery::refused(py, "conflict", BUSY)
+            };
             for attempt in 1.. {
                 REQUESTS.with(id, Request::start);
                 // The route may edit its body, so each attempt receives its own.
@@ -275,9 +312,8 @@ unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
                     py.raise(&lost)?;
                     return Ok(None);
                 }
-                if attempt > REPLAYS {
-                    eprintln!("keeper: unlocked_reads verb={verb} retry_after={attempt}");
-                    return super::delivery::refused(py, "conflict", BUSY);
+                if attempt > READS.load(Ordering::Relaxed) {
+                    return retry(attempt, spent);
                 }
                 if REQUESTS.with(id, |request| request.expected.is_none()) == Some(true) {
                     let Some(seen) = states(py, &store, &keys(&verb, &input))? else {
@@ -298,7 +334,8 @@ unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
                         std::ptr::null_mut()
                     };
                     py.with(&py.unlocked()?, |_| {
-                        record::perform(
+                        let started = Instant::now();
+                        let performed = record::perform(
                             py,
                             &shared,
                             &context,
@@ -306,8 +343,13 @@ unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
                             &function,
                             &arguments,
                             named,
-                        )
+                        );
+                        spent += started.elapsed();
+                        performed
                     })?;
+                    if spent > budget {
+                        return retry(attempt, spent);
+                    }
                 }
             }
             Err("the Keeper write verb did not finish".into())

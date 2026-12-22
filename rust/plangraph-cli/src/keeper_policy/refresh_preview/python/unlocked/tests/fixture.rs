@@ -89,7 +89,12 @@ impl Drop for Schema<'_> {
             let dsn = py.text(&std::env::var("PG_DSN").map_err(|_| "no PG_DSN")?)?;
             let yes = py.module("builtins")?.attr("True")?;
             let connect = py.module("psycopg")?.attr("connect")?;
-            let conn = connect.call(&[&dsn], &[("autocommit", &yes)])?;
+            // Teardown must not hang on a database that is gone or a lock a test left.
+            let conn = connect.call(
+                &[&dsn],
+                &[("autocommit", &yes), ("connect_timeout", &py.int(10)?)],
+            )?;
+            conn.method("execute", &[&py.text("SET lock_timeout = '10s'")?])?;
             let drop = py.text(&format!("DROP SCHEMA \"{}\" CASCADE", self.name))?;
             conn.method("execute", &[&drop])?;
             conn.method("close", &[])?;
@@ -133,6 +138,12 @@ impl<'py> Keeper<'py> {
     /// Start a server without the daemon's replacements.
     pub(super) fn unrecorded(py: &'py Python, shims: PathBuf) -> Self {
         Self::configured(py, shims, &json!({}))
+    }
+
+    /// Start the server as the daemon does, with `extra` config keys.
+    pub(super) fn configured_recorded(py: &'py Python, shims: PathBuf, extra: &Value) -> Self {
+        crate::keeper_policy::refresh_preview::daemon::before_listening(py).unwrap();
+        Self::configured(py, shims, extra)
     }
 
     /// Start an unrecorded server with `extra` config keys.
@@ -227,8 +238,10 @@ impl<'py> Keeper<'py> {
             .unwrap();
         let under_lock = module("builtins").method("list", &[]).unwrap();
         let started = module("builtins").method("list", &[]).unwrap();
+        let none = module("builtins").attr("None").unwrap();
+        let lock = server.attr("lock").unwrap();
         let watched = py
-            .arguments(&[&server.attr("lock").unwrap(), &under_lock, &started, &conn])
+            .arguments(&[&lock, &under_lock, &started, &conn, &none])
             .unwrap();
         module("sys")
             .method(
@@ -433,9 +446,13 @@ impl<'py> Keeper<'py> {
 }
 
 impl Drop for Keeper<'_> {
-    /// Stop the server, also after a failed test.
+    /// Stop the server and close its writer, also after a failed test.
     fn drop(&mut self) {
         let _ = self.server.method("shutdown", &[]);
         let _ = self.server.method("server_close", &[]);
+        let _ = self
+            .store
+            .attr("conn")
+            .and_then(|conn| conn.method("close", &[]));
     }
 }

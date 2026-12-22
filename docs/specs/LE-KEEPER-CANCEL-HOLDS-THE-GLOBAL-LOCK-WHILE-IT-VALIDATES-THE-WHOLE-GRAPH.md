@@ -2,8 +2,8 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:LE-KEEPER-CANCEL-HOLDS-THE-GLOBAL-LOCK-WHILE-IT-VALIDATES-THE-WHOLE-GRAPH` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. d2700a204383ab75a8539c492fe3ff319a65615260241c4c139ccf429a3edd17
-- tree SHA-256. 9b0ba234ea6cb074b3d510f026ac291b766594486aa498403cb031cc1e38fdc6
+- card SHA-256. ecdd0b79403c83df93adddf3f2cbd083c0ceeed351b8584c7edc146d2752c002
+- tree SHA-256. 3be03d58edf135ad53ad9c74210bcc995b7527a3a5cd9ea46eaada8ba606a2ef
 - evidence_after_deploy. For two hours after authorized deployment, retain the Keeper invocation and journal bounds. Check for `keeper: lock_hold holder=cancel` and `keeper: lock_wait` rows with `holder=cancel` above two seconds. Use `request_timing` for the cancel request's own wait and hold measurements (`src/plangraph/keeper/timing.py:47–63,105–108,374–398`).
 
 Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
@@ -79,14 +79,15 @@ One uncached read of all items takes 224 ms and one `views.validate` 83 ms. That
 
 ### Design
 
-- The daemon installs `keeper_policy/refresh_preview/python/unlocked.rs` before `daemon.run` starts the listener. It replaces `subprocess.run` (the one place the Keeper starts git, gh and helper processes), `DecisionsAdapter._read_document`, the Forgejo and semaphore clients and the git adapter's `commit_exists`, `is_ancestor`, `merge_commit_of` and `trailers`.
-- Inside `KeeperHandler._request_write` a call that would start under the request lock raises a `BaseException` that unwinds the whole verb (an open transaction rolls back), runs with the lock free, and the verb runs again. An attempt that unwound is discarded and cannot commit, even if a native layer rewrote or swallowed the signal. All checks therefore run in one hold, on the current database state; only external facts come from before it. A call the verb already makes outside the lock is not recorded.
+- The daemon installs `keeper_policy/refresh_preview/python/unlocked.rs` before `daemon.run` starts the listener. It replaces `subprocess.run` (the one place the Keeper starts git, gh and helper processes), `DecisionsAdapter._read_document`, the Forgejo and semaphore clients and the git adapter's `commit_exists`, `is_ancestor`, `merge_commit_of`, `trailers` and `writer_trailers`, `context_sources.plan_item_commits` and `Store._landed_writer_families` (adapter reads only).
+- Inside `KeeperHandler._request_write` a call that would start under the request lock raises a `BaseException` that unwinds the whole verb (an open transaction rolls back), runs with the lock free, and the verb runs again. An attempt that unwound is discarded and cannot commit, even if a native layer rewrote or swallowed the signal. All checks therefore run in one hold, on the current database state; only external facts come from before it. Of the calls the verb already makes outside the lock only fetches, the decisions reader and the fetching git readers are recorded.
 - A recorded answer goes to the identical call only, once per repeat: program or reader, arguments, folder, environment, input and Python call stack, without the time limit. Nothing classifies refs or refspecs, and no fetch marks anything as fresh.
+- A fetch that runs drops every older answer read from its repository (the common git directory), so it is read again; the answer of a call that fetched stays, which ends the repeats (attended-impl-1138).
 - The one exception (attended-impl-1126, priority 1: the log is read once per request): the protected decisions reader does one own read per request, within its own `go_row_read_timeout_s`, at the commit `origin/main` names after its fetch; the document carries that ref and commit. No other helper's answer reaches it.
-- The git adapter's fetch cooldown is not read or written. `commit_exists` and `is_ancestor` of one repository take turns, so one that meets another request's fetch waits for it.
+- The git adapter's fetch cooldown is not read or written. `commit_exists`, `is_ancestor` and `plan_item_commits` of one repository take turns, so one that meets another request's fetch waits for it.
 - `phase_finish` stays in one hold, and the Temporal signal is not touched.
 - After a repeat, `Store._run` refuses `conflict: <key> changed under the transaction` when a key of the request no longer has the epoch and state it had at the first attempt. Claims keep their own comparison and refusal texts. A failed fetch is recorded like any outcome, so its refusal code and text are unchanged.
-- After 64 repeats the request is answered `conflict: keeper database is busy`; no read runs under the lock. A read after the request committed gives the lock back where it stands, and inside a transaction opened since it is answered busy. A lost database keeps its `ConnectionLost`: 503 and `server.fail()`. The frozen automatic close re-reads the default tip inside each item's transaction, as before.
+- A request that needs more than 1024 deferred reads, or whose deferred reads take longer together than `claim_preflight_s`, is answered `conflict: keeper database is busy`; no read runs under the lock. A read after the request committed gives the lock back where it stands, and inside a transaction opened since it is answered busy. A lost database keeps its `ConnectionLost`: 503 and `server.fail()`. The frozen automatic close re-reads the default tip inside each item's transaction, as before.
 
 ### Tests
 
@@ -94,7 +95,7 @@ One uncached read of all items takes 224 ms and one `views.validate` 83 ms. That
 
 | Test | Proves |
 | --- | --- |
-| `a_batch_of_four_fetches_the_decisions_once_and_holds_the_lock_briefly` | one fetch, the log read at the named commit, longest hold under 250 ms with a 1 s fetch |
+| `a_batch_of_four_fetches_the_decisions_once_and_holds_the_lock_briefly` | one fetch, the log read at the named commit, longest hold under 900 ms with a 1 s fetch |
 | `startup::a_write_sent_before_the_ready_hook_starts_nothing_under_the_lock` | the daemon's own start installs the recorder before it listens |
 | `refused_and_replayed_requests_fetch_nothing` | no fetch for a forbidden or invalid request, or a replayed receipt |
 | `an_item_changed_while_the_reads_ran_is_refused` | a second writer proceeds while git runs; the batch is refused |
@@ -103,13 +104,19 @@ One uncached read of all items takes 224 ms and one `views.validate` 83 ms. That
 | `the_decisions_document_names_the_ref_and_commit_it_was_read_at` | the result carries what it saw |
 | `a_commit_that_exists_only_after_the_fetch_is_verified_in_the_same_request` | no stale miss survives the fetch |
 | `a_fetch_another_request_has_on_its_way_does_not_leave_a_commit_unverified` | the cooldown does not decide a concurrent request |
-| `a_request_that_keeps_needing_new_reads_is_asked_to_retry` | the retry answer, nothing under the lock, nothing committed |
+| `handler::a_request_defers_as_many_reads_as_the_limit_and_no_more` | both sides of the read limit; an unwound write is discarded |
+| `handler::a_request_whose_reads_take_longer_than_its_time_is_asked_to_retry` | the time budget |
+| `a_verdict_over_a_merge_of_many_commits_succeeds_in_one_request` | 65 and 200 commits |
+| `a_fetch_that_rewrites_the_branch_drops_the_answers_read_before_it` | no answer from before the fetch decides |
+| `handler::a_fetch_outside_the_lock_is_not_run_again_by_a_repeat` | repeats end |
+| `the_blob_of_a_decisions_read_gets_only_the_time_that_naming_its_commit_left` | one deadline for both processes |
+| `handler::a_read_that_fails_after_a_commit_reaches_the_verb_and_the_lock_is_taken_back` | the original failure |
 | `handler::a_read_after_a_commit_gives_the_lock_back_or_is_asked_to_retry` | no read under the lock after a commit |
 | `handler::a_database_lost_while_the_verb_unwinds_is_answered_503_and_stops_the_server` | the lost connection keeps its exception |
 | `handler::a_lost_database_starts_no_read_for_a_request_without_an_item` | the request ends at the loss |
 | `a_hundred_deferred_calls_leave_the_reference_counts_as_they_were` | no leaked references or documents |
 | `every_writing_verb_starts_nothing_under_the_lock_that_could_leave_it` | each row of the verb table asserts its reply and where it started processes |
-| `record::keys::tests` | only the identical call has the same identity |
+| `record::keys::tests` | only the identical call has the same identity; every path into a repository names it |
 
 ### Acceptance
 
@@ -117,4 +124,4 @@ Live, a day with closes running: no `retry_after=` line, and apart from `phase_f
 
 ### Left for the next change
 
-The reads and validation of the whole graph (table above), and with them the sb5 cancel design. A repeated verb redoes its database reads once per new call (in the tests `close_merged` took 48 attempts, `verdict` 15, a four-operation close batch 8), which the graph work makes cheaper. The merge refresh pass (body `refresh`) already runs unlocked and is not recorded; its in-process git is invisible to the audit hook.
+The reads and validation of the whole graph (table above), and with them the sb5 cancel design. A repeated verb redoes its database reads once per new call (in the tests `close_merged` took 38 attempts, a verdict 9 or 10, a four-operation close batch 7), which the graph work makes cheaper. The merge refresh pass (body `refresh`) already runs unlocked and is not recorded; its in-process git is invisible to the audit hook.

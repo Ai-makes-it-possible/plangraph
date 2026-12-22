@@ -31,7 +31,8 @@ unsafe extern "C" fn gated(data: Raw, args: Raw) -> Raw {
         let (status, reply) = keeper.post("router", "apply_ops", &batch);
         *SEEN.lock().unwrap() = Some((status, reply, keeper.calls(), keeper.under_lock()));
         ready.call(&[&server], &[])?;
-        let empty = tempfile::tempdir().map_err(|error| error.to_string())?;
+        // Inside the root, so that forgetting it below leaves nothing behind.
+        let empty = tempfile::tempdir_in(keeper.root.path()).map_err(|error| error.to_string())?;
         *KEPT.lock().unwrap() = Some(std::mem::replace(&mut keeper.root, empty));
         // The daemon stops on the signal, as `systemctl stop` sends it.
         let signal = py.module("signal")?;

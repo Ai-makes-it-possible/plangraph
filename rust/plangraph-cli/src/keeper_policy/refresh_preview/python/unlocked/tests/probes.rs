@@ -21,14 +21,16 @@ const REQUEST_THREADS: [&str; 4] = [
 /// second list reads `hold<TAB>in transaction<TAB>event`.
 unsafe extern "C" fn audit(data: Raw, args: Raw) -> Raw {
     invoke(data, args, |py, data, args| {
+        // Held by the hook, so an event needs no import: one test hides `builtins`.
+        let none = data.tuple_at(4)?;
         let event = py.decode(&args.tuple_at(0)?)?;
         if !["subprocess.Popen", "os.posix_spawn", "socket.connect"].contains(&event.as_str()) {
-            return none(py).map(Some);
+            return Ok(Some(none));
         }
         let current = py.module("threading")?.method("current_thread", &[])?;
         let thread = py.decode(&current.attr("name")?)?;
         if !REQUEST_THREADS.iter().any(|name| thread.contains(name)) {
-            return none(py).map(Some);
+            return Ok(Some(none));
         }
         let builtins = py.module("builtins")?;
         let seen = builtins.method("repr", &[&args])?;
@@ -37,32 +39,46 @@ unsafe extern "C" fn audit(data: Raw, args: Raw) -> Raw {
         }
         let keeper = data.tuple_at(0)?;
         let lock = keeper.attr("_lock")?;
-        let worker = !thread.contains("(process_request_thread)");
-        let held = lock.method("_is_owned", &[])?.truth()?
-            || worker && {
-                let taken = lock
-                    .method("acquire", &[&builtins.attr("False")?])?
-                    .truth()?;
-                if taken {
-                    lock.method("release", &[])?;
-                }
-                !taken
-            };
+        let worker =
+            thread.starts_with("ThreadPoolExecutor") || thread.starts_with("keeper-merge-io");
+        let held = lock.method("_is_owned", &[])?.truth()? || worker && holder_waits(py, &lock)?;
         if held {
             let hold: u64 = keeper.attr("_start")?.decode_json()?;
             let open = data.tuple_at(3)?.attr("in_transaction")?.truth()?;
             let entry = format!("{hold}\t{open}\t{}", py.decode(&seen)?);
             data.tuple_at(1)?.method("append", &[&py.text(&entry)?])?;
         }
-        none(py).map(Some)
+        Ok(Some(none))
     })
 }
 
-fn none(py: &Python) -> super::super::super::Result<Object<'_>> {
-    py.module("builtins")?.attr("None")
+/// Whether the thread that holds the request lock is waiting for a pool.
+fn holder_waits(py: &Python, lock: &Object<'_>) -> super::super::super::Result<bool> {
+    let builtins = py.module("builtins")?;
+    let shown = py.decode(&builtins.method("repr", &[lock])?)?;
+    let owner = shown
+        .split_once("owner=")
+        .and_then(|(_, rest)| rest.split(' ').next())
+        .and_then(|owner| owner.parse::<i64>().ok())
+        .ok_or("the request lock does not name its owner")?;
+    let none = builtins.attr("None")?;
+    let frames = py.module("sys")?.method("_current_frames", &[])?;
+    let owner = py.json(&owner)?;
+    let mut frame = frames.method("get", &[&owner])?;
+    while frame.value != none.value {
+        let code = frame.attr("f_code")?;
+        let file = py.decode(&code.attr("co_filename")?)?;
+        let name = py.decode(&code.attr("co_name")?)?;
+        if file.contains("concurrent/futures") && name != "submit" {
+            return Ok(true);
+        }
+        frame = frame.attr("f_back")?;
+    }
+    Ok(false)
 }
 
-/// Log `subcommand<TAB>arguments`, delay a fetch by one second or the seconds in `delay`, hold the first call of a gated
+/// Log `subcommand<TAB>arguments`, delay a fetch by one second and any subcommand by the
+/// seconds in its `delay-` file, hold the first call of a gated
 /// subcommand until the gate goes, and keep a push to GitHub on this machine.
 pub(super) fn fake_git(real: &Path) -> String {
     let real = real.display().to_string().replace('\'', r"'\''");
@@ -76,7 +92,8 @@ subcommand() {{
 }}
 sub=$(subcommand "$@")
 printf '%s\t%s\n' "$sub" "$*" >> "$dir/calls"
-if [ "$sub" = fetch ]; then sleep "$(cat "$dir/delay" 2>/dev/null || echo 1)"; fi
+if [ -f "$dir/delay-$sub" ]; then sleep "$(cat "$dir/delay-$sub")"
+elif [ "$sub" = fetch ]; then sleep 1; fi
 if [ "$sub" = push ]; then case "$*" in *https://github.com/*) exit 0 ;; esac; fi
 if [ -f "$dir/gate" ] && [ "$(cat "$dir/gate")" = "$sub" ] && mkdir "$dir/waiting" 2>/dev/null; then
   n=0

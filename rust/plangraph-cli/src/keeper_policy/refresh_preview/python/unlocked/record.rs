@@ -1,15 +1,21 @@
 //! The deferred calls of one write request and the answers the verb gets when it repeats.
 //! An answer goes only to the identical call, once per attempt, except that the protected
-//! decisions reader reads its document once for the request. Only calls that had to leave the
-//! lock are recorded: any other call runs as it always did. Every Python object a request keeps
-//! lives in its own dict and list, so the interpreter releases them with the request.
+//! decisions reader reads its document once for the request. A fetch that runs drops the older
+//! answers of its repository; the answer of a call that fetched stays, so no call fetches twice.
+//! Recorded are the calls that had to leave the lock, and fetches and fetching readers made
+//! outside it. Every Python object a request keeps lives in its own dict and list.
 mod callbacks;
 mod keys;
 
 use super::super::{MethodCall, MethodDef, Object, Python, Raw, Result};
 pub(super) use callbacks::{pinned, read, run};
 use serde_json::Value;
-use std::{collections::HashMap, ptr, sync::Mutex};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    ptr,
+    sync::Mutex,
+};
 
 pub(super) const fn keywords(
     name: &'static std::ffi::CStr,
@@ -23,9 +29,15 @@ pub(super) const fn keywords(
     }
 }
 
+/// A process the Keeper starts itself.
+pub(super) const RUN: &str = "run";
 /// A git adapter reader that fetches when its first look finds nothing: its argument is the
 /// repository.
 pub(super) const GIT: &str = "git";
+/// `plan_item_commits`, which may fetch as well and names the project.
+pub(super) const PLAN: &str = "plan";
+/// The store's scan of the writers of an item's landed commits; it names the item.
+pub(super) const FAMILIES: &str = "families";
 /// The protected decisions reader: one own read serves the request.
 pub(super) const DECISIONS: &str = "decisions";
 
@@ -33,6 +45,13 @@ pub(super) const DECISIONS: &str = "decisions";
 pub(super) struct Call {
     key: String,
     label: String,
+}
+
+/// A recorded answer: its key, the repository it was read from, and whether its call fetched.
+struct Answer {
+    key: String,
+    repository: Option<PathBuf>,
+    fetched: bool,
 }
 
 #[derive(Default)]
@@ -46,6 +65,9 @@ pub(super) struct Request {
     /// This attempt committed; repeating it would lose what it reported.
     pub(super) committed: bool,
     pub(super) expected: Option<Vec<(String, Value)>>,
+    answers: Vec<Answer>,
+    /// How many fetches have run for this request.
+    fetches: usize,
 }
 
 impl Request {
@@ -53,6 +75,20 @@ impl Request {
         self.ran.clear();
         self.open = false;
         self.committed = false;
+    }
+
+    /// Note a fetch of `repository`; returns the keys of the answers it makes old.
+    fn fetch(&mut self, repository: &Path) -> Vec<String> {
+        self.fetches += 1;
+        let mut old = Vec::new();
+        self.answers.retain(|answer| {
+            let stays = answer.fetched || answer.repository.as_deref() != Some(repository);
+            if !stays {
+                old.push(answer.key.clone());
+            }
+            stays
+        });
+        old
     }
 }
 
@@ -137,7 +173,17 @@ impl Python {
     }
 }
 
-/// Run a deferred call, with the request lock already given back, and record what it did.
+/// Drop the answers a fetch of `repository` made old; they are read again.
+fn forget(py: &Python, context: &Context<'_>, repository: &Path) -> Result<()> {
+    let old = REQUESTS.with(context.id.abs(), |request| request.fetch(repository));
+    let none = py.module("builtins")?.attr("None")?;
+    for key in old.unwrap_or_default() {
+        context.outcomes.method("pop", &[&py.text(&key)?, &none])?;
+    }
+    Ok(())
+}
+
+/// Run a call, outside the request lock, and record what it did.
 pub(super) fn perform<'py>(
     py: &'py Python,
     shared: &Object<'py>,
@@ -147,13 +193,20 @@ pub(super) fn perform<'py>(
     args: &Object<'py>,
     kwargs: Raw,
 ) -> Result<()> {
+    let ran = |request: &mut Request| request.fetches;
+    let before = REQUESTS.with(context.id, ran).unwrap_or_default();
+    let (repository, fetch) = keys::reads(py, &call.label, args, kwargs)?;
+    // What a reader starts belongs to it: the sign of the id says so.
+    let variable = shared.tuple_at(0)?;
+    let inside = (call.label != RUN)
+        .then(|| py.enter(&variable, -context.id, &context.outcomes, &context.pending))
+        .transpose()?;
     // A fetching git reader fetches at most once per cooldown: one that meets another request's
     // fetch waits for it, as it did when the request lock ordered them.
-    let gate = (call.label == GIT)
+    let gate = (call.label == GIT || call.label == PLAN)
         .then(|| {
-            let repository = py
-                .module("builtins")?
-                .method("str", &[&args.tuple_at(1)?])?;
+            let named = keys::named(py, &call.label, args)?;
+            let repository = py.module("builtins")?.method("str", &[&named])?;
             let fresh = py.module("threading")?.method("Lock", &[])?;
             let gate = shared
                 .tuple_at(3)?
@@ -171,48 +224,84 @@ pub(super) fn perform<'py>(
     if let Some(gate) = gate {
         gate.method("release", &[])?;
     }
+    if let Some(token) = inside {
+        variable.method("reset", &[&token])?;
+    }
     let (raised, value) = outcome?;
+    if let Some(repository) = repository.as_deref().filter(|_| fetch) {
+        forget(py, context, repository)?;
+    }
     let outcome = py.arguments(&[&py.int(raised.into())?, &value])?;
     context
         .outcomes
         .method("__setitem__", &[&py.text(&call.key)?, &outcome])?;
+    REQUESTS.with(context.id, |request| {
+        let fetched = request.fetches > before;
+        request.answers.push(Answer {
+            key: call.key.clone(),
+            repository,
+            fetched,
+        });
+    });
     Ok(())
 }
 
 /// A call as Python made it: the callable, its arguments and its keywords.
 type Invocation<'a, 'py> = (&'a Object<'py>, &'a Object<'py>, Option<&'a Object<'py>>);
 
-/// Answer a call made while the request lock is held: hand back what the identical call did,
-/// or unwind the verb so that it runs without the lock.
+/// The recorded outcome of `key`, as the call itself would have ended; `None` if there is none.
+fn replay<'py>(
+    py: &'py Python,
+    context: &Context<'py>,
+    label: &str,
+    key: &str,
+) -> Result<Option<Option<Object<'py>>>> {
+    let outcome = context.outcomes.method("get", &[&py.text(key)?])?;
+    if !outcome.truth()? {
+        return Ok(None);
+    }
+    let value = outcome.tuple_at(1)?;
+    if outcome.tuple_at(0)?.truth()? {
+        py.raise(&value)?;
+        return Ok(Some(None));
+    }
+    // A reader hands out containers its caller may change.
+    Ok(Some(match label {
+        RUN => Some(value),
+        _ => Some(py.module("copy")?.method("deepcopy", &[&value])?),
+    }))
+}
+
+/// Answer a recorded call: hand back what the identical call did; else run it here when the
+/// request lock is free, or unwind the verb so that it runs without the lock. `once` marks the
+/// read that serves the whole request.
 fn answer<'py>(
     py: &'py Python,
     shared: &Object<'py>,
     context: &Context<'py>,
-    (label, identity): (&str, &str),
+    (label, identity, once): (&str, &str, bool),
     (function, args, kwargs): Invocation<'_, 'py>,
 ) -> Result<Option<Object<'py>>> {
-    // An answer is used once, so each repeat of a call in the verb is its own read; the
-    // decisions document stays the one the request read.
+    // An answer is used once, so each repeat of a call in the verb is its own read.
     let occurrence = REQUESTS
         .with(context.id, |request| {
             let count = request.ran.entry(identity.to_owned()).or_default();
-            *count += usize::from(label != DECISIONS || *count == 0);
+            *count += usize::from(!once || *count == 0);
             *count
         })
         .unwrap_or(0);
     let key = format!("{occurrence} {identity}");
-    let outcome = context.outcomes.method("get", &[&py.text(&key)?])?;
-    if outcome.truth()? {
-        let value = outcome.tuple_at(1)?;
-        if outcome.tuple_at(0)?.truth()? {
-            py.raise(&value)?;
-            return Ok(None);
-        }
-        // A reader hands out containers its caller may change.
-        return match label {
-            "run" => Ok(Some(value)),
-            _ => py.module("copy")?.method("deepcopy", &[&value]).map(Some),
+    if let Some(recorded) = replay(py, context, label, &key)? {
+        return Ok(recorded);
+    }
+    let raw = kwargs.map_or(ptr::null_mut(), |kwargs| kwargs.value);
+    if !py.holds()? {
+        let call = Call {
+            key,
+            label: label.to_owned(),
         };
+        perform(py, shared, context, &call, function, args, raw)?;
+        return Ok(replay(py, context, label, &call.key)?.flatten());
     }
     let (committed, open) = REQUESTS
         .with(context.id, |request| (request.committed, request.open))
@@ -223,11 +312,11 @@ fn answer<'py>(
         if open {
             return super::super::delivery::refused(py, "conflict", super::BUSY);
         }
+        let none = py.module("builtins")?.attr("None")?;
         let manager = py.unlocked()?;
         manager.method("__enter__", &[])?;
-        let raw = kwargs.map_or(ptr::null_mut(), |kwargs| kwargs.value);
+        // Nothing may touch the interpreter before a failure of the read is saved.
         let value = function.forward_keywords(args, raw)?;
-        let none = py.module("builtins")?.attr("None")?;
         let leave = || {
             manager.method("__exit__", &[&none, &none, &none])?;
             Ok(())

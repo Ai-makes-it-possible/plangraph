@@ -1,7 +1,127 @@
-//! What makes two deferred calls of one request the identical call.
-use super::super::super::{Object, Python, Result};
+//! What makes two recorded calls of one request the identical call, and what a call reads.
+use super::super::super::{Object, Python, Raw, Result};
+use super::{DECISIONS, FAMILIES, PLAN, RUN};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+/// The command of a `subprocess.run` call, empty for anything but a list of texts.
+pub(super) fn words(args: &Object<'_>) -> Result<Vec<String>> {
+    let command: Value = args.tuple_at(0)?.decode_json().unwrap_or(Value::Null);
+    let words = command.as_array().into_iter().flatten();
+    Ok(words
+        .filter_map(|word| word.as_str().map(str::to_owned))
+        .collect())
+}
+
+/// Whether the command is the helper that refreshes a merged default ref.
+fn refreshes(command: &[String]) -> bool {
+    matches!(command, [.., policy, verb]
+        if policy == "keeper-policy" && verb == "refresh-merged-default-ref")
+}
+
+/// The git directory all worktrees of the repository at `directory` share, or `directory`.
+fn repository(directory: &Path) -> PathBuf {
+    let directory = directory
+        .canonicalize()
+        .unwrap_or_else(|_| directory.to_owned());
+    for candidate in directory.ancestors() {
+        let marker = candidate.join(".git");
+        if marker.is_dir() {
+            return marker;
+        }
+        if let Ok(link) = std::fs::read_to_string(&marker) {
+            let own = candidate.join(link.trim().trim_start_matches("gitdir:").trim());
+            let common = std::fs::read_to_string(own.join("commondir"))
+                .map_or_else(|_| own.clone(), |common| own.join(common.trim()));
+            return common.canonicalize().unwrap_or(common);
+        }
+        if candidate.join("HEAD").is_file() && candidate.join("objects").is_dir() {
+            return candidate.to_owned();
+        }
+    }
+    directory
+}
+
+/// The repository a git reader was asked about.
+pub(super) fn named<'py>(py: &'py Python, label: &str, args: &Object<'py>) -> Result<Object<'py>> {
+    let asked = args.tuple_at(1)?;
+    match label {
+        // The project's checkout, resolved as the function itself does.
+        PLAN => py
+            .module("plangraph.keeper.context_sources")?
+            .method("_repo_ref", &[&args.tuple_at(0)?, &asked])?
+            .tuple_at(0),
+        FAMILIES => {
+            let store = args.tuple_at(0)?;
+            let project = store.method("_merge_project", &[&asked])?;
+            let git = store.method("_adapter", &[&py.text("git")?])?;
+            git.method("repo_path", &[&project])
+        }
+        _ => Ok(asked),
+    }
+}
+
+/// The repository a call reads, if it reads one, and whether the call itself is a fetch.
+pub(super) fn reads<'py>(
+    py: &'py Python,
+    label: &str,
+    args: &Object<'py>,
+    kwargs: Raw,
+) -> Result<(Option<PathBuf>, bool)> {
+    let text = |value: &Object<'py>| -> Result<String> {
+        py.decode(&py.module("builtins")?.method("str", &[value])?)
+    };
+    if label == DECISIONS {
+        let path = PathBuf::from(text(&args.tuple_at(0)?.attr("_path")?)?);
+        return Ok((path.parent().map(repository), false));
+    }
+    // The HTTP readers read no repository; the git readers name theirs.
+    if label != RUN {
+        if matches!(label, "forgejo" | "semaphore") {
+            return Ok((None, false));
+        }
+        let named = PathBuf::from(text(&named(py, label, args)?)?);
+        return Ok((Some(repository(&named)), false));
+    }
+    let named = |name: &str| -> Result<Option<String>> {
+        if kwargs.is_null() {
+            return Ok(None);
+        }
+        unsafe { (py.0.incref)(kwargs) };
+        let kwargs = py.object(kwargs, "keyword arguments")?;
+        let value = kwargs.method("get", &[&py.text(name)?])?;
+        value.truth()?.then(|| text(&value)).transpose()
+    };
+    let command = words(args)?;
+    if refreshes(&command) {
+        let request: Value = named("input")?
+            .and_then(|input| serde_json::from_str(&input).ok())
+            .unwrap_or_default();
+        let named = request["repo"].as_str().map(Path::new);
+        return Ok((named.map(repository), true));
+    }
+    let mut directory = PathBuf::from(named("cwd")?.unwrap_or_else(|| ".".into()));
+    let mut fetch = false;
+    let mut rest = command.iter();
+    let git = rest
+        .next()
+        .is_some_and(|program| Path::new(program).file_name() == Some("git".as_ref()));
+    while let Some(word) = rest.next().filter(|_| git) {
+        match word.as_str() {
+            "-C" => directory.extend(rest.next()),
+            "-c" => {
+                rest.next();
+            }
+            option if option.starts_with('-') => {}
+            subcommand => {
+                fetch = subcommand == "fetch";
+                break;
+            }
+        }
+    }
+    Ok((Some(repository(&directory)), fetch))
+}
 
 /// Every Python frame that leads to this call, by code object and instruction.
 fn call_site(py: &Python) -> Result<String> {
@@ -38,7 +158,7 @@ pub(super) fn identity<'py>(
     named.method("pop", &[&py.text("timeout")?, &none])?;
     let input = named.method("pop", &[&py.text("input")?, &none])?;
     let mut fed = repr(&input)?;
-    if input.value != none.value {
+    if label == RUN && input.value != none.value && refreshes(&words(args)?) {
         // The ref-refresh helper passes its remaining time inside the request text.
         let request = builtins.method("str", &[&input])?;
         if let Ok(mut request) = serde_json::from_str::<Value>(&py.decode(&request)?) {
@@ -50,7 +170,8 @@ pub(super) fn identity<'py>(
     }
     let os = py.module("os")?;
     let cwd = named.method("get", &[&py.text("cwd")?])?;
-    let folder = match cwd.value == none.value {
+    // Only a process runs in a folder; a reader must not need the daemon's.
+    let folder = match label == RUN && cwd.value == none.value {
         true => repr(&os.method("getcwd", &[])?)?,
         false => String::new(),
     };
@@ -81,7 +202,7 @@ pub(super) fn identity<'py>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::super::super::daemon::test_support::interpreter_for;
+    use super::super::super::super::super::daemon::test_support::{git, interpreter_for};
     use super::super::super::super::{batch::invoke, Raw};
     use super::super::{keywords, MethodDef};
     use super::*;
@@ -98,6 +219,23 @@ mod tests {
             let identity = identity(py, &py.decode(&label)?, &asked, Some(&keywords))?;
             py.text(&identity).map(Some)
         })
+    }
+
+    #[test]
+    fn every_path_into_a_repository_names_the_same_repository() {
+        let root = tempfile::tempdir().unwrap();
+        let checkout = root.path().join("checkout");
+        std::fs::create_dir_all(checkout.join("below")).unwrap();
+        git(&checkout, &["init", "-q", "-b", "main"]);
+        git(&checkout, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(&checkout, &["worktree", "add", "-q", "../worktree"]);
+        git(root.path(), &["init", "-q", "--bare", "bare.git"]);
+        let shared = checkout.join(".git").canonicalize().unwrap();
+        for path in ["checkout", "checkout/below", "worktree"] {
+            assert_eq!(repository(&root.path().join(path)), shared, "{path}");
+        }
+        let bare = root.path().join("bare.git").canonicalize().unwrap();
+        assert_eq!(repository(&bare), bare);
     }
 
     #[test]
@@ -127,23 +265,21 @@ mod tests {
                 }
                 _ => call,
             };
-            let args = py.arguments(&[&py.text(command).unwrap()]).unwrap();
+            let words: Vec<&str> = command.split(' ').collect();
+            let args = py.arguments(&[&py.json(&words).unwrap()]).unwrap();
             let named = py.json(named).unwrap();
             let value = call.forward_keywords(&args, named.value).unwrap();
             py.decode(&value.unwrap()).unwrap()
         };
-        let base = json!({"cwd": "/a", "env": {"A": "1"}, "timeout": 5,
-                          "input": "{\"repo\": \"r\", \"timeout\": 3}"});
+        let base = json!({"cwd": "/a", "env": {"A": "1"}, "timeout": 5, "input": "{\"t\": 1}"});
         let changed = |name: &str, value: Value| {
             let mut named = base.clone();
             named[name] = value;
             named
         };
         let first = run("run", "a", &base, "partialmethod");
-        let timed = changed("input", json!("{\"repo\": \"r\", \"timeout\": 1}"));
-        let mut again = timed.clone();
-        again["timeout"] = json!(9);
-        assert_eq!(run("run", "a", &again, "partialmethod"), first);
+        let later = changed("timeout", json!(9));
+        assert_eq!(run("run", "a", &later, "partialmethod"), first);
         for (what, identity) in [
             ("reader", run("git", "a", &base, "partialmethod")),
             ("argument", run("run", "b", &base, "partialmethod")),
@@ -161,11 +297,11 @@ mod tests {
                 ),
             ),
             (
-                "input",
+                "input byte",
                 run(
                     "run",
                     "a",
-                    &changed("input", json!("{\"repo\": \"s\"}")),
+                    &changed("input", json!("{\"t\":1}")),
                     "partialmethod",
                 ),
             ),
@@ -173,6 +309,20 @@ mod tests {
         ] {
             assert_ne!(identity, first, "{what}");
         }
+        // Only the ref-refresh helper carries its deadline inside its input.
+        let helper = "plangraph keeper-policy refresh-merged-default-ref";
+        let given = |seconds: u32| {
+            let input = json!({"repo": "r", "timeout": seconds}).to_string();
+            json!({"input": input})
+        };
+        assert_eq!(
+            run("run", helper, &given(3), "partialmethod"),
+            run("run", helper, &given(1), "partialmethod")
+        );
+        assert_ne!(
+            run("run", "a", &given(3), "partialmethod"),
+            run("run", "a", &given(1), "partialmethod")
+        );
         // Without its own, a call has the process's environment.
         let inherited = run("run", "a", &json!({}), "partialmethod");
         let environ = py.module("os").unwrap().attr("environ").unwrap();

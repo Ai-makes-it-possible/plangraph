@@ -46,3 +46,4 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/handl
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	5	Use the shared git runner	existing
 docs-map.d/32ea3e0ad12805ca1019043483cb6019e7628c7742f460b8f155d7e3e75bf6de.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/startup.rs to docs/keeper-operations.md	new
 docs-map.d/8d47357be485eb873298682c675b381d01cfd4b7af7e980c02e4df1f24b27f22.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/handler.rs to docs/keeper-operations.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/direct.rs	write	10	Rebuild the kept commit listing	existing

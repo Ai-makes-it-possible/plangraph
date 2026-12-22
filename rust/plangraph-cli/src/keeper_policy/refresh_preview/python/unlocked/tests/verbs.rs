@@ -122,6 +122,8 @@ fn every_writing_verb_starts_nothing_under_the_lock_that_could_leave_it() {
                         .collect()
                 };
                 let (push, open) = (holds("'push'"), holds("'POST'"));
+                // Every GitHub request, the lookups too, is made in that hold.
+                let asked = holds("'socket.connect'");
                 reply["state"] == "waiting_ci"
                     && github.iter().filter(|method| *method == "POST").count() == 1
                     && calls
@@ -131,6 +133,8 @@ fn every_writing_verb_starts_nothing_under_the_lock_that_could_leave_it() {
                         == 1
                     && push.len() == 1
                     && push == open
+                    && asked.len() == github.len()
+                    && asked.iter().all(|hold| *hold == push[0])
             }
             // One signal, sent under the lock and nowhere else.
             "answer_question" | "resignal_question" => {
