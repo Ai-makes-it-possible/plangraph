@@ -71,7 +71,7 @@ resource-heavy work and at each oversight pass. Read the site settings from
   `Reuse` as `path::Symbol`, or give the search and why no symbol fits. Update command
   docs and `.docs-map` for new sources.
   In force when item S1 lands. For new entry points and named parsers, require a
-  `capabilities.toml` row and a passing capability registry check in pre-push and CI.
+  `capabilities.d/<ITEM>.toml` row and a passing capability registry check in pre-push and CI.
   Use the check command wired into S1's deployed gates.
   Check that every rendered brief forbids duplicate names and requires a same-turn LESSON
   with evidence for every issue. Assign a mechanical fix through R-batch-11.

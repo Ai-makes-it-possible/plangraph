@@ -1,0 +1,8 @@
+["plangraph base-fresh --merges-cleanly"]
+documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
+
+["pg-spawnd base-fresh --merges-cleanly"]
+documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
+
+["plangraph review landed heads"]
+documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"

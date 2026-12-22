@@ -1,0 +1,5 @@
+["plangraph throughput export-quota"]
+documentation = "docs/throughput-telemetry.md#publish-quota-history"
+
+["plangraph throughput report"]
+documentation = "docs/throughput-telemetry.md#parts-landing-rows-and-quota-windows"

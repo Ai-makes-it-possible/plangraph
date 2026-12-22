@@ -1,0 +1,8 @@
+["plangraph genconfig"]
+documentation = "docs/fleet-sync.md"
+
+["pg-spawnd genconfig"]
+documentation = "docs/fleet-sync.md"
+
+["pg-spawnd genconfig sources-or-empty"]
+documentation = "docs/fleet-sync.md"

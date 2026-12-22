@@ -1,0 +1,8 @@
+["pg-disk-hygiene --sample-pressure"]
+documentation = "docs/operations/worker-disks.md#build-pressure-sampler"
+
+["pg-spawnd review attempt Cargo cleanup"]
+documentation = "docs/operations/spawner-disk-admission.md#review-attempt-cargo-cleanup"
+
+["pg-disk-hygiene pressure build pause"]
+documentation = "docs/operations/worker-disks.md#build-pressure-sampler"

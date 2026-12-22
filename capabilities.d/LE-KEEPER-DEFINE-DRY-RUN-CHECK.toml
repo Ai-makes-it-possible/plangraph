@@ -1,0 +1,5 @@
+["plangraph keeper define --check"]
+documentation = "docs/KEEPER.md#cli-pg"
+
+["pg define --check"]
+documentation = "docs/setup.md#keeper-oversight-timer"

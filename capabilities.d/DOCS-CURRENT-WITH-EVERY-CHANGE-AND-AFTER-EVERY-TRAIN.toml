@@ -1,0 +1,8 @@
+["pg-policy --check-changelog-docs"]
+documentation = "docs/ci-gate.md#changelog-and-documentation-policy"
+
+["pg-policy --render-docs-map"]
+documentation = "CONTRIBUTING.md#changelog-and-documentation"
+
+["pg-policy --render-docs-map-unmapped"]
+documentation = "CONTRIBUTING.md#changelog-and-documentation"

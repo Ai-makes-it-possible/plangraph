@@ -1,0 +1,5 @@
+["plangraph affected-test-run"]
+documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"
+
+["plangraph affected-tree-hash"]
+documentation = "docs/TESTING.md#fast-writer-l2-and-pr-checks"

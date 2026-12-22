@@ -1,0 +1,2 @@
+["plangraph lane-cleanup --close-probes"]
+documentation = "docs/lane-lifetime.md"

@@ -1,0 +1,5 @@
+["og-memory snapshot-pull"]
+documentation = "docs/og-memory-contract.md#read-only-outage-copy"
+
+["og-memory doctor"]
+documentation = "docs/og-memory-contract.md#read-only-outage-copy"

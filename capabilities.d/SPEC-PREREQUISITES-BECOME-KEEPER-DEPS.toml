@@ -1,0 +1,11 @@
+["plangraph spec render --strict"]
+documentation = "docs/spec-tools.md#declare-dispatch-prerequisites"
+
+["plangraph spec prerequisites-report"]
+documentation = "docs/spec-tools.md#report-prerequisite-drift"
+
+["Keeper spec prerequisite edges"]
+documentation = "docs/contract/keeper-contract-v1-routes.md"
+
+["Keeper spec-blocked ready lanes"]
+documentation = "docs/keeper-operations.md"

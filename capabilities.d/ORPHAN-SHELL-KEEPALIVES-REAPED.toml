@@ -1,0 +1,5 @@
+["plangraph windows-watchdog-render"]
+documentation = "docs/stall-watchdog.md#orphaned-shell-keepalives-on-windows"
+
+["plangraph windows-watchdog-install"]
+documentation = "docs/stall-watchdog.md#orphaned-shell-keepalives-on-windows"

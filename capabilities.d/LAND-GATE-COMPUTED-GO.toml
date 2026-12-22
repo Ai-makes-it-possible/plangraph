@@ -1,0 +1,8 @@
+["plangraph land-train tick computed GO"]
+documentation = "docs/computed-go-landing.md"
+
+["plangraph land-train go-publish"]
+documentation = "docs/landing-train.md#publish-a-computed-go"
+
+["plangraph go-statement --document"]
+documentation = "docs/landing-train.md"

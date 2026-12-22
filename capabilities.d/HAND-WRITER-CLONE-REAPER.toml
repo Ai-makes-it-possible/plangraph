@@ -1,0 +1,5 @@
+["pg-disk-hygiene hand-writer target cleanup"]
+documentation = "docs/pg-reap.md#hand-writer-target-hygiene"
+
+["pg-worktree-sweep --reap-hand-writers"]
+documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"

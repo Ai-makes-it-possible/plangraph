@@ -1,0 +1,5 @@
+["plangraph ci run-affected-rust --family worker"]
+documentation = "docs/ci-gate.md#event-based-suite-selection"
+
+["pg-disk-hygiene temporary filesystem quota cleanup"]
+documentation = "docs/host-tools.md#temporary-filesystem-quota-cleanup"

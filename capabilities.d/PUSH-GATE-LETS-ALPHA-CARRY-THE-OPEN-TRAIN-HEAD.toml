@@ -1,0 +1,5 @@
+["plangraph pre-push-open-pr"]
+documentation = "docs/rust-hooks.md#pre-push-open-pr-check"
+
+["plangraph pre-push-open-pr --snapshot"]
+documentation = "docs/rust-hooks.md#pre-push-open-pr-check"

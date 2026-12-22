@@ -1,0 +1,8 @@
+["plangraph land-train drive"]
+documentation = "docs/landing-train.md#drive-observed-parallel-trains"
+
+["plangraph land-train tick"]
+documentation = "docs/landing-train.md#train-closing"
+
+["plangraph train promotion review"]
+documentation = "docs/landing-train.md#train-closing"

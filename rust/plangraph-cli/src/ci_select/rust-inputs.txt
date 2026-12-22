@@ -3,6 +3,9 @@ worker src/plangraph/config/secret_paths.json
 worker tools/probe_admission_policy_guard.py
 worker rust/test_support/python.rs
 
+# pg-policy capability_registry tests read the declaration fragments and a returning single file.
+capabilities.d/**
+capabilities.toml
 # The handoff-form tests compare the skill inventory and integration branches.
 AGENTS.md
 # The handoff-form tests compare the documented headings.

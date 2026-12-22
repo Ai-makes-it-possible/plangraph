@@ -1,0 +1,14 @@
+["plangraph host-sync run"]
+documentation = "deploy/systemd/README.md#host-release-binaries"
+
+["plangraph host-sync run --dry-run"]
+documentation = "docs/fleet-sync.md#scheduled-rust-rollout"
+
+["plangraph host-sync --install-release REPO"]
+documentation = "docs/host-tools.md#host-release-activation"
+
+["plangraph host-sync --clear-bad"]
+documentation = "deploy/systemd/README.md#clearing-a-rollout-marker"
+
+["pg-spawnd health probe"]
+documentation = "docs/spawner-reliability.md#rl19-read-only-research-reports"

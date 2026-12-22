@@ -1,0 +1,8 @@
+["plangraph ci executable --spawnd"]
+documentation = "docs/TESTING.md"
+
+["pg-spawnd review-route"]
+documentation = "docs/SPAWNER.md"
+
+["pg-spawnd review-effort-record"]
+documentation = "docs/spawner-reliability.md#train-part-single-seat-rules"

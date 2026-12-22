@@ -1,0 +1,2 @@
+["plangraph keeper --as router evidence --router"]
+documentation = "docs/site-config.md#router-evidence"

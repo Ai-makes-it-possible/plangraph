@@ -225,6 +225,32 @@ Preflight uses the Rust policy cache key for `pg-policy`. It incorporates worksp
 
 The coverage inventory `docs-map.d/unmapped.json` lists existing unmapped source paths. New coverage gaps fail with the source path, and the summary shows the remaining inventory count. The Rust writer commit gate checks the proposed commit tree and the pre-push compatibility entry point forwards to the same checker.
 
+### Capability registry
+
+Each command or behaviour declares its documentation page in a table of its own:
+
+```toml
+["pg-policy --check-changelog-docs"]
+documentation = "docs/ci-gate.md#changelog-and-documentation-policy"
+```
+
+The tables live in `capabilities.d/`, one `<ITEM>.toml` fragment per table owner,
+named after the keeper item that added them. A change adds its own fragment, or
+edits the fragment that already holds the table, so parallel pull requests add
+separate files. `pg_policy::capability_registry::load` is the one loader: it
+merges the fragments in path order and refuses a table or key declared twice
+(naming both files), anything in the directory that is not a direct `.toml` file,
+and unreadable TOML. `pg-policy --check-changelog-docs` loads the registry of the
+committed head, so every run of that policy checks it.
+
+`capabilities.toml` is the old single file. A branch that started before the
+fragments may still bring it: the gate accepts the tables that no fragment
+declares and prints the fragment to move them to, named from the `Plan-Item`
+trailer of the commits that touched the file. A table that a fragment already
+declares is refused. When merging `main` reports the file as deleted by `main`
+and modified by the branch, move the branch's added or changed tables into
+fragments and `git rm capabilities.toml`.
+
 ### Preflight compiler admission
 
 `plangraph ci data preflight-begin` resolves the base, candidate, and source ref

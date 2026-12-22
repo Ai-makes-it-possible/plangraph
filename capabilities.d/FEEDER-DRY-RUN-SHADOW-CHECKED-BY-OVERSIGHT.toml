@@ -1,0 +1,5 @@
+["plangraph feed --once --dry-run --record-shadow"]
+documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
+
+["plangraph oversight run --check feeder.shadow"]
+documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"

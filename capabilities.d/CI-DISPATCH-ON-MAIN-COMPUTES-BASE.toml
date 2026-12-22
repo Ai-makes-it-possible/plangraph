@@ -1,0 +1,2 @@
+["CI dispatch on main"]
+documentation = "docs/ci-gate.md#event-based-suite-selection"

@@ -1,0 +1,2 @@
+["pg-policy --check-changelog-docs capability registry"]
+documentation = "docs/ci-gate.md#capability-registry"

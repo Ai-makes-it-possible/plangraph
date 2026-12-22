@@ -1,4 +1,5 @@
-//! Arguments and display for the D-653 range gate.
+//! Arguments and display for the D-653 range gate and the capability registry of its head.
+use pg_policy::capability_registry;
 use pg_worker_core::{changelog_docs, writer_docs_map};
 use std::{env, path::PathBuf};
 
@@ -73,10 +74,18 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
             return Ok(i32::from(!warn));
         }
     };
+    let registry = capability_registry::check(&root, &base, &head)?;
+    for note in &registry.notes {
+        println!("note: {note}");
+    }
     for note in &report.notes {
         println!("{note}");
     }
-    let problems = report.problems.iter().chain(&report.docs_errors);
+    let problems = report
+        .problems
+        .iter()
+        .chain(&report.docs_errors)
+        .chain(&registry.refusals);
     let (prefix, warnings, errors) = if warn {
         (
             "warning",
@@ -95,7 +104,8 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
     if let Some(count) = report.unmapped_sources {
         println!("docs-map coverage: {count} existing unmapped source path(s)");
     }
-    let fail = !warn && (!report.problems.is_empty() || errors > 0);
+    let blocked = !report.problems.is_empty() || !registry.refusals.is_empty();
+    let fail = !warn && (blocked || errors > 0);
     let verdict = if fail { "FAIL" } else { "ok" };
     println!(
         "check-changelog-docs: {verdict} - {} path(s), changelog {}, docs-map {warnings} warning(s)/{errors} error(s)",

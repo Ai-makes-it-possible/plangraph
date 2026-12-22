@@ -1,0 +1,5 @@
+["plangraph launch"]
+documentation = "docs/operations/spawner-writer-launch.md#launch-a-prepared-plan-order-part"
+
+["plangraph spawn-writer"]
+documentation = "docs/operations/spawner-writer-launch.md"

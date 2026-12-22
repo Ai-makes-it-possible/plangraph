@@ -1,0 +1,1 @@
+- **CAPABILITIES-PER-CHANGE-FRAGMENTS:** Capability declarations move from `capabilities.toml` to one `capabilities.d/<ITEM>.toml` fragment per table owner. `pg-policy --check-changelog-docs` now refuses a table declared twice and accepts a returning `capabilities.toml` for tables no fragment has, naming where to move them.

@@ -1,0 +1,5 @@
+["plangraph keeper commit-map"]
+documentation = "docs/KEEPER.md#audit-a-git-history-rewrite"
+
+["plangraph keeper commit-remap"]
+documentation = "docs/keeper-postgres.md#rehearse-a-history-rewrite"
