@@ -59,13 +59,17 @@ before any spawn or model call. The reservation is saved in the state directory 
 `attempt-<id>.json` until the Keeper confirms its settlement; without that record
 nothing is dispatched. From the dispatch request on, a writer counts as possibly
 running: the claims are kept and the request is not sent again, until the Keeper
-refuses the grant or a run record proves the end. A lost answer changes nothing,
-also when the Keeper never received the request.
+refuses the grant or a run record proves the end. A lost answer changes nothing.
+Once the original claim is gone and the Keeper recorded no grant, the Keeper
+settles the unanswered dispatch as an abandoned failure. A request that never left
+the host (the launch cutoff passed, or no connection) gives the start back as
+capacity.
 
-A run record counts for an attempt only when it is an implement run of exactly the
-reserved items and carries the launch's status path. A record without a status
-path counts by the admitted run ID. Each handed-off child needs the items and the
-status path, and an unreadable hand-off link leaves the attempt open. A terminal
+A run record counts for an attempt only when it is an implement run that still
+names every reserved item and carries the launch's status path. A scope addition
+may have added items. A record without a status path counts by the admitted run
+ID. Each handed-off child needs the items and the status path, and an unreadable
+hand-off link leaves the attempt open. A terminal
 successful run settles as success; a refusal for host load,
 memory, disk, quota or queue length, and a launch cut off by the tick deadline,
 settle as capacity; every other known end, a quota stop inside a run included, is

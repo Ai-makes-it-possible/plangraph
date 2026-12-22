@@ -94,7 +94,7 @@ fn record(state: &Path) -> Value {
 }
 
 /// Dispatch under `status` and report the result with whether a writer may be running.
-fn grant(state: &Path, keeper: &Keeper, status: &str) -> (Result<(), String>, bool) {
+fn grant(state: &Path, keeper: &Keeper, status: &str) -> (std::io::Result<()>, bool) {
     let mut may_own = false;
     let result = dispatch(keeper, state, &claims(), status, None, &mut may_own);
     (result, may_own)
@@ -140,7 +140,7 @@ fn only_a_keeper_answer_rules_a_writer_out() {
             true,
         ),
         (keeper(json!({"unexpected":true})), true),
-        (failing("keeper request failed: curl_exit=7"), true),
+        (failing("keeper request timed out (curl_exit=28)"), true),
     ] {
         let state = reserved();
         let (result, may_own) = grant(state.path(), &reply, "first");
@@ -226,19 +226,21 @@ fn only_a_run_of_this_roster_and_launch_settles_the_reservation() {
         .as_object_mut()
         .unwrap()
         .remove("writer_status_path");
-    let mut wider = done("r2", "p:A", "st");
-    wider["item_keys"] = json!(["p:A", "p:B"]);
-    for child in [
-        done("r2", "p:B", "st"),
-        done("r2", "p:A", "other"),
-        unbound,
-        wider,
-    ] {
+    for child in [done("r2", "p:B", "st"), done("r2", "p:A", "other"), unbound] {
         let runs = [handed.clone(), child];
         assert!(settlements(state.path(), &runs).is_empty(), "{runs:?}");
     }
     let foreign = done("r1", "p:B", "st");
     assert!(settlements(state.path(), &[foreign]).is_empty());
     let sent = settlements(state.path(), &[handed, done("r2", "p:A", "st")]);
+    assert_eq!(sent[0]["outcome"], "success");
+}
+
+#[test]
+fn a_scope_addition_keeps_the_run_bound_to_its_launch() {
+    let state = running();
+    let mut wider = done("r1", "p:A", "st");
+    wider["item_keys"] = json!(["p:A", "p:B"]);
+    let sent = settlements(state.path(), &[wider]);
     assert_eq!(sent[0]["outcome"], "success");
 }

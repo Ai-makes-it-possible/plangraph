@@ -48,11 +48,19 @@ impl Caller<'_, '_> {
                 json!({"granted":true,"replay":true,"limits":policy::limits()}),
             ));
         }
+        for (key, epoch, item, _) in &items {
+            accept!(self.hold(key, item, *epoch));
+        }
+        let asked: Vec<_> = items
+            .iter()
+            .map(|(key, _, item, _)| (key.as_str(), item))
+            .collect();
         let mut refusals = Vec::new();
         let mut inputs = Vec::new();
-        for (key, epoch, item, history) in &items {
-            accept!(self.hold(key, item, *epoch));
-            let input = self.input(key, item)?;
+        for ((key, .., history), (input, answered)) in items.iter().zip(self.inputs(&asked)?) {
+            if !answered {
+                return Err("feeder_backoff: cannot read the spec packet on main".into());
+            }
             let state = history.state(&input, self.now as i64);
             if let Some(reason) = state.refusal {
                 refusals.push(json!({"item_key":key,"reason":reason,"count":state.count,
@@ -81,8 +89,18 @@ impl Caller<'_, '_> {
     /// Who reserved each item of one attempt, at which claim epoch.
     fn reservation(&self, attempt: &str) -> Result<BTreeMap<String, (u64, String)>> {
         let mut reserved = BTreeMap::new();
-        // Decoded record by record: a text search of the payload misses escaped IDs.
-        for row in self.rows("WHERE e.key IS NOT NULL", None)? {
+        // The database matches kind and attempt on the decoded JSON fields before a row is read.
+        let backend = self.store.attr("conn")?.attr_or_none("backend")?;
+        let payload = if backend.truth()? {
+            "e.payload::json"
+        } else {
+            "e.payload"
+        };
+        let filter = format!(
+            "WHERE e.key IS NOT NULL AND {payload}->>'kind'='{}' AND {payload}->>'attempt'=?",
+            policy::RESERVED
+        );
+        for row in self.rows(&filter, Some(attempt))? {
             let history = policy::History::read(std::slice::from_ref(&row))?;
             if let Some(found) = history.attempt(attempt) {
                 reserved.insert(row.key, (found.epoch, found.actor.clone()));

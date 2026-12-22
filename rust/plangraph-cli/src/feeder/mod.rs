@@ -25,7 +25,7 @@ mod specs;
 mod windows_ram;
 mod workflow;
 pub(crate) use adapters::{quota_export_history, KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED};
-pub use adapters::{Env, SlowKeeper, Transport};
+pub use adapters::{CallError, Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
 pub use quota::run_status as quota_status;

@@ -204,6 +204,20 @@ impl<'py> Journal<'py> {
         self.answer(&route, &[&self.principal(who), &py.text("demo").unwrap()], false)
     }
 
+    /// The read without a project filter.
+    fn inspect_all(&self, who: &str) -> std::result::Result<Value, String> {
+        let py = self.py;
+        let route = py
+            .module("plangraph.keeper.api_routes")
+            .unwrap()
+            .attr("READ_CALLS")
+            .unwrap()
+            .method("__getitem__", &[&py.text("feeder_backoff").unwrap()])
+            .unwrap();
+        let every = py.json(&Value::Null).unwrap();
+        self.answer(&route, &[&self.principal(who), &every], false)
+    }
+
     fn answer(
         &self,
         route: &Object<'py>,

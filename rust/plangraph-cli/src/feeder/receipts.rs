@@ -29,8 +29,23 @@ pub(super) fn definitive(error: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<DefinitiveRefusal>())
 }
 
+/// The dispatch request never left this host, so the reserved start is given back.
+#[derive(Debug)]
+pub(super) struct NotSent(pub String);
+
+impl fmt::Display for NotSent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotSent {}
+
 /// How a launch that provably started no writer counts against the item's start budget.
 pub(super) fn outcome(error: &io::Error) -> (&'static str, String) {
+    if let Some(unsent) = error.get_ref().and_then(|e| e.downcast_ref::<NotSent>()) {
+        return ("capacity", super::backoff::redacted(&unsent.0));
+    }
     let refusal = error
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<DefinitiveRefusal>());
@@ -97,8 +112,9 @@ pub(super) fn roster<'a>(keys: &'a Value, lead: &'a Value) -> Option<BTreeSet<&'
     members.contains(lead).then_some(members)
 }
 
-/// Whether the record is a run of one launch: an implement run of exactly its items that
-/// carries its status path or, on a record without one, its admitted run ID.
+/// Whether the record is a run of one launch: an implement run that still names every launched
+/// item and carries the launch's status path or, on a record without one, its admitted run ID.
+/// A scope addition may have added items since the launch.
 pub(super) fn bound(
     run: &Value,
     members: &BTreeSet<&str>,
@@ -110,7 +126,8 @@ pub(super) fn bound(
         value => value,
     };
     run["role"] == "implement"
-        && roster(field("item_keys"), field("item_key")).as_ref() == Some(members)
+        && roster(field("item_keys"), field("item_key"))
+            .is_some_and(|keys| members.is_subset(&keys))
         && match field("writer_status_path") {
             Value::Null => run_id.is_some() && run["run_id"].as_str() == run_id,
             path => status.is_some() && path.as_str() == status,

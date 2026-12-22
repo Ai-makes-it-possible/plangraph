@@ -102,6 +102,22 @@ pub trait Transport {
     ) -> Result<Value, String> {
         self.call(verb, body)
     }
+    /// `call_before`, saying also whether a failed request had left this host. A transport
+    /// that cannot tell reports it as sent.
+    fn send(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        end: Option<Instant>,
+    ) -> Result<Value, CallError> {
+        self.call_before(verb, body, end)
+            .map_err(|error| CallError { sent: true, error })
+    }
+}
+/// A request that got no usable reply.
+pub struct CallError {
+    pub sent: bool,
+    pub error: String,
 }
 pub(super) fn release_claim(keeper: &impl Transport, key: &str, epoch: u64) -> Result<(), String> {
     release_before(keeper, key, epoch, source_deadline())
@@ -143,21 +159,65 @@ impl Transport for Keeper<'_> {
         body: Option<Value>,
         end: Option<Instant>,
     ) -> Result<Value, String> {
+        self.send(verb, body, end).map_err(|call| call.error)
+    }
+    fn send(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        end: Option<Instant>,
+    ) -> Result<Value, CallError> {
         post(self.env, verb, body, KEEPER_CALL_SECONDS, end)
     }
 }
 impl Transport for SlowKeeper<'_> {
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
-        post(self.env, verb, body, self.max_time_secs, None)
+        post(self.env, verb, body, self.max_time_secs, None).map_err(|call| call.error)
     }
 }
+/// curl ends with these before it has a connection to send the request on.
+const CURL_NOT_CONNECTED: [i32; 5] = [5, 6, 7, 35, 60];
+
 fn post(
     env: &Env,
     verb: &str,
     body: Option<Value>,
     max_time_secs: u32,
     end: Option<Instant>,
-) -> Result<Value, String> {
+) -> Result<Value, CallError> {
+    let mut started = false;
+    let out =
+        run_curl(env, verb, body, max_time_secs, end, &mut started).map_err(|error| CallError {
+            sent: started,
+            error,
+        })?;
+    let (sent, error) = match out.status.code() {
+        Some(0) => match http_response(&out.stdout, verb) {
+            Ok(reply) => return Ok(reply),
+            Err(error) => (true, error),
+        },
+        Some(28) => (true, KEEPER_TIMEOUT.into()),
+        Some(code) => (
+            !CURL_NOT_CONNECTED.contains(&code),
+            format!("keeper request failed: curl_exit={code}"),
+        ),
+        None => (
+            true,
+            format!("keeper request failed: curl {status}", status = out.status),
+        ),
+    };
+    Err(CallError { sent, error })
+}
+
+/// Run one request; `started` says whether curl ran at all.
+fn run_curl(
+    env: &Env,
+    verb: &str,
+    body: Option<Value>,
+    max_time_secs: u32,
+    end: Option<Instant>,
+    started: &mut bool,
+) -> Result<std::process::Output, String> {
     let now = Instant::now();
     let max_time_secs = match end {
         Some(end) => request_limit(end, now, max_time_secs).ok_or(DEADLINE)?,
@@ -204,16 +264,8 @@ fn post(
             &body.to_string(),
         ]);
     }
-    let out = capture_output(&mut cmd, end)?;
-    match out.status.code() {
-        Some(0) => http_response(&out.stdout, verb),
-        Some(28) => Err(KEEPER_TIMEOUT.into()),
-        Some(code) => Err(format!("keeper request failed: curl_exit={code}")),
-        None => Err(format!(
-            "keeper request failed: curl {status}",
-            status = out.status
-        )),
-    }
+    let window = end.map(|end| (end, end));
+    capture_until(&mut cmd, window, started, false, Ok).map_err(command_error)
 }
 
 fn pin_local(cmd: &mut Command, dir: &Path) -> io::Result<()> {
@@ -424,7 +476,7 @@ impl<T: Transport> Launch for Adapters<'_, T> {
             if cutoff.is_some_and(|at| Instant::now() >= at) {
                 io::ErrorKind::TimedOut.into()
             } else {
-                io::Error::other(error)
+                error
             }
         })
         .and_then(|()| self.launch(card, brief, claims, &mut spawner_ran));

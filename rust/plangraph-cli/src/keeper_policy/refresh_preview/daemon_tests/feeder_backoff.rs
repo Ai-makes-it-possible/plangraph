@@ -356,7 +356,9 @@ fn feeder_backoff_spec_packet_reads_dotted_ids_and_fails_closed() {
     assert_eq!(keeper.view("demo:A.1")["eligible"], true);
 
     git(keeper.root.path(), &["branch", "-m", "main", "moved"]);
-    keeper.inspect("alpha").unwrap_err();
+    let held = keeper.view("demo:A.1");
+    assert_eq!(held["reason"], "feeder_spec_unavailable", "{held}");
+    assert_eq!(held["eligible"], false);
     let epoch = keeper.claim("demo:A.1", "alpha");
     let reserve = json!({"op":"reserve","attempt":"d4","host":"alpha",
         "members":members_json(&[("demo:A.1", epoch)])});
@@ -422,4 +424,59 @@ fn feeder_backoff_spec_lookup_does_not_depend_on_the_directory_size() {
     git(keeper.root.path(), &["commit", "-qm", "specs"]);
     keeper.start("alpha", "big", "demo:ONE", "failure");
     assert_eq!(keeper.view("demo:ONE")["streak"], 1);
+}
+
+/// One repository that gives no answer holds its own project and no other.
+#[test]
+fn feeder_backoff_one_unreadable_repository_holds_only_its_project() {
+    let Some(py) = test_interpreter("feeder_backoff_one_unreadable_repository_holds_only_its_project")
+    else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    let peer = tempfile::tempdir().unwrap();
+    git(peer.path(), &["init", "-qb", "main"]);
+    commit(peer.path(), "empty main");
+    let repos = json!({"demo":keeper.root.path(),"peer":peer.path()});
+    let adapter = py
+        .module("plangraph.keeper.evidence_git")
+        .unwrap()
+        .method("GitAdapter", &[&py.json(&repos).unwrap()])
+        .unwrap();
+    let ctx = keeper.store.borrow().attr("ctx").unwrap();
+    ctx.set("git", &adapter).unwrap();
+    keeper.sql(
+        "INSERT INTO items(key,project,title,description,done_criteria,state,epoch) \
+         VALUES('peer:X','peer','x','work','done','open',0)",
+        &[],
+    );
+    keeper.start("alpha", "p1", "demo:ONE", "failure");
+    keeper.start("outsider", "p2", "peer:X", "failure");
+    keeper.at(3600);
+    git(peer.path(), &["branch", "-m", "main", "moved"]);
+    let view = keeper.inspect_all("router").unwrap();
+    assert_eq!(view["items"]["demo:ONE"]["eligible"], true, "{view}");
+    assert_eq!(view["items"]["peer:X"]["reason"], "feeder_spec_unavailable");
+    assert_eq!(view["items"]["peer:X"]["eligible"], false);
+}
+
+/// The attempt is selected in the database, so no other record is decoded to find it.
+#[test]
+fn feeder_backoff_attempt_lookup_reads_only_its_own_rows() {
+    let Some(py) = test_interpreter("feeder_backoff_attempt_lookup_reads_only_its_own_rows") else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    let payload = json!({"attempt":"other","kind":"feeder_reserved","epoch":1}).to_string();
+    // Another attempt's record that cannot be decoded: reading it would fail the request.
+    keeper.sql(
+        "INSERT INTO events(ts,actor,role,key,type,payload,prev_hash,hash) \
+         VALUES('no time','alpha','worker','demo:TWO','apply_revoked',?,'','')",
+        &[json!(payload)],
+    );
+    let epoch = keeper.claim("demo:ONE", "alpha");
+    let members = [("demo:ONE", epoch)];
+    assert_eq!(keeper.reserve("alpha", "mine", &members)["granted"], true);
+    let granted = keeper.dispatch("alpha", "mine", &members).unwrap();
+    assert_eq!(granted["dispatch"], true, "{granted}");
 }

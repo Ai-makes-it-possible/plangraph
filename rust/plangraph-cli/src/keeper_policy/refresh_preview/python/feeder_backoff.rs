@@ -20,9 +20,6 @@ const VERB: &str = "feeder_backoff";
 /// A frozen ledger kind the replay ignores, so the offline verifier accepts feeder records.
 const LEDGER: &str = "apply_revoked";
 const ROWS: &str = "SELECT e.seq,e.ts,e.actor,e.key,e.type,e.payload FROM events e";
-/// The record types of an unreleased form, which no journal is expected to hold.
-const PRE_RELEASE: &str =
-    "'feeder_reserved','feeder_dispatched','feeder_settled','feeder_stopped','feeder_released'";
 /// Stands for a Python exception left pending, so its class reaches the HTTP handler.
 const RAISED: &str = "feeder_backoff: Python exception pending";
 
@@ -112,7 +109,17 @@ impl<'a, 'py> Caller<'a, 'py> {
 
     /// Feeder records in sequence order; `filter` is a `WHERE` clause with at most one parameter.
     fn rows(&self, filter: &str, param: Option<&str>) -> Result<Vec<Row>> {
-        let types = format!("e.type IN ('{LEDGER}',{PRE_RELEASE})");
+        // An unreleased form used the record kinds as event types; no journal should hold one.
+        let types = [
+            LEDGER,
+            policy::RESERVED,
+            policy::DISPATCHED,
+            policy::SETTLED,
+            policy::STOPPED,
+            policy::RELEASED,
+        ]
+        .map(|kind| format!("'{kind}'"));
+        let types = format!("e.type IN ({})", types.join(","));
         let sql = format!("{ROWS} {filter} AND {types} ORDER BY e.seq");
         let mut rows = Vec::new();
         for row in self.query(&sql, param)? {
@@ -240,14 +247,28 @@ impl<'a, 'py> Caller<'a, 'py> {
                 rows.entry(row.key.clone()).or_default().push(row);
             }
         }
-        let mut items = serde_json::Map::new();
+        let mut found = Vec::new();
         for (key, rows) in rows {
             let Some(item) = self.item(&key)? else {
                 continue;
             };
             let history = History::read(&rows)?;
-            let state = history.state(&self.input(&key, &item)?, self.now as i64);
-            items.insert(key, history.view(&state));
+            found.push((key, item, history));
+        }
+        let asked: Vec<_> = found
+            .iter()
+            .map(|(key, item, _)| (key.as_str(), item))
+            .collect();
+        let inputs = self.inputs(&asked)?;
+        let mut items = serde_json::Map::new();
+        for ((key, _, history), (input, answered)) in found.iter().zip(inputs) {
+            let mut state = history.state(&input, self.now as i64);
+            if !answered {
+                // The packet may have changed, so nothing about the streak can be released.
+                state.refusal = Some("feeder_spec_unavailable");
+                state.next_eligible = None;
+            }
+            items.insert(key.clone(), history.view(&state));
         }
         Ok(Ok(
             json!({"now":policy::iso(self.now as i64),"limits":policy::limits(),"items":items}),

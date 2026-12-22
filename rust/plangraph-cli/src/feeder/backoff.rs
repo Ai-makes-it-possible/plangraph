@@ -1,13 +1,16 @@
 //! The feeder side of the Keeper's per-item start budget: preview, reserve, dispatch and settle.
+use super::adapters::CallError;
 use super::Transport;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const PREFIX: &str = "attempt-";
+const VERB: &str = "feeder_backoff?fmt=json";
 /// Reasons the spawner gives when the host or provider has no room for a start.
 const CAPACITY: [&str; 9] = [
     "host_memory_floor",
@@ -56,7 +59,7 @@ impl Attempt {
 }
 
 fn post(keeper: &dyn Transport, body: Value, end: Option<Instant>) -> Result<Value, String> {
-    keeper.call_before("feeder_backoff?fmt=json", Some(body), end)
+    keeper.call_before(VERB, Some(body), end)
 }
 
 /// The Keeper's read-only projection of every item with feeder history.
@@ -248,40 +251,42 @@ pub(super) fn dispatch(
     status: &str,
     end: Option<Instant>,
     may_own: &mut bool,
-) -> Result<(), String> {
+) -> io::Result<()> {
     let found = saved(state)
         .into_iter()
         .find(|record| record.members == *claims && record.outcome.is_none());
     if found.as_ref().is_some_and(Attempt::may_run) {
         // Never asked twice: the first request keeps its status path.
         *may_own = true;
-        return Err("start budget dispatch was already requested".into());
+        return Err(io::Error::other(
+            "start budget dispatch was already requested",
+        ));
     }
+    let unsent = |reason: String| io::Error::other(super::receipts::NotSent(reason));
     if end.is_some_and(|end| Instant::now() >= end) {
-        return Err("start budget dispatch not sent: the launch cutoff passed".into());
+        return Err(unsent("tick_deadline".into()));
     }
     let Some(mut record) = found else {
         // A record nothing can read rules no writer out.
         *may_own = true;
-        return Err("start budget reservation is missing or unreadable".into());
+        return Err(io::Error::other(
+            "start budget reservation is missing or unreadable",
+        ));
     };
     record.status = Some(status.into());
     record.dispatch = Dispatch::Unanswered;
-    save(state, &record)?;
+    save(state, &record).map_err(io::Error::other)?;
     let digest = Sha256::digest(status.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let reply = post(
-        keeper,
-        json!({"op":"dispatch","attempt":record.attempt,"status":digest,
-               "members":members(claims)}),
-        end,
-    );
+    let body = json!({"op":"dispatch","attempt":record.attempt,"status":digest,
+                      "members":members(claims)});
+    let reply = keeper.send(VERB, Some(body), end);
     let (answer, failure) = match reply {
         Ok(reply) if reply["dispatch"] == true => {
             record.dispatch = Dispatch::Granted;
-            return save(state, &record);
+            return save(state, &record).map_err(io::Error::other);
         }
         Ok(reply) => {
             let answer = match reply["reason"].as_str() {
@@ -292,7 +297,12 @@ pub(super) fn dispatch(
             let failure = format!("start budget dispatch not granted: {}", reply["reason"]);
             (answer, failure)
         }
-        Err(error) => {
+        Err(CallError { sent: false, error }) => {
+            record.dispatch = Dispatch::Unsent;
+            save(state, &record).map_err(io::Error::other)?;
+            return Err(unsent(format!("start budget dispatch not sent: {error}")));
+        }
+        Err(CallError { error, .. }) => {
             // A refusal code is the Keeper's answer; any other failure leaves the request open.
             let answer = if error.starts_with("item_refused:") {
                 Dispatch::Unsent
@@ -304,8 +314,8 @@ pub(super) fn dispatch(
     };
     record.dispatch = answer;
     *may_own = record.may_run();
-    save(state, &record)?;
-    Err(failure)
+    save(state, &record).map_err(io::Error::other)?;
+    Err(io::Error::other(failure))
 }
 
 /// The claims' launch ended without a run: settle it once.

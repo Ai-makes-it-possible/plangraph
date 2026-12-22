@@ -554,9 +554,11 @@ an unreleased form: a request that would read it is refused and names the type.
   streak. The starts of the last hour still count.
 - A reservation without a recorded outcome holds the item as
   `feeder_attempt_unresolved`.
-- The spec packet is read by its three file names, one item at a time. When the
-  reads of one request cannot finish within 5 seconds, the request fails. Nothing
-  is reserved, and the feeder reports the budget as unavailable.
+- The spec packets are read by their three file names, with one
+  `git cat-file --batch-check` per project repository, under one limit of 5 seconds
+  per request. A read of the projection holds the items of a repository that gave
+  no answer as `feeder_spec_unavailable` and answers the other projects. A
+  `reserve`, `release` of a stop or `settle` that needs that repository fails.
 
 `GET /v1/feeder_backoff?fmt=json&project=plangraph` is read-only. It returns the
 limits and, per unfinished item with history, the count, streak, stop identity,
