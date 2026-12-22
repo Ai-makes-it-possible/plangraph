@@ -15,7 +15,7 @@ pub(super) fn words(args: &Object<'_>) -> Result<Vec<String>> {
 }
 
 /// Whether the command is the helper that refreshes a merged default ref.
-fn refreshes(command: &[String]) -> bool {
+pub(super) fn refreshes(command: &[String]) -> bool {
     matches!(command, [.., policy, verb]
         if policy == "keeper-policy" && verb == "refresh-merged-default-ref")
 }

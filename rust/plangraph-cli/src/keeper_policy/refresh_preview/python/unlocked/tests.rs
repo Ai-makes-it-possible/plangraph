@@ -327,11 +327,8 @@ fn a_fetch_that_rewrites_the_branch_drops_the_answers_read_before_it() {
     git(&elsewhere, &["commit", "--allow-empty", "-qm", message]);
     git(&elsewhere, &["push", "-qf", "origin", "main"]);
     let late = git(&elsewhere, &["rev-parse", "HEAD"]);
-    let add = |sha: &str| {
-        json!({"op": "add_evidence", "key": "demo:C", "kind": "commit",
-                                 "ref": {"sha": sha}})
-    };
-    let body = json!({"batch_ref": keeper.batch_ref(), "ops": [add(&dropped), add(&late)]});
+    let ops = [commit_op(&dropped), commit_op(&late)];
+    let body = json!({"batch_ref": keeper.batch_ref(), "ops": ops});
     keeper.calls();
     keeper.under_lock();
     let (status, reply) = keeper.post("router", "apply_ops", &body);
@@ -464,6 +461,57 @@ fn a_later_fetch_drops_the_answer_of_a_reader_that_fetched_itself() {
     let detail = reply["results"][0]["detail"].as_str().unwrap();
     assert!(detail.contains("not an ancestor"), "{reply}");
     assert_eq!(reply["results"][1]["verified"], true, "{reply}");
+}
+
+#[test]
+fn a_decisions_read_that_is_repeated_reads_the_commit_it_first_named() {
+    let Some((py, shims)) =
+        interpreter("a_decisions_read_that_is_repeated_reads_the_commit_it_first_named")
+    else {
+        return;
+    };
+    let keeper = Keeper::start(&py, shims.clone());
+    keeper.ready();
+    let checkout = share_repository(&keeper);
+    let first = git(&checkout, &["rev-parse", "HEAD"]);
+    // Origin's next main withdraws the decision and holds a commit the checkout does not have.
+    let root = keeper.root.path();
+    git(root, &["clone", "-q", "decisions.git", "elsewhere"]);
+    let elsewhere = root.join("elsewhere");
+    let log = elsewhere.join("router/docs/decisions-log.md");
+    let kept: String = fixture::DECISIONS
+        .lines()
+        .filter(|row| !row.contains("D-1000"))
+        .map(|row| format!("{row}\n"))
+        .collect();
+    fs::write(log, kept).unwrap();
+    git(&elsewhere, &["commit", "-qam", "withdraw"]);
+    let late = work_commit(&elsewhere, "late");
+    fs::write(shims.join("gate"), "cat-file").unwrap();
+    let body = json!({"batch_ref": keeper.batch_ref(), "ops": [decision_op(), commit_op(&late)]});
+    let token = keeper.tokens["router"].clone();
+    let url = keeper.url.clone();
+    keeper.calls();
+    let (status, reply) = py.native(|| {
+        let batch = std::thread::spawn(move || post(&url, &token, "apply_ops", &body, None));
+        wait_for(Duration::from_secs(20), "the decisions blob", || {
+            shims.join("waiting").exists()
+        });
+        git(&elsewhere, &["push", "-q", "origin", "main"]);
+        fs::remove_file(shims.join("gate")).unwrap();
+        batch.join().unwrap()
+    });
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["results"][0]["verified"], true, "{reply}");
+    assert_eq!(reply["results"][1]["verified"], true, "{reply}");
+    let calls = keeper.calls();
+    let blobs: Vec<_> = calls
+        .iter()
+        .filter(|call| call.contains("cat-file blob"))
+        .collect();
+    assert!(blobs.len() > 1, "the read was not repeated: {calls:#?}");
+    let named = format!("cat-file blob {first}:");
+    assert!(blobs.iter().all(|call| call.contains(&named)), "{blobs:#?}");
 }
 
 #[test]

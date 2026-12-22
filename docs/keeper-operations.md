@@ -48,7 +48,8 @@ Within one request:
   told is dropped by every fetch.
 - The decisions reader reads its document once for the request, itself, within
   `go_row_read_timeout_s`, at the commit `origin/main` names after its own
-  fetch. The text carries that ref and commit.
+  fetch. The text carries that ref and commit. A read the request has to repeat
+  is of the same commit, whatever has been fetched since.
 - The git adapter's fetch cooldown is unchanged. `commit_exists`, `is_ancestor`
   and `plan_item_commits` of one repository take turns, so one that meets another
   request's fetch waits for it.
@@ -60,7 +61,9 @@ Within one request:
   seconds), is answered `conflict: keeper database is busy` and commits nothing.
   Sending a request that needs as much again gets the same answer: split it (a
   close batch of many items, for one) or raise `claim_preflight_s`. A process a
-  deferred read starts gets at most the time that is left.
+  deferred read starts, with `Popen` too, gets at most the time that is left.
+  The ref-refresh helper gets that limit in its input, so its Git ends with it;
+  the helper may take 5 seconds longer to report.
 - `claim_preflight_s` (30 s) is shorter than `go_row_read_timeout_s` (130 s), so
   a decisions read longer than the former is answered busy.
 - A read after the request committed gives the lock back where it stands; inside

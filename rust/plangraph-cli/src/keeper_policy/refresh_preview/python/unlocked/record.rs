@@ -8,7 +8,7 @@ mod callbacks;
 mod keys;
 
 use super::super::{MethodCall, MethodDef, Object, Python, Raw, Result};
-pub(super) use callbacks::{pinned, read, run};
+pub(super) use callbacks::{pinned, read, run, wait};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -195,8 +195,45 @@ fn keep(
     Ok(())
 }
 
+/// How long past the request's time the ref-refresh helper may take to end its own Git and
+/// report: killing it first would leave that Git running.
+const HELPER_GRACE: f64 = 5.0;
+
+/// The seconds the processes of the request's deferred read have left.
+fn left(id: i64) -> Option<f64> {
+    let deadline = REQUESTS.with(id.abs(), |request| request.deadline);
+    let deadline = deadline.flatten()?;
+    Some(
+        deadline
+            .saturating_duration_since(Instant::now())
+            .as_secs_f64(),
+    )
+}
+
+/// `given` seconds, or `limit` where that is less or nothing is given.
+fn at_most<'py>(py: &'py Python, given: &Object<'py>, limit: f64) -> Result<Object<'py>> {
+    let builtins = py.module("builtins")?;
+    let limit = py.json(&limit)?;
+    if given.value == builtins.attr("None")?.value {
+        return Ok(limit);
+    }
+    builtins.method("min", &[given, &limit])
+}
+
+/// A copy of the keywords of a call, to change.
+fn copied<'py>(py: &'py Python, kwargs: Raw) -> Result<Object<'py>> {
+    let keywords = py.dict()?;
+    if !kwargs.is_null() {
+        unsafe { (py.0.incref)(kwargs) };
+        let given = py.object(kwargs, "keyword arguments")?;
+        keywords.method("update", &[&given])?;
+    }
+    Ok(keywords)
+}
+
 /// Start a process. Within a deferred read it gets no more time than the request has left, and
-/// none is started once that is spent.
+/// none is started once that is spent. The ref-refresh helper starts its Git apart from itself,
+/// so it gets that limit in its input.
 fn bounded<'py>(
     py: &'py Python,
     id: i64,
@@ -204,34 +241,35 @@ fn bounded<'py>(
     args: &Object<'py>,
     kwargs: Raw,
 ) -> Result<Option<Object<'py>>> {
-    let deadline = REQUESTS.with(id.abs(), |request| request.deadline);
-    let Some(deadline) = deadline.flatten() else {
+    let Some(left) = left(id) else {
         return function.forward_keywords(args, kwargs);
     };
-    let left = deadline
-        .saturating_duration_since(Instant::now())
-        .as_secs_f64();
     if left <= 0.0 {
         let kind = py.module("subprocess")?.attr("TimeoutExpired")?;
         let error = kind.call(&[&args.tuple_at(0)?, &py.int(0)?], &[])?;
         py.raise(&error)?;
         return Ok(None);
     }
-    let builtins = py.module("builtins")?;
-    let keywords = py.dict()?;
-    if !kwargs.is_null() {
-        unsafe { (py.0.incref)(kwargs) };
-        let given = py.object(kwargs, "keyword arguments")?;
-        keywords.method("update", &[&given])?;
+    let keywords = copied(py, kwargs)?;
+    let mut limit = left;
+    if keys::refreshes(&keys::words(args)?) {
+        let name = py.text("input")?;
+        let input = keywords.method("get", &[&name])?;
+        let mut request: Value =
+            serde_json::from_str(&py.decode(&input)?).map_err(|_| "invalid ref-refresh input")?;
+        let own = request["timeout"].as_f64().unwrap_or(left);
+        request["timeout"] = own.min(left).into();
+        keywords.method("__setitem__", &[&name, &py.text(&request.to_string())?])?;
+        limit += HELPER_GRACE;
     }
     let name = py.text("timeout")?;
     let given = keywords.method("get", &[&name])?;
-    let mut time = py.json(&left)?;
-    if given.value != builtins.attr("None")?.value {
-        time = builtins.method("min", &[&given, &time])?;
-    }
-    keywords.method("__setitem__", &[&name, &time])?;
-    function.forward_keywords(args, keywords.value)
+    keywords.method("__setitem__", &[&name, &at_most(py, &given, limit)?])?;
+    // The limit is in the keywords now; the waits inside this call keep to them.
+    let deadline = REQUESTS.with(id.abs(), |request| request.deadline.take());
+    let value = function.forward_keywords(args, keywords.value);
+    REQUESTS.with(id.abs(), |request| request.deadline = deadline.flatten());
+    value
 }
 
 /// A fetch of the reader being run: run it once for the request and note it, or end as it did.

@@ -1,6 +1,9 @@
 //! The daemon's server on a disposable database, with a recording `git` and a lock audit.
 use super::super::super::super::daemon::test_support::git;
-use super::super::super::{Object, Python};
+use super::super::super::{
+    batch::{invoke, method},
+    MethodDef, Object, Python, Raw,
+};
 pub(super) use super::child::interpreter;
 use super::client::{agent, answer};
 pub(super) use super::client::{fetches, post};
@@ -69,6 +72,25 @@ pub(super) struct Keeper<'py> {
     _schema: Option<Schema<'py>>,
 }
 
+static DROP: MethodDef = method(c"test_drop_schema", run_drop);
+
+/// Run the teardown statement and hand what it raised, or nothing, to the joining thread.
+unsafe extern "C" fn run_drop(data: Raw, args: Raw) -> Raw {
+    invoke(data, args, |py, data, _| {
+        let execute = data.tuple_at(0)?;
+        let statement = data.tuple_at(1)?;
+        let outcome = data.tuple_at(2)?;
+        let none = py.module("builtins")?.attr("None")?;
+        let arguments = py.arguments(&[&statement])?;
+        let error = match execute.forward_keywords(&arguments, std::ptr::null_mut())? {
+            Some(_) => String::new(),
+            None => py.exception_summary()?,
+        };
+        outcome.method("append", &[&py.text(&error)?])?;
+        Ok(Some(none))
+    })
+}
+
 /// The fixture's schema, dropped over a connection of its own: the Keeper's may be lost.
 pub(super) struct Schema<'py> {
     py: &'py Python,
@@ -99,24 +121,31 @@ impl Drop for Schema<'_> {
                 self.name
             ))?;
             // A host that went away answers nothing, so the client bounds the wait itself.
+            let outcome = py.module("builtins")?.method("list", &[])?;
+            let data = py.arguments(&[&conn.attr("execute")?, &drop, &outcome])?;
             let thread = py.module("threading")?.attr("Thread")?.call(
                 &[],
                 &[
-                    ("target", &conn.attr("execute")?),
-                    ("args", &py.arguments(&[&drop])?),
+                    ("target", &py.scoped_callable(&DROP, &data)?),
                     ("daemon", &yes),
                 ],
             )?;
             thread.method("start", &[])?;
             thread.method("join", &[&py.int(20)?])?;
-            if thread.method("is_alive", &[])?.truth()? {
-                return Err("the teardown did not answer".into());
+            let outcome: Vec<String> = outcome.decode_json()?;
+            match outcome.first().map(String::as_str) {
+                Some("") => {}
+                Some(error) => return Err(error.to_owned()),
+                None => return Err("the teardown did not answer".into()),
             }
             conn.method("close", &[])?;
             Ok::<_, String>(())
         })();
         if let Err(error) = dropped {
-            eprintln!("could not drop the fixture schema: {error}");
+            let message = format!("could not drop the fixture schema: {error}");
+            // A second panic would abort and hide the first failure.
+            assert!(std::thread::panicking(), "{message}");
+            eprintln!("{message}");
         }
     }
 }
@@ -469,4 +498,19 @@ impl Drop for Keeper<'_> {
             .attr("conn")
             .and_then(|conn| conn.method("close", &[]));
     }
+}
+
+#[test]
+fn a_teardown_that_cannot_drop_its_schema_fails() {
+    let Some((py, _)) = interpreter("fixture::a_teardown_that_cannot_drop_its_schema_fails") else {
+        return;
+    };
+    let missing = Schema {
+        py: &py,
+        name: "kl_missing".into(),
+    };
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(missing)));
+    let failure = dropped.expect_err("the teardown accepted a missing schema");
+    let message = failure.downcast_ref::<String>().expect("a message");
+    assert!(message.contains("InvalidSchemaName"), "{message}");
 }

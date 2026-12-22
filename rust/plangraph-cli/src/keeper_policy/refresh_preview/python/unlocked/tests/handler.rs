@@ -7,9 +7,14 @@ use super::super::super::{
 use super::super::record::keywords;
 use super::super::READS;
 use super::fixture::{interpreter, Keeper};
-use super::share_repository;
+use super::{git, share_repository};
 use serde_json::{json, Value};
-use std::{fs, sync::atomic::Ordering};
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
 static VERB: MethodDef = method(c"test_verb_body", verb);
 static LOSE: MethodDef = method(c"test_lose_the_database", lose);
@@ -32,8 +37,9 @@ unsafe extern "C" fn broken(data: Raw, args: Raw, _: Raw) -> Raw {
 
 /// A verb that writes one row in a transaction, then reads with git `reads` times. The body may
 /// commit first (`commit`), open another transaction (`again`), fetch `fetch` outside the lock
-/// before the row, read with the two readers that always fetch (`readers`), or make the read
-/// fail (`fail`). It rolls back as `Store._write` does.
+/// before the row, read with the two readers that always fetch (`readers`) or through the
+/// ref-refresh helper (`refresh`), or make the read fail (`fail`). It rolls back as
+/// `Store._write` does.
 unsafe extern "C" fn verb(data: Raw, args: Raw) -> Raw {
     invoke(data, args, |py, subprocess, args| {
         let conn = args
@@ -67,6 +73,7 @@ unsafe extern "C" fn verb(data: Raw, args: Raw) -> Raw {
         }
         let builtins = py.module("builtins")?;
         let modules = py.module("sys")?.attr("modules")?;
+        let started = subprocess.attr("Popen")?;
         if body["fail"] == true {
             let process = py.scoped_callable(&BROKEN, &modules)?;
             subprocess.set("Popen", &process)?;
@@ -87,17 +94,28 @@ unsafe extern "C" fn verb(data: Raw, args: Raw) -> Raw {
             let asked = [&adapter("git")?, &py.text("demo")?, &key];
             listing.call_preserving_error(&asked, || Ok(()))
         };
+        let refresh = || {
+            let store = args.tuple_at(0)?.attr("server")?.attr("store")?;
+            let git = store.method("_adapter", &[&py.text("git")?])?;
+            let refresh = store.attr("_refresh_merged_default_ref")?;
+            refresh.call_preserving_error(&[&git, &py.text("demo")?], || Ok(()))
+        };
         let mut failed = None;
         for _ in 0..body["reads"].as_u64().unwrap_or(1) {
-            let answer = match body["readers"] == true {
-                true => readers()?,
-                false => read(&command)?,
+            let answer = if body["readers"] == true {
+                readers()?
+            } else if body["refresh"] == true {
+                refresh()?
+            } else {
+                read(&command)?
             };
             if answer.is_none() {
                 failed = Some(py.raised()?);
                 break;
             }
         }
+        // Background threads start processes too, so the broken one does not stay.
+        subprocess.set("Popen", &started)?;
         modules.method("__setitem__", &[&py.text("builtins")?, &builtins])?;
         if conn.attr("in_transaction")?.truth()? {
             let sql = py.text(if failed.is_some() {
@@ -227,6 +245,15 @@ fn rows(keeper: &Keeper<'_>) -> u64 {
     count.decode_json().unwrap()
 }
 
+/// The verb body's own reads since the last look: background threads log their calls too.
+fn versions(keeper: &Keeper<'_>) -> usize {
+    let calls = keeper.calls();
+    calls
+        .iter()
+        .filter(|call| call.starts_with("version\t"))
+        .count()
+}
+
 fn read() -> (u16, Value) {
     (200, json!({"read": true}))
 }
@@ -250,11 +277,11 @@ fn a_request_defers_as_many_reads_as_the_limit_and_no_more() {
     keeper.calls();
     keeper.under_lock();
     assert_eq!(keeper.post("system", "reap", &json!({"reads": 3})), read());
-    assert_eq!(keeper.calls().len(), 3);
+    assert_eq!(versions(&keeper), 3);
     // Three attempts unwound after the write; only the last one's row is kept.
     assert_eq!(rows(&keeper), 1);
     assert_eq!(keeper.post("system", "reap", &json!({"reads": 4})), busy());
-    assert_eq!(keeper.calls().len(), 3);
+    assert_eq!(versions(&keeper), 3);
     assert_eq!(rows(&keeper), 1);
     assert_eq!(keeper.under_lock(), Vec::<String>::new());
 }
@@ -303,6 +330,74 @@ fn a_process_of_a_reader_ends_with_the_time_of_the_request() {
 }
 
 #[test]
+fn a_slow_credential_lookup_ends_with_the_time_of_the_request() {
+    let Some((py, shims)) =
+        interpreter("handler::a_slow_credential_lookup_ends_with_the_time_of_the_request")
+    else {
+        return;
+    };
+    let keeper = Keeper::configured_recorded(&py, shims.clone(), &json!({"claim_preflight_s": 4}));
+    keeper.ready();
+    // The decisions reader starts the lookup with `Popen` and gives it 10 seconds.
+    fs::write(shims.join("delay-config"), "30").unwrap();
+    keeper.calls();
+    let started = Instant::now();
+    let answer = keeper.post("router", "apply_ops", &keeper.close_batch());
+    let took = started.elapsed();
+    assert_eq!(answer, busy());
+    assert!(took < Duration::from_secs(10), "the request took {took:?}");
+    let calls = keeper.calls();
+    assert!(
+        calls.iter().any(|call| call.starts_with("config\t")),
+        "{calls:#?}"
+    );
+}
+
+/// The command lines of the processes now running the recording `git` with `subcommand`.
+fn running(shims: &Path, subcommand: &str) -> Vec<String> {
+    let git = shims.join("git").display().to_string();
+    let lines = fs::read_dir("/proc").unwrap().filter_map(|entry| {
+        let line = fs::read(entry.ok()?.path().join("cmdline")).ok()?;
+        Some(String::from_utf8_lossy(&line).replace('\0', " "))
+    });
+    lines
+        .filter(|line| line.contains(&git) && line.contains(subcommand))
+        .collect()
+}
+
+#[test]
+fn a_slow_ref_refresh_ends_with_its_git() {
+    let Some((py, shims)) = interpreter("handler::a_slow_ref_refresh_ends_with_its_git") else {
+        return;
+    };
+    let keeper = Keeper::configured_recorded(&py, shims.clone(), &json!({"claim_preflight_s": 4}));
+    keeper.ready();
+    replace_verb(&keeper);
+    // Origin moves on, so a fetch that lived would move the tracking branch.
+    let root = keeper.root.path();
+    git(root, &["clone", "-q", "code.git", "elsewhere"]);
+    let elsewhere = root.join("elsewhere");
+    git(&elsewhere, &["commit", "--allow-empty", "-qm", "later"]);
+    git(&elsewhere, &["push", "-q", "origin", "main"]);
+    let tracking = || {
+        git(
+            &root.join("code"),
+            &["rev-parse", "refs/remotes/origin/main"],
+        )
+    };
+    let before = tracking();
+    fs::write(shims.join("delay-fetch"), "20").unwrap();
+    keeper.calls();
+    let answer = keeper.post("system", "reap", &json!({"refresh": true}));
+    assert_eq!(answer, busy());
+    assert_eq!(running(&shims, "fetch"), Vec::<String>::new());
+    let calls = keeper.calls();
+    assert_eq!(super::fixture::fetches(&calls), 1, "{calls:#?}");
+    assert!(!calls.contains(&"slept\tfetch".to_owned()), "{calls:#?}");
+    assert_eq!(tracking(), before);
+}
+
+#[test]
 fn a_fetch_outside_the_lock_is_not_run_again_by_a_repeat() {
     let Some((py, shims)) =
         interpreter("handler::a_fetch_outside_the_lock_is_not_run_again_by_a_repeat")
@@ -318,7 +413,8 @@ fn a_fetch_outside_the_lock_is_not_run_again_by_a_repeat() {
     assert_eq!(keeper.post("system", "reap", &body), read());
     let calls = keeper.calls();
     assert_eq!(super::fixture::fetches(&calls), 1, "{calls:#?}");
-    assert_eq!(calls.len(), 3, "{calls:#?}");
+    let versions = calls.iter().filter(|call| call.starts_with("version\t"));
+    assert_eq!(versions.count(), 2, "{calls:#?}");
 }
 
 #[test]
@@ -356,14 +452,14 @@ fn a_read_after_a_commit_gives_the_lock_back_or_is_asked_to_retry() {
     keeper.under_lock();
     let commit = json!({"commit": true});
     assert_eq!(keeper.post("system", "reap", &commit), read());
-    assert_eq!(keeper.calls().len(), 1);
+    assert_eq!(versions(&keeper), 1);
     // A repeat after the commit would have written a second row.
     assert_eq!(rows(&keeper), 1);
     assert_eq!(keeper.under_lock(), Vec::<String>::new());
     // A transaction opened after the commit cannot wait for a read without the lock.
     let again = json!({"commit": true, "again": true});
     assert_eq!(keeper.post("system", "reap", &again), busy());
-    assert_eq!(keeper.calls(), Vec::<String>::new());
+    assert_eq!(versions(&keeper), 0);
     assert_eq!(rows(&keeper), 2);
 }
 

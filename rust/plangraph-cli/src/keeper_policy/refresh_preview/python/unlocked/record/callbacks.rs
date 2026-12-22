@@ -1,7 +1,7 @@
 //! `subprocess.run` and the recorded readers as the Keeper calls them.
 use super::super::super::{batch::invoke, Object, Python, Raw, Result};
 use super::keys::{identity, reads, words};
-use super::{answer, bounded, fetch_once, DECISIONS, GIT, RUN};
+use super::{answer, at_most, bounded, copied, fetch_once, left, Context, DECISIONS, GIT, RUN};
 use std::ptr;
 
 /// Borrow the keyword dictionary of a callback, if it got one.
@@ -17,13 +17,15 @@ fn raw(kwargs: Option<&Object<'_>>) -> Raw {
     kwargs.map_or(ptr::null_mut(), |kwargs| kwargs.value)
 }
 
-/// The command with the decisions blob named by the commit `origin/main` holds now, its
-/// keywords with the time that is left, and that commit; `None` for every other command.
+/// The command with the decisions blob named by a commit of `origin/main`, its keywords with
+/// the time that is left, and that commit; `None` for every other command. A request names the
+/// commit of a repository once: a read it repeats is of the same one.
 fn pin<'py>(
     py: &'py Python,
     start: &impl Fn(&Object<'py>, Raw) -> Result<Option<Object<'py>>>,
     args: &Object<'py>,
     kwargs: Option<&Object<'py>>,
+    context: Option<&Context<'py>>,
 ) -> Result<Option<Option<Pinned<'py>>>> {
     let command = words(args)?;
     let parts: Vec<&str> = command.iter().map(String::as_str).collect();
@@ -33,20 +35,35 @@ fn pin<'py>(
     let Some(path) = blob.strip_prefix("origin/main:") else {
         return Ok(None);
     };
-    let name = [
-        git,
-        "-C",
-        repository,
-        "rev-parse",
-        "--verify",
-        "origin/main^{commit}",
-    ];
-    let name = py.arguments(&[&py.json(&name)?])?;
-    let Some(named) = start(&name, raw(kwargs))? else {
-        return Ok(Some(None));
+    let builtins = py.module("builtins")?;
+    let none = builtins.attr("None")?;
+    let kept = py.text(&format!("commit {repository}"))?;
+    let recorded = match context {
+        Some(context) => context.outcomes.method("get", &[&kept])?,
+        None => builtins.attr("None")?,
     };
-    let text = named.attr("stdout")?.method("decode", &[])?;
-    let commit = text.method("strip", &[])?;
+    let commit = if recorded.value != none.value {
+        recorded
+    } else {
+        let name = [
+            git,
+            "-C",
+            repository,
+            "rev-parse",
+            "--verify",
+            "origin/main^{commit}",
+        ];
+        let name = py.arguments(&[&py.json(&name)?])?;
+        let Some(named) = start(&name, raw(kwargs))? else {
+            return Ok(Some(None));
+        };
+        let text = named.attr("stdout")?.method("decode", &[])?;
+        let commit = text.method("strip", &[])?;
+        if let Some(context) = context {
+            context.outcomes.method("__setitem__", &[&kept, &commit])?;
+        }
+        commit
+    };
     let blob = format!("{}:{path}", py.decode(&commit)?);
     let pinned = [git, "-C", repository, "cat-file", "blob", &blob];
     let keywords = match kwargs {
@@ -83,7 +100,7 @@ pub(in super::super) unsafe extern "C" fn run(data: Raw, args: Raw, kwargs: Raw)
         let commits = shared.tuple_at(2)?.method("get", &[])?;
         if commits.value != none.value {
             // Inside the decisions reader: it reads the blob of the commit it reports.
-            match pin(py, &start, &args, kwargs.as_ref())? {
+            match pin(py, &start, &args, kwargs.as_ref(), context.as_ref())? {
                 Some(Some((pinned, keywords, commit))) => {
                     commits.method("append", &[&commit])?;
                     return start(&pinned, keywords.value);
@@ -112,6 +129,37 @@ pub(in super::super) unsafe extern "C" fn run(data: Raw, args: Raw, kwargs: Raw)
         let identity = identity(py, RUN, &args, kwargs.as_ref())?;
         let asked = (&function, &args, kwargs.as_ref());
         answer(py, &shared, &context, (RUN, &identity, false), asked)
+    })
+}
+
+/// `Popen.wait` and `Popen.communicate`, for a process a reader starts without `subprocess.run`.
+pub(in super::super) unsafe extern "C" fn wait(data: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(data, args, |py, data, args| {
+        let shared = data.tuple_at(0)?;
+        let function = data.tuple_at(1)?;
+        let context = py.context(&shared.tuple_at(0)?)?;
+        let Some(left) = context.and_then(|context| left(context.id)) else {
+            return function.forward_keywords(&args, kwargs);
+        };
+        // Where the time stands in the positional arguments.
+        let position: i64 = data.tuple_at(2)?.decode_json()?;
+        let builtins = py.module("builtins")?;
+        let keywords = copied(py, kwargs)?;
+        let name = py.text("timeout")?;
+        let count: i64 = builtins.method("len", &[&args])?.decode_json()?;
+        let mut call = args.owned();
+        let given = if count > position {
+            let index = py.int(position as libc::c_long)?;
+            let before = builtins.method("slice", &[&index])?;
+            call = args.method("__getitem__", &[&before])?;
+            args.tuple_at(position as isize)?
+        } else {
+            keywords.method("get", &[&name])?
+        };
+        // A process that was just killed still needs a moment to be collected.
+        let time = at_most(py, &given, left.max(0.5))?;
+        keywords.method("__setitem__", &[&name, &time])?;
+        function.forward_keywords(&call, keywords.value)
     })
 }
 
