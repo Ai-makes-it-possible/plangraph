@@ -117,7 +117,7 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
     if let Some(host) = host {
         if sources::non_writer_host(home, host, &policy)? {
             return Ok(json!({"decision":"excluded","reason":"non_writer_host",
-                             "host":host,"refusals":[]}));
+                             "host":canonical_host(host, &policy),"refusals":[]}));
         }
     }
     let keeper = Keeper { env };
@@ -196,9 +196,7 @@ fn decide(
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
-    if let Some(canonical) = policy.host_aliases.get(&facts.host.to_ascii_lowercase()) {
-        facts.host.clone_from(canonical);
-    }
+    facts.host = canonical_host(&facts.host, &policy);
     let kill_switch_ignored = o.dry && facts.kill_switch;
     if o.dry {
         facts.kill_switch = false;

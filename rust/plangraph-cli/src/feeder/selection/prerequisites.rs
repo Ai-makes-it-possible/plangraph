@@ -39,7 +39,7 @@ impl<'a> Prerequisites<'a> {
         let key = &item["key"];
         let park = |input: &Value, owner: &Value, reason: &str| json!({"item_key":key,"input_id":input,"owner":owner,"reason":reason});
         let authority = || park(key, &Value::Null, "prerequisite_authority_missing");
-        if item["state"] == "parked" || item["exit_class"] == "needs_input" {
+        if keeper_parked(item) {
             return vec![park(key, &item["owner"], "keeper_parked")];
         }
         let mut blocked = Vec::new();
@@ -130,13 +130,19 @@ impl<'a> Prerequisites<'a> {
                 .split_once(':')
                 .is_some_and(|(scope, _)| scope == project)
                 && !ready_keys.contains(*key)
-                && matches!(row["state"].as_str(), Some("open" | "parked"))
+                && (row["state"] == "open" || keeper_parked(row))
             {
                 parked.extend(self.parked(row));
             }
         }
         parked
     }
+}
+
+/// Recognize authoritative parked states and older explicit hold markers.
+fn keeper_parked(row: &Value) -> bool {
+    matches!(row["state"].as_str(), Some("parked" | "needs_input"))
+        || row["exit_class"] == "needs_input"
 }
 
 /// Test whether the authoritative record has a usable identifier.
@@ -177,4 +183,19 @@ fn prepare_ready_parks_owner_input_and_open_dependency() {
     let parked = super::prepare_prerequisites(&mut ready, &snapshot, "demo").unwrap();
     assert_eq!(parked[0]["reason"], "prerequisite_authority_missing");
     assert!(parked[0]["owner"].is_null());
+}
+
+/// Keeper keeps needs-input items out of ready, so the feeder must report them from snapshot.
+#[test]
+fn needs_input_from_snapshot_is_still_reported_as_parked() {
+    let mut ready = json!({"items":[{"key":"demo:FREE","state":"open"}]});
+    let snapshot = json!({"items":[{"key":"demo:FREE","state":"open"},
+        {"key":"demo:WAIT","state":"needs_input","owner":"fixture-owner"}]});
+    let parked = super::prepare_prerequisites(&mut ready, &snapshot, "demo").unwrap();
+    assert_eq!(ready["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        parked,
+        vec![json!({"item_key":"demo:WAIT",
+        "input_id":"demo:WAIT","owner":"fixture-owner","reason":"keeper_parked"})]
+    );
 }

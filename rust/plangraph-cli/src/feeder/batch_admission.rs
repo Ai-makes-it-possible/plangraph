@@ -202,7 +202,7 @@ mod tests {
 
     /// A fix roster still needs verified prerequisite inputs before placement.
     #[test]
-    fn explicit_and_live_admission_refuse_a_parked_roster_member() {
+    fn roster_classifier_requires_confirmed_owner_input() {
         let card = json!({"item_keys":["demo:A"],"batch_reason":"fix-round:owner-input"});
         assert!(check(&card, |_| unreachable!("fix rounds are size-exempt")).is_ok());
         let keys = roster(&card).unwrap();

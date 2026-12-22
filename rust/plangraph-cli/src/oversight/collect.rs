@@ -1,7 +1,9 @@
 use super::config::valid_id;
 use super::finding::{one_line, Finding, Severity, Signal};
 use super::inbox::{read_json, write_json, Reading, Store};
-use pg_worker_core::host_command::{output, output_before, ssh, wsl_exec};
+use pg_worker_core::host_command::{
+    capture_with_environment_until, child_stdin, output, output_before, ssh, wsl_exec,
+};
 use pg_worker_core::hosts::HostRegistry;
 use std::path::Path;
 use std::process::Command;
@@ -18,6 +20,7 @@ pub(super) struct Target {
 pub(super) struct RemoteInbox {
     pub line: String,
     pub findings: Vec<Finding>,
+    pub comparison: Option<serde_json::Value>,
 }
 
 /// Resolve remote inbox targets from the registry in the command's config directory.
@@ -88,6 +91,7 @@ pub(super) fn collect(
                 let report = RemoteInbox {
                     line: format!("RUNNER STALE {} unknown", target.id),
                     findings,
+                    comparison: None,
                 };
                 (report, Some(error))
             }
@@ -107,7 +111,12 @@ pub(super) fn collect(
 }
 
 /// Display missing or stale feeder comparisons even when a remote runner has no finding.
-pub(super) fn feeder_coverage(config: &Path, reports: &[RemoteInbox], now: i64) -> Vec<String> {
+pub(super) fn feeder_coverage(
+    config: &Path,
+    reports: &[RemoteInbox],
+    local: Option<&serde_json::Value>,
+    now: i64,
+) -> Vec<String> {
     let Ok(registry) = HostRegistry::load(&config.join("hosts.json")) else {
         return vec!["FEEDER-SHADOW coverage unavailable: host inventory unreadable".into()];
     };
@@ -115,23 +124,20 @@ pub(super) fn feeder_coverage(config: &Path, reports: &[RemoteInbox], now: i64) 
         .hosts
         .iter()
         .filter(|host| {
-            host.id != registry.self_host
-                && !host.inventory_only()
-                && host.roles.contains(&pg_worker_core::hosts::Role::Implement)
+            !host.inventory_only() && host.roles.contains(&pg_worker_core::hosts::Role::Implement)
         })
         .map(|host| {
-            let evidence = reports
-                .iter()
-                .find(|row| {
-                    row.line.split_whitespace().nth(2) == Some(host.id.as_str())
-                        && row.line.starts_with("RUNNER OK")
-                })
-                .and_then(|row| {
-                    row.findings
-                        .iter()
-                        .find(|finding| finding.check == "feeder.shadow")
-                })
-                .map(|finding| &finding.evidence);
+            let evidence = if host.id == registry.self_host().id {
+                local
+            } else {
+                reports
+                    .iter()
+                    .find(|row| {
+                        row.line.starts_with("RUNNER OK")
+                            && row.line.split_whitespace().nth(2) == Some(host.id.as_str())
+                    })
+                    .and_then(|row| row.comparison.as_ref())
+            };
             if let Some(evidence) = evidence.filter(|data| {
                 data["latest_at"].as_i64().is_some_and(|at| {
                     (now.saturating_sub(crate::feeder::shadow::WINDOW_SECONDS)..=now).contains(&at)
@@ -289,8 +295,12 @@ fn parse_remote(text: &str, host: &str, role: &str) -> Result<RemoteInbox, Strin
     {
         return Err("remote runner age is invalid".into());
     }
+    let (rows, comparison) = body
+        .rsplit_once("\nFEEDER-SHADOW ")
+        .map_or((body, None), |(rows, evidence)| (rows, Some(evidence)));
     let findings: Vec<Finding> =
-        serde_json::from_str(body).map_err(|_| "invalid remote inbox rows")?;
+        serde_json::from_str(rows).map_err(|_| "invalid remote inbox rows")?;
+    let comparison = comparison.and_then(|data| serde_json::from_str(data).ok());
     if findings
         .iter()
         .any(|row| row.schema != 1 || !valid_id(&row.id) || !row.to.iter().any(|to| to == role))
@@ -300,14 +310,37 @@ fn parse_remote(text: &str, host: &str, role: &str) -> Result<RemoteInbox, Strin
     Ok(RemoteInbox {
         line: format!("RUNNER {state} {host} {age}"),
         findings,
+        comparison,
     })
 }
 
 /// Read a remote role inbox over the registered SSH route.
 pub(super) fn remote(target: &Target, role: &str) -> Result<String, String> {
+    remote_before(target, role, None)
+}
+
+/// Request coverage alongside findings, preserving old inbox readers on mixed releases.
+pub(super) fn remote_with_coverage(target: &Target, role: &str) -> Result<String, String> {
+    let deadline = Instant::now() + REMOTE_TIMEOUT;
+    let mut command = remote_command(target)?;
+    command.args(["inbox", "--role", role, "--json", "--coverage"]);
+    child_stdin(&mut command, None);
+    let result = capture_with_environment_until(&mut command, deadline)
+        .map_err(|error| format!("remote inbox unavailable: {error}"))?;
+    if result.status.success() {
+        String::from_utf8(result.stdout).map_err(|_| "remote inbox is not UTF-8".into())
+    } else if String::from_utf8_lossy(&result.stderr).contains("usage: plangraph oversight") {
+        remote_before(target, role, Some(deadline))
+    } else {
+        Err(format!("remote inbox unavailable: {}", result.status))
+    }
+}
+
+/// Bound the ordinary inbox read by the collection deadline when retrying an old release.
+fn remote_before(target: &Target, role: &str, deadline: Option<Instant>) -> Result<String, String> {
     let mut command = remote_command(target)?;
     command.args(["inbox", "--role", role, "--json"]);
-    let bytes = output(&mut command, REMOTE_TIMEOUT)
+    let bytes = output_before(&mut command, REMOTE_TIMEOUT, deadline)
         .map_err(|e| format!("remote inbox unavailable: {e}"))?;
     String::from_utf8(bytes).map_err(|_| "remote inbox is not UTF-8".into())
 }

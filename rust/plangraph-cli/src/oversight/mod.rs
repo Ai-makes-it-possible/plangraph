@@ -42,7 +42,7 @@ pub use release::host_profile_observation;
 pub(crate) use release::process_reader_observation;
 pub(crate) use release::{release_failure, release_recovered};
 
-const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check";
+const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check";
 
 /// Runs the oversight command with the CLI's effective environment.
 pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 {
@@ -145,17 +145,32 @@ fn command(
             let role = options(
                 args,
                 &["--role", "--hosts"],
-                &["--json", "--open", "--actionable"],
+                &["--json", "--open", "--actionable", "--coverage"],
             )?;
             let target = role.get("--role").copied().unwrap_or("overseer");
-            println!("{}", runner_line(&store, clock, host));
+            let line = runner_line(&store, clock, host);
+            let all_hosts = role.get("--hosts") == Some(&"all");
+            let show_coverage = all_hosts && !role.contains_key("--json") && target == "overseer";
+            let export_coverage = role.contains_key("--coverage");
+            if export_coverage && (all_hosts || !role.contains_key("--json")) {
+                return Err(USAGE.into());
+            }
+            let local_coverage = (show_coverage || export_coverage)
+                .then(|| runner::feeder_comparison(&store))
+                .flatten()
+                .filter(|_| line.starts_with("RUNNER OK"));
+            println!("{line}");
             let remote = match role.get("--hosts").copied() {
                 Some("all") => collect::collect(
                     &store,
                     target,
                     clock.now(),
                     &collect::targets(&config_dir)?,
-                    collect::remote,
+                    if show_coverage {
+                        collect::remote_with_coverage
+                    } else {
+                        collect::remote
+                    },
                 )?,
                 None => Vec::new(),
                 _ => return Err(USAGE.into()),
@@ -163,11 +178,13 @@ fn command(
             for report in &remote {
                 println!("{}", report.line);
             }
-            if role.get("--hosts") == Some(&"all")
-                && !role.contains_key("--json")
-                && target == "overseer"
-            {
-                for line in collect::feeder_coverage(&config_dir, &remote, clock.now()) {
+            if show_coverage {
+                for line in collect::feeder_coverage(
+                    &config_dir,
+                    &remote,
+                    local_coverage.as_ref(),
+                    clock.now(),
+                ) {
                     println!("{line}");
                 }
             }
@@ -189,6 +206,9 @@ fn command(
                     "{}",
                     serde_json::to_string(&rows).map_err(|e| e.to_string())?
                 );
+                if let Some(evidence) = local_coverage.filter(|_| export_coverage) {
+                    println!("FEEDER-SHADOW {evidence}");
+                }
             } else {
                 for row in rows {
                     println!("{}", inbox_line(row, clock.now()));

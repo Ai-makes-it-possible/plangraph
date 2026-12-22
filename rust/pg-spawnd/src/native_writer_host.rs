@@ -680,6 +680,16 @@ impl Driver for Host {
         self.git(&["status", "--porcelain", "--untracked-files=no"])
             .map(|status| !status.is_empty())
     }
+    /// Require a clean index, tracked worktree and untracked source for a blocked reply.
+    fn clean_source(&mut self) -> Result<bool, String> {
+        self.git(&[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ])
+        .map(|status| status.is_empty())
+    }
     /// Pin the commit even if the intake command is unavailable.
     fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
         let reference = format!("refs/plangraph/alpha-outbox/{head}");
@@ -940,3 +950,7 @@ mod slices;
 #[path = "native_writer_check_host.rs"]
 mod check_host;
 use check_host::transported_receipt;
+
+#[cfg(test)]
+#[path = "native_writer_blocked_tests.rs"]
+mod blocked_tests;

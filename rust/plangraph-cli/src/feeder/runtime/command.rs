@@ -81,12 +81,12 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
         .is_none_or(|host| host.trim().is_empty())
     {
         // Registry lookup is best-effort here so it cannot replace the tick's original error.
-        let host = sources::host_override(env).map(str::to_owned).or_else(|| {
-            sources::registry_policy(home, &mut Policy::default())
-                .ok()
-                .flatten()
-        });
-        row["host"] = json!(host.as_deref().unwrap_or("unknown"));
+        let mut policy = Policy::default();
+        let local = sources::registry_policy(home, &mut policy).ok().flatten();
+        let host = sources::host_override(env)
+            .or(local.as_deref())
+            .map_or_else(|| "unknown".into(), |host| canonical_host(host, &policy));
+        row["host"] = json!(host);
     }
     row["at"] = json!(chrono::Utc::now().to_rfc3339());
     row["dry_run"] = json!(o.dry);

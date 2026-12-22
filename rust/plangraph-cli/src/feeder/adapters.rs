@@ -480,9 +480,6 @@ impl<T: Transport> Adapters<'_, T> {
         if card["item_keys"].is_array() {
             run["item_keys"] = card["item_keys"].clone();
         }
-        // Bind the first execution attempt to the receipt that actually acquired this run.
-        run["feeder_exec"] = json!({"workflow_id":"plangraph-feeder","run_id":run["run_id"],
-            "attempt":1,"tier":card["run_kind"]});
         if receipts::write_admission(&dir.path().join("receipt.json"), &run, claims).is_err() {
             run["feeder_warning"] = json!("receipt persistence failed; claim retained");
         }

@@ -1,1 +1,1 @@
-Show unresolved Keeper prerequisites before feeder dispatch and settle verified blocked writer replies through Keeper park. Deploy the feeder and native writer binaries together. Owner-data enforcement needs the reviewed Keeper prerequisite producer.
+Show unresolved Keeper prerequisites before dispatch and record verified blocked writer replies without retrying the turn. Keep durable parking with the owner pending a Keeper settlement contract. Deploy the updated feeder and writer binaries.

@@ -218,7 +218,8 @@ Review prompts quote both files as writer evidence and mark absent artifacts as
 missing.
 
 A feeder-owned writer can [report a structured block](feeder-decision-evidence.md#parked-work)
-from a clean admitted head. The supervisor ends the turn without retrying it.
+from a clean admitted head. The supervisor records `blocked_no_diff` and ends
+the turn without retrying it. A reopened writer starts with a fresh outcome.
 
 When a writer turn reports DONE for its exact HEAD, the native host calls
 `plangraph slices define` with the status artifact, head and keys previously

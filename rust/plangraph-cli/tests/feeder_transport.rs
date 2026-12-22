@@ -85,7 +85,7 @@ fn feeder_unit_keeps_asynchronous_children_after_oneshot_exit() {
     assert!(unit.contains("feed --once"));
 }
 
-/// The scheduled shadow and its approved live cutover name their distinct commands.
+/// The scheduled shadow and rollout guide enforce the same dry-only command rule.
 #[test]
 fn scheduled_shadow_has_a_documented_live_cutover() {
     let service = include_str!("../../../deploy/systemd/pg-feeder.service");
@@ -99,11 +99,11 @@ fn scheduled_shadow_has_a_documented_live_cutover() {
     assert!(service
         .lines()
         .any(|line| line == "After=network-online.target"));
-    assert!(guide.contains("## Switching a feeder from shadow to live"));
-    assert!(
-        guide.contains("ExecStart=\nExecStart=%h/.local/bin/plangraph feed --once --live-facts")
-    );
-    assert!(guide.contains("After a healthy readback and rollout approval"));
+    assert!(guide.contains("## Feeder dry-only hold"));
+    assert!(guide.contains("plangraph feed --once --dry-run --record-shadow --live-facts"));
+    assert!(guide.contains("production_dry_only"));
+    assert!(guide.contains("Enabling live launch requires a separate approved release."));
+    assert!(!guide.contains("ExecStart=%h/.local/bin/plangraph feed --once --live-facts"));
 }
 
 #[test]

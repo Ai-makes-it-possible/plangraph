@@ -1,7 +1,7 @@
 # Rust host tools: disk hygiene
 
-See [feeder decision evidence](feeder-decision-evidence.md) for the feeder's
-all-host placement readback and the attended shadow comparison.
+See the [feeder placement report](feeder-decision-evidence.md#placement-report)
+and [attended shadow comparison](operations/oversight-inbox.md#feeder-shadow).
 
 The disk hygiene integration tests use temporary cleanup roots, a fixture process
 reader, and bounded subprocesses. The Cargo fixture signals readiness after

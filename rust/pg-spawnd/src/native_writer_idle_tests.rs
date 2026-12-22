@@ -3,44 +3,50 @@ use super::*;
 
 /// Only a clean, run-bound no-diff reply ends the writer without a resume.
 #[test]
-fn blocked_no_diff_parks_without_fix_round() {
-    for (dirty, item, stops) in [
-        (false, "demo:A", true),
-        (true, "demo:A", false),
-        (false, "demo:OTHER", false),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let status = dir.path().join("status.txt");
-        let reply = json!({"schema_version":1,"result":"BLOCKED","run_id":"run-fixture",
-            "base_sha":"base","head_sha":"base","items":[{"item_key":item,
-                "owner":"fixture-owner","input_id":"owner-data"}]});
+fn blocked_no_diff_ends_without_fix_round() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let status = root.join("status.txt");
+    let reply = json!({"schema_version":1,"result":"BLOCKED","run_id":"run-fixture",
+        "base_sha":"base","head_sha":"base","items":[{"item_key":"demo:A",
+            "owner":"fixture-owner","input_id":"owner-data"}]});
+    let mut driver = Fake {
+        uncommitted_turns: 1,
+        head_script: vec!["base"],
+        statuses: vec![Box::leak(reply.to_string().into_boxed_str())],
+        blocked_root: Some(root),
+        ..fake()
+    };
+    let record = run(
+        &mut driver,
+        json!({"run_id":"run-fixture","item_key":"demo:A",
+            "writer_status_path":status,
+            "push_ref":"refs/heads/lane/feeder-fixture"}),
+        "brief",
+    );
+    assert_eq!(record["exit_code"], 7, "{record}");
+    assert_eq!(record["terminal_outcome"], "blocked_no_diff", "{record}");
+    assert_eq!(record["blocked_inputs"][0], reply["items"][0]);
+    assert_eq!(driver.calls, [None]);
+    assert!(driver.reviews.is_empty());
+    assert!(driver.prompts[0].contains("result BLOCKED, run_id run-fixture"));
+    assert!(driver.prompts[0].contains(status.to_str().unwrap()));
+
+    for fields in [super::SAVED_REOPEN_FIELDS, super::RESUME_REOPEN_FIELDS] {
+        let mut reopened = record.clone();
+        super::clear_ended(&mut reopened, fields);
         let mut driver = Fake {
-            uncommitted_turns: if stops { 1 } else { 0 },
-            head_script: if stops {
-                vec!["base"]
-            } else {
-                vec!["base", "base", "final-head"]
-            },
-            statuses: vec![Box::leak(reply.to_string().into_boxed_str())],
-            blocked_root: Some(dir.path().canonicalize().unwrap()),
-            blocked_source_dirty: dirty,
+            uncommitted_turns: 10,
+            head_script: vec!["base"],
             ..fake()
         };
-        let record = run(
-            &mut driver,
-            json!({"run_id":"run-fixture","item_key":"demo:A",
-            "writer_status_path":status}),
-            "brief",
+        let result = run_resume(&mut driver, reopened, "same-session", "continue");
+        assert!(
+            result["reason"].as_str().unwrap().starts_with("no_commit"),
+            "{result}"
         );
-        if stops {
-            assert_eq!(record["exit_code"], 7, "{record}");
-            assert_eq!(record["terminal_outcome"], "blocked_no_diff", "{record}");
-            assert_eq!(record["blocked_inputs"][0], reply["items"][0]);
-            assert_eq!(driver.calls, [None]);
-            assert!(driver.reviews.is_empty());
-        } else {
-            assert!(record["terminal_outcome"].is_null(), "{record}");
-            assert_eq!(driver.calls.len(), 2);
+        for field in ["terminal_outcome", "blocked_inputs"] {
+            assert!(result.get(field).is_none(), "{result}");
         }
     }
 }

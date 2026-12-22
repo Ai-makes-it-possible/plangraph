@@ -228,13 +228,6 @@ pub(super) fn runs(
         read_only,
         &Keeper { env },
     )?;
-    // A terminal writer whose park is still unverified holds item scope but no writer place.
-    data["runs"].as_array_mut().expect("decoded runs").extend(
-        receipts
-            .iter()
-            .filter(|receipt| receipt["park_pending"] == true)
-            .cloned(),
-    );
     check_source()?;
     let snapshot = Keeper { env }.call("snapshot?fmt=json", None)?;
     let runs = decode_runs(&data, ready, &snapshot, &receipts)?;

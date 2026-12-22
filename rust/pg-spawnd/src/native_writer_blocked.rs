@@ -6,14 +6,13 @@ use std::{collections::BTreeSet, io::Read, path::Path, time::SystemTime};
 
 /// Tell feeder writers how to report an authoritative input block under this run identity.
 pub(super) fn prompt<'a>(record: &Value, base: &str, text: &'a str) -> std::borrow::Cow<'a, str> {
-    let lane = record["push_ref"].as_str().unwrap_or_default();
     let (Some(id), Some(status)) = (
         record["run_id"].as_str(),
         record["writer_status_path"].as_str(),
     ) else {
         return text.into();
     };
-    if !lane.starts_with("refs/heads/lane/feeder-") {
+    if !feeder_lane(record) {
         return text.into();
     }
     format!(
@@ -35,21 +34,46 @@ struct Reply {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Input {
+pub(crate) struct Input {
     item_key: String,
     owner: String,
     input_id: String,
 }
 
-/// Trust only a newly written reply for the current run, session, and clean admitted head.
-pub(super) fn reply(
+/// Only the reserved feeder lane carries the structured block protocol.
+fn feeder_lane(record: &Value) -> bool {
+    record["push_ref"]
+        .as_str()
+        .is_some_and(|lane| lane.starts_with("refs/heads/lane/feeder-"))
+}
+
+/// Trust a valid artifact only if Git confirms clean source at the admitted head.
+pub(crate) fn reply(
     driver: &mut impl Driver,
     record: &Value,
     session: &str,
     base: &str,
     head: &str,
+) -> Result<Option<Vec<Input>>, String> {
+    let Some(inputs) = driver
+        .blocked_artifact_root(record)
+        .and_then(|root| read_reply(record, session, root, base, head))
+    else {
+        return Ok(None);
+    };
+    Ok((driver.clean_source()? && driver.head()? == head).then_some(inputs))
+}
+
+/// Trust only a newly written reply for the current run, session, and clean admitted head.
+fn read_reply(
+    record: &Value,
+    session: &str,
+    root: &Path,
+    base: &str,
+    head: &str,
 ) -> Option<Vec<Input>> {
-    if session.is_empty()
+    if !feeder_lane(record)
+        || session.is_empty()
         || record["session_id"] != session
         || base != head
         || record["admitted_base_sha"]
@@ -67,7 +91,6 @@ pub(super) fn reply(
     let started = timestamp(&turn["started"])?;
     let ended = timestamp(&turn["ended"])?;
     let artifact = Path::new(record["writer_status_path"].as_str()?);
-    let root = driver.blocked_artifact_root(record)?;
     if artifact.parent()? != root || root.canonicalize().ok()? != root {
         return None;
     }
@@ -104,24 +127,7 @@ pub(super) fn reply(
             return None;
         }
     }
-    (driver.clean_source(record).ok()? && driver.head().ok()? == head).then_some(reply.items)
-}
-
-/// Inspect the index, tracked files and untracked source through the actual Git checkout.
-pub(super) fn clean_source(record: &Value) -> Result<bool, String> {
-    let cwd = record["cwd"]
-        .as_str()
-        .ok_or("blocked writer has no checkout")?;
-    let mut command = std::process::Command::new("git");
-    command.current_dir(cwd).args([
-        "--no-optional-locks",
-        "status",
-        "--porcelain",
-        "--untracked-files=all",
-    ]);
-    pg_worker_core::host_command::output(&mut command, std::time::Duration::from_secs(5))
-        .map(|status| status.is_empty())
-        .map_err(|error| error.to_string())
+    Some(reply.items)
 }
 
 /// Reject empty, unbounded or multiline identifiers.

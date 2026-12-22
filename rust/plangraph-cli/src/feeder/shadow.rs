@@ -57,6 +57,8 @@ fn classification(decision: &Value, reason: &str) -> (Outcome, String) {
             matches!(reason, "attempts_unavailable" | "stale_facts")
                 || reason.starts_with("keeper_principal_unavailable:")
                 || reason.starts_with("windows_ram_live_probe:")
+                || reason.starts_with("landing_backlog_unavailable:")
+                || reason.starts_with("quota_stale:")
         })
     {
         (Outcome::Unavailable, "source_unavailable")
@@ -133,4 +135,19 @@ pub(super) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
     const SAMPLE_CAP: usize = 128;
     samples.drain(..samples.len().saturating_sub(SAMPLE_CAP));
     crate::atomic::write(path, &serde_json::to_vec(&samples)?)
+}
+
+#[cfg(test)]
+#[test]
+fn stale_quota_and_unreadable_landing_backlog_are_unavailable() {
+    for reason in [
+        "quota_stale: expired",
+        "landing_backlog_unavailable: read failed",
+    ] {
+        let row = serde_json::json!({"decision":"refused", "refusals":[reason]});
+        assert_eq!(
+            classification(&row, reason),
+            (Outcome::Unavailable, "source_unavailable".into())
+        );
+    }
 }

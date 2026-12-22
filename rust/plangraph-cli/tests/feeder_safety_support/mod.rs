@@ -78,15 +78,19 @@ case "$verb" in
     ready\?*) /bin/cat "$HOME/ready.json" ;;
     attempts\?*) printf '[]' ;;
     snapshot\?*)
-        printf '{"items":['
-        comma=
-        for epoch in 11 22; do
-            if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
-            key=${epoch%?}
-            printf '%s{"key":"plangraph:AAA-%s","state":"%s","epoch":%s}' "$comma" "$key" "$state" "$epoch"
-            comma=,
-        done
-        printf ']}' ;;
+        if [ -f "$HOME/snapshot.json" ]; then
+            /bin/cat "$HOME/snapshot.json"
+        else
+            printf '{"items":['
+            comma=
+            for epoch in 11 22; do
+                if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
+                key=${epoch%?}
+                printf '%s{"key":"plangraph:AAA-%s","state":"%s","epoch":%s}' "$comma" "$key" "$state" "$epoch"
+                comma=,
+            done
+            printf ']}'
+        fi ;;
     whoami\?*) printf '{"name":"fixture","role":"worker"}' ;;
     claim\?*)
         printf '%s\n' "$data" >> "$HOME/claims"
@@ -255,6 +259,8 @@ pub fn mechanical_args(command: &mut Command, args: &[&str]) {
             "--exact",
             "feeder_safety_support::mechanical_entry",
             "--nocapture",
+            "--quiet",
+            "--test-threads=1",
         ])
         .env(
             "TEST_FEEDER_MECHANICAL_ARGS",

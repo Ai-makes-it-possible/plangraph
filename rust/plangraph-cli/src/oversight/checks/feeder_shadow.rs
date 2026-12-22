@@ -8,6 +8,17 @@ use std::path::Path;
 
 pub(in crate::oversight) const ID: &str = "feeder.shadow";
 
+const LIVE_FEEDER: &str = "live-feeder";
+
+/// The live alarm can clear independently of coverage of dry decisions.
+pub(in crate::oversight) fn known_absences(data: &Value) -> &'static [&'static str] {
+    if data["live_inventory_complete"] == true {
+        &[LIVE_FEEDER]
+    } else {
+        &[]
+    }
+}
+
 /// Read the atomically published sample window if this host runs a shadow.
 pub(super) fn read(probe: &dyn super::Probe, home: &Path) -> Result<Option<Vec<Shadow>>, String> {
     let path = home.join(".local/state/plangraph/feeder/shadow.json");
@@ -32,6 +43,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     };
     let mut data = comparison(&samples, &runs, ctx.host, ctx.now);
     let has_rows = |field: &str| data[field].as_array().is_some_and(|rows| !rows.is_empty());
+    let live_inventory_complete = run_error.is_none() && !has_rows("unattributed_runs");
     let blind = sample_error
         .or(run_error)
         .or_else(|| {
@@ -40,51 +52,66 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         })
         .or_else(|| has_rows("failed_ticks").then(|| "scheduled feeder shadow failed".into()))
         .or_else(|| has_rows("unattributed_runs").then(|| "writer origin is unattributed".into()));
-    let (severity, summary) = if has_rows("live_feeder_runs") {
-        (
+    let mut signals = Vec::new();
+    if has_rows("live_feeder_runs") {
+        signals.push(Signal::new(
+            LIVE_FEEDER,
             Severity::Urgent,
             "live feeder placement during the dry-only hold",
-        )
-    } else if blind.is_some() {
-        (
+        ));
+    }
+    if blind.is_some() {
+        signals.push(Signal::new(
+            "coverage",
             Severity::Warn,
             "feeder shadow comparison has incomplete coverage",
-        )
+        ));
     } else if has_rows("shadow_only") || has_rows("placed_only") {
-        (
+        signals.push(Signal::new(
+            "disagreement",
             Severity::Warn,
             "feeder shadow differs from actual placements",
-        )
-    } else {
-        (
-            Severity::Info,
-            "feeder shadow comparison has current coverage",
-        )
-    };
+        ));
+    }
     data["coverage_gap"] = json!(blind);
-    let mut signal = Signal::new("", severity, summary);
-    signal.evidence = data.clone();
+    data["live_inventory_complete"] = json!(live_inventory_complete);
+    for signal in &mut signals {
+        signal.evidence = data.clone();
+    }
     Ok(Observation {
-        signals: vec![signal],
+        signals,
         data,
         complete: blind.is_none(),
         blind,
     })
 }
 
-/// Count real placements once, independently of whether their origin is attributable.
-fn placed_in_window(row: &Value, window: &std::ops::RangeInclusive<i64>) -> bool {
-    row["started"]
-        .as_f64()
-        .is_some_and(|at| window.contains(&(at as i64)))
-        && row["role"] == "implement"
+/// Exclude dry rows, unstarted work and copies of a remote writer record.
+fn placed_writer(row: &Value) -> bool {
+    row["role"] == "implement"
         && row["dry_run"] != true
         && !matches!(
             row["status"].as_str(),
-            Some("dry_run" | "refused" | "queued" | "skipped")
+            Some("dry_run" | "refused" | "queued" | "planned" | "skipped")
         )
         && row["overflow_remote"] != true
         && row["origin_receipt"] != true
+}
+
+/// Compare recent starts and inspect every active writer during the hold.
+fn origin_in_scope(row: &Value, window: &std::ops::RangeInclusive<i64>) -> bool {
+    placed_writer(row)
+        && (row["status"]
+            .as_str()
+            .is_some_and(|status| !pg_worker_core::run::record::is_terminal_status(status))
+            || started_in_window(row, window))
+}
+
+/// Test the historical comparison window separately from current run status.
+fn started_in_window(row: &Value, window: &std::ops::RangeInclusive<i64>) -> bool {
+    row["started"]
+        .as_f64()
+        .is_some_and(|at| window.contains(&(at as i64)))
 }
 
 /// The feeder's reserved review artifact and lane together identify its launches.
@@ -118,8 +145,12 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
                 .map(|keys| (row.host.as_str(), keys.clone()))
         })
         .collect();
-    let real = || runs.iter().filter(|row| placed_in_window(row, &window));
-    let placed: BTreeSet<_> = real()
+    let origins = || runs.iter().filter(|row| origin_in_scope(row, &window));
+    let real = || {
+        runs.iter()
+            .filter(|row| placed_writer(row) && started_in_window(row, &window))
+    };
+    let placements_seen: BTreeSet<_> = real()
         .filter_map(|row| {
             let mut keys = item_keys(row);
             if keys.is_empty() {
@@ -154,18 +185,18 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
         "failed_ticks": recent.iter().filter(|row| row.outcome == Outcome::Unavailable)
             .map(|row| json!({"host":row.host,"at":row.at,"reason_code":row.reason_code,"reason":row.reason}))
             .collect::<Vec<_>>(),
-        "live_feeder_runs": real().filter(|row| feeder_origin(row) == Some(true))
+        "live_feeder_runs": origins().filter(|row| feeder_origin(row) == Some(true))
             .map(|row| {
                 let mut items = item_keys(row);
                 if items.is_empty() { items = item_keys(&row["card"]); }
                 json!({"run_id":row["run_id"],"items":items,"host":row["host"]})
             })
             .collect::<Vec<_>>(),
-        "unattributed_runs": real().filter(|row| feeder_origin(row).is_none())
+        "unattributed_runs": origins().filter(|row| feeder_origin(row).is_none())
             .map(|row| row["run_id"].clone()).collect::<Vec<_>>(),
-        "matched": shadow.intersection(&placed).count(),
-        "shadow_only": placements(shadow.difference(&placed).collect()),
-        "placed_only": placements(placed.difference(&shadow).collect()),
+        "matched": shadow.intersection(&placements_seen).count(),
+        "shadow_only": placements(shadow.difference(&placements_seen).collect()),
+        "placed_only": placements(placements_seen.difference(&shadow).collect()),
         "idle": idle
     })
 }
