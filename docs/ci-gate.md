@@ -65,8 +65,6 @@ Rename detection is disabled so both names count. The shortcut requires shared f
 registry at the base. The workflow reads the registry the Rust selector embeds. Rust tests that embed files,
 including spec cards read with `include_str!`, must register those inputs. Entries support literal paths, one `*`,
 or a literal prefix ending in `/**`. Entries prefixed with `worker ` use literal paths.
-The registry lists the web page and publisher files that tests of the page read, and the service and timer units of
-`plangraph pull-requests`, so a change to one of them runs the Rust jobs.
 
 The verdict builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.
 That command recomputes classification and checks the coordinates and always-on results. Older bases use their

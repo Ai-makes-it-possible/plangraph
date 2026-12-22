@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
 import { readAgents } from "@/data/agents"
 import { readPlan } from "@/data/plan"
@@ -63,10 +64,19 @@ describe("host cards", () => {
     expect(cards[1]!.load).toEqual({ cpu: null, ram: null, disk: null })
   })
 
+  test("every reason that pg-spawnd may publish for a computer or a source is a sentence", () => {
+    // The publisher keeps only the reasons of this schema and writes "unreadable" for any other of a host.
+    const schema = JSON.parse(readFileSync(new URL("../../../src/plangraph/web/agents_schema.json", import.meta.url), "utf8"))
+    const written: string[] = [...schema.reasons, ...schema.source_reasons, "unreadable"]
+    expect(written).toContain("ssh_failed")
+    for (const code of written) expect(reasonWords(code), code).toMatch(/^[A-Z][^_:]*\.$/)
+  })
+
   test("reasons and states are words, unknown ones stay readable", () => {
     expect(reasonWords("not_collected")).toBe("Its agents have not been collected.")
     expect(reasonWords("scrub_words_unavailable")).toContain("publish")
-    expect(reasonWords("disk_full")).toBe("disk full")
+    expect(reasonWords("ssh_failed")).toBe("This computer did not answer.")
+    expect(reasonWords("disk_full")).toBe("Reason: disk_full")
     expect(reasonWords(null)).toBe("No reason is given.")
     expect(stateWords("blocked")).toBe("Blocked")
   })
