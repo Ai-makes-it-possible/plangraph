@@ -27,24 +27,25 @@ dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /nores
 wsl --install --no-distribution
 ```
 
-Exit code 3010 from `dism` means "restart needed", not an error. The restart is its own step. Before
-it: `quser` lists no other signed-in user, or they agreed; and the way back in does not depend on
-Tailscale on Windows, which connects only after sign-in unless unattended mode is on. Then
-`Restart-Computer`.
+Exit code 3010 from `dism` means "restart needed", not an error; any other code than 0 stops. The restart is its own step.
+Before it: `quser` lists no other signed-in user, or they agreed (no clear answer: ask the owner); and the way back in does
+not depend on Tailscale on Windows, which connects only after sign-in unless unattended mode is on. Then `Restart-Computer`.
 
 Fails: error `0x80370102` means virtualization is off in the firmware (operator).
 
 ## W2 `.wslconfig` (limits from the first minute)
 
-Check: `Get-Content $env:USERPROFILE\.wslconfig`. Keep an existing file only when `memory` and
-`processors` already are the values below; the block's `wsl --shutdown` stops running work.
-Set `$class` to the class of the host (`restricted` or `worker`, register.md R1). Class `restricted`
-gets half of the memory, class `worker` all but 8 GB (all but 16 GB from 64 GB up); set `$mem` to
-another figure when the owner names one. Every class gets all logical processors: WSL runs at
-priority `Idle` (W2b), so Windows work goes first. `memory` and `processors` are keys of `[wsl2]`;
-`memory` takes a size such as `12GB`.
+Check (skip when all pass): `Get-Content $env:USERPROFILE\.wslconfig` has the `memory` and `processors` values below,
+and the read-back commands show them live. Right file but old live values: run `wsl --shutdown` only. The block
+replaces the whole file (carry other settings over from the backup) and its `wsl --shutdown` stops running work: run
+either only when no work runs. Set `$class` to the class of the host (`restricted` or `worker`, register.md R1). Class
+`restricted` gets half of the memory, class `worker` all but 8 GB (all but 16 GB from 64 GB up); set `$mem` to another
+figure when the owner names one. Every class gets all logical processors: WSL runs at priority `Idle` (W2b), so Windows
+work goes first. `memory` and `processors` are keys of `[wsl2]`; `memory` takes a size such as `12GB`.
 
 ```powershell
+& {
+$ErrorActionPreference = "Stop"   # a failed backup or write ends here, before the shutdown
 $class = 'worker'   # or 'restricted'
 $div = 2            # 3 on a shared machine (Shared machine, below)
 $swapLine = ''      # shared machine: swapFile=<drive>:\\wsl\\swap.vhdx
@@ -66,6 +67,7 @@ autoMemoryReclaim=gradual
 sparseVhd=true
 "@ | Set-Content -Encoding ascii $cfg
 wsl --shutdown
+}
 ```
 
 Read back, after WSL has started again (`wsl -d Ubuntu-24.04 --exec true`):
@@ -120,7 +122,10 @@ function Get-WorkDrive([switch]$NotC, [switch]$All) {
   if ($ssd) { $ssd } else { $v | Sort-Object FreeGB -Descending | Select-Object -First 1 }
 }
 & {
+$have = (wsl -l -q) -replace "`0","" | ForEach-Object { $_.Trim() }
+if ($have -contains "Ubuntu-24.04") { wsl -l -v; wsl --set-default Ubuntu-24.04; return }   # there: create nothing
 $d = (Get-WorkDrive).Letter    # shared machine: (Get-WorkDrive -NotC).Letter
+if (-not $d) { throw "no drive found, nothing created" }
 $root = "${d}:\wsl"
 if (-not (Test-Path $root)) {
   New-Item -ItemType Directory $root | Out-Null
@@ -129,37 +134,32 @@ if (-not (Test-Path $root)) {
   if ($LASTEXITCODE -ne 0) { Remove-Item $root; throw "icacls failed on $root" }
 }
 $dir = "$root\Ubuntu-24.04"
-$have = (wsl -l -q) -replace "`0","" | ForEach-Object { $_.Trim() }
-if ($have -notcontains "Ubuntu-24.04") {
-  New-Item -ItemType Directory -Force $dir | Out-Null
-  wsl --install -d Ubuntu-24.04 --location $dir --no-launch
-}
+New-Item -ItemType Directory -Force $dir | Out-Null
+wsl --install -d Ubuntu-24.04 --location $dir --no-launch
+if ($LASTEXITCODE -ne 0) { throw "wsl --install failed" }
 wsl -l -v
 wsl --set-default Ubuntu-24.04
 }
 ```
 
-`--no-launch` installs without the first start; start it once with `wsl -d Ubuntu-24.04`: it asks
-for the Linux user name and password, use `<fleet-user>` (operator); other calls into the
-distribution wait until that is answered. Read back: `Get-WorkDrive -All`
-lists every fixed drive with `Media` and `FreeGB`; `wsl -l -v` lists exactly `Ubuntu-24.04` with
-version 2; the registry value `BasePath` of the distribution
-(`(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | Where-Object { $_.GetValue("DistributionName") -eq "Ubuntu-24.04" }).GetValue("BasePath")`)
-starts with `\\?\<d>:\wsl`.
+`--no-launch` installs without the first start; start it once with `wsl -d Ubuntu-24.04`: it asks for the Linux user
+name and password, use `<fleet-user>` (operator); other calls into the distribution wait until that is answered. Read
+back: `Get-WorkDrive -All` lists every fixed drive with `Media` and `FreeGB`; `wsl -l -v` lists exactly `Ubuntu-24.04`
+with version 2; the registry value `BasePath` of the distribution (`(Get-ChildItem
+HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | Where-Object { $_.GetValue("DistributionName") -eq
+"Ubuntu-24.04" }).GetValue("BasePath")`) starts with `\\?\<d>:\wsl`.
 
 ## W3b work drive (disk image on an SSD, else the drive with the most free space)
 
-Builds and worktrees need their own ext4 file system (linux.md L4). On Windows it is a disk image
-on the drive that `Get-WorkDrive` picks (W3), mounted into WSL under the name `pgwork`, so the work
-root is `/mnt/wsl/pgwork`. Never format a drive or partition; a drive that holds a file system is
-formatted only after the owner types a yes in the session.
+Builds and worktrees need their own ext4 file system (linux.md L4). On Windows it is a disk image on the drive that
+`Get-WorkDrive` picks (W3), mounted into WSL under the name `pgwork`, so the work root is `/mnt/wsl/pgwork`. Never format a
+drive or partition; a drive that holds a file system is formatted only after the owner types a yes in the session.
 
-Inside Ubuntu, `df` of a disk file shows only the file's size limit. The free space that counts is
-that of the Windows drive that holds it (`df /mnt/<letter>`), for the distribution and every image.
-Freed space returns to Windows only from a sparse disk file mounted with `discard`: WSL mounts the
-distribution so and W2 asks for a sparse one (`sparseVhd`), and the L4 image in it has `discard`. A
-W3b image is `expandable`, not sparse: not tested whether it shrinks. Where WSL refuses a sparse disk
-(it asks for `--allow-unsafe`), do not force it; report that the space stays with the file.
+Inside Ubuntu, `df` of a disk file shows only the file's size limit. The free space that counts is that of the Windows drive
+that holds it (`df /mnt/<letter>`), for the distribution and every image. Freed space returns to Windows only from a sparse
+disk file mounted with `discard`: WSL mounts the distribution so and W2 asks for a sparse one (`sparseVhd`), and the L4
+image in it has `discard`. A W3b image is `expandable`, not sparse: not tested whether it shrinks. Where WSL refuses a
+sparse disk (it asks for `--allow-unsafe`), do not force it; report that the space stays with the file.
 
 List the drives (admin not needed; the function is in W3). Read back: one row per fixed drive,
 most free first, with `Media` `SSD` or `HDD`.
@@ -193,26 +193,32 @@ if ($made -ne 0) { throw "diskpart failed" }
 }
 ```
 
-Formatting is NOT AUTOMATED YET (plangraph:AUTOOS-OUT-S6-INSTALLER). In the admin PowerShell, after
-`wsl --mount --vhd <img> --bare`, run `sudo mkfs.ext4` only on a disk that was not there before, has
-the image's size (`lsblk -dnb -o NAME,SIZE`) and on which `sudo wipefs -n` exits 0 and prints
-nothing; on any other answer stop. Then `wsl --unmount <img>`. An existing image is never formatted:
-when the block below finds no ext4 in it, it is incomplete, so report it and leave it.
+Formatting is NOT AUTOMATED YET (plangraph:AUTOOS-OUT-S6-INSTALLER). In the admin PowerShell, after `wsl --mount --vhd <img>
+--bare`, run `sudo mkfs.ext4` only on a disk that was not there before, has the image's size (`lsblk -dnb -o NAME,SIZE`) and
+on which `sudo wipefs -n` exits 0 and prints nothing; on any other answer stop. Then `wsl --unmount <img>`. An existing
+image is never formatted: when the block below finds no ext4 in it, it is incomplete, so report it and leave it.
 
-Then mount it and register the mount task (admin). The block mounts the image itself, so it knows
-what is on `/mnt/wsl/pgwork`; with another disk there it stops: unmount that one
-(`wsl --unmount <its image>`) when no work runs, and repeat. Not tested.
+Then mount it and register the mount task (admin). The block looks at what is mounted before it trusts the task, and
+mounts the image itself. With a disk on `/mnt/wsl/pgwork` that the task does not explain, or one without `discard`, it
+stops: unmount that one (`wsl --unmount <its image>`) when no work runs, and repeat. Not tested.
 
 ```powershell
 & {
+$ErrorActionPreference = "Stop"
 $img = '<drive>:\wsl\pgwork.vhdx'
 $arg = "--mount --vhd $img --name pgwork --options discard"
-$fs = { "$(wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE --mountpoint /mnt/wsl/pgwork)" }
-$have = (Get-ScheduledTask -TaskName plangraph-work-disk -ErrorAction SilentlyContinue).Actions.Arguments
-if ($have -eq $arg) { "the task already mounts $img"; return }
-if (& $fs) { throw "a disk is already on /mnt/wsl/pgwork, no task registered" }
+$fs = { "$(wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE,OPTIONS --mountpoint /mnt/wsl/pgwork)" }
+$key = { ("$args".Replace('"', '').Trim() -split ' +(?=--)' | Sort-Object) -join ' ' }   # options in any order
+$task = Get-ScheduledTask -TaskName plangraph-work-disk -ErrorAction SilentlyContinue
+$same = (& $key $task.Actions.Arguments) -eq (& $key $arg)
+$live = & $fs
+if ($live) {
+  if ($same -and $live -match '^ext4 .*\bdiscard\b') { "mounted, and the task mounts $img"; return }
+  throw "a disk is on /mnt/wsl/pgwork: unmount it when no work runs, then repeat"
+}
 wsl --mount --vhd $img --name pgwork --options discard
-if ($LASTEXITCODE -ne 0 -or (& $fs) -ne "ext4") { throw "$img did not mount as ext4, no task registered" }
+if ($LASTEXITCODE -ne 0 -or (& $fs) -notmatch '^ext4 .*\bdiscard\b') { throw "$img did not mount as ext4 with discard" }
+if ($same) { "mounted again, task kept"; return }
 $a = New-ScheduledTaskAction -Execute "wsl.exe" -Argument $arg
 $t = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -RunLevel Highest
@@ -221,16 +227,14 @@ Start-ScheduledTask -TaskName "plangraph-work-disk"
 }
 ```
 
-Read back: `wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE,TARGET /mnt/wsl/pgwork` prints
-`ext4 /mnt/wsl/pgwork`; `(Get-ScheduledTask -TaskName plangraph-work-disk).State` prints `Ready`.
-Then set `WORK_ROOT=/mnt/wsl/pgwork` and run the L4 block: with the disk mounted it makes no image,
-it gives the new file system to the fleet user and creates the work folders.
-`wsl --shutdown` detaches the disk: run `Start-ScheduledTask -TaskName plangraph-work-disk` again.
+Read back: `wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE,OPTIONS /mnt/wsl/pgwork` prints `ext4` with `discard`;
+`(Get-ScheduledTask -TaskName plangraph-work-disk).State` prints `Ready`. Then set `WORK_ROOT=/mnt/wsl/pgwork` and run the
+L4 block: with the disk mounted it makes no image, it gives the new file system to the fleet user and creates the work
+folders. `wsl --shutdown` detaches the disk: run the block again (or `Start-ScheduledTask -TaskName plangraph-work-disk`).
 
-The host profile (linux.md L8) has one drive entry per `path`; a second one is rejected as listed
-twice. L8 writes the entry for `$WORK_ROOT`: add these lines to it, before `[checkouts]`
-(`ssd = true` only when `Media` was `SSD`; `plangraph host-profile check <file>` rejects an unknown
-key), and run the L8 install command again:
+The host profile (linux.md L8) has one drive entry per `path`; a second one is rejected as listed twice. L8 writes the
+entry for `$WORK_ROOT`: add the lines of these that it lacks, before `[checkouts]` (`ssd = true` only when `Media` was
+`SSD`; `plangraph host-profile check <file>` rejects an unknown key), and run the L8 install command again:
 
 ```toml
 ssd = true
@@ -250,6 +254,7 @@ if (-not (Test-Path $ts)) {
 }
 if (-not (Test-Path $ts)) { throw "tailscale is not installed: read the winget output" }
 & $ts up
+if ($LASTEXITCODE -ne 0) { throw "tailscale up failed" }
 & $ts ip -4
 & $ts status
 }
@@ -259,29 +264,31 @@ Proof: the status output shows the controller. Record this host's address for re
 
 ## W5 systemd in WSL and keeping WSL running
 
-The command leaves one `systemd=true` under `[boot]` whether the section or the line exists or
-not. Keep the script on one line and free of double quotes.
+Check: `wsl -d Ubuntu-24.04 -- systemctl is-system-running` prints `running` or `degraded`: skip this first block (it
+shuts WSL down, so run it only when no work runs). It leaves one `systemd=true` under `[boot]` whether the section or the
+line exists or not; a link stays a link. Keep the script on one line and free of double quotes.
 
 ```powershell
+& {
 $fix = @'
-f=/etc/wsl.conf; touch $f; sed -i '/^[[:space:]]*systemd[[:space:]]*=/d' $f; grep -q '^\[boot\]' $f || printf '\n[boot]\n' >> $f; sed -i '/^\[boot\]/a systemd=true' $f
+f=/etc/wsl.conf; touch $f && [ $(stat -Lc %h $f) = 1 ] && sed -i --follow-symlinks '/^[[:space:]]*systemd[[:space:]]*=/d' $f && { grep -q '^\[boot\]' $f || printf '\n[boot]\n' >> $f; } && sed -i --follow-symlinks '/^\[boot\]/a systemd=true' $f
 '@
 wsl -d Ubuntu-24.04 -u root --exec sh -c $fix
+if ($LASTEXITCODE -ne 0) { throw "set systemd=true under [boot] in /etc/wsl.conf by hand (hard link or full disk)" }
 wsl -d Ubuntu-24.04 --exec cat /etc/wsl.conf
 wsl --shutdown
 wsl -d Ubuntu-24.04 -- systemctl is-system-running
+}
 ```
 
 `running` or `degraded` passes.
 
-The keep-alive task is its own step, also when systemd already runs. Check: the three read-backs
-below print `S4U`, `MSFT_TaskBootTrigger` and `Running`. A task that only runs can be the old
-logon-only form: register it again.
+The keep-alive task is its own step, also when systemd already runs. Check: the three read-backs below print `S4U`,
+`MSFT_TaskBootTrigger` and `Running`. A task that only runs can be the old logon-only form: register it again.
 
-WSL stops when its last process ends. This task keeps one process alive without a window, from
-computer start and without a sign-in, and starts it again within 5 minutes when it ended. Logon
-type `S4U` runs it as the owner and stores no password. Ubuntu then starts its own services (SSH,
-tailscaled, `fstab` mounts and, with lingering, the user units). Admin:
+WSL stops when its last process ends. This task keeps one process alive without a window, from computer start and without a
+sign-in, and starts it again within 5 minutes when it ended. Logon type `S4U` runs it as the owner and stores no password.
+Ubuntu then starts its own services (SSH, tailscaled, `fstab` mounts and, with lingering, the user units). Admin:
 
 ```powershell
 $a = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless $env:SystemRoot\System32\wsl.exe -d Ubuntu-24.04 --exec sleep infinity"
@@ -289,20 +296,19 @@ $t = @((New-ScheduledTaskTrigger -AtStartup),
   (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)))
 $p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
 $s = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+Stop-ScheduledTask -TaskName "plangraph-wsl-keepalive" -ErrorAction SilentlyContinue   # an old instance keeps its old form
 Register-ScheduledTask -TaskName "plangraph-wsl-keepalive" -Action $a -Trigger $t -Principal $p -Settings $s -Force
 Start-ScheduledTask -TaskName "plangraph-wsl-keepalive"
 Start-Sleep 5
 ```
 
 Read back: `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).Principal.LogonType` prints `S4U`;
-`(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).Triggers[0].CimClass.CimClassName` prints
-`MSFT_TaskBootTrigger`; `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).State` prints `Running`;
-`wsl -l --running` lists `Ubuntu-24.04`. Not tested: a real restart of the computer, and 10 minutes
-with the remote desktop session closed.
+`(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).Triggers.CimClass.CimClassName` lists `MSFT_TaskBootTrigger`;
+`(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).State` prints `Running`; `wsl -l --running` lists
+`Ubuntu-24.04`. Not tested: a real restart of the computer, and 10 minutes with the remote desktop session closed.
 
-The task `plangraph-work-disk` (W3b) starts only at sign-in. To have its disk after a restart without
-one, give it these triggers and principal with `-RunLevel Highest` (not tested), or use the image of
-linux.md L4, which Ubuntu mounts itself.
+The task `plangraph-work-disk` (W3b) starts only at sign-in. To have its disk after a restart without one, give it these
+triggers and principal with `-RunLevel Highest` (not tested), or use the image of linux.md L4, which Ubuntu mounts itself.
 
 ## W6 OpenSSH server with key login only (admin, operator's OK: firewall change)
 
@@ -315,6 +321,11 @@ skip W4 and W6 and take the way in over Ubuntu (Shared machine, rule 7).
 
 `<controller-public-key>` is one line that the attended session on the controller supplies from
 its `*.pub` file. It is a public key, not a secret; the private key never leaves the controller.
+
+Check (skip when all pass): the proof at the end passes from the controller; in the admin PowerShell
+`& "$env:SystemRoot\System32\OpenSSH\sshd.exe" -T` prints `passwordauthentication no`;
+`(Get-NetFirewallRule -Name OpenSSH-Server-In-TCP).Enabled` prints `True` and that rule, piped to
+`Get-NetFirewallInterfaceFilter`, has `InterfaceAlias` `Tailscale`. Not tested.
 
 Paste the block as a whole. Any error stops it before `sshd` starts. The order matters: the
 firewall rule is limited to the tailnet and login is key-only before the first start.
@@ -330,7 +341,7 @@ Get-WindowsCapability -Online -Name OpenSSH.Server* | Add-WindowsCapability -Onl
 
 $rule = "OpenSSH-Server-In-TCP"
 if (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue) {
-  Set-NetFirewallRule -Name $rule -InterfaceAlias "Tailscale" -Profile Any
+  Set-NetFirewallRule -Name $rule -InterfaceAlias "Tailscale" -Profile Any -Enabled True -Action Allow
 } else {
   New-NetFirewallRule -Name $rule -DisplayName "OpenSSH Server" -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -InterfaceAlias "Tailscale" -Profile Any | Out-Null
 }
@@ -350,6 +361,7 @@ $new = "# BEGIN plangraph`r`nPubkeyAuthentication yes`r`nPasswordAuthentication 
 Set-Content -Encoding ascii -NoNewline $conf ($new + $old)
 
 $file = "$dir\administrators_authorized_keys"
+if ((Test-Path $file) -and (Get-Content -Raw $file) -notmatch '\n$') { Add-Content -Encoding ascii $file "" }   # end the last line
 if (-not (Test-Path $file) -or -not (Select-String -SimpleMatch -Quiet $key $file)) { Add-Content -Encoding ascii $file $key }
 icacls $file /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "icacls failed on the key file: sshd was not started" }
@@ -364,29 +376,26 @@ Restart-Service sshd
 }
 ```
 
-The last line prints this host's key fingerprint. Every account and machine that connects
-records the host key itself, under the exact address it will use and after comparing the
-fingerprint, because every later connection runs with `BatchMode=yes`: the controller session,
-and also the router's account where it sends tokens (register.md R2) from another account or
-machine. For that account, run the block above again with its public key as `$key`.
+The last line prints this host's key fingerprint. Every account and machine that connects records the host key itself,
+under the exact address it will use and after comparing the fingerprint, because every later connection runs with
+`BatchMode=yes`: the controller session, and also the router's account where it sends tokens (register.md R2) from
+another account or machine. For that account, run the block above again with its public key as `$key`.
 
 ```sh
 f=$(mktemp); ssh-keyscan -t ed25519 '<address>' > "$f"; ssh-keygen -lf "$f"   # compare with the host's line
 cat "$f" >> ~/.ssh/known_hosts; rm -f "$f"                                  # only when they match
 ```
 
-Proof, from the controller:
-`ssh -o BatchMode=yes <windows-user>@<address> "wsl -d Ubuntu-24.04 --exec id -un"` prints
-`<fleet-user>`. Fails: `Permission denied` means the account is not an administrator or
-`AllowUsers` names another one. A native Linux host: linux.md L1b.
+Proof, from the controller: `ssh -o BatchMode=yes <windows-user>@<address> "wsl -d Ubuntu-24.04 --exec id -un"` prints
+`<fleet-user>`. Fails: `Permission denied` means the account is not an administrator or `AllowUsers` names another one.
+A native Linux host: linux.md L1b.
 
 ## W6b Two Tailscale clients: packet rules (Windows and Ubuntu both run it)
 
-If Windows accepts the subnet route `<controller-lan>`, Ubuntu reaches the controller's LAN address
-through the Windows tunnel, a tunnel in a tunnel: small requests work, SSH stalls in the key
-exchange, packets of 1200 bytes and more are lost. `ufw deny out` is not enough, because `ufw`
-accepts established traffic before user rules. Inside Ubuntu, with `ufw` active, add these lines
-once to `/etc/ufw/before.rules`, right after `# End required lines`:
+If Windows accepts the subnet route `<controller-lan>`, Ubuntu reaches the controller's LAN address through the Windows
+tunnel, a tunnel in a tunnel: small requests work, SSH stalls in the key exchange, packets of 1200 bytes and more are lost.
+`ufw deny out` is not enough, because `ufw` accepts established traffic before user rules. Inside Ubuntu, with `ufw` active,
+add these lines to `/etc/ufw/before.rules`, right after `# End required lines`, unless they are there (edit in place):
 
 ```
 -A ufw-before-output -o eth0 -d <controller-lan> -j DROP
@@ -398,9 +407,10 @@ sudo ufw reload && sudo systemctl restart tailscaled
 sudo tailscale set --accept-routes   # only when the gateway is in <controller-lan>: then over tailscale0
 ```
 
-Check, and repeat for at least 3 minutes, because a wrong fix can hold for 2:
+Check (skip when all pass), and repeat for at least 3 minutes, because a wrong fix can hold for 2:
 
 ```sh
+sudo iptables -S | grep -F '<controller-lan>'                      # both DROP rules, as loaded now
 tailscale status | grep <controller>       # the connection shows a public address, not a LAN one
 ping -M do -c 3 -s 1252 <controller-address>                       # 3 of 3
 ip route get <gateway-ip>                                          # dev tailscale0
@@ -409,7 +419,8 @@ curl -s -o /dev/null -w '%{http_code}\n' <gateway-url>/models      # 401 or 200
 
 ## W7 power (admin)
 
-While plugged in the machine must not sleep; on battery keep the owner's settings.
+While plugged in the machine must not sleep; on battery keep the owner's settings. A line that prints an error: the step
+is not done, report it.
 
 ```powershell
 powercfg /change standby-timeout-ac 0
@@ -420,9 +431,9 @@ powercfg /setactive SCHEME_CURRENT
 
 ## W8 scanner exclusions for build folders (admin, only with the owner's yes)
 
-Ask for exactly this; without a yes skip it and report it as skipped. Not tested. Builds run inside
-the WSL disk. Exclude the distribution's virtual disk folder and the WSL processes, not the user's
-profile.
+Ask for exactly this; without a yes skip it and report it as skipped. Done only when the last line lists the folder.
+Not tested. Builds run inside the WSL disk. Exclude the distribution's virtual disk folder and the WSL processes, not
+the user's profile.
 
 ```powershell
 & {
@@ -441,47 +452,49 @@ Add-MpPreference -ExclusionProcess "vmmemWSL","wslhost.exe"
 Applies when other people use the computer or hold administrator rights. Every rule below adds
 to the steps above; where it differs, it wins.
 
-1. **No restart by the agent.** Never run `Restart-Computer` or `shutdown`, also not in W1.
-   Where a step needs a restart, print `RESTART NEEDED: <step>` and stop. The owner restarts. After
-   it, W1 passes its check (`wsl --status` succeeds).
-2. **Memory is a third.** In W2 set `$class = 'restricted'` and `$div = 3`: memory is the memory
-   in GB divided by 3, rounded down (128 GB give `memory=42GB`), unless the owner names another
-   figure. Processors stay all, at priority `Idle` (W2b).
+1. **No restart by the agent.** Never run `Restart-Computer` or `shutdown`, also not in W1. Where a step needs a restart,
+   print `RESTART NEEDED: <step>` and stop. The owner restarts. After it, W1 passes its check (`wsl --status` succeeds).
+2. **Memory is a third.** In W2 set `$class = 'restricted'` and `$div = 3`: memory is the memory in GB divided by 3, rounded
+   down (128 GB give `memory=42GB`), unless the owner names another figure. Processors stay all, at priority `Idle` (W2b).
 3. **Work image at most 400 GB.** In W3b set `$max = 400`, also when more is free. Read back:
    `(Get-Item "<drive>:\wsl\pgwork.vhdx").Length / 1GB` prints a size well under 400 (the file
    is sparse), and `wsl -d Ubuntu-24.04 --exec df -BG /mnt/wsl/pgwork` shows at most `400G`.
    With the image block of linux.md L4 instead, keep `gb` at 400 or less.
-4. **The distribution is not on C:.** In W3 use `(Get-WorkDrive -NotC).Letter`. A distribution
-   already on C: moves with `wsl --manage Ubuntu-24.04 --move <dir>` (`wsl --manage` needs WSL 2.5
-   or newer, check `wsl --version`), `<dir>` inside a `<d>:\wsl` with the rights of W3. Read back: the `BasePath` of W3 starts with `\\?\<d>:\wsl`,
-   not `C:`. Then put the swap file on the same drive: in the W2 block set
-   `$swapLine = "swapFile=<d>:\\wsl\\swap.vhdx"` (backslashes escaped as the `.wslconfig` format
-   requires) and run W2 again. Read back: `Select-String swapFile $env:USERPROFILE\.wslconfig`
-   prints `swapFile=<d>:\\wsl\\swap.vhdx`.
+4. **The distribution is not on C:.** In W3 use `(Get-WorkDrive -NotC).Letter`. A distribution already on C: moves with
+   `wsl --manage Ubuntu-24.04 --move <dir>` (`wsl --manage` needs WSL 2.5 or newer, check `wsl --version`), `<dir>`
+   inside a `<d>:\wsl` with the rights of W3. Read back: the `BasePath` of W3 starts with `\\?\<d>:\wsl`, not `C:`.
+   Then put the swap file on the same drive: in the W2 block set `$swapLine = "swapFile=<d>:\\wsl\\swap.vhdx"`
+   (backslashes escaped as the `.wslconfig` format requires) and run W2 again. Read back: `Select-String swapFile
+   $env:USERPROFILE\.wslconfig` prints `swapFile=<d>:\\wsl\\swap.vhdx`.
 5. **W7 and W8 only after the owner's yes.** Ask once, in the block with the other admin steps;
    without a yes skip both and report them as skipped. W6 (SSH, firewall) keeps its own OK.
-6. **No logins, tokens or keys before the owner decides about the other administrators.** An
-   administrator of Windows can read every file in the distribution, including login state, token
-   files and keys. Ask the owner first whether the other administrators are trusted. Until he
-   answers, do not do the tailscale sign-in (W4), the SSH key (W6), the logins of linux.md L4 and
-   L10, or the tokens of register.md R2; report them as waiting. If he declines, stop and
+6. **No logins, tokens or keys before the owner decides about the other administrators.** An administrator of Windows
+   can read every file in the distribution, including login state, token files and keys. Ask the owner first whether
+   the other administrators are trusted. Until he answers, do not do the tailscale sign-in (W4), the SSH key (W6), the
+   logins of linux.md L4 and L10, or the tokens of register.md R2; report them as waiting. If he declines, stop and
    report the host as not registered.
-7. **The way in is over Ubuntu.** Windows SSH (W6) is only the second choice. Run Tailscale and the
-   SSH server inside the distribution, with systemd on (W5): linux.md L1b, then W6b when Windows
-   runs Tailscale too (tailscale sign-in and the key wait for rule 6). The host is then registered
-   like a native Linux host (register.md R1 to R3): `ssh_target` is `<fleet-user>@<tailnet address of the distribution>`, no `wsl_distro`,
-   host roles `worker wsl`. sshd takes key login only and listens on the tailnet address only.
-   Read back (inside Ubuntu): `sudo sshd -T | grep -Ei '^(passwordauthentication|listenaddress) '`
-   prints `passwordauthentication no` and `listenaddress <tailnet address>:22`; from the controller
-   `ssh -o BatchMode=yes <fleet-user>@<tailnet address> true` exits 0. W4 and W6 are then skipped.
-8. **Tailscale on Windows serves every account** of the computer. Where it is installed, offer the
-   owner two outbound block rules for the other accounts (admin, only with a yes; services stay
-   exempt, so Tailscale and DNS keep working; local admins can remove the rules). `<owner-sid>` is
-   the SID that `whoami /user` prints, the two ranges are the ones in the Tailscale documentation (IP address pool). Not tested from another account.
+7. **The way in is over Ubuntu.** Windows SSH (W6) is only the second choice. Run Tailscale and the SSH server inside
+   the distribution, with systemd on (W5): linux.md L1b, then W6b when Windows runs Tailscale too (tailscale sign-in
+   and the key wait for rule 6). The host is then registered like a native Linux host (register.md R1 to R3):
+   `ssh_target` is `<fleet-user>@<tailnet address of the distribution>`, no `wsl_distro`, host roles `worker wsl`. sshd
+   takes key login only and listens on the tailnet address only. Read back: the L1b check passes inside Ubuntu, and
+   from the controller `ssh -o BatchMode=yes <fleet-user>@<tailnet address> true` exits 0. W4 and W6 are then skipped.
+8. **Tailscale on Windows serves every account** of the computer. Where it is installed, offer the owner two outbound
+   block rules for the other accounts (admin, only with a yes; services stay exempt, so Tailscale and DNS keep working;
+   local admins can remove the rules). `<owner-sid>` is the SID that `whoami /user` prints, the two ranges are the ones
+   in the Tailscale documentation (IP address pool). A rule that is there stays as it is: to change it, remove it
+   (`Remove-NetFirewallRule -Name`) and run again. Not tested from another account.
 
 ```powershell
+& {
+$ErrorActionPreference = "Stop"
 $who = "D:(D;;CC;;;<owner-sid>)(D;;CC;;;SY)(D;;CC;;;LS)(D;;CC;;;NS)(D;;CC;;;SU)(A;;CC;;;BU)(A;;CC;;;AU)"
 $common = @{ Group = 'Tailscale owner only'; Direction = 'Outbound'; Action = 'Block'; Profile = 'Any'; LocalUser = $who }
-New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Adapter' -DisplayName 'Tailscale: block other users (adapter)' -InterfaceAlias 'Tailscale'
-New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Address' -DisplayName 'Tailscale: block other users (addresses)' -RemoteAddress '<tailnet IPv4 range>','<tailnet IPv6 range>'
+$has = { Get-NetFirewallRule -Name $args[0] -ErrorAction SilentlyContinue }
+if (-not (& $has 'TailscaleOwnerOnly-Adapter')) {
+  New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Adapter' -DisplayName 'Tailscale: block other users (adapter)' -InterfaceAlias 'Tailscale' }
+if (-not (& $has 'TailscaleOwnerOnly-Address')) {
+  New-NetFirewallRule @common -Name 'TailscaleOwnerOnly-Address' -DisplayName 'Tailscale: block other users (addresses)' -RemoteAddress '<tailnet IPv4 range>','<tailnet IPv6 range>' }
+Get-NetFirewallRule -Name 'TailscaleOwnerOnly-*' | Format-Table Name, Enabled   # two rows, both True
+}
 ```

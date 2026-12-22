@@ -25,9 +25,13 @@ tailscale ip -4   # on Windows, in PowerShell: & "$env:ProgramFiles\Tailscale\ta
 On Windows also read, in PowerShell: laptop = `[bool](Get-CimInstance Win32_Battery)`
 (`True` on a laptop); drives = the list of windows.md W3b; GPU =
 `(Get-CimInstance Win32_VideoController).Name`. Expected: one line per GPU, an empty result for
-none. Under WSL, send as free space that of the Windows drives (windows.md W3b): `df` inside Ubuntu
-shows only the size limit of a disk file. Put what you read into the host profile `[traits]` (keys `arch`, `cpus`, `ram_gb`, `gpu`,
-`net`, `low_power`; `low_power = true` on a laptop) and run the L8 install command again.
+none. Put what you read into the host profile `[traits]` (keys `arch`, `cpus`, `ram_gb`, `gpu`, `net`, `low_power`;
+`low_power = true` on a laptop) and run the L8 install command again.
+
+Under WSL send two free figures for the work disk, never one for the other: that of the work file system inside Ubuntu
+(the first `df` above: room below the disk file's size limit) and that of the Windows drive that holds that file, which
+is the space that counts (`df -BG --output=avail,target /mnt/<letter>`, windows.md W3b). A full file system on a free drive and a full drive under a file system that still
+shows room both stop work. A figure you cannot read is `unknown`, never a number.
 
 Send to the controller: id, class, OS, cores, memory, drives with free space, GPU, laptop or not,
 roles, caps, ssh target, WSL distribution. No secret. On a shared machine reached over Ubuntu
@@ -98,7 +102,8 @@ Proof (host): `plangraph keeper --as host-<id> whoami` prints `host-<id> | role 
 ## R3 registry files
 
 Fields: `docs/schemas/hosts.schema.json`, example `docs/schemas/examples/hosts.example.json`.
-The registry is per host and not in the repository. Two files change:
+The registry is per host and not in the repository. Two files change; one that exists is backed up and changed in place,
+and an entry with this id is changed, never added twice:
 
 1. **Controller** (`~/.config/plangraph/hosts.json`): back it up, add the entry below.
 2. **New host**: its own file `{"version": 1, "self": "<id>", "hosts": [<the same entry>]}`, where
@@ -159,6 +164,7 @@ not show up, restart once: `systemctl --user restart pg-spawnd-serve.service`.
 
 ## R4 files on the new host
 
+Set each line once; change one that is there.
 `plangraph.env`: `PG_URL=<keeper-url>`, `PG_TOKEN_FILE=<home>/.config/plangraph/<id>-spawnd.token`,
 `PLANGRAPH_HOST_NAME=<id>`. The mount variables come from the host profile (linux.md L8); do not
 write them here by hand, a hand line overrides the profile. `host-roles`: `worker`, under WSL
@@ -180,8 +186,9 @@ pg-host-readiness --project . --registry ~/.config/plangraph/hosts.json --state 
 
 `READY` passes; `MISSING <reason>` names the fix (login, trust, sandbox, disk). If
 `pg-host-readiness` is not on PATH, build and install it (release install does not):
+`export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/plangraph/cargo-target}"`, then
 `cargo build --locked --release --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-host-readiness`
-then `install -m 0755 "$CARGO_TARGET_DIR/release/pg-host-readiness" ~/.local/bin/`.
+and only when it built `install -m 0755 "$CARGO_TARGET_DIR/release/pg-host-readiness" ~/.local/bin/`.
 
 On the controller:
 
@@ -275,7 +282,9 @@ no run on the host. This does not stop running work.
 1. Controller: `pg-spawnd worker-maintenance <id> <far-future-seconds>`; wait for its runs to end.
 2. Host: push or fetch any unmerged work; `systemctl --user disable --now` the plangraph and
    `pg-` timers and `pg-spawnd-serve.service`; under WSL also
-   `sudo systemctl disable --now pg-wsl-cache-guard.timer`, a system unit.
+   `sudo systemctl disable --now pg-wsl-cache-guard.timer`, a system unit. Done when
+   `systemctl --user list-units --state=active 'plangraph*' 'pg*'` lists none and, under WSL, `systemctl is-active
+   pg-wsl-cache-guard.timer` prints `inactive`.
 3. Controller: back up `hosts.json`, remove the entry, `genconfig write` and `check`.
 4. Router, on the keeper host: `PYTHONPATH=src python3 -m plangraph.keeper.cli --config
    <keeper-config> admin revoke host-<id>`, the same for `<id>-spawnd`; rotate any gateway key.
