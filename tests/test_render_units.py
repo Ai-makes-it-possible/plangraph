@@ -137,13 +137,13 @@ def test_env_names_are_documented():
 @pytest.mark.skipif(shutil.which("nginx") is None, reason="nginx required for HTTP fixture")
 def test_plan_http_challenges_anonymous_requests(tmp_path):
     socket_path = tmp_path / "http.sock"
-    page, auth = tmp_path / "page.html", tmp_path / "htpasswd"
+    page, auth = tmp_path / "plan-cdn.html", tmp_path / "htpasswd"
     page.write_text("private fixture")
     credentials = b"fixture:fixture-password"
     digest = base64.b64encode(hashlib.sha1(credentials.split(b":", 1)[1]).digest()).decode()
     auth.write_text(f"fixture:{{SHA}}{digest}\n")
     conf = read(ROOT / "deploy" / "nginx" / "plan-page.conf.example")
-    conf = conf.replace("/srv/plan/plan-cdn.html", str(page))
+    conf = conf.replace("/srv/plan", str(tmp_path))
     conf = re.sub(r"(?<=auth_basic_user_file )[^;]+", str(auth), conf)
     temp_dirs = " ".join(f"{name}_temp_path {tmp_path}/{name};"
                          for name in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
@@ -162,7 +162,7 @@ def test_plan_http_challenges_anonymous_requests(tmp_path):
     def fetch(headers):
         conn = Connection("fixture")
         try:
-            conn.request("GET", "/plan", headers=headers)
+            conn.request("GET", "/", headers=headers)
             response = conn.getresponse()
             return response.status, response.headers, response.read()
         finally:

@@ -52,6 +52,10 @@ ISO datetime (entries at or after it, UTC). The text is a pure function of the e
 `changelog since X | head #N | M entries`, `## YYYY-MM-DD` groups, `HH:MMZ #seq type key | title | detail` lines, a
 `totals:` line (`no changes` when empty). Freezing the result into CHANGELOG.md is a manual step.
 
+## Live page incident
+
+The installed `plangraph live-page follow` command records an incident on `plangraph:PH-UI-STABLE` when the render head stays behind main or a fetch or Git failure prevents a fresh comparison for more than 24 hours. `PLANGRAPH_ALARM_ITEM` can override the incident item. See the [live-page deployment](../deploy/README.md#live-page).
+
 ## Plan metadata audit (PG-AUDIT-META, D-1012/D-1013)
 
 `audit_meta(principal, project=None, stale_days=3)` (`store_audit_meta.py`; the pure logic, the text render and the
@@ -561,5 +565,3 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
-
-The installed `plangraph live-page follow` command records an incident on `plangraph:PH-UI-STABLE` when the render head stays behind main or a fetch or Git failure prevents a fresh comparison for more than 24 hours. `PLANGRAPH_ALARM_ITEM` can override the incident item. See the [live-page deployment](../deploy/README.md#live-page).
