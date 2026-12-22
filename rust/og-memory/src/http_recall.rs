@@ -5,7 +5,10 @@ use crate::{
     Envelope, Source, Validated,
 };
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 
 #[path = "approved_schema.rs"]
 mod approved_schema;
@@ -33,12 +36,12 @@ const STATES: &str = "query memoryRecallStates($project: String) {
            $n.receiptJson as receiptJson, $n.superseded as superseded }
 }";
 
-fn text<'a>(row: &'a Value, field: &str) -> Result<&'a str, Error> {
+fn text<'a>(row: &'a Value, field: &str) -> Result<&'a str, String> {
     row.get(field)
         .and_then(Value::as_str)
-        .ok_or(Error::Unverified)
+        .ok_or_else(|| format!("missing {field}"))
 }
-fn key(row: &Value) -> Result<(&str, &str, &str), Error> {
+fn key(row: &Value) -> Result<(&str, &str, &str), String> {
     Ok((
         text(row, "project")?,
         text(row, "kind")?,
@@ -46,7 +49,7 @@ fn key(row: &Value) -> Result<(&str, &str, &str), Error> {
     ))
 }
 pub(super) fn rows(response: &Value) -> Result<(&str, &[Value]), Error> {
-    let commit = text(response, "graph_commit_id")?;
+    let commit = text(response, "graph_commit_id").map_err(|_| Error::Unverified)?;
     let rows = response["rows"].as_array().ok_or(Error::Unverified)?;
     if commit.is_empty()
         || response["row_count"].as_u64() != Some(rows.len() as u64)
@@ -68,6 +71,9 @@ impl Transport for Http {
     /// Keep the central baseline outside writer and alternate graph read paths.
     fn supports_local_copy(&self) -> bool {
         self.is_plangraph()
+    }
+    fn take_failure(&mut self) -> Option<String> {
+        self.failure.take()
     }
     fn read(&mut self, project: &str) -> Result<Snapshot, Error> {
         self.read_snapshot(project, None)
@@ -99,27 +105,30 @@ impl Http {
         let commit = if let Some(commit) = pinned {
             commit
         } else {
-            resolved = self.query(&Request {
-                query: RESOLVE,
-                params: json!({}),
-            })?;
-            text(&resolved, "graph_commit_id")?
+            resolved = self.post(
+                "read-head",
+                "query",
+                &Request {
+                    query: RESOLVE,
+                    params: json!({}),
+                },
+                None,
+            )?;
+            text(&resolved, "graph_commit_id").unwrap_or_default()
         };
         if commit.is_empty() {
+            self.note("read-head", "incomplete-answer");
             return Err(Error::Unverified);
         }
         // snapshot is a top-level HTTP request field, never a GQ parameter.
-        let records = self.post_snapshot(RECORDS, project, commit)?;
-        let (record_commit, records) = rows(&records)?;
-        if record_commit != commit {
-            return Err(Error::Unverified);
-        }
-        let states = self.post_snapshot(STATES, project, commit)?;
-        let (state_commit, states) = rows(&states)?;
-        if state_commit != commit {
-            return Err(Error::Unverified);
-        }
-        let snapshot = decode(project, commit, records, states)?;
+        let records = self.post_snapshot("read-records", RECORDS, project, commit)?;
+        let records = self.pinned_rows("read-records", &records, commit)?;
+        let states = self.post_snapshot("read-states", STATES, project, commit)?;
+        let states = self.pinned_rows("read-states", &states, commit)?;
+        let snapshot = decode(project, commit, records, states).map_err(|why| {
+            self.note("decode", why);
+            Error::Unverified
+        })?;
         if let Some(policy) = &self.writer {
             for fact in &snapshot.facts {
                 policy.guard(&fact.envelope)?;
@@ -127,38 +136,58 @@ impl Http {
         }
         Ok(snapshot)
     }
+    /// The complete rows of an answer for exactly the pinned commit.
+    fn pinned_rows<'a>(
+        &self,
+        step: &str,
+        response: &'a Value,
+        commit: &str,
+    ) -> Result<&'a [Value], Error> {
+        let (read, rows) = rows(response).inspect_err(|_| self.note(step, "incomplete-answer"))?;
+        if read != commit {
+            self.note(step, "other-commit");
+            return Err(Error::Unverified);
+        }
+        Ok(rows)
+    }
 }
 
 /// Reconstruct verified envelopes shared by the HTTP reader and the local copy.
+/// The error names what is wrong with the stored rows, never their values.
 pub(crate) fn decode(
     project: &str,
     commit: &str,
     records: &[Value],
     states: &[Value],
-) -> Result<Snapshot, Error> {
-    if records.len() != states.len() {
-        return Err(Error::Unverified);
-    }
+) -> Result<Snapshot, String> {
     let caps = CAPS.get_or_init(|| crate::Capabilities::from_schema(SCHEMA));
     let mut by_identity = BTreeMap::new();
     for state in states {
         if by_identity.insert(key(state)?, state).is_some() {
-            return Err(Error::Unverified);
+            return Err("duplicate state".into());
         }
     }
+    let mut seen = BTreeSet::new();
     let mut facts = Vec::new();
     for row in records {
         let identity = key(row)?;
         if identity.0 != project {
-            return Err(Error::Unverified);
+            return Err("other project".into());
         }
-        let state = by_identity.remove(&identity).ok_or(Error::Unverified)?;
+        if !seen.insert(identity) {
+            return Err("duplicate record".into());
+        }
+        // A record without its state is an unfinished write. It is not saved, it
+        // hides no other fact, and the next remember of it writes both again.
+        let Some(state) = by_identity.remove(&identity) else {
+            continue;
+        };
         let relations_text = text(row, "relationsJson")?;
         let envelope = Envelope {
             version: row["version"]
                 .as_u64()
                 .and_then(|v| v.try_into().ok())
-                .ok_or(Error::Unverified)?,
+                .ok_or("missing version")?,
             project: identity.0.into(),
             kind: identity.1.into(),
             slug: identity.2.into(),
@@ -169,27 +198,30 @@ pub(crate) fn decode(
                 hash: text(row, "sourceHash")?.into(),
             },
             actor: text(row, "actor")?.into(),
-            relations: serde_json::from_str(relations_text).map_err(|_| Error::Unverified)?,
+            relations: serde_json::from_str(relations_text).map_err(|_| "invalid relations")?,
         };
-        crate::validate(&envelope, caps).map_err(|_| Error::Unverified)?;
-        if serde_json::to_string(&envelope.relations).map_err(|_| Error::Unverified)?
+        crate::validate(&envelope, caps).map_err(|refusal| format!("record {refusal:?}"))?;
+        if serde_json::to_string(&envelope.relations).map_err(|_| "invalid relations")?
             != relations_text
         {
-            return Err(Error::Unverified);
+            return Err("invalid relations".into());
         }
         let receipt = text(state, "receiptJson")?;
-        let parsed: Value = serde_json::from_str(receipt).map_err(|_| Error::Unverified)?;
+        let parsed: Value = serde_json::from_str(receipt).map_err(|_| "invalid receipt")?;
         if text(&parsed, "graph_commit_id")?.is_empty()
             || !parsed["created_at"].is_number()
             || !parsed["graph_manifest_version"].is_number()
         {
-            return Err(Error::Unverified);
+            return Err("invalid receipt".into());
         }
         facts.push(Saved {
             envelope,
             receipt: Receipt(receipt.into()),
-            superseded: state["superseded"].as_bool().ok_or(Error::Unverified)?,
+            superseded: state["superseded"].as_bool().ok_or("missing superseded")?,
         });
+    }
+    if !by_identity.is_empty() {
+        return Err("state without record".into());
     }
     Ok(Snapshot {
         graph_commit: commit.into(),

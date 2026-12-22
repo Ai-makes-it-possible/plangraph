@@ -57,6 +57,10 @@ pub trait Transport {
     fn supports_local_copy(&self) -> bool {
         false
     }
+    /// Step and answer class of the latest failed exchange since the last call.
+    fn take_failure(&mut self) -> Option<String> {
+        None
+    }
     fn read(&mut self, project: &str) -> Result<Snapshot, Error>;
     fn commit(&mut self, fact: &Validated, if_graph_commit: &str) -> Result<Receipt, Error>;
     /// Flag one saved fact superseded, keeping its record and receipt. Same
@@ -80,6 +84,7 @@ pub struct Memory<T> {
     pub writes_enabled: bool,
     blocked: Vec<Blocked>,
     local_copy: Option<(std::path::PathBuf, u64)>,
+    read_back: Option<&'static str>,
 }
 
 impl<T: Transport> Memory<T> {
@@ -90,7 +95,29 @@ impl<T: Transport> Memory<T> {
             writes_enabled: true,
             blocked: vec![],
             local_copy: None,
+            read_back: None,
         }
+    }
+
+    /// `error` with the step and answer class behind it; payload-free.
+    pub fn reason(&mut self, error: &Error) -> String {
+        let steps: Vec<_> = self
+            .transport
+            .take_failure()
+            .into_iter()
+            .chain(self.read_back.take().map(str::to_owned))
+            .collect();
+        if steps.is_empty() {
+            format!("{error:?}")
+        } else {
+            format!("{error:?} ({})", steps.join(", "))
+        }
+    }
+
+    /// Drop what an earlier operation or a retried attempt left behind.
+    fn forget_failure(&mut self) {
+        self.transport.take_failure();
+        self.read_back = None;
     }
 
     /// Enable CLI recall fallback for this instance, with the current Unix time.
@@ -103,6 +130,7 @@ impl<T: Transport> Memory<T> {
         if !crate::slug_ok(project) || project.starts_with("routing-") {
             return Err(Error::InvalidScope);
         }
+        self.forget_failure();
         let (snapshot, age) = match (self.transport.read(project), &self.local_copy) {
             (Err(Error::Outage), Some((directory, now)))
                 if self.transport.supports_local_copy() =>
@@ -137,6 +165,7 @@ impl<T: Transport> Memory<T> {
         e: &Envelope,
         caps: &Capabilities,
     ) -> Result<Receipt, Error> {
+        self.forget_failure();
         let result = self.save(project, e, caps);
         if let Err(ref reason) = result {
             // Retain only sanitized reasons, never caller payloads or receipts.
@@ -193,6 +222,7 @@ impl<T: Transport> Memory<T> {
                 }
             }
             attempts += 1;
+            self.forget_failure();
             let receipt = match self.transport.commit(validated, &before.graph_commit) {
                 Ok(r) => Some(r),
                 Err(Error::Conflict) => continue, // next attempt MUST re-read
@@ -200,8 +230,12 @@ impl<T: Transport> Memory<T> {
                 Err(e) => return Err(e),
             };
             let after = self.transport.read(&e.project)?;
-            let verified = matching(&after, e).ok_or(Error::Unverified)?;
+            let Some(verified) = matching(&after, e) else {
+                self.read_back = Some("read-back: fact absent");
+                return Err(Error::Unverified);
+            };
             if receipt.as_ref().is_some_and(|r| r != &verified) {
+                self.read_back = Some("read-back: other receipt");
                 return Err(Error::Unverified);
             }
             return Ok(verified);

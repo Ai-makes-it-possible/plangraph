@@ -46,6 +46,22 @@ fn publish_requires_the_terminal_commit_and_preserves_the_previous_copy() {
 }
 
 #[test]
+fn the_copy_reserves_a_fixed_floor_not_a_quarter_of_the_disk() {
+    const GB: u64 = 1 << 30;
+    assert!(room(246 * GB, 57 * GB, None).is_ok());
+    assert!(matches!(
+        room(246 * GB, 4 * GB, None),
+        Err(CopyError::DiskFloor)
+    ));
+    // A small disk reserves a tenth of its size.
+    assert!(room(20 * GB, 3 * GB, None).is_ok());
+    assert!(matches!(
+        room(20 * GB, 2 * GB, None),
+        Err(CopyError::DiskFloor)
+    ));
+}
+
+#[test]
 fn rejects_records_after_the_terminal_marker() {
     let temp = tempfile::tempdir().unwrap();
     let mut data = baseline("finished");

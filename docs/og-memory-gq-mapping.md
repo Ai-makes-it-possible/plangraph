@@ -60,6 +60,21 @@ Interrupted publication requires reconciliation before returning saved state.
 Legacy hub-edge replacement is outside this mapping, not an assumed atomic
 side effect. Recall must join companions by all three key fields and reject
 incomplete/unreconciled pairs rather than returning legacy projections as V1.
+## Unfinished writes and failure reasons
+A record without its `MemorySavedState` is an unfinished write (the state write
+got a 412 or its answer was lost). Recall and the outage copy leave it out and
+return every other fact; the next remember of it writes record and state again.
+A state without a record, a duplicate row or an unreadable saved record still
+fails the whole project read. One HTTP answer is bounded at 64 MiB, the bound of
+the outage copy.
+A reason in the sync manifest is the error, then the failed step and the class of
+the server's answer, for example `Unverified (write-record: http-403, read-back:
+fact absent)`. Steps: `read-head`, `read-records`, `read-states`, `decode`,
+`write-record`, `verify-record`, `write-state`, `verify-saved`, `write-flag`,
+`verify-flag`, `read-back`, `archive`. Classes: `http-<status>`, `timeout`,
+`unreachable`, `no-answer`, `too-large`, `not-json`, `incomplete-answer`,
+`other-commit`, `commit-null`, `no-receipt`, or what `decode` and the read-back
+found. A reason never holds a server message or a stored value.
 ## Supersede and history
 A remember whose project and slug match a current fact with other content
 supersedes it; `og-memory` never deletes. Same kind: the earlier version is

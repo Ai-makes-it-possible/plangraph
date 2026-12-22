@@ -45,14 +45,16 @@ impl Http {
             "content":e.content,"version":e.version,"sourceType":e.source.r#type,
             "sourcePath":e.source.path,"sourceHash":e.source.hash,"actor":e.actor,
             "relationsJson":serde_json::to_string(&e.relations).map_err(|_| Error::Unverified)?});
-        let publication = self.mutate(
+        let publication = self.mutate_step(
+            "write-record",
             &Request {
                 query: RECORD,
                 params: &params,
             },
             expected,
         )?;
-        let (commit, saved_receipt) = receipt(&publication)?;
+        let (commit, saved_receipt) = receipt(&publication)
+            .inspect_err(|_| self.note_receipt("write-record", &publication))?;
         self.finish_publication(fact, &params, commit, &saved_receipt)
             .map_err(|cause| Error::PartialPublication {
                 commit: commit.into(),
@@ -69,8 +71,9 @@ impl Http {
     ) -> Result<Receipt, Error> {
         let e = fact.envelope();
         // Verify the authoritative record without requiring its not-yet-written state.
-        let records = self.post_snapshot(recall::RECORDS, &e.project, commit)?;
-        let (read_commit, rows) = recall::rows(&records)?;
+        let records = self.post_snapshot("verify-record", recall::RECORDS, &e.project, commit)?;
+        let (read_commit, rows) = recall::rows(&records)
+            .inspect_err(|_| self.note("verify-record", "incomplete-answer"))?;
         let matches: Vec<_> = rows
             .iter()
             .filter(|r| r["project"] == e.project && r["kind"] == e.kind && r["slug"] == e.slug)
@@ -83,9 +86,11 @@ impl Http {
                 .iter()
                 .all(|(key, value)| matches[0].get(key) == Some(value))
         {
+            self.note("verify-record", "record differs");
             return Err(Error::Unverified);
         }
-        let state = self.mutate(
+        let state = self.mutate_step(
+            "write-state",
             &Request {
                 query: STATE,
                 params: json!({
@@ -94,13 +99,15 @@ impl Http {
             },
             read_commit,
         )?;
-        let (state_commit, _) = receipt(&state)?;
+        let (state_commit, _) =
+            receipt(&state).inspect_err(|_| self.note_receipt("write-state", &state))?;
         let snapshot = self.read_at(&e.project, state_commit)?;
         let saved = snapshot
             .facts
             .iter()
             .find(|f| f.envelope.kind == e.kind && f.envelope.slug == e.slug)
-            .ok_or(Error::Unverified)?;
+            .ok_or(Error::Unverified)
+            .inspect_err(|_| self.note("verify-saved", "fact absent"))?;
         let saved_envelope =
             serde_json::to_value(&saved.envelope).map_err(|_| Error::Unverified)?;
         let written_envelope = serde_json::to_value(e).map_err(|_| Error::Unverified)?;
@@ -108,6 +115,7 @@ impl Http {
             || saved.receipt.0 != saved_receipt
             || saved_envelope != written_envelope
         {
+            self.note("verify-saved", "fact differs");
             return Err(Error::Unverified);
         }
         Ok(Receipt(saved_receipt.into()))
@@ -116,7 +124,8 @@ impl Http {
     /// Conditional state write: keeps the record and its real receipt, sets the flag.
     pub(super) fn supersede(&mut self, fact: &Saved, expected: &str) -> Result<(), Error> {
         let e = &fact.envelope;
-        let state = self.mutate(
+        let state = self.mutate_step(
+            "write-flag",
             &Request {
                 query: STATE,
                 params: json!({
@@ -125,7 +134,8 @@ impl Http {
             },
             expected,
         )?;
-        let (commit, _) = receipt(&state)?;
+        let (commit, _) =
+            receipt(&state).inspect_err(|_| self.note_receipt("write-flag", &state))?;
         let snapshot = self.read_at(&e.project, commit)?;
         match snapshot
             .facts
@@ -133,7 +143,23 @@ impl Http {
             .find(|f| f.envelope.kind == e.kind && f.envelope.slug == e.slug)
         {
             Some(saved) if saved.superseded && saved.receipt == fact.receipt => Ok(()),
-            _ => Err(Error::Unverified),
+            _ => {
+                self.note("verify-flag", "not flagged");
+                Err(Error::Unverified)
+            }
         }
+    }
+
+    /// A successful write without a receipt: a no-op answers `commit: null`.
+    fn note_receipt(&self, step: &str, response: &Value) {
+        let commit_is_null = response["commit"].is_null();
+        self.note(
+            step,
+            if commit_is_null {
+                "commit-null"
+            } else {
+                "no-receipt"
+            },
+        );
     }
 }

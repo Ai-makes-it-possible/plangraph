@@ -197,6 +197,7 @@ pub fn apply<T: Transport>(
     dry_run: bool,
 ) -> Vec<Entry> {
     let current = m.recall(plan.project).map(|r| r.saved);
+    let current = current.map_err(|error| m.reason(&error));
     candidates
         .into_iter()
         .map(|c| {
@@ -206,8 +207,8 @@ pub fn apply<T: Transport>(
             };
             let current = match &current {
                 Ok(facts) => facts,
-                Err(err) => {
-                    return Entry::of(&file, &e, Status::Blocked).with_reason(format!("{err:?}"))
+                Err(reason) => {
+                    return Entry::of(&file, &e, Status::Blocked).with_reason(reason.clone())
                 }
             };
             let existing = current.iter().find(|f| f.slug == e.slug);
@@ -233,7 +234,7 @@ pub fn apply<T: Transport>(
                     supersedes,
                     ..Entry::of(&file, &e, Status::Verified)
                 },
-                Err(err) => Entry::of(&file, &e, Status::Blocked).with_reason(format!("{err:?}")),
+                Err(err) => Entry::of(&file, &e, Status::Blocked).with_reason(m.reason(&err)),
             }
         })
         .collect()
