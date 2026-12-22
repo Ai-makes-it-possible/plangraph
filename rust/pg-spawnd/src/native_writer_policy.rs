@@ -86,7 +86,7 @@ pub(crate) fn host_row<'a>(registry: &'a Value, name: &str) -> Option<&'a Value>
 }
 
 /// `~` and `~/x` under `home`; any other path as it is.
-pub(crate) fn expand_home(path: &str, home: &Path) -> PathBuf {
+fn expand_home(path: &str, home: &Path) -> PathBuf {
     match path.strip_prefix('~') {
         Some("") => home.to_owned(),
         Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),

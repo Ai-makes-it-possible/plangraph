@@ -40,12 +40,26 @@ pub(crate) fn reconcile_supervisors(state: &Path) {
 
 /// Read local records after settling abandoned supervisors for admission and ps.
 pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
-    listed_runs(state, false).unwrap_or_default()
+    listed_runs(state, false, |path, raw| {
+        Some(supervisors::refresh(state, path, raw))
+    })
+    .unwrap_or_default()
+}
+
+/// The records as admission counts them, read without finishing any: a run whose supervisor has
+/// exited is left out and stays on disk as it is.
+pub(crate) fn read_runs(state: &Path) -> Vec<Value> {
+    listed_runs(state, false, |path, raw| {
+        (!supervisors::abandoned(path, &raw)).then_some(raw)
+    })
+    .unwrap_or_default()
 }
 
 /// Read ownership records for admission, refusing if any run cannot be judged.
 pub(crate) fn checked_runs(state: &Path) -> Result<Vec<Value>, String> {
-    listed_runs(state, true)
+    listed_runs(state, true, |path, raw| {
+        Some(supervisors::refresh(state, path, raw))
+    })
 }
 
 /// Require a recorded end and release of worktree and process ownership before restart.
@@ -68,8 +82,12 @@ pub(crate) fn idle_for_restart(state: &Path) -> bool {
     })
 }
 
-/// Reconcile and project records, preserving read failures for ownership callers.
-fn listed_runs(state: &Path, strict: bool) -> Result<Vec<Value>, String> {
+/// Project the records that `settle` keeps, preserving read failures for ownership callers.
+fn listed_runs(
+    state: &Path,
+    strict: bool,
+    settle: impl Fn(&Path, Value) -> Option<Value>,
+) -> Result<Vec<Value>, String> {
     use pg_spawnd::record_file::{read_json, ReadError};
     let mut paths: Vec<_> = if strict {
         ownership_paths(state)
@@ -99,7 +117,9 @@ fn listed_runs(state: &Path, strict: bool) -> Result<Vec<Value>, String> {
             _ if !strict => continue,
             _ => return Err(id.into_owned()),
         };
-        let mut record = supervisors::refresh(state, &path, raw);
+        let Some(mut record) = settle(&path, raw) else {
+            continue;
+        };
         for (source, dest) in [("parent_session", "parent_session"), ("item", "item_key")] {
             if (dest == "item_key" && record[dest].is_null())
                 || (dest != "item_key" && record.get(dest).is_none())

@@ -1,5 +1,5 @@
 //! The configured other hosts: their collection over SSH and the rows kept for a silent one.
-use super::agent_view::{read, why};
+use super::agent_view::{clock, read, stamp, why};
 use super::agent_view_projection::{
     config_broken, failed_sources, project, unavailable, HOST_CONFIG,
 };
@@ -49,6 +49,15 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         "failed_sources":failed_sources(entry),"collected_at":null,"stale":false,
         "resources":resources})
 }
+/// Date the answer of a host that gave rows or numbers by the time it arrived.
+fn dated(mut entry: Value) -> Value {
+    if entry["readable"] == true || entry["resources"].is_object() {
+        if let Ok(arrived) = clock().and_then(stamp) {
+            entry["last_contact_at"] = json!(arrived);
+        }
+    }
+    entry
+}
 /// Ask one host for its local inventory over SSH, in the state directory configured for it.
 pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
     let Some(ssh) = config["ssh"].as_str().filter(|s| !s.is_empty()) else {
@@ -96,7 +105,7 @@ pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
                     return unavailable(host, "ssh_failed");
                 }
                 return match rx.recv_timeout(timeout.saturating_sub(start.elapsed())) {
-                    Ok((Ok(_), bytes)) => response(host, &bytes),
+                    Ok((Ok(_), bytes)) => dated(response(host, &bytes)),
                     _ => unavailable(host, "timeout"),
                 };
             }

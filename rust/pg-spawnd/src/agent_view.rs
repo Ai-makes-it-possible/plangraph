@@ -198,11 +198,17 @@ fn scrub_words(home: &Path) -> PathBuf {
         .or_else(|| pg_worker_core::writer_publish::default_scrub_words(Some(home)))
         .expect("an explicit home determines the default word list")
 }
-fn clock() -> Result<f64, String> {
+pub(super) fn clock() -> Result<f64, String> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs_f64())
         .map_err(|e| e.to_string())
+}
+/// `seconds` since the epoch in the collector's timestamp shape, to the whole second.
+pub(super) fn stamp(seconds: f64) -> Result<String, String> {
+    let time = chrono::DateTime::from_timestamp(seconds as i64, 0);
+    let time = time.ok_or("system clock out of range")?;
+    Ok(time.format("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 /// Publication step: the stored inventory is projected and masked again with the *current*
 /// private-word list and the secret redactor, so an older file never bypasses either.
@@ -231,7 +237,15 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let mut state_flag = None;
     let mut words = args.iter();
     while let Some(arg) = words.next() {
-        if !["--json", "--write", "--local", "--publish", "--state"].contains(&arg.as_str())
+        if ![
+            "--json",
+            "--write",
+            "--local",
+            "--publish",
+            "--state",
+            "--measure",
+        ]
+        .contains(&arg.as_str())
             || !seen.insert(arg.as_str())
         {
             return Err("unknown or duplicate flag".into());
@@ -251,6 +265,9 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         return publish(&home, &scrub_words(&home), out);
     }
     let state = crate::state::resolve_state(state_flag, |key| std::env::var_os(key))?;
+    if seen.contains("--measure") {
+        return super::agent_view_resources::report(&home, &state, out);
+    }
     let host = std::env::var("HOSTNAME")
         .or_else(|_| fs::read_to_string("/etc/hostname").map(|s| s.trim().to_owned()))
         .or_else(|_| std::env::var("COMPUTERNAME"))
@@ -260,8 +277,11 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/overflow-hosts.json"));
     let me = Computer::read(&config, host);
+    // The measurement runs while the rows are read, and costs them nothing but its time limit.
+    let measurement = super::agent_view_resources::start(&state);
     let mut hosts = vec![local(&home, &state, &me.name, now)];
-    hosts[0]["resources"] = super::agent_view_resources::measure(&home, &state);
+    hosts[0]["resources"] = measurement.finish();
+    hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
     // Only a run that lists the configured hosts reads the configuration, once.
     let listed = if !seen.contains("--local") {
         Some(configured_hosts(&config, &me))
@@ -271,23 +291,13 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     };
     let missing = matches!(listed, Some(None));
     hosts.extend(listed.flatten().into_iter().flatten());
-    let stamp = chrono::DateTime::from_timestamp(now as i64, 0)
-        .ok_or("system clock out of range")?
-        .format("%Y-%m-%dT%H:%M:%SZ")
-        .to_string();
-    for entry in hosts.iter_mut() {
-        let readable = entry["readable"] == true;
-        if readable {
-            entry["collected_at"] = json!(stamp);
-        }
-        // Only a host that answered carries rows or numbers of its own.
-        if readable || entry["resources"].is_object() {
-            entry["last_contact_at"] = json!(stamp);
-        }
+    let started = stamp(now)?;
+    for entry in hosts.iter_mut().filter(|entry| entry["readable"] == true) {
+        entry["collected_at"] = json!(started);
     }
     let words = scrub_words(&home);
     let stored = home.join(".local/state/plangraph/agents-view.json");
-    let mut data = json!({"generated_at":stamp,"hosts":hosts});
+    let mut data = json!({"generated_at":started,"hosts":hosts});
     super::agent_view_projection::mask_words(&mut data, &words);
     let previous = read(&stored).unwrap_or_default();
     let broken_config = keep_hosts(&mut data, &previous, missing, &me);

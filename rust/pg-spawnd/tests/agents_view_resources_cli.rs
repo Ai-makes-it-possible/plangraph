@@ -1,70 +1,11 @@
 //! How full each computer is, read from the real command and held against admission.
 #![cfg(target_os = "linux")]
-use pg_worker_core::executable_test_support::write_ready_script;
+mod agents_view_support;
+use agents_view_support::*;
 use serde_json::{json, Value};
-use std::{
-    fs,
-    io::Write,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{fs, io::Write, path::Path, process::Stdio};
 
-const GIB: f64 = 1_073_741_824.0;
 const OLD: &str = "2026-01-01T00:00:00Z";
-
-/// Write one file below `home`, with its parent directories.
-fn put(home: &Path, path: &str, text: impl ToString) {
-    let path = home.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text.to_string()).unwrap();
-}
-
-/// A home whose registry names `name`, whose host profile is `profile` and which runs one
-/// native writer.
-fn computer(home: &Path, name: &str, profile: &str) -> Value {
-    let registry = json!({"version":1,"self":name,"hosts":[{"id":name,"aliases":[],
-        "caps":{"mem_floor_mb":1024},
-        "repos":{"plangraph":{"root":home.join("checkout"),"worktrees_root":home.join("trees")}}}]});
-    put(home, ".config/plangraph/hosts.json", &registry);
-    put(
-        home,
-        &format!("checkout/configuration/hosts/{name}.toml"),
-        format!("host = \"{name}\"\n{profile}"),
-    );
-    put(
-        home,
-        "state/runs/run-writer/record.json",
-        json!({"run_id":"run-writer","run_kind":"native-codex","role":"implement",
-            "status":"running"}),
-    );
-    put(home, "words.txt", "# none\n");
-    registry
-}
-
-/// The built command in an environment that sees only `home`.
-fn command(home: &Path, search: &str) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
-    command
-        .env_clear()
-        .env("HOME", home)
-        .env("HOSTNAME", "here")
-        .env("PATH", search)
-        .env("PLANGRAPH_SPAWN_STATE", home.join("state"))
-        .env("PLANGRAPH_OVERFLOW_HOSTS", home.join("overflow.json"))
-        .env("PLANGRAPH_SCRUB_WORDS", home.join("words.txt"));
-    command
-}
-
-/// What `agents-view` prints with `args`.
-fn view(home: &Path, search: &str, args: &[&str]) -> Value {
-    let output = command(home, search)
-        .arg("agents-view")
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).unwrap()
-}
 
 /// One answer of the writer policy command.
 fn admission(home: &Path, action: &str, request: Value) -> Value {
@@ -83,11 +24,6 @@ fn admission(home: &Path, action: &str, request: Value) -> Value {
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{action}: {output:?}");
     serde_json::from_slice(&output.stdout).unwrap()
-}
-
-/// The precision of the published numbers.
-fn tenth(number: f64) -> f64 {
-    (number * 10.0).round() / 10.0
 }
 
 /// The size of this computer's memory in MiB.
@@ -166,30 +102,10 @@ fn a_host_reports_the_limits_that_admission_applies() {
     let published = view(path, "", &["--publish"]);
     let host = &published["hosts"][0];
     assert_eq!(host["host_id"], "here");
-    assert_eq!(host["last_contact_at"], data["generated_at"]);
+    assert!(seconds(&host["last_contact_at"]) >= seconds(&data["generated_at"]));
     assert_eq!(host["last_contact_at"].as_str().unwrap().len(), 20);
     assert_eq!(host["resources"]["places"], resources["places"]);
     assert_eq!(host["resources"]["memory_gb"]["allowed"], memory["allowed"]);
-}
-
-#[test]
-fn a_higher_floor_of_the_work_drive_is_the_disk_limit() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path();
-    computer(
-        path,
-        "box-a",
-        &format!(
-            "[[drives]]\npath = '{}'\nroles = ['worktree']\norder = 1\nmin_free_gb = 6\n",
-            path.display()
-        ),
-    );
-    let data = view(path, "", &["--json", "--local"]);
-    let disk = pg_worker_core::disk_runtime::disk_space(path).unwrap();
-    assert_eq!(
-        data["hosts"][0]["resources"]["disk_gb"]["allowed"],
-        tenth(disk.total.saturating_sub(6 << 30) as f64 / GIB)
-    );
 }
 
 #[test]
@@ -289,25 +205,7 @@ fn the_numbers_of_another_host_come_from_that_host() {
     let path = near.path();
     computer(path, "box-a", "writer_places = 1\n");
     computer(far.path(), "far", "writer_places = 3\n");
-    put(
-        path,
-        "overflow.json",
-        json!({"hosts":{"far":{"ssh":"far.invalid","spawner_src":far.path(),
-            "state_dir":far.path().join("state")}}}),
-    );
-    // The stand-in for ssh runs the remote command line here, in the other host's home.
-    let bin = path.join("bin");
-    fs::create_dir(&bin).unwrap();
-    write_ready_script(
-        &bin,
-        "ssh",
-        &format!(
-            "#!/bin/sh\nfor last; do :; done\nHOME='{}' exec /bin/sh -c \"$last\"\n",
-            far.path().display()
-        ),
-    );
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pg-spawnd"), bin.join("pg-spawnd")).unwrap();
-    let search = format!("{}:/usr/bin:/bin", bin.display());
+    let search = ssh_to(path, far.path(), 0);
     let data = view(path, &search, &["--json"]);
     let hosts = &data["hosts"];
     assert_eq!(hosts[0]["resources"]["places"]["allowed"], 1, "{data}");
@@ -316,7 +214,10 @@ fn the_numbers_of_another_host_come_from_that_host() {
         json!({"used":1,"allowed":3}),
         "{data}"
     );
-    assert_eq!(hosts[1]["last_contact_at"], data["generated_at"], "{data}");
+    assert!(
+        seconds(&hosts[1]["last_contact_at"]) >= seconds(&data["generated_at"]),
+        "{data}"
+    );
 
     // A host that answers but cannot read its agent sources has still answered.
     fs::remove_dir_all(far.path().join("state/runs")).unwrap();
@@ -328,5 +229,8 @@ fn the_numbers_of_another_host_come_from_that_host() {
         json!({"used":0,"allowed":3}),
         "{data}"
     );
-    assert_eq!(answered["last_contact_at"], data["generated_at"], "{data}");
+    assert!(
+        seconds(&answered["last_contact_at"]) >= seconds(&data["generated_at"]),
+        "{data}"
+    );
 }

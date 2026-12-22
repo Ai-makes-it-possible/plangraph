@@ -245,7 +245,7 @@ pub(super) fn project_view(data: &Value) -> Value {
     view
 }
 /// The numbers of the schema's resources; a missing, negative or non-numeric one is null.
-fn resources(found: &Value) -> Value {
+pub(super) fn resources(found: &Value) -> Value {
     let schema = schema();
     let shape = schema["resource_fields"].as_object().into_iter().flatten();
     Value::Object(
@@ -292,12 +292,8 @@ pub(super) fn config_broken(entry: &Value) -> bool {
 pub(super) fn mark_stale(data: &mut Value, now: f64) {
     for entry in data["hosts"].as_array_mut().into_iter().flatten() {
         let collected = entry["collected_at"].clone();
-        // A host that never gave rows is dated by its last answer.
-        let dated = match &collected {
-            Value::Null => &entry["last_contact_at"],
-            stamp => stamp,
-        };
-        let old = !dated.is_null() && epoch(dated).is_none_or(|at| now - at > STALE_S as f64);
+        let old =
+            !collected.is_null() && epoch(&collected).is_none_or(|at| now - at > STALE_S as f64);
         let stale = old || config_broken(entry);
         entry["stale"] = json!(stale);
         for row in entry["agents"].as_array_mut().into_iter().flatten() {
