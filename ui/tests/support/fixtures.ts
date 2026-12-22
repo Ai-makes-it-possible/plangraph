@@ -87,3 +87,37 @@ export const harbourGroups = {
   items: [],
   projects: [],
 }
+
+const before = (s: number) => new Date(Date.now() - s * 1000).toISOString()
+
+/** A row as `plangraph pull-requests` writes it: every field, null where there is nothing. */
+export const pullRow = (number: number, over: Record<string, unknown> = {}) => ({
+  number,
+  title: "Add the frame",
+  url: `https://github.com/owner/plan/pull/${number}`,
+  author: "example-author",
+  items: [] as string[],
+  head: "0123456789abcdef0123456789abcdef01234567",
+  base: "main",
+  opened_at: before(3600),
+  updated_at: before(600),
+  mergeable: true,
+  labels: [] as string[],
+  review_decision: null,
+  waits_for: "draft",
+  detail: null,
+  queue_position: null,
+  ...over,
+})
+
+/** The whole file of that command. */
+export const pullsFile = (pull_requests: unknown[], over: Record<string, unknown> = {}) => ({
+  schema: 1,
+  generated_at: before(90),
+  repository: "owner/plan",
+  last_good_at: before(90),
+  error: null,
+  warnings: [] as unknown[],
+  pull_requests,
+  ...over,
+})

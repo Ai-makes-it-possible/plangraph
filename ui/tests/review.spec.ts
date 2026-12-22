@@ -1,6 +1,6 @@
 // Browser tests of the review findings; the number or letter in a title is the finding's.
 import type { Page } from "@playwright/test"
-import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
+import { harbourGroups, harbourItems, item, plan, pullRow, pullsFile } from "./support/fixtures.ts"
 import { painted } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, type App } from "./support/test.ts"
 
@@ -279,15 +279,7 @@ test("16, 33: the phase of an address that names an item follows the item", asyn
 })
 
 const sample = { cpu_percent: 40, ram_available_bytes: 12e9, disk_free_bytes: 2e11 }
-const pulls = (over: Record<string, unknown> = {}) => ({
-  schema: 1,
-  generated_at: ago(90),
-  repository: "owner/plan",
-  last_good_at: ago(90),
-  error: null,
-  pull_requests: [{ number: 11, title: "Add the frame", url: "https://github.com/owner/plan/pull/11", items: ["harbour:STORE-1"], waits_for: "draft" }],
-  ...over,
-})
+const pulls = (over: Record<string, unknown> = {}) => pullsFile([pullRow(11, { items: ["harbour:STORE-1"] })], over)
 
 test("23: pages stand without the files they do not need", async ({ app, page }) => {
   app.files = { "pull-requests.json": pulls(), "agents.json": { hosts: [{ host: "host-one", readable: true, agents: [{ item: "harbour:STORE-1" }] }] } }

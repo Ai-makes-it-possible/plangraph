@@ -3,3 +3,4 @@
 - **WEB-NEXT-NOW:** Each of CPU, memory and disk falls back to the fleet sample on its own; unreadable agents of a host and unreadable hosts of the plan are said, and skipped entries are named with the file they came from.
 - **WEB-NEXT-NOW:** A list of agents inside plan.json that cannot be read is named as unreadable instead of absent.
 - **WEB-NEXT-NOW:** Where the agent data names hosts, only these get a card, so a computer under an older name in the fleet data is not shown twice.
+- **WEB-NEXT-NOW:** A host with a source that could not be read and no runs says "No runs in what could be read." instead of "No agent runs."

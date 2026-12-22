@@ -138,7 +138,9 @@ function Host({ card, age, contact, groups }: { card: HostCard; age: number | nu
           ))}
         </ul>
       ) : (
-        card.readable && <p className="px-3 py-2 text-sm text-muted-foreground">No agent runs.</p>
+        card.readable && (
+          <p className="px-3 py-2 text-sm text-muted-foreground">{card.failed.length ? "No runs in what could be read." : "No agent runs."}</p>
+        )
       )}
     </section>
   )
