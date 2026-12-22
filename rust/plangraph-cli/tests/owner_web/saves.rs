@@ -266,3 +266,95 @@ fn answer_is_saved_only_after_read_back() {
         "delivery": "unconfirmed"});
     assert_eq!(saved, expected);
 }
+
+fn order(web: &Web, id: u64, order: &[&str], replaces: i64) -> (u16, Value) {
+    let body = json!({"request_id": uuid(id), "order": order, "replaces": replaces});
+    web.send(&Request::post("/next/api/order", &body))
+}
+
+fn undo(web: &Web, id: u64, replaces: i64) -> (u16, Value) {
+    let body = json!({"request_id": uuid(id), "replaces": replaces});
+    web.send(&Request::post("/next/api/undo", &body))
+}
+
+#[test]
+fn order_and_undo() {
+    let web = Web::new();
+    let start = json!({"order": ["demo", "tools"], "login": null, "at": null, "seq": 0});
+    assert_eq!(
+        (&web.state()["order"], &web.state()["can_undo"]),
+        (&start, &json!(false))
+    );
+    assert_eq!(undo(&web, 1, 0).0, 422, "nothing was saved");
+
+    let many: Vec<String> = (0..101).map(|n| format!("p{n}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    for bad in [
+        &[] as &[&str],
+        &many,
+        &["demo", "demo"],
+        &["Demo"],
+        &["-a"],
+        &["a b"],
+        &[""],
+    ] {
+        assert_eq!(order(&web, 2, bad, 0).0, 422, "{bad:?}");
+    }
+    assert_eq!(web.keeper().posts, 0);
+
+    let (status, first) = order(&web, 3, &["tools", "demo"], 0);
+    assert_eq!(
+        (status, &first["to"]),
+        (200, &json!("owner-log")),
+        "{first}"
+    );
+    assert_eq!(
+        order(&web, 3, &["tools", "demo"], 0).1["seq"],
+        first["seq"],
+        "a repeat"
+    );
+    assert_eq!(order(&web, 3, &["demo"], 0).0, 409);
+    assert_eq!(web.keeper().posts, 1);
+    assert_eq!(
+        order(&web, 4, &["demo"], 0).1["value"],
+        json!(["tools", "demo"])
+    );
+    assert_eq!(order(&web, 5, &["demo", "extra"], 1).0, 200);
+    assert_eq!(
+        undo(&web, 6, 1).0,
+        409,
+        "an undo of an order that was replaced"
+    );
+
+    let (status, back) = undo(&web, 7, 2);
+    assert_eq!(
+        (status, &back["value"]),
+        (200, &json!(["tools", "demo"])),
+        "{back}"
+    );
+    assert_eq!(
+        undo(&web, 7, 2).1["seq"],
+        back["seq"],
+        "a repeat undoes once"
+    );
+    assert_eq!(
+        undo(&web, 8, 3).1["value"],
+        json!(["demo", "extra"]),
+        "undo of an undo"
+    );
+    let state = web.state();
+    assert_eq!(state["order"]["order"], json!(["demo", "extra"]));
+    assert_eq!(
+        (&state["order"]["seq"], &state["can_undo"]),
+        (&json!(4), &json!(true))
+    );
+    assert_eq!(web.keeper().rows[3]["body"]["undo_of"], 3);
+
+    // The first saved order remembers the start value of its time, not of now.
+    let other = Web::new();
+    assert_eq!(order(&other, 1, &["tools"], 0).0, 200);
+    let moved = other.instance("moved", "[\"changed\"]", super::support::own_uid);
+    let body = json!({"request_id": uuid(2), "replaces": 1});
+    let undone = super::support::send(&moved, &Request::post("/next/api/undo", &body)).unwrap();
+    assert_eq!(undone.1["value"], json!(["demo", "tools"]), "{}", undone.1);
+}

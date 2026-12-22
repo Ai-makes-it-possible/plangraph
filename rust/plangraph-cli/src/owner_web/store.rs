@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 /// The only principal whose rows count; it names itself as the sender.
 const SENDER: &str = "owner-web";
+/// The order's addressee, a name without a session.
+const ORDER_TO: &str = "owner-log";
 const TEXT_MAX: usize = 2000;
 const BODY_MAX: usize = 4096;
 /// Rows of one `messages` response of the keeper.
@@ -371,6 +373,21 @@ struct AnswerRequest {
     replaces: i64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OrderRequest {
+    request_id: String,
+    order: Vec<String>,
+    replaces: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UndoRequest {
+    request_id: String,
+    replaces: i64,
+}
+
 /// What one request asks to write, apart from its body.
 struct Write<'a> {
     path: &'static str,
@@ -557,6 +574,109 @@ impl Session<'_> {
             })
         })
     }
+
+    fn order_body(
+        &self,
+        order: Vec<String>,
+        replaces: i64,
+        previous: Vec<String>,
+        undo_of: Option<i64>,
+    ) -> OrderBody {
+        OrderBody {
+            v: 1,
+            kind: OrderBody::KIND.into(),
+            login: self.login.into(),
+            at: now(),
+            source: "web".into(),
+            order,
+            replaces,
+            previous,
+            undo_of,
+        }
+    }
+
+    fn order(&self, body: &[u8]) -> Result<Reply, Reply> {
+        let request: OrderRequest = parse(body)?;
+        check_order(&request.order).map_err(|reason| refuse(422, reason))?;
+        let write = Write {
+            path: "/next/api/order",
+            request_id: &request.request_id,
+            key: "",
+            to: ORDER_TO,
+            replaces: request.replaces,
+        };
+        let same = |row: &Row<OrderBody>| {
+            row.body.undo_of.is_none()
+                && row.body.order == request.order
+                && row.body.replaces == request.replaces
+        };
+        self.write(write, same, |current| {
+            let previous =
+                current.map_or_else(|| self.config.start_order.clone(), |row| row.body.order);
+            Ok(self.order_body(request.order.clone(), request.replaces, previous, None))
+        })
+    }
+
+    /// Write the order that was in force before, as a new message.
+    fn undo(&self, body: &[u8]) -> Result<Reply, Reply> {
+        let request: UndoRequest = parse(body)?;
+        let write = Write {
+            path: "/next/api/undo",
+            request_id: &request.request_id,
+            key: "",
+            to: ORDER_TO,
+            replaces: request.replaces,
+        };
+        let same = |row: &Row<OrderBody>| {
+            row.body.undo_of.is_some() && row.body.replaces == request.replaces
+        };
+        self.write(write, same, |current| {
+            let current = current.ok_or_else(|| refuse(422, "there is no saved order to undo"))?;
+            let (order, previous) = (current.body.previous, current.body.order);
+            Ok(self.order_body(order, request.replaces, previous, Some(current.seq)))
+        })
+    }
+}
+
+/// The answers in effect as the commands print them, oldest first.
+pub(super) fn answers(keeper: &Keeper, key: Option<&str>) -> Result<Vec<Value>, Failure> {
+    let mut rows: Vec<Row<AnswerBody>> = in_effect::<AnswerBody>(keeper, key, None)?
+        .into_values()
+        .collect();
+    rows.sort_by_key(|row| row.seq);
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let body = row.body;
+            json!({"seq": row.seq, "key": row.key, "options": body.options, "text": body.text,
+                "login": body.login, "at": body.at, "to": row.to, "delivery": row.delivery,
+                "epoch": body.epoch, "choices_sha256": body.choices_sha256})
+        })
+        .collect())
+}
+
+/// Whether the item differs from the one an answer of `answers` was given for.
+pub(super) fn item_changed(keeper: &Keeper, answer: &Value) -> Result<bool, Failure> {
+    let key = answer["key"].as_str().unwrap_or_default().to_owned();
+    let query = [
+        ("key".to_owned(), key),
+        ("fmt".to_owned(), "json".to_owned()),
+    ];
+    let item = keeper.get("show", &query, None)?;
+    Ok(item["epoch"] != answer["epoch"]
+        || answer["choices_sha256"] != choices_digest(&item["choices"]).as_str())
+}
+
+/// The saved order in effect; an empty one with `seq` 0 when none was saved.
+pub(super) fn saved_order(keeper: &Keeper) -> Result<Value, Failure> {
+    let order = in_effect::<OrderBody>(keeper, None, None)?.remove("");
+    Ok(order.map_or_else(
+        || json!({"order": [], "login": null, "at": null, "seq": 0}),
+        |row| {
+            json!({"order": row.body.order, "login": row.body.login, "at": row.body.at,
+                "seq": row.seq})
+        },
+    ))
 }
 
 fn now() -> String {
@@ -581,7 +701,8 @@ pub(super) fn handle(
     match action {
         Action::State => session.state(),
         Action::Answer => session.answer(body),
-        Action::Order | Action::Undo => Err(refuse(404, "unknown path")),
+        Action::Order => session.order(body),
+        Action::Undo => session.undo(body),
     }
     .unwrap_or_else(|refusal| refusal)
 }

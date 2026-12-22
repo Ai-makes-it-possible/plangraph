@@ -1,6 +1,8 @@
 //! Who reaches the service at all, and who may write through it.
-use super::support::{answer, own_uid, send, uuid, Request, Web};
+use super::support::{answer, config_text, own_uid, send, uuid, Request, Web};
 use serde_json::json;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 fn save() -> Request {
     answer(1, "demo:ASK", &["a"], "", 0)
@@ -142,4 +144,60 @@ fn writes_need_the_owner_through_the_proxy() {
     let (status, body) = send(&own, &save().add("Sec-Fetch-Site", "same-origin")).unwrap();
     assert_eq!((status, &body["saved"]), (200, &json!(true)), "{body}");
     assert_eq!(web.keeper().posts, 1);
+}
+
+/// Start the built binary with `proxy_uid` in its configuration.
+fn service(dir: &std::path::Path, proxy_uid: u32) -> Child {
+    let file = dir.join("owner-web.toml");
+    let socket = dir.join(format!("{proxy_uid}.sock"));
+    let text = config_text(dir, "http://127.0.0.1:1", &socket, "[\"demo\"]");
+    let text = text.replace("proxy_uid = 4000000", &format!("proxy_uid = {proxy_uid}"));
+    std::fs::write(&file, text).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["owner", "serve", "--config"])
+        .arg(&file)
+        .env("HOME", dir)
+        .env_remove("PLANGRAPH_ENV_FILE")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// Wait until `done` holds, for at most half a minute.
+fn wait_for(mut done: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < end {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+#[test]
+fn starts_only_with_a_foreign_proxy_uid() {
+    let dir = tempfile::tempdir().unwrap();
+    // SAFETY: getuid cannot fail and has no preconditions.
+    let own = unsafe { libc::getuid() };
+    let mut refused = service(dir.path(), own);
+    let ended = wait_for(|| refused.try_wait().unwrap().is_some());
+    let _ = refused.kill();
+    let output = refused.wait_with_output().unwrap();
+    assert!(ended && !output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("proxy_uid"),
+        "{output:?}"
+    );
+    assert!(!dir.path().join(format!("{own}.sock")).exists());
+
+    let mut started = service(dir.path(), own + 1);
+    let socket = dir.path().join(format!("{}.sock", own + 1));
+    // This test is not the proxy, so its request is closed unread.
+    let listening =
+        wait_for(|| socket.exists() && std::os::unix::net::UnixStream::connect(&socket).is_ok());
+    let closed = listening && send(&socket, &Request::get("/next/api/state")).is_none();
+    let _ = started.kill();
+    let _ = started.wait();
+    assert!(closed);
 }
