@@ -255,7 +255,7 @@ fn answer_is_saved_only_after_read_back() {
     ] {
         assert_eq!(body[field], value, "{field}");
     }
-    assert_eq!(body["choices_sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(body["question_sha256"].as_str().unwrap().len(), 64);
     assert_eq!(row["msg_id"].as_str().unwrap().len(), 64);
     assert_eq!(
         body["at"].as_str().unwrap().len(),

@@ -176,7 +176,7 @@ fn answer_text(answer: &serde_json::Value) -> String {
         .map(printable)
         .collect();
     let mut text = format!(
-        "#{} {} by {} at {} to {} ({})\n  options: {}\n  text: {}\n  epoch {}, choices {}\n",
+        "#{} {} by {} at {} to {} ({})\n  options: {}\n  text: {}\n  epoch {}, question {}\n",
         answer["seq"],
         printable(&answer["key"]),
         printable(&answer["login"]),
@@ -186,7 +186,7 @@ fn answer_text(answer: &serde_json::Value) -> String {
         options.join(", "),
         printable(&answer["text"]),
         answer["epoch"],
-        printable(&answer["choices_sha256"]),
+        printable(&answer["question_sha256"]),
     );
     if let Some(changed) = answer["item_changed"].as_bool() {
         let changed = if changed { "yes" } else { "no" };

@@ -83,7 +83,7 @@ pub(super) struct AnswerBody {
     text: String,
     replaces: i64,
     epoch: i64,
-    choices_sha256: String,
+    question_sha256: String,
 }
 
 impl Body for AnswerBody {
@@ -361,10 +361,11 @@ pub(super) fn check_order(order: &[String]) -> Result<(), &'static str> {
     }
 }
 
-/// The digest of an item's choices and of whether it allows several answers, to see later
-/// whether the question changed.
-fn choices_digest(item: &Value) -> String {
-    let mut sorted = json!([item["choices"], several_answers(item)]);
+/// The digest a stored answer keeps of its question, to see later whether it changed: title,
+/// description, choices and whether several answers are allowed.
+fn stored_digest(item: &Value) -> String {
+    let several = several_answers(item);
+    let mut sorted = json!([item["title"], item["description"], item["choices"], several]);
     sorted.sort_all_objects();
     format!("{:x}", Sha256::digest(sorted.to_string()))
 }
@@ -560,6 +561,22 @@ impl Session<'_> {
         }
     }
 
+    /// The body to write, when the chain and the item allow it.
+    fn prepare<B: Body>(
+        &self,
+        write: &Write,
+        build: impl FnOnce(Option<Row<B>>) -> Result<B, Reply>,
+    ) -> Result<(B, Value), Reply> {
+        let current = self.current::<B>(write.key)?;
+        if current.as_ref().map_or(0, |row| row.seq) != write.replaces {
+            return Err(conflict(current));
+        }
+        let body = build(current)?;
+        let sent = serde_json::to_value(&body).expect("a message body is JSON");
+        check_length(&body, &sent)?;
+        Ok((body, sent))
+    }
+
     /// E7 and E8 for a request without a row: write once and read back.
     fn write<B: Body>(
         &self,
@@ -568,14 +585,15 @@ impl Session<'_> {
         same: impl Fn(&Row<B>) -> Result<bool, Failure>,
         build: impl FnOnce(Option<Row<B>>) -> Result<B, Reply>,
     ) -> Result<Reply, Reply> {
-        let current = self.current::<B>(write.key)?;
-        if current.as_ref().map_or(0, |row| row.seq) != write.replaces {
-            // The row of this very request can have arrived since it was looked for.
-            return self.repeat(id, &same)?.ok_or_else(|| conflict(current));
-        }
-        let body = build(current)?;
-        let sent = serde_json::to_value(&body).expect("a message body is JSON");
-        check_length(&body, &sent)?;
+        let (body, sent) = match self.prepare(&write, build) {
+            Ok(prepared) => prepared,
+            // The row of this very request can have arrived since it was looked for. It
+            // answers before every refusal that lies in the item or the chain.
+            Err(refusal @ Reply(409 | 422, _)) => {
+                return self.repeat(id, &same)?.ok_or(refusal);
+            }
+            Err(failed) => return Err(failed),
+        };
         let message = json!({"from": SENDER, "to": write.to, "trace_id": B::TRACE,
             "key": write.key, "body": sent, "msg_id": id});
         let limit = remaining(Some(self.deadline))?;
@@ -599,7 +617,7 @@ impl Session<'_> {
         }
     }
 
-    /// `epoch` and choices digest of every item now.
+    /// `epoch` and question digest of every item now.
     fn items(&self) -> Result<BTreeMap<String, (i64, String)>, Failure> {
         let snapshot = self.get("snapshot", &[])?;
         let items = snapshot["items"]
@@ -608,7 +626,7 @@ impl Session<'_> {
         Ok(items
             .iter()
             .filter_map(|item| {
-                let now = (item["epoch"].as_i64()?, choices_digest(item));
+                let now = (item["epoch"].as_i64()?, stored_digest(item));
                 Some((item["key"].as_str()?.to_owned(), now))
             })
             .collect())
@@ -633,7 +651,7 @@ impl Session<'_> {
         let answers: Map<String, Value> = answers
             .into_iter()
             .map(|(key, row)| {
-                let then = (row.body.epoch, row.body.choices_sha256.clone());
+                let then = (row.body.epoch, row.body.question_sha256.clone());
                 let answer = json!({"options": row.body.options, "text": row.body.text,
                     "login": row.body.login, "at": row.body.at, "seq": row.seq, "to": row.to,
                     "delivery": row.delivery, "item_changed": items.get(&key) != Some(&then)});
@@ -701,7 +719,7 @@ impl Session<'_> {
                 text: request.text.clone(),
                 replaces: request.replaces,
                 epoch,
-                choices_sha256: choices_digest(&item),
+                question_sha256: stored_digest(&item),
             })
         })
     }
@@ -785,7 +803,7 @@ pub(super) fn answers(keeper: &Keeper, key: Option<&str>) -> Result<Vec<Value>, 
             let body = row.body;
             json!({"seq": row.seq, "key": row.key, "options": body.options, "text": body.text,
                 "login": body.login, "at": body.at, "to": row.to, "delivery": row.delivery,
-                "epoch": body.epoch, "choices_sha256": body.choices_sha256})
+                "epoch": body.epoch, "question_sha256": body.question_sha256})
         })
         .collect())
 }
@@ -811,7 +829,7 @@ pub(super) fn item_changed(keeper: &Keeper, answer: &Value) -> Result<bool, Fail
     ];
     let item = keeper.get("show", &query, None)?;
     Ok(item["epoch"] != answer["epoch"]
-        || answer["choices_sha256"] != choices_digest(&item).as_str())
+        || answer["question_sha256"] != stored_digest(&item).as_str())
 }
 
 /// The saved order in effect; an empty one with `seq` 0 when none was saved.

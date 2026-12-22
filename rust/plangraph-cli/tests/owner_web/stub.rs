@@ -42,8 +42,8 @@ pub struct Keeper {
     pub blind: bool,
     /// The parked rows arrive right after the next lookup of a message id.
     pub deliver_after_lookup: bool,
-    /// An item moves, old key to new, right after the next `show` or `aliases`.
-    pub move_after_read: Option<(String, String)>,
+    /// Runs once, right after the next `show` or `aliases` was answered.
+    pub after_read: Option<fn(&mut Keeper)>,
     hold: bool,
     parked: Vec<Value>,
 }
@@ -87,9 +87,9 @@ impl Keeper {
         self.aliases.insert(old.into(), new.into());
     }
 
-    fn moves(&mut self) {
-        if let Some((old, new)) = self.move_after_read.take() {
-            self.rename(&old, &new);
+    fn read_done(&mut self) {
+        if let Some(then) = self.after_read.take() {
+            then(self);
         }
     }
 
@@ -166,7 +166,7 @@ impl Keeper {
                     Some(item) => found(item.clone()),
                     None => Some((404, json!({"error": "not_found", "msg": "no item"}))),
                 };
-                self.moves();
+                self.read_done();
                 reply
             }
             "/v1/aliases" => {
@@ -175,7 +175,7 @@ impl Keeper {
                     .iter()
                     .map(|(old, new)| json!({"old": old, "new": new}));
                 let reply = found(list.collect());
-                self.moves();
+                self.read_done();
                 reply
             }
             "/v1/ack_message" => found(json!({})),

@@ -1,6 +1,6 @@
 //! A request that comes again, a keeper that misbehaves and items with several answers.
 use super::support::{answer, Fault, Web};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 const USED: &str = "request_id was used for something else";
@@ -92,10 +92,38 @@ fn an_item_that_moves_during_a_repeat_is_still_the_same_item() {
         .aliases
         .insert("demo:OLD".into(), "demo:ASK".into());
     assert_eq!(web.answer(1, "demo:OLD", &["a"], "", 0).0, 200);
-    web.keeper().move_after_read = Some(("demo:ASK".into(), "demo:NEW".into()));
+    web.keeper().after_read = Some(|keeper| keeper.rename("demo:ASK", "demo:NEW"));
     let (status, body) = web.answer(1, "demo:OLD", &["a"], "", 0);
     assert_eq!((status, &body["saved"]), (200, &json!(true)), "{body}");
     assert!(web.keeper().items.contains_key("demo:NEW"));
+}
+
+#[test]
+fn a_row_that_arrives_before_a_refusal_answers_the_repeat() {
+    let changes: [fn(&mut Value); 2] = [
+        |item| item["title"] = json!("Another question"),
+        |item| item["state"] = json!("done"),
+    ];
+    for change in changes {
+        let web = Web::new();
+        web.keeper().fault = Some(Fault::Park);
+        let request = answer(1, "demo:ASK", &["a"], "", 0);
+        assert_eq!(web.send(&request).0, 504);
+        {
+            let mut keeper = web.keeper();
+            keeper.rename("demo:ASK", "demo:NEW");
+            change(keeper.items.get_mut("demo:NEW").unwrap());
+            // The first request commits under the old key while the repeat reads the item.
+            keeper.deliver_after_lookup = true;
+        }
+        let (status, body) = web.send(&request);
+        assert_eq!(
+            (status, &body["saved"], &body["seq"]),
+            (200, &json!(true), &json!(1)),
+            "{body}"
+        );
+        assert_eq!(web.keeper().posts, 1);
+    }
 }
 
 #[test]

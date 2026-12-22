@@ -48,7 +48,7 @@ Rows of the keeper table `messages`, bodies of version 1.
 
 | Kind | `trace_id` | `key` | `to` | Body |
 | --- | --- | --- | --- | --- |
-| answer | `owner-answer` | item key | receiver of the project | `v, kind, login, at, source, options, text, replaces, epoch, choices_sha256` |
+| answer | `owner-answer` | item key | receiver of the project | `v, kind, login, at, source, options, text, replaces, epoch, question_sha256` |
 | order | `owner-order` | empty | `owner-log` | `v, kind, login, at, source, order, replaces, previous`, and `undo_of` for an undo |
 
 A row counts only when `posted_by` and `from` are both `owner-web` and the body has exactly these fields. It
@@ -58,8 +58,8 @@ changes nothing. The service keeps no state of its own.
 A text holds at most 2000 characters and the whole body at most 4096 bytes as the keeper counts them (a
 letter outside ASCII takes 6 or 12). A longer text is refused with the number of characters too many.
 
-`item_changed` is true when the item's `epoch`, its choices or whether it allows several answers differ from
-what the answer was given for.
+`item_changed` is true when the item's `epoch`, title, description, choices or whether it allows several
+answers differ from what the answer was given for.
 
 ## Read commands
 
