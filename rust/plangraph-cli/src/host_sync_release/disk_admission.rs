@@ -12,19 +12,7 @@ pub(super) fn admit_with_reclaim<T>(
         result => return result,
     }
     let cleanup = match reclaim() {
-        Ok(report) => {
-            let (would_remove, removed): (Vec<_>, Vec<_>) = report
-                .actions
-                .into_iter()
-                .partition(|action| action.starts_with("would remove "));
-            serde_json::json!({
-                "freed_bytes": report.freed_bytes,
-                "removed": removed,
-                "would_remove": would_remove,
-                "kept": report.skipped,
-                "error": report.error,
-            })
-        }
+        Ok(report) => pg_worker_core::automatic_reap::hand_writer_summary(&report),
         Err(error) => serde_json::json!({"freed_bytes": 0, "cleanup_error": error.to_string()}),
     };
     match sample() {

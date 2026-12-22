@@ -271,7 +271,8 @@ parts, a remerge can use a first-parent commit of main as its second parent. Use
 a dropped part.
 
 Run a hand-started train resolver from its worktree with
-`pg-spawnd hand-run -- PROGRAM [ARGS ...]`. Export `CARGO_TARGET_DIR` with the
+`pg-spawnd hand-run --writer-model MODEL -- PROGRAM [ARGS ...]`. Install the
+managed Git hooks with `commit-msg --install-managed CHECKOUT`. Export `CARGO_TARGET_DIR` with the
 host's configured shared target before launching it. The launcher validates
 that setting before it starts the writer.
 
@@ -523,6 +524,10 @@ whose files do not ship in a deployed unit or binary. When `PG_LANDING_HOSTS` or
 
 Binary install and readback retry briefly when a host command is still open
 for writing. Other startup errors retain their normal handling.
+The Linux process reader ships as a user binary in the host release.
+Landed deployment readback uses the verified binary receipt for installation
+status. Host-sync separately reports the live hygiene inventory protocol result
+in `process_reader_current`.
 The host command runner test holds the executable open in a separate
 process and releases it from the first retry callback. The deployment
 integration test starts the CLI with a busy executable for both install

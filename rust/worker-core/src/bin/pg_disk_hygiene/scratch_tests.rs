@@ -86,6 +86,7 @@ fn disk_hygiene_discovers_stale_fast_check_targets_in_configured_cache() {
     .map(str::to_owned);
     let report = execute_with(
         &args,
+        crate::release::ReleasePolicy::Unrestricted,
         tmp.path(),
         tmp.path(),
         &tmp.path().join("units"),

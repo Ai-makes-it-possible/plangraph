@@ -1,7 +1,11 @@
 use super::adapters::{quota_snapshots, Env};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
+
+pub(super) mod booked;
+mod center;
+pub(super) use center::{rows_for_host, StaleQuota};
 /// Read the first non-null alias supplied by the producer.
 pub(crate) fn field<'a>(r: &'a Value, names: &[&str]) -> Option<&'a Value> {
     names.iter().find_map(|n| r.get(n).filter(|v| !v.is_null()))
@@ -174,9 +178,29 @@ pub(super) fn remaining(rows: &Value, now: i64, max_age: i64) -> Option<f64> {
 }
 
 pub(crate) fn remaining_for(rows: &Value, target: &str, now: i64, max_age: i64) -> Option<f64> {
-    let mut latest: BTreeMap<(String, String), (i64, Option<f64>)> = BTreeMap::new();
-    let mut invalid = BTreeSet::new();
-    for r in rows.as_array()? {
+    account_quota(rows, target, now, max_age)
+        .into_values()
+        .filter(|account| !account.incomplete)
+        .filter_map(|account| account.fresh)
+        .reduce(f64::max)
+}
+
+#[derive(Debug, Default)]
+pub(super) struct AccountQuota {
+    pub fresh: Option<f64>,
+    pub incomplete: bool,
+}
+
+/// Keep the lowest fresh window and track incomplete data separately for each account.
+pub(super) fn account_quota(
+    rows: &Value,
+    target: &str,
+    now: i64,
+    max_age: i64,
+) -> BTreeMap<String, AccountQuota> {
+    let mut latest: BTreeMap<(&str, &str), (i64, Option<f64>)> = BTreeMap::new();
+    let mut accounts = BTreeMap::<String, AccountQuota>::new();
+    for r in rows.as_array().into_iter().flatten() {
         let Some((provider, account)) = identity(r) else {
             continue;
         };
@@ -184,37 +208,36 @@ pub(crate) fn remaining_for(rows: &Value, target: &str, now: i64, max_age: i64) 
             continue;
         }
         let Some(window) = window(r) else {
-            invalid.insert(account.to_owned());
+            accounts.entry(account.into()).or_default().incomplete = true;
             continue;
         };
-        let Some(at) = observed(r).and_then(stamp) else {
-            invalid.insert(account.to_owned());
+        let Some(at) = observed(r).and_then(stamp).filter(|at| *at <= now) else {
+            accounts.entry(account.into()).or_default().incomplete = true;
             continue;
         };
-        let q = if at > now || now.saturating_sub(at) > max_age {
+        let q = if now.saturating_sub(at) > max_age {
             None
         } else {
             remaining_percent(r)
         };
-        let value = latest
-            .entry((account.into(), window.into()))
-            .or_insert((at, q));
+        let value = latest.entry((account, window)).or_insert((at, q));
         if at >= value.0 {
             *value = (at, q);
         }
     }
-    let mut accounts: BTreeMap<String, Option<f64>> = BTreeMap::new();
-    for ((a, _), (_, q)) in latest {
-        accounts
-            .entry(a)
-            .and_modify(|v| *v = v.zip(q).map(|(a, b)| a.min(b)))
-            .or_insert(q);
+    for ((name, _), (_, remaining)) in latest {
+        let account = accounts.entry(name.into()).or_default();
+        if let Some(remaining) = remaining {
+            account.fresh = Some(
+                account
+                    .fresh
+                    .map_or(remaining, |fresh| fresh.min(remaining)),
+            );
+        } else {
+            account.incomplete = true;
+        }
     }
     accounts
-        .into_iter()
-        .filter(|(a, _)| !invalid.contains(a))
-        .filter_map(|(_, q)| q)
-        .reduce(f64::max)
 }
 
 /// Latest snapshot of one provider, account and window, with the reset the snapshot names.
@@ -269,78 +292,6 @@ pub(crate) fn shadow_rows(
     }
     .install();
     quota_snapshots(env, repo)
-}
-
-fn has_codex_rows(rows: &Value) -> bool {
-    rows.as_array().is_some_and(|rows| {
-        rows.iter()
-            .any(|row| identity(row).is_some_and(|(provider, _)| provider == "codex"))
-    })
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct StaleQuota(pub String);
-
-fn newest_codex_age(rows: &Value, now: i64) -> Option<i64> {
-    rows.as_array()?
-        .iter()
-        .filter(|row| identity(row).is_some_and(|(provider, _)| provider == "codex"))
-        .filter_map(|row| observed(row).and_then(stamp))
-        .max()
-        .map(|at| now.saturating_sub(at))
-}
-
-/// Read the center envelope under the worker's own envelope and observation age limits.
-fn center_rows(
-    text: Option<&str>,
-    now: i64,
-    max_age: i64,
-    observation_max_age: i64,
-) -> Result<Value, StaleQuota> {
-    let doc: Option<Value> = text.and_then(|text| serde_json::from_str(text).ok());
-    let observed_at = doc.as_ref().and_then(|doc| doc["observed_at"].as_i64());
-    let rows = doc.as_ref().map_or(&Value::Null, |doc| &doc["rows"]);
-    let snapshot_age = observed_at.map(|at| now.saturating_sub(at));
-    let problem = if doc.is_none() {
-        "no readable center quota snapshot"
-    } else if snapshot_age.is_none() {
-        "center quota snapshot has no valid observed_at"
-    } else if snapshot_age.is_some_and(|age| !(0..=max_age).contains(&age)) {
-        "center quota snapshot is outside its freshness window"
-    } else if remaining(rows, now, observation_max_age).is_none() {
-        "center quota snapshot has no usable codex observation"
-    } else {
-        return Ok(rows.clone());
-    };
-    let age_text = |age: Option<i64>| age.map_or_else(|| "unknown".into(), |age| format!("{age}s"));
-    Err(StaleQuota(format!(
-        "quota_stale: {problem}; snapshot age {} (limit {max_age}s); codex observation age {} (limit {observation_max_age}s)",
-        age_text(snapshot_age),
-        age_text(newest_codex_age(rows, now)),
-    )))
-}
-
-/// A host with its own codex observations keeps its local reader. Otherwise live
-/// admission reads the center snapshot. A quota supplied in explicit facts keeps
-/// the existing fallback for an unavailable local reader.
-pub(super) fn rows_for_host(
-    local: Option<Value>,
-    supplied: Option<f64>,
-    center: &Path,
-    now: i64,
-    max_age: i64,
-    observation_max_age: i64,
-) -> Result<Option<Value>, StaleQuota> {
-    if supplied.is_some() || local.as_ref().is_some_and(has_codex_rows) {
-        return Ok(local);
-    }
-    center_rows(
-        std::fs::read_to_string(center).ok().as_deref(),
-        now,
-        max_age,
-        observation_max_age,
-    )
-    .map(Some)
 }
 
 /// Print the most recent available observation for each provider, account and window;

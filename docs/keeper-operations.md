@@ -19,6 +19,10 @@ contains no registered host, every registered host must be covered. A registered
 host with an unreadable or missing receipt still belongs to the roster and
 blocks closure if the item requires it.
 
+Receipts come from `plangraph host-sync run`. A `--dry-run` preview and the
+handoff child that a rollout starts write no line to the site command log; the
+rollout itself writes one.
+
 ## Router retier of an in-review item (D-950 rule)
 
 The router may `edit` `review_tier` / `evidence_kinds` of a `claimed` or `in_review` item (the keeper allows it; an L1
@@ -178,14 +182,13 @@ record can count only when the caller has requested head-based evidence.
 
 [Per-item checkpoint and status notes](checkpoints/). Add new notes there, one file per item, rather than appending here.
 
-`ready` uses the claim guard's merged-work and newer-decision checks. Its JSON
-reply separates startable `items`, `needs_reconcile` rows (with `reason`), and
-`in_progress` rows (shown as `in_review` with `prs`, the open PR numbers), and `unknown` rows when
-remote facts cannot be verified. Text and CLI print startable rows first, then
-separate, indented Needs reconcile, In progress and Unknown sections; only
-startable rows retain the top-level `key | ...` line format. `-n` caps only
-startable work. `ready --needs-reconcile` prints only dropped rows and their
-reconciliation reasons (also available as JSON); it requires the keeper.
+`ready` projects ranked `items`, `needs_reconcile` rows with reasons,
+`in_progress` rows with open PRs, `unknown` rows, `spec_blocked` lanes and `spec_notices`.
+HTTP text gives spec blockers and notices their own lines. Missing, incomplete, malformed,
+legacy and unavailable packets keep ordinary eligibility. `-n` caps ready rows after filtering.
+Open definition updates materialize verified edges and return packet notices. An in-flight
+request keeps its observation when the Git ref advances. Writer-start admission owns spec
+confirmation. See [prerequisite drift](spec-tools.md#report-prerequisite-drift) and `ready --needs-reconcile`.
 Untouched age, superseded-premise context and [spec landings](specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md#decision-sources) remain informational, matching claim.
 Merged trailers, branch topology and open PR heads share a per-repository cached
 index (10 seconds), refreshed from origin. All candidate rows are checked;

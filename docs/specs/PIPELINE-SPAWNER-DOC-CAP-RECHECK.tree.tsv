@@ -1,0 +1,6 @@
+path	disposition	required	row IDs	label
+docs/specs/PIPELINE-SPAWNER-DOC-CAP-RECHECK.evidence.md	write	yes	E1 B1	new
+docs/SPAWNER.md	read	yes	D1 E1 R1	existing
+tools/check_file_size.py	read	yes	D1 E1 R1	existing
+.filesize-allow	read	yes	D1 E1 R1	existing
+.filesize-baseline	read	yes	D1 E1 R1	existing

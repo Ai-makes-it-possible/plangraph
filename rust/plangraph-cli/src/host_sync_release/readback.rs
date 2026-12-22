@@ -12,16 +12,11 @@ use std::{
 };
 
 /// Choose observations independently of the installed artifact contract.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 pub(super) enum Readback {
     Full,
-    Receipted {
-        preview: bool,
-    },
-    Reader,
+    Receipted { preview: bool },
     Artifacts,
-    #[cfg(target_os = "linux")]
-    Promotion,
 }
 
 /// Verify the activated checkout, release stamp and installed executable digests.
@@ -31,6 +26,29 @@ pub(super) fn readback(
     home: &Path,
     keeper: bool,
     scope: Readback,
+) -> io::Result<serde_json::Value> {
+    readback_with(repo, expected, home, keeper, scope, true)
+}
+
+/// Verify with this CLI's decoder while serving a candidate request.
+pub(super) fn readback_local(
+    repo: &Path,
+    expected: &str,
+    home: &Path,
+    keeper: bool,
+    scope: Readback,
+) -> io::Result<serde_json::Value> {
+    readback_with(repo, expected, home, keeper, scope, false)
+}
+
+/// Verify the artifact envelope before selecting the decoder that owns the manifest.
+fn readback_with(
+    repo: &Path,
+    expected: &str,
+    home: &Path,
+    keeper: bool,
+    scope: Readback,
+    handoff: bool,
 ) -> io::Result<serde_json::Value> {
     if !object_id(expected) {
         return Err(io::Error::other("expected a full checkout commit ID"));
@@ -58,6 +76,13 @@ pub(super) fn readback(
     }
     let receipt = ReleaseReceipt::load(&stamp, &release)?;
     verify_installed(&binary_dir(home), &receipt)?;
+    if handoff {
+        if let Some(result) =
+            super::rollout_handoff::verify(repo, home, &release, keeper, scope, &receipt)?
+        {
+            return Ok(result);
+        }
+    }
     if matches!(
         scope,
         Readback::Full | Readback::Artifacts | Readback::Receipted { .. }
@@ -81,16 +106,12 @@ pub(super) fn readback(
     let (process_reader_current, process_reader_artifact_current) = reader_readback(
         matches!(
             scope,
-            Readback::Full | Readback::Reader | Readback::Receipted { preview: false }
+            Readback::Full | Readback::Receipted { preview: false }
         ),
         |_live| {
             #[cfg(target_os = "linux")]
             {
-                if matches!(scope, Readback::Promotion) {
-                    Ok(None)
-                } else {
-                    super::process_reader::current(home, &receipt, _live)
-                }
+                Ok(super::process_reader::current(home, &receipt, _live))
             }
             #[cfg(not(target_os = "linux"))]
             {
@@ -171,7 +192,7 @@ pub(super) fn current_readback(
 ) -> io::Result<serde_json::Value> {
     let head = git(repo, &["rev-parse", "HEAD"])?;
     readback(repo, &head, home, keeper, scope).or_else(|error| {
-        if keeper {
+        if keeper || error.kind() == io::ErrorKind::TimedOut {
             Err(error)
         } else {
             readback(repo, &head, home, true, scope)

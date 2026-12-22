@@ -243,14 +243,18 @@ fn declared_step(_root: &Path, _base: &str, _oid: &str) -> Result<(Step, TempDir
     Err(format!("{DECLARATION} requires Unix executable support"))
 }
 
-/// Set up a checkout that uses the native test selector.
+#[cfg(test)]
+#[path = "../tests/support/fast_check_gate_fixture.rs"]
+mod gate_fixture;
+
+/// Set up a checkout that uses the native test selector and the real gate table.
 #[cfg(test)]
 fn native_selector_fixture() -> TempDir {
     let root = tempfile::tempdir().unwrap();
     let selector = root.path().join(CI_POLICY_SOURCE);
     fs::create_dir_all(selector.parent().unwrap()).unwrap();
     fs::write(selector, "").unwrap();
-    fs::create_dir_all(root.path().join("tools")).unwrap();
+    gate_fixture::install(root.path());
     root
 }
 
@@ -258,11 +262,6 @@ fn native_selector_fixture() -> TempDir {
 #[test]
 fn spec_changes_run_the_skill_link_guard_in_local_fast_checks() {
     let root = native_selector_fixture();
-    fs::write(
-        root.path().join("tools/ci_commit_gate.py"),
-        "GATE_PATHS = ('policy/known.txt',)\n",
-    )
-    .unwrap();
     for path in ["docs/specs/example.card.yaml", "changelog.d/EXAMPLE.md"] {
         let plan = Gate::Selector
             .plan(root.path(), "base", &[path.into()], false)
@@ -299,11 +298,12 @@ fn gate_paths_from_checkout_control_the_early_guards() {
             .iter()
             .any(|step| step.label == "early-ci/draft_lane/test")
     };
-    fs::write(&source, "GATE_PATHS = ('policy/known.txt',)\n").unwrap();
     assert!(!plans_draft_lane());
+    let original = fs::read_to_string(&source).unwrap();
+    let table = "\nGATE_PATHS: tuple[str, ...] = (\n";
     fs::write(
         &source,
-        "GATE_PATHS = ('policy/known.txt', 'docs/policy/*/[ab]?.md')\n",
+        original.replacen(table, &format!("{table}    'docs/policy/*/[ab]?.md',\n"), 1),
     )
     .unwrap();
     assert!(plans_draft_lane());

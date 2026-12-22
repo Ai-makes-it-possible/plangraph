@@ -196,7 +196,11 @@ and `Changelog: skip (<reason>)` validation. An active merge (`MERGE_HEAD`) bypa
 Missing files, interpreters, and failed Git probes refuse the commit.
 Git editor comments are stripped for validation with `git stripspace --strip-comments`
 (respecting `core.commentChar` and `core.commentString`); the original message file stays intact.
-Verbose editor scissors sections are excluded too.
+Unmanaged editor commits exclude Git's verbose diff section. A managed editor
+commit on Linux also excludes that section when the hook can confirm verbosity
+from Git's invocation. Managed commits use the editor scissors setting when
+selected. When the hook cannot confirm whether Git will cut at an exact
+scissors marker, both possible cleanups must agree before it rewrites the message.
 
 Git does not tell commit-msg whether the invocation is `--amend`. Once
 `MERGE_HEAD` is gone, amending a trailerless merge requires adding attribution
@@ -216,6 +220,15 @@ maintained as a second policy implementation. The hook path is relative within
 the worktree, so moving a worktree preserves its hooks. No-editor commits keep
 comment lines under Git's default cleanup; editor `auto` prefixes are inferred
 from Git's generated comment block when no scissors line exists.
+
+Managed worktrees use `commit-msg --install-managed CHECKOUT`. Reinstall repairs
+dangling links to a managed generation's executable and preserves missing custom
+pre-commit targets so they can be restored. The Rust pre-push shim looks in the
+Cargo bin directory first and prepares protected policy before delegating to the
+existing hook. The prepared checkout resolves a relative local origin from the
+source checkout and keeps Git remote transport addresses unchanged.
+The launcher's identity supplies the managed Writer trailer after Git message
+cleanup and staged validation. Independent commits supply explicit attribution.
 
 The commit-msg binary reads the installed validator's trailer block and value
 violations through a JSON bridge. It accepts policy trailers followed by a separate

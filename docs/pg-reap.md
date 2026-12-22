@@ -163,9 +163,10 @@ that evidence and rechecks run ownership. Worktree mutations and run directory
 moves hold the creation lock. Run directory deletion uses the applicable
 writer locks without blocking new worktree creation. The reaper also takes the
 legacy attempt root lock for legacy paths.
-A missing authority protects the path. Process discovery checks cwd,
-executable, root and open descriptors. A host that needs the privileged process
-reader must install the version supporting `pg-process-cwds --references`.
+A missing inventory source protects the path. On Linux the unprivileged
+inventory keeps readable working directories, executables, open and mapped
+files, and Cargo target allocations. It reports unreadable processes by PID
+and name when available and continues inspecting the remaining processes.
 
 The approved quarantine step records the move in a private receipt under
 `STATE/reap-quarantine` and preserves local and remote refs. The source and
@@ -199,26 +200,44 @@ See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
 command and stops the approval report for that timer run. The pass uses GitHub
-authentication for each clone's origin and the existing privileged process
-reader where needed.
+authentication for each clone's origin and the shared observable Linux process
+inventory for local evidence. A usable inventory includes at least one working
+directory. Read failures for individual processes leave the remaining evidence usable.
 
-The scheduled reaper and host-sync cache pass start in report-only mode.
-Inspect `would_remove` and `kept` in the journal after the first pass on each
-host. Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
-deletion on that host. Report-only mode leaves the proposed paths in place
-and reports zero freed bytes.
+Hand-writer cleanup starts in report-only mode for both the scheduled reaper
+and the host-sync cache pass.
+Inspect `kept_counts` and `top_by_size` in the journal after the first pass on
+each host. The journal lists up to ten of the largest eligible paths by
+estimated reclaimable bytes and samples up to ten outcomes per action mode,
+so mixed host-sync passes show both proposals and removals. The complete
+list, including nested paths, is replaced atomically in the private
+`hand-writer-reap.json` file under the spawner state directory.
+Host-sync writes its separate complete cache report to `host-sync-reap.json`
+in the same directory. The journal's `report_only` and the receipt's
+`dry_run` describe the hand-writer gate. Host-sync can still remove
+verified terminal-run caches and report the bytes they freed.
+Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
+deletion on that host. Report-only mode leaves the proposed hand-writer paths
+in place.
 
-Both passes require a merged or closed PR without an open PR, the site project
-policy, a clean checkout, published commits, and complete idle-process
-evidence, in that order. Install `plangraph/protected-projects.json` in the user
+A feature branch requires a merged or closed PR without an open PR. A branch
+that matches the default branch advertised by its hosted origin can pass
+without a PR. Both routes require the site project policy, a clean checkout,
+published commits, and complete idle-process evidence. The default branch also
+requires an empty stash and a checkout free of linked worktrees and live run
+references. Install `plangraph/protected-projects.json` in the user
 configuration directory. Use `[]` to opt into the built-in project names alone.
 The site policy covers the configured root, protected project ancestors and
 nested directories. A regular file can share an exact configured project name.
 The reserved default substrings protect paths that contain them.
 
-The clean checkout check includes untracked and ignored files. It allows only
-verified ignored Cargo caches marked with `CACHEDIR.TAG` at `target`,
-`rust/target`, or `rust/worker/target`. Commits held by HEAD, any local ref
+The clean checkout check includes untracked and ignored files. An unreadable
+status keeps the checkout with reason `status_unreadable` and the pass continues.
+The reaper reports nested Git checkouts and independently checks every one
+before removing an enclosing clone. An ignored nested checkout can pass after
+those checks. Cargo cache removal still requires a wholly ignored target marked
+with `CACHEDIR.TAG` at `target`, `rust/target`, or `rust/worker/target`.
+Commits held by HEAD, any local ref
 or a reflog must be reachable from currently advertised origin refs. An unborn
 HEAD, a missing origin or a local-path origin keeps that clone and lets the
 pass continue. Local origins include relative paths resolved from the checkout,
@@ -230,6 +249,10 @@ unlink. A kept cache also keeps its enclosing clone. The host-sync pass
 considers only the caches.
 
 ### Hand-writer target hygiene
+
+The scheduled Linux hygiene pass uses observable process evidence and applies a
+24-hour idle floor, including to recognized temporary test trees. Its host
+release switch and first-pass preview are described in [host tools](host-tools.md#host-deletion-release).
 
 `pg-disk-hygiene --apply` uses the same configured roots for rebuildable
 `rust/target` directories. It verifies the Cargo cache tag and Git's ignored,

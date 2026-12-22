@@ -1,3 +1,4 @@
+use super::state::{append_event, exit_code, lock, raise_no_progress};
 use super::*;
 
 /// Claim and snapshot transports stop even if curl ignores its own timeout.

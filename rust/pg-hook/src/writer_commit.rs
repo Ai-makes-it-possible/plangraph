@@ -26,11 +26,9 @@ pub fn staged_public_scrub() -> Result<(), String> {
     let words = match std::env::var_os("PLANGRAPH_SCRUB_WORDS") {
         Some(path) => path.into(),
         None => {
-            let config = std::env::var_os("XDG_CONFIG_HOME")
-                .filter(|path| !path.is_empty())
-                .map(std::path::PathBuf::from)
-                .or_else(|| std::env::home_dir().map(|home| home.join(".config")));
-            let Some(path) = config.map(|root| root.join("plangraph/scrub-words.txt")) else {
+            let Some(path) = pg_worker_core::writer_publish::default_scrub_words(
+                std::env::home_dir().as_deref(),
+            ) else {
                 return Ok(());
             };
             if !path

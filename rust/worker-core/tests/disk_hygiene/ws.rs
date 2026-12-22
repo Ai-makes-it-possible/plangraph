@@ -10,7 +10,7 @@ fn disk_hygiene_cli_trims_over_cap_idle_pool_slots_beside_the_shared_target() {
     fs::write(slot.join("debug/blob"), vec![0u8; 16384]).unwrap();
     fs::write(slot.join(".rustc_info.json"), r#"{"rustc_fingerprint":0}"#).unwrap();
     fs::write(slot.join("debug/.cargo-lock"), "").unwrap();
-    let old = SystemTime::now() - Duration::from_secs(7200);
+    let old = SystemTime::now() - Duration::from_secs(25 * 3600);
     for entry in ["debug/blob", "debug/.cargo-lock", "debug"] {
         fs::File::open(slot.join(entry))
             .unwrap()
@@ -29,8 +29,10 @@ fn disk_hygiene_cli_trims_over_cap_idle_pool_slots_beside_the_shared_target() {
         &reader,
         "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
     );
+    let mut command = hygiene_command(&tmp.path().join("home"));
+    release_fixture(&mut command, &state);
     let output = support::capture(
-        hygiene_command(&tmp.path().join("home"))
+        command
             .args(["--apply", "--shared-target-cap-bytes", "2048", "--repo"])
             .arg(&repo)
             .arg("--root")
@@ -324,15 +326,15 @@ fn tmp_scratch_uses_family_age_and_keeps_unknown_entries() {
     fs::File::open(&leased).unwrap().set_modified(old).unwrap();
 
     let entries = [
-        ("pg-route-policy-fixture", 6 * 60 + 2, true, false),
-        ("memgraph-fixture", 6 * 60 + 2, false, false),
-        ("native-writer-e2e-fixture", 6 * 60 + 2, true, false),
-        ("alphafix-fixture", 6 * 60 + 2, true, false),
+        ("pg-route-policy-fixture", 24 * 60 + 2, true, false),
+        ("memgraph-fixture", 24 * 60 + 2, false, false),
+        ("native-writer-e2e-fixture", 24 * 60 + 2, true, false),
+        ("alphafix-fixture", 24 * 60 + 2, true, false),
         ("run-old", 24 * 60 + 2, true, false),
         ("tmp.old", 24 * 60 + 2, false, false),
         ("pg-affected-legacy", 25 * 60, true, true),
         ("run-recent", 24 * 60 - 2, true, true),
-        ("pg-recent", 6 * 60 - 2, true, true),
+        ("pg-recent", 24 * 60 - 2, true, true),
         ("unrelated", 30 * 60, true, true),
     ]
     .map(|(name, minutes, directory, remains)| {

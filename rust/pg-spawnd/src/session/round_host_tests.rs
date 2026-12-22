@@ -137,6 +137,7 @@ fn member_of(pid: u32) -> Member {
     }
 }
 
+/// A signal requires the observed PID, start time and process group.
 #[test]
 fn a_signal_goes_only_to_the_member_that_was_seen() {
     let dir = tempfile::tempdir().unwrap();
@@ -146,24 +147,18 @@ fn a_signal_goes_only_to_the_member_that_was_seen() {
     assert!(!signal_member(
         &Member {
             start_time: seen.start_time + 1,
-            ..seen.clone()
+            ..seen
         },
         libc::SIGTERM
     ));
     assert!(!signal_member(
         &Member {
             group: seen.group + 1,
-            ..seen.clone()
+            ..seen
         },
         libc::SIGTERM
     ));
-    assert!(!signal_member(
-        &Member {
-            pid: 0,
-            ..seen.clone()
-        },
-        libc::SIGTERM
-    ));
+    assert!(!signal_member(&Member { pid: 0, ..seen }, libc::SIGTERM));
     assert!(
         shell.try_wait().unwrap().is_none(),
         "none of those signals reached the process"

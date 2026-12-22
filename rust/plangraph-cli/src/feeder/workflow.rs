@@ -259,14 +259,18 @@ pub fn tick(
             break json!({"decision":"idle","reason":"no_eligible_item","refusals":reasons});
         };
         if let Some(reason) = reasons.first() {
-            break json!({"decision":"refused","item_key":seed.key,"reason":reason,"refusals":reasons});
+            let mut row = json!({"decision":"refused","item_key":seed.key,"reason":reason,"refusals":reasons});
+            if dry {
+                row["first_refused"] = dry_decision::refused(&batch, &facts.host, reason);
+            }
+            break row;
         }
         if !launch.time_left() {
             break json!({"decision":"idle","reason":"tick_budget"});
         }
         let (items, mut row) = if dry {
             let status = status_path(&batch, 0, reviews);
-            let row = json!({"decision":"would_spawn","host":facts.host,"reason":"eligible",
+            let row = json!({"decision":"would_spawn","host":facts.host,"leg":WRITER_LEG,"reason":"eligible",
                 "card":batch_card(&batch, repo, reviews, &status, policy),
                 "brief":batch_brief(&batch, rules, &status)});
             (batch, row)
@@ -327,7 +331,7 @@ pub fn tick(
         let keys: Vec<String> = items.iter().map(|item| item.key.clone()).collect();
         row["refusals"] = json!([]);
         row["item_key"] = json!(keys[0]);
-        if keys.len() > 1 {
+        if dry || keys.len() > 1 {
             row["item_keys"] = json!(keys);
         }
         rows.push(row);
@@ -352,6 +356,9 @@ pub fn tick(
         result["slots"] = json!(rows.len());
         result["stopped"] = stop["reason"].clone();
         result[if dry { "would_start" } else { "started" }] = json!(rows);
+        if let Some(candidate) = stop.get("first_refused") {
+            result["first_refused"] = candidate.clone();
+        }
         if stop["error"] == true {
             skipped.push(json!({"item_key":stop["item_key"],"reason":stop["reason"]}));
         }
