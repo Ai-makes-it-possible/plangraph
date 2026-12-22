@@ -41,14 +41,6 @@ describe("host cards", () => {
     expect(cards.map((c) => [c.host, c.load.cpu])).toEqual([["amber", "40 %"]])
   })
 
-  test("without a last contact the time of the host's data stands for it", () => {
-    const at = "2030-01-01T00:00:00Z"
-    const later = "2030-01-01T00:05:00Z"
-    const published = (host: string, over: object) => ({ host, readable: true, reason: null, agents: [], failed_sources: [], collected_at: at, stale: false, ...over })
-    const named = readAgents({ hosts: [published("a", {}), published("b", { last_contact_at: later }), published("c", { collected_at: null })] })
-    expect(hostCards(named, [], index).map((c) => [c.host, c.lastContactAt])).toEqual([["a", at], ["b", later], ["c", null]])
-  })
-
   test("without a file of agents, or with one that names no host, the fleet part stands", () => {
     for (const [agents, reason] of [[null, "No list of agents."], [readAgents({ hosts: [] }), "No data about its agents."]] as const) {
       expect(hostCards(agents, fleet, index).map((c) => [c.host, c.reason])).toEqual([["amber", reason], ["amber-old", reason], ["quiet", reason]])
@@ -84,7 +76,7 @@ describe("host cards", () => {
       invalid_response: "No usable answer from this computer was read.",
       no_route: "No way to reach this computer is set up.",
       ssh_failed: "Asking this computer for its agents failed.",
-      timeout: "Asking this computer for its agents took too long.",
+      timeout: "Asking this computer for its agents gave no result in time.",
       config_unreadable: "The configuration holds no usable list of computers.",
       scrub_words_unavailable: "The list of words to hold back could not be used, so nothing of it is published.",
       missing: "A file or folder of it was not found.",

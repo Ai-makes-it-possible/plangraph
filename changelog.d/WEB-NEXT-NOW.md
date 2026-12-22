@@ -1,8 +1,7 @@
 - **WEB-NEXT-NOW:** The Now page shows one card per host with its agent runs (role or runtime, model, item with link, running time, state), CPU, free memory and disk where the plan holds them, and says why a host or source was not read and how old its last data is.
-- **WEB-NEXT-NOW:** Per host the Now page shows used and allowed cores, memory, disk and places as short bars and the time of the last contact where `agents.json` holds them, joins fleet samples by `host_id`, keeps fleet hosts when no agent list can be read, says when it shows the older list inside the plan, and writes "not measured" for what is missing.
+- **WEB-NEXT-NOW:** Per host the Now page shows used and allowed cores, memory, disk and places as short bars and the time of the last contact where `agents.json` holds them, joins fleet samples by `host_id`, keeps fleet hosts when no agent list can be read, says when it shows the older list inside the plan, and writes "not measured" for a missing number.
 - **WEB-NEXT-NOW:** Each of CPU, memory and disk falls back to the fleet sample on its own; unreadable agents of a host and unreadable hosts of the plan are said, and skipped entries are named with the file they came from.
 - **WEB-NEXT-NOW:** A list of agents inside plan.json that cannot be read is named as unreadable instead of absent.
 - **WEB-NEXT-NOW:** Where the agent data names hosts, only these get a card, so a computer under an older name in the fleet data is not shown twice.
 - **WEB-NEXT-NOW:** A host with a source that could not be read and no runs says "No runs in what could be read." instead of "No agent runs."
 - **WEB-NEXT-NOW:** With a source that could not be read the badge of a host counts "N runs read", and every reason `pg-spawnd` writes for a host or a source is a plain sentence; another one shows as "Reason: <word>".
-- **WEB-NEXT-NOW:** Where `agents.json` names no last contact of a host, its card shows the time of the host's data as the last contact.
