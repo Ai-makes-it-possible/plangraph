@@ -1,10 +1,10 @@
 //! Isolated repository and authenticated daemon for Keeper prerequisite tests.
 use super::keeper_postgres;
+use crate::test_python::copy_command_env;
 use pg_worker_core::test_process::{self, Child, Streams};
 use postgres::{Client as Db, NoTls};
 use serde_json::{json, Value};
 use std::{
-    ffi::OsStr,
     fs,
     io::{self, Write},
     net::TcpListener,
@@ -47,7 +47,8 @@ impl Keeper {
         let config = dir.path().join("keeper.json");
         keeper_config(&config, repo, &schema, reference, 0);
         let admin_cli = |args: &[&str]| {
-            let mut command = fixture_command(&postgres, postgres.get_program());
+            let mut command = Command::new(postgres.get_program());
+            copy_command_env(&postgres, &mut command);
             command
                 .args(["-m", "plangraph.keeper.cli", "--config"])
                 .arg(&config)
@@ -81,7 +82,8 @@ impl Keeper {
         admin
             .batch_execute(&format!("SET search_path TO {schema}"))
             .unwrap();
-        let mut daemon = fixture_command(&postgres, env!("CARGO_BIN_EXE_plangraph").as_ref());
+        let mut daemon = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        copy_command_env(&postgres, &mut daemon);
         daemon
             .env("PLANGRAPH_ENV_FILE", dir.path().join("fixture.env"))
             .args(["keeper-policy", "serve-merge-refresh", "--config"])
@@ -204,7 +206,9 @@ impl Keeper {
         serde_json::to_writer(&mut definition, &json!({"items":[row]})).unwrap();
         let mut token = tempfile::NamedTempFile::new_in(self.dir.path()).unwrap();
         writeln!(token, "{}", self.token).unwrap();
-        let out = fixture_command(&self.postgres, env!("CARGO_BIN_EXE_plangraph").as_ref())
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        copy_command_env(&self.postgres, &mut command);
+        let out = command
             .env("PLANGRAPH_ENV_FILE", self.dir.path().join("fixture.env"))
             .env("PG_URL", &self.base)
             .env("PG_TOKEN_FILE", token.path())
@@ -221,25 +225,15 @@ impl Keeper {
     }
 }
 
-/// Carry both explicit values and removals to every subprocess using the fixture.
-fn fixture_command(fixture: &Command, program: &OsStr) -> Command {
-    let mut command = Command::new(program);
-    for (key, value) in fixture.get_envs() {
-        match value {
-            Some(value) => command.env(key, value),
-            None => command.env_remove(key),
-        };
-    }
-    command
-}
-
 /// Ensure child construction retains both fixture exports and sanitization.
 #[test]
-fn fixture_command_carries_environment_removals() {
+fn copied_fixture_environment_preserves_removals() {
     let mut fixture = Command::new("fixture");
     fixture.env("PG_KEEPER_BACKEND", "postgres");
     fixture.env_remove("PYTHONHOME");
-    let command = fixture_command(&fixture, "child".as_ref());
+    let mut command = Command::new("child");
+    command.env("PYTHONHOME", "overridden");
+    copy_command_env(&fixture, &mut command);
     let entries: Vec<_> = command.get_envs().collect();
     assert!(entries.contains(&("PG_KEEPER_BACKEND".as_ref(), Some("postgres".as_ref()))));
     assert!(entries.contains(&("PYTHONHOME".as_ref(), None)));

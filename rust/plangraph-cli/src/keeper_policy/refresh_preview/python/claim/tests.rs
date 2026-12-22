@@ -151,12 +151,7 @@ fn keeper_allows_spec_only_claims_and_surfaces_the_landing_sha() {
         let postgres = keeper_postgres::command();
         if let Some(postgres) = &postgres {
             child.env(DB, "1");
-            for (key, value) in postgres.get_envs() {
-                match value {
-                    Some(value) => child.env(key, value),
-                    None => child.env_remove(key),
-                };
-            }
+            crate::test_python::copy_command_env(postgres, &mut child);
         }
         let output = child.output().unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);

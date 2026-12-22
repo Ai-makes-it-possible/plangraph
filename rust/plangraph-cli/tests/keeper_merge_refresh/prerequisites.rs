@@ -209,13 +209,49 @@ fn definition_materializes_spec_edges() {
         row(&keeper.snapshot(), "demo:HOLDER")["depends_on"],
         json!(["demo:HUMAN", "demo:MANUAL"])
     );
-    let mut reply = keeper.edit_as_holder("demo:HOLDER", json!(["HUMAN"]));
-    assert_eq!(reply.status().as_u16(), 403);
-    assert!(reply
-        .body_mut()
-        .read_to_string()
-        .unwrap()
-        .contains("additions only"));
+    let saved = keeper.snapshot();
+    for deps in [json!(["HUMAN"]), json!(["MANUAL"])] {
+        let mut reply = keeper.edit_as_holder("demo:HOLDER", deps);
+        assert_eq!(reply.status().as_u16(), 403);
+        assert!(reply
+            .body_mut()
+            .read_to_string()
+            .unwrap()
+            .contains("additions only"));
+    }
+    let current = keeper.snapshot();
+    assert_eq!(current["head_seq"], saved["head_seq"]);
+    assert_eq!(
+        row(&current, "demo:HOLDER")["depends_on"],
+        row(&saved, "demo:HOLDER")["depends_on"]
+    );
+
+    keeper
+        .admin
+        .execute(
+            "UPDATE items SET design_ref='docs/specs/EDIT.md' WHERE key='demo:HOLDER'",
+            &[],
+        )
+        .unwrap();
+    for (deps, reason) in [
+        (json!("MANUAL"), "only adding open operator dependencies"),
+        (
+            json!({"add":["HUMAN"]}),
+            "only adding open operator dependencies",
+        ),
+        (json!([]), "additions only"),
+        (json!(["HUMAN", "MANUAL"]), "additions only"),
+        (
+            json!(["HUMAN", "MANUAL", "other:ONLY"]),
+            "added dependencies must be open operator items",
+        ),
+    ] {
+        let mut reply = keeper.edit_as_holder("demo:HOLDER", deps);
+        let result: Value = reply.body_mut().read_json().unwrap();
+        assert_eq!(reply.status().as_u16(), 403, "{result}");
+        assert_eq!(result["error"], "forbidden");
+        assert!(result["msg"].as_str().unwrap().contains(reason), "{result}");
+    }
 
     let mut cycle_dep = lane("CYCLE-DEP");
     cycle_dep["depends_on"] = json!(["CYCLE"]);

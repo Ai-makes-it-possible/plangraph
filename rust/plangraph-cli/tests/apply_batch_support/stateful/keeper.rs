@@ -117,12 +117,7 @@ pub(super) fn with_keeper(name: &str, seed: Seed, test: impl FnOnce(&Keeper<'_>)
         child
             .args(["--exact", name, "--nocapture"])
             .env(CHILD_CASE, name);
-        for (key, value) in fixture.get_envs() {
-            match value {
-                Some(value) => child.env(key, value),
-                None => child.env_remove(key),
-            };
-        }
+        test_python::copy_command_env(&fixture, &mut child);
         let output = test_process::execute(
             &child,
             Instant::now() + Duration::from_secs(420),

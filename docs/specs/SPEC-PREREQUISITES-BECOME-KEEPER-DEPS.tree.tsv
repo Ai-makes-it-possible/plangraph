@@ -1,4 +1,10 @@
 path	disposition	required	row IDs	label
+rust/test_support/python.rs	write	yes	E2 E3 B2 B3	changed
+rust/plangraph-cli/tests/keeper_merge_refresh/read_only.rs	write	yes	E3 B3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	write	yes	E2 B2	changed
+rust/plangraph-cli/tests/apply_batch_support/stateful/keeper.rs	write	yes	E2 B2	changed
+docs/TESTING.md	write	yes	E2 E3 B2 B3	changed
+docs/BATCH.md	write	yes	E2 B2	changed
 rust/plangraph-cli/src/spec/mod.rs	write	yes	E4 E5 B4 B5	changed
 rust/plangraph-cli/src/spec/render.rs	write	yes	E1 B1	changed
 rust/plangraph-cli/src/spec/start.rs	write	yes	E5 B5	changed
@@ -39,7 +45,6 @@ rust/plangraph-cli/src/feeder/specs.rs	read	yes	D5 E3	observed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	read	yes	E2 E3 R2	observed
 rust/worker-core/src/host_command.rs	read	yes	E2 E3 E4 R3	observed
 rust/test_support/keeper_postgres.rs	read	yes	E2 E3 B2 B3	observed
-rust/test_support/python.rs	read	yes	E2 E3 B2 B3	observed
 src/plangraph/keeper/api.py	read	yes	E2 E3 R2	observed
 src/plangraph/keeper/api_routes.py	read	yes	E2 R2	observed
 src/plangraph/keeper/context_sources.py	read	yes	E2 E3 R3	observed
@@ -67,3 +72,4 @@ src/plangraph/keeper/store_support.py	read	yes	E2 E3 B2 B3	observed
 src/plangraph/keeper/cli_verbs.py	read	yes	E3 B3	observed
 src/plangraph/keeper/config.py	read	yes	E2 E3 X2 X3	observed
 rust/worker-core/src/git_test_support.rs	read	yes	E1 E2 E3 E4 X1 X2 X3 X4	observed
+src/plangraph/keeper/errors.py	read	yes	E2 E3 B2 B3	observed

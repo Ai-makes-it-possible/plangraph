@@ -65,6 +65,67 @@ pub(super) fn authorize_edit<'py>(
     Ok(Some(holder))
 }
 
+/// Let Store reject invalid holder requests before preflight. An unchanged list
+/// may become a valid addition once the spec contributes a missing edge.
+pub(super) fn authorize_holder_deps(
+    py: &Python,
+    store: &Object<'_>,
+    key: &str,
+    row: &Value,
+    deps: &Value,
+) -> Result<Option<bool>> {
+    let project = row["project"].as_str().unwrap_or_default();
+    if let Some(deps) = deps
+        .as_array()
+        .filter(|deps| deps.iter().all(Value::is_string))
+    {
+        let before = row["depends_on"].as_array().map_or(&[][..], Vec::as_slice);
+        if qualified(py, store, project, deps)? == qualified(py, store, project, before)? {
+            return Ok(Some(true));
+        }
+    }
+    let current = store.method("_item", &[&py.text(key)?])?;
+    let allowed = check(
+        store,
+        "_operator_dep_addition",
+        &[&current, &py.json(deps)?],
+    )?;
+    Ok(allowed.then_some(false))
+}
+
+/// Exercise the actual Store's holder validation without a database.
+#[cfg(test)]
+pub(in super::super) fn check_holder_dependencies(py: &Python, store: &Object<'_>) -> Result<()> {
+    use serde_json::json;
+
+    let row = json!({"project":"demo","depends_on":["demo:MANUAL"]});
+    let graph =
+        py.json(&json!({"demo:HOLDER":row, "demo:HUMAN":{"operator":true,"state":"open"}}))?;
+    store.set("_item", &graph.attr("get")?)?;
+    store.set("resolve_key", &py.module("builtins")?.attr("str")?)?;
+    let authorize = |deps| authorize_holder_deps(py, store, "demo:HOLDER", &row, &deps);
+    assert_eq!(authorize(json!(["MANUAL"]))?, Some(true));
+    assert_eq!(authorize(json!(["MANUAL", "HUMAN"]))?, Some(false));
+    for (deps, message) in [
+        (
+            json!({"add":["HUMAN"]}),
+            "only adding open operator dependencies is allowed",
+        ),
+        (
+            json!(["HUMAN"]),
+            "operator dependencies must be additions only",
+        ),
+        (
+            json!(["MANUAL", "other:HUMAN"]),
+            "added dependencies must be open operator items",
+        ),
+    ] {
+        assert!(authorize(deps)?.is_none());
+        assert_eq!(py.exception_summary()?, format!("forbidden: {message}"));
+    }
+    Ok(())
+}
+
 /// Check a Store assertion and leave its original Python refusal pending.
 fn check<'py>(store: &Object<'py>, name: &str, args: &[&Object<'py>]) -> Result<bool> {
     Ok(store

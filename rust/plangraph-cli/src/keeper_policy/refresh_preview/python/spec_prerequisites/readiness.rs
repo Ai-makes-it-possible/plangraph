@@ -241,7 +241,7 @@ fn reasons<'py>(
     Ok(reasons)
 }
 
-/// Exercise the actual ready callback with a late lane and a ref advanced by ranking.
+/// Exercise the ready callback when candidates change or ranking advances the ref.
 #[cfg(test)]
 pub(super) fn check_ready_races(py: &Python, namespace: &Object<'_>) -> Result<()> {
     use super::super::batch::{invoke, method};
@@ -254,7 +254,7 @@ pub(super) fn check_ready_races(py: &Python, namespace: &Object<'_>) -> Result<(
             if let Some((path, commit)) = update {
                 std::fs::write(path, format!("{commit}\n")).unwrap();
             }
-            Ok(Some(payload.tuple_at(0)?))
+            Ok(Some(payload.tuple_at(0)?.method("__next__", &[])?))
         })
     }
 
@@ -307,16 +307,18 @@ pub(super) fn check_ready_races(py: &Python, namespace: &Object<'_>) -> Result<(
     let none = builtins.attr("None")?;
     let row = json!({"key":"demo:LANE","project":"demo","state":"open","kind":"lane"});
     let graph = py.json(&json!([row]))?;
-    let run = |late| -> Result<Value> {
+    let run = |advance_ref: bool,
+               rankings: &[Value]|
+     -> Result<std::result::Result<Value, String>> {
         let adapter = py.dict()?;
         adapter.method(
             "__setitem__",
-            &[&py.text("git")?, if late { &none } else { &git }],
+            &[&py.text("git")?, if advance_ref { &git } else { &none }],
         )?;
-        let head = if late {
-            py.json(&json!([[]]))?
-        } else {
+        let head = if advance_ref {
             py.json(&json!([]))?
+        } else {
+            py.json(&json!([[]]))?
         };
         let rows = iterator.method("chain", &[&head, &iterator.method("repeat", &[&graph])?])?;
         let all_items = partial.call(&[&builtins.attr("next")?, &rows], &[])?;
@@ -327,20 +329,43 @@ pub(super) fn check_ready_races(py: &Python, namespace: &Object<'_>) -> Result<(
                 ("_all_items", &all_items),
             ],
         )?;
-        let update = (!late).then(|| (root.path().join(".git/refs/heads/main"), &second));
-        let base = py.json(&json!({"items":[row]}))?;
-        let original = py.scoped_callable(&RANK, &py.arguments(&[&base, &py.json(&update)?])?)?;
+        let update = advance_ref.then(|| (root.path().join(".git/refs/heads/main"), &second));
+        let ranked = builtins.method("iter", &[&py.json(&rankings)?])?;
+        let original = py.scoped_callable(&RANK, &py.arguments(&[&ranked, &py.json(&update)?])?)?;
         let group = py.scoped_callable(&GROUPS, &py.arguments(&[&original, &signature])?)?;
-        group.call(&[&store], &[])?.decode_json()
+        let result = match group.call_preserving_error(&[&store], || Ok(()))? {
+            Some(result) => Ok(result.decode_json()?),
+            None => Err(py.exception_summary()?),
+        };
+        let remaining = builtins.method("next", &[&ranked, &none])?;
+        assert_eq!(
+            remaining.value, none.value,
+            "ready did not rank every supplied view"
+        );
+        Ok(result)
     };
-    let late = run(true)?;
-    let moved = run(false)?;
+    let initial = json!({"items":[row]});
+    let late = run(false, &[initial.clone(), initial.clone()])?.unwrap();
+    let moved = run(true, std::slice::from_ref(&initial))?.unwrap();
     assert_eq!(
         (late, moved),
         (
             json!({"items":[row],"spec_blocked":[]}),
             json!({"items":[],"spec_blocked":[{"key":"demo:LANE","reasons":[{"code":"unverified_packet"}]}]})
         )
+    );
+    let mut additional = row;
+    additional["key"] = json!("demo:ANOTHER");
+    let conflict = run(
+        false,
+        &[
+            initial.clone(),
+            json!({"items":[initial["items"][0], additional]}),
+        ],
+    )?;
+    assert_eq!(
+        conflict,
+        Err("conflict: ready candidates changed during spec preflight; retry ready".into())
     );
     Ok(())
 }

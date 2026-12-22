@@ -13,9 +13,9 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
         "rust/worker-core/src/host_command.rs",
         "rust/test_support/keeper_postgres.rs",
-        "rust/test_support/python.rs",
         "src/plangraph/keeper/api.py",
         "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/errors.py",
         "src/plangraph/keeper/context_sources.py",
         "src/plangraph/keeper/evidence_git.py",
         "src/plangraph/keeper/fmt.py",
@@ -43,6 +43,12 @@
         "rust/worker-core/src/git_test_support.rs"
       ],
       "write_set": [
+        "rust/test_support/python.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh/read_only.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs",
+        "rust/plangraph-cli/tests/apply_batch_support/stateful/keeper.rs",
+        "docs/TESTING.md",
+        "docs/BATCH.md",
         "rust/plangraph-cli/src/spec/mod.rs",
         "rust/plangraph-cli/src/spec/render.rs",
         "rust/plangraph-cli/src/spec/start.rs",

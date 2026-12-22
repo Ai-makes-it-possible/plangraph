@@ -7,8 +7,10 @@ use super::{
     callback, item, kw_method, refuse, resolve, scope, with_preflight, MethodDef, Object, Prepared,
     Python, Raw, Result, PRELOCK,
 };
+#[cfg(test)]
+pub(super) use edges::check_holder_dependencies;
 pub(super) use edges::qualified;
-use edges::{authorize_edit, derived_access, required, EDIT_OP, REMOVE_OP};
+use edges::{authorize_edit, authorize_holder_deps, derived_access, required, EDIT_OP, REMOVE_OP};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -139,7 +141,11 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             return call.forward();
         }
         let principal = call.get("principal")?;
-        if authorize_edit(&call, &store, &key, &row, &principal, &fields)?.is_none() {
+        let Some(holder) = authorize_edit(&call, &store, &key, &row, &principal, &fields)? else {
+            return Ok(None);
+        };
+        if holder && authorize_holder_deps(py, &store, &key, &row, &fields["depends_on"])?.is_none()
+        {
             return Ok(None);
         }
         with_preflight(py, &store, BTreeSet::from([key.clone()]), || {
@@ -152,6 +158,16 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             else {
                 return Ok(None);
             };
+            let unchanged_holder = if holder {
+                let Some(unchanged) =
+                    authorize_holder_deps(py, &store, &key, &row, &fields["depends_on"])?
+                else {
+                    return Ok(None);
+                };
+                unchanged
+            } else {
+                false
+            };
             let link = fields
                 .get("design_ref")
                 .unwrap_or(&row["design_ref"])
@@ -159,6 +175,7 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             let policy = scope.borrow().prepared.policy(&key, link);
             let req = match required(py, &store, policy, &key)? {
                 Ok(req) => req,
+                Err(_) if unchanged_holder => return call.forward(),
                 Err(reason) => return refuse(py, "bad_state", &reason),
             };
             if !req.is_empty() {
@@ -196,9 +213,6 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
                 }
                 for dep in req.difference(&proposed) {
                     if before.contains(dep) && fields.contains_key("depends_on") {
-                        if holder {
-                            return call.forward();
-                        }
                         return refuse(py, "validation", &edges::removal_reason(&key, dep));
                     }
                     deps.push(json!(dep));
