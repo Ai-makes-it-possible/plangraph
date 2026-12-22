@@ -1,0 +1,63 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PG-ANSWER-UI": {
+      "outcome": "The owner saves answers and the project order from the web page through one Rust service that writes keeper messages under his login name; everyone else only reads.",
+      "read_set": [
+        "src/plangraph/keeper/store_messages.py",
+        "src/plangraph/fleet_bus/contract.py",
+        "rust/plangraph-cli/src/site/config.rs",
+        "deploy/keeper-proxy/mint-certs.sh"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/owner_web/mod.rs",
+        "rust/plangraph-cli/src/owner_web/serve.rs",
+        "rust/plangraph-cli/src/owner_web/store.rs",
+        "rust/plangraph-cli/src/fleet_msg/endpoint.rs",
+        "rust/plangraph-cli/src/fleet_msg/mod.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/plangraph-cli/tests/owner_web.rs",
+        "rust/plangraph-cli/tests/owner_web/support.rs",
+        "rust/plangraph-cli/tests/owner_web/doors.rs",
+        "rust/plangraph-cli/tests/owner_web/saves.rs",
+        "rust/plangraph-cli/tests/owner_web/keeper.rs",
+        "deploy/keeper-proxy/nginx.conf",
+        "deploy/keeper-proxy/docker-compose.yml",
+        "deploy/keeper-proxy/README.md",
+        "deploy/systemd/pg-owner-web.service",
+        "deploy/systemd/owner-web.toml.example",
+        "deploy/manifest.toml",
+        "docs/owner-web.md"
+      ],
+      "exports": [
+        "plangraph owner serve",
+        "plangraph owner answers [--since SEQ] [--key KEY] [--json]",
+        "plangraph owner order [--json]",
+        "GET /next/api/state",
+        "POST /next/api/answer",
+        "POST /next/api/order",
+        "POST /next/api/undo"
+      ],
+      "forbid_paths": [
+        "src/plangraph/",
+        "tools/new_code_allowlist.txt",
+        "ui/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web writes_need_the_owner_through_the_proxy",
+      "window_class": "256k",
+      "risk_tags": [
+        "auth",
+        "secrets",
+        "public-contract"
+      ],
+      "estimate_tokens": 220000
+    }
+  }
+}
