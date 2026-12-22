@@ -342,3 +342,29 @@ test("the keyboard focus ends the hover of a resting mouse", async ({ app, page 
   await page.waitForTimeout(600)
   await expect(faded(page, 0)).toHaveCount(0)
 })
+
+test("a key ends the hover of a resting mouse, and coming back picks the box again", async ({ app, page }) => {
+  test.skip(phone(page), "a finger does not rest over the page")
+  app.files = chained(["g0", "g1", "g2"], 3)
+  await graph(app, page)
+  const header = page.locator('[data-box="g:g0"]')
+  await header.click()
+  await painted(page)
+  await page.waitForTimeout(350)
+  await expect(header).toBeFocused()
+  await pointAt(page, "g:g1")
+  await expect(faded(page, 0)).toHaveCount(3)
+  // Nothing lies above: the focus stays where it is and only its ring appears.
+  await page.keyboard.press("ArrowUp")
+  await expect(header).toBeFocused()
+  await expect(faded(page, 0)).toHaveCount(0)
+  // Out of the graph and back to the very same point.
+  await page.mouse.move(2, 2)
+  await pointAt(page, "g:g1")
+  await expect(faded(page, 0)).toHaveCount(3)
+  // Tab from the button before the graph: the key is pressed outside it, the focus arrives inside.
+  await page.getByRole("button", { name: "Close all" }).focus()
+  await page.keyboard.press("Tab")
+  await expect(header).toBeFocused()
+  await expect(faded(page, 0)).toHaveCount(0)
+})

@@ -243,6 +243,8 @@ function Flow(props: CanvasProps) {
   }, [wanted, ready, sceneKey, selected, showReturned])
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // The last input wins: after any key a resting mouse waits until it moves again.
+    setHover(null)
     const from = (event.target as HTMLElement).getAttribute("data-box")
     if (!isArrowKey(event.key) || from === null || !root.current) return
     const elements = [...root.current.querySelectorAll<HTMLElement>("[data-box]")]
@@ -288,11 +290,15 @@ function Flow(props: CanvasProps) {
       onKeyDown={onKeyDown}
       onPointerOver={onPointerOver}
       onPointerMove={onPointerMove}
-      onPointerLeave={() => setHover(null)}
+      onPointerLeave={() => {
+        setHover(null)
+        // Coming back to the same point is a move again.
+        pointer.current = ""
+      }}
       onFocus={(e) => {
         const box = e.target.matches(":focus-visible") ? boxOfEvent(e.target) : null
         setFocus(box)
-        // The last input wins: a resting mouse waits until it moves again.
+        // A key that brings the focus in from outside never reaches the key handler.
         if (box !== null) setHover(null)
         if (box !== null && !placing.current) show(box)
       }}

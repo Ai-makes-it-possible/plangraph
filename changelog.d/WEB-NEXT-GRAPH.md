@@ -5,3 +5,4 @@
 - **WEB-NEXT-GRAPH:** A phase opened by keyboard keeps the focus in its panel; a new order of the open groups moves the camera to the one named last; arrows in large groups are simple curves; group name bars stay inside the view; search shows the plain title behind a phase alias.
 - **WEB-NEXT-GRAPH:** A box that slides under a resting mouse pointer no longer fades the group just opened; the boxes of an open group stay clear while its header is pointed at or focused.
 - **WEB-NEXT-GRAPH:** Going back to the graph under a resting mouse fades nothing, and the keyboard focus on a box ends a resting hover.
+- **WEB-NEXT-GRAPH:** Any key in the graph ends a resting hover, and a mouse that leaves and returns to the same point picks its box again.
