@@ -69,7 +69,7 @@ const REASONS: Record<string, string> = {
   invalid_response: "No usable answer from this computer was read.",
   no_route: "No way to reach this computer is set up.",
   ssh_failed: "Asking this computer for its agents failed.",
-  timeout: "Asking this computer for its agents took too long.",
+  timeout: "Asking this computer for its agents gave no result in time.",
   config_unreadable: "The configuration holds no usable list of computers.",
   missing: "A file or folder of it was not found.",
   denied: "Reading a file or folder of it is not allowed.",
@@ -122,8 +122,7 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       readable: h.readable && !unread,
       reason: !h.readable ? reasonWords(h.reason) : unread ? "Its agents could not be read." : null,
       collectedAt: h.collectedAt,
-      // Without a last contact, the time of the host's data stands for it.
-      lastContactAt: h.lastContactAt ?? h.collectedAt,
+      lastContactAt: h.lastContactAt,
       failed: h.failedSources.map((f) => ({ source: f.source, reason: reasonWords(f.reason) })),
       load: load(id),
       resources: h.resources,

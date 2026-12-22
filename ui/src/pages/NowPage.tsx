@@ -127,9 +127,11 @@ function Host({ card, age, contact, groups }: { card: HostCard; age: number | nu
         <p className="text-xs text-muted-foreground">
           {age !== null ? `Last data ${duration(age)} old` : card.readable ? "" : "Age of its last data unknown"}
         </p>
-        <p data-testid="last-contact" className="text-xs text-muted-foreground">
-          {contact === null ? "Last contact: not measured" : `Last contact ${duration(contact)} ago`}
-        </p>
+        {contact !== null && (
+          <p data-testid="last-contact" className="text-xs text-muted-foreground">
+            Last contact {duration(contact)} ago
+          </p>
+        )}
         {card.failed.map((f) => (
           <p key={f.source} className="text-xs text-warn [overflow-wrap:anywhere]">
             Not read: {f.source}. {f.reason}
