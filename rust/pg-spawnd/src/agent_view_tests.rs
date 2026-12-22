@@ -220,7 +220,7 @@ fn permission_denied_sources_are_unknown() {
         let permissions = fs::metadata(&target).unwrap().permissions();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
         let data = local(&home, &home.join("state"), "local", 0.0);
-        let overflow = configured_hosts(&home.join("overflow.json"));
+        let overflow = configured_hosts(&home.join("overflow.json")).unwrap();
         fs::set_permissions(&target, permissions).unwrap();
         if path == "overflow.json" {
             assert_eq!(overflow[0]["readable"], false);
@@ -265,12 +265,12 @@ fn config_read_error_is_unknown() {
 fn overflow_config_missing_empty_and_unreadable() {
     let home = fixture();
     let config = home.join("overflow.json");
-    assert!(configured_hosts(&config).is_empty());
+    assert_eq!(configured_hosts(&config), None);
     put(&home, "overflow.json", json!({"hosts":{}}));
-    assert!(configured_hosts(&config).is_empty());
+    assert_eq!(configured_hosts(&config), Some(vec![]));
     fs::remove_file(&config).unwrap();
     fs::create_dir(&config).unwrap();
-    let hosts = configured_hosts(&config);
+    let hosts = configured_hosts(&config).unwrap();
     assert_eq!(hosts[0]["readable"], false);
     assert_eq!(hosts[0]["reason"], "source_unreadable");
     cleanup(&home);
@@ -279,13 +279,13 @@ fn overflow_config_missing_empty_and_unreadable() {
 fn local_run_keeps_configured_remote_hosts_visible_as_unknown() {
     let home = fixture();
     let config = home.join("overflow.json");
-    assert!(local_run_hosts(&config).is_empty());
+    assert_eq!(local_run_hosts(&config), None);
     put(
         &home,
         "overflow.json",
         json!({"hosts":{"far":{"ssh":"far.invalid","spawner_src":"/x"}}}),
     );
-    let hosts = local_run_hosts(&config);
+    let hosts = local_run_hosts(&config).unwrap();
     assert_eq!(hosts.len(), 1);
     assert_eq!(hosts[0]["host"], "far");
     assert_eq!(hosts[0]["readable"], false);
@@ -293,25 +293,34 @@ fn local_run_keeps_configured_remote_hosts_visible_as_unknown() {
     assert_eq!(hosts[0]["agents"], json!([]));
     fs::remove_file(&config).unwrap();
     fs::create_dir(&config).unwrap();
-    assert_eq!(local_run_hosts(&config)[0]["reason"], "source_unreadable");
+    assert_eq!(
+        local_run_hosts(&config).unwrap()[0]["reason"],
+        "source_unreadable"
+    );
     cleanup(&home);
 }
 #[test]
 fn collector_units_collect_remote_hosts_and_are_ordered() {
     let service = include_str!("../../../deploy/systemd/plangraph-agents-view.service");
-    for line in [
-        "Type=oneshot",
-        "Before=plangraph-render.service",
-        "ExecStart=%h/.local/bin/pg-spawnd agents-view --write",
-        "TimeoutStartSec=90s",
-        "Nice=10",
-        "NoNewPrivileges=true",
-        "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
-        "IPAddressDeny=any",
-        "IPAddressAllow=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7",
-    ] {
-        assert!(service.lines().any(|actual| actual == line));
-    }
+    let directives: Vec<_> = service
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with(['#', '[']))
+        .collect();
+    assert_eq!(
+        directives,
+        [
+            "Description=Agent inventory of the fleet hosts for plangraph render",
+            "Before=plangraph-render.service",
+            "Type=oneshot",
+            "ExecStart=%h/.local/bin/pg-spawnd agents-view --write",
+            "TimeoutStartSec=90s",
+            "Nice=10",
+            "NoNewPrivileges=true",
+            "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+        ]
+    );
+    // A user unit cannot load an address filter, and a private /tmp stops ssh there.
+    assert!(!service.contains("IPAddress") && !service.contains("PrivateTmp"));
     let timer = include_str!("../../../deploy/systemd/plangraph-agents-view.timer");
     for line in [
         "OnBootSec=1min",
@@ -539,7 +548,7 @@ fn publish_enforces_the_current_policy_on_a_stale_inventory() {
 fn local_run_hosts_survive_the_stored_projection() {
     let home = fixture();
     put(&home, "overflow.json", json!({"hosts":{"far":{"ssh":"x"}}}));
-    let hosts = local_run_hosts(&home.join("overflow.json"));
+    let hosts = local_run_hosts(&home.join("overflow.json")).unwrap();
     let stored = project_view(&json!({"hosts":hosts}));
     assert_eq!(stored["hosts"][0]["host"], "far");
     assert_eq!(stored["hosts"][0]["reason"], "not_collected");

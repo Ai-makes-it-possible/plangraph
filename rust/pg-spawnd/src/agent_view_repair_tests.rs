@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_view_remote::hosts_from;
 
 #[cfg(unix)]
 #[test]
@@ -68,4 +69,22 @@ fn an_exited_process_nobody_reaped_is_ended() {
     child.wait().unwrap();
     assert_eq!(data["agents"], json!([]));
     cleanup(&home);
+}
+
+#[test]
+fn only_the_one_read_says_that_the_configuration_is_missing() {
+    let read = |kind| hosts_from(Err(io::Error::from(kind)), |_, _, _| json!({}));
+    assert_eq!(read(io::ErrorKind::NotFound), None);
+    let denied = read(io::ErrorKind::PermissionDenied).unwrap();
+    assert_eq!(denied[0]["failed_sources"], failed("host-config", "denied"));
+    // What the read said decides; no file is looked at again.
+    let previous = json!({"hosts":[{"host":"here"},{"host":"far"}]});
+    let mut data = json!({"hosts":[{"host":"here"}]});
+    assert!(!keep_hosts(&mut data, &previous, false));
+    assert!(keep_hosts(&mut data, &previous, true));
+    assert_eq!(data["hosts"][1]["host"], "far");
+    assert_eq!(
+        data["hosts"][1]["failed_sources"],
+        failed("host-config", "missing")
+    );
 }

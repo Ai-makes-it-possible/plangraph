@@ -14,7 +14,7 @@ The published agent list names the running agents of all three hosts, and one un
 
 The batch brief. Decisions taken by the writer:
 
-- One unit, not a second collector unit: `plangraph-agents-view.service` gets the network, limited to loopback, link-local, private and tailnet address ranges. A host reached over a public address needs an `IPAddressAllow=` drop-in.
+- One unit, not a second collector unit: `plangraph-agents-view.service` gets the network. It restricts socket families only: a user unit cannot load an address filter, and a private `/tmp` stops ssh.
 - `readable` is true when at least one source was listed or parsed in this collection. A host that does not answer is `readable: false` with its reason; its kept rows stay in `agents`. The present page therefore shows such a host as unknown, not as current.
 - An absent source directory is a failed source with reason `missing`; it no longer hides the host.
 - A record is judged by every identity it holds (cgroup, child, supervisor, external owner and child). One live identity proves life; death needs every probe to prove it; anything else is `unknown`.

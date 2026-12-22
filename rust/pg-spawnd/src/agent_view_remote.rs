@@ -150,14 +150,16 @@ pub(super) fn gather_with(
         })
         .collect()
 }
-/// Every configured host, collected.
-pub(super) fn configured_hosts(config: &Path) -> Vec<Value> {
-    hosts_with(config, remote)
+/// Every configured host, collected; `None` when there is no host configuration.
+pub(super) fn configured_hosts(config: &Path) -> Option<Vec<Value>> {
+    hosts_from(read(config), remote)
 }
 /// A `--local` run does not reach other hosts: it lists each configured host as unknown
 /// instead of dropping it from the stored inventory.
-pub(super) fn local_run_hosts(config: &Path) -> Vec<Value> {
-    hosts_with(config, |host, _, _| unavailable(host, "not_collected"))
+pub(super) fn local_run_hosts(config: &Path) -> Option<Vec<Value>> {
+    hosts_from(read(config), |host, _, _| {
+        unavailable(host, "not_collected")
+    })
 }
 /// How long one remote host may delay the collection.
 fn time_limit() -> Duration {
@@ -173,19 +175,20 @@ fn broken_config(reason: &str, why: &str) -> Value {
     entry["failed_sources"] = json!([{"source":HOST_CONFIG,"reason":why}]);
     entry
 }
-/// One entry per configured host; a broken configuration is one `unknown` that names why.
-fn hosts_with(
-    config: &Path,
+/// One entry per host of the configuration that was read; a broken one is one `unknown` that
+/// names why, and `None` says that there is none.
+pub(super) fn hosts_from(
+    config: io::Result<Value>,
     run: impl Fn(&str, &Value, Duration) -> Value + Send + Sync + 'static,
-) -> Vec<Value> {
-    match read(config) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
+) -> Option<Vec<Value>> {
+    Some(match config {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
         Err(e) => vec![broken_config("source_unreadable", why(&e))],
         Ok(config) => match config["hosts"].as_object() {
             Some(entries) => gather(entries, time_limit(), run),
             None => vec![broken_config("config_unreadable", "invalid")],
         },
-    }
+    })
 }
 /// The other hosts the last written file names; its first entry is the host that wrote it.
 fn named_before(previous: &Value) -> Vec<&str> {
@@ -199,23 +202,20 @@ fn named_before(previous: &Value) -> Vec<&str> {
         .filter_map(|old| old["host"].as_str())
         .collect()
 }
-/// A configuration that is broken, or gone while the last written file names other hosts, says
-/// nothing about them: list those in its place. True when the configuration is of no use.
-pub(super) fn keep_hosts(data: &mut Value, previous: &Value, config: &Path) -> bool {
+/// A configuration that is broken, or `missing` while the last written file names other hosts,
+/// says nothing about them: list those in its place. True when the configuration is of no use.
+pub(super) fn keep_hosts(data: &mut Value, previous: &Value, missing: bool) -> bool {
     let Some(hosts) = data["hosts"].as_array_mut() else {
         return false;
     };
     let kept = named_before(previous);
     let (replaced, entry) = match hosts.iter().position(config_broken) {
         Some(at) => (at..at + 1, hosts[at].clone()),
-        None => {
-            let gone = hosts.len() == 1
-                && std::fs::metadata(config).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
-            if !gone || kept.is_empty() {
-                return false;
-            }
-            (1..1, broken_config("source_unreadable", "missing"))
-        }
+        None if missing && !kept.is_empty() => (
+            hosts.len()..hosts.len(),
+            broken_config("source_unreadable", "missing"),
+        ),
+        None => return false,
     };
     if !kept.is_empty() {
         let listed = kept.into_iter().map(|host| {

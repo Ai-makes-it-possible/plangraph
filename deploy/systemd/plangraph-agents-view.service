@@ -8,8 +8,5 @@ ExecStart=%h/.local/bin/pg-spawnd agents-view --write
 TimeoutStartSec=90s
 Nice=10
 NoNewPrivileges=true
-PrivateTmp=true
-# The other hosts are read over SSH: private and tailnet addresses only, nothing public.
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-IPAddressDeny=any
-IPAddressAllow=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+# The other hosts are read over SSH. No private /tmp: in a user unit that opens a user namespace, where root's files have a foreign owner and ssh refuses its configuration.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

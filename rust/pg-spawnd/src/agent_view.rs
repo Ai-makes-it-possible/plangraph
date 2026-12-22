@@ -258,11 +258,14 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let config = std::env::var_os("PLANGRAPH_OVERFLOW_HOSTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/overflow-hosts.json"));
-    if !seen.contains("--local") {
-        hosts.extend(configured_hosts(&config));
-    } else if seen.contains("--write") {
-        hosts.extend(local_run_hosts(&config));
-    }
+    // Only a run that lists the configured hosts reads the configuration, once.
+    let listed = if !seen.contains("--local") {
+        Some(configured_hosts(&config))
+    } else {
+        seen.contains("--write").then(|| local_run_hosts(&config))
+    };
+    let missing = matches!(listed, Some(None));
+    hosts.extend(listed.flatten().into_iter().flatten());
     let stamp = chrono::DateTime::from_timestamp(now as i64, 0)
         .ok_or("system clock out of range")?
         .format("%Y-%m-%dT%H:%M:%SZ")
@@ -275,9 +278,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let mut data = json!({"generated_at":stamp,"hosts":hosts});
     super::agent_view_projection::mask_words(&mut data, &words);
     let previous = read(&stored).unwrap_or_default();
-    // Only a run that lists the configured hosts has looked at the configuration.
-    let listed = !seen.contains("--local") || seen.contains("--write");
-    let broken_config = listed && keep_hosts(&mut data, &previous, &config);
+    let broken_config = keep_hosts(&mut data, &previous, missing);
     if broken_config || !seen.contains("--local") {
         carry(&mut data, &previous);
     }
