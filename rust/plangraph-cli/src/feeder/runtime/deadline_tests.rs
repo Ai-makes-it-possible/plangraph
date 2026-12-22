@@ -1,4 +1,5 @@
 use super::super::deadline::DeadlineGuard;
+use super::state::append_event;
 use super::*;
 
 struct DeadlineFixture<'a> {
