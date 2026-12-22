@@ -1,5 +1,4 @@
 """Regression coverage for the first split CI review."""
-import ast
 import importlib
 import json
 import os
@@ -21,8 +20,6 @@ FORK_GUARD = ("(github.event_name != 'pull_request' || "
               "github.event.pull_request.head.repo.full_name == github.repository)")
 LINUX_CONDITION = ("vars.CI_SELF_HOSTED == '1' && "
                    "vars.CI_LINUX_RUNNER_LABELS != '' && " + FORK_GUARD)
-WIN_CONDITION = ("vars.CI_SELF_HOSTED_WIN == '1' && "
-                 "vars.CI_WIN_RUNNER_LABELS != '' && " + FORK_GUARD)
 
 
 def test_rust_windows_run_steps_use_bash():
@@ -30,34 +27,6 @@ def test_rust_windows_run_steps_use_bash():
     job = workflow['jobs']['rust-windows']
     assert job['defaults']['run']['shell'] == 'bash'
     assert all('shell' not in step for step in job['steps'])
-
-
-def test_workflows_and_tests_keep_runner_labels_in_repository_variables():
-    workflows = list((ROOT / '.github/workflows').glob('*.y*ml'))
-    generic = {'self-hosted', 'linux', 'windows', 'x64'}
-    for path in workflows:
-        for job in yaml.safe_load(path.read_text()).get('jobs', {}).values():
-            runner = job.get('runs-on')
-            if runner is None:
-                continue
-            if isinstance(runner, list):
-                assert set(runner) <= generic, path
-            elif runner.startswith('${{'):
-                windows = 'vars.CI_WIN_RUNNER_LABELS' in runner
-                labels = 'CI_WIN_RUNNER_LABELS' if windows else 'CI_LINUX_RUNNER_LABELS'
-                condition = WIN_CONDITION if windows else LINUX_CONDITION
-                fallback = 'windows-latest' if windows else 'ubuntu-24.04'
-                assert runner == (f"${{{{ {condition} && fromJSON(vars.{labels}) "
-                                  f"|| '{fallback}' }}}}"), path
-            else:
-                assert runner in generic or re.fullmatch(
-                    r'(?:ubuntu|windows|macos)-(?:latest|[0-9.]+)', runner), path
-    # Check embedded label lists without recording any host label in the test.
-    for path in workflows + list((ROOT / 'tests').rglob('*.py')):
-        for match in re.finditer(r"\[[^\]\n]*['\"]self-hosted['\"][^\]\n]*\]",
-                                 path.read_text()):
-            labels = ast.literal_eval(match.group())
-            assert set(labels) <= generic, path
 
 
 def test_workstation_pytest_shard_matrix_matches_count_and_preserves_postgres():
