@@ -39,10 +39,11 @@ pub(super) fn discard(bwrap: &Path, path: &Path) -> io::Result<()> {
         Ok(()) => error,
         Err(said) => {
             let kind = error.kind();
-            io::Error::new(
-                kind,
-                format!("the folder cannot be removed ({kind}); {said}"),
-            )
+            let text = format!(
+                "the folder cannot be removed ({kind}); \
+                 giving its rights back failed as well: {said}"
+            );
+            io::Error::new(kind, text)
         }
     })
 }
@@ -72,6 +73,7 @@ pub(super) fn sweep(bwrap: &Path, cache: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn a_folder_of_another_account_is_refused() {
@@ -80,5 +82,26 @@ mod tests {
         let account = unsafe { libc::geteuid() };
         assert!(refuse_foreign(folder.path(), account).is_ok());
         assert!(refuse_foreign(folder.path(), account.wrapping_add(1)).is_err());
+    }
+
+    #[test]
+    fn a_removal_that_fails_by_itself_is_not_blamed_on_the_jail() {
+        let scratch = tempfile::tempdir().unwrap();
+        let bwrap = scratch.path().join("broken-bwrap");
+        pg_worker_core::executable_test_support::write_executable(
+            bwrap.clone(),
+            "#!/bin/sh\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
+        );
+        let parent = scratch.path().join("parent");
+        fs::create_dir_all(parent.join("open")).unwrap();
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o500)).unwrap();
+        let outcome = discard(&bwrap, &parent.join("open"));
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            outcome.unwrap_err().to_string(),
+            "the folder cannot be removed (permission denied); \
+             giving its rights back failed as well: \
+             bwrap: setting up uid map: Permission denied"
+        );
     }
 }

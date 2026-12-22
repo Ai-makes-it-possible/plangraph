@@ -381,7 +381,7 @@ fn a_folder_the_jail_cannot_open_is_reported_with_the_jails_reason() {
     assert_eq!(code, 1);
     assert!(!site.path("private/web-builds/failed").exists());
     let alert = &site.alerts()[0];
-    let stays = "cannot be removed (permission denied)";
-    assert!(alert.contains(stays), "{alert}");
-    assert!(alert.contains("setting up uid map"), "{alert}");
+    let both = "the folder cannot be removed (permission denied); \
+                giving its rights back failed as well: bwrap: setting up uid map";
+    assert!(alert.contains(both), "{alert}");
 }
