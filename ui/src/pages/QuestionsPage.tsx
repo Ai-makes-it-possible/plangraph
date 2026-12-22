@@ -39,7 +39,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 py-4 sm:px-6 sm:py-8">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Questions</h1>
-        {owner.state ? (
+        {owner.state?.canWrite ? (
           <p data-testid="waiting-count" className="mt-1 text-sm text-muted-foreground">
             {plural(waiting.length, "question waits", "questions wait")} for your answer
           </p>

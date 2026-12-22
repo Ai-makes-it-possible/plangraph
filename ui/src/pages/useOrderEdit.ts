@@ -25,7 +25,7 @@ export interface Draft {
 /** The order a 409 names; null when it names none. */
 function orderOf(held: InEffect | undefined): Order | null {
   if (!held?.login || !held.at) return null
-  return { order: strings(held.value.order), login: held.login, at: held.at, seq: held.seq }
+  return { order: strings(held.value), login: held.login, at: held.at, seq: held.seq }
 }
 
 /** The edit mode of the project order, its save and the undo of the saved one. */
@@ -33,8 +33,11 @@ export function useOrderEdit(owner: Owner) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [status, setStatus] = useState<OrderStatus | null>(null)
   const [busy, setBusy] = useState(false)
-  const { hold, read, note, pendingUndo, setPendingUndo } = owner
-  const editing = draft !== null
+  const { hold, read, note, viewer, pendingUndo, setPendingUndo } = owner
+  // The viewer whose draft and words these are; they are hidden from any other.
+  const [by, setBy] = useState<string | null>(null)
+  const mine = by === viewer
+  const editing = mine && draft !== null
 
   useEffect(() => {
     hold(editing)
@@ -55,13 +58,13 @@ export function useOrderEdit(owner: Owner) {
     const outcome = await saveOrder(request, { unsure: from.unsure, onUnknown: () => setStatus({ kind: "unconfirmed" }) })
     if (outcome.kind === "saved") {
       const { login, at, seq } = outcome
-      note((state) => noteOrder(state, { order: request.order, login, at, seq }))
+      note(viewer, (state) => noteOrder(state, { order: request.order, login, at, seq }))
       leave()
       void read()
     } else if (outcome.kind === "conflict") {
       const newer = orderOf(outcome.inEffect)
       if (newer && newer.seq !== request.replaces) {
-        note((state) => noteOrder(state, newer))
+        note(viewer, (state) => noteOrder(state, newer))
         setDraft({ ...sent, unsure: false })
         setStatus({ kind: "conflict", order: newer })
       } else {
@@ -79,6 +82,7 @@ export function useOrderEdit(owner: Owner) {
 
   const undo = async () => {
     const request = pendingUndo ?? { request_id: crypto.randomUUID(), replaces: owner.state!.order.seq }
+    setBy(viewer)
     setPendingUndo(request)
     setStatus({ kind: "saving" })
     setBusy(true)
@@ -89,7 +93,7 @@ export function useOrderEdit(owner: Owner) {
       setStatus((await read()) ? null : { kind: "undoneUnread" })
     } else if (outcome.kind === "conflict") {
       const newer = orderOf(outcome.inEffect)
-      if (newer) note((state) => noteOrder(state, newer))
+      if (newer) note(viewer, (state) => noteOrder(state, newer))
       setStatus({ kind: "notUndone" })
     } else {
       setStatus(outcome.kind === "refused" ? { kind: "refused", reason: outcome.reason } : { kind: "unconfirmed" })
@@ -98,10 +102,11 @@ export function useOrderEdit(owner: Owner) {
   }
 
   return {
-    draft,
-    status,
+    draft: mine ? draft : null,
+    status: mine ? status : null,
     busy,
     start: (order: string[]) => {
+      setBy(viewer)
       setStatus(null)
       setDraft({ order, base: owner.state!.order.seq, request: null, unsure: false })
     },

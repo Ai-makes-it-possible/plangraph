@@ -94,7 +94,7 @@ export function App() {
   const questions = useMemo(() => (plan && data.groups ? questionsOf(asked, now) : null), [plan, asked, data.groups, now])
   const answers = useAnswers(owner, learn)
   // Until the saved answers have been read once, the number would count answered questions too.
-  const waiting = questions && owner.state ? sections(questions, owner.state?.answers).waiting.length : null
+  const waiting = questions && owner.state?.canWrite ? sections(questions, owner.state.answers).waiting.length : null
   /** The question that was open last, while the pages of the questions are. */
   const cameFrom = useRef<string | null>(null)
   useEffect(() => {

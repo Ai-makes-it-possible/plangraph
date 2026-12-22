@@ -78,7 +78,7 @@ test("the stub refuses two options where only one can be chosen", async ({ app, 
       return [response.status, ((await response.json()) as { saved: boolean }).saved]
     }, JSON.stringify(body))
   }
-  expect(await send("harbour:Q-COLOUR", ["blue", "green"])).toEqual([400, false])
+  expect(await send("harbour:Q-COLOUR", ["blue", "green"])).toEqual([422, false])
   expect(await send("harbour:Q-DAYS", ["mon", "fri"])).toEqual([200, true])
 })
 

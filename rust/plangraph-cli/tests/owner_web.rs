@@ -11,6 +11,8 @@ mod keeper;
 mod keeper_postgres;
 #[path = "owner_web/repeats.rs"]
 mod repeats;
+#[path = "owner_web/replies.rs"]
+mod replies;
 #[path = "owner_web/saves.rs"]
 mod saves;
 #[path = "owner_web/shown.rs"]

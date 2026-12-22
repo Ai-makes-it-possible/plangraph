@@ -291,14 +291,15 @@ test("reads by time and by focus leave an open edit as it is", async ({ app, pag
   await expect.poll(() => names(page)).toEqual(["alpha", "harbour", "field-notes"])
 })
 
-test("a login that may not write sees the saved order, without edit and undo", async ({ app, page }) => {
+test("a login that may not write sees the order of the plan data, without edit and undo", async ({ app, page }) => {
   service.saveElsewhere(["harbour", "alpha", "field-notes"])
   service.saveElsewhere(["alpha", "harbour", "field-notes"])
   service.canWrite = false
   service.login = "visitor"
   await app.open()
   await expect(page.getByTestId("order-reason")).toHaveText("Only the owner can change the order.")
-  expect(await names(page)).toEqual(["alpha", "harbour", "field-notes"])
+  // The service sends such a login no order, so the owner's stays unseen.
+  expect(await names(page)).toEqual(START)
   await expect(button(page, "Change order")).toHaveCount(0)
   await expect(button(page, "Undo")).toHaveCount(0)
   await expect(page.getByText("your login")).toHaveCount(0)
@@ -386,29 +387,32 @@ test("a late confirmation does not replace a newer order", async ({ app, page })
   await expect.poll(() => names(page)).toEqual(["harbour", "alpha", "field-notes"])
 })
 
-test("while saving is not possible Save is off with the reason, and the draft stays", async ({ app, page }) => {
+test("while saving is not possible the draft stays; where the right to write ends it is hidden until it is back", async ({ app, page }) => {
   await page.clock.install()
   await app.open()
   await edit(page)
   await up(page, "alpha")
-  service.canWrite = false
-  await focus(page)
-  await expect(button(page, "Save")).toBeDisabled()
-  await expect(page.getByTestId("order-reason")).toHaveText("Only the owner can change the order.")
-  await expect(button(page, "Cancel")).toBeEnabled()
-  expect(await names(page)).toEqual(["field-notes", "alpha", "harbour"])
-  await noSidewaysOverflow(page)
-  await touchTargets(page)
-  service.canWrite = true
+  const drafted = ["field-notes", "alpha", "harbour"]
   service.unread = 500
   await focus(page)
-  await expect(page.getByTestId("order-reason")).toHaveText("The saved order could not be read, so it cannot be changed.")
   await expect(button(page, "Save")).toBeDisabled()
-  // The page finds by itself that saving works again.
+  await expect(page.getByTestId("order-reason")).toHaveText("The saved order could not be read, so it cannot be changed.")
+  await expect(button(page, "Cancel")).toBeEnabled()
+  expect(await names(page)).toEqual(drafted)
   service.unread = null
+  service.canWrite = false
+  await focus(page)
+  await expect(page.getByTestId("order-reason")).toHaveText("Only the owner can change the order.")
+  await expect(button(page, "Save")).toHaveCount(0)
+  await expect(button(page, "Cancel")).toHaveCount(0)
+  expect(await names(page)).toEqual(START)
+  await noSidewaysOverflow(page)
+  await touchTargets(page)
+  // The page finds by itself that the owner is back.
+  service.canWrite = true
   await page.clock.fastForward(61_000)
   await expect(button(page, "Save")).toBeEnabled()
-  await expect(page.getByTestId("order-reason")).toHaveCount(0)
+  expect(await names(page)).toEqual(drafted)
   await button(page, "Save").click()
   await expect(status(page)).toHaveText(SAVED)
 })
@@ -417,7 +421,7 @@ test("Cancel works while saving is not possible", async ({ app, page }) => {
   await app.open()
   await edit(page)
   await up(page, "alpha")
-  service.canWrite = false
+  service.unread = 500
   await focus(page)
   await expect(button(page, "Save")).toBeDisabled()
   await button(page, "Cancel").click()

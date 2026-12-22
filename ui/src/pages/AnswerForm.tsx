@@ -74,7 +74,8 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
     // An answer saved before the change is not one to the question shown now.
     if (draft?.changed) return null
     if (answer) return savedUnder(answer.login, answer.at, owner.state!.login)
-    return open ? "Not answered yet" : null
+    // The service tells only who may write which questions are answered.
+    return open && owner.state?.canWrite ? "Not answered yet" : null
   }
 
   return (

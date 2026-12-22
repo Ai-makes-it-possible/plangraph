@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
 import { digest, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveOrder, undoOrder, type OwnerState } from "./owner"
 import { shownParts } from "./plan"
@@ -13,7 +14,7 @@ const wire = {
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
-const saved = { saved: true, value: null, login: "alex", at: "2030-01-02T10:00:00Z", seq: 9, to: "desk", delivery: "unconfirmed" }
+const saved = { saved: true, value: { options: ["a"], text: "yes" }, login: "alex", at: "2030-01-02T10:00:00Z", seq: 9, to: "desk", delivery: "unconfirmed" }
 
 /** A service that gives these replies in turn and keeps what it was sent; "lost" is no reply at all. */
 function service(...replies: (Response | "lost")[]) {
@@ -72,6 +73,56 @@ describe("reading the state", () => {
     const taken = readState(wire)
     expect(merge(readState({ ...wire, answers: { "alpha:Q-1": { ...wire.answers["alpha:Q-1"], delivery: "unconfirmed" } } }), taken)).toEqual(taken)
     expect(merge(null, older)).toBe(older)
+  })
+})
+
+describe("another login, or the end of the right to write", () => {
+  const nothing = { answers: {}, order: { order: [], login: null, at: null, seq: 0 }, can_undo: false }
+
+  test("nothing read before is held", () => {
+    const held = readState(wire)
+    for (const next of [
+      { ...nothing, can_write: false, login: "visitor" },
+      { ...nothing, can_write: false, login: "alex" },
+      { ...nothing, can_write: true, login: "sam" },
+    ]) {
+      const read = readState(next)
+      expect(merge(held, read)).toBe(read)
+    }
+  })
+})
+
+describe("the replies of the service", () => {
+  // A test of the service compares this file with what it sends.
+  const table = JSON.parse(
+    readFileSync(new URL("../../../rust/plangraph-cli/tests/owner_web/replies.json", import.meta.url), "utf8"),
+  ) as Record<string, { status: number; body: Record<string, unknown> }>
+  const request = { request_id: "r", order: ["demo"], replaces: 0 }
+  const outcome = async (name: string) => saveOrder(request, { get: service(json(table[name]!.body, table[name]!.status)).get, pauseMs: 0 })
+
+  test("each is read as what it says", async () => {
+    const states = ["state_empty", "state_guest", "state_saved"]
+    const kinds: Record<string, string> = {
+      saved_answer: "saved",
+      saved_order: "saved",
+      undone: "saved",
+      conflict_none: "conflict",
+      conflict_answer: "conflict",
+      conflict_order: "conflict",
+      used: "conflict",
+      changed: "changed",
+      bad_request: "refused",
+      not_allowed: "refused",
+      refused_item: "refused",
+      nothing_to_undo: "refused",
+      keeper_refused: "refused",
+      unknown: "unknown",
+    }
+    expect(Object.keys(table).sort()).toEqual([...states, ...Object.keys(kinds)].sort())
+    for (const [name, kind] of Object.entries(kinds)) expect([name, (await outcome(name)).kind]).toEqual([name, kind])
+    for (const name of states) expect(() => readState(table[name]!.body)).not.toThrow()
+    expect(await outcome("conflict_order")).toMatchObject({ inEffect: { value: table.conflict_order!.body.value } })
+    expect(readState(table.state_saved!.body).answers.size).toBe(1)
   })
 })
 
@@ -137,14 +188,26 @@ describe("what ends an uncertainty, and what is held after a save", () => {
   })
 
   test("a 409 carries the value in effect", async () => {
-    const body = { saved: false, reason: "replaced", value: { options: ["b"], text: "t" }, login: "alex", at: "x", seq: 9, to: "desk", delivery: "confirmed" }
+    const body = { saved: false, reason: "another value is in effect", value: { options: ["b"], text: "t" }, login: "alex", at: "x", seq: 9, to: "desk", delivery: "confirmed" }
     expect(await saveAnswer(request, { get: service(json(body, 409)).get })).toEqual({
       kind: "conflict",
-      reason: "replaced",
+      reason: "another value is in effect",
       inEffect: { value: body.value, login: "alex", at: "x", seq: 9, to: "desk", delivery: "confirmed" },
     })
-    const none = { saved: false, reason: "replaced", value: null, login: null, at: null, seq: 0, to: null, delivery: null }
-    expect(await saveAnswer(request, { get: service(json(none, 409)).get })).toMatchObject({ inEffect: { value: {}, seq: 0 } })
+    const none = { saved: false, reason: "another value is in effect", value: null, seq: 0 }
+    expect(await saveAnswer(request, { get: service(json(none, 409)).get })).toMatchObject({ inEffect: { value: null, seq: 0 } })
+    const order = { saved: false, reason: "another value is in effect", value: ["tools", "demo"], login: "alex", at: "x", seq: 3 }
+    expect(await saveOrder({ request_id: "r", order: ["demo"], replaces: 0 }, { get: service(json(order, 409)).get })).toMatchObject({
+      inEffect: { value: ["tools", "demo"], seq: 3 },
+    })
+  })
+
+  test("after an unknown outcome a login that is not admitted tells nothing about the earlier attempt", async () => {
+    for (const status of [401, 403]) {
+      const reply = json({ saved: false, reason: "not allowed" }, status)
+      expect(await saveAnswer(request, { get: service("lost", reply).get, pauseMs: 0 })).toEqual({ kind: "unknown" })
+      expect(await saveAnswer(request, { get: service(reply).get })).toEqual({ kind: "refused", reason: "not allowed" })
+    }
   })
 
   test("a confirmed save replaces what is held only when its number is higher", () => {
@@ -178,7 +241,7 @@ describe("the question that was shown", () => {
 
   test("a 409 that says the question changed carries the present question", async () => {
     const request = { request_id: "r", key: "alpha:Q-1", options: [], text: "yes", replaces: 0, shown: "00" }
-    const body = { saved: false, changed: true, question: item }
+    const body = { saved: false, changed: true, reason: "the question has changed", question: item }
     for (const unsure of [false, true]) {
       expect(await saveAnswer(request, { get: service(json(body, 409)).get, unsure })).toEqual({ kind: "changed", question: item })
     }

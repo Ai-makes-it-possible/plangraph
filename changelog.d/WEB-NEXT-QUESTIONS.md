@@ -3,3 +3,4 @@
 - **WEB-NEXT-QUESTIONS:** The mark "waits for the owner" on the Now page and in the item details leads to the question.
 - **WEB-NEXT-QUESTIONS:** An answer to a question that has changed meanwhile is not stored; the page shows the question as it is now and asks to read it again.
 - **WEB-NEXT-QUESTIONS:** Every question says what happens without an answer: which choice is taken and by which day, or that the work waits and why.
+- **WEB-NEXT-QUESTIONS:** What was read or typed under one login is not shown once another login reads or the right to write ends; an unsaved answer stays in the tab for the return of its author.
