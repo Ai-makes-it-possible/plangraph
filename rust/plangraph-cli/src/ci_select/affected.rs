@@ -4,6 +4,10 @@ use std::process::Command;
 
 use super::args::Args;
 
+#[path = "worker_test_binary.rs"]
+mod worker_test_binary;
+pub(super) use worker_test_binary::run as run_worker_test_binary;
+
 /// Run the family of Cargo commands owned by a given workflow job.
 pub(super) fn run(argv: &[String]) -> Result<bool, String> {
     run_with(argv, io::stdin().lock(), |command| {
@@ -43,10 +47,45 @@ fn run_with(
                     pair[0] == "-p" && matches!(pair[1].as_str(), "pg-spawnd" | "pg-worker-core")
                 }))
         {
-            failed |= !launch(Command::new(exe).args(args)).map_err(|e| e.to_string())?;
+            let mut command = Command::new(exe);
+            if kind == "worker" {
+                worker_command(&mut command, args)?;
+            } else {
+                command.args(args);
+            }
+            failed |= !launch(&mut command).map_err(|e| e.to_string())?;
         }
     }
     Ok(failed)
+}
+
+/// Install a per-test runner inside the Temporal wrapper while preserving Cargo's selection.
+fn worker_command(command: &mut Command, args: &[String]) -> Result<(), String> {
+    let split = args
+        .iter()
+        .position(|arg| arg == "--")
+        .ok_or("missing ci-temporal command")?;
+    let (wrapper, test) = args.split_at(split + 1);
+    let [cargo, verb, test_args @ ..] = test else {
+        return Err("expected cargo test inside ci-temporal".into());
+    };
+    if cargo != "cargo" || verb != "test" {
+        return Err("expected cargo test inside ci-temporal".into());
+    }
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let executable = executable
+        .to_str()
+        .ok_or("non-UTF-8 CI runner executable path")?;
+    let runner = serde_json::to_string(&[executable, "ci", worker_test_binary::ACTION])
+        .map_err(|error| error.to_string())?;
+    // The affected job skips nextest installation. Cargo still owns the environment of each binary.
+    command
+        .args(wrapper)
+        .args([cargo, verb])
+        .arg("--config")
+        .arg(format!("target.'cfg(unix)'.runner = {runner}"))
+        .args(test_args);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -68,8 +107,14 @@ mod tests {
                 "--bin",
                 "ci-temporal",
                 "--",
+                "cargo",
+                "test",
                 "-p",
-                "pg-spawnd",
+                "pg-worker",
+                "--lib",
+                "--bins",
+                "--",
+                "worker_filter",
             ],
             vec![
                 "cargo",
@@ -103,7 +148,23 @@ mod tests {
             )
             .unwrap();
             assert!(failed, "{family}");
-            let expected: Vec<_> = indices.iter().map(|&index| &plan[index][1..]).collect();
+            let mut expected: Vec<_> = indices
+                .iter()
+                .map(|&index| plan[index][1..].to_vec())
+                .collect();
+            if family == "worker" {
+                let cargo = &mut expected[0];
+                assert_eq!(seen[0][6], "--config");
+                let config: toml::Value = toml::from_str(&seen[0][7]).unwrap();
+                let runner = config["target"]["cfg(unix)"]["runner"].as_array().unwrap();
+                assert_eq!(
+                    runner[0].as_str(),
+                    std::env::current_exe().unwrap().to_str()
+                );
+                assert_eq!(runner[1].as_str(), Some("ci"));
+                assert_eq!(runner[2].as_str(), Some("worker-test-binary"));
+                cargo.splice(6..6, ["--config", &seen[0][7]]);
+            }
             assert_eq!(seen, expected, "{family}");
         }
     }
