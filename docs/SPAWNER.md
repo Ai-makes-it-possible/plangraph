@@ -57,6 +57,7 @@ See [MiMo seats](operations/spawner-mimo-seats.md) for seat timeout retries and 
 A review card with an empty diff fails once with `empty_diff` before any leg.
 
 ### Writer result finalization
+Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks).
 Terminal saves dispatch review verdicts to the keeper:
 - `verdict.json` audits outcomes; `verdict.delivered` stops replay.
 - Invalid evidence, missing keys, unwitnessed families and unparseable verdicts skip.

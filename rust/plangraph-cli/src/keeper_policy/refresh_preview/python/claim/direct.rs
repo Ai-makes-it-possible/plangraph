@@ -1,21 +1,23 @@
 //! Resolve the show context before computing the displayed commit's merge proof.
 use super::{cache, get, put};
-use crate::keeper_policy::refresh_preview::claim_landings::{sha, spec_hint};
+use crate::keeper_policy::refresh_preview::claim_landings::sha;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
 use super::super::{batch::invoke, Object, Python, Raw, Result};
 
-/// Reuse the trailer and revert lookup with merge annotation disabled in its private globals.
-pub(super) fn candidate_reader(py: &Python) -> Result<Object<'_>> {
-    let original = py
-        .module("plangraph.keeper.context_sources")?
-        .attr("plan_item_commits")?;
-    let globals = original.attr("__globals__")?.method("copy", &[])?;
-    let none = py.module("builtins")?.attr("None")?;
-    put(py, &globals, "_merge_of", &py.select_page(&none)?)?;
-    py.module("types")?
-        .method("FunctionType", &[&original.attr("__code__")?, &globals])
+impl Python {
+    /// Read trailers and reverts without resolving a merge for every matching commit.
+    pub(in super::super) fn trailer_candidates(&self) -> Result<Object<'_>> {
+        let original = self
+            .module("plangraph.keeper.context_sources")?
+            .attr("plan_item_commits")?;
+        let globals = original.attr("__globals__")?.method("copy", &[])?;
+        let none = self.module("builtins")?.attr("None")?;
+        put(self, &globals, "_merge_of", &self.select_page(&none)?)?;
+        self.module("types")?
+            .method("FunctionType", &[&original.attr("__code__")?, &globals])
+    }
 }
 
 /// Retain lane lookups and the raw delivery metadata shape used by show and brief.
@@ -47,14 +49,26 @@ pub(super) unsafe extern "C" fn work(payload: Raw, args: Raw) -> Raw {
         let manager = timing.method("outside_request_lock", &[])?;
         py.with(&manager, |_| {
             let none = builtins.attr("None")?;
-            let reader = payload.tuple_at(1)?;
-            let candidates = reader.call(
-                &[&git, &project, &key],
-                &[("fetch", &fetch), ("limit", &none), ("head", &none)],
-            )?;
+            let head = pin_default(&git, &repo, &reference, &fetch, py)?;
+            let commits = head
+                .as_ref()
+                .map(|head| {
+                    payload
+                        .tuple_at(1)?
+                        .call(
+                            &[&git, &project, &key],
+                            &[
+                                ("fetch", &builtins.attr("False")?),
+                                ("limit", &none),
+                                ("head", head),
+                            ],
+                        )?
+                        .decode_json::<Option<Vec<Value>>>()
+                })
+                .transpose()?
+                .flatten();
             let result = py.dict()?;
-            let commits = candidates.decode_json::<Option<Vec<Value>>>()?;
-            if let Some(commits) = commits {
+            if let (Some(head), Some(commits)) = (head, commits) {
                 let key = py.decode(&key)?;
                 let limit = sources.attr("COMMIT_LIMIT")?.decode_json::<usize>()?;
                 let mut projection = cache::classify(
@@ -67,20 +81,14 @@ pub(super) unsafe extern "C" fn work(payload: Raw, args: Raw) -> Raw {
                 )?;
                 let mut shown = projection.deliveries.remove(&key).unwrap_or_default();
                 shown.truncate(limit);
-                if let Some(commit) = shown.first_mut() {
-                    if let Some(id) = sha(commit) {
-                        let merge = sources
-                            .method("_merge_of", &[&git, &repo, &reference, &py.text(id)?])?
-                            .decode_json::<Option<Value>>()?;
-                        if let Some(merge) = merge {
-                            commit["merge"] = merge;
-                        }
-                    }
+                let mut trailer = projection.specs.remove(&key).filter(|_| shown.is_empty());
+                if let Some(commit) = shown.first_mut().or(trailer.as_mut()) {
+                    annotate_merge(py, &sources, &git, &repo, &head, commit)?;
+                }
+                if let Some(commit) = trailer {
+                    put(py, &result, super::HINT, &py.json(&commit)?)?;
                 }
                 put(py, &result, "commits", &py.json(&shown)?)?;
-                if let Some(hint) = projection.specs.get(&key).and_then(spec_hint) {
-                    put(py, &result, super::HINT, &py.text(&hint)?)?;
-                }
             } else {
                 put(py, &result, "commits", &none)?;
             }
@@ -96,4 +104,67 @@ pub(super) unsafe extern "C" fn work(payload: Raw, args: Raw) -> Raw {
         })
         .map(Some)
     })
+}
+
+/// Attach the pinned introducing merge only if its first parent lacked this commit.
+fn annotate_merge<'py>(
+    py: &'py Python,
+    sources: &Object<'py>,
+    git: &Object<'py>,
+    repo: &Object<'py>,
+    head: &Object<'py>,
+    commit: &mut Value,
+) -> Result<()> {
+    let id = sha(commit).ok_or("invalid displayed landing commit")?;
+    let merge: Value = sources
+        .method("_merge_of", &[git, repo, head, &py.text(id)?])?
+        .decode_json()?;
+    let Some(landing) = sha(&merge) else {
+        return Ok(());
+    };
+    if landing != id {
+        // The ancestry intersection can also return a later merge of a commit already on main.
+        let args = py.json(&json!([
+            "merge-base",
+            "--is-ancestor",
+            "--end-of-options",
+            id,
+            format!("{landing}^1")
+        ]))?;
+        let status = sources
+            .method("_git", &[git, repo, &args])?
+            .tuple_at(0)?
+            .decode_json::<Option<i32>>()?;
+        if status != Some(1) {
+            return Ok(());
+        }
+    }
+    commit["merge"] = merge;
+    Ok(())
+}
+
+/// Freeze the default commit before reading candidates and their introducing merge.
+fn pin_default<'py>(
+    git: &Object<'py>,
+    repo: &Object<'py>,
+    reference: &Object<'py>,
+    fetch: &Object<'py>,
+    py: &'py Python,
+) -> Result<Option<Object<'py>>> {
+    if fetch.truth()?
+        && git
+            .attr("_maybe_fetch")?
+            .call_preserving_error(&[repo], || Ok(()))?
+            .is_none()
+    {
+        py.clear_exception();
+    }
+    let Some(head) = git
+        .attr("ref_commit")?
+        .call_preserving_error(&[repo, reference], || Ok(()))?
+    else {
+        py.clear_exception();
+        return Ok(None);
+    };
+    Ok(head.truth()?.then_some(head))
 }

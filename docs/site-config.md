@@ -110,7 +110,8 @@ Host-run reserves a round-robin cursor under the shared drive cursor lock and re
 a read or write failure before launching work.
 
 `host-run` advances the persisted cursor for a role when its selection rule is
-`round-robin`. For native writer launches and resumes, the receiving host uses
+`round-robin`. Lab writers retain the launcher's model and run ID for managed
+Git attribution. For native writer launches and resumes, the receiving host uses
 its registry `self` entry to locate the product checkout and read the build
 drives in `configuration/hosts/<id>.toml`. When the profile supplies no build
 drives, admission uses `PLANGRAPH_BUILD_MOUNTS` from the host registry or the
@@ -138,8 +139,16 @@ Keeper evidence reply as JSON and refuses other profiles with `router_profile_re
 Set `"allow_plain_merge_landing": true` in a peer project's `repos` entry in the
 Keeper site JSON and restart Keeper. A plain two-parent merge on the first-parent
 main chain can then supply landing evidence when the merge itself carries the
-item's `Plan-Item` trailer. The flag defaults to false and is eligible only for
-peer projects. The usual deployment and seat checks still apply.
+item's `Plan-Item` trailer and a contributing commit carries that same item
+trailer and changes a delivery path. The flag defaults to false and is eligible
+only for peer projects. The usual deployment and seat checks still apply.
+
+### Named close decisions
+
+During a `merge-close.off` hold, the named pass uses Keeper's configured
+decisions adapter for authority. The protected decision's `Closes:` entry must
+list each authorized qualified item key. The daemon reads and verifies that
+scope before candidate selection and again at apply transaction entry.
 
 `resume-digest --role` prints the snapshot age (`STALE` past `stale_minutes`), items the
 role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the keeper

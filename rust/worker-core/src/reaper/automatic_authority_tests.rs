@@ -27,6 +27,7 @@ fn hand_writer_rechecks_publication_and_pr_at_unlink() {
             state: &fixture.state,
             guards: Guards::default(),
             units: vec![],
+            refresh_guards: None,
             end: Instant::now() + Duration::from_secs(30),
             in_use: &|path, _| {
                 assert_eq!(path, clone);
@@ -284,7 +285,7 @@ fn hand_writer_gate_clean_refuses_bad_index_and_local_files() {
             &report,
             &target,
             if name == "bad-index" {
-                "checkout status unavailable"
+                "status_unreadable"
             } else {
                 "dirty checkout"
             },

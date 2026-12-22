@@ -218,7 +218,10 @@ and activation untouched, including template timers. The receipt retains
 explicit copy requests withheld by a mask. `merge-close.off` under
 `~/.config/plangraph` holds both merge-close timers, even if the marker is a
 dangling link. Host sync suspends persistent and runtime enablement in their
-original scopes and restores it when the marker is lifted. The receipt reports
+original scopes and restores it when the marker is lifted. An authorized named
+Keeper pass can run under the hold with a recorded decision that covers each
+requested key. See [named merge-close pass](../../docs/keeper-operations.md#named-merge-close-pass).
+The receipt reports
 a restored companion timer when a service is the activation target. Install and
 readback reject unknown enablement states for companion timers. An owner hold
 suppresses activation of the associated service. An invalid hold record withholds
@@ -235,8 +238,12 @@ private run pools. It removes a reclaimed private run target's lease receipt
 while holding the target lease.
 The same pass also inspects Cargo targets in finished hand-writer clones.
 Those targets start in report-only mode and use the sweep timer's
-`hand-writer-reaper.env` settings. The release log reports proposals in
-`would_remove`.
+`hand-writer-reaper.env` settings. The release log samples proposals in
+`would_remove`, reports counts by reason, and lists the ten largest
+eligible paths. The complete receipt is written to `host-sync-reap.json`
+under the host's spawner state directory. The release log's `report_only`
+and the receipt's `dry_run` describe the hand-writer gate. Run-cache
+removals can appear alongside hand-writer proposals.
 See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 A remaining refusal reports the fresh measurements, reclaimed paths and
 bytes, and why candidate targets were retained, including an error when the
@@ -264,6 +271,15 @@ starting or had a previous successful run. It checks the pre-install manager
 and journal state and reports first-start failures separately in the journal.
 `non_release_health_units` defaults to `["plangraph-review-probe.service"]`.
 Oversight still monitors that service's failures. Set `[]` to include all units.
+
+Newly failed release-health units get one user-manager start in a shared
+30-second observation window. Only fresh failed reruns enter rollback and
+fencing. A recovered unit produces a journal warning and, on successful
+activation, an attended inbox warning that clears on the next healthy cycle.
+An indeterminate unit produces a `NOT VERIFIED` finding and is checked read-only
+on the next live cycle. If the follow-up journal cannot be saved, host sync
+logs the write failure and still sends the finding to the inbox. Release
+failure, recovery and re-probe inbox edits wait up to ten seconds for the lock.
 
 Local activation errors restore the previous files and checkout for retry.
 Rollback restores the previous symlink when a unit lived in a checkout. A
@@ -342,6 +358,12 @@ It installs them at their manifest paths before advancing the checkout.
 `--install-release` installs the hooks for the supplied checkout and applies
 `configuration/hosts/<self>.toml` when the registered local profile exists.
 `--check-release` checks that the hooks are executable.
+
+Host sync stages the candidate CLI and verifies its release digest before
+asking it to plan and activate the candidate. The installed candidate also
+serves later readback after its recorded executable digest verifies. Preview
+reports planning that needs staged artifacts. Hosts with installers that predate
+this handoff require a separately authorized schema-compatible bridge release.
 Declare every command hook's destination in the manifest for all roles.
 Use a literal executable path or the `sh -c '…; exec "$1" MODE' _ "$HOME/…"`
 form in the settings so host sync can resolve the path without executing the hook.

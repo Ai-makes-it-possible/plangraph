@@ -53,6 +53,7 @@ pub mod fleet_stale_pair_alert;
 pub mod fleet_stale_pair_delivery;
 pub mod fleet_window_catalog;
 pub mod flow_collect;
+pub mod gate_path_tables;
 pub mod git;
 pub mod hash;
 pub mod health;
@@ -82,6 +83,7 @@ pub mod lockfile;
 pub mod main_target;
 pub mod merged_sweep;
 pub mod muse;
+pub mod offline_seat;
 pub mod outcome;
 pub mod package_placement;
 pub mod packet;
@@ -166,6 +168,7 @@ pub mod writer_docs_map;
 mod writer_docs_map_snapshot;
 pub mod writer_families;
 pub mod writer_prompt;
+pub mod writer_publish;
 pub mod writer_result;
 pub mod writer_salvage;
 pub mod writer_sanitize;
@@ -206,3 +209,5 @@ pub mod orphan_keepalives;
 #[cfg(target_os = "linux")]
 #[path = "reaper/automatic.rs"]
 pub mod automatic_reap;
+#[cfg(target_os = "linux")]
+pub mod ended_run_processes;

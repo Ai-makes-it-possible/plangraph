@@ -35,7 +35,7 @@ pub(super) fn hold_marker(
 }
 
 /// Count the marker directory entry even when its link target is absent.
-fn entry_exists(path: &Path) -> io::Result<bool> {
+pub(crate) fn entry_exists(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),

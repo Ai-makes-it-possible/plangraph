@@ -255,7 +255,8 @@ parts, a remerge can use a first-parent commit of main as its second parent. Use
 a dropped part.
 
 Run a hand-started train resolver from its worktree with
-`pg-spawnd hand-run -- PROGRAM [ARGS ...]`. Export `CARGO_TARGET_DIR` with the
+`pg-spawnd hand-run --writer-model MODEL -- PROGRAM [ARGS ...]`. Install the
+managed Git hooks with `commit-msg --install-managed CHECKOUT`. Export `CARGO_TARGET_DIR` with the
 host's configured shared target before launching it. The launcher validates
 that setting before it starts the writer.
 
@@ -296,6 +297,8 @@ Before updating a train or an open PR whose previous Tests attempt failed, run
 The receipt binds the candidate SHA, branch, attempt and failed job IDs to the
 exact Rust and pytest cases replayed in a disposable checkout. The push hook
 and train publication check the receipt against the latest forge evidence.
+The affected worker runner groups all failed cases from each Cargo target,
+including timeouts, so replay uses Cargo's package and target identity.
 A cancelled or pending rerun leaves a preceding failed attempt in force.
 If an attempt failed before any job failed, replay records that attempt with
 an empty job list and checks earlier attempts for unresolved failures.

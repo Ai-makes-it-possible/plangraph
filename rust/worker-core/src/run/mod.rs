@@ -4,6 +4,8 @@ pub mod activity;
 pub mod capture;
 pub mod finalize;
 pub mod group;
+#[cfg(target_os = "linux")]
+pub mod group_member;
 #[cfg(all(test, target_os = "linux"))]
 mod group_tests;
 #[cfg(target_os = "linux")]

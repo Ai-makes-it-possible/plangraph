@@ -142,8 +142,6 @@ mod tests {
 }
 
 /// Build the supplemental shadow merge policy for normalized repository paths.
-///
-/// The Python shadow command compiles this expression before running its pure decision.
 pub(super) fn merge_path_policy() -> String {
     let docs_map = pg_worker_core::writer_docs_map::path_pattern();
     format!(
@@ -179,27 +177,4 @@ fn shadow_merge_path_policy_covers_both_docs_map_layouts_and_previous_categories
     ] {
         assert!(!policy.is_match(path), "{path}");
     }
-}
-
-/// Resolve the required jobs separately from protected-path classification.
-pub(super) fn shadow_required_policy(input: &Value) -> Result<Vec<&str>, String> {
-    let fields = |name: &str| {
-        input[name]
-            .as_array()
-            .ok_or_else(|| format!("shadow policy: missing {name}"))
-    };
-    let mut required = vec!["ci-gate", "select"];
-    for job in fields("always")? {
-        required.push(job.as_str().ok_or("shadow policy: invalid always job")?);
-    }
-    for suite in fields("suites")? {
-        let suite = suite.as_str().ok_or("shadow policy: invalid suite")?;
-        if input["selected"][suite]
-            .as_bool()
-            .ok_or("shadow policy: invalid suite selection")?
-        {
-            required.push(suite);
-        }
-    }
-    Ok(required)
 }

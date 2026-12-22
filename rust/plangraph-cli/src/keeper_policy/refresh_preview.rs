@@ -19,6 +19,7 @@ mod writer_tests;
 use super::merge_scope::cursor::Ledger;
 use installation::{interpreter, shared_library, validate_prefix};
 use options::{Options, USAGE};
+use python::named_close::NamedPage;
 use python::{Object, Python, Result};
 use report::{IndexedLanding, Proposals, Timing};
 use serde_json::Value;
@@ -244,8 +245,13 @@ impl<'py> Session<'py> {
         } else {
             Some(scope::Selection::prepare(self, options, ledger)?)
         };
+        self.build(&started, trace_errors)?;
+        Ok(scope)
+    }
+
+    /// Build and publish only on this session's private refresh object.
+    fn build(&self, started: &Object<'py>, trace_errors: bool) -> Result<()> {
         let build = self.refresh.attr("_build")?;
-        let store = self.server.attr("store")?;
         self.refresh.set(
             "_read_candidates",
             &self
@@ -254,11 +260,12 @@ impl<'py> Session<'py> {
         )?;
         self.py.bind_release_snapshot(&self.refresh)?;
         let run = || {
-            build.call(&[&self.py.int(0)?, &started], &[])?;
-            Ok(scope)
+            build.call(&[&self.py.int(0)?, started], &[])?;
+            Ok(())
         };
         let result = if trace_errors {
-            self.py.trace_refresh(&build, &store, run)
+            self.py
+                .trace_refresh(&build, &self.server.attr("store")?, run)
         } else {
             run()
         };
@@ -291,7 +298,14 @@ impl<'py> Session<'py> {
             let page_budget = budget.call(&[&page_seconds], &[])?;
             page_budget.method("__enter__", &[])?;
             let page = self.preview_page(
-                &principal, &project, &bundle, &page_size, &after, &yes, scope, &self.none,
+                &principal,
+                &project,
+                &bundle,
+                &page_size,
+                &after,
+                &yes,
+                scope.map(scope::Page::Cursor),
+                &self.none,
             );
             page_budget.method("__exit__", &[&self.none, &self.none, &self.none])?;
             let report: Value = page?.decode_json()?;
@@ -356,42 +370,5 @@ impl<'py> Session<'py> {
             }
         }
         Ok(landings)
-    }
-
-    /// Open and close a committed view for the existing non-applying close evaluation.
-    #[allow(clippy::too_many_arguments)]
-    fn preview_page(
-        &self,
-        principal: &Object<'py>,
-        project: &Object<'py>,
-        bundle: &Object<'py>,
-        page_size: &Object<'py>,
-        after: &Object<'py>,
-        yes: &Object<'py>,
-        scope: Option<&scope::Selection>,
-        seats: &Object<'py>,
-    ) -> Result<Object<'py>> {
-        let manager = self
-            .server
-            .attr("read_store")?
-            .call(&[], &[("defer_audit", yes)])?;
-        let view = manager.method("__enter__", &[])?;
-        let result = (|| {
-            view.attr("__dict__")?.method("update", &[bundle])?;
-            if let Some(scope) = scope {
-                scope.bind_page(self, &view, project, after)?;
-            }
-            let now = view.method("now", &[])?;
-            release::with_gate(self.py, &view, || {
-                view.method(
-                    "_close_merged_auto",
-                    &[
-                        principal, project, seats, &self.no, &now, &self.no, yes, page_size, after,
-                    ],
-                )
-            })
-        })();
-        manager.method("__exit__", &[&self.none, &self.none, &self.none])?;
-        result
     }
 }

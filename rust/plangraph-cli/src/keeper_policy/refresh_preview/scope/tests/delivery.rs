@@ -1,150 +1,28 @@
 //! Exercise spec and code landings through Keeper's frozen automatic close pass.
 use super::{json, Object, Python};
 use serde_json::Value;
-use std::{fs, path::Path};
-
-/// Run fixture Git with an isolated identity and config.
-fn git(repo: &Path, args: &[&str]) {
-    let output = pg_worker_core::git_test_support::command(repo)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{args:?}: {output:?}");
-}
-
-/// A mixed PR can carry a code commit without an item trailer and still deliver the item.
-fn landings(repo: &Path) {
-    let git = |args: &[&str]| git(repo, args);
-    git(&["init", "-qb", "main"]);
-    git(&["commit", "--allow-empty", "-qm", "base"]);
-    for (number, name, paths, trailers) in [
-        (
-            1,
-            "spec",
-            &[
-                "docs/specs/design.md",
-                "changelog.d/design.md",
-                "docs-map.d/design.map",
-            ][..],
-            "Plan-Item: demo:SPEC\nPlan-Item: demo:REOPENED\nPlan-Item: demo:CODE",
-        ),
-        (
-            2,
-            "mixed",
-            &["docs/specs/mixed.md"][..],
-            "Plan-Item: demo:MIXED",
-        ),
-        (3, "code", &["src/delivery.rs"][..], "Plan-Item: demo:CODE"),
-    ] {
-        git(&["checkout", "-qb", name]);
-        for path in paths {
-            let path = repo.join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, "delivery\n").unwrap();
-        }
-        git(&["add", "."]);
-        git(&["commit", "-qm", &format!("deliver {name}\n\n{trailers}")]);
-        if name == "mixed" {
-            fs::create_dir_all(repo.join("src")).unwrap();
-            fs::write(repo.join("src/mixed.rs"), "// mixed delivery\n").unwrap();
-            git(&["add", "src/mixed.rs"]);
-            git(&["commit", "-qm", "implement the spec"]);
-        }
-        git(&["checkout", "-q", "main"]);
-        git(&[
-            "merge",
-            "--no-ff",
-            "-qm",
-            &format!("Merge pull request #{number} from fixture/{name}"),
-            name,
-        ]);
-        git(&["branch", "-D", name]);
-    }
-}
-
-/// Land thirteen independent keys in one PR and a refresh-only delivery in another.
-fn batch_landings(repo: &Path) -> (Vec<String>, Vec<String>) {
-    let git = |args: &[&str]| git(repo, args);
-    let spec_keys: Vec<_> = (1..=6).map(|i| format!("SPEC-{i}")).collect();
-    let code_keys: Vec<_> = (1..=7).map(|i| format!("CODE-{i}")).collect();
-    git(&["checkout", "-qb", "batch"]);
-    for (directory, keys) in [("docs/specs", &spec_keys), ("src", &code_keys)] {
-        for key in keys {
-            let path = format!("{directory}/{key}.rs");
-            fs::write(repo.join(&path), "delivery\n").unwrap();
-            git(&["add", &path]);
-            git(&[
-                "commit",
-                "-qm",
-                &format!("deliver {key}\n\nPlan-Item: demo:{key}"),
-            ]);
-        }
-    }
-    git(&["checkout", "-q", "main"]);
-    git(&[
-        "merge",
-        "--no-ff",
-        "-qm",
-        "Merge pull request #4 from fixture/batch",
-        "batch",
-    ]);
-    git(&["checkout", "-qb", "refresh"]);
-    fs::write(repo.join("docs/specs/refresh.md"), "specification\n").unwrap();
-    git(&["add", "docs/specs/refresh.md"]);
-    git(&[
-        "commit",
-        "-qm",
-        "specify refresh\n\nPlan-Item: demo:REFRESH",
-    ]);
-    git(&["checkout", "-q", "main"]);
-    fs::write(repo.join("src/upstream.rs"), "// upstream\n").unwrap();
-    git(&["add", "src/upstream.rs"]);
-    git(&["commit", "-qm", "upstream change"]);
-    git(&["checkout", "-q", "refresh"]);
-    git(&["merge", "--no-ff", "--no-commit", "main"]);
-    fs::write(repo.join("src/upstream.rs"), "// merge resolution\n").unwrap();
-    git(&["add", "src/upstream.rs"]);
-    git(&[
-        "commit",
-        "-qm",
-        "Merge main into refresh\n\nPlan-Item: demo:REFRESH",
-    ]);
-    git(&["checkout", "-q", "main"]);
-    git(&[
-        "merge",
-        "--no-ff",
-        "-qm",
-        "Merge pull request #5 from fixture/refresh",
-        "refresh",
-    ]);
-    (spec_keys, code_keys)
-}
-
-/// Put the item trailer on the plain merge itself, with code on its second parent.
-fn plain_landing(repo: &Path) {
-    git(repo, &["checkout", "-qb", "plain"]);
-    fs::write(repo.join("src/plain.rs"), "// plain delivery\n").unwrap();
-    git(repo, &["add", "src/plain.rs"]);
-    git(repo, &["commit", "-qm", "implement plain delivery"]);
-    git(repo, &["checkout", "-q", "main"]);
-    git(
-        repo,
-        &[
-            "merge",
-            "--no-ff",
-            "-qm",
-            "Merge branch 'plain'\n\nPlan-Item: PLAIN",
-            "plain",
-        ],
-    );
-}
+mod trailers;
+use trailers::{batch_landings, landings, plain_landing, Incident};
 
 /// Refuse a spec PR on the initial pass and on a later pass after an item reopens.
-pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
+pub(super) fn exercise_spec_only_landings(py: &Python) {
+    exercise(py, None, false);
+}
+
+/// Drive the installed committed-reader watcher for the same two witnesses.
+pub(in crate::keeper_policy::refresh_preview) fn exercise_watched_landings(py: &Python) {
+    exercise(py, None, true);
+}
+
+/// Evaluate fixture Git history from the authenticated handler in each close mode.
+fn exercise<'py>(py: &'py Python, incident: Option<(&str, Incident)>, watched: bool) {
     let repo = tempfile::tempdir().unwrap();
     landings(repo.path());
     let (mut spec_keys, code_keys) = batch_landings(repo.path());
     plain_landing(repo.path());
+    if let Some((key, incident)) = incident {
+        trailers::land_incident(repo.path(), key, incident);
+    }
     let repos = json!({"demo": repo.path(), "peer": repo.path(), "plangraph": repo.path()});
     let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
     let stub = |value: &Object<'py>| mock.call(&[], &[("return_value", value)]).unwrap();
@@ -169,7 +47,7 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
     let item = |name: &str, state, epoch| {
         json!({
             "key":format!("demo:{name}"), "project":"demo", "state":state, "epoch":epoch,
-            "kind":"lane", "review_tier":"none"
+            "kind":"lane", "review_tier":"none", "note":"no deploy needed: fixture"
         })
     };
     let spec = item("SPEC", "open", 1);
@@ -191,8 +69,9 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
         ("_card_requires_non_anthropic_seats", stub(&no)),
         ("_close_pending_reasons", builtins.attr("dict").unwrap()),
         ("_warm_landings", stub(&none)),
-        ("_live_status", stub(&none)),
+        ("_evidence", stub(&py.json(&json!([])).unwrap())),
         ("_landing_floor", stub(&none)),
+        ("_deploy_pending_result", stub(&none)),
         ("_deploy_pending", stub(&py.json(&json!([])).unwrap())),
         (
             "_landing_evidence",
@@ -316,7 +195,7 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
                 "_write",
                 &[
                     &py.text("close_merged_auto").unwrap(),
-                    &py.json(&json!({"apply":apply})).unwrap(),
+                    &py.json(&json!({"apply":apply,"watch":watched})).unwrap(),
                     &principal,
                 ],
             )
@@ -324,16 +203,63 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
             .decode_json()
             .unwrap()
     };
+    if watched {
+        configure_watch(py, &server, &store, &none);
+        let report = pass(&items, false);
+        assert_eq!(
+            report["would_close"].as_array().unwrap().len(),
+            1,
+            "{report}"
+        );
+        assert_eq!(report["would_close"][0]["key"], "demo:CODE");
+        assert_eq!(report["would_close"][0]["prs"][0]["pr"], 3);
+        assert_eq!(report["listed"][0]["key"], "demo:MIXED");
+        assert_eq!(
+            report["listed"][0]["reason"],
+            "evidence_unverified: spec_only_landing"
+        );
+        closed.method("assert_not_called", &[]).unwrap();
+        return;
+    }
+    if let Some((key, incident)) = incident {
+        let mut candidate = item(key, "open", 1);
+        if matches!(incident, Incident::Live) {
+            candidate["done_criteria"] = json!("Live: verify the deployed behavior.");
+        }
+        for apply in [false, true] {
+            let report = pass(&[candidate.clone()], apply);
+            assert_eq!(report["closed"], json!([]), "{report}");
+            assert_eq!(report["would_close"], json!([]), "{report}");
+            assert_eq!(
+                report["listed"][0]["key"],
+                format!("demo:{key}"),
+                "{report}"
+            );
+            assert!(
+                report["listed"][0]["reason"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(incident.reason()),
+                "{report}"
+            );
+        }
+        closed.method("assert_not_called", &[]).unwrap();
+        return;
+    }
     let listed = |key: &str| json!([{"key":key,"state":"open","reason":"evidence_unverified: spec_only_landing"}]);
     let preview = pass(&items, false);
-    assert_eq!(preview["listed"], listed("demo:SPEC"), "{preview}");
+    assert_eq!(
+        preview["listed"],
+        json!([listed("demo:MIXED")[0], listed("demo:SPEC")[0]]),
+        "{preview}"
+    );
     let report = pass(&items, true);
     assert_eq!(report["closed"][0]["key"], "demo:CODE", "{report}");
     let code_proofs = report["closed"][0]["prs"].as_array().unwrap();
     assert_eq!(code_proofs.len(), 1);
     assert_eq!(code_proofs[0]["pr"], 3);
-    assert_eq!(report["closed"][1]["key"], "demo:MIXED", "{report}");
-    assert_eq!(report["listed"], listed("demo:SPEC"));
+    assert_eq!(report["closed"].as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(report["listed"], preview["listed"]);
     items = vec![item("REOPENED", "open", 2)];
     let reopened = pass(&items, true);
     assert_eq!(reopened["listed"], listed("demo:REOPENED"));
@@ -344,7 +270,7 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
             .unwrap()
             .decode_json::<u32>()
             .unwrap(),
-        2
+        1
     );
     spec_keys.push("REFRESH".into());
     let batch = spec_keys
@@ -389,4 +315,43 @@ pub(super) fn exercise_spec_only_landings<'py>(py: &'py Python) {
             );
         }
     }
+    trailers::exercise_manual(py, repo.path(), &store, &handler, &fresh, &closed, &preview);
+}
+
+/// Give the watcher a committed view while retaining real frozen close evaluation.
+fn configure_watch<'py>(
+    py: &'py Python,
+    server: &Object<'py>,
+    store: &Object<'py>,
+    none: &Object<'py>,
+) {
+    server
+        .set("read_path", &py.text("configured").unwrap())
+        .unwrap();
+    server
+        .set(
+            "lock",
+            &py.module("plangraph.keeper.timing")
+                .unwrap()
+                .method("KeeperLock", &[])
+                .unwrap(),
+        )
+        .unwrap();
+    for name in ["_watch_merged_open", "_add_decision_reconcile_rows"] {
+        store.set(name, &py.select_page(none).unwrap()).unwrap();
+    }
+    let reader = py.module("copy").unwrap().method("copy", &[store]).unwrap();
+    let context = py
+        .module("contextlib")
+        .unwrap()
+        .method("nullcontext", &[&reader])
+        .unwrap();
+    let factory = py
+        .module("unittest.mock")
+        .unwrap()
+        .attr("Mock")
+        .unwrap()
+        .call(&[], &[("return_value", &context)])
+        .unwrap();
+    server.set("read_store", &factory).unwrap();
 }

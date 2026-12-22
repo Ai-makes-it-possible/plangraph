@@ -1,5 +1,6 @@
 //! Classify immutable landing commits before Keeper evaluates automatic close evidence.
 mod classify;
+mod manual;
 mod plain;
 
 use super::{
@@ -29,18 +30,34 @@ impl Python {
         let class = self
             .module("plangraph.keeper.store_waiver")?
             .attr("WaiverMixin")?;
-        let name = "_merged_auto_proofs";
-        let original = class
-            .attr("__dict__")?
-            .method("__getitem__", &[&self.text(name)?])?;
         let descriptor = self.module("functools")?.attr("partialmethod")?;
-        if !self
-            .module("builtins")?
-            .method("isinstance", &[&original, &descriptor])?
-            .truth()?
-        {
-            let gate = self.scoped_callable(&PROOFS, &original)?;
-            class.set(name, &descriptor.call(&[&gate], &[])?)?;
+        for (class, name, callback) in [
+            (class.owned(), "_merged_auto_proofs", &PROOFS),
+            (class.owned(), "_merged_go_proof", &manual::GO),
+            (class, "_merged_work_commits", &manual::WORK),
+            (
+                self.module("plangraph.keeper.store_close")?
+                    .attr("CloseMixin")?,
+                "_merged_heads",
+                &manual::HEADS,
+            ),
+        ] {
+            let original = class
+                .attr("__dict__")?
+                .method("__getitem__", &[&self.text(name)?])?;
+            if !self
+                .module("builtins")?
+                .method("isinstance", &[&original, &descriptor])?
+                .truth()?
+            {
+                let payload = if name == "_merged_heads" {
+                    self.arguments(&[&original, &self.trailer_candidates()?])?
+                } else {
+                    original
+                };
+                let gate = self.scoped_callable(callback, &payload)?;
+                class.set(name, &descriptor.call(&[&gate], &[])?)?;
+            }
         }
         Ok(())
     }
@@ -107,32 +124,51 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
             .method("get", &[&project, &py.dict()?])?;
         let classes = index.method("get", &[&py.text(CLASSES)?, &py.dict()?])?;
         let key = py.decode(&item.method("__getitem__", &[&py.text("key")?])?)?;
-        let proofs = if !key.starts_with("plangraph:") && plain::enabled(py, &store, &project)? {
-            plain::proofs(py, &original, &store, &item, &project, &classes, &key)?
-        } else {
-            original.call_preserving_error(&[&store, &item], || Ok(()))?
-        };
-        let Some(proofs) = proofs else {
+        let local = py.decode(&project)?
+            == py.decode(&item.method("__getitem__", &[&py.text("project")?])?)?;
+        let Some(commits) = store
+            .attr("_merged_work_commits")?
+            .call_preserving_error(&[&item], || Ok(()))?
+        else {
             return Ok(None);
         };
-        let mut accepted = Vec::new();
-        for proof in proofs.decode_json::<Vec<Value>>()? {
-            let sha = proof["merge_sha"]
+        let mut accepted = Vec::<Value>::new();
+        let mut unavailable = false;
+        for commit in commits.decode_json::<Vec<Value>>()? {
+            let sha = commit["merge"]["sha"]
                 .as_str()
+                .or_else(|| commit["sha"].as_str())
                 .ok_or("missing landing commit")?;
             match classes
                 .method("get", &[&py.text(sha)?])?
                 .decode_json::<Option<classify::Delivery>>()?
             {
-                Some(delivery) if delivery.delivers(&key) => accepted.push(proof),
+                Some(delivery) if delivery.delivers(&key, local) => accepted.push(commit),
                 Some(_) => (),
-                None => return refused(py, "evidence_unverified", DIFF_UNAVAILABLE),
+                None => unavailable = true,
             }
         }
         if accepted.is_empty() {
-            return refused(py, "evidence_unverified", SPEC_ONLY_LANDING);
+            return refused(
+                py,
+                "evidence_unverified",
+                if unavailable {
+                    DIFF_UNAVAILABLE
+                } else {
+                    SPEC_ONLY_LANDING
+                },
+            );
         }
-        Ok(Some(py.json(&accepted)?))
+        let view = py.module("copy")?.method("copy", &[&store])?;
+        view.set(
+            "_merged_work_commits",
+            &py.select_page(&py.json(&accepted)?)?,
+        )?;
+        if !key.starts_with("plangraph:") && plain::enabled(py, &view, &project)? {
+            plain::proofs(py, &original, &view, &item, &project, &classes, &key)
+        } else {
+            original.call_preserving_error(&[&view, &item], || Ok(()))
+        }
     })
 }
 

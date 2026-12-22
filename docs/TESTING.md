@@ -14,6 +14,8 @@ the native runner owns its process scope and records its PID and start tick.
 plans, 1,500 otherwise). The runner kills the process group, waits for its live
 members to exit, then reaps the leader and records the result. Reconciliation
 verifies a killed runner's original PID is gone before releasing protection for its run directory.
+When the selected tests require a fleet helper build, the runner keeps the
+caller's Cargo wrapper ahead of a rustup bin directory already on PATH.
 
 The compatibility selector also uses the bounded checkout hash from
 `plangraph affected-tree-hash ROOT` before classifying a retry as flaky.
@@ -460,6 +462,9 @@ exit without a completed passing test fails the capture gate.
 The receipt keeps a unit or integration failure's identity when Cargo runs a
 doctest phase afterward. The Temporal launcher's own Cargo startup line does
 not count as a test target.
+The affected worker runner reports each selected case and emits one summary
+per Cargo target. A single failure retains its identity when other selected
+cases in that target pass.
 
 GitHub retries replace the same shard telemetry and PostgreSQL fixture
 artifacts so downloads keep using the established artifact names.
