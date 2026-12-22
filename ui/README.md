@@ -34,14 +34,44 @@ skipped and counted.
 
 ## Saving under the owner's login
 
-The order of the projects comes from the service below `/next/api`
+The order of the projects and the answers come from the service below `/next/api`
 (`../docs/specs/PG-ANSWER-UI.md`); only `src/data/owner.ts` talks to it. The page reads the state at
 the start, every 60 seconds and when the window gets the focus. Until an order is saved the list
 shows the order of `groups.json`. With `can_write` the list has "Change order" and "Undo"; "Saved"
 stands there only for what the service has confirmed. Without the service, or without the right to
 write, the page shows one line that says why and no control. The browser keeps no order of its own.
 
-Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`,
+## Questions
+
+`#/questions` lists the items that wait for the owner (not done, not cancelled, no decision), the one
+that blocks the most first; `#/questions/<key>` shows one. The menu counts the questions that are
+ready and have no saved answer. A question is ready when it has 2 to 4 options with a consequence
+each, a default or a reason for none, `choices.blocks`, a reference, and says whether it was read
+from the running system (a reading older than 24 hours no longer counts). The others stand folded
+under "Not ready to answer" with what they lack, and can still be answered.
+
+What the plan's `choices` cannot say stands at the end of the description, read only by
+`src/model/decisionParts.ts`:
+
+```
+Decision parts:
+Ref: <item:KEY | decision:D-n | pr:n | pr:NAME#n | doc:PATH | doc:NAME:PATH>
+No default: <reason>
+Several answers: yes
+Live: no
+Live: read <RFC 3339 time> <source>
+```
+
+A doubled, unknown or broken line counts as missing. `choices.refs` and `choices.multiple` win when
+the file has them. A `pr:` or `doc:` reference becomes a link only when `plan.json` names the
+repository in `repositories` (`{"<name>": "<owner>/<repository>"}`; without a name in the reference,
+the name is the project's); otherwise it stays text.
+
+The browser keeps only what is not confirmed yet: per item the chosen options, the text and, once
+"Save answer" was pressed, the whole request, which is sent again unchanged after a reload. Without
+a way to save, "Copy answer" takes it along.
+
+Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`, `#/questions`,
 `#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`. The
 groups stand in the order they were opened; an empty `phase=` is the box of the unsorted items.
 

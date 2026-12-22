@@ -21,6 +21,15 @@ describe("hash addresses", () => {
     expect(parseHash("#/project/")).toEqual({ page: "projects" })
   })
 
+  test("the questions and one of them", () => {
+    expect(parseHash("#/questions")).toEqual({ page: "questions", key: null })
+    expect(parseHash("#/questions/")).toEqual({ page: "questions", key: null })
+    expect(parseHash("#/questions/alpha:Q-1")).toEqual({ page: "questions", key: "alpha:Q-1" })
+    expect(parseHash("#/questions/alpha%3AQ%201")).toEqual({ page: "questions", key: "alpha:Q 1" })
+    expect(hrefOf({ page: "questions", key: null })).toBe("#/questions")
+    expect(hrefOf({ page: "questions", key: "alpha:Q 1/x?" })).toBe("#/questions/alpha:Q%201%2Fx%3F")
+  })
+
   test("a project address holds open groups, phase, item and the graph switch", () => {
     const route = project({ open: ["ui", "a,b&c"], phase: "T0 / next?", item: "X-1", graph: true })
     expect(parseHash(hrefOf(route))).toEqual(route)

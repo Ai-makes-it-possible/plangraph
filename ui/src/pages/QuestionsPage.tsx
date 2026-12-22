@@ -1,0 +1,86 @@
+import { ChevronDown, ChevronRight } from "lucide-react"
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import type { GroupsFile } from "@/data/groups"
+import type { Owner } from "@/data/useOwner"
+import { plural } from "@/lib/format"
+import { hrefOf } from "@/lib/route"
+import { projectOf, sections, type Question } from "@/model/questions"
+import { age, Deadline } from "./questionWords"
+
+interface Props {
+  questions: Question[]
+  groups: GroupsFile
+  owner: Owner
+  now: number
+}
+
+export function QuestionsPage({ questions, groups, owner, now }: Props) {
+  const [unfolded, setUnfolded] = useState(false)
+  const { waiting, answered, notReady } = sections(questions, owner.state?.answers)
+
+  const list = (label: string, found: Question[], line?: (q: Question) => React.ReactNode) => (
+    <ul aria-label={label} className="flex flex-col gap-2">
+      {found.map((question) => (
+        <Row key={question.item.key} question={question} groups={groups} now={now} line={line?.(question)} />
+      ))}
+    </ul>
+  )
+
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 py-4 sm:px-6 sm:py-8">
+      <header>
+        <h1 className="text-2xl font-semibold tracking-tight">Questions</h1>
+        <p data-testid="waiting-count" className="mt-1 text-sm text-muted-foreground">
+          {plural(waiting.length, "question waits", "questions wait")} for your answer
+        </p>
+        {owner.failure && !owner.state && (
+          <p className="mt-1 text-sm text-muted-foreground">Saved answers could not be read, so an answered question may stand here as open.</p>
+        )}
+      </header>
+      {list("Waiting for your answer", waiting)}
+      {answered.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="text-sm font-semibold">Answered, not closed yet ({answered.length})</h2>
+          {list("Answered, not closed yet", answered, (q) => {
+            const answer = owner.state!.answers.get(q.item.key)!
+            if (answer.itemChanged) return <span className="text-warn">The question changed after your answer.</span>
+            return answer.to && (answer.delivery === "confirmed" ? `Taken by ${answer.to}` : `Not read by ${answer.to} yet`)
+          })}
+        </section>
+      )}
+      {notReady.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <Button variant="ghost" className="h-10 gap-2 self-start" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
+            {unfolded ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+            Not ready to answer ({notReady.length})
+          </Button>
+          {unfolded && list("Not ready to answer", notReady, (q) => <span data-testid="missing">{q.missing.join(", ")}</span>)}
+        </section>
+      )}
+    </div>
+  )
+}
+
+function Row({ question, groups, now, line }: { question: Question; groups: GroupsFile; now: number; line?: React.ReactNode }) {
+  const { item, blocked } = question
+  return (
+    <li data-testid="question" data-key={item.key}>
+      <a
+        href={hrefOf({ page: "questions", key: item.key })}
+        className="flex min-h-12 flex-col gap-1 rounded-xl border bg-card px-3 py-2.5 shadow-xs outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      >
+        <span className="font-medium [overflow-wrap:anywhere]">{item.title || item.id}</span>
+        <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+          <span>{projectOf(question, groups)}</span>
+          {item.wait === "task" && <span>a task for you</span>}
+          <span>Blocks {plural(blocked.length, "item")}</span>
+          <span>{age(item.createdAt, now)}</span>
+          <Deadline day={item.choices?.deadline ?? null} now={now} />
+          <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
+        </span>
+        {line && <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{line}</span>}
+      </a>
+    </li>
+  )
+}
