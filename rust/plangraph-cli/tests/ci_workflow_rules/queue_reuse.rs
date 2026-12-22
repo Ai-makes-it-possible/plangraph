@@ -46,11 +46,14 @@ fn select(event: &str, head_ref: &str, runs: Option<&[Value]>) -> BTreeMap<Strin
 /// Whether a top-level conjunct of the condition requires a flag the selection set to false.
 /// A parenthesized group decides nothing here, and an alternative beside the conjuncts refuses.
 fn skipped(condition: &str, outputs: &BTreeMap<String, String>) -> bool {
-    let mut depth = 0;
+    let (mut depth, mut quoted) = (0, false);
     let top: String = condition
         .chars()
         .filter(|&c| {
-            depth += i32::from(c == '(') - i32::from(c == ')');
+            quoted ^= c == '\'';
+            if !quoted {
+                depth += i32::from(c == '(') - i32::from(c == ')');
+            }
             depth == 0 && c != ')'
         })
         .collect();
@@ -136,6 +139,9 @@ fn a_push_of_a_passed_merge_group_commit_skips_every_suite_and_the_gate_names_th
             assert!(skipped(condition, &outputs), "{id} still runs: {condition}");
         }
     }
+    // A parenthesis inside a string opens no group that could hide an alternative.
+    let hidden = "needs.select.outputs.rust == 'true' && contains(github.ref, '(x') || true";
+    assert!(!skipped(hidden, &outputs));
     let summary = gate(&outputs);
     assert!(summary.contains(PROOF), "{summary}");
 }

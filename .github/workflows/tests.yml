@@ -129,6 +129,8 @@ jobs:
             if [ -z "$binary" ]; then
               source=$(mktemp -d "$RUNNER_TEMP/ci-base.XXXXXX")
               git archive "$BASE_SHA" | tar -xf - -C "$source"
+              # Each build starts inside the export (`cd "$source"`): no setup step has chosen a compiler here, so
+              # rustup selects the one the base commit's rust-toolchain.toml pins, not the runner's default.
               if [ -n "${DOCS_ONLY_HEAD:-}" ] && git cat-file -e "$BASE_SHA:rust/pg-policy/src/ci_docs_only.rs"; then
                 (cd "$source" && cargo build --quiet --locked --manifest-path rust/Cargo.toml -p pg-policy --bin pg-policy)
                 echo "CI_BASE_DOCS_POLICY=$source/rust/target/debug/pg-policy" >> "$GITHUB_ENV"

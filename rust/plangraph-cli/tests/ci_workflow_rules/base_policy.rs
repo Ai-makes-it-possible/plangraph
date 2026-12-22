@@ -1,5 +1,5 @@
 //! Replay the base policy binary's publisher, fetch and hand-over from the real workflow steps.
-use super::bindings::{commit, expand, git, job_outputs, needs_outputs, runner, step_env};
+use super::bindings::{commit, git, job_outputs, needs_outputs, runner, step_env};
 use super::bindings::{step_outputs, write};
 use super::{json, root, step_named, workflow, Command, Value};
 use pg_worker_core::ci_base_policy::{
@@ -20,10 +20,11 @@ const FORGED: &str =
 const GH: &str = r#"#!/bin/sh
 [ -n "${FIXTURE:-}" ] || exit 0
 echo "$*" >> "$FIXTURE/calls"
+[ "$1" != api ] || [ "$# $3" = "4 --jq" ] || exit 1
 case "$1 $2" in
   "api repos/owner/name/actions/workflows/tests.yml/runs?event=push&branch=main&head_sha=$BASE_SHA&per_page=20") file=runs ;;
   "api repos/owner/name/actions/runs/5/jobs?filter=latest&per_page=100") file=jobs ;;
-  "run download") [ "$4 $5" = "--repo owner/name" ] && [ -d "$FIXTURE/artifacts/$3/$7" ] || exit 1
+  "run download") [ "$# $4 $5 $6 $8" = "9 --repo owner/name --name --dir" ] && [ -d "$FIXTURE/artifacts/$3/$7" ] || exit 1
     mkdir -p "$9"; exec cp "$FIXTURE/artifacts/$3/$7"/* "$9"/ ;;
   *) exit 1 ;;
 esac
@@ -39,6 +40,7 @@ mkdir -p "$target/debug"; objcopy --add-section .fixture=rust/source-commit /bin
 "#;
 const SOURCE: &str = "rust/source-commit";
 const BASE_SOURCE: &str = "built-from-base";
+const BARE_SOURCE: &str = "built-from-bare";
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -76,14 +78,17 @@ impl Outcome {
             self.cargo,
             self.log
         );
-        assert!(built_from_base(&fs::read(&self.policy).unwrap()), "{case}");
+        assert!(
+            names(&fs::read(&self.policy).unwrap(), BASE_SOURCE),
+            "{case}"
+        );
     }
 }
 
-fn built_from_base(binary: &[u8]) -> bool {
+fn names(binary: &[u8], source: &str) -> bool {
     binary
-        .windows(BASE_SOURCE.len())
-        .any(|part| part == BASE_SOURCE.as_bytes())
+        .windows(source.len())
+        .any(|part| part == source.as_bytes())
 }
 
 /// Run a script with only the toolchain's variables and the fixture's commands.
@@ -117,7 +122,7 @@ impl Fixture {
         fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-q"]);
         let selector = "rust/plangraph-cli/src/ci_select/mod.rs";
-        let bare = commit(&repo, &[(selector, "//\n"), (SOURCE, "built-from-bare")]);
+        let bare = commit(&repo, &[(selector, "//\n"), (SOURCE, BARE_SOURCE)]);
         let helper = fs::read_to_string(root().join(HELPER)).unwrap();
         let base = commit(&repo, &[(HELPER, &helper), (SOURCE, BASE_SOURCE)]);
         let head = commit(&repo, &[(HELPER, FORGED), (SOURCE, "built-from-head")]);
@@ -179,7 +184,7 @@ impl Fixture {
         fs::rename(temp.join(MAIN_ARTIFACT), &artifact).unwrap();
         self.api(&self.run_record(), PUBLISHER, json!("success"));
         let published = member(&artifact.join(ARCHIVE));
-        assert!(built_from_base(&published));
+        assert!(names(&published, BASE_SOURCE));
         published
     }
 
@@ -263,27 +268,6 @@ fn sha256(path: &Path) -> String {
     String::from_utf8(out.stdout).unwrap()[..64].to_owned()
 }
 
-/// The upload step and the job output the workflow declares carry the archive and its digest.
-fn assert_handed_over(written: &str, binary: &[u8]) {
-    let written = written.lines().map(|line| line.split_once('=').unwrap());
-    let steps = step_outputs("base-policy", written);
-    let workflow = workflow();
-    let upload = step_named(
-        &workflow["jobs"]["select"],
-        "Hand the base CI policy to ci-gate",
-    );
-    let archive = PathBuf::from(expand(
-        upload.unwrap()["with"]["path"].as_str().unwrap(),
-        &steps,
-    ));
-    assert!(archive.ends_with(ARCHIVE), "{archive:?}");
-    assert_eq!(member(&archive), binary);
-    assert_eq!(
-        job_outputs("select", &steps)["base-policy-sha256"],
-        sha256(&archive)
-    );
-}
-
 /// Both jobs take what a still running push of the base published, and select records its digest.
 #[test]
 fn published_binary_of_a_running_main_push_is_used_without_a_build() {
@@ -293,7 +277,7 @@ fn published_binary_of_a_running_main_push_is_used_without_a_build() {
         let outcome = fixture.step(job, &fixture.base, "");
         outcome.assert_fetched(&bytes);
         if job == "select" {
-            assert_handed_over(&outcome.outputs, &bytes);
+            wiring::assert_handed_over(&outcome.outputs, &bytes);
         } else {
             assert_eq!(outcome.outputs, "");
         }
@@ -405,6 +389,5 @@ fn a_base_without_the_fetcher_compiles_and_never_runs_the_candidates() {
     let outcome = fixture.step("select", &fixture.bare, "");
     assert_eq!(outcome.calls, "");
     assert!(outcome.cargo.contains("--target-dir"), "{}", outcome.cargo);
-    let compiled = fs::read(outcome.policy).unwrap();
-    assert!(!built_from_base(&compiled) && compiled.len() > "forged".len());
+    assert!(names(&fs::read(outcome.policy).unwrap(), BARE_SOURCE));
 }
