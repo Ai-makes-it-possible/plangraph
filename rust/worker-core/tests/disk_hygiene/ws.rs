@@ -1,5 +1,5 @@
 use super::*;
-
+use support::{idle_writer_target, successful_report};
 /// Reclaim an idle slot under an isolated shared-cache cap.
 #[test]
 fn disk_hygiene_cli_trims_over_cap_idle_pool_slots_beside_the_shared_target() {
@@ -85,7 +85,13 @@ fn hygiene_fixtures_clear_site_roots() {
         let mut child = Command::new(std::env::current_exe().unwrap());
         child
             .args(["--exact", TEST, "--nocapture"])
-            .env(SITE, &site);
+            .env(SITE, &site)
+            .env("XDG_RUNTIME_DIR", site.join("runtime"))
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}", site.join("runtime/bus").display()),
+            )
+            .env("HOST_LINK_ID", "fixture-parent");
         for (name, value) in settings {
             child.env(name, site.join(value));
         }
@@ -115,6 +121,23 @@ fn hygiene_fixtures_clear_site_roots() {
     assert!(!row.to_string().contains("work-copy"), "{row:#}");
 
     let command = hygiene_command(tmp.path());
+    let fixture_env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+    for (key, expected) in [
+        (
+            "XDG_RUNTIME_DIR",
+            tmp.path().join("runtime").into_os_string(),
+        ),
+        (
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", tmp.path().join("runtime/bus").display()).into(),
+        ),
+        ("HOST_LINK_ID", "fixture".into()),
+    ] {
+        assert_eq!(
+            fixture_env[std::ffi::OsStr::new(key)],
+            Some(expected.as_os_str())
+        );
+    }
     for (key, value) in settings {
         assert_eq!(
             std::env::var_os(key).map(PathBuf::from),
@@ -127,38 +150,6 @@ fn hygiene_fixtures_clear_site_roots() {
             "{key}"
         );
     }
-}
-
-fn successful_report(output: &std::process::Output) -> serde_json::Value {
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let row: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(row.get("error"), Some(&serde_json::Value::Null), "{row:#}");
-    row
-}
-
-fn idle_writer_target(repo: &Path, clone: &Path) -> PathBuf {
-    git(
-        repo,
-        &[
-            "clone",
-            "-q",
-            repo.to_str().unwrap(),
-            clone.to_str().unwrap(),
-        ],
-    );
-    let target = aged_rust_target(clone, 8192);
-    let tag = target.join("CACHEDIR.TAG");
-    fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
-    let old = SystemTime::now() - Duration::from_secs(3600);
-    for path in [&tag, &target] {
-        fs::File::open(path).unwrap().set_modified(old).unwrap();
-    }
-    target
 }
 
 /// An optional pressure ledger must never disable the disk cleanup pass.

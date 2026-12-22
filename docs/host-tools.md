@@ -1,8 +1,10 @@
 # Rust host tools: disk hygiene
 
 The disk hygiene integration tests use temporary cleanup roots, a fixture process
-reader, and bounded subprocesses. The cleanup fixtures use private configuration
-and state, with the workstation's work-copy registry and user bus excluded.
+reader, and bounded subprocesses. The Cargo fixture signals readiness after
+naming its process leader and opening its build output. The fixture reader uses
+observations from that child. Each CLI fixture supplies its own configuration,
+state and user bus settings.
 
 `host-sync --check-protoc` compiles a probe that imports
 `google/protobuf/field_mask.proto` and prints its include status. It uses

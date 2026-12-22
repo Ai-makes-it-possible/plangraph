@@ -8,7 +8,7 @@ use std::{
 };
 #[path = "support/disk_hygiene.rs"]
 mod support;
-use support::{fixture, git};
+use support::{aged_rust_target, fixture, git};
 
 /// Isolate tests that call the cleanup library, which reads config from its own process.
 macro_rules! isolated_fixture {
@@ -20,26 +20,24 @@ macro_rules! isolated_fixture {
     }};
 }
 
-const CARGO_FIXTURE_TEST: &str = "active_build_in_a_keeps_only_a";
+const CARGO_FIXTURE: &str = env!("CARGO_BIN_EXE_live_probe_child");
 
 /// The real CLI protects the busy checkout and private target and reclaims the idle sibling.
 #[test]
 fn active_build_in_a_keeps_only_a() {
-    if support::cargo_fixture_child() {
-        return;
-    }
     let (tmp, repo, root) = fixture();
     let cwd = root.join("clean");
     let [a, b] = ["clean", "dirty"].map(|name| aged_rust_target(&root.join(name), 8192));
     let deep = aged_rust_target(&tmp.path().join(".cache/session/nested"), 8192);
-    let fd = a.join("debug/output");
-    let inventory = serde_json::json!({"version": 1, "cwds": [cwd.as_os_str().as_encoded_bytes()],
-        "open_paths": [fd.as_os_str().as_encoded_bytes()],
-        "cargo_targets": [deep.as_os_str().as_encoded_bytes()]});
-    let legacy = serde_json::json!([[cwd], true]);
-    let reader = pg_worker_core::executable_test_support::write_script(tmp.path(), "reader", &format!(
-        "#!/bin/sh\nif [ \"$1\" = --hygiene-references ]; then echo '{inventory}'; else echo '{legacy}'; fi\n"));
-    let applied = support::with_live_cargo(CARGO_FIXTURE_TEST, &cwd, &fd, || {
+    let applied = support::with_live_cargo(CARGO_FIXTURE, &cwd, &a.join("debug/output"), |child| {
+        let cwd = child.cwd().unwrap();
+        let fd = child.open_file().unwrap();
+        let inventory = serde_json::json!({"version": 1, "cwds": [cwd.as_os_str().as_encoded_bytes()],
+            "open_paths": [fd.as_os_str().as_encoded_bytes()],
+            "cargo_targets": [deep.as_os_str().as_encoded_bytes()]});
+        let legacy = serde_json::json!([[cwd], true]);
+        let reader = pg_worker_core::executable_test_support::write_script(tmp.path(), "reader", &format!(
+            "#!/bin/sh\nif [ \"$1\" = --hygiene-references ]; then echo '{inventory}'; else echo '{legacy}'; fi\n"));
         run_pressure_cli(tmp.path(), &repo, &root, &reader, "state", "--apply")
     });
     assert!(applied.status.success(), "{applied:?}");
@@ -56,27 +54,9 @@ fn active_build_in_a_keeps_only_a() {
     }
 }
 
-/// Create an old, marker-positive target in the supplied fixture checkout.
-fn aged_rust_target(tree: &Path, size: usize) -> PathBuf {
-    let path = tree.join("rust/target");
-    fs::create_dir_all(path.join("debug")).unwrap();
-    fs::write(path.join(".rustc_info.json"), "{}").unwrap();
-    fs::write(path.join("debug/output"), vec![0u8; size]).unwrap();
-    let old = SystemTime::now() - Duration::from_secs(3600);
-    for entry in ["", ".rustc_info.json", "debug", "debug/output"] {
-        fs::File::open(path.join(entry))
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
-    }
-    path
-}
-
 /// Construct every cleanup CLI fixture through the same environment boundary.
 fn hygiene_command(home: &Path) -> Command {
-    let mut command = support::hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"));
-    support::fixture_environment(&mut command, home);
-    command
+    support::hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"), home)
 }
 
 /// Execute cleanup with an isolated checkout, scratch root and process reader.
@@ -713,11 +693,8 @@ fn old_fast_worktrees_are_swept_only_when_idle_and_disposable() {
     }
     fs::write(root.join("private-fast/.env"), "valuable").unwrap();
     let live = root.join("live-fast");
-    let report = support::with_live_cargo(
-        CARGO_FIXTURE_TEST,
-        &live,
-        &live.join("target/build"),
-        || {
+    let report =
+        support::with_live_cargo(CARGO_FIXTURE, &live, &live.join("target/build"), |child| {
             sweep_checked(
                 &repo,
                 &root,
@@ -726,11 +703,10 @@ fn old_fast_worktrees_are_swept_only_when_idle_and_disposable() {
                 u64::MAX,
                 Thresholds::default(),
                 true,
-                |tree| Ok(!live.starts_with(tree)),
+                |tree| Ok(!child.cwd()?.starts_with(tree)),
             )
             .unwrap()
-        },
-    );
+        });
     assert!(!root.join("idle-fast").exists(), "{report:?}");
     assert!(live.join("target/build").is_file());
     assert!(root.join("private-fast/.env").is_file());

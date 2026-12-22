@@ -4,7 +4,7 @@ use std::{fs, path::Path, process::Command, time::Duration};
 
 /// Run the hygiene CLI without inheriting configured roots, cache paths or pressure limits.
 #[allow(dead_code)] // The in-process binary tests use only the repository fixture below.
-pub fn hygiene_command(binary: &str) -> Command {
+pub fn hygiene_command(binary: &str, home: &Path) -> Command {
     let mut command = Command::new(binary);
     for name in [
         "PLANGRAPH_HAND_WRITER_ROOTS",
@@ -28,6 +28,7 @@ pub fn hygiene_command(binary: &str) -> Command {
     ] {
         command.env_remove(name);
     }
+    fixture_environment(&mut command, home);
     command
 }
 
@@ -64,8 +65,7 @@ pub fn isolated_test(configure: impl FnOnce(&mut Command)) -> bool {
     let name = thread.name().expect("named disk hygiene test thread");
     let home = tempfile::tempdir().unwrap();
     let executable = std::env::current_exe().unwrap();
-    let mut child = hygiene_command(executable.to_str().unwrap());
-    fixture_environment(&mut child, home.path());
+    let mut child = hygiene_command(executable.to_str().unwrap(), home.path());
     child.args(["--exact", name]).env(CHILD, "1");
     configure(&mut child);
     let output = capture(&mut child);
@@ -76,35 +76,6 @@ pub fn isolated_test(configure: impl FnOnce(&mut Command)) -> bool {
         String::from_utf8_lossy(&output.stderr)
     );
     false
-}
-
-#[cfg(target_os = "linux")]
-const CARGO_FIXTURE_CHILD: &str = "PG_DISK_HYGIENE_CARGO_FIXTURE_CHILD";
-
-/// Wait for the parent to close the input pipe with a fixed upper bound.
-#[cfg(target_os = "linux")]
-#[allow(dead_code)]
-pub fn cargo_fixture_child() -> bool {
-    use std::os::fd::AsRawFd;
-
-    if std::env::var_os(CARGO_FIXTURE_CHILD).is_none() {
-        return false;
-    }
-    // SAFETY: the static name is NUL-terminated and remains live for prctl.
-    assert_eq!(
-        unsafe { libc::prctl(libc::PR_SET_NAME, c"cargo".as_ptr()) },
-        0
-    );
-    let stdin = std::io::stdin();
-    let mut fd = libc::pollfd {
-        fd: stdin.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: fd points to one live pollfd and stdin remains open during the call.
-    assert_eq!(unsafe { libc::poll(&mut fd, 1, 50_000) }, 1);
-    assert_ne!(fd.revents & libc::POLLHUP, 0);
-    true
 }
 
 /// Reap the fixture within a fixed budget, including after a panic in the test.
@@ -142,31 +113,163 @@ impl Drop for FixtureChild {
     }
 }
 
-/// Start the child with its cwd and open descriptor set before it serves as live build evidence.
+/// Kernel paths for the one child this fixture started and keeps alive.
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
-pub fn with_live_cargo<T>(test: &str, cwd: &Path, file: &Path, sweep: impl FnOnce() -> T) -> T {
+pub struct LiveCargo {
+    proc: std::path::PathBuf,
+    descriptor: i32,
+}
+
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+impl LiveCargo {
+    /// Read the live child's actual working directory.
+    pub fn cwd(&self) -> std::io::Result<std::path::PathBuf> {
+        fs::read_link(self.proc.join("cwd"))
+    }
+
+    /// Read the actual file held open by the child.
+    pub fn open_file(&self) -> std::io::Result<std::path::PathBuf> {
+        fs::read_link(self.proc.join("fd").join(self.descriptor.to_string()))
+    }
+}
+
+/// Wait for the child's atomic descriptor message on its private readiness pipe.
+#[cfg(target_os = "linux")]
+fn cargo_descriptor(stdout: &mut std::process::ChildStdout) -> std::io::Result<i32> {
+    use std::{
+        io::{self, Read},
+        os::fd::AsRawFd,
+    };
+
+    let mut fd = libc::pollfd {
+        fd: stdout.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: fd points to the one valid pipe descriptor throughout this call.
+    match unsafe { libc::poll(&mut fd, 1, 10_000) } {
+        -1 => return Err(io::Error::last_os_error()),
+        0 => {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "fixture cargo child did not become ready",
+            ))
+        }
+        _ => {}
+    }
+    let mut bytes = [0; std::mem::size_of::<i32>()];
+    // The child writes one pipe-atomic message. Refuse a short read instead of waiting again.
+    if stdout.read(&mut bytes)? != bytes.len() {
+        return Err(io::Error::other("incomplete fixture descriptor message"));
+    }
+    Ok(i32::from_ne_bytes(bytes))
+}
+
+/// Start a named Cargo leader and give the sweep access to its observed kernel evidence.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+pub fn with_live_cargo<T>(
+    binary: &str,
+    cwd: &Path,
+    file: &Path,
+    sweep: impl FnOnce(&LiveCargo) -> T,
+) -> T {
     use std::process::Stdio;
 
+    let stderr = tempfile::NamedTempFile::new().unwrap();
+    let diagnostics = || fs::read_to_string(stderr.path()).unwrap_or_default();
     let mut child = FixtureChild(
-        Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test])
-            .env(CARGO_FIXTURE_CHILD, "1")
+        Command::new(binary)
+            .arg("cargo")
+            .arg(file)
             .current_dir(cwd)
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(fs::File::open(file).unwrap())
+            .stdout(Stdio::piped())
+            .stderr(stderr.as_file().try_clone().unwrap())
             .spawn()
             .unwrap(),
     );
-    let result = sweep();
+    let descriptor = cargo_descriptor(child.0.stdout.as_mut().unwrap())
+        .unwrap_or_else(|error| panic!("{error}: {}", diagnostics()));
+    let proc = std::path::PathBuf::from(format!("/proc/{}", child.0.id()));
+    assert_eq!(
+        fs::read_to_string(proc.join("comm")).unwrap().trim_end(),
+        "cargo"
+    );
+    let live = LiveCargo { proc, descriptor };
+    assert_eq!(live.cwd().unwrap(), cwd.canonicalize().unwrap());
+    assert_eq!(live.open_file().unwrap(), file.canonicalize().unwrap());
+    let result = sweep(&live);
     assert!(
         child.0.try_wait().unwrap().is_none(),
-        "fixture cargo child exited during sweep"
+        "fixture cargo child exited during sweep: {}",
+        diagnostics()
     );
     drop(child.0.stdin.take());
-    assert!(child.finish().unwrap().success());
+    let status = child
+        .finish()
+        .unwrap_or_else(|error| panic!("{error}: {}", diagnostics()));
+    assert!(
+        status.success(),
+        "fixture cargo child exited with {status}: {}",
+        diagnostics()
+    );
     result
+}
+
+/// Create an old, marker-positive target in the supplied fixture checkout.
+#[allow(dead_code)]
+pub fn aged_rust_target(tree: &Path, size: usize) -> std::path::PathBuf {
+    let path = tree.join("rust/target");
+    fs::create_dir_all(path.join("debug")).unwrap();
+    fs::write(path.join(".rustc_info.json"), "{}").unwrap();
+    fs::write(path.join("debug/output"), vec![0u8; size]).unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    for entry in ["", ".rustc_info.json", "debug", "debug/output"] {
+        fs::File::open(path.join(entry))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    path
+}
+
+/// Require a healthy fixture CLI result and decode its report.
+#[allow(dead_code)]
+pub fn successful_report(output: &std::process::Output) -> serde_json::Value {
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let row: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(row.get("error"), Some(&serde_json::Value::Null), "{row:#}");
+    row
+}
+
+/// Clone a fixture writer and mark its build target as old Cargo output.
+#[allow(dead_code)]
+pub fn idle_writer_target(repo: &Path, clone: &Path) -> std::path::PathBuf {
+    git(
+        repo,
+        &[
+            "clone",
+            "-q",
+            repo.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    );
+    let target = aged_rust_target(clone, 8192);
+    let tag = target.join("CACHEDIR.TAG");
+    fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    for path in [&tag, &target] {
+        fs::File::open(path).unwrap().set_modified(old).unwrap();
+    }
+    target
 }
 
 /// Run Git against the fixture repository with capped output and execution time.
