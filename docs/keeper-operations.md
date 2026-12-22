@@ -18,6 +18,10 @@ contains no registered host, every registered host must be covered. A registered
 host with an unreadable or missing receipt still belongs to the roster and
 blocks closure if the item requires it.
 
+Receipts come from `plangraph host-sync run`. A `--dry-run` preview and the
+handoff child that a rollout starts write no line to the site command log; the
+rollout itself writes one.
+
 ## Router retier of an in-review item (D-950 rule)
 
 The router may `edit` `review_tier` / `evidence_kinds` of a `claimed` or `in_review` item (the keeper allows it; an L1
