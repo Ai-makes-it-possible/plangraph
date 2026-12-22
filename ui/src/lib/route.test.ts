@@ -93,6 +93,14 @@ describe("addresses of the old page", () => {
     }
   })
 
+  test("a sel without an id is ignored, also where it would hide a good one", () => {
+    for (const sel of ["alpha:%20", "alpha::", "alpha:", "alpha", "%20:%20"]) {
+      expect(parseHash(`#sel=${sel}&pg=hosts`), sel).toEqual({ page: "now" })
+      expect(parseHash(`#sel=alpha%3AX-1&sel=${sel}`), sel).toEqual({ page: "item", key: "alpha:X-1" })
+    }
+    expect(parseHash("#sel=alpha%3AX%201")).toEqual({ page: "item", key: "alpha:X 1" })
+  })
+
   test("the address is replaced by the new form without a history entry", () => {
     const replaceState = vi.fn()
     const pushState = vi.fn()
@@ -133,9 +141,20 @@ describe("addresses of the old page", () => {
     expect(parseHash("#sel=alpha:X-1&pg=hosts&sel=alpha:X-2")).toEqual({ page: "item", key: "alpha:X-2" })
   })
 
-  test("a query without sel, or beside a new address, is left alone", () => {
+  test("any field of the old page in the query is opened the same way", () => {
+    expect(at("?pg=hosts&sel=alpha%3AX-1", "")).toEqual(["/pages/#pg=hosts&sel=alpha%3AX-1"])
+    expect(at("?pg=hosts", "")).toEqual(["/pages/#pg=hosts"])
+    expect(at("?fpr=alpha", "#pg=agents")).toEqual(["/pages/#fpr=alpha&pg=agents"])
+  })
+
+  test("beside a new address the old query is dropped and the address stays", () => {
+    expect(at("?sel=alpha:X-1", "#/now")).toEqual(["/pages/#/now"])
+    expect(at("?pg=hosts", "#/")).toEqual(["/pages/#/"])
+  })
+
+  test("a query that is not the old page's is left alone", () => {
     expect(at("", "")).toEqual([])
     expect(at("?v=3&utm=x", "")).toEqual([])
-    expect(at("?sel=alpha:X-1", "#/now")).toEqual([])
+    expect(at("?page=2", "#/now")).toEqual([])
   })
 })

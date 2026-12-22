@@ -50,6 +50,17 @@ test("WEB-SERVE-FOLDER: an address of an old tab opens its page without a histor
   await expect(page).toHaveURL("about:blank")
 })
 
+test("WEB-SERVE-FOLDER: an old address, a step further and Back ends at the new address", async ({ app, page }) => {
+  app.files = { "plan.json": plan(harbourItems()), "groups.json": harbourGroups }
+  await app.open("#fpr=harbour")
+  await expect(page.getByTestId("path")).toHaveText("Projects›harbour")
+  await page.getByRole("link", { name: "Now", exact: true }).filter({ visible: true }).click()
+  await expect(page.getByTestId("path")).toHaveText("Now")
+  await page.goBack()
+  await expect(page).toHaveURL(`${app.base}#/project/harbour`)
+  await expect(page.getByTestId("path")).toHaveText("Projects›harbour")
+})
+
 test("data older than 15 minutes is marked", async ({ app, page }) => {
   app.files["plan.json"] = plan(undefined, { generated: new Date(Date.now() - 16 * 60_000).toISOString() })
   await app.open()

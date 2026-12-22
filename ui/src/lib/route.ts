@@ -46,15 +46,21 @@ function oldValue(raw = "") {
   }
 }
 
+/** A `sel` names an item where a project and an id stand in it. */
+const isKey = (key: string) => /^[^:]+:[^]*[^:\s]/.test(key)
+
 /** An address the old page wrote (its `page_store.js`): the item, else the project, else the tab's page. */
 function parseOld(text: string): Route {
   const fields = new Map<string, string>()
   for (const pair of text.split("&")) {
     const at = pair.indexOf("=")
-    if (at > 0) fields.set(pair.slice(0, at), pair.slice(at + 1))
+    if (at <= 0) continue
+    const [name, value] = [pair.slice(0, at), pair.slice(at + 1)]
+    // A broken `sel` is no field at all, so that it hides no good one.
+    if (name !== "sel" || isKey(oldValue(value))) fields.set(name, value)
   }
   const key = oldValue(fields.get("sel"))
-  if (/^[^:]+:./.test(key)) return { page: "item", key }
+  if (key) return { page: "item", key }
   const tab = oldValue(fields.get("pg"))
   // Which boxes were open says something only about the graph and the table.
   const drawn = tab === "" || tab === "graph" || tab === "table"
@@ -147,18 +153,23 @@ export function replaceOld(hash: string) {
   if (route.page !== "item") redirect(route)
 }
 
-/** The old page also read `sel` and its other fields from the query; there the `#` part wins. */
+/** A query holding one of these is an address of the old page; `v` only with one of its values. */
+const OLD_QUERY = /(^|&)((sel|q|pg|gc|sb|so|cph|cpr|op|oph|ex|fp|fpr|fph|fst|fow|fop|fl|em|mm)=|v=(table|graph)(&|$)|[tna]_\w+=)/
+
+/** The old page also kept its fields in the query; they move behind the `#`, where fields there win. */
 export function moveOldQuery() {
   const query = location.search.slice(1)
-  if (location.hash.startsWith("#/") || !new URLSearchParams(query).has("sel")) return
-  const fields = [query, location.hash.slice(1)].filter(Boolean).join("&")
-  history.replaceState(history.state, "", `${location.pathname}#${fields}`)
+  if (!OLD_QUERY.test(query)) return
+  // A new address says all there is; the old query beside it is dropped.
+  const hash = location.hash.startsWith("#/") ? location.hash : `#${[query, location.hash.slice(1)].filter(Boolean).join("&")}`
+  history.replaceState(history.state, "", `${location.pathname}${hash}`)
   dispatchEvent(new HashChangeEvent("hashchange"))
 }
 
 export function useHash(): string {
   const hash = useSyncExternalStore(subscribe, () => location.hash)
   useEffect(moveOldQuery, [])
-  useEffect(() => replaceOld(hash), [hash])
+  // Read anew: the step above may have changed the address since `hash` was read.
+  useEffect(() => replaceOld(location.hash), [hash])
   return hash
 }
