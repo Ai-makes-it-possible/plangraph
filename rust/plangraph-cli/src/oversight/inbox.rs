@@ -274,9 +274,39 @@ impl Store {
         Ok(inbox)
     }
 
+    /// Edit the inbox within its ordinary atomic write lock budget.
     pub fn edit<T>(&self, edit: impl FnOnce(&mut Inbox) -> Result<T, String>) -> Result<T, String> {
+        self.edit_with(atomic::lock, edit)
+    }
+
+    /// Give release observations a contention budget independent of other inbox writers.
+    pub(super) fn edit_for<T>(
+        &self,
+        wait: std::time::Duration,
+        edit: impl FnOnce(&mut Inbox) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.edit_with(
+            |path| {
+                atomic::lock_for(path, wait).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::WouldBlock {
+                        std::io::Error::other("inbox lock is held: contention deadline expired")
+                    } else {
+                        error
+                    }
+                })
+            },
+            edit,
+        )
+    }
+
+    /// Hold one lock across inbox read, edit and publication.
+    fn edit_with<T>(
+        &self,
+        lock: impl FnOnce(&Path) -> std::io::Result<fs::File>,
+        edit: impl FnOnce(&mut Inbox) -> Result<T, String>,
+    ) -> Result<T, String> {
         private_dirs(&self.root)?;
-        let _lock = atomic::lock(&self.root.join("inbox")).map_err(|e| e.to_string())?;
+        let _lock = lock(&self.root.join("inbox")).map_err(|e| e.to_string())?;
         let mut inbox = self.read()?;
         let before = inbox.findings.clone();
         let result = edit(&mut inbox)?;
