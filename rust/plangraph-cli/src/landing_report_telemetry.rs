@@ -7,6 +7,7 @@ mod observations;
 mod read;
 use crate::feeder::SlowKeeper;
 use chrono::{DateTime, Utc};
+use exports::{ReceiptIssue, ReceiptIssueReason};
 use observations::{decision_wait, fold, ready_time, stage_times};
 use read::{attempts, bound_head, ci_path, Envelope, Reference, Trace};
 use serde_json::{json, Value};
@@ -241,10 +242,17 @@ fn replay(facts: &Envelope, trace: &Trace) -> Result<Value, String> {
     let conflicts = stage_conflicts + job_conflicts + alert_conflicts;
     let sources: BTreeSet<&Reference> = selected.iter().map(|row| &row.reference).collect();
     let missing_receipts: Vec<_> = refs.difference(&sources).collect();
-    let missing_receipt_reasons: Vec<_> = missing_receipts.iter().map(|reference| json!({
-        "reference": reference,
-        "reason": facts.receipt_issues.get(**reference).copied().unwrap_or("reference_not_found")
-    })).collect();
+    let missing_receipt_reasons: Vec<_> = missing_receipts
+        .iter()
+        .map(|&&reference| ReceiptIssue {
+            reference: reference.clone(),
+            reason: facts
+                .receipt_issues
+                .iter()
+                .find(|issue| &issue.reference == reference)
+                .map_or(ReceiptIssueReason::ReferenceNotFound, |issue| issue.reason),
+        })
+        .collect();
     let mut missing = BTreeSet::new();
     for (absent, reason) in [
         (mode.is_none(), "work_mode_unobserved"),

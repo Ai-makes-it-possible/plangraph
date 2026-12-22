@@ -90,17 +90,23 @@ impl<'py> Exception<'py> {
         }
     }
 
-    /// Check whether the saved failure was raised by a Keeper database session.
-    pub(super) fn connection_lost(&self, py: &Python) -> Result<bool> {
+    /// Report an isolated session loss using the same diagnostic as committed reads.
+    pub(super) fn report_reader_loss(&self, handler: &Object<'py>) -> Result<bool> {
         let Self::Python(_, value) = self else {
             return Ok(false);
         };
+        let py = handler.python;
         let lost = py
             .module("plangraph.keeper.errors")?
             .attr("ConnectionLost")?;
-        py.module("builtins")?
+        let reader_lost = py
+            .module("builtins")?
             .method("isinstance", &[value, &lost])?
-            .truth()
+            .truth()?;
+        if reader_lost {
+            handler.method("_fail_line", &[value])?;
+        }
+        Ok(reader_lost)
     }
 
     /// Return the original class and value to the Python handler after native cleanup.

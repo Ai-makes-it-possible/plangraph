@@ -1,11 +1,33 @@
 //! Bounded, authenticated reads of the keeper event feed.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::time::Duration;
+use std::{collections::BTreeMap, io::Read};
 
 mod brief_stats;
 pub use brief_stats::brief_stats;
+
+pub(crate) enum JsonInputError {
+    Read,
+    TooLarge,
+    InvalidJson,
+}
+
+/// Decode one JSON document within the caller's byte budget.
+pub(crate) fn bounded_json<T: serde::de::DeserializeOwned>(
+    reader: impl Read,
+    limit: u64,
+) -> Result<T, JsonInputError> {
+    let mut bytes = Vec::new();
+    reader
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| JsonInputError::Read)?;
+    if bytes.len() as u64 > limit {
+        return Err(JsonInputError::TooLarge);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| JsonInputError::InvalidJson)
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Page {
@@ -61,23 +83,15 @@ impl Client {
         path: &str,
         limit: u64,
     ) -> Result<T, String> {
-        use std::io::Read;
         let mut response = self.request(path).call().map_err(request_error)?;
-        let mut bytes = Vec::new();
-        response
-            .body_mut()
-            .with_config()
-            .limit(u64::MAX)
-            .reader()
-            .take(limit + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "cannot read keeper response")?;
-        if bytes.len() as u64 > limit {
-            return Err(format!(
-                "keeper response exceeds the {limit} byte limit; move since later"
-            ));
-        }
-        serde_json::from_slice(&bytes).map_err(|_| "invalid keeper response".into())
+        let reader = response.body_mut().with_config().limit(u64::MAX).reader();
+        bounded_json(reader, limit).map_err(|error| match error {
+            JsonInputError::Read => "cannot read keeper response".into(),
+            JsonInputError::TooLarge => {
+                format!("keeper response exceeds the {limit} byte limit; move since later")
+            }
+            JsonInputError::InvalidJson => "invalid keeper response".into(),
+        })
     }
 
     fn request(&self, path: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {

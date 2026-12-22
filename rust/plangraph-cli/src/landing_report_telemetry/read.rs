@@ -1,17 +1,17 @@
 //! Bounded, scoped acquisition for the live and offline replay entry points.
 pub(super) use super::observations::ci_path;
-use super::rows;
+use super::{exports::ReceiptIssue, rows};
 use crate::{
     feeder::{SlowKeeper, Transport},
-    keeper_events::Client,
+    keeper_events::{bounded_json, Client, JsonInputError},
 };
 use chrono::{DateTime, Utc};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::{self, Read},
+    io,
     path::Path,
 };
 
@@ -64,8 +64,8 @@ pub(super) struct Envelope {
     pub landing: BTreeMap<String, Value>,
     pub attempts: Attempts,
     pub receipts: Vec<Receipt>,
-    #[serde(skip)]
-    pub receipt_issues: BTreeMap<Reference, &'static str>,
+    #[serde(default)]
+    pub receipt_issues: Vec<ReceiptIssue>,
 }
 
 impl Index {
@@ -142,17 +142,13 @@ pub(super) fn head(sha: &str) -> bool {
     sha.len() == 40 && sha.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Read a bounded standalone JSON value and reject oversized streams.
-fn json_input<T: DeserializeOwned>(reader: impl Read, limit: u64) -> Result<T, String> {
-    let mut bytes = Vec::new();
-    reader
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "cannot read telemetry input")?;
-    if bytes.len() as u64 > limit {
-        return Err("landing telemetry input exceeds limit".into());
+/// Preserve the CLI input diagnostic without exposing unreadable bytes.
+fn input_error(error: JsonInputError) -> &'static str {
+    match error {
+        JsonInputError::Read => "cannot read telemetry input",
+        JsonInputError::TooLarge => "landing telemetry input exceeds limit",
+        JsonInputError::InvalidJson => "invalid landing telemetry JSON",
     }
-    serde_json::from_slice(&bytes).map_err(|_| "invalid landing telemetry JSON".into())
 }
 
 /// Read versioned facts from stdin or scoped live sources, then validate the same envelope.
@@ -175,7 +171,9 @@ pub(super) fn load(
         return Err("landing repository must be OWNER/NAME".into());
     }
     let envelope: Envelope = match flags {
-        [fixture] if fixture == "--fixture" => json_input(io::stdin().lock(), 32 << 20)?,
+        [fixture] if fixture == "--fixture" => {
+            bounded_json(io::stdin().lock(), 32 << 20).map_err(input_error)?
+        }
         [flag, path] if flag == "--trace" => live(keeper, repo, Path::new(path))?,
         _ => return Err("landing telemetry requires --trace FILE or --fixture".into()),
     };
@@ -193,10 +191,11 @@ fn live(keeper: &SlowKeeper<'_>, repo: &str, path: &Path) -> Result<Envelope, St
     let path = path
         .canonicalize()
         .map_err(|_| "cannot open landing trace index")?;
-    let index: Index = json_input(
+    let index: Index = bounded_json(
         File::open(&path).map_err(|_| "cannot open landing trace index")?,
         2 << 20,
-    )?;
+    )
+    .map_err(input_error)?;
     index.validate(repo)?;
     let mut landing = BTreeMap::new();
     let mut references = BTreeSet::new();

@@ -123,7 +123,9 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 Ok((|| {
                     let generated =
                         match committed(py, &server, Some(&now), Some(deadline), &mut costs) {
-                            Err(error) if error.connection_lost(py)? => Resolution::Unavailable,
+                            Err(error) if error.report_reader_loss(&handler)? => {
+                                Resolution::Unavailable
+                            }
                             result => result?,
                         };
                     Ok(response(py, generated, filters, &mut costs)?)

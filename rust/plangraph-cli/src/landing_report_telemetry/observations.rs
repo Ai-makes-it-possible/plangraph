@@ -60,13 +60,9 @@ pub(super) fn fold<K: Ord>(
                 let replace = prior_pending && !incoming_pending;
                 let mut next = if replace { row.clone() } else { prior.clone() };
                 let other: &Value = if replace { prior } else { &row };
-                let use_other_producer = PRODUCER_ID.iter().all(|field| next[field].is_null())
-                    || PRODUCER_ID.iter().all(|field| !other[field].is_null());
                 if let (Some(target), Some(extra)) = (next.as_object_mut(), other.as_object()) {
                     for (key, value) in extra {
-                        if PRODUCER_ID.contains(&key.as_str()) && !use_other_producer
-                            || progression && OUTCOMES.contains(&key.as_str())
-                        {
+                        if progression && OUTCOMES.contains(&key.as_str()) {
                             continue;
                         }
                         if !value.is_null() && target.get(key).is_none_or(Value::is_null) {
@@ -243,7 +239,7 @@ mod tests {
         }
         for pair in [[&one, &only_run], [&only_run, &one]] {
             let (rows, conflicts) = fold(pair.map(Clone::clone), |_| Some(0), |_| false, &[]);
-            assert_eq!(rows, [one.clone()]);
+            assert_eq!(rows.as_slice(), std::slice::from_ref(&one));
             assert_eq!(conflicts, 0);
         }
         for observations in [
@@ -252,7 +248,7 @@ mod tests {
         ] {
             let (rows, conflicts) =
                 fold(observations.map(Clone::clone), |_| Some(0), |_| false, &[]);
-            assert_eq!(rows, [one.clone()]);
+            assert_eq!(rows.as_slice(), std::slice::from_ref(&one));
             assert_eq!(conflicts, 0);
         }
     }
@@ -269,7 +265,7 @@ mod tests {
                 |row| row["ended_at_ms"].is_null(),
                 &["started_at_ms", "ended_at_ms", "result"],
             );
-            assert_eq!(rows, [done.clone()]);
+            assert_eq!(rows.as_slice(), std::slice::from_ref(&done));
             assert_eq!(conflicts, 0);
         }
     }

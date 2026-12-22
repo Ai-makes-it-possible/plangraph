@@ -1,16 +1,46 @@
 //! Open bounded collector exports and retain diagnostics for unresolved references.
 use super::read::{Receipt, Reference};
+use crate::keeper_events::{bounded_json, JsonInputError};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::{ErrorKind, Read},
+    io::ErrorKind,
     path::Path,
 };
 
-type Exports = (Vec<Receipt>, BTreeMap<Reference, &'static str>);
-type Rows = Result<Vec<Value>, &'static str>;
+type Exports = (Vec<Receipt>, Vec<ReceiptIssue>);
+type Rows = Result<Vec<Value>, ReceiptIssueReason>;
 const LIMIT: u64 = 2 * 1024 * 1024;
+
+#[derive(Deserialize, Eq, PartialEq, Serialize, Debug)]
+pub(super) struct ReceiptIssue {
+    pub reference: Reference,
+    pub reason: ReceiptIssueReason,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize, Debug)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ReceiptIssueReason {
+    ReferenceNotFound,
+    SourceMissing,
+    SourceUnreadable,
+    SourceTooLarge,
+    SourceInvalidJson,
+    SourceContainsInvalidRows,
+}
+
+impl From<JsonInputError> for ReceiptIssueReason {
+    /// Classify a JSON read failure as part of the receipt export evidence.
+    fn from(error: JsonInputError) -> Self {
+        match error {
+            JsonInputError::Read => Self::SourceUnreadable,
+            JsonInputError::TooLarge => Self::SourceTooLarge,
+            JsonInputError::InvalidJson => Self::SourceInvalidJson,
+        }
+    }
+}
 
 /// Load each source once and distinguish a missing row from a broken export.
 pub(super) fn load(root: &Path, requested: BTreeSet<&Reference>) -> Result<Exports, String> {
@@ -22,9 +52,9 @@ pub(super) fn load(root: &Path, requested: BTreeSet<&Reference>) -> Result<Expor
             .insert(reference);
     }
     let mut receipts = Vec::new();
-    let mut issues = BTreeMap::new();
+    let mut issues = Vec::new();
     for (source, references) in sources {
-        let mut reason = "reference_not_found";
+        let mut reason = ReceiptIssueReason::ReferenceNotFound;
         let mut found = BTreeSet::new();
         match read(root, source)? {
             Ok(rows) => {
@@ -36,15 +66,20 @@ pub(super) fn load(root: &Path, requested: BTreeSet<&Reference>) -> Result<Expor
                                 receipts.push(receipt);
                             }
                         }
-                        Err(_) => reason = "source_contains_invalid_rows",
+                        Err(_) => reason = ReceiptIssueReason::SourceContainsInvalidRows,
                     }
                 }
             }
             Err(error) => reason = error,
         }
-        for reference in references.difference(&found) {
-            issues.insert((*reference).clone(), reason);
-        }
+        issues.extend(
+            references
+                .difference(&found)
+                .map(|&reference| ReceiptIssue {
+                    reference: reference.clone(),
+                    reason,
+                }),
+        );
     }
     Ok((receipts, issues))
 }
@@ -53,32 +88,27 @@ pub(super) fn load(root: &Path, requested: BTreeSet<&Reference>) -> Result<Expor
 fn read(root: &Path, source: &str) -> Result<Rows, String> {
     let path = match root.join(source).canonicalize() {
         Ok(path) => path,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Err("source_missing")),
-        Err(_) => return Ok(Err("source_unreadable")),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(Err(ReceiptIssueReason::SourceMissing))
+        }
+        Err(_) => return Ok(Err(ReceiptIssueReason::SourceUnreadable)),
     };
     if !path.starts_with(root) {
         return Err("landing receipt source is outside the index directory".into());
     }
     if !path.is_file() {
-        return Ok(Err("source_unreadable"));
+        return Ok(Err(ReceiptIssueReason::SourceUnreadable));
     }
-    let mut bytes = Vec::new();
-    if File::open(path)
-        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
-        .is_err()
-    {
-        return Ok(Err("source_unreadable"));
-    }
-    if bytes.len() as u64 > LIMIT {
-        return Ok(Err("source_too_large"));
-    }
-    Ok(serde_json::from_slice(&bytes).map_err(|_| "source_invalid_json"))
+    Ok(File::open(path)
+        .map_err(|_| ReceiptIssueReason::SourceUnreadable)
+        .and_then(|file| bounded_json(file, LIMIT).map_err(Into::into)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+    use ReceiptIssueReason::*;
 
     /// Keep malformed rows from hiding valid siblings and report why each export failed.
     #[test]
@@ -102,17 +132,23 @@ mod tests {
             id: id.into(),
         };
         let seen = reference("mixed.json", "seen");
-        let expected = BTreeMap::from([
-            (
-                reference("mixed.json", "absent"),
-                "source_contains_invalid_rows",
-            ),
-            (reference("missing.json", "absent"), "source_missing"),
-            (reference("invalid.json", "absent"), "source_invalid_json"),
-            (reference("large.json", "absent"), "source_too_large"),
-            (reference("directory", "absent"), "source_unreadable"),
-        ]);
-        let (rows, issues) = load(&root, expected.keys().chain([&seen]).collect()).unwrap();
+        let expected = [
+            (reference("directory", "absent"), SourceUnreadable),
+            (reference("invalid.json", "absent"), SourceInvalidJson),
+            (reference("large.json", "absent"), SourceTooLarge),
+            (reference("missing.json", "absent"), SourceMissing),
+            (reference("mixed.json", "absent"), SourceContainsInvalidRows),
+        ]
+        .map(|(reference, reason)| ReceiptIssue { reference, reason });
+        let (rows, issues) = load(
+            &root,
+            expected
+                .iter()
+                .map(|issue| &issue.reference)
+                .chain([&seen])
+                .collect(),
+        )
+        .unwrap();
         assert_eq!(issues, expected);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].reference, seen);

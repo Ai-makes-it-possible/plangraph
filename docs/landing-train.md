@@ -426,7 +426,7 @@ recorded start. The unscoped attempt response has a 32 MiB limit. Move
 the results after fetching them.
 
 Use `--telemetry --fixture` to replay the same facts offline. Supply
-`{version,repo,index,landing,attempts,receipts}` on stdin. The `landing`
+`{version,repo,index,landing,attempts,receipts,receipt_issues}` on stdin. The `landing`
 object maps batch keys to Keeper timeline responses and historical PR
 numbers to show responses. `attempts` is the raw attempt telemetry object.
 Only owner receipts with exact repository, item, head and run identity can
@@ -437,6 +437,10 @@ appear in `missing_receipts` with their kind, source and id. `sources`
 lists resolved references. `missing_receipt_reasons` distinguishes a missing
 reference from an unavailable, malformed or oversized export. A valid row can
 still resolve when another row in its export is malformed.
+Preserve live acquisition diagnostics in the optional `receipt_issues` array.
+Each entry is an object with `reference` and `reason`, in the same shape as
+`missing_receipt_reasons`. Without a captured diagnostic, replay uses
+`reference_not_found` for an unresolved reference.
 
 The report keeps observed stages, failed attempts, alert actions and missing
 coverage. Overlapping intervals count once. Ready-to-green needs observed

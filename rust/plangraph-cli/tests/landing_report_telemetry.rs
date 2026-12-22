@@ -173,16 +173,7 @@ fn telemetry_scopes_live_reads_and_last_ten_landed_traces() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let mut live: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let mut offline = replay(&fixture);
-    let strip_reasons = |report: &mut Value| {
-        for trace in report["traces"].as_array_mut().unwrap() {
-            trace
-                .as_object_mut()
-                .unwrap()
-                .remove("missing_receipt_reasons");
-        }
-    };
+    let live: Value = serde_json::from_slice(&output.stdout).unwrap();
     let batch = live["traces"]
         .as_array()
         .unwrap()
@@ -195,9 +186,11 @@ fn telemetry_scopes_live_reads_and_last_ten_landed_traces() {
     let reasons = batch["missing_receipt_reasons"].as_array().unwrap();
     assert!(reasons.contains(&json!({"reference":absent,"reason":"source_missing"})));
     assert!(reasons.contains(&json!({"reference":unknown,"reason":"reference_not_found"})));
-    strip_reasons(&mut live);
-    strip_reasons(&mut offline);
-    assert_eq!(live, offline);
+    fixture["receipt_issues"] = json!([
+        {"reference":absent,"reason":"source_missing"},
+        {"reference":unknown,"reason":"reference_not_found"}
+    ]);
+    assert_eq!(live, replay(&fixture));
     let rejected = replay_live(&fixture, true);
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr)
@@ -211,6 +204,39 @@ fn telemetry_scopes_live_reads_and_last_ten_landed_traces() {
         .unwrap()
         .remove("pr");
     check_last_ten(fixture);
+}
+
+/// Replay each captured source failure offline and refuse unknown reasons.
+#[test]
+fn telemetry_replays_captured_receipt_issues() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/landing_report_work_modes.json")).unwrap();
+    let reference = json!({"kind":"ci","source":"absent.json","id":"no-file"});
+    let mut fixture = fixture;
+    fixture["index"]["traces"][1]["receipts"]
+        .as_array_mut()
+        .unwrap()
+        .push(reference.clone());
+    let batch = |report: Value| report["traces"][0]["missing_receipt_reasons"].clone();
+    assert_eq!(
+        batch(replay(&fixture)),
+        json!([{"reference":reference,"reason":"reference_not_found"}])
+    );
+    for reason in [
+        "source_missing",
+        "source_unreadable",
+        "source_too_large",
+        "source_invalid_json",
+        "source_contains_invalid_rows",
+    ] {
+        let issues = json!([{"reference":reference,"reason":reason}]);
+        fixture["receipt_issues"] = issues.clone();
+        assert_eq!(batch(replay(&fixture)), issues);
+    }
+    fixture["receipt_issues"][0]["reason"] = json!("unknown_reason");
+    let rejected = run_fixture(&fixture);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("invalid landing telemetry JSON"));
 }
 
 /// Exercise the same ordering and coverage even without a fixture HTTP listener.

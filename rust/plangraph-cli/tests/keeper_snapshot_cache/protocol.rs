@@ -141,10 +141,25 @@ case!(
         assert_eq!(text.status, 200);
         assert_eq!(text.mime, "text/plain; charset=utf-8");
         assert_eq!(text.body, f.get("snapshot?fmt=text", "reader").body);
+        let failure = "keeper: request failed: ConnectionLost";
+        let failures = f
+            .journal
+            .text()
+            .lines()
+            .filter(|line| *line == failure)
+            .count();
         f.probes
             .heads
             .fail("plangraph.keeper.errors", "ConnectionLost");
         assert_eq!(http(&f.endpoint, "snapshot", &oversight).status, 503);
+        assert_eq!(
+            f.journal
+                .text()
+                .lines()
+                .filter(|line| *line == failure)
+                .count(),
+            failures + 1
+        );
         assert_eq!(f.get("snapshot", "reader").body, warm.body);
         let expired = oversight_token(f, "expired", "2000-01-01T00:00:00Z", 2);
         let old = http(&f.endpoint, "snapshot", &expired);

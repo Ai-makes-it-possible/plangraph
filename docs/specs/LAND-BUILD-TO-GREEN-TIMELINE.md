@@ -27,6 +27,13 @@ Set `PG_TELEMETRY_TOKEN_FILE` for that reader. A missing setting or a rejected r
 
 Offline form `plangraph landing report OWNER/REPO --telemetry --fixture` reads only stdin and rejects `--trace`. Its version-1 envelope is `{version:1,repo,index,landing,attempts,receipts}`. The embedded index has the same schema as FILE. Landing maps batch keys to raw timeline responses and optional train PRs to show responses. Attempts contains the telemetry response object with rows. Receipts contains the captured normalized writer, alert and stage receipts keyed by the index's kind/source/id. Reject repository or identity mismatch, and parse both modes into that same envelope. Both render the same report. Keep batch and day JSON compatible. Derive ready from actual ready or acceptance evidence for the mode and green from exact main success. Report the bounds, included parts, known stage milliseconds, measured idle and unresolved coverage separately. Compute overlaps as interval unions, and report the named CI critical path, decision wait, deploy timing and alert outcome where observed. Report elapsed as null when either bound is missing. Compute the slowest measured stage per trace and over the latest ten landed traces in scope, ordered by recorded landing time and stable identity.
 
+The envelope accepts an optional `receipt_issues` array of
+`{reference,reason}` objects, where `reference` is the index's kind/source/id
+triple. Preserve acquisition reasons from live input for offline replay. Accept
+`reference_not_found`, `source_missing`, `source_unreadable`,
+`source_too_large`, `source_invalid_json` and `source_contains_invalid_rows`.
+An unresolved reference without a captured diagnostic uses `reference_not_found`.
+
 ## Reuse
 
 Use `src/plangraph/keeper/store_merge_locks.py::_landing_timing`, `src/plangraph/keeper/store_card_updates.py::spawn_attempts`, and the identity in `rust/plangraph-cli/src/landing_ci.rs::import`. The existing `rust/plangraph-cli/src/land/timeline.rs::critical_path` provides the ordering for complete timing fixtures. Current report fixtures already exercise green-on-exact-merge. The imported design's technical requirement for a durable scoped query is served by the existing Keeper and normalized collector projections. New producers remain with LAND-STAGE-HOST-RESULT-COLUMNS.
