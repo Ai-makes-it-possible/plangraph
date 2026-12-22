@@ -1,0 +1,22 @@
+/// <reference types="vitest/config" />
+import { execFileSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
+import tailwindcss from "@tailwindcss/vite"
+import react from "@vitejs/plugin-react"
+import { defineConfig } from "vite"
+
+function commit() {
+  try {
+    return execFileSync("git", ["rev-parse", "--short", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim()
+  } catch {
+    return "unknown"
+  }
+}
+
+export default defineConfig({
+  base: "./",
+  plugins: [react(), tailwindcss()],
+  define: { __BUILD__: JSON.stringify(commit()) },
+  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  test: { include: ["src/**/*.test.ts"] },
+})

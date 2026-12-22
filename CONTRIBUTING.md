@@ -249,6 +249,11 @@ The feeder's `deploy/feeder/house-rules.md`, policy, and service are Rust test i
 `src/plangraph/review/prompt.py`. Rust tests check the feeder templates and default
 policy, exercise the Python review brief, and compare the Rust and Python output delimiters.
 
+## Web interface
+
+`ui/` holds the new plan interface (TypeScript and React, D-7467). TypeScript and React are allowed
+below `ui/` only. Build and test commands are in [ui/README.md](ui/README.md).
+
 ## Setup and tests
 
 New devstack keeper configs require `PLANGRAPH_DECISIONS_REPO` naming a decisions

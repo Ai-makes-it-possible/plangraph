@@ -1,0 +1,1 @@
+- **WEB-NEXT-SHELL:** New web interface under `ui/` (React 19, Vite, TypeScript, Tailwind 4): page frame, hash addresses, data age and build stamp, light and dark, phone navigation.

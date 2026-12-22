@@ -1,0 +1,77 @@
+@import "tailwindcss" source("./");
+
+:root {
+  color-scheme: light dark;
+  --background: oklch(0.985 0.002 250);
+  --foreground: oklch(0.18 0.01 260);
+  --card: oklch(1 0 0);
+  --muted: oklch(0.945 0.006 255);
+  --muted-foreground: oklch(0.5 0.02 260);
+  --primary: oklch(0.22 0.02 260);
+  --primary-foreground: oklch(0.985 0 0);
+  --border: oklch(0.9 0.008 255);
+  --ring: oklch(0.6 0.12 255);
+  --destructive: oklch(0.57 0.22 27);
+  --state-open: oklch(0.6 0.15 250);
+  --state-claimed: oklch(0.72 0.16 68);
+  --state-review: oklch(0.6 0.19 300);
+  --state-done: oklch(0.64 0.15 150);
+  --edge: oklch(0.62 0.035 260);
+  --edge-active: oklch(0.55 0.19 260);
+  --warn: oklch(0.55 0.14 65);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.16 0.012 260);
+    --foreground: oklch(0.95 0.005 255);
+    --card: oklch(0.215 0.014 260);
+    --muted: oklch(0.29 0.015 260);
+    --muted-foreground: oklch(0.72 0.02 258);
+    --primary: oklch(0.92 0.005 255);
+    --primary-foreground: oklch(0.2 0.01 260);
+    --border: oklch(0.33 0.015 260);
+    --ring: oklch(0.65 0.12 255);
+    --destructive: oklch(0.7 0.19 22);
+    --state-open: oklch(0.7 0.13 250);
+    --state-claimed: oklch(0.8 0.15 75);
+    --state-review: oklch(0.72 0.15 300);
+    --state-done: oklch(0.73 0.15 152);
+    --edge: oklch(0.64 0.035 260);
+    --edge-active: oklch(0.75 0.14 255);
+    --warn: oklch(0.8 0.15 80);
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--muted);
+  --color-secondary-foreground: var(--foreground);
+  --color-accent: var(--muted);
+  --color-accent-foreground: var(--foreground);
+  --color-border: var(--border);
+  --color-input: var(--border);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-warn: var(--warn);
+  --color-state-open: var(--state-open);
+  --color-state-claimed: var(--state-claimed);
+  --color-state-review: var(--state-review);
+  --color-state-done: var(--state-done);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
