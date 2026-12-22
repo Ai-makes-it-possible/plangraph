@@ -143,20 +143,34 @@ export PATH="$HOME/.opencode/bin:$PATH"
 claude --version && codex --version && opencode --version
 ```
 
-Readiness needs Codex to trust the checkout and to skip its update prompt (never print this file):
+Readiness needs Codex to trust the checkout and to skip its update prompt. The block writes
+`~/.codex/config.toml` only when there is none (never print this file):
 
 ```bash
 (
-umask 077; mkdir -p "$HOME/.codex"; f="$HOME/.codex/config.toml"; touch "$f"
-# drop the old top-level key, indented or quoted; keys inside tables stay
-{ echo 'check_for_update_on_startup = false'
-  awk '/^[[:space:]]*\[/{t=1} t || !/^[[:space:]]*["\047]?check_for_update_on_startup["\047]?[[:space:]]*=/' "$f"; } > "$f.new"
-grep -qF "[projects.\"$HOME/code/plangraph\"]" "$f.new" ||
-  printf '\n[projects."%s/code/plangraph"]\ntrust_level = "trusted"\n' "$HOME" >> "$f.new"
-python3 -c 'import sys,tomllib; tomllib.load(open(sys.argv[1],"rb"))' "$f.new" 2>/dev/null ||
-  { echo "the new Codex config is not valid TOML: kept the old one" >&2; rm -f "$f.new"; exit 1; }
-mv "$f.new" "$f"
+umask 077; mkdir -p "$HOME/.codex"; f="$HOME/.codex/config.toml"
+if [ -e "$f" ]; then
+  echo "config.toml exists: edit it by hand"
+else
+  printf 'check_for_update_on_startup = false\n\n[projects."%s/code/plangraph"]\ntrust_level = "trusted"\n' "$HOME" > "$f"
+fi
 )
+```
+
+When the file exists, keep a backup (`install -m 600 ~/.codex/config.toml ~/.codex/config.toml.bak`)
+and change only these two keys with your edit tool: the top-level `check_for_update_on_startup = false`
+and `trust_level = "trusted"` under `[projects."<home>/code/plangraph"]`. Search for those names
+and print no other content. Then validate; on failure, restore the backup:
+
+```bash
+python3 - <<'PY' 2>/dev/null && echo "codex config ok" || echo "codex config NOT ok"
+import os, tomllib
+home = os.path.expanduser("~")
+with open(home + "/.codex/config.toml", "rb") as f:
+    c = tomllib.load(f)
+assert c["check_for_update_on_startup"] is False
+assert c["projects"][home + "/code/plangraph"]["trust_level"] == "trusted"
+PY
 ```
 
 `agy` (Antigravity CLI): NOT AUTOMATED YET, no installer is recorded in this repository.
@@ -425,7 +439,14 @@ The release installs `commit-msg`; `--install` sets the hooks of the checkout it
 ## L10 logins (operator only)
 
 Run these inside Ubuntu, after L3 and before readiness (register.md R5); a login in the Windows
-session does not reach Ubuntu. Check: `codex login status` succeeds.
+session does not reach Ubuntu. Check each login and run its line below when the check fails:
+
+| Login | Check |
+|---|---|
+| `claude` | `claude auth status` exits 0 |
+| `codex` | `codex login status` exits 0 |
+| `agy` | `agy -p "reply ok"` answers (not tried) |
+| `opencode` | `opencode auth list` names each provider the fleet routes use |
 
 ```sh
 claude                   # then /login
@@ -436,7 +457,7 @@ opencode auth login      # the providers the fleet routes use
 
 The GitHub sign-in is in L4, Tailscale on native Linux in L1b.
 
-Proof: `gh auth status`, `codex login status`, `claude --version` followed by one prompt.
+Proof: the four checks above pass.
 Ubuntu restricts unprivileged user namespaces; if readiness reports `sandbox_unavailable`,
 the operator adds an AppArmor profile for `bwrap` (NOT AUTOMATED YET).
 
@@ -455,7 +476,7 @@ systemd.
 | L1b: key-only config before install, `sshd -t`, `sshd -T` | passed |
 
 Changed after the second review and not run again: the SSH mask and unmask lines, the Codex
-config edit, the work disk block, the guarded host profile and the build-target check.
+config step, the work disk block, the guarded host profile and the build-target check.
 
 An earlier run on `ubuntu:26.04` passed the same first ten blocks and the `pg-host-readiness`
 build of register.md R5.

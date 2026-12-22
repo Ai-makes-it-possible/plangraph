@@ -42,9 +42,10 @@ on_host() { ssh -T -o BatchMode=yes <windows-ssh> wsl -d Ubuntu-24.04 --exec "$@
 # native Linux host instead: on_host() { ssh -T -o BatchMode=yes <fleet-user>@<address> "$@"; }
 dir=/home/<fleet-user>/.config/plangraph
 keeper='<keeper-url>'
-is_principal() {  # file name role: authenticates on the new host, prints no token
-  on_host env PG_URL=$keeper PG_TOKEN_FILE=$1 /home/<fleet-user>/.local/bin/plangraph keeper whoami </dev/null |
-    grep -q "^$2 | role $3 |"
+is_principal() {  # token-file name role: authenticates on the new host, prints no token
+  who=$(on_host env PYTHONPATH=/home/<fleet-user>/code/plangraph/src PG_URL=$keeper PG_TOKEN_FILE=$1 \
+    /usr/bin/python3 -m plangraph.keeper.cli whoami </dev/null) || return 1
+  case $who in "$2 | role $3 |"*) ;; *) return 1 ;; esac
 }
 mint() {  # name role projects
   f=$dir/$1.token
@@ -58,7 +59,7 @@ mint() {  # name role projects
          admin add-principal "$1" --role "$2" --projects "$3" |
          sed -n "s/^$1 token (shown once): //p" | on_host dd of=$f.new status=none ) &&
      [ "$(on_host wc -w $f.new </dev/null | cut -d' ' -f1)" = 1 ] &&  # exactly one token
-     on_host mv $f.new $f </dev/null && is_principal $f $1 $2
+     is_principal $f.new $1 $2 && on_host mv $f.new $f </dev/null  # publish only what authenticates
   then echo "OK $1"; else on_host rm -f $f.new </dev/null; echo "FAIL $1: see the message above"; return 1; fi
 }
 mint host-<id> reader ""
@@ -190,39 +191,43 @@ record; a record older than ten minutes does not admit work.
 A dry run, then one small real research run. Card format: `skills/plangraph-spawn/SKILL.md`; the
 card has no `cwd`. The Python `spawn` has no host option, so the run is steered by a second,
 small registry: the spawner reads `$XDG_CONFIG_HOME/plangraph/hosts.json`. The live `hosts.json`
-is not changed. Make a temporary config folder that links everything else:
+is not changed.
 
-```sh
-t=$(mktemp -d); mkdir "$t/plangraph"
-for f in ~/.config/*; do [ "${f##*/}" = plangraph ] || ln -s "$f" "$t/"; done
-for f in ~/.config/plangraph/*; do
-  case ${f##*/} in hosts.json*|ps-hosts.json|overflow-hosts.json) ;; *) ln -s "$f" "$t/plangraph/" ;; esac
-done
-echo "$t"
-```
-
-Write `$t/plangraph/hosts.json` by hand, with two entries only:
+First write `<registry-file>` by hand, outside the config folder, with two entries only:
 
 - `version` 1, `self` as in the live file, `public_repos` `["plangraph"]`;
 - the live file's own (`self`) entry, with `roles` set to `["orchestrate"]`, so it places work
   elsewhere first;
 - the new host's controller entry (R3), with `remote_placement: true`.
 
-Then, in the same shell, from the checkout that the `self` entry names under `repos.plangraph`:
+Then run the block as a whole. It works in a subshell on a temporary config folder that links
+everything else and is removed on every exit, so your own shell keeps the live registry. The
+checkout is the one that the `self` entry names under `repos.plangraph`:
 
 ```sh
-cd ~/code/plangraph
+(
+set -eu
+root=${XDG_CONFIG_HOME:-$HOME/.config}
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT   # removes the links, not their targets
+mkdir "$t/plangraph"
+for f in "$root"/*; do [ "${f##*/}" = plangraph ] || ln -s "$f" "$t/"; done
+for f in "$root"/plangraph/*; do
+  case ${f##*/} in hosts.json*|ps-hosts.json|overflow-hosts.json) ;; *) ln -s "$f" "$t/plangraph/" ;; esac
+done
+cp '<registry-file>' "$t/plangraph/hosts.json"
 export XDG_CONFIG_HOME="$t"
+cd ~/code/plangraph
 plangraph genconfig write --directory "$t/plangraph" --registry "$t/plangraph/hosts.json"
 PYTHONPATH=src python3 -m plangraph.spawner.cli spawn --card @<card.json> --role research --dry-run "health"
-PYTHONPATH=src python3 -m plangraph.spawner.cli spawn --card @<card.json> --role research "List the files in docs/schemas. Change nothing."
-plangraph-spawn wait <RUN_ID> --timeout 600
+PYTHONPATH=src python3 -m plangraph.spawner.cli spawn --card @<card.json> --role research --wait 600 "List the files in docs/schemas. Change nothing."
+)
 ```
 
 Proof: the receipt shows `status: completed` and `host: <id>`. Any other host is a failed test:
 the controller takes the run itself only when the new host refuses, and the record says why.
-When the run has ended: `unset XDG_CONFIG_HOME; rm -rf "$t"` (removes the links, not their
-targets). Read from the code, not tried.
+If the wait times out, read the run later with `plangraph-spawn wait <RUN_ID>`. Read from the
+code, not tried.
 
 ## R7 when the host disappears in the middle of a run
 
