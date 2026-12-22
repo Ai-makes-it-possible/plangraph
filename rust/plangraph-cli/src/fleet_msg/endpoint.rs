@@ -254,43 +254,85 @@ fn agent(seconds: u64) -> ureq::Agent {
         .into()
 }
 
-pub(super) struct Keeper {
+pub(crate) struct Keeper {
     url: String,
     authorization: Option<String>,
     agent: ureq::Agent,
 }
 
+/// A whole plan snapshot is larger than the client's default response limit.
+const RESPONSE_MAX: u64 = 64 << 20;
+
 impl Keeper {
+    /// A keeper named by a configuration or environment, without an inventory.
+    pub(crate) fn direct(url: &str, token: &str) -> Self {
+        Self {
+            url: url.trim_end_matches('/').into(),
+            authorization: Some(format!("Bearer {}", token.trim())),
+            agent: agent(10),
+        }
+    }
+
     pub(super) fn request(&self, request: Request) -> Result<Value, Failure> {
-        let transport = |_| Failure::Transport("unreachable (keeper transport)".into());
-        let mut response = match request {
-            Request::Ack(seq) => {
-                let mut request = self
-                    .agent
-                    .post(format!("{}/v1/ack_message", self.url))
-                    .header("Accept", "application/json");
-                if let Some(token) = &self.authorization {
-                    request = request.header("Authorization", token.as_str());
-                }
-                request.send_json(json!({"seq": seq})).map_err(transport)?
-            }
-            Request::Messages(query) => {
-                let mut request = self
-                    .agent
-                    .get(format!("{}/v1/messages", self.url))
-                    .header("Accept", "application/json");
-                if let Some(token) = &self.authorization {
-                    request = request.header("Authorization", token.as_str());
-                }
-                for (key, value) in query {
-                    request = request.query(key, value);
-                }
-                request.call().map_err(transport)?
-            }
-        };
+        match request {
+            Request::Ack(seq) => self.post("ack_message", &json!({"seq": seq}), None),
+            Request::Messages(query) => self.get("messages", &query, None),
+        }
+    }
+
+    /// A read verb; `limit` replaces the client's time limit for this call.
+    pub(crate) fn get(
+        &self,
+        verb: &str,
+        query: &[(String, String)],
+        limit: Option<Duration>,
+    ) -> Result<Value, Failure> {
+        let mut request = self
+            .agent
+            .get(format!("{}/v1/{verb}", self.url))
+            .header("Accept", "application/json");
+        if let Some(token) = &self.authorization {
+            request = request.header("Authorization", token.as_str());
+        }
+        for (key, value) in query {
+            request = request.query(key, value);
+        }
+        if let Some(limit) = limit {
+            request = request.config().timeout_global(Some(limit)).build();
+        }
+        Self::response(request.call())
+    }
+
+    /// A write verb; `limit` replaces the client's time limit for this call.
+    pub(crate) fn post(
+        &self,
+        verb: &str,
+        body: &Value,
+        limit: Option<Duration>,
+    ) -> Result<Value, Failure> {
+        let mut request = self
+            .agent
+            .post(format!("{}/v1/{verb}", self.url))
+            .header("Accept", "application/json");
+        if let Some(token) = &self.authorization {
+            request = request.header("Authorization", token.as_str());
+        }
+        if let Some(limit) = limit {
+            request = request.config().timeout_global(Some(limit)).build();
+        }
+        Self::response(request.send_json(body))
+    }
+
+    fn response(
+        sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<Value, Failure> {
+        let mut response =
+            sent.map_err(|_| Failure::Transport("unreachable (keeper transport)".into()))?;
         let status = response.status().as_u16();
         let raw = response
             .body_mut()
+            .with_config()
+            .limit(RESPONSE_MAX)
             .read_to_vec()
             .map_err(|_| Failure::Transport("malformed keeper response".into()))?;
         let body = serde_json::from_slice::<Value>(&raw);

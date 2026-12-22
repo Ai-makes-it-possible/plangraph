@@ -1,0 +1,587 @@
+//! The store is the keeper table `messages`. Here: what a saved row is, which row is in
+//! effect and what each request of the page does. The doors in `serve` come first.
+use super::Config;
+use crate::fleet_msg::endpoint::Keeper;
+use crate::fleet_msg::{rows, Failure};
+use chrono::{SecondsFormat, Utc};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+/// The only principal whose rows count; it names itself as the sender.
+const SENDER: &str = "owner-web";
+const TEXT_MAX: usize = 2000;
+const BODY_MAX: usize = 4096;
+/// Rows of one `messages` response of the keeper.
+const PAGE: usize = 1000;
+
+pub(super) enum Action {
+    State,
+    Answer,
+    Order,
+    Undo,
+}
+
+/// An HTTP status and its JSON body.
+pub(super) struct Reply(pub u16, pub Value);
+
+pub(super) fn refuse(status: u16, reason: &str) -> Reply {
+    Reply(status, json!({"saved": false, "reason": reason}))
+}
+
+/// The write may or may not be stored; the page repeats the identical request.
+pub(super) fn unknown() -> Reply {
+    Reply(504, json!({"saved": false, "unknown": true}))
+}
+
+impl From<Failure> for Reply {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Refused(reason) => {
+                eprintln!("owner-web: the keeper refused: {reason}");
+                refuse(502, &reason)
+            }
+            Failure::Transport(reason) => {
+                eprintln!("owner-web: {reason}");
+                unknown()
+            }
+        }
+    }
+}
+
+/// A message body of version 1. A body with any other set of fields is not read.
+pub(super) trait Body: Serialize + DeserializeOwned + PartialEq {
+    const TRACE: &'static str;
+    const KIND: &'static str;
+    /// Answers chain per item key; the order has one chain under the empty key.
+    const KEYED: bool;
+    /// `v`, `kind` and `source`.
+    fn header(&self) -> (u8, &str, &str);
+    fn replaces(&self) -> i64;
+    fn value(&self) -> Value;
+    /// `login` and `at`.
+    fn saved_by(&self) -> (&str, &str);
+    fn text(&self) -> &str {
+        ""
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AnswerBody {
+    v: u8,
+    kind: String,
+    login: String,
+    at: String,
+    source: String,
+    options: Vec<String>,
+    text: String,
+    replaces: i64,
+    epoch: i64,
+    choices_sha256: String,
+}
+
+impl Body for AnswerBody {
+    const TRACE: &'static str = "owner-answer";
+    const KIND: &'static str = "answer";
+    const KEYED: bool = true;
+    fn header(&self) -> (u8, &str, &str) {
+        (self.v, &self.kind, &self.source)
+    }
+    fn replaces(&self) -> i64 {
+        self.replaces
+    }
+    fn value(&self) -> Value {
+        json!({"options": self.options, "text": self.text})
+    }
+    fn saved_by(&self) -> (&str, &str) {
+        (&self.login, &self.at)
+    }
+    fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OrderBody {
+    v: u8,
+    kind: String,
+    login: String,
+    at: String,
+    source: String,
+    order: Vec<String>,
+    replaces: i64,
+    previous: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    undo_of: Option<i64>,
+}
+
+impl Body for OrderBody {
+    const TRACE: &'static str = "owner-order";
+    const KIND: &'static str = "order";
+    const KEYED: bool = false;
+    fn header(&self) -> (u8, &str, &str) {
+        (self.v, &self.kind, &self.source)
+    }
+    fn replaces(&self) -> i64 {
+        self.replaces
+    }
+    fn value(&self) -> Value {
+        json!(self.order)
+    }
+    fn saved_by(&self) -> (&str, &str) {
+        (&self.login, &self.at)
+    }
+}
+
+pub(super) struct Row<B> {
+    pub seq: i64,
+    pub key: String,
+    pub to: String,
+    pub delivery: String,
+    pub body: B,
+}
+
+/// A row counts only when the keeper authenticated the service (`posted_by`), the service
+/// named itself (`from`) and the body is exactly version 1. `None` for every other row.
+fn counting<B: Body>(row: &Value) -> Option<Row<B>> {
+    if row["posted_by"] != SENDER || row["from"] != SENDER || row["trace_id"] != B::TRACE {
+        return None;
+    }
+    let body = B::deserialize(&row["body"]).ok()?;
+    let key = row["key"].as_str()?;
+    if body.header() != (1, B::KIND, "web") || key.is_empty() == B::KEYED {
+        return None;
+    }
+    Some(Row {
+        seq: row["seq"].as_i64()?,
+        key: key.into(),
+        to: row["to"].as_str()?.into(),
+        delivery: row["delivery"].as_str()?.into(),
+        body,
+    })
+}
+
+/// The time left for one keeper call; `None` keeps the client's own limit.
+fn remaining(deadline: Option<Instant>) -> Result<Option<Duration>, Failure> {
+    let Some(deadline) = deadline else {
+        return Ok(None);
+    };
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .map(Some)
+        .ok_or_else(|| Failure::Transport("no time left for the keeper".into()))
+}
+
+/// The rows in effect by key, for the service and the commands. A row takes effect only
+/// when it replaces the row in effect before it, so a late or second write changes nothing.
+pub(super) fn in_effect<B: Body>(
+    keeper: &Keeper,
+    key: Option<&str>,
+    deadline: Option<Instant>,
+) -> Result<BTreeMap<String, Row<B>>, Failure> {
+    let mut effective = BTreeMap::<String, Row<B>>::new();
+    let mut since = 0;
+    loop {
+        let mut query = vec![
+            ("trace_id".to_owned(), B::TRACE.to_owned()),
+            ("since".to_owned(), since.to_string()),
+        ];
+        query.extend(key.map(|key| ("key".to_owned(), key.to_owned())));
+        let response = keeper.get("messages", &query, remaining(deadline)?)?;
+        let page = rows(&response)?;
+        for value in page {
+            since = value["seq"]
+                .as_i64()
+                .filter(|seq| *seq > since)
+                .ok_or_else(|| Failure::Transport("the message cursor did not advance".into()))?;
+            let Some(row) = counting::<B>(value) else {
+                continue;
+            };
+            if row.body.replaces() == effective.get(&row.key).map_or(0, |old| old.seq) {
+                effective.insert(row.key.clone(), row);
+            }
+        }
+        if page.len() < PAGE {
+            return Ok(effective);
+        }
+    }
+}
+
+/// The bytes the keeper counts: the length of Python's `json.dumps`, which writes every
+/// character outside ASCII as one or two `\uXXXX`.
+pub fn body_bytes(value: &Value) -> usize {
+    let text = |text: &str| 2 + text.chars().map(character_bytes).sum::<usize>();
+    let commas = |count: usize| 2 * count.saturating_sub(1);
+    match value {
+        Value::String(value) => text(value),
+        Value::Array(values) => {
+            2 + commas(values.len()) + values.iter().map(body_bytes).sum::<usize>()
+        }
+        Value::Object(fields) => {
+            let field = |(name, value): (&String, &Value)| text(name) + 2 + body_bytes(value);
+            2 + commas(fields.len()) + fields.iter().map(field).sum::<usize>()
+        }
+        other => other.to_string().len(),
+    }
+}
+
+fn character_bytes(character: char) -> usize {
+    match character {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        ' '..='~' => 1,
+        other => 6 * other.len_utf16(),
+    }
+}
+
+/// Refuse a too long text with the number of characters that must go; nothing is cut.
+fn check_length<B: Body>(body: &B, sent: &Value) -> Result<(), Reply> {
+    let mut over = body_bytes(sent).saturating_sub(BODY_MAX);
+    let mut surplus = 0;
+    for character in body.text().chars().rev() {
+        if over == 0 {
+            break;
+        }
+        over = over.saturating_sub(character_bytes(character));
+        surplus += 1;
+    }
+    if over > 0 {
+        return Err(refuse(422, "the message is too long to store"));
+    }
+    match surplus.max(body.text().chars().count().saturating_sub(TEXT_MAX)) {
+        0 => Ok(()),
+        count => Err(refuse(
+            422,
+            &format!("characters too many in the text: {count}"),
+        )),
+    }
+}
+
+/// E5: which answer an item takes.
+fn check_item(item: &Value, options: &[String], text: &str) -> Result<(), &'static str> {
+    let state = item["state"].as_str().unwrap_or_default();
+    if !["open", "claimed", "in_review"].contains(&state) {
+        return Err("the item is closed");
+    }
+    if item["waits_on_operator"] != true {
+        return Err("the item does not wait for the owner");
+    }
+    if item["kind"] == "decision" {
+        return Err("a decision record takes no answer");
+    }
+    if options.iter().collect::<BTreeSet<_>>().len() != options.len() {
+        return Err("an option is chosen twice");
+    }
+    let offered: Vec<&str> = item["choices"]["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|option| option["id"].as_str())
+        .collect();
+    let done = offered.is_empty() && item["kind"] == "operator_task" && options == ["done"];
+    if !done && !options.iter().all(|id| offered.contains(&id.as_str())) {
+        return Err("the item has no such option");
+    }
+    if options.len() > 1 && item["choices"]["multiple"] != true {
+        return Err("the item takes one option");
+    }
+    if options.is_empty() && text.trim().is_empty() {
+        return Err("choose an option or write a text");
+    }
+    Ok(())
+}
+
+/// E6: 1 to 100 distinct project keys.
+pub(super) fn check_order(order: &[String]) -> Result<(), &'static str> {
+    let project = |key: &String| {
+        key.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+    };
+    if !(1..=100).contains(&order.len()) {
+        Err("an order holds 1 to 100 projects")
+    } else if !order.iter().all(project) {
+        Err("a project key is not valid")
+    } else if order.iter().collect::<BTreeSet<_>>().len() != order.len() {
+        Err("a project is listed twice")
+    } else {
+        Ok(())
+    }
+}
+
+/// The digest of an item's choices, to see later whether the question changed.
+fn choices_digest(choices: &Value) -> String {
+    let mut sorted = choices.clone();
+    sorted.sort_all_objects();
+    format!("{:x}", Sha256::digest(sorted.to_string()))
+}
+
+/// The service's token makes this an id that nobody else can occupy.
+fn message_id(token: &str, path: &str, request_id: &str) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(format!("{token}\n{path}\n{request_id}"))
+    )
+}
+
+fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
+    serde_json::from_slice(body).map_err(|_| refuse(400, "the request is not in the expected form"))
+}
+
+fn check_request_id(id: &str) -> Result<(), Reply> {
+    let uuid = id.len() == 36
+        && id.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        });
+    uuid.then_some(())
+        .ok_or_else(|| refuse(400, "request_id is not a UUID"))
+}
+
+/// The row as the page sees it.
+fn shown<B: Body>(row: &Row<B>) -> Value {
+    let (login, at) = row.body.saved_by();
+    json!({"value": row.body.value(), "login": login, "at": at, "seq": row.seq, "to": row.to,
+        "delivery": row.delivery})
+}
+
+/// 409 with the value in effect.
+fn conflict<B: Body>(current: Option<Row<B>>) -> Reply {
+    let mut body = current
+        .as_ref()
+        .map_or_else(|| json!({"value": null, "seq": 0}), shown);
+    body["saved"] = json!(false);
+    body["reason"] = json!("another value is in effect");
+    Reply(409, body)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswerRequest {
+    request_id: String,
+    key: String,
+    options: Vec<String>,
+    text: String,
+    replaces: i64,
+}
+
+/// What one request asks to write, apart from its body.
+struct Write<'a> {
+    path: &'static str,
+    request_id: &'a str,
+    key: &'a str,
+    to: &'a str,
+    replaces: i64,
+}
+
+struct Session<'a> {
+    config: &'a Config,
+    keeper: &'a Keeper,
+    deadline: Instant,
+    login: &'a str,
+}
+
+impl Session<'_> {
+    fn get(&self, verb: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
+        let query: Vec<_> = query
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        self.keeper
+            .get(verb, &query, remaining(Some(self.deadline))?)
+    }
+
+    fn current<B: Body>(&self, key: &str) -> Result<Option<Row<B>>, Failure> {
+        let filter = B::KEYED.then_some(key);
+        Ok(in_effect::<B>(self.keeper, filter, Some(self.deadline))?.remove(key))
+    }
+
+    /// The row with this message id: absent, or present and perhaps not one that counts.
+    fn stored<B: Body>(&self, id: &str) -> Result<Option<Option<Row<B>>>, Failure> {
+        let response = self.get("messages", &[("msg_id", id)])?;
+        Ok(rows(&response)?.first().map(counting::<B>))
+    }
+
+    /// `saved: true` only for the row that is in effect.
+    fn judge<B: Body>(&self, row: Row<B>) -> Result<Reply, Reply> {
+        match self.current::<B>(&row.key)? {
+            Some(current) if current.seq == row.seq => {
+                let mut saved = shown(&current);
+                saved["saved"] = json!(true);
+                Ok(Reply(200, saved))
+            }
+            current => Err(conflict(current)),
+        }
+    }
+
+    /// E7 and E8: look for this request's own row first; else write once and read back.
+    /// `same` tells whether a stored row holds what was submitted.
+    fn write<B: Body>(
+        &self,
+        write: Write,
+        same: impl Fn(&Row<B>) -> bool,
+        build: impl FnOnce(Option<Row<B>>) -> Result<B, Reply>,
+    ) -> Result<Reply, Reply> {
+        check_request_id(write.request_id)?;
+        let id = message_id(&self.config.token, write.path, write.request_id);
+        if let Some(stored) = self.stored::<B>(&id)? {
+            return match stored.filter(|row| same(row)) {
+                Some(row) => self.judge(row),
+                None => Err(refuse(409, "request_id was used for something else")),
+            };
+        }
+        let current = self.current::<B>(write.key)?;
+        if current.as_ref().map_or(0, |row| row.seq) != write.replaces {
+            return Err(conflict(current));
+        }
+        let body = build(current)?;
+        let sent = serde_json::to_value(&body).expect("a message body is JSON");
+        check_length(&body, &sent)?;
+        let message = json!({"from": SENDER, "to": write.to, "trace_id": B::TRACE,
+            "key": write.key, "body": sent, "msg_id": id});
+        let limit = remaining(Some(self.deadline))?;
+        let refused = match self.keeper.post("post_message", &message, limit) {
+            Ok(_) => None,
+            Err(Failure::Refused(reason)) => Some(reason),
+            Err(lost) => return Err(lost.into()),
+        };
+        match (self.stored::<B>(&id)?, refused) {
+            // Two requests with one id can race; the keeper refuses the second writer.
+            (Some(Some(row)), Some(_)) if same(&row) => self.judge(row),
+            (_, Some(reason)) => Err(Failure::Refused(reason).into()),
+            (Some(Some(row)), None)
+                if row.to == write.to && row.key == write.key && row.body == body =>
+            {
+                self.judge(row)
+            }
+            (Some(_), None) => Err(refuse(502, "the stored message differs from what was sent")),
+            (None, None) => Err(unknown()),
+        }
+    }
+
+    /// `epoch` and choices digest of every item now.
+    fn items(&self) -> Result<BTreeMap<String, (i64, String)>, Failure> {
+        let snapshot = self.get("snapshot", &[])?;
+        let items = snapshot["items"]
+            .as_array()
+            .ok_or_else(|| Failure::Transport("the keeper returned no items".into()))?;
+        Ok(items
+            .iter()
+            .filter_map(|item| {
+                let now = (item["epoch"].as_i64()?, choices_digest(&item["choices"]));
+                Some((item["key"].as_str()?.to_owned(), now))
+            })
+            .collect())
+    }
+
+    fn state(&self) -> Result<Reply, Reply> {
+        let answers = in_effect::<AnswerBody>(self.keeper, None, Some(self.deadline))?;
+        let items = if answers.is_empty() {
+            BTreeMap::new()
+        } else {
+            self.items()?
+        };
+        let answers: Map<String, Value> = answers
+            .into_iter()
+            .map(|(key, row)| {
+                let then = (row.body.epoch, row.body.choices_sha256.clone());
+                let answer = json!({"options": row.body.options, "text": row.body.text,
+                    "login": row.body.login, "at": row.body.at, "seq": row.seq, "to": row.to,
+                    "delivery": row.delivery, "item_changed": items.get(&key) != Some(&then)});
+                (key, answer)
+            })
+            .collect();
+        let order = self.current::<OrderBody>("")?;
+        let can_undo = order.is_some();
+        let order = order.map_or_else(
+            || json!({"order": self.config.start_order, "login": null, "at": null, "seq": 0}),
+            |row| {
+                json!({"order": row.body.order, "login": row.body.login, "at": row.body.at,
+                    "seq": row.seq})
+            },
+        );
+        Ok(Reply(
+            200,
+            json!({"can_write": self.login == self.config.owner_login, "login": self.login,
+                "answers": answers, "order": order, "can_undo": can_undo}),
+        ))
+    }
+
+    /// E5: read the item, which resolves an old name, and save under its canonical key.
+    fn answer(&self, body: &[u8]) -> Result<Reply, Reply> {
+        let request: AnswerRequest = parse(body)?;
+        let named = &request.key;
+        if named.is_empty()
+            || named.len() > 200
+            || named.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(refuse(422, "no such item"));
+        }
+        let item = self.get("show", &[("key", named), ("fmt", "json")])?;
+        let (Some(key), Some(epoch)) = (item["key"].as_str(), item["epoch"].as_i64()) else {
+            return Err(Failure::Transport("the keeper returned no item".into()).into());
+        };
+        let write = Write {
+            path: "/next/api/answer",
+            request_id: &request.request_id,
+            key,
+            to: self.config.receiver(key),
+            replaces: request.replaces,
+        };
+        let same = |row: &Row<AnswerBody>| {
+            row.key == key
+                && row.body.options == request.options
+                && row.body.text == request.text
+                && row.body.replaces == request.replaces
+        };
+        self.write(write, same, |_| {
+            check_item(&item, &request.options, &request.text)
+                .map_err(|reason| refuse(422, reason))?;
+            Ok(AnswerBody {
+                v: 1,
+                kind: AnswerBody::KIND.into(),
+                login: self.login.into(),
+                at: now(),
+                source: "web".into(),
+                options: request.options.clone(),
+                text: request.text.clone(),
+                replaces: request.replaces,
+                epoch,
+                choices_sha256: choices_digest(&item["choices"]),
+            })
+        })
+    }
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+/// Run one admitted request to its end, before `deadline`.
+pub(super) fn handle(
+    config: &Config,
+    keeper: &Keeper,
+    deadline: Instant,
+    login: &str,
+    action: Action,
+    body: &[u8],
+) -> Reply {
+    let session = Session {
+        config,
+        keeper,
+        deadline,
+        login,
+    };
+    match action {
+        Action::State => session.state(),
+        Action::Answer => session.answer(body),
+        Action::Order | Action::Undo => Err(refuse(404, "unknown path")),
+    }
+    .unwrap_or_else(|refusal| refusal)
+}

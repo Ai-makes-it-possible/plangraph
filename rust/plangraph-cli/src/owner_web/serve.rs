@@ -1,0 +1,213 @@
+//! The doors: who reaches the service, and which request may write. Nothing behind them
+//! checks the caller again.
+use super::store::{self, Action, Reply};
+use super::Config;
+use crate::fleet_msg::endpoint::Keeper;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{HeaderMap, CACHE_CONTROL, CONTENT_TYPE, HOST, ORIGIN};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use std::convert::Infallible;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::net::UnixListener;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::Instant;
+
+const HEADER_MAX: usize = 8 * 1024;
+const BODY_MAX: usize = 8 * 1024;
+const READ_LIMIT: Duration = Duration::from_secs(10);
+const REQUEST_LIMIT: Duration = Duration::from_secs(15);
+/// The part of the request limit kept back to send the answer after the last keeper call.
+const SEND_TIME: Duration = Duration::from_secs(1);
+
+struct Service {
+    config: Config,
+    keeper: Keeper,
+}
+
+/// Listen on the configured socket. The peer check, not the file mode, admits the sidecar,
+/// whose worker runs as another user.
+pub fn bind(config: &Config) -> Result<UnixListener, String> {
+    let path = &config.socket;
+    let failed = |what: &str, error: std::io::Error| format!("{what} the socket: {error}");
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| failed("cannot create the folder of", e))?;
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(old) if old.file_type().is_socket() => {
+            std::fs::remove_file(path).map_err(|e| failed("cannot replace", e))?
+        }
+        Ok(_) => return Err("the socket path holds something else than a socket".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(failed("cannot inspect", error)),
+    }
+    let listener = UnixListener::bind(path).map_err(|e| failed("cannot bind", e))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))
+        .and_then(|()| listener.set_nonblocking(true))
+        .map_err(|e| failed("cannot open", e))?;
+    Ok(listener)
+}
+
+/// Serve until the process ends. `allow_peer` decides by user id who may send a byte.
+pub fn serve(
+    listener: UnixListener,
+    config: Config,
+    allow_peer: impl Fn(u32) -> bool,
+) -> Result<(), String> {
+    let keeper = Keeper::direct(&config.keeper_url, &config.token);
+    let service = Arc::new(Service { config, keeper });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    runtime.block_on(async {
+        let listener = tokio::net::UnixListener::from_std(listener).map_err(|e| e.to_string())?;
+        loop {
+            let stream = match listener.accept().await {
+                Ok((stream, _)) => stream,
+                Err(error) => {
+                    eprintln!("owner-web: accept failed: {error}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
+            if !stream.peer_cred().is_ok_and(|peer| allow_peer(peer.uid())) {
+                eprintln!("owner-web: closed a peer that is not the proxy");
+                continue;
+            }
+            tokio::spawn(connection(service.clone(), stream));
+        }
+    })
+}
+
+/// One request per connection, so the time limits count from here.
+async fn connection(service: Arc<Service>, stream: tokio::net::UnixStream) {
+    let started = Instant::now();
+    let handler = service_fn(move |request| {
+        let service = service.clone();
+        async move { Ok::<_, Infallible>(respond(service, request, started).await) }
+    });
+    let connection = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(READ_LIMIT)
+        .max_buf_size(HEADER_MAX)
+        .keep_alive(false)
+        .serve_connection(TokioIo::new(stream), handler);
+    let _ = tokio::time::timeout(REQUEST_LIMIT, connection).await;
+}
+
+async fn respond(
+    service: Arc<Service>,
+    request: Request<Incoming>,
+    started: Instant,
+) -> Response<Full<Bytes>> {
+    let (head, body) = request.into_parts();
+    let body = Limited::new(body, BODY_MAX).collect();
+    let body = match tokio::time::timeout_at(started + READ_LIMIT, body).await {
+        Ok(Ok(body)) => body.to_bytes(),
+        Ok(Err(_)) => return send(store::refuse(413, "the request is too large")),
+        Err(_) => return send(store::refuse(408, "the request was not read in time")),
+    };
+    let (login, action) = match admit(
+        &service.config,
+        &head.method,
+        head.uri.path(),
+        &head.headers,
+    ) {
+        Ok(admitted) => admitted,
+        Err((status, cause)) => {
+            // The caller learns less than the journal; neither sees a header value.
+            eprintln!("owner-web: refused: {cause}");
+            let reason = match status {
+                404 => "unknown path",
+                405 => "method not allowed",
+                _ => "not allowed",
+            };
+            return send(store::refuse(status, reason));
+        }
+    };
+    let deadline = (started + REQUEST_LIMIT - SEND_TIME).into_std();
+    let work = tokio::task::spawn_blocking(move || {
+        store::handle(
+            &service.config,
+            &service.keeper,
+            deadline,
+            &login,
+            action,
+            &body,
+        )
+    });
+    send(work.await.unwrap_or_else(|_| store::unknown()))
+}
+
+/// The one value of a header; `None` when it is absent, repeated or unreadable.
+fn one(headers: &HeaderMap, name: impl hyper::header::AsHeaderName) -> Option<&str> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    value.to_str().ok()
+}
+
+/// E2 for every request, then E3 for a write. `Ok` names the login and what it asked for.
+fn admit(
+    config: &Config,
+    method: &Method,
+    path: &str,
+    headers: &HeaderMap,
+) -> Result<(String, Action), (u16, &'static str)> {
+    if one(headers, HOST) != Some(config.authority()) {
+        return Err((403, "the host is not the host of the page"));
+    }
+    let login = one(headers, "remote-user")
+        .filter(|login| !login.is_empty())
+        .ok_or((401, "no single login"))?;
+    let action = match path {
+        "/next/api/state" => Action::State,
+        "/next/api/answer" => Action::Answer,
+        "/next/api/order" => Action::Order,
+        "/next/api/undo" => Action::Undo,
+        _ => return Err((404, "unknown path")),
+    };
+    let expected = match action {
+        Action::State => Method::GET,
+        _ => Method::POST,
+    };
+    if *method != expected {
+        return Err((405, "wrong method"));
+    }
+    if expected == Method::POST {
+        if login != config.owner_login {
+            return Err((403, "the login is not the owner's"));
+        }
+        if one(headers, ORIGIN) != Some(config.origin.as_str()) {
+            return Err((403, "the origin is not the page's"));
+        }
+        if headers.contains_key("sec-fetch-site")
+            && one(headers, "sec-fetch-site") != Some("same-origin")
+        {
+            return Err((403, "the request is not from the same origin"));
+        }
+        if !one(headers, CONTENT_TYPE)
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("application/json"))
+        {
+            return Err((403, "the content is not JSON"));
+        }
+    }
+    Ok((login.to_owned(), action))
+}
+
+fn send(Reply(status, body): Reply) -> Response<Full<Bytes>> {
+    let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
+    *response.status_mut() =
+        hyper::StatusCode::from_u16(status).expect("a status code of this service");
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, "application/json".parse().expect("a header"));
+    headers.insert(CACHE_CONTROL, "no-store".parse().expect("a header"));
+    response
+}
