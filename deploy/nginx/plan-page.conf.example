@@ -20,6 +20,11 @@ location = /plan {
     return 301 /$is_args$args;
 }
 
+location = /plan/ {
+    absolute_redirect off;
+    return 301 /$is_args$args;
+}
+
 # The start page: the release, or the old file while there is none.
 location = / {
     satisfy all;

@@ -348,6 +348,8 @@ fn the_nginx_example_serves_the_release_folder() {
         assert!(served.contains("auth_basic_user_file "));
     }
     assert!(!config.contains("plan-cdn.html;"));
-    // Old links may carry their item in the query.
-    assert!(config.contains("return 301 /$is_args$args;"));
+    // Old links may carry their item in the query; a slash behind the old address changes nothing.
+    for old in ["location = /plan {", "location = /plan/ {"] {
+        assert!(block(old).contains("return 301 /$is_args$args;"), "{old}");
+    }
 }
