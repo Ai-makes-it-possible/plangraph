@@ -1,0 +1,155 @@
+project: plangraph
+cards:
+  LE-SCRUB-EMAIL-RULE-MATCHES-ESCAPE-SEQUENCES:
+    outcome: 'Refuse encoded public scrub findings while allowing an exact file reference already tracked on the trusted base.'
+    read_set:
+      - AGENTS.md
+      - docs/specs/SPAWNER-WRITER-PROVENANCE.md
+      - docs/specs/DUP-GATES.md
+      - src/plangraph/keeper/credential_guard.py
+      - rust/worker-core/src/run/scrub.rs
+      - rust/worker-core/src/git.rs
+      - rust/worker-core/src/host_command.rs
+      - rust/worker-core/src/workspace_resolver.rs
+      - rust/plangraph-cli/src/ci_select/preflight.rs
+      - tests/test_split_ci_hook.py
+      - docs-map.d/policy
+      - rust/plangraph-cli/src/ci_select/preflight_cargo_commands.rs
+      - docs/specs/PUSH-HOOK-IGNORED-FILES-TEST-BOUND.md
+      - docs/specs/LE-SPEC-RUN-COPIES-PRIVATE-HOST-NAMES-SCRUB-ONLY-AT-PUSH.md
+      - tools/split/gitleaks.toml
+      - docs/keeper-scope-r8-evidence.md
+      - deploy/bootstrap.sh
+    write_set:
+      - rust/worker-core/src/lib.rs
+      - rust/worker-core/src/public_scrub.rs
+      - rust/worker-core/src/public_scrub/rules.rs
+      - rust/worker-core/src/public_scrub/text.rs
+      - rust/worker-core/src/public_scrub/git_input.rs
+      - rust/worker-core/Cargo.toml
+      - rust/Cargo.lock
+      - rust/pg-policy/src/main.rs
+      - rust/pg-policy/Cargo.toml
+      - rust/pg-policy/src/public_scrub_cli.rs
+      - .github/workflows/tests.yml
+      - tools/hooks/pre-push
+      - rust/pg-spawnd/src/head_gate.rs
+      - rust/pg-spawnd/src/head_gate_tests.rs
+      - rust/pg-hook/src/writer_commit.rs
+      - docs/specs/WS-OPENCODE-GO-LOGIN-LIVE-SEAT.card.yaml
+      - docs/specs/WS-OPENCODE-GO-LOGIN-LIVE-SEAT.md
+      - rust/pg-policy/tests/public_scrub_policy.rs
+      - rust/worker-core/tests/public_scrub.rs
+      - rust/pg-policy/tests/pushed_tree.rs
+      - rust/plangraph-cli/tests/preflight_failures.rs
+      - rust/pg-hook/tests/git_install.rs
+      - tests/test_hooks_prepush.py
+      - deploy/manifest.toml
+      - deploy/systemd/README.md
+      - docs/scrub-exceptions.md
+      - docs/ci-gate.md
+      - docs/operations/spawner-prompt-rules.md
+      - docs/rust-hooks.md
+      - docs/native-codex-writer.md
+      - capabilities.toml
+      - changelog.d/public-scrub-rust.md
+      - rust/pg-policy/src/public_export.rs
+      - rust/pg-policy/src/public_export/manifest.rs
+      - rust/pg-policy/src/public_export/stage.rs
+      - rust/pg-policy/src/public_export/verify.rs
+      - tools/split/scrub_check.py
+      - tools/preflight_private_scrub.py
+      - tools/preflight.py
+      - tools/split/make_public.py
+      - tools/dell_ci_run.py
+      - tools/split/manifest.toml
+      - tools/split/scrub_ci.toml
+      - docs/PUBLIC.md
+      - docs/field-guide/index.md
+      - skills/attended-implementer/references/landing.md
+      - rust/plangraph-cli/src/ci_select/rust-inputs.txt
+      - rust/pg-hook/tests/commit_message.rs
+      - rust/pg-spawnd/src/external_run_gate_tests.rs
+      - rust/plangraph-cli/tests/preflight_cargo_admission/fixture.rs
+      - tests/test_split_make_public.py
+      - tests/test_dell_ci_run.py
+      - tests/test_scrub_check.py
+      - tests/test_split_scrub.py
+      - tests/test_split_examples.py
+      - tests/test_check_push_gate.py
+      - tests/test_preflight_lane.py
+      - tests/test_preflight_policy_prebuild.py
+      - tests/test_affected_tests_quiet.py
+      - tests/test_preflight.py
+      - rust/pg-spawnd/src/native_writer_host_review_tests.rs
+      - rust/pg-policy/tests/public_scrub_callers.rs
+      - tests/test_hooks_prepush_paths.py
+      - tests/test_hooks_prepush_refs.py
+      - rust/plangraph-cli/src/fast_check_selector.rs
+      - rust/plangraph-cli/tests/fast_checks_foreign_repo.rs
+      - rust/plangraph-cli/tests/fast_checks.rs
+      - rust/plangraph-cli/tests/fast_checks/pool.rs
+      - rust/plangraph-cli/tests/support/fast_check_replay.rs
+      - rust/plangraph-cli/tests/support/fast_check_slot.rs
+      - docs/TESTING.md
+      - docs/host-tools.md
+      - CONTRIBUTING.md
+      - docs/PLANNER-KIT.md
+      - docs/turn-budget-hook.md
+      - tests/test_ci_gitleaks_install.py
+      - rust/pg-policy/tests/public_export_gitleaks.rs
+      - docs-map.d/<scrub-core>.map
+      - docs-map.d/<scrub-core-modules>.map
+      - docs-map.d/<scrub-policy-cli>.map
+      - docs-map.d/<scrub-export>.map
+      - docs-map.d/<scrub-export-modules>.map
+      - docs-map.d/<scrub-policy-test>.map
+      - docs-map.d/<scrub-caller-test>.map
+      - docs-map.d/<scrub-gitleaks-test>.map
+    exports:
+      - E1 B1 X1 public_scrub_policy::matches_raw_and_decoded_rules
+      - E1 B2 X2 public_scrub_policy::exempts_only_an_exact_base_file
+      - E2 B3 X3 public_scrub::public_scrub_callers_share_one_implementation
+      - E3 B4 X4 pushed_tree::push_scrub_reads_pushed_rules_instead_of_dirty_checkout_rules
+      - E3 B4 X5 preflight_failures::preflight_scrub_uses_merged_main_and_keeps_new_branch_hits
+      - E4 B5 X6 git_install::installed_public_scrub_and_ci_refuse_private_words_without_echoing_them
+      - E4 B5 X7 pg_spawnd::head_gate_refuses_encoded_private_words
+      - E5 B6 X8 public_scrub_policy::restored_card_uses_plain_tracked_paths
+      - E1 B7 X9 public_scrub_policy::allows_tracked_file_citation_near_keyword
+      - E1 B7 X10 public_scrub_policy::refuses_untracked_path_and_pair_near_keyword
+      - E4 B5 X11 pg_spawnd::failing_shared_checks_preserve_streams_and_green_stamp_lists_skips
+      - E6 B8 X12 pushed_tree::push_deadline_adapter_and_worktree_selector_are_wired
+      - E7 B9 X13 public_scrub_callers::public_export_uses_only_the_rust_scanner
+      - E7 B9 X14 public_scrub_callers::replay_scrub_dispatches_the_rust_command
+      - E7 B9 X15 public_scrub_callers::retired_scanner_has_no_live_callers
+      - E4 B5 X16 pg_spawnd::completed_scrub_hit_head_becomes_failed_head_gate_rejected_with_diagnostic
+      - E7 B9 X17 public_export_gitleaks::public_export_reports_pem_outside_fixture_allowlist
+      - E7 B9 X18 fast_checks::shared_input_defers_full_until_a_train_ref
+    forbid_paths:
+      - tools/new_code_allowlist.txt
+    smoke_checks:
+      - git diff --check
+    check_cmd: >-
+      bash -e -o pipefail -c '
+      require_ok() { output=$1; shift; printf "%s\n" "$output"; for name in "$@"; do
+      printf "%s\n" "$output" | grep -E "^test (.*::)?$name [.][.][.] ok$" >/dev/null;
+      done; };
+      cargo_test() { cargo test --locked --manifest-path rust/Cargo.toml "$@"; };
+      output=$(cargo_test -p pg-policy --test public_scrub_policy --test pushed_tree --test public_scrub_callers);
+      require_ok "$output" matches_raw_and_decoded_rules exempts_only_an_exact_base_file push_scrub_reads_pushed_rules_instead_of_dirty_checkout_rules restored_card_uses_plain_tracked_paths allows_tracked_file_citation_near_keyword refuses_untracked_path_and_pair_near_keyword public_export_uses_only_the_rust_scanner replay_scrub_dispatches_the_rust_command retired_scanner_has_no_live_callers;
+      output=$(cargo_test -p pg-policy --features public-export-gitleaks --test public_export_gitleaks);
+      require_ok "$output" public_export_reports_pem_outside_fixture_allowlist;
+      output=$(cargo_test -p pg-worker-core --test public_scrub);
+      require_ok "$output" public_scrub_callers_share_one_implementation;
+      output=$(cargo_test -p plangraph-cli --test preflight_failures --test fast_checks --test fast_checks_foreign_repo);
+      require_ok "$output" preflight_scrub_uses_merged_main_and_keeps_new_branch_hits shared_input_defers_full_until_a_train_ref;
+      output=$(cargo_test -p pg-hook --test git_install --test commit_message);
+      require_ok "$output" installed_public_scrub_and_ci_refuse_private_words_without_echoing_them;
+      output=$(cargo_test -p pg-spawnd --lib head_gate);
+      require_ok "$output" head_gate_refuses_encoded_private_words completed_scrub_hit_head_becomes_failed_head_gate_rejected_with_diagnostic;
+      output=$(cargo_test -p pg-spawnd --lib failing_shared_checks_preserve_streams_and_green_stamp_lists_skips);
+      require_ok "$output" failing_shared_checks_preserve_streams_and_green_stamp_lists_skips'
+    window_class: '128k'
+    risk_tags:
+      - public-contract
+    estimate_tokens: 34000

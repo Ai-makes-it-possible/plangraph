@@ -1,0 +1,52 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E1 E2 B4	changed
+rust/plangraph-cli/src/feeder/runtime.rs	write	yes	E1 B3	changed
+rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E1 B4	changed
+rust/plangraph-cli/src/feeder/adapters.rs	write	yes	E2 B4	changed
+rust/plangraph-cli/src/feeder/receipts.rs	write	yes	E2 B4	changed
+rust/plangraph-cli/src/feeder/sources.rs	write	yes	E1 E2 B4	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E3 B1 B2 B3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E3 B1 B2 B3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/feeder_backoff.rs	write	yes	E3 B1 B2 B3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	yes	E3 B1 B2 B3 X1 X2 X3	changed
+rust/plangraph-cli/tests/feeder_transport.rs	write	yes	E1 E2 B3 B4 X4 X5 X7	changed
+docs/keeper-operations.md	write	yes	E3 B1 B2 B3	changed
+docs/writer-feeder.md	write	yes	E1 E2 B3 B4	changed
+changelog.d/FEEDER-START-BACKOFF-PER-ITEM.md	write	yes	E1 E2 E3	new
+rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	yes	E1 B3 X6	changed
+rust/plangraph-cli/tests/feeder_safety_support/mod.rs	write	yes	E1 E2 B3 B4	changed
+AGENTS.md	read	yes	D3 E3	existing
+deploy/systemd/pg-feeder.service	read	yes	D3 E3	existing
+deploy/feeder/policy.toml	read	yes	D1 D2 E1	existing
+docs/specs/FEEDER-LIVE-ALL-HOSTS.md	read	yes	D1 D2 E1	existing
+docs/specs/SPAWNER-RUN-CAPS.md	read	yes	D1 D2 E1	existing
+docs/specs/PLACEMENT-READS-CPU-LOAD-AND-DISK-ON-THE-SPAWNER-PATH.md	read	yes	D1 D2 E1	existing
+docs/specs/FEEDER-DRY-RUN-SHADOW-CHECKED-BY-OVERSIGHT.md	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/src/feeder/attempts.rs	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/src/feeder/batch_admission.rs	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/src/feeder/capacity.rs	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/src/feeder/form.rs	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/src/feeder/kill_switch.rs	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/src/feeder/run.rs	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/src/feeder/runtime/state.rs	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/src/feeder/selection.rs	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/src/feeder/shadow.rs	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs	read	yes	D3 E3	existing
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	read	yes	D3 E3	existing
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile.rs	read	yes	D3 E3	existing
+skills/attended-implementer/references/operating-model.md	read	yes	D3 E3	existing
+src/plangraph/keeper/api.py	read	yes	D3 E3	existing
+src/plangraph/keeper/api_routes.py	read	yes	D3 E3	existing
+src/plangraph/keeper/schema.py	read	yes	D3 E3	existing
+src/plangraph/keeper/schema_pg_baseline.py	read	yes	D3 E3	existing
+src/plangraph/keeper/store.py	read	yes	D3 E3	existing
+src/plangraph/keeper/store_cards.py	read	yes	D3 E3	existing
+src/plangraph/keeper/store_create.py	read	yes	D3 E3	existing
+src/plangraph/keeper/store_support.py	read	yes	D3 E3	existing
+src/plangraph/keeper/worker_policy.py	read	yes	D3 E3	existing
+rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs	read	yes	D1 D2 E1	existing
+rust/plangraph-cli/tests/feeder_alarm.rs	read	yes	D3 E3	existing
+rust/plangraph-cli/tests/feeder_safety.rs	read	yes	E1 E2 B3 B4	existing
+rust/plangraph-cli/tests/feeder_two_host_simulation.rs	read	yes	E1 E2 B3 B4	existing
+rust/plangraph-cli/tests/feeder_support/mod.rs	read	yes	E1 E2 B3 B4	existing
+docs-map.d/policy	read	yes	D3 E3	existing
