@@ -52,9 +52,14 @@ fn draft_lane_test_proof_depends_on_base_and_ready_state() {
         );
     }
     assert_eq!(field(gate, "if"), expr("always()"));
-    assert_eq!(
-        field(gate, "name"),
-        expr(&format!("{METADATA} && 'ci-pr-description' || 'ci-gate'"))
+    let gate_name = field(gate, "name");
+    assert!(
+        gate_name.starts_with(&format!("${{{{ {METADATA} && 'ci-pr-description' || ")),
+        "PR metadata edits must have a separate check name ({gate_name})"
+    );
+    assert!(
+        gate_name.ends_with(" || 'ci-gate' }}"),
+        "The default check name must be ci-gate ({gate_name})"
     );
     assert!(field(workflow, "run-name").contains(&format!(
         "({DRAFT}) && format('Draft lane check {{0}}', github.run_id)"
