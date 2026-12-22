@@ -310,8 +310,18 @@ impl RunRecord {
                 RecordError::Io(e)
             }
         })?;
-        let Value::Object(fields) =
-            serde_json::from_str(&text).map_err(|_| RecordError::Invalid)?
+        Self::parse(path, &text)
+    }
+
+    /// Read a regular local record with a strict byte limit in an automatic process pass.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn read_bounded(path: &Path, limit: usize) -> Result<Self, RecordError> {
+        Self::parse(path, &record_io::read_bounded_regular(path, limit)?)
+    }
+
+    /// Decode the same record format for both the regular and bounded readers.
+    fn parse(path: &Path, text: &str) -> Result<Self, RecordError> {
+        let Value::Object(fields) = serde_json::from_str(text).map_err(|_| RecordError::Invalid)?
         else {
             return Err(RecordError::Invalid);
         };

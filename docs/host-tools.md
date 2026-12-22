@@ -238,6 +238,8 @@ Cargo target after the run ends. Invalid site protection data blocks cleanup.
 
 The hand-writer reaper requires the site list for both clones and Cargo
 caches. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+Ended-run process cleanup uses this policy to reject protected enrollment roots
+and candidate paths. See [ended run processes](operations/worker-disks.md#ended-run-processes).
 
 Dry runs report eligible paths. Actual filesystem removals write to
 `cleanup.ndjson` in Plangraph state. Records contain `path`, `repo` (null
@@ -268,7 +270,9 @@ When release-build admission measures a disk shortage, host-sync reuses
 the run ownership checks to reclaim tagged Cargo targets from terminal
 worktrees and private run pools. The pass preserves the checkouts and records.
 It also inspects finished hand-writer caches using the sweep timer's
-report-only default and host opt-in. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+report-only default and host opt-in. The release report can record verified
+run-cache removals alongside hand-writer proposals. See
+[scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
 
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in

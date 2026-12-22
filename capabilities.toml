@@ -400,6 +400,9 @@ documentation = "docs/host-tools.md#worker-environment-from-host-profiles"
 ["pg-worktree-sweep --reap-hand-writers"]
 documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"
 
+["pg-disk-hygiene --reap-ended-processes"]
+documentation = "docs/operations/worker-disks.md#ended-run-processes"
+
 ["plangraph runner register"]
 documentation = "docs/operations/ci-runners.md#persistent-repository-registration"
 
