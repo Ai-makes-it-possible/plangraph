@@ -1,6 +1,8 @@
 //! Local host maintenance commands.
 use pg_worker_core::cargo_build_target;
-use pg_worker_core::{cargo_cache, cargo_size, disk_hygiene::Report, disk_runtime};
+use pg_worker_core::{
+    cargo_cache, cargo_size, cargo_size::Reading, disk_hygiene::Report, disk_runtime,
+};
 use std::{
     fs,
     io::{self, Write},
@@ -57,9 +59,13 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         ["cargo-size", target] => match cargo_size_bytes(Path::new(target)) {
             Ok(line) => line,
             // The launcher reads a refusal here and leaves stderr to the start's log.
-            Err(error) => {
-                writeln!(out, "{error}").map_err(|error| error.to_string())?;
-                return Err(error);
+            Err((code, reason)) => {
+                writeln!(out, "{reason}").map_err(|error| error.to_string())?;
+                if code == UNMEASURED_EXIT {
+                    eprintln!("{reason}");
+                    std::process::exit(code);
+                }
+                return Err(reason);
             }
         },
         ["cargo-size-record", target] => {
@@ -82,26 +88,36 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
     writeln!(out, "{line}").map_err(|error| error.to_string())
 }
 
+/// The exit code of `host cargo-size` for a target without a measurement yet; the runtime
+/// monitor lets a run continue on it and on nothing else.
+const UNMEASURED_EXIT: i32 = 75;
+
 /// The bytes spawn admission counts for `target`; a refusal starts with `disk_low:`.
-fn cargo_size_bytes(target: &Path) -> Result<String, String> {
-    let refresh = |target: &Path| {
-        if let Err(error) = cargo_size::spawn_detached(&["host", "cargo-size-record"], target) {
-            eprintln!("background cargo size measurement not started: {error}");
+fn cargo_size_bytes(target: &Path) -> Result<String, (i32, String)> {
+    let refresh =
+        |target: &Path| cargo_size::spawn_detached(&["host", "cargo-size-record"], target);
+    let started = Instant::now();
+    let reading = cargo_size::size(target, cargo_size::LIMIT, refresh)
+        .map_err(|error| (2, format!("disk_low: {error}")))?;
+    let shown = target.display();
+    let bytes = match reading {
+        Reading::Absent => 0,
+        Reading::Walked(bytes) => {
+            let took = started.elapsed().as_secs_f64();
+            eprintln!("disk check: size walk under the trim lease took {took:.1} s for {shown}");
+            bytes
+        }
+        Reading::Stored { bytes, age } => {
+            eprintln!("disk check: size reading from a stored measurement {age} s old for {shown}");
+            bytes
+        }
+        Reading::Unmeasured => {
+            let reason = format!(
+                "disk_low: cargo target size of {shown} is not measured yet; a background measurement is running"
+            );
+            return Err((UNMEASURED_EXIT, reason));
         }
     };
-    let started = Instant::now();
-    let (bytes, age) = cargo_size::size(target, cargo_size::LIMIT, refresh)
-        .map_err(|error| format!("disk_low: {error}"))?;
-    let shown = target.display();
-    match age {
-        Some(age) => {
-            eprintln!("disk check: size reading from a stored measurement {age} s old for {shown}")
-        }
-        None => eprintln!(
-            "disk check: size walk took {:.1} s for {shown}",
-            started.elapsed().as_secs_f64()
-        ),
-    }
     Ok(bytes.to_string())
 }
 

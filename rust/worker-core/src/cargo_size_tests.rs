@@ -1,5 +1,4 @@
 use super::*;
-use std::cell::Cell;
 
 /// The numbers here are the spec's, not the module's constants.
 const WITHIN: Duration = Duration::from_secs(10);
@@ -13,7 +12,7 @@ fn target_with(bytes: usize) -> (tempfile::TempDir, PathBuf) {
     (root, target)
 }
 
-fn never(_: &Path) {
+fn never(_: &Path) -> io::Result<()> {
     panic!("no background measurement expected");
 }
 
@@ -29,10 +28,21 @@ fn no_walk(_: &Path) -> io::Result<u64> {
 }
 
 /// The stored path: the answer and whether it began a recorder.
-fn read(target: &Path) -> (io::Result<Reading>, bool) {
-    let began = Cell::new(false);
-    let answer = size_with(target, WITHIN, no_walk, |_| began.set(true));
-    (answer, began.get())
+fn probe(target: &Path) -> (io::Result<Reading>, bool) {
+    let (began, begun) = mpsc::channel();
+    let refresh = move |_: &Path| {
+        began.send(()).unwrap();
+        Ok(())
+    };
+    let answer = size_with(target, WITHIN, no_walk, refresh);
+    (answer, begun.try_recv().is_ok())
+}
+
+fn bytes_of(reading: io::Result<Reading>) -> u64 {
+    match reading.unwrap() {
+        Reading::Walked(bytes) | Reading::Stored { bytes, .. } => bytes,
+        other => panic!("{other:?}"),
+    }
 }
 
 /// Hold the lease a trim or a deletion holds.
@@ -53,6 +63,7 @@ fn stored(target: &Path, bytes: u64, age: u64) {
         identity: identity(target).unwrap(),
         bytes,
         measured_at: now() - age,
+        error: None,
     })
     .unwrap();
 }
@@ -82,7 +93,7 @@ fn allocated_blocks_count_once_per_inode_and_links_are_not_followed() {
 fn a_missing_target_holds_nothing() {
     let root = tempfile::tempdir().unwrap();
     let absent = root.path().join("absent");
-    assert_eq!(size(&absent, WITHIN, never).unwrap(), (0, None));
+    assert_eq!(size(&absent, WITHIN, never).unwrap(), Reading::Absent);
 }
 
 #[test]
@@ -109,10 +120,12 @@ fn a_stored_measurement_answers_with_its_age_and_no_walk() {
         .unwrap();
     stored(&target, 7, 60);
 
-    let (answer, began) = read(&target);
+    let (answer, began) = probe(&target);
 
-    let (bytes, age) = answer.unwrap();
-    assert!(bytes == 7 && (60..65).contains(&age.unwrap()), "{age:?}");
+    let Reading::Stored { bytes, age } = answer.unwrap() else {
+        panic!("a stored measurement answers");
+    };
+    assert!(bytes == 7 && (60..65).contains(&age), "{age}");
     assert!(!began);
 }
 
@@ -120,31 +133,61 @@ fn a_stored_measurement_answers_with_its_age_and_no_walk() {
 fn a_measurement_older_than_six_hundred_seconds_answers_and_begins_one_recorder() {
     let (_root, target) = target_with(4096);
     stored(&target, 7, 598);
-    assert!(!read(&target).1);
+    assert!(!probe(&target).1);
 
     stored(&target, 7, 601);
-    let (answer, began) = read(&target);
-    assert_eq!(answer.unwrap().0, 7);
+    let (answer, began) = probe(&target);
+    assert_eq!(bytes_of(answer), 7);
     assert!(began);
+    // A recorder that cannot start does not take the old value away.
+    let stopped = |_: &Path| Err(io::ErrorKind::OutOfMemory.into());
+    assert_eq!(bytes_of(size_with(&target, WITHIN, no_walk, stopped)), 7);
 
     let _running = walking(&target);
-    let (answer, began) = read(&target);
-    assert_eq!(answer.unwrap().0, 7);
+    let (answer, began) = probe(&target);
+    assert_eq!(bytes_of(answer), 7);
     assert!(!began);
 }
 
 #[test]
-fn without_a_measurement_the_recorder_begins_and_the_refusal_names_it() {
+fn without_a_measurement_the_recorder_begins_and_the_answer_says_so() {
     let (_root, target) = target_with(4096);
 
-    let (answer, began) = read(&target);
+    let (answer, began) = probe(&target);
+
+    assert_eq!(answer.unwrap(), Reading::Unmeasured);
+    assert!(began);
+}
+
+#[test]
+fn a_recorder_that_cannot_start_is_an_error_at_each_probe() {
+    let (_root, target) = target_with(4096);
+    for _ in 0..2 {
+        let stopped = |_: &Path| Err(io::ErrorKind::OutOfMemory.into());
+
+        let error = size_with(&target, WITHIN, no_walk, stopped).unwrap_err();
+
+        assert!(error.to_string().contains("did not start"), "{error}");
+    }
+}
+
+#[test]
+fn a_walk_that_fails_is_reported_until_a_walk_succeeds() {
+    let (_root, target) = target_with(4096);
+    let denied = |_: &Path| Err(io::Error::other("closed subdirectory"));
+    measure(&target, Instant::now(), denied).unwrap_err();
+
+    let (answer, began) = probe(&target);
 
     let error = answer.unwrap_err().to_string();
     assert!(
-        error.contains("is not measured yet; a background measurement is running"),
+        error.contains("cannot be measured: closed subdirectory"),
         "{error}"
     );
-    assert!(began);
+    assert!(began, "the next probe tries again");
+
+    record(&target).unwrap();
+    assert!(bytes_of(probe(&target).0) >= 4096);
 }
 
 #[test]
@@ -152,13 +195,26 @@ fn without_a_measurement_a_running_walk_is_not_joined_or_overwritten() {
     let (_root, target) = target_with(4096);
     let _running = walking(&target);
 
-    let (answer, began) = read(&target);
+    let (answer, began) = probe(&target);
 
-    let error = answer.unwrap_err().to_string();
-    assert!(error.contains("measurement is running"), "{error}");
+    assert_eq!(answer.unwrap(), Reading::Unmeasured);
     assert!(!began);
     record(&target).unwrap();
     assert!(!sibling(&target, ".plangraph-size.json").unwrap().exists());
+}
+
+#[test]
+fn the_time_limit_covers_every_step_of_a_reading() {
+    let (_root, target) = target_with(4096);
+    let stuck = |_: &Path| loop {
+        thread::park();
+    };
+    let started = Instant::now();
+
+    let error = size_with(&target, SHORT, no_walk, stuck).unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < WITHIN);
 }
 
 #[cfg(unix)]
@@ -170,9 +226,7 @@ fn a_replaced_target_drops_the_old_measurement() {
     fs::rename(&target, target.with_file_name("old")).unwrap();
     fs::create_dir(&target).unwrap();
 
-    let error = read(&target).0.unwrap_err().to_string();
-
-    assert!(error.contains("not measured yet"), "{error}");
+    assert_eq!(probe(&target).0.unwrap(), Reading::Unmeasured);
 }
 
 #[test]
@@ -181,12 +235,11 @@ fn while_the_target_can_be_deleted_a_walk_of_this_call_answers_and_is_stored() {
     let _removing = removing(&target);
     stored(&target, u64::MAX, 0);
 
-    let (bytes, age) = size(&target, WITHIN, never).unwrap();
+    let Reading::Walked(bytes) = size(&target, WITHIN, never).unwrap() else {
+        panic!("a walk answers");
+    };
 
-    assert!(
-        (4096..u64::MAX).contains(&bytes) && age.is_none(),
-        "{bytes}"
-    );
+    assert!((4096..u64::MAX).contains(&bytes), "{bytes}");
     assert_eq!(load(&target).unwrap().bytes, bytes);
 }
 
@@ -231,12 +284,12 @@ fn a_measurement_that_cannot_be_stored_is_reported() {
     fs::create_dir(sibling(&target, ".plangraph-size.json").unwrap()).unwrap();
 
     record(&target).unwrap_err();
-    let (answer, began) = read(&target);
+    let (answer, began) = probe(&target);
     let error = answer.unwrap_err().to_string();
     assert!(error.contains("cannot be stored"), "{error}");
     assert!(!began);
     let _removing = removing(&target);
-    assert!(size(&target, WITHIN, never).unwrap().0 >= 4096);
+    assert!(bytes_of(size(&target, WITHIN, never)) >= 4096);
 }
 
 #[test]

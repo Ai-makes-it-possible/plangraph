@@ -278,19 +278,23 @@ A start never walks a target. `pg-spawnd host cargo-size <target>` answers from
 `<target>.plangraph-size.json` and writes the age of that measurement on stderr.
 A measurement older than 10 minutes still answers and starts
 `pg-spawnd host cargo-size-record <target>` in the background. Without a
-measurement the command starts the recorder and refuses with `disk_low: cargo
+measurement the command starts the recorder, refuses with `disk_low: cargo
 target size of <target> is not measured yet; a background measurement is
-running`, so a native writer is queued. A replaced target directory has no
-measurement. One walk per target runs at a time. The runtime monitor does not
-stop a running writer for a missing measurement, and admission skips the reading
-while free space is below the floor, so that its cleanup runs first.
+running` and exits 75, so a native writer is queued. A recorder that cannot
+start, and a walk that failed, are reported as `cannot be measured` errors until
+a walk succeeds. A replaced target directory has no measurement. One walk per
+target runs at a time. The runtime monitor lets a running writer continue on exit
+code 75 only.
 
 A stored measurement admits or refuses; it never deletes. While the target is
-leased exclusively, only a walk finished during the call answers, within 10 s,
-and the launcher takes one before it trims and again after pruning. A target too
-slow to walk is left for `pg-disk-hygiene` to reclaim. A missing, slow or failing
-`pg-spawnd` is a `disk_low:` refusal in admission, the runtime monitor and the
-pre-push trim.
+leased exclusively, only a walk made during the call answers, and the launcher
+takes one before it trims and again after pruning. A target too slow to walk is
+left for `pg-disk-hygiene` to reclaim. Every answer of the command comes within
+10 s. A missing, slow or failing `pg-spawnd` is a `disk_low:` refusal in
+admission, the runtime monitor and the pre-push trim.
+
+While a disk floor is not met, admission runs the low-space cleanup before it
+reads any cache; the cap then binds as usual.
 
 `pg-disk-hygiene` records the shared targets and their pool slots after its
 report, every 30 minutes, and gives the walk up at the pass deadline. A decision

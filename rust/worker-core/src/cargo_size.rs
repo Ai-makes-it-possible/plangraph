@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-/// The longest a trim or a deletion waits for its walk.
+/// The longest a caller waits for an answer, whatever the file system does.
 pub const LIMIT: Duration = Duration::from_secs(10);
 /// A stored measurement older than this still answers and is walked again in the background.
 const REFRESH_AFTER_SECS: u64 = 600;
@@ -24,17 +24,34 @@ struct Measurement {
     identity: (u64, u64, u64),
     bytes: u64,
     measured_at: u64,
+    /// Why the last walk failed; it answers as an error until a walk succeeds.
+    #[serde(default)]
+    error: Option<String>,
 }
 
-/// Allocated bytes, and for a stored measurement its age in seconds.
-pub type Reading = (u64, Option<u64>);
+/// An answer about a target.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// No target, so no bytes.
+    Absent,
+    /// Walked during this call.
+    Walked(u64),
+    /// The stored measurement and its age in seconds.
+    Stored { bytes: u64, age: u64 },
+    /// No measurement yet; a walk is running or was just started.
+    Unmeasured,
+}
 
-/// The size of `target`; a missing one holds none.
+/// The size of `target`, answered within `limit`.
 ///
 /// The stored measurement answers without a walk. `refresh` must start [`record`] in another
-/// process; it is called when the value is missing or old and no walk is running. While the target
-/// is leased exclusively, as for a trim or a deletion, only a walk finished within `limit` answers.
-pub fn size(target: &Path, limit: Duration, refresh: impl FnOnce(&Path)) -> io::Result<Reading> {
+/// process; it is called when the value is missing, failed or old and no walk is running. While the
+/// target is leased exclusively, as for a trim or a deletion, only a walk made now answers.
+pub fn size(
+    target: &Path,
+    limit: Duration,
+    refresh: impl FnOnce(&Path) -> io::Result<()> + Send + 'static,
+) -> io::Result<Reading> {
     size_with(target, limit, allocated_bytes, refresh)
 }
 
@@ -42,91 +59,129 @@ fn size_with(
     target: &Path,
     limit: Duration,
     walk: impl FnOnce(&Path) -> io::Result<u64> + Send + 'static,
-    refresh: impl FnOnce(&Path),
+    refresh: impl FnOnce(&Path) -> io::Result<()> + Send + 'static,
+) -> io::Result<Reading> {
+    let end = Instant::now() + limit;
+    let (done, answer) = mpsc::channel();
+    let asked = target.to_path_buf();
+    thread::Builder::new()
+        .name("cargo-size".into())
+        .spawn(move || {
+            let _ = done.send(read(&asked, end, walk, refresh));
+        })?;
+    answer.recv_timeout(limit).unwrap_or_else(|_| {
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "cargo target size of {} has no reading within the limit; nothing is deleted",
+                target.display()
+            ),
+        ))
+    })
+}
+
+/// One reading; every file system call of [`size`] is made here, on the thread it gives up.
+fn read(
+    target: &Path,
+    end: Instant,
+    walk: impl FnOnce(&Path) -> io::Result<u64>,
+    refresh: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<Reading> {
     let target = match target.canonicalize() {
         Ok(target) => target,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((0, None)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Reading::Absent),
         Err(error) => return Err(error),
     };
     // Trims and deletions hold the target's lease exclusively. Holding it shared while the
     // record is read keeps one from starting between the check and the value.
-    let Some(_shared) = crate::cargo_cache::try_shared_lease(&target)? else {
-        return walk_within(target, limit, walk).map(|bytes| (bytes, None));
-    };
-    stored_reading(&target, refresh)
+    match crate::cargo_cache::try_shared_lease(&target)? {
+        Some(_shared) => stored_reading(&target, refresh),
+        None => walked_reading(&target, end, walk),
+    }
 }
 
-fn stored_reading(target: &Path, refresh: impl FnOnce(&Path)) -> io::Result<Reading> {
-    let identity = identity(target)?;
-    let current = || load(target).filter(|row| row.identity == identity);
-    let lock = sibling(target, ".plangraph-size")?;
-    if let Some(row) = current() {
-        let age = age(&row);
-        // A held lock is a walk that will replace the value.
-        if age > REFRESH_AFTER_SECS
-            && !matches!(crate::cargo_cache::try_exclusive_lease(&lock), Ok(None))
-        {
-            refresh(target);
-        }
-        return Ok((row.bytes, Some(age)));
-    }
-    let shown = target.display();
-    // "No record" is decided with the measurement lock held: no walk can publish meanwhile.
-    if let Some(walking) = crate::cargo_cache::try_exclusive_lease(&lock)? {
-        if let Some(row) = current() {
-            return Ok((row.bytes, Some(age(&row))));
-        }
-        // A record that cannot be written would leave every later start without one.
-        write(target, b"{}").map_err(|error| {
-            let message = format!(
-                "cargo target size of {shown} cannot be measured: the measurement cannot be stored: {error}"
-            );
-            io::Error::new(error.kind(), message)
-        })?;
-        drop(walking);
-        refresh(target);
-    }
-    Err(io::Error::new(
-        io::ErrorKind::WouldBlock,
-        format!(
-            "cargo target size of {shown} is not measured yet; a background measurement is running"
-        ),
-    ))
-}
-
-/// A walk made now, on a thread given up at `limit`, whatever the file system does.
-fn walk_within(
-    target: PathBuf,
-    limit: Duration,
-    walk: impl FnOnce(&Path) -> io::Result<u64> + Send + 'static,
-) -> io::Result<u64> {
-    let end = Instant::now() + limit;
-    let (done, answer) = mpsc::channel();
-    let walked = target.clone();
-    thread::Builder::new()
-        .name("cargo-size".into())
-        .spawn(move || {
-            let _ = done.send(measure(&walked, end, walk));
-        })?;
-    match answer.recv_timeout(limit) {
-        Ok(Ok(Some((bytes, stored)))) => {
+/// A walk made now: the only reading that may decide a deletion.
+fn walked_reading(
+    target: &Path,
+    end: Instant,
+    walk: impl FnOnce(&Path) -> io::Result<u64>,
+) -> io::Result<Reading> {
+    match measure(target, end, walk) {
+        Ok(Some((bytes, stored))) => {
             if let Err(error) = stored {
                 eprintln!("cargo size of {} not stored: {error}", target.display());
             }
-            Ok(bytes)
+            Ok(Reading::Walked(bytes))
         }
-        Ok(Err(error)) => Err(io::Error::new(
-            error.kind(),
-            format!("{error}; nothing is deleted"),
-        )),
-        Ok(Ok(None)) | Err(_) => Err(io::Error::new(
+        Ok(None) => Err(io::Error::new(
             io::ErrorKind::TimedOut,
             format!(
                 "cargo target size of {} has no reading made now; nothing is deleted",
                 target.display()
             ),
         )),
+        Err(error) => Err(io::Error::new(
+            error.kind(),
+            format!("{error}; nothing is deleted"),
+        )),
+    }
+}
+
+fn stored_reading(
+    target: &Path,
+    refresh: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<Reading> {
+    let identity = identity(target)?;
+    let current = || load(target).filter(|row| row.identity == identity);
+    let lock = sibling(target, ".plangraph-size")?;
+    let shown = target.display();
+    let row = match current() {
+        Some(row) => {
+            // A held lock is a walk that will replace the value.
+            if (row.error.is_some() || age(&row) > REFRESH_AFTER_SECS)
+                && !matches!(crate::cargo_cache::try_exclusive_lease(&lock), Ok(None))
+            {
+                if let Err(error) = refresh(target) {
+                    eprintln!("background cargo size measurement not started: {error}");
+                }
+            }
+            row
+        }
+        // "No record" is decided with the measurement lock held: no walk can publish meanwhile.
+        None => {
+            let Some(walking) = crate::cargo_cache::try_exclusive_lease(&lock)? else {
+                return Ok(Reading::Unmeasured);
+            };
+            match current() {
+                Some(row) => row,
+                None => {
+                    // A record that cannot be written would leave every later start without one.
+                    write(target, b"{}").map_err(|error| {
+                        let message = format!(
+                            "cargo target size of {shown} cannot be measured: the measurement cannot be stored: {error}"
+                        );
+                        io::Error::new(error.kind(), message)
+                    })?;
+                    drop(walking);
+                    refresh(target).map_err(|error| {
+                        let message = format!(
+                            "cargo target size of {shown} cannot be measured: the background measurement did not start: {error}"
+                        );
+                        io::Error::new(error.kind(), message)
+                    })?;
+                    return Ok(Reading::Unmeasured);
+                }
+            }
+        }
+    };
+    match &row.error {
+        Some(error) => Err(io::Error::other(format!(
+            "cargo target size of {shown} cannot be measured: {error}"
+        ))),
+        None => Ok(Reading::Stored {
+            bytes: row.bytes,
+            age: age(&row),
+        }),
     }
 }
 
@@ -148,14 +203,15 @@ fn measure(
         thread::sleep(LOCK_POLL);
     };
     let identity = identity(target)?;
-    let bytes = walk(target)?;
+    let walked = walk(target);
     let stored = store(&Measurement {
         path: target.to_path_buf(),
         identity,
-        bytes,
+        bytes: *walked.as_ref().unwrap_or(&0),
         measured_at: now(),
+        error: walked.as_ref().err().map(ToString::to_string),
     });
-    Ok(Some((bytes, stored)))
+    walked.map(|bytes| Some((bytes, stored)))
 }
 
 /// Walk `target` to the end and store the result; a walk already running is left to finish.

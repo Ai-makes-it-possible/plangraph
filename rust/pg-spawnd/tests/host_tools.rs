@@ -402,7 +402,8 @@ fn a_start_reads_the_stored_size_and_a_deletion_walks_within_ten_seconds() {
 
     let (refused, took) = size();
 
-    assert!(!refused.status.success(), "{refused:?}");
+    // The runtime monitor goes by this exit code, not by the words.
+    assert_eq!(refused.status.code(), Some(75), "{refused:?}");
     // The launcher takes the refusal from stdout.
     let reason = String::from_utf8_lossy(&refused.stdout);
     assert!(
@@ -421,7 +422,7 @@ fn a_start_reads_the_stored_size_and_a_deletion_walks_within_ten_seconds() {
 
     let reason = String::from_utf8_lossy(&refused.stdout);
     assert!(
-        !refused.status.success() && reason.contains("nothing is deleted"),
+        refused.status.code() == Some(2) && reason.contains("nothing is deleted"),
         "{refused:?}"
     );
     // 10 s is the limit; the rest is the start of the process.
@@ -429,7 +430,7 @@ fn a_start_reads_the_stored_size_and_a_deletion_walks_within_ten_seconds() {
     drop((removing, running));
 
     let (refused, _) = size();
-    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(refused.status.code(), Some(75), "{refused:?}");
     // The refusal began the recorder; its measurement answers a later start.
     let started = Instant::now();
     let answered = loop {
@@ -459,7 +460,7 @@ fn a_start_reads_the_stored_size_and_a_deletion_walks_within_ten_seconds() {
     let (walked, _) = size();
     let log = String::from_utf8_lossy(&walked.stderr);
     assert!(
-        walked.status.success() && log.contains("disk check: size walk took "),
+        walked.status.success() && log.contains("disk check: size walk under the trim lease took "),
         "{walked:?}"
     );
 }

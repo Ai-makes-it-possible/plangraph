@@ -193,8 +193,10 @@ fn disk_test_writer_process() {
     ));
     let target = std::path::PathBuf::from(env::var("CARGO_TARGET_DIR").unwrap());
     fs::write(target.join(index), vec![0_u8; 4 * 1024 * 1024]).unwrap();
+    // The guard reads the stored size: keep it holding what every writer has written.
     loop {
-        thread::sleep(Duration::from_secs(1));
+        let _ = crate::cargo_size::record(&target);
+        thread::sleep(Duration::from_millis(100));
     }
 }
 

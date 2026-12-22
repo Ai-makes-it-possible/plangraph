@@ -1,4 +1,4 @@
-use super::disk_bridge_after;
+use super::{disk_bridge, disk_bridge_after};
 use crate::cargo_build_target::{Placement, BUILD_MOUNTS, PIN_ENV};
 
 #[test]
@@ -81,4 +81,92 @@ print(json.dumps(dict(runs=service.ps()['runs'], refusal=h.local_disk_refusal(ro
     } else {
         assert!(running.is_none());
     }
+}
+
+#[test]
+fn below_the_disk_floor_no_unmeasured_cache_refuses_before_the_cleanup() {
+    let result = disk_bridge(
+        r#"
+import json, sys
+from pathlib import Path
+from types import SimpleNamespace
+from plangraph.spawner import host_ready as h
+
+target = h.shared_cargo_target()
+target.mkdir()
+(target.with_name(target.name + '-pool') / 'slot-1').mkdir(parents=True)
+turns = []
+h.disk_free_gb = lambda path: 1
+h._cleanup_before_disk_refusal = lambda worktree, service: turns.append(1)
+service = SimpleNamespace(state=None, ps=lambda: {'runs': []})
+reason = h.local_disk_refusal(Path(sys.argv[1]) / 'checkout', service)
+print(json.dumps([len(turns), reason]))
+"#,
+    );
+    assert!(result[0].as_u64().unwrap() >= 1, "{result}");
+    assert!(
+        result[1].as_str().unwrap().starts_with("disk_low:"),
+        "{result}"
+    );
+}
+
+#[test]
+fn the_cap_binds_every_cache_once_the_cleanup_restores_the_floor() {
+    let measured = |root: &std::path::Path| {
+        for cache in ["target", "target-pool/slot-1"] {
+            let cache = root.join(cache);
+            std::fs::create_dir_all(&cache).unwrap();
+            std::fs::write(cache.join("artifact"), [b'x'; 4096]).unwrap();
+            crate::cargo_size::record(&cache).unwrap();
+        }
+    };
+    let result = disk_bridge_after(
+        measured,
+        "",
+        r#"
+import json, os, sys
+from pathlib import Path
+from types import SimpleNamespace
+from plangraph.spawner import host_ready as h
+
+root = Path(sys.argv[1])
+os.environ['PLANGRAPH_CARGO_TARGET_CAP_GB'] = '0.000001'
+free = [1]
+h.disk_free_gb = lambda path: free[0]
+h._cleanup_before_disk_refusal = lambda worktree, service: free.__setitem__(0, 100)
+service = SimpleNamespace(state=None, ps=lambda: {'runs': []})
+reason = h.local_disk_refusal(root / 'checkout', service)
+print(json.dumps([reason, (root / 'target').exists(), (root / 'target-pool/slot-1').exists()]))
+"#,
+    );
+    assert_eq!(result, serde_json::json!([null, false, false]));
+}
+
+#[test]
+fn the_monitor_continues_only_on_the_unmeasured_exit_code() {
+    let result = disk_bridge(
+        r#"
+import json, subprocess
+from plangraph.spawner import host_ready as h
+
+h.shared_cargo_target().mkdir()
+h.disk_free_gb = lambda path: 100
+real, failure = subprocess.run, []
+def run(command, **kwargs):
+    if 'cargo-size' in command:
+        raise failure[-1]
+    return real(command, **kwargs)
+subprocess.run = run
+failure.append(subprocess.CalledProcessError(75, ['pg-spawnd'], 'disk_low: any words'))
+unmeasured = h.running_disk_refusal('.')
+failure.append(subprocess.TimeoutExpired(['pg-spawnd', '/not measured yet'], 45))
+timed_out = h.running_disk_refusal('.')
+print(json.dumps([unmeasured, timed_out]))
+"#,
+    );
+    assert!(result[0].is_null(), "{result}");
+    assert!(
+        result[1].as_str().unwrap().starts_with("disk_low:"),
+        "{result}"
+    );
 }
