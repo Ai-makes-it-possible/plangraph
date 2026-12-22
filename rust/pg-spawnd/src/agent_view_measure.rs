@@ -17,13 +17,18 @@ use std::{
 
 /// What the whole measurement may take at most.
 const LIMIT: Duration = Duration::from_secs(3);
-/// How long the collector waits for the killed processes of a measurement to be gone.
-const SETTLE: Duration = Duration::from_millis(500);
 
 /// The time of one measurement: never more than a quarter of what the caller of the collection
 /// gives one computer.
 fn budget() -> Duration {
     LIMIT.min(super::agent_view_remote::time_limit() / 4)
+}
+
+/// Until when the collector reads a measurement of share `budget` started at `start`, and until
+/// when it waits for its session to end. The reading goes on past the measuring process's own
+/// end, and both waits stay within the share.
+fn collector_waits(start: Instant, budget: Duration) -> (Instant, Instant) {
+    (start + budget - budget / 12, start + budget)
 }
 
 /// The measuring process. It ends before `deadline`, milliseconds since the epoch, at which
@@ -111,13 +116,14 @@ fn lead_session(_: &mut Command) {}
 pub(super) struct Measurement {
     lines: mpsc::Receiver<String>,
     process: Option<Child>,
+    read_until: Instant,
     until: Instant,
 }
 
 /// Start measuring this computer in a process of its own.
 pub(super) fn start(state: &Path) -> Measurement {
     let budget = budget();
-    let until = Instant::now() + budget;
+    let (read_until, until) = collector_waits(Instant::now(), budget);
     let deadline = (SystemTime::now() + budget)
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -147,6 +153,7 @@ pub(super) fn start(state: &Path) -> Measurement {
     Measurement {
         lines,
         process,
+        read_until,
         until,
     }
 }
@@ -158,7 +165,7 @@ impl Measurement {
         let mut found = Map::new();
         while let Ok(line) = self
             .lines
-            .recv_timeout(self.until.saturating_duration_since(Instant::now()))
+            .recv_timeout(self.read_until.saturating_duration_since(Instant::now()))
         {
             if let Ok(Value::Object(section)) = serde_json::from_str(&line) {
                 found.extend(section);
@@ -176,8 +183,7 @@ impl Drop for Measurement {
         };
         // Not yet reaped, the child holds its number, which is also that of its session.
         #[cfg(target_os = "linux")]
-        let _ =
-            pg_worker_core::run::group_member::end_session(process.id(), Instant::now() + SETTLE);
+        let _ = pg_worker_core::run::group_member::end_session(process.id(), self.until);
         // A process stuck in a file system call cannot be waited for.
         let _ = process.kill();
         let _ = process.try_wait();
@@ -188,6 +194,18 @@ impl Drop for Measurement {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The wait for the end of the session is part of the share, not added to it.
+    #[test]
+    fn the_wait_for_the_session_to_end_stays_within_the_share() {
+        let start = Instant::now();
+        for budget in [LIMIT, Duration::from_millis(250)] {
+            let (read, end) = collector_waits(start, budget);
+            assert_eq!(end, start + budget);
+            // The measuring process ends by itself a sixth of the share before its end.
+            assert!(start + budget - budget / 6 < read && read < end);
+        }
+    }
 
     /// Every section works from the one reading of the registry and of `/proc`.
     #[test]

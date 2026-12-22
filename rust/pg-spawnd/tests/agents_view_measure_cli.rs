@@ -42,7 +42,7 @@ fn an_answer_is_dated_when_it_arrives() {
     let far = tempfile::tempdir().unwrap();
     computer(near.path(), "box-a", "");
     computer(far.path(), "far", "");
-    let search = ssh_to(near.path(), far.path(), 2);
+    let search = ssh_to(near.path(), far.path(), "sleep 2");
     let data = view(near.path(), &search, &["--json", "--write"]);
     let host = &data["hosts"][1];
     assert_eq!(host["readable"], true, "{data}");
@@ -182,16 +182,21 @@ fn the_collection_does_not_wait_for_the_measurement() {
     computer(far.path(), "far", "");
     let drive = drive(near.path(), "drive");
     mounted(near.path(), &[&drive]);
-    let search = ssh_to(near.path(), far.path(), 0);
-    // The mount check of this computer ends only once the other host is being asked.
-    let seen = near.path().join("saw-ssh");
+    // The mount check of this computer and the ssh call each leave a mark and then wait for the
+    // mark of the other: one that comes only after the other has ended is never seen.
+    let mark = |name: &str| near.path().join(name);
+    let search = ssh_to(
+        near.path(),
+        far.path(),
+        &await_mark(&mark("measuring-started"), &mark("ssh-saw-measurement")),
+    );
     program(
         near.path(),
         "mountpoint",
         &format!(
-            "until [ -e '{}' ]; do sleep 0.02; done\n: > '{}'",
-            near.path().join("ssh-started").display(),
-            seen.display()
+            ": > '{}'\n{}",
+            mark("measuring-started").display(),
+            await_mark(&mark("ssh-started"), &mark("measurement-saw-ssh"))
         ),
     );
     let mut run = command(near.path(), &search);
@@ -199,7 +204,9 @@ fn the_collection_does_not_wait_for_the_measurement() {
         .env("PLANGRAPH_WORKTREE_MOUNTS", &drive);
     let data = printed(run);
     assert_eq!(data["hosts"][1]["readable"], true, "{data}");
-    assert!(seen.exists(), "{data}");
+    for seen in ["ssh-saw-measurement", "measurement-saw-ssh"] {
+        assert!(mark(seen).exists(), "{seen}: {data}");
+    }
 }
 
 #[test]
@@ -218,7 +225,7 @@ fn a_measurement_takes_at_most_a_quarter_of_the_time_of_the_caller() {
         ),
     );
     mounted(near.path(), &[&near_drive, &far_drive]);
-    let search = ssh_to(near.path(), far.path(), 0);
+    let search = ssh_to(near.path(), far.path(), "");
     // A mount check that needs 1.5 of the caller's 6 seconds: a quarter leaves a measurement
     // 1.5 seconds and its programs 1, half would leave the programs 2.
     program(

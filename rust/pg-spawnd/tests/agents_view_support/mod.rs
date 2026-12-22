@@ -99,16 +99,17 @@ pub fn tenth(number: f64) -> f64 {
     (number * 10.0).round() / 10.0
 }
 
-/// A search path on which `ssh` runs the remote command line here, in `far`, after `delay`. Like
-/// ssh, it carries none of the caller's variables over. It leaves `ssh-started` below `near`.
-pub fn ssh_to(near: &Path, far: &Path, delay: u32) -> String {
+/// A search path on which `ssh` runs the remote command line here, in `far`, after the shell
+/// lines `first`. Like ssh, it carries none of the caller's variables over. It leaves
+/// `ssh-started` below `near`.
+pub fn ssh_to(near: &Path, far: &Path, first: &str) -> String {
     let bin = near.join("bin");
     fs::create_dir_all(&bin).unwrap();
     write_ready_script(
         &bin,
         "ssh",
         &format!(
-            "#!/bin/sh\n[ $# -gt 0 ] || exit 0\n: > '{1}'\nfor last; do :; done\nsleep {delay}\nexec env -i HOME='{0}' HOSTNAME=far PATH=\"$PATH\" \
+            "#!/bin/sh\n[ $# -gt 0 ] || exit 0\n: > '{1}'\nfor last; do :; done\n{first}\nexec env -i HOME='{0}' HOSTNAME=far PATH=\"$PATH\" \
              PLANGRAPH_SCRUB_WORDS='{0}/words.txt' /bin/sh -c \"$last\"\n",
             far.display(),
             near.join("ssh-started").display()
@@ -184,4 +185,14 @@ pub fn drive(home: &Path, name: &str) -> std::path::PathBuf {
     let drive = home.canonicalize().unwrap().join(name);
     fs::create_dir_all(drive.join("plangraph/worktrees")).unwrap();
     drive
+}
+
+/// Shell lines that wait some seconds at most for the file `mark`, and leave `seen` if it came.
+pub fn await_mark(mark: &Path, seen: &Path) -> String {
+    format!(
+        "n=0\nwhile [ ! -e '{0}' ] && [ $n -lt 200 ]; do sleep 0.02; n=$((n+1)); done\n\
+         [ -e '{0}' ] && : > '{1}'",
+        mark.display(),
+        seen.display()
+    )
 }

@@ -205,7 +205,7 @@ fn the_numbers_of_another_host_come_from_that_host() {
     let path = near.path();
     computer(path, "box-a", "writer_places = 1\n");
     computer(far.path(), "far", "writer_places = 3\n");
-    let search = ssh_to(path, far.path(), 0);
+    let search = ssh_to(path, far.path(), "");
     let data = view(path, &search, &["--json"]);
     let hosts = &data["hosts"];
     assert_eq!(hosts[0]["resources"]["places"]["allowed"], 1, "{data}");
