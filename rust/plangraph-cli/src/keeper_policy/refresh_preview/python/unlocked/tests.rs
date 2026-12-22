@@ -243,6 +243,11 @@ fn the_blob_of_a_decisions_read_gets_only_the_time_that_naming_its_commit_left()
     let took = started.elapsed();
     assert!(document.is_none());
     py.clear_exception();
+    let calls = keeper.calls();
+    assert!(
+        calls.iter().any(|call| call.starts_with("cat-file\t")),
+        "{calls:#?}"
+    );
     // With the time of before the second rev-parse the blob would end after 16 seconds.
     assert!(took < Duration::from_secs(14), "the read took {took:?}");
 }
@@ -372,6 +377,115 @@ fn a_commit_that_exists_only_after_the_fetch_is_verified_in_the_same_request() {
     assert_eq!(reply["verified"], true, "{reply}");
     let calls = keeper.calls();
     assert_eq!(fetches(&calls), 1, "{calls:#?}");
+    assert_eq!(keeper.under_lock(), Vec::<String>::new());
+}
+
+/// Make one checkout hold both the decisions log and the work of project `demo`, and let the
+/// git readers fetch it each time they miss.
+fn share_repository(keeper: &Keeper<'_>) -> std::path::PathBuf {
+    let py = keeper.py;
+    let decisions = keeper.root.path().join("decisions");
+    let git_adapter = keeper
+        .store
+        .method("_adapter", &[&py.text("git").unwrap()])
+        .unwrap();
+    let entry = py
+        .json(&json!({"path": decisions, "ref": "origin/main"}))
+        .unwrap();
+    // The adapter takes the ref of the first project that names the checkout.
+    for project in ["demo", "decisions"] {
+        git_adapter
+            .attr("_repos")
+            .unwrap()
+            .method("__setitem__", &[&py.text(project).unwrap(), &entry])
+            .unwrap();
+    }
+    // No cooldown, so that only the record keeps a repeat from fetching again.
+    git_adapter
+        .set("_fetch_interval", &py.int(0).unwrap())
+        .unwrap();
+    decisions
+}
+
+/// Commit an empty change for `demo:C` and push it, or only commit it.
+fn work_commit(checkout: &std::path::Path, subject: &str) -> String {
+    let message = format!("{subject}\n\nPlan-Item: demo:C");
+    git(checkout, &["commit", "--allow-empty", "-qm", &message]);
+    git(checkout, &["rev-parse", "HEAD"])
+}
+
+fn commit_op(sha: &str) -> Value {
+    json!({"op": "add_evidence", "key": "demo:C", "kind": "commit", "ref": {"sha": sha}})
+}
+
+fn decision_op() -> Value {
+    json!({"op": "add_evidence", "key": "demo:F", "kind": "decision", "ref": {"id": "D-1000"}})
+}
+
+#[test]
+fn a_later_fetch_drops_the_answer_of_a_reader_that_fetched_itself() {
+    let Some((py, shims)) =
+        interpreter("a_later_fetch_drops_the_answer_of_a_reader_that_fetched_itself")
+    else {
+        return;
+    };
+    let keeper = Keeper::start(&py, shims.clone());
+    keeper.ready();
+    let checkout = share_repository(&keeper);
+    let base = git(&checkout, &["rev-parse", "HEAD"]);
+    let commit = work_commit(&checkout, "work");
+    git(&checkout, &["push", "-q", "origin", "main"]);
+    // The checkout's tracking branch is behind, so the ancestry check has to fetch.
+    git(
+        &checkout,
+        &["update-ref", "refs/remotes/origin/main", &base],
+    );
+    let root = keeper.root.path();
+    git(root, &["clone", "-q", "decisions.git", "elsewhere"]);
+    let elsewhere = root.join("elsewhere");
+    git(&elsewhere, &["reset", "-q", "--hard", &base]);
+    work_commit(&elsewhere, "rewritten");
+    // Hold the decisions read before its fetch, after that check, and rewrite origin's main.
+    fs::write(shims.join("gate"), "rev-parse").unwrap();
+    let body = json!({"batch_ref": keeper.batch_ref(), "ops": [commit_op(&commit), decision_op()]});
+    let token = keeper.tokens["router"].clone();
+    let url = keeper.url.clone();
+    let (status, reply) = py.native(|| {
+        let batch = std::thread::spawn(move || post(&url, &token, "apply_ops", &body, None));
+        wait_for(Duration::from_secs(20), "the decisions read", || {
+            shims.join("waiting").exists()
+        });
+        git(&elsewhere, &["push", "-qf", "origin", "main"]);
+        fs::remove_file(shims.join("gate")).unwrap();
+        batch.join().unwrap()
+    });
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["results"][0]["verified"], false, "{reply}");
+    let detail = reply["results"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("not an ancestor"), "{reply}");
+    assert_eq!(reply["results"][1]["verified"], true, "{reply}");
+}
+
+#[test]
+fn seat_evidence_with_an_unknown_merge_repository_is_refused_as_before() {
+    let Some((py, shims)) =
+        interpreter("seat_evidence_with_an_unknown_merge_repository_is_refused_as_before")
+    else {
+        return;
+    };
+    let keeper = Keeper::unrecorded(&py, shims);
+    let mut item = fixture::item("W");
+    item["under"] = json!("demo:GOAL");
+    item["note"] = json!("Merge-Repo: nowhere");
+    keeper.run("create_items", "router", &[&py.json(&[item]).unwrap()]);
+    keeper.claim("l1", "demo:W");
+    let body = json!({"key": "demo:W", "kind": "claude-seat", "ref": {}});
+    let today = keeper.post("router", "add_evidence_router", &body);
+    assert_eq!(today.1["error"], "evidence_unverified", "{today:?}");
+    assert_eq!(today.1["msg"], "merge_repo_unknown: nowhere", "{today:?}");
+    crate::keeper_policy::refresh_preview::daemon::before_listening(&py).unwrap();
+    keeper.under_lock();
+    assert_eq!(keeper.post("router", "add_evidence_router", &body), today);
     assert_eq!(keeper.under_lock(), Vec::<String>::new());
 }
 

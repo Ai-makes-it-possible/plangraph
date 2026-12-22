@@ -7,6 +7,7 @@ use super::super::super::{
 use super::super::record::keywords;
 use super::super::READS;
 use super::fixture::{interpreter, Keeper};
+use super::share_repository;
 use serde_json::{json, Value};
 use std::{fs, sync::atomic::Ordering};
 
@@ -31,7 +32,8 @@ unsafe extern "C" fn broken(data: Raw, args: Raw, _: Raw) -> Raw {
 
 /// A verb that writes one row in a transaction, then reads with git `reads` times. The body may
 /// commit first (`commit`), open another transaction (`again`), fetch `fetch` outside the lock
-/// before the row, or make the read fail (`fail`). It rolls back as `Store._write` does.
+/// before the row, read with the two readers that always fetch (`readers`), or make the read
+/// fail (`fail`). It rolls back as `Store._write` does.
 unsafe extern "C" fn verb(data: Raw, args: Raw) -> Raw {
     invoke(data, args, |py, subprocess, args| {
         let conn = args
@@ -71,9 +73,27 @@ unsafe extern "C" fn verb(data: Raw, args: Raw) -> Raw {
         }
         let directory = body["fetch"].as_str().unwrap_or(".");
         let command = ["git", "-C", directory, "version"];
+        let readers = || {
+            let store = args.tuple_at(0)?.attr("server")?.attr("store")?;
+            let adapter = |name| store.method("_adapter", &[&py.text(name)?]);
+            let document = adapter("decisions")?.attr("_read_document")?;
+            if document.call_preserving_error(&[], || Ok(()))?.is_none() {
+                return Ok(None);
+            }
+            let listing = py
+                .module("plangraph.keeper.context_sources")?
+                .attr("plan_item_commits")?;
+            let key = py.text("demo:C")?;
+            let asked = [&adapter("git")?, &py.text("demo")?, &key];
+            listing.call_preserving_error(&asked, || Ok(()))
+        };
         let mut failed = None;
         for _ in 0..body["reads"].as_u64().unwrap_or(1) {
-            if read(&command)?.is_none() {
+            let answer = match body["readers"] == true {
+                true => readers()?,
+                false => read(&command)?,
+            };
+            if answer.is_none() {
                 failed = Some(py.raised()?);
                 break;
             }
@@ -93,7 +113,10 @@ unsafe extern "C" fn verb(data: Raw, args: Raw) -> Raw {
         match failed {
             Some(error) if body["fail"] == true => {
                 let name = error.attr("__class__")?.attr("__name__")?;
-                py.json(&json!({"failed": py.decode(&name)?})).map(Some)
+                let lock = args.tuple_at(0)?.attr("server")?.attr("lock")?;
+                let held = lock.method("_is_owned", &[])?.truth()?;
+                py.json(&json!({"failed": py.decode(&name)?, "held": held}))
+                    .map(Some)
             }
             Some(error) => {
                 py.raise(&error)?;
@@ -237,19 +260,46 @@ fn a_request_defers_as_many_reads_as_the_limit_and_no_more() {
 }
 
 #[test]
-fn a_request_whose_reads_take_longer_than_its_time_is_asked_to_retry() {
+fn reads_that_together_take_longer_than_the_request_has_are_asked_to_retry() {
+    let Some((py, shims)) = interpreter(
+        "handler::reads_that_together_take_longer_than_the_request_has_are_asked_to_retry",
+    ) else {
+        return;
+    };
+    let keeper = Keeper::configured_recorded(&py, shims.clone(), &json!({"claim_preflight_s": 8}));
+    keeper.ready();
+    replace_verb(&keeper);
+    fs::write(shims.join("delay-version"), "5").unwrap();
+    assert_eq!(keeper.post("system", "reap", &json!({})), read());
+    keeper.calls();
+    assert_eq!(keeper.post("system", "reap", &json!({"reads": 2})), busy());
+    assert_eq!(rows(&keeper), 1);
+    // The second process got only the time the first one left.
+    let calls = keeper.calls();
+    let slept = calls
+        .iter()
+        .filter(|call| *call == "slept\tversion")
+        .count();
+    assert_eq!(slept, 1, "{calls:#?}");
+}
+
+#[test]
+fn a_process_of_a_reader_ends_with_the_time_of_the_request() {
     let Some((py, shims)) =
-        interpreter("handler::a_request_whose_reads_take_longer_than_its_time_is_asked_to_retry")
+        interpreter("handler::a_process_of_a_reader_ends_with_the_time_of_the_request")
     else {
         return;
     };
-    let keeper = Keeper::configured_recorded(&py, shims.clone(), &json!({"claim_preflight_s": 4}));
+    let keeper = Keeper::configured_recorded(&py, shims.clone(), &json!({"claim_preflight_s": 6}));
     keeper.ready();
-    replace_verb(&keeper);
-    assert_eq!(keeper.post("system", "reap", &json!({})), read());
-    fs::write(shims.join("delay-version"), "5").unwrap();
-    assert_eq!(keeper.post("system", "reap", &json!({})), busy());
-    assert_eq!(rows(&keeper), 1);
+    // The decisions read may take 130 seconds of its own; the request has 6.
+    fs::write(shims.join("delay-fetch"), "9").unwrap();
+    keeper.calls();
+    let answer = keeper.post("router", "apply_ops", &keeper.close_batch());
+    assert_eq!(answer, busy());
+    let calls = keeper.calls();
+    assert!(super::fixture::fetches(&calls) > 0, "{calls:#?}");
+    assert!(!calls.contains(&"slept\tfetch".to_owned()), "{calls:#?}");
 }
 
 #[test]
@@ -269,6 +319,27 @@ fn a_fetch_outside_the_lock_is_not_run_again_by_a_repeat() {
     let calls = keeper.calls();
     assert_eq!(super::fixture::fetches(&calls), 1, "{calls:#?}");
     assert_eq!(calls.len(), 3, "{calls:#?}");
+}
+
+#[test]
+fn two_fetching_readers_of_one_repository_end() {
+    let Some((py, shims)) = interpreter("handler::two_fetching_readers_of_one_repository_end")
+    else {
+        return;
+    };
+    let keeper = Keeper::start(&py, shims);
+    keeper.ready();
+    share_repository(&keeper);
+    replace_verb(&keeper);
+    // Each fetch drops the other reader's answer; only the record ends this.
+    READS.store(10, Ordering::Relaxed);
+    keeper.calls();
+    assert_eq!(
+        keeper.post("system", "reap", &json!({"readers": true})),
+        read()
+    );
+    let calls = keeper.calls();
+    assert_eq!(super::fixture::fetches(&calls), 2, "{calls:#?}");
 }
 
 #[test]
@@ -308,7 +379,7 @@ fn a_read_that_fails_after_a_commit_reaches_the_verb_and_the_lock_is_taken_back(
     replace_verb(&keeper);
     let body = json!({"commit": true, "fail": true});
     let answer = keeper.post("system", "reap", &body);
-    assert_eq!(answer, (200, json!({"failed": "OSError"})));
+    assert_eq!(answer, (200, json!({"failed": "OSError", "held": true})));
     assert_eq!(rows(&keeper), 1);
 }
 

@@ -1,7 +1,7 @@
 //! The deferred calls of one write request and the answers the verb gets when it repeats.
 //! An answer goes only to the identical call, once per attempt, except that the protected
 //! decisions reader reads its document once for the request. A fetch that runs drops the older
-//! answers of its repository; the answer of a call that fetched stays, so no call fetches twice.
+//! answers of its repository; that the fetch has run stays, so no call fetches twice.
 //! Recorded are the calls that had to leave the lock, and fetches and fetching readers made
 //! outside it. Every Python object a request keeps lives in its own dict and list.
 mod callbacks;
@@ -15,6 +15,7 @@ use std::{
     path::{Path, PathBuf},
     ptr,
     sync::Mutex,
+    time::Instant,
 };
 
 pub(super) const fn keywords(
@@ -47,13 +48,6 @@ pub(super) struct Call {
     label: String,
 }
 
-/// A recorded answer: its key, the repository it was read from, and whether its call fetched.
-struct Answer {
-    key: String,
-    repository: Option<PathBuf>,
-    fetched: bool,
-}
-
 #[derive(Default)]
 pub(super) struct Request {
     /// How often this attempt has made each call under the lock.
@@ -65,9 +59,13 @@ pub(super) struct Request {
     /// This attempt committed; repeating it would lose what it reported.
     pub(super) committed: bool,
     pub(super) expected: Option<Vec<(String, Value)>>,
-    answers: Vec<Answer>,
-    /// How many fetches have run for this request.
-    fetches: usize,
+    /// The key of each answer a fetch can make old, and the repository it was read from, where
+    /// that is known. A fetch is not one of them.
+    answers: Vec<(String, Option<PathBuf>)>,
+    /// The key of the reader being run: its fetches are recorded under it.
+    reading: Option<String>,
+    /// When the processes of the deferred read being run must have ended.
+    pub(super) deadline: Option<Instant>,
 }
 
 impl Request {
@@ -79,12 +77,11 @@ impl Request {
 
     /// Note a fetch of `repository`; returns the keys of the answers it makes old.
     fn fetch(&mut self, repository: &Path) -> Vec<String> {
-        self.fetches += 1;
         let mut old = Vec::new();
-        self.answers.retain(|answer| {
-            let stays = answer.fetched || answer.repository.as_deref() != Some(repository);
+        self.answers.retain(|(key, source)| {
+            let stays = source.as_deref().is_some_and(|source| source != repository);
             if !stays {
-                old.push(answer.key.clone());
+                old.push(key.clone());
             }
             stays
         });
@@ -183,6 +180,86 @@ fn forget(py: &Python, context: &Context<'_>, repository: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Record how the call `key` ended.
+fn keep(
+    py: &Python,
+    context: &Context<'_>,
+    key: &str,
+    raised: bool,
+    value: &Object<'_>,
+) -> Result<()> {
+    let outcome = py.arguments(&[&py.int(raised.into())?, value])?;
+    context
+        .outcomes
+        .method("__setitem__", &[&py.text(key)?, &outcome])?;
+    Ok(())
+}
+
+/// Start a process. Within a deferred read it gets no more time than the request has left, and
+/// none is started once that is spent.
+fn bounded<'py>(
+    py: &'py Python,
+    id: i64,
+    function: &Object<'py>,
+    args: &Object<'py>,
+    kwargs: Raw,
+) -> Result<Option<Object<'py>>> {
+    let deadline = REQUESTS.with(id.abs(), |request| request.deadline);
+    let Some(deadline) = deadline.flatten() else {
+        return function.forward_keywords(args, kwargs);
+    };
+    let left = deadline
+        .saturating_duration_since(Instant::now())
+        .as_secs_f64();
+    if left <= 0.0 {
+        let kind = py.module("subprocess")?.attr("TimeoutExpired")?;
+        let error = kind.call(&[&args.tuple_at(0)?, &py.int(0)?], &[])?;
+        py.raise(&error)?;
+        return Ok(None);
+    }
+    let builtins = py.module("builtins")?;
+    let keywords = py.dict()?;
+    if !kwargs.is_null() {
+        unsafe { (py.0.incref)(kwargs) };
+        let given = py.object(kwargs, "keyword arguments")?;
+        keywords.method("update", &[&given])?;
+    }
+    let name = py.text("timeout")?;
+    let given = keywords.method("get", &[&name])?;
+    let mut time = py.json(&left)?;
+    if given.value != builtins.attr("None")?.value {
+        time = builtins.method("min", &[&given, &time])?;
+    }
+    keywords.method("__setitem__", &[&name, &time])?;
+    function.forward_keywords(args, keywords.value)
+}
+
+/// A fetch of the reader being run: run it once for the request and note it, or end as it did.
+fn fetch_once<'py>(
+    py: &'py Python,
+    context: &Context<'py>,
+    identity: &str,
+    repository: &Path,
+    start: impl FnOnce() -> Result<Option<Object<'py>>>,
+) -> Result<Option<Object<'py>>> {
+    let reading = REQUESTS.with(context.id.abs(), |request| request.reading.clone());
+    let key = format!("fetch {} {identity}", reading.flatten().unwrap_or_default());
+    if let Some(recorded) = replay(py, context, RUN, &key)? {
+        return Ok(recorded);
+    }
+    let (raised, value) = match start()? {
+        Some(value) => (false, value),
+        None => (true, py.raised()?),
+    };
+    forget(py, context, repository)?;
+    keep(py, context, &key, raised, &value)?;
+    if raised {
+        py.raise(&value)?;
+        return Ok(None);
+    }
+    Ok(Some(value))
+}
+
 /// Run a call, outside the request lock, and record what it did.
 pub(super) fn perform<'py>(
     py: &'py Python,
@@ -193,19 +270,25 @@ pub(super) fn perform<'py>(
     args: &Object<'py>,
     kwargs: Raw,
 ) -> Result<()> {
-    let ran = |request: &mut Request| request.fetches;
-    let before = REQUESTS.with(context.id, ran).unwrap_or_default();
     let (repository, fetch) = keys::reads(py, &call.label, args, kwargs)?;
     // What a reader starts belongs to it: the sign of the id says so.
     let variable = shared.tuple_at(0)?;
     let inside = (call.label != RUN)
-        .then(|| py.enter(&variable, -context.id, &context.outcomes, &context.pending))
+        .then(|| {
+            REQUESTS.with(context.id, |request| {
+                request.reading = Some(call.key.clone())
+            });
+            py.enter(&variable, -context.id, &context.outcomes, &context.pending)
+        })
         .transpose()?;
     // A fetching git reader fetches at most once per cooldown: one that meets another request's
     // fetch waits for it, as it did when the request lock ordered them.
-    let gate = (call.label == GIT || call.label == PLAN)
-        .then(|| {
-            let named = keys::named(py, &call.label, args)?;
+    let named = match call.label == GIT || call.label == PLAN {
+        true => keys::named(py, &call.label, args)?,
+        false => None,
+    };
+    let gate = named
+        .map(|named| {
             let repository = py.module("builtins")?.method("str", &[&named])?;
             let fresh = py.module("threading")?.method("Lock", &[])?;
             let gate = shared
@@ -215,12 +298,14 @@ pub(super) fn perform<'py>(
             Ok::<_, String>(gate)
         })
         .transpose()?;
-    let outcome = function
-        .forward_keywords(args, kwargs)
-        .and_then(|value| match value {
-            Some(value) => Ok((false, value)),
-            None => Ok((true, py.raised()?)),
-        });
+    let started = match call.label == RUN {
+        true => bounded(py, context.id, function, args, kwargs),
+        false => function.forward_keywords(args, kwargs),
+    };
+    let outcome = started.and_then(|value| match value {
+        Some(value) => Ok((false, value)),
+        None => Ok((true, py.raised()?)),
+    });
     if let Some(gate) = gate {
         gate.method("release", &[])?;
     }
@@ -231,18 +316,13 @@ pub(super) fn perform<'py>(
     if let Some(repository) = repository.as_deref().filter(|_| fetch) {
         forget(py, context, repository)?;
     }
-    let outcome = py.arguments(&[&py.int(raised.into())?, &value])?;
-    context
-        .outcomes
-        .method("__setitem__", &[&py.text(&call.key)?, &outcome])?;
-    REQUESTS.with(context.id, |request| {
-        let fetched = request.fetches > before;
-        request.answers.push(Answer {
-            key: call.key.clone(),
-            repository,
-            fetched,
+    keep(py, context, &call.key, raised, &value)?;
+    // A fetch says only that it ran, and an HTTP read is of no repository: both stay.
+    if !fetch && !matches!(call.label.as_str(), "forgejo" | "semaphore") {
+        REQUESTS.with(context.id, |request| {
+            request.answers.push((call.key.clone(), repository));
         });
-    });
+    }
     Ok(())
 }
 

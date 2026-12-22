@@ -43,23 +43,52 @@ fn repository(directory: &Path) -> PathBuf {
     directory
 }
 
-/// The repository a git reader was asked about.
-pub(super) fn named<'py>(py: &'py Python, label: &str, args: &Object<'py>) -> Result<Object<'py>> {
+/// A lookup whose refusal is the reader's own to raise: `None`, with nothing left pending.
+fn quietly<'py>(
+    py: &'py Python,
+    function: &Object<'py>,
+    args: &[&Object<'py>],
+) -> Result<Option<Object<'py>>> {
+    let value = function.call_preserving_error(args, || Ok(()))?;
+    if value.is_none() {
+        py.clear_exception();
+    }
+    Ok(value)
+}
+
+/// The repository a git reader was asked about, where it can be told.
+pub(super) fn named<'py>(
+    py: &'py Python,
+    label: &str,
+    args: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
     let asked = args.tuple_at(1)?;
-    match label {
+    let path = match label {
         // The project's checkout, resolved as the function itself does.
-        PLAN => py
-            .module("plangraph.keeper.context_sources")?
-            .method("_repo_ref", &[&args.tuple_at(0)?, &asked])?
-            .tuple_at(0),
+        PLAN => {
+            let resolve = py.module("plangraph.keeper.context_sources")?;
+            let resolve = resolve.attr("_repo_ref")?;
+            match quietly(py, &resolve, &[&args.tuple_at(0)?, &asked])? {
+                Some(found) => Some(found.tuple_at(0)?),
+                None => None,
+            }
+        }
         FAMILIES => {
             let store = args.tuple_at(0)?;
-            let project = store.method("_merge_project", &[&asked])?;
-            let git = store.method("_adapter", &[&py.text("git")?])?;
-            git.method("repo_path", &[&project])
+            match quietly(py, &store.attr("_merge_project")?, &[&asked])? {
+                Some(project) => {
+                    let git = store.method("_adapter", &[&py.text("git")?])?;
+                    quietly(py, &git.attr("repo_path")?, &[&project])?
+                }
+                None => None,
+            }
         }
-        _ => Ok(asked),
-    }
+        _ => Some(asked),
+    };
+    Ok(match path {
+        Some(path) if path.truth()? => Some(path),
+        _ => None,
+    })
 }
 
 /// The repository a call reads, if it reads one, and whether the call itself is a fetch.
@@ -81,7 +110,10 @@ pub(super) fn reads<'py>(
         if matches!(label, "forgejo" | "semaphore") {
             return Ok((None, false));
         }
-        let named = PathBuf::from(text(&named(py, label, args)?)?);
+        let Some(named) = named(py, label, args)? else {
+            return Ok((None, false));
+        };
+        let named = PathBuf::from(text(&named)?);
         return Ok((Some(repository(&named)), false));
     }
     let named = |name: &str| -> Result<Option<String>> {
@@ -94,12 +126,15 @@ pub(super) fn reads<'py>(
         value.truth()?.then(|| text(&value)).transpose()
     };
     let command = words(args)?;
-    if refreshes(&command) {
+    // These helpers work on the repository their input names, not on their folder's.
+    let checks = matches!(&command[..], [.., policy, verb]
+        if policy == "keeper-policy" && verb == "local-check");
+    if checks || refreshes(&command) {
         let request: Value = named("input")?
             .and_then(|input| serde_json::from_str(&input).ok())
             .unwrap_or_default();
         let named = request["repo"].as_str().map(Path::new);
-        return Ok((named.map(repository), true));
+        return Ok((named.map(repository), !checks));
     }
     let mut directory = PathBuf::from(named("cwd")?.unwrap_or_else(|| ".".into()));
     let mut fetch = false;
@@ -236,6 +271,27 @@ mod tests {
         }
         let bare = root.path().join("bare.git").canonicalize().unwrap();
         assert_eq!(repository(&bare), bare);
+    }
+
+    #[test]
+    fn a_local_check_reads_the_repository_its_input_names() {
+        let Some(py) = interpreter_for(
+            module_path!(),
+            "a_local_check_reads_the_repository_its_input_names",
+        ) else {
+            return;
+        };
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q", "-b", "main"]);
+        let command = ["plangraph", "keeper-policy", "local-check"];
+        let args = py.arguments(&[&py.json(&command).unwrap()]).unwrap();
+        let input = json!({"repo": root.path()}).to_string();
+        let kwargs = py.json(&json!({"input": input})).unwrap();
+        let shared = root.path().join(".git").canonicalize().unwrap();
+        assert_eq!(
+            reads(&py, RUN, &args, kwargs.value).unwrap(),
+            (Some(shared), false)
+        );
     }
 
     #[test]

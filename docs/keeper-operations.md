@@ -43,7 +43,9 @@ Within one request:
   writers of an item's landed commits, a Forgejo read and a semaphore read each
   count as one call.
 - A fetch that runs drops the older answers read from its repository, worktrees
-  included, and they are read again. The answer of a call that fetched stays.
+  included, and they are read again, those of a reader that fetched too. Only the
+  fetch itself is kept and is not run again. An answer whose repository cannot be
+  told is dropped by every fetch.
 - The decisions reader reads its document once for the request, itself, within
   `go_row_read_timeout_s`, at the commit `origin/main` names after its own
   fetch. The text carries that ref and commit.
@@ -57,7 +59,10 @@ Within one request:
   whose deferred reads together take longer than `claim_preflight_s` (default 30
   seconds), is answered `conflict: keeper database is busy` and commits nothing.
   Sending a request that needs as much again gets the same answer: split it (a
-  close batch of many items, for one) or raise `claim_preflight_s`.
+  close batch of many items, for one) or raise `claim_preflight_s`. A process a
+  deferred read starts gets at most the time that is left.
+- `claim_preflight_s` (30 s) is shorter than `go_row_read_timeout_s` (130 s), so
+  a decisions read longer than the former is answered busy.
 - A read after the request committed gives the lock back where it stands; inside
   a transaction opened since, it is answered busy.
 - A database lost during a repeat is answered 503 and stops the daemon, as

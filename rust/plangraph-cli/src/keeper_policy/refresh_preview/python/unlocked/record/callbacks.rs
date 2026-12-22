@@ -1,7 +1,7 @@
 //! `subprocess.run` and the recorded readers as the Keeper calls them.
 use super::super::super::{batch::invoke, Object, Python, Raw, Result};
 use super::keys::{identity, reads, words};
-use super::{answer, forget, DECISIONS, GIT, RUN};
+use super::{answer, bounded, fetch_once, DECISIONS, GIT, RUN};
 use std::ptr;
 
 /// Borrow the keyword dictionary of a callback, if it got one.
@@ -21,7 +21,7 @@ fn raw(kwargs: Option<&Object<'_>>) -> Raw {
 /// keywords with the time that is left, and that commit; `None` for every other command.
 fn pin<'py>(
     py: &'py Python,
-    function: &Object<'py>,
+    start: &impl Fn(&Object<'py>, Raw) -> Result<Option<Object<'py>>>,
     args: &Object<'py>,
     kwargs: Option<&Object<'py>>,
 ) -> Result<Option<Option<Pinned<'py>>>> {
@@ -42,7 +42,7 @@ fn pin<'py>(
         "origin/main^{commit}",
     ];
     let name = py.arguments(&[&py.json(&name)?])?;
-    let Some(named) = function.forward_keywords(&name, raw(kwargs))? else {
+    let Some(named) = start(&name, raw(kwargs))? else {
         return Ok(Some(None));
     };
     let text = named.attr("stdout")?.method("decode", &[])?;
@@ -76,36 +76,35 @@ pub(in super::super) unsafe extern "C" fn run(data: Raw, args: Raw, kwargs: Raw)
         let shared = data.tuple_at(0)?;
         let function = data.tuple_at(1)?;
         let kwargs = borrowed(py, kwargs)?;
+        let context = py.context(&shared.tuple_at(0)?)?;
+        let id = context.as_ref().map_or(0, |context| context.id);
+        let start = |args: &_, kwargs| bounded(py, id, &function, args, kwargs);
         let none = py.module("builtins")?.attr("None")?;
         let commits = shared.tuple_at(2)?.method("get", &[])?;
         if commits.value != none.value {
             // Inside the decisions reader: it reads the blob of the commit it reports.
-            match pin(py, &function, &args, kwargs.as_ref())? {
+            match pin(py, &start, &args, kwargs.as_ref())? {
                 Some(Some((pinned, keywords, commit))) => {
                     commits.method("append", &[&commit])?;
-                    return function.forward_keywords(&pinned, keywords.value);
+                    return start(&pinned, keywords.value);
                 }
                 // Naming the commit failed, and that exception is the read's.
                 Some(None) => return Ok(None),
                 None => {}
             }
         }
-        let direct = || function.forward_keywords(&args, raw(kwargs.as_ref()));
-        let Some(context) = py.context(&shared.tuple_at(0)?)? else {
+        let direct = || start(&args, raw(kwargs.as_ref()));
+        let Some(context) = context else {
             return direct();
         };
         let (repository, fetch) = reads(py, RUN, &args, raw(kwargs.as_ref()))?;
         // Inside a reader a process belongs to that read; only its fetch is noted.
         if context.id < 0 {
-            let value = direct()?;
             let Some(repository) = repository.filter(|_| fetch) else {
-                return Ok(value);
+                return direct();
             };
-            let note = || forget(py, &context, &repository);
-            return match value {
-                Some(value) => note().map(|()| Some(value)),
-                None => py.preserve_error(note),
-            };
+            let identity = identity(py, RUN, &args, kwargs.as_ref())?;
+            return fetch_once(py, &context, &identity, &repository, direct);
         }
         if !fetch && !py.holds()? {
             return direct();

@@ -333,8 +333,10 @@ unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
                     } else {
                         std::ptr::null_mut()
                     };
+                    let left = budget.saturating_sub(spent);
                     py.with(&py.unlocked()?, |_| {
                         let started = Instant::now();
+                        REQUESTS.with(id, |request| request.deadline = Some(started + left));
                         let performed = record::perform(
                             py,
                             &shared,
@@ -344,10 +346,11 @@ unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
                             &arguments,
                             named,
                         );
+                        REQUESTS.with(id, |request| request.deadline = None);
                         spent += started.elapsed();
                         performed
                     })?;
-                    if spent > budget {
+                    if spent >= budget {
                         return retry(attempt, spent);
                     }
                 }

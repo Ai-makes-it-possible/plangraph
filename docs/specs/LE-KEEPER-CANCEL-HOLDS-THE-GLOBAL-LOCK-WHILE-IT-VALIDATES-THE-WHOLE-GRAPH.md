@@ -82,12 +82,12 @@ One uncached read of all items takes 224 ms and one `views.validate` 83 ms. That
 - The daemon installs `keeper_policy/refresh_preview/python/unlocked.rs` before `daemon.run` starts the listener. It replaces `subprocess.run` (the one place the Keeper starts git, gh and helper processes), `DecisionsAdapter._read_document`, the Forgejo and semaphore clients and the git adapter's `commit_exists`, `is_ancestor`, `merge_commit_of`, `trailers` and `writer_trailers`, `context_sources.plan_item_commits` and `Store._landed_writer_families` (adapter reads only).
 - Inside `KeeperHandler._request_write` a call that would start under the request lock raises a `BaseException` that unwinds the whole verb (an open transaction rolls back), runs with the lock free, and the verb runs again. An attempt that unwound is discarded and cannot commit, even if a native layer rewrote or swallowed the signal. All checks therefore run in one hold, on the current database state; only external facts come from before it. Of the calls the verb already makes outside the lock only fetches, the decisions reader and the fetching git readers are recorded.
 - A recorded answer goes to the identical call only, once per repeat: program or reader, arguments, folder, environment, input and Python call stack, without the time limit. Nothing classifies refs or refspecs, and no fetch marks anything as fresh.
-- A fetch that runs drops every older answer read from its repository (the common git directory), so it is read again; the answer of a call that fetched stays, which ends the repeats (attended-impl-1138).
+- A fetch that runs drops every older answer read from its repository (the common git directory), so it is read again, also the answer of a reader that fetched itself. That the fetch has run stays and it is not run again, which ends the repeats (attended-impl-1143). A repository that cannot be told never raises: the reader runs, raises its own refusal, and every fetch drops its answer. The `local-check` helper's repository is the one its input names.
 - The one exception (attended-impl-1126, priority 1: the log is read once per request): the protected decisions reader does one own read per request, within its own `go_row_read_timeout_s`, at the commit `origin/main` names after its fetch; the document carries that ref and commit. No other helper's answer reaches it.
 - The git adapter's fetch cooldown is not read or written. `commit_exists`, `is_ancestor` and `plan_item_commits` of one repository take turns, so one that meets another request's fetch waits for it.
 - `phase_finish` stays in one hold, and the Temporal signal is not touched.
 - After a repeat, `Store._run` refuses `conflict: <key> changed under the transaction` when a key of the request no longer has the epoch and state it had at the first attempt. Claims keep their own comparison and refusal texts. A failed fetch is recorded like any outcome, so its refusal code and text are unchanged.
-- A request that needs more than 1024 deferred reads, or whose deferred reads take longer together than `claim_preflight_s`, is answered `conflict: keeper database is busy`; no read runs under the lock. A read after the request committed gives the lock back where it stands, and inside a transaction opened since it is answered busy. A lost database keeps its `ConnectionLost`: 503 and `server.fail()`. The frozen automatic close re-reads the default tip inside each item's transaction, as before.
+- A request that needs more than 1024 deferred reads, or whose deferred reads take longer together than `claim_preflight_s`, is answered `conflict: keeper database is busy`; a process of a deferred read gets at most the time that is left; no read runs under the lock. A read after the request committed gives the lock back where it stands, and inside a transaction opened since it is answered busy. A lost database keeps its `ConnectionLost`: 503 and `server.fail()`. The frozen automatic close re-reads the default tip inside each item's transaction, as before.
 
 ### Tests
 
@@ -105,7 +105,11 @@ One uncached read of all items takes 224 ms and one `views.validate` 83 ms. That
 | `a_commit_that_exists_only_after_the_fetch_is_verified_in_the_same_request` | no stale miss survives the fetch |
 | `a_fetch_another_request_has_on_its_way_does_not_leave_a_commit_unverified` | the cooldown does not decide a concurrent request |
 | `handler::a_request_defers_as_many_reads_as_the_limit_and_no_more` | both sides of the read limit; an unwound write is discarded |
-| `handler::a_request_whose_reads_take_longer_than_its_time_is_asked_to_retry` | the time budget |
+| `handler::reads_that_together_take_longer_than_the_request_has_are_asked_to_retry` | one time budget for all reads |
+| `handler::a_process_of_a_reader_ends_with_the_time_of_the_request` | no process outlives the budget |
+| `a_later_fetch_drops_the_answer_of_a_reader_that_fetched_itself` | a reader's own fetch does not protect its answer |
+| `handler::two_fetching_readers_of_one_repository_end` | the recorded fetch ends the repeats |
+| `seat_evidence_with_an_unknown_merge_repository_is_refused_as_before` | the typed refusal reaches the caller |
 | `a_verdict_over_a_merge_of_many_commits_succeeds_in_one_request` | 65 and 200 commits |
 | `a_fetch_that_rewrites_the_branch_drops_the_answers_read_before_it` | no answer from before the fetch decides |
 | `handler::a_fetch_outside_the_lock_is_not_run_again_by_a_repeat` | repeats end |

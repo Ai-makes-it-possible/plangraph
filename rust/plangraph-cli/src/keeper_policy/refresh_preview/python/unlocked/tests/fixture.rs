@@ -94,9 +94,24 @@ impl Drop for Schema<'_> {
                 &[&dsn],
                 &[("autocommit", &yes), ("connect_timeout", &py.int(10)?)],
             )?;
-            conn.method("execute", &[&py.text("SET lock_timeout = '10s'")?])?;
-            let drop = py.text(&format!("DROP SCHEMA \"{}\" CASCADE", self.name))?;
-            conn.method("execute", &[&drop])?;
+            let drop = py.text(&format!(
+                "SET lock_timeout = '10s'; DROP SCHEMA \"{}\" CASCADE",
+                self.name
+            ))?;
+            // A host that went away answers nothing, so the client bounds the wait itself.
+            let thread = py.module("threading")?.attr("Thread")?.call(
+                &[],
+                &[
+                    ("target", &conn.attr("execute")?),
+                    ("args", &py.arguments(&[&drop])?),
+                    ("daemon", &yes),
+                ],
+            )?;
+            thread.method("start", &[])?;
+            thread.method("join", &[&py.int(20)?])?;
+            if thread.method("is_alive", &[])?.truth()? {
+                return Err("the teardown did not answer".into());
+            }
             conn.method("close", &[])?;
             Ok::<_, String>(())
         })();
@@ -131,8 +146,7 @@ pub(super) fn config(dir: &Path, extra: &Value) -> (PathBuf, String) {
 impl<'py> Keeper<'py> {
     /// Start the server as the daemon does: the recorder first, then the listener.
     pub(super) fn start(py: &'py Python, shims: PathBuf) -> Self {
-        crate::keeper_policy::refresh_preview::daemon::before_listening(py).unwrap();
-        Self::unrecorded(py, shims)
+        Self::configured_recorded(py, shims, &json!({}))
     }
 
     /// Start a server without the daemon's replacements.
