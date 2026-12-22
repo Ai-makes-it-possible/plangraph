@@ -1,3 +1,4 @@
+use super::test_support::git;
 use super::*;
 use crate::keeper_policy::refresh_preview::writer_tests;
 
@@ -340,16 +341,6 @@ fn constant_mock<'py>(py: &'py Python, value: &Object<'py>) -> Object<'py> {
         .unwrap()
         .call(&[], &[("return_value", value)])
         .unwrap()
-}
-
-/// Run fixture Git without inheriting the host repository.
-fn git(path: &Path, args: &[&str]) -> String {
-    let output = pg_worker_core::git_test_support::command(path)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// Add a fixture landing to the default history.

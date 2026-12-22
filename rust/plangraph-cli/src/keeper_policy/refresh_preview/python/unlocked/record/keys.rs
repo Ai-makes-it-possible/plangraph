@@ -1,122 +1,35 @@
-//! What a process does to a repository, and what makes two calls of one request the same call.
+//! What makes two deferred calls of one request the identical call.
 use super::super::super::{Object, Python, Result};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
-/// A process as the recorder treats it.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Kind {
-    /// Changes a repository outside the Keeper: it stays where it is, under the lock.
-    Push,
-    /// `main` marks a fetch of `origin main` alone, which a request makes once per repository.
-    Fetch {
-        repository: String,
-        main: bool,
-    },
-    /// A git read, forgotten when a later fetch of its repository succeeds. `fixed` marks one
-    /// that names only object ids, whose answer a repeat cannot change.
-    Read {
-        repository: String,
-        fixed: bool,
-    },
-    Other,
+/// Every Python frame that leads to this call, by code object and instruction.
+fn call_site(py: &Python) -> Result<String> {
+    let builtins = py.module("builtins")?;
+    let none = builtins.attr("None")?;
+    let id = builtins.attr("id")?;
+    let mut frame = py.module("sys")?.method("_getframe", &[])?;
+    let mut site = String::new();
+    while frame.value != none.value {
+        let code = id.call(&[&frame.attr("f_code")?], &[])?;
+        let at = py.arguments(&[&code, &frame.attr("f_lasti")?])?;
+        site.push_str(&py.decode(&builtins.method("repr", &[&at])?)?);
+        frame = frame.attr("f_back")?;
+    }
+    Ok(site)
 }
 
-const MAIN: &str = "+refs/heads/main:refs/remotes/origin/main";
-
-pub(super) fn canonical(repository: &str) -> String {
-    std::fs::canonicalize(repository).map_or_else(
-        |_| repository.to_owned(),
-        |path| path.to_string_lossy().into_owned(),
-    )
-}
-
-/// Classify a command from its arguments, working directory and standard input.
-pub(super) fn classify(command: &Value, cwd: Option<&str>, input: Option<&str>) -> Kind {
-    let Some(parts) = command
-        .as_array()
-        .and_then(|parts| parts.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
-    else {
-        return Kind::Other;
-    };
-    // The merged-default-ref helper fetches the repository and branch named on its input.
-    if parts.ends_with(&["keeper-policy", "refresh-merged-default-ref"]) {
-        let request: Value = input
-            .and_then(|input| serde_json::from_str(input).ok())
-            .unwrap_or_default();
-        return match request["repo"].as_str() {
-            Some(repository) => Kind::Fetch {
-                repository: canonical(repository),
-                main: request["reference"] == "origin/main",
-            },
-            None => Kind::Other,
-        };
-    }
-    let Some((program, mut rest)) = parts.split_first() else {
-        return Kind::Other;
-    };
-    if std::path::Path::new(program).file_name() != Some("git".as_ref()) {
-        return Kind::Other;
-    }
-    let mut directory = cwd;
-    while let Some((option, tail)) = rest
-        .split_first()
-        .filter(|(first, _)| first.starts_with('-'))
-    {
-        rest = tail;
-        if matches!(*option, "-C" | "-c") {
-            if let Some((value, tail)) = rest.split_first() {
-                if *option == "-C" {
-                    directory = Some(value);
-                }
-                rest = tail;
-            }
-        }
-    }
-    match (rest.split_first(), directory.map(canonical)) {
-        (Some((&"push", _)), _) => Kind::Push,
-        (Some((&"fetch", arguments)), Some(repository)) => Kind::Fetch {
-            repository,
-            main: matches!(
-                arguments,
-                ["origin", "main"] | ["origin", MAIN] | ["--quiet", "--", "origin", MAIN]
-            ),
-        },
-        (Some((_, arguments)), Some(repository)) => Kind::Read {
-            repository,
-            fixed: names_objects(arguments),
-        },
-        _ => Kind::Other,
-    }
-}
-
-/// Whether every revision a git read names is an object id.
-fn names_objects(arguments: &[&str]) -> bool {
-    let named: Vec<&str> = match arguments.iter().position(|a| *a == "--end-of-options") {
-        Some(end) => arguments[end + 1..].to_vec(),
-        None => arguments
-            .iter()
-            .copied()
-            .filter(|argument| !argument.starts_with('-'))
-            .collect(),
-    };
-    !named.is_empty()
-        && named.iter().all(|name| {
-            name.split("..").all(|end| {
-                let id = end.trim_start_matches('.').split([':', '^']).next();
-                id.is_some_and(|id| {
-                    (7..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_hexdigit())
-                })
-            })
-        })
-}
-
-/// What makes two processes the same: everything but the time they were given.
-pub(super) fn process_key<'py>(
+/// The digest of the reader, its call site, its arguments, folder, environment and input.
+/// Only the time it was given is left out.
+pub(super) fn identity<'py>(
     py: &'py Python,
+    label: &str,
     args: &Object<'py>,
     kwargs: Option<&Object<'py>>,
 ) -> Result<String> {
     let builtins = py.module("builtins")?;
+    let repr =
+        |value: &Object<'py>| -> Result<String> { py.decode(&builtins.method("repr", &[value])?) };
     let named = match kwargs {
         Some(kwargs) => builtins.method("dict", &[kwargs])?,
         None => py.dict()?,
@@ -124,7 +37,7 @@ pub(super) fn process_key<'py>(
     let none = builtins.attr("None")?;
     named.method("pop", &[&py.text("timeout")?, &none])?;
     let input = named.method("pop", &[&py.text("input")?, &none])?;
-    let mut fed = py.decode(&builtins.method("repr", &[&input])?)?;
+    let mut fed = repr(&input)?;
     if input.value != none.value {
         // The ref-refresh helper passes its remaining time inside the request text.
         let request = builtins.method("str", &[&input])?;
@@ -135,78 +48,136 @@ pub(super) fn process_key<'py>(
             fed = json!(request).to_string();
         }
     }
+    let os = py.module("os")?;
+    let cwd = named.method("get", &[&py.text("cwd")?])?;
+    let folder = match cwd.value == none.value {
+        true => repr(&os.method("getcwd", &[])?)?,
+        false => String::new(),
+    };
+    let env = named.method("get", &[&py.text("env")?])?;
+    let inherited = match env.value == none.value {
+        true => {
+            let entries = os.attr("environ")?.method("items", &[])?;
+            repr(&builtins.method("sorted", &[&entries])?)?
+        }
+        false => String::new(),
+    };
     let rest = builtins.method("sorted", &[&named.method("items", &[])?])?;
-    let shape = py.arguments(&[args, &rest])?;
-    Ok(format!(
-        "{} {fed}",
-        py.decode(&builtins.method("repr", &[&shape])?)?
-    ))
+    let mut digest = Sha256::new();
+    for part in [
+        label,
+        &call_site(py)?,
+        &repr(args)?,
+        &repr(&rest)?,
+        &fed,
+        &folder,
+        &inherited,
+    ] {
+        digest.update(part.len().to_le_bytes());
+        digest.update(part.as_bytes());
+    }
+    Ok(format!("{:x}", digest.finalize()))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::super::super::daemon::test_support::interpreter_for;
+    use super::super::super::super::{batch::invoke, Raw};
+    use super::super::{keywords, MethodDef};
     use super::*;
 
-    #[test]
-    fn every_spelling_of_the_main_fetch_has_one_key() {
-        let main = Kind::Fetch {
-            repository: "/nowhere/d".into(),
-            main: true,
-        };
-        let spec = MAIN;
-        for command in [
-            json!(["git", "-C", "/nowhere/d", "fetch", "origin", "main"]),
-            json!(["/usr/bin/git", "-C", "/nowhere/d", "fetch", "origin", spec]),
-        ] {
-            assert_eq!(classify(&command, None, None), main, "{command}");
-        }
-        let adapter = json!(["git", "fetch", "--quiet", "--", "origin", spec]);
-        assert_eq!(classify(&adapter, Some("/nowhere/d"), None), main);
-        let helper = json!([
-            "/x/plangraph",
-            "keeper-policy",
-            "refresh-merged-default-ref"
-        ]);
-        let input = json!({"repo": "/nowhere/d", "reference": "origin/main"}).to_string();
-        assert_eq!(classify(&helper, None, Some(&input)), main);
-        let all = json!(["git", "fetch", "--quiet", "--", "origin"]);
-        assert_eq!(
-            classify(&all, Some("/nowhere/d"), None),
-            Kind::Fetch {
-                repository: "/nowhere/d".into(),
-                main: false,
-            }
-        );
+    static PROBE: MethodDef = keywords(c"test_identity", probe);
+
+    /// The identity of a call of the last argument, as the recorder computes it.
+    unsafe extern "C" fn probe(label: Raw, args: Raw, keywords: Raw) -> Raw {
+        invoke(label, args, |py, label, args| {
+            unsafe { (py.0.incref)(keywords) };
+            let keywords = py.object(keywords, "keywords")?;
+            let last = py.int(-1)?;
+            let asked = py.arguments(&[&args.method("__getitem__", &[&last])?])?;
+            let identity = identity(py, &py.decode(&label)?, &asked, Some(&keywords))?;
+            py.text(&identity).map(Some)
+        })
     }
 
     #[test]
-    fn a_push_is_never_recorded_and_reads_name_their_repository() {
-        let push = json!(["git", "push", "https://example.invalid/r.git", "a:b"]);
-        assert_eq!(classify(&push, Some("/nowhere/d"), None), Kind::Push);
-        let read = |arguments: &[&str]| {
-            let mut command = vec!["git", "-C", "/nowhere/d"];
-            command.extend_from_slice(arguments);
-            classify(&json!(command), None, None)
+    fn only_the_identical_call_has_the_same_identity() {
+        let Some(py) = interpreter_for(
+            module_path!(),
+            "only_the_identical_call_has_the_same_identity",
+        ) else {
+            return;
         };
-        let kind = |fixed| Kind::Read {
-            repository: "/nowhere/d".into(),
-            fixed,
+        let functools = py.module("functools").unwrap();
+        let builtins = py.module("builtins").unwrap();
+        // Two Python wrappers are two call sites.
+        let run = |label: &str, command: &str, named: &Value, wrapper: &str| {
+            let label = py.text(label).unwrap();
+            let native = py.scoped_callable(&PROBE, &label).unwrap();
+            let call = functools.method(wrapper, &[&native]).unwrap();
+            let call = match wrapper {
+                "partialmethod" => {
+                    let bases = py.arguments(&[&builtins.attr("object").unwrap()]).unwrap();
+                    let name = py.text("Caller").unwrap();
+                    let owner = builtins
+                        .method("type", &[&name, &bases, &py.dict().unwrap()])
+                        .unwrap();
+                    owner.set("call", &call).unwrap();
+                    owner.call(&[], &[]).unwrap().attr("call").unwrap()
+                }
+                _ => call,
+            };
+            let args = py.arguments(&[&py.text(command).unwrap()]).unwrap();
+            let named = py.json(named).unwrap();
+            let value = call.forward_keywords(&args, named.value).unwrap();
+            py.decode(&value.unwrap()).unwrap()
         };
-        let id = "0123456789abcdef";
-        let range = format!("{id}..{id}");
-        assert_eq!(
-            read(&["cat-file", "-t", "--end-of-options", id]),
-            kind(true)
-        );
-        assert_eq!(read(&["rev-list", "--end-of-options", &range]), kind(true));
-        assert_eq!(
-            read(&["merge-base", "--is-ancestor", id, "main"]),
-            kind(false)
-        );
-        assert_eq!(read(&["rev-parse", "origin/main^{commit}"]), kind(false));
-        assert_eq!(
-            classify(&json!(["gh", "pr", "list"]), None, None),
-            Kind::Other
-        );
+        let base = json!({"cwd": "/a", "env": {"A": "1"}, "timeout": 5,
+                          "input": "{\"repo\": \"r\", \"timeout\": 3}"});
+        let changed = |name: &str, value: Value| {
+            let mut named = base.clone();
+            named[name] = value;
+            named
+        };
+        let first = run("run", "a", &base, "partialmethod");
+        let timed = changed("input", json!("{\"repo\": \"r\", \"timeout\": 1}"));
+        let mut again = timed.clone();
+        again["timeout"] = json!(9);
+        assert_eq!(run("run", "a", &again, "partialmethod"), first);
+        for (what, identity) in [
+            ("reader", run("git", "a", &base, "partialmethod")),
+            ("argument", run("run", "b", &base, "partialmethod")),
+            (
+                "folder",
+                run("run", "a", &changed("cwd", json!("/b")), "partialmethod"),
+            ),
+            (
+                "environment",
+                run(
+                    "run",
+                    "a",
+                    &changed("env", json!({"A": "2"})),
+                    "partialmethod",
+                ),
+            ),
+            (
+                "input",
+                run(
+                    "run",
+                    "a",
+                    &changed("input", json!("{\"repo\": \"s\"}")),
+                    "partialmethod",
+                ),
+            ),
+            ("call site", run("run", "a", &base, "singledispatch")),
+        ] {
+            assert_ne!(identity, first, "{what}");
+        }
+        // Without its own, a call has the process's environment.
+        let inherited = run("run", "a", &json!({}), "partialmethod");
+        let environ = py.module("os").unwrap().attr("environ").unwrap();
+        let entry = py.text("PG_IDENTITY_PROBE").unwrap();
+        environ.method("__setitem__", &[&entry, &entry]).unwrap();
+        assert_ne!(run("run", "a", &json!({}), "partialmethod"), inherited);
     }
 }

@@ -38,6 +38,10 @@ pub(super) fn interpreter(name: &str) -> Option<(Python, PathBuf)> {
             )
             .unwrap();
             child.env("PATH", path).env(SHIMS, shims.path());
+            // The Temporal client honours a proxy; its signals stay on this machine.
+            for name in ["no_proxy", "NO_PROXY"] {
+                child.env(name, "127.0.0.1,localhost");
+            }
         }
         (postgres, shims)
     })?;

@@ -46,6 +46,14 @@ pub(super) fn before_listening(py: &Python) -> Result<()> {
 
 /// Start the installed Keeper daemon with the regular config, locks, and authentication.
 pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
+    serve_through(args, |_, ready| Ok(ready))
+}
+
+/// The whole start of `serve`, with the `ready` hook passed through `hook`.
+pub(super) fn serve_through(
+    args: &[String],
+    hook: impl for<'py> FnOnce(&'py Python, Object<'py>) -> Result<Object<'py>>,
+) -> i32 {
     let result = (|| {
         let mut settings = BTreeMap::new();
         let (pairs, remainder) = args.as_chunks::<2>();
@@ -80,7 +88,7 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
             "load_config",
             &[&py.text(&settings.config.to_string_lossy())?],
         )?;
-        let ready = py.daemon_ready(&py.json(&settings)?)?;
+        let ready = hook(&py, py.daemon_ready(&py.json(&settings)?)?)?;
         let result = py
             .module("plangraph.keeper.daemon")?
             .attr("run")?

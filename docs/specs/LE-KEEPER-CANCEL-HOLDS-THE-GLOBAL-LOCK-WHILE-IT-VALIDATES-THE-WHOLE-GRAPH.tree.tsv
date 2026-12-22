@@ -27,7 +27,6 @@ docs-map.d/2562693f67ec6f6c83a832bbfe3b7b045538e7a2b565cb51f70c9137fce70e52.map	
 docs-map.d/79a1be3e1ffd447368c14d99a7d945b351eb89c7f48930336b25400ca94334f0.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/fixture.rs to docs/keeper-operations.md	new
 docs-map.d/40b6b921eca005270a5f7ab7680c11f83e0b6e8b7822c16dfa6541154fbc39ab.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/probes.rs to docs/keeper-operations.md	new
 docs-map.d/085e75f32a4252b1215f448ddf7b48698bac4132648d475ff10e339630e49e77.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/verbs.rs to docs/keeper-operations.md	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/record/activity.rs	write	60	Deferred fetches as other requests see them	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/record/callbacks.rs	write	140	subprocess.run and recorded reads	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/child.rs	write	50	Re-run a test with a database and tools on PATH	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/client.rs	write	50	HTTP client without a proxy	new
@@ -36,10 +35,14 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/verbs
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/verbs/table.rs	write	380	Requests per writing verb	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/test_support.rs	write	15	Share the git runner and the database fixture	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	write	20	Use the shared test support	changed
-docs-map.d/39ccfd4a48c806bff1e6fc0f99f82f36704b71dcc18015ee681929df2580f5bc.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/record/activity.rs to docs/keeper-operations.md	new
 docs-map.d/44d6c84009f213fdb9f56a8bf062a2e348ea2bd573a1778cf630426bb24a7136.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/record/callbacks.rs to docs/keeper-operations.md	new
 docs-map.d/86a640dfdba3d7eb8db1105e82371a3619e5342fecbb6c89be43d630d73a8a18.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/child.rs to docs/keeper-operations.md	new
 docs-map.d/2237784deb09486d75eb2d937874a5bbd9525ff4eb011d8f8019fd7dbe7d3690.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/client.rs to docs/keeper-operations.md	new
 docs-map.d/46c6f1495b895dd534a38291180c8da22017d8aaf59cf159feb0edd044003ae1.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/references.rs to docs/keeper-operations.md	new
 docs-map.d/99e552de2d1b29b51b09a7c5dd542f84430bc327c72d7607313523b1ba1d732d.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/verbs/setup.rs to docs/keeper-operations.md	new
 docs-map.d/f1da200c08a1a670ef48acd796237d05ee1e55f890641812218aa26b73b0854d.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/verbs/table.rs to docs/keeper-operations.md	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/startup.rs	write	90	The daemon start with ready held back	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/handler.rs	write	210	The handler around a supplied verb body	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	5	Use the shared git runner	existing
+docs-map.d/32ea3e0ad12805ca1019043483cb6019e7628c7742f460b8f155d7e3e75bf6de.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/startup.rs to docs/keeper-operations.md	new
+docs-map.d/8d47357be485eb873298682c675b381d01cfd4b7af7e980c02e4df1f24b27f22.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/handler.rs to docs/keeper-operations.md	new

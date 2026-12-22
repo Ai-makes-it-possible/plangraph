@@ -169,7 +169,9 @@ pub(super) fn requests(keeper: &Keeper<'_>, branch: &str) -> Vec<Row> {
             "system",
             json!({"attempt_id": "a1", "role": "implement",
             "host": "h", "plan_hash": "0".repeat(64), "started": 1, "ended": 2,
-            "exit_class": "ok", "route": {}}),
+            "exit_class": "ok", "route": {"eligible_n": 0, "rejected": [], "top5": [],
+            "chosen": null, "explore": false, "pin": false,
+            "baselines": {"static_v0": null, "strongest": null, "cheapest": null}}}),
             Starts,
         ),
         (
@@ -373,7 +375,7 @@ fn more_requests(keeper: &Keeper<'_>) -> Vec<Row> {
         (
             "land",
             "router",
-            json!({"repo": "owner/fixture", "action": "pending"}),
+            json!({"repo": "owner/fixture", "action": "acquire", "owner": "lander"}),
             Done,
         ),
     ]

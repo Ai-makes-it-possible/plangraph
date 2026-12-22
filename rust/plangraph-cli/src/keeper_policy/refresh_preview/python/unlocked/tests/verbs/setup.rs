@@ -5,8 +5,9 @@ use super::super::super::super::{
 };
 use super::super::fixture::{item, Keeper, DECISIONS};
 use super::super::git;
+use pg_worker_core::run::record_io::atomic_write_private_in_existing_dir;
 use serde_json::{json, Value};
-use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::Path};
+use std::{fs, path::Path};
 
 static GITHUB: MethodDef = method(c"test_github_reply", github);
 
@@ -17,8 +18,14 @@ unsafe extern "C" fn github(data: Raw, args: Raw) -> Raw {
         let verb = py.decode(&args.tuple_at(0)?)?;
         let url = py.decode(&args.tuple_at(1)?)?;
         data.tuple_at(1)?.method("append", &[&args.tuple_at(0)?])?;
-        py.module("sys")?
-            .method("audit", &[&py.text("socket.connect")?])?;
+        py.module("sys")?.method(
+            "audit",
+            &[
+                &py.text("socket.connect")?,
+                &args.tuple_at(0)?,
+                &args.tuple_at(1)?,
+            ],
+        )?;
         let (status, reply) = if verb == "POST" {
             let head = data.tuple_at(0)?;
             let pull = json!({"number": 1, "html_url": "local", "state": "open",
@@ -56,23 +63,12 @@ fn merge(code: &Path, number: u32, trailer: &str) -> String {
     head
 }
 
-fn private_file(path: &Path, text: &str) {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .unwrap()
-        .write_all(text.as_bytes())
-        .unwrap();
-}
-
 pub(super) fn prepare<'py>(keeper: &Keeper<'py>) -> Fixtures<'py> {
     let py = keeper.py;
     let dir = keeper.root.path();
     let (code, decisions) = (dir.join("code"), dir.join("decisions"));
     let token = dir.join("token");
-    private_file(&token, "fixture\n");
+    atomic_write_private_in_existing_dir(&token, b"fixture\n").unwrap();
     let token = token.to_str().unwrap();
     let environ = py.module("os").unwrap().attr("environ").unwrap();
     for (name, value) in [

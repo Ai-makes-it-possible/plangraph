@@ -5,13 +5,12 @@ pub(super) use super::child::interpreter;
 use super::client::{agent, answer};
 pub(super) use super::client::{fetches, post};
 use super::probes::AUDIT;
+use pg_worker_core::run::record_io::atomic_write_private_in_existing_dir;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -66,6 +65,62 @@ pub(super) struct Keeper<'py> {
     pub(super) sha: String,
     under_lock: Object<'py>,
     started: Object<'py>,
+    /// Dropped after the server is stopped.
+    _schema: Option<Schema<'py>>,
+}
+
+/// The fixture's schema, dropped over a connection of its own: the Keeper's may be lost.
+pub(super) struct Schema<'py> {
+    py: &'py Python,
+    name: String,
+}
+
+impl<'py> Schema<'py> {
+    pub(super) fn of(py: &'py Python, conn: &Object<'py>) -> Self {
+        let name = py.decode(&conn.attr("schema").unwrap()).unwrap();
+        Self { py, name }
+    }
+}
+
+impl Drop for Schema<'_> {
+    fn drop(&mut self) {
+        let py = self.py;
+        let dropped = (|| {
+            let dsn = py.text(&std::env::var("PG_DSN").map_err(|_| "no PG_DSN")?)?;
+            let yes = py.module("builtins")?.attr("True")?;
+            let connect = py.module("psycopg")?.attr("connect")?;
+            let conn = connect.call(&[&dsn], &[("autocommit", &yes)])?;
+            let drop = py.text(&format!("DROP SCHEMA \"{}\" CASCADE", self.name))?;
+            conn.method("execute", &[&drop])?;
+            conn.method("close", &[])?;
+            Ok::<_, String>(())
+        })();
+        if let Err(error) = dropped {
+            eprintln!("could not drop the fixture schema: {error}");
+        }
+    }
+}
+
+/// Checkouts and a config file under `dir`; returns the file and the first code commit.
+pub(super) fn config(dir: &Path, extra: &Value) -> (PathBuf, String) {
+    let log = "router/docs/decisions-log.md";
+    let decisions = checkout(dir, "decisions", log, DECISIONS, "decisions");
+    let code = checkout(dir, "code", "src/a.rs", "a", "work\n\nPlan-Item: demo:C");
+    let sha = git(&code, &["rev-parse", "HEAD"]);
+    fs::write(dir.join("batch.txt"), "batch\n").unwrap();
+    let config = dir.join("keeper.json");
+    let mut document = json!({
+        "db": dir.join("keeper.db"), "snapshot": dir.join("snap.json"),
+        "dsn": std::env::var("PG_DSN").unwrap(), "bind": "127.0.0.1:0",
+        "batch_roots": [dir], "decisions_file": decisions.join(log),
+        "repos": {"demo": {"path": code, "ref": "origin/main"}, "decisions": decisions},
+    });
+    for (name, value) in extra.as_object().into_iter().flatten() {
+        document[name] = value.clone();
+    }
+    // The DSN may carry a password, so the file is private from its creation.
+    atomic_write_private_in_existing_dir(&config, document.to_string().as_bytes()).unwrap();
+    (config, sha)
 }
 
 impl<'py> Keeper<'py> {
@@ -77,34 +132,19 @@ impl<'py> Keeper<'py> {
 
     /// Start a server without the daemon's replacements.
     pub(super) fn unrecorded(py: &'py Python, shims: PathBuf) -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path();
-        let log = "router/docs/decisions-log.md";
-        let decisions = checkout(dir, "decisions", log, DECISIONS, "decisions");
-        let code = checkout(dir, "code", "src/a.rs", "a", "work\n\nPlan-Item: demo:C");
-        let sha = git(&code, &["rev-parse", "HEAD"]);
-        fs::write(dir.join("batch.txt"), "batch\n").unwrap();
-        let config = dir.join("keeper.json");
-        let document = json!({
-            "db": dir.join("keeper.db"), "snapshot": dir.join("snap.json"),
-            "dsn": std::env::var("PG_DSN").unwrap(), "bind": "127.0.0.1:0",
-            "batch_roots": [dir], "decisions_file": decisions.join(log),
-            "repos": {"demo": {"path": code, "ref": "origin/main"}, "decisions": decisions},
-        });
-        // The DSN may carry a password, so the file is private from its creation.
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&config)
-            .unwrap()
-            .write_all(document.to_string().as_bytes())
-            .unwrap();
+        Self::configured(py, shims, &json!({}))
+    }
 
+    /// Start an unrecorded server with `extra` config keys.
+    pub(super) fn configured(py: &'py Python, shims: PathBuf, extra: &Value) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let (config, sha) = config(root.path(), extra);
         let module = |name| py.module(name).unwrap();
-        let text = |value: &str| py.text(value).unwrap();
         let cfg = module("plangraph.keeper.config")
-            .method("load_config", &[&text(config.to_str().unwrap())])
+            .method(
+                "load_config",
+                &[&py.text(config.to_str().unwrap()).unwrap()],
+            )
             .unwrap();
         let yes = module("builtins").attr("True").unwrap();
         let conn = module("plangraph.keeper.db")
@@ -112,9 +152,48 @@ impl<'py> Keeper<'py> {
             .unwrap()
             .call(&[&cfg.attr("db").unwrap()], &[("create", &yes)])
             .unwrap();
+        let schema = Schema::of(py, &conn);
         let store = module("plangraph.keeper.daemon")
             .method("_make_store", &[&conn, &cfg])
             .unwrap();
+        let server = module("plangraph.keeper.api")
+            .attr("make_server")
+            .unwrap()
+            .call(
+                &[&store, &cfg],
+                &[("port", &py.int(0).unwrap()), ("log_timing", &yes)],
+            )
+            .unwrap();
+        module("threading")
+            .attr("Thread")
+            .unwrap()
+            .call(
+                &[],
+                &[
+                    ("target", &server.attr("serve_forever").unwrap()),
+                    ("daemon", &yes),
+                ],
+            )
+            .unwrap()
+            .method("start", &[])
+            .unwrap();
+        let mut keeper = Self::attach(py, root, shims, sha, server);
+        keeper._schema = Some(schema);
+        keeper
+    }
+
+    /// Add principals, the lock audit and the items to a server that is listening.
+    pub(super) fn attach(
+        py: &'py Python,
+        root: tempfile::TempDir,
+        shims: PathBuf,
+        sha: String,
+        server: Object<'py>,
+    ) -> Self {
+        let module = |name| py.module(name).unwrap();
+        let text = |value: &str| py.text(value).unwrap();
+        let store = server.attr("store").unwrap();
+        let conn = store.attr("conn").unwrap();
         let auth = module("plangraph.keeper.auth");
         let (mut tokens, mut principals) = (BTreeMap::new(), BTreeMap::new());
         for (name, role, projects, family) in [
@@ -141,36 +220,15 @@ impl<'py> Keeper<'py> {
             principals.insert(name, auth.method("authenticate", &[&conn, &token]).unwrap());
             tokens.insert(name, py.decode(&token).unwrap());
         }
-        let server = module("plangraph.keeper.api")
-            .attr("make_server")
-            .unwrap()
-            .call(
-                &[&store, &cfg],
-                &[("port", &py.int(0).unwrap()), ("log_timing", &yes)],
-            )
-            .unwrap();
         let (host, port): (String, u16) = server
             .attr("server_address")
             .unwrap()
             .decode_json()
             .unwrap();
-        module("threading")
-            .attr("Thread")
-            .unwrap()
-            .call(
-                &[],
-                &[
-                    ("target", &server.attr("serve_forever").unwrap()),
-                    ("daemon", &yes),
-                ],
-            )
-            .unwrap()
-            .method("start", &[])
-            .unwrap();
         let under_lock = module("builtins").method("list", &[]).unwrap();
         let started = module("builtins").method("list", &[]).unwrap();
         let watched = py
-            .arguments(&[&server.attr("lock").unwrap(), &under_lock, &started])
+            .arguments(&[&server.attr("lock").unwrap(), &under_lock, &started, &conn])
             .unwrap();
         module("sys")
             .method(
@@ -190,6 +248,7 @@ impl<'py> Keeper<'py> {
             under_lock,
             started,
             root,
+            _schema: None,
         };
         keeper.seed();
         keeper
@@ -290,11 +349,31 @@ impl<'py> Keeper<'py> {
     }
 
     pub(super) fn state(&self, key: &str) -> Value {
+        self.item_field(key, "state")
+    }
+
+    pub(super) fn item_field(&self, key: &str, field: &str) -> Value {
         let item = self
             .store
             .method("_item", &[&self.py.text(key).unwrap()])
             .unwrap();
-        item.decode_json::<Value>().unwrap()["state"].clone()
+        item.decode_json::<Value>().unwrap()[field].clone()
+    }
+
+    /// Who holds the merge lock of `repository`.
+    pub(super) fn lock_owner(&self, repository: &str) -> String {
+        let query = self.py.text("SELECT owner FROM merge_locks WHERE repo=?");
+        let value = self.py.arguments(&[&self.py.text(repository).unwrap()]);
+        let row = self
+            .store
+            .attr("conn")
+            .unwrap()
+            .method("execute", &[&query.unwrap(), &value.unwrap()])
+            .unwrap()
+            .method("fetchone", &[])
+            .unwrap();
+        let owner = row.method("__getitem__", &[&self.py.text("owner").unwrap()]);
+        self.py.decode(&owner.unwrap()).unwrap()
     }
 
     /// The `git` and `gh` calls since the last look, as `subcommand<TAB>arguments`.
@@ -354,19 +433,9 @@ impl<'py> Keeper<'py> {
 }
 
 impl Drop for Keeper<'_> {
-    /// Stop the server and drop the schema, also after a failed test.
+    /// Stop the server, also after a failed test.
     fn drop(&mut self) {
         let _ = self.server.method("shutdown", &[]);
         let _ = self.server.method("server_close", &[]);
-        let dropped = (|| {
-            let conn = self.store.attr("conn")?;
-            let schema = self.py.decode(&conn.attr("schema")?)?;
-            let drop = self.py.text(&format!("DROP SCHEMA \"{schema}\" CASCADE"))?;
-            conn.attr("_raw")?.method("execute", &[&drop])?;
-            Ok::<_, String>(())
-        })();
-        if let Err(error) = dropped {
-            eprintln!("could not drop the fixture schema: {error}");
-        }
     }
 }

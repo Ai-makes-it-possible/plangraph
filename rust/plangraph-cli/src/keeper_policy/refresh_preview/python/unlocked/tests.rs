@@ -2,8 +2,10 @@
 mod child;
 mod client;
 mod fixture;
+mod handler;
 mod probes;
 mod references;
+mod startup;
 mod verbs;
 
 use super::super::super::daemon::test_support::git;
@@ -42,28 +44,17 @@ fn a_batch_of_four_fetches_the_decisions_once_and_holds_the_lock_briefly() {
     let calls = keeper.calls();
     assert_eq!(fetches(&calls), 1, "{calls:#?}");
     assert_eq!(keeper.under_lock(), Vec::<String>::new());
+    // The log is read at the commit that was named for it, not at a ref that may move.
+    let head = git(
+        &keeper.root.path().join("decisions.git"),
+        &["rev-parse", "main"],
+    );
+    let blob = format!("cat-file blob {head}:router/docs/decisions-log.md");
+    assert!(calls.iter().any(|call| call.ends_with(&blob)), "{calls:#?}");
     // Reads run in threads that never saw a write request and still start git.
     let (status, shown) = keeper.get("router", "show?key=demo:C&fmt=json");
     assert_eq!(status, 200, "{shown}");
     assert!(!keeper.calls().is_empty(), "{shown}");
-}
-
-#[test]
-fn writes_before_the_ready_hook_and_with_a_stray_refresh_field_are_recorded() {
-    let Some((py, shims)) =
-        interpreter("writes_before_the_ready_hook_and_with_a_stray_refresh_field_are_recorded")
-    else {
-        return;
-    };
-    let keeper = Keeper::start(&py, shims);
-    // The listener is up and the ready hook has not run, as during a daemon start.
-    let mut batch = keeper.close_batch();
-    batch["refresh"] = json!("status");
-    keeper.calls();
-    let (status, reply) = keeper.post("router", "apply_ops", &batch);
-    assert_eq!(status, 200, "{reply}");
-    assert!(!keeper.calls().is_empty());
-    assert_eq!(keeper.under_lock(), Vec::<String>::new());
 }
 
 #[test]
@@ -153,6 +144,93 @@ fn a_failed_fetch_refuses_with_the_code_and_text_of_today() {
     assert_eq!(keeper.under_lock(), Vec::<String>::new());
 }
 
+#[test]
+fn a_decisions_read_past_its_configured_time_refuses_as_today() {
+    let Some((py, shims)) =
+        interpreter("a_decisions_read_past_its_configured_time_refuses_as_today")
+    else {
+        return;
+    };
+    let keeper = Keeper::configured(&py, shims.clone(), &json!({"go_row_read_timeout_s": 4}));
+    // From here a fetch takes longer than one decisions read may.
+    fs::write(shims.join("delay"), "6").unwrap();
+    let today = keeper.post("router", "apply_ops", &keeper.close_batch());
+    assert_ne!(today.0, 200, "{today:?}");
+    crate::keeper_policy::refresh_preview::daemon::before_listening(&py).unwrap();
+    keeper.under_lock();
+    assert_eq!(
+        keeper.post("router", "apply_ops", &keeper.close_batch()),
+        today
+    );
+    assert_eq!(keeper.under_lock(), Vec::<String>::new());
+    assert_eq!(keeper.state("demo:B"), "open");
+}
+
+#[test]
+fn the_decisions_document_names_the_ref_and_commit_it_was_read_at() {
+    let Some((py, shims)) =
+        interpreter("the_decisions_document_names_the_ref_and_commit_it_was_read_at")
+    else {
+        return;
+    };
+    let keeper = Keeper::start(&py, shims);
+    let log = keeper
+        .root
+        .path()
+        .join("decisions/router/docs/decisions-log.md");
+    let yes = py.module("builtins").unwrap().attr("True").unwrap();
+    let adapter = py
+        .module("plangraph.keeper.evidence_decisions")
+        .unwrap()
+        .attr("DecisionsAdapter")
+        .unwrap()
+        .call(
+            &[&py.text(log.to_str().unwrap()).unwrap()],
+            &[("from_origin", &yes)],
+        )
+        .unwrap();
+    let document = adapter.method("_read_document", &[]).unwrap();
+    let head = git(
+        &keeper.root.path().join("decisions.git"),
+        &["rev-parse", "main"],
+    );
+    let named = |name| py.decode(&document.attr(name).unwrap()).unwrap();
+    assert_eq!(named("commit"), head);
+    assert_eq!(named("ref"), "origin/main");
+    assert_eq!(py.decode(&document).unwrap(), fixture::DECISIONS);
+}
+
+#[test]
+fn a_request_that_keeps_needing_new_reads_is_asked_to_retry() {
+    let Some((py, shims)) = interpreter("a_request_that_keeps_needing_new_reads_is_asked_to_retry")
+    else {
+        return;
+    };
+    let keeper = Keeper::start(&py, shims);
+    keeper.ready();
+    // Each unknown commit is a read of its own, more than one request repeats for.
+    let ops: Vec<Value> = (0..70)
+        .map(|n| {
+            json!({"op": "add_evidence", "key": "demo:C", "kind": "commit",
+                   "ref": {"sha": format!("{n:040x}")}})
+        })
+        .collect();
+    let body = json!({"batch_ref": keeper.batch_ref(), "ops": ops});
+    keeper.under_lock();
+    let (status, reply) = keeper.post("router", "apply_ops", &body);
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(
+        reply,
+        json!({"error": "conflict", "msg": "keeper database is busy"})
+    );
+    assert_eq!(keeper.under_lock(), Vec::<String>::new());
+    let kept = keeper
+        .store
+        .method("_evidence", &[&py.text("demo:C").unwrap()])
+        .unwrap();
+    assert!(!kept.truth().unwrap(), "an unwound attempt kept evidence");
+}
+
 /// Push a commit for `demo:C` to the code origin that the keeper's checkout does not have.
 fn commit_on_origin(keeper: &Keeper<'_>) -> String {
     let root = keeper.root.path();
@@ -201,17 +279,19 @@ fn a_fetch_another_request_has_on_its_way_does_not_leave_a_commit_unverified() {
     let token = keeper.tokens["router"].clone();
     let url = keeper.url.clone();
     let (held, other) = py.native(|| {
-        let held = {
+        let add = || {
             let (url, token, body) = (url.clone(), token.clone(), body.clone());
             std::thread::spawn(move || post(&url, &token, "add_evidence_router", &body, None))
         };
+        let held = add();
         wait_for(Duration::from_secs(20), "the first fetch", || {
             shims.join("waiting").exists()
         });
         // The first request has stamped the adapter's cooldown and its fetch is held.
-        let other = post(&url, &token, "add_evidence_router", &body, None);
+        let other = add();
+        std::thread::sleep(Duration::from_secs(2));
         fs::remove_file(shims.join("gate")).unwrap();
-        (held.join().unwrap(), other)
+        (held.join().unwrap(), other.join().unwrap())
     });
     assert_eq!(other.1["verified"], true, "{other:?}");
     assert_eq!(held.1["verified"], true, "{held:?}");

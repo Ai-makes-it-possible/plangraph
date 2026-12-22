@@ -29,10 +29,11 @@ pub(super) fn post(
 
 pub(super) fn answer(mut response: ureq::http::Response<ureq::Body>) -> (u16, Value) {
     let text = response.body_mut().read_to_string().unwrap();
-    (
-        response.status().as_u16(),
-        serde_json::from_str(&text).unwrap_or(Value::Null),
-    )
+    let body = match text.is_empty() {
+        true => Value::Null,
+        false => serde_json::from_str(&text).unwrap_or_else(|_| panic!("not JSON: {text}")),
+    };
+    (response.status().as_u16(), body)
 }
 
 /// The calls among `calls` whose git subcommand is `fetch`, however it was spelled.

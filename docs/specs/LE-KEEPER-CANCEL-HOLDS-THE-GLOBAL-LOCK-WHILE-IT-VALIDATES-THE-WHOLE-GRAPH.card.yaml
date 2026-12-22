@@ -54,7 +54,6 @@
         "docs-map.d/79a1be3e1ffd447368c14d99a7d945b351eb89c7f48930336b25400ca94334f0.map",
         "docs-map.d/40b6b921eca005270a5f7ab7680c11f83e0b6e8b7822c16dfa6541154fbc39ab.map",
         "docs-map.d/085e75f32a4252b1215f448ddf7b48698bac4132648d475ff10e339630e49e77.map",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/record/activity.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/record/callbacks.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/child.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/client.rs",
@@ -63,13 +62,17 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/verbs/table.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/test_support.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs",
-        "docs-map.d/39ccfd4a48c806bff1e6fc0f99f82f36704b71dcc18015ee681929df2580f5bc.map",
         "docs-map.d/44d6c84009f213fdb9f56a8bf062a2e348ea2bd573a1778cf630426bb24a7136.map",
         "docs-map.d/86a640dfdba3d7eb8db1105e82371a3619e5342fecbb6c89be43d630d73a8a18.map",
         "docs-map.d/2237784deb09486d75eb2d937874a5bbd9525ff4eb011d8f8019fd7dbe7d3690.map",
         "docs-map.d/46c6f1495b895dd534a38291180c8da22017d8aaf59cf159feb0edd044003ae1.map",
         "docs-map.d/99e552de2d1b29b51b09a7c5dd542f84430bc327c72d7607313523b1ba1d732d.map",
-        "docs-map.d/f1da200c08a1a670ef48acd796237d05ee1e55f890641812218aa26b73b0854d.map"
+        "docs-map.d/f1da200c08a1a670ef48acd796237d05ee1e55f890641812218aa26b73b0854d.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/startup.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/handler.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs",
+        "docs-map.d/32ea3e0ad12805ca1019043483cb6019e7628c7742f460b8f155d7e3e75bf6de.map",
+        "docs-map.d/8d47357be485eb873298682c675b381d01cfd4b7af7e980c02e4df1f24b27f22.map"
       ],
       "exports": [
         "POST /v1/cancel",

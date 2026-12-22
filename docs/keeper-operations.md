@@ -16,17 +16,16 @@ emits one `request_timing` record with `verb=messages` and the authenticated pri
 
 A write request runs its git, gh and helper reads, its fetches and its
 decisions, Forgejo and semaphore reads with the request lock free. The daemon
-records each one per request, from before it listens. A read that would start
-under the lock ends the attempt (its transaction rolls back), runs with the
-lock free, and the whole verb runs again with the recorded outcome. So every
-check still happens in one hold, and a failed call refuses with its usual code
-and text.
+records them per request, from before it listens. A read that would start under
+the lock ends the attempt (its transaction rolls back), runs with the lock free,
+and the whole verb runs again. So every check still happens in one hold, and a
+failed call refuses with its usual code and text. A call the verb already makes
+outside the lock runs as before and is not recorded.
 
-Calls that change something outside the Keeper are not moved. These still hold
-the lock while they run:
+These still hold the lock while they run:
 
-- `phase_finish`: the whole verb, including its push, pull request and merge,
-  under its own repository lock.
+- `phase_finish`: the whole verb, including its push, pull request and merge.
+  Its repository lock covers the landing and the evidence attachment.
 - `answer_question` and `resignal_question`: the Temporal signal.
 - `close_merged_auto`: each item's transaction re-reads the default tip with
   `git rev-parse`. Its refresh control (body `refresh`) runs its own unlocked
@@ -34,19 +33,30 @@ the lock while they run:
 
 Within one request:
 
-- The decisions log is read at its first use in the verb, once, and every later
-  reader gets that text. `origin main` of a repository is fetched once, however
-  the fetch is spelled. Nothing is kept after the request.
-- A read that names only object ids, a helper and an HTTP read run once. A
-  fetch or a read of a ref runs as often as the verb asks, in order. A
-  successful fetch forgets the earlier reads of its repository.
+- A recorded answer goes only to the identical call, once per repeat: the same
+  program or reader, arguments, folder, environment, input and Python call
+  stack. Only the time limit is left out. `commit_exists`, `is_ancestor`,
+  `merge_commit_of` and `trailers` of the git adapter, a Forgejo read and a
+  semaphore read each count as one call.
+- The decisions reader reads its document once for the request, itself, within
+  `go_row_read_timeout_s`, at the commit `origin/main` names after its own
+  fetch. The text carries that ref and commit.
+- The git adapter's fetch cooldown is unchanged. `commit_exists` and
+  `is_ancestor` of one repository take turns, so one that meets another
+  request's fetch waits for it.
 - After a repeat, a key of the request whose epoch or state moved since the
   first attempt is refused `conflict: <key> changed under the transaction`;
   send the request again. Claims keep their own refusals.
-- `keeper: unlocked_reads verb=V attempts=N` records a repeated request.
-  `keeper: call_under_request_lock` records a read that ran under the lock:
-  after the request had committed (a repeat would lose what it reported), or
-  after 64 attempts.
+- Each new call costs one repeat. A request that still has a new one after 64
+  repeats is answered `conflict: keeper database is busy` and commits nothing.
+  Sending a request with that many distinct reads again gets the same answer:
+  split it (a close batch of many items, for one).
+- A read after the request committed gives the lock back where it stands; inside
+  a transaction opened since, it is answered busy.
+- A database lost during a repeat is answered 503 and stops the daemon, as
+  elsewhere.
+- `keeper: unlocked_reads verb=V attempts=N` records a repeated request,
+  `retry_after=N` in place of `attempts` one that was asked to retry.
 
 ## Registered deployment hosts
 

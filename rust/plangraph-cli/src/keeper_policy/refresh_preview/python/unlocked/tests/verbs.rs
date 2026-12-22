@@ -99,10 +99,13 @@ fn every_writing_verb_starts_nothing_under_the_lock_that_could_leave_it() {
             Done => success && held.is_empty(),
             Starts => success && held.is_empty() && !started.is_empty(),
             Locked => success && !held.is_empty(),
+            // The re-read of the tip is inside the transaction that relies on it.
             Rechecks => {
                 success
-                    && !started.is_empty()
-                    && held.iter().all(|seen| seen.contains("'rev-parse'"))
+                    && !held.is_empty()
+                    && held
+                        .iter()
+                        .all(|seen| seen.contains("\ttrue\t") && seen.contains("'rev-parse'"))
             }
             Refused(code, error) => {
                 status == code && reply["error"] == error && held.is_empty() && started.is_empty()
@@ -110,8 +113,15 @@ fn every_writing_verb_starts_nothing_under_the_lock_that_could_leave_it() {
         };
         let github: Vec<String> = fixtures.requests.decode_json().unwrap();
         let event = match verb_of(path) {
-            // One hold: one pull request opened and one push, never repeated.
+            // One pull request opened and one push, both inside one hold of the lock.
             "phase_finish" => {
+                let holds = |needle: &str| -> Vec<&str> {
+                    held.iter()
+                        .filter(|seen| seen.contains(needle))
+                        .filter_map(|seen| seen.split('\t').next())
+                        .collect()
+                };
+                let (push, open) = (holds("'push'"), holds("'POST'"));
                 reply["state"] == "waiting_ci"
                     && github.iter().filter(|method| *method == "POST").count() == 1
                     && calls
@@ -119,20 +129,31 @@ fn every_writing_verb_starts_nothing_under_the_lock_that_could_leave_it() {
                         .filter(|call| call.starts_with("push\t"))
                         .count()
                         == 1
+                    && push.len() == 1
+                    && push == open
             }
+            // One signal, sent under the lock and nowhere else.
             "answer_question" | "resignal_question" => {
-                held.iter()
-                    .filter(|seen| seen.contains("socket.connect"))
-                    .count()
-                    == 1
+                let signals = |seen: &[String]| {
+                    seen.iter()
+                        .filter(|seen| seen.contains("('127.0.0.1', 9)"))
+                        .count()
+                };
+                signals(&started) == 1 && signals(&held) == 1
             }
             "add_evidence_router" if body["kind"] == "semaphore-task" => {
                 started.iter().any(|seen| seen.contains("socket.connect"))
                     && reply.to_string().contains("semaphore fetch failed")
             }
-            // The scan published a usable index and the close checked the landed part.
+            // The scan published a usable index and the close noted the landed part.
             "close_merged_auto" if body["apply"] == true => {
-                reply["scan_errors"] == json!({}) && reply["parts"] != json!([])
+                let note = keeper.item_field("demo:G", "note");
+                reply["scan_errors"] == json!({})
+                    && reply["parts"] != json!([])
+                    && note.to_string().contains("Merged part: demo PR #8")
+            }
+            "land" => {
+                reply["token"] == 1 && keeper.lock_owner("owner/fixture").starts_with("router:")
             }
             _ => true,
         };

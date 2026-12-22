@@ -1,7 +1,7 @@
 //! Run the reads of a write request without the request lock.
 //! A git, gh, helper or HTTP read that would start under the lock unwinds the whole verb, runs
 //! without the lock, and the verb starts again with the recorded outcome, so every check still
-//! runs in one hold. Calls that change something outside the Keeper stay where they are.
+//! runs in one hold.
 mod record;
 #[cfg(test)]
 mod tests;
@@ -14,13 +14,15 @@ use std::sync::atomic::{AtomicI64, Ordering};
 static WRITE: super::MethodDef = method(c"native_unlocked_write", write);
 static RUN: super::MethodDef = keywords(c"native_recorded_run", record::run);
 static READ: super::MethodDef = keywords(c"native_recorded_read", record::read);
+static PINNED: super::MethodDef = keywords(c"native_pinned_decisions", record::pinned);
 static STORE_RUN: super::MethodDef = keywords(c"native_checked_run", store_run);
 static CHECKED: super::MethodDef = method(c"native_checked_verb", checked);
-static CONTROL: super::MethodDef = method(c"native_commit_seen", control);
-static FETCH_DUE: super::MethodDef = method(c"native_request_fetch_due", fetch_due);
+static CONTROL: super::MethodDef = method(c"native_transaction_seen", control);
 static NEXT: AtomicI64 = AtomicI64::new(1);
-/// Past this many repeats the call runs under the lock, so a busy keeper still finishes.
-const ATTEMPTS: usize = 64;
+/// A request whose verb still needs a new call after this many repeats is asked to retry.
+const REPLAYS: usize = 64;
+/// The retry answer the Keeper gives a request that lost the race for its database.
+const BUSY: &str = "keeper database is busy";
 
 impl Python {
     /// Install the recorder; the daemon does this before it listens.
@@ -28,33 +30,41 @@ impl Python {
         let builtins = self.module("builtins")?;
         let none = builtins.attr("None")?;
         // Threads that never ran a write request must read `None`, not raise.
-        let variable = self.module("contextvars")?.attr("ContextVar")?.call(
-            &[&self.text("keeper_request_reads")?],
-            &[("default", &none)],
-        )?;
-        let miss = builtins.method(
-            "type",
-            &[
-                &self.text("KeeperReadUnderLock")?,
-                &self.arguments(&[&builtins.attr("BaseException")?])?,
-                &self.dict()?,
-            ],
-        )?;
+        let context = self.module("contextvars")?.attr("ContextVar")?;
+        let variable = |name| context.call(&[&self.text(name)?], &[("default", &none)]);
+        let requests = variable("keeper_request_reads")?;
+        let commits = variable("keeper_decisions_commit")?;
+        let class = |name: &str, base| {
+            builtins.method(
+                "type",
+                &[
+                    &self.text(name)?,
+                    &self.arguments(&[&builtins.attr(base)?])?,
+                    &self.dict()?,
+                ],
+            )
+        };
+        let miss = class("KeeperReadUnderLock", "BaseException")?;
         super::QUIET_ERROR.store(miss.value, Ordering::Relaxed);
-        let shared = self.arguments(&[&variable, &miss])?;
+        // The last is one lock per repository for the git adapter readers.
+        let shared = self.arguments(&[&requests, &miss, &commits, &self.dict()?])?;
         let subprocess = self.module("subprocess")?;
         let run = self.arguments(&[&shared, &subprocess.attr("run")?])?;
         subprocess.set("run", &self.scoped_callable(&RUN, &run)?)?;
         let decisions = self.module("plangraph.keeper.evidence_decisions")?;
-        let read = self.arguments(&[
-            &shared,
-            &decisions.attr("read_decisions_origin")?,
-            &self.text("decisions")?,
-        ])?;
-        decisions.set(
-            "read_decisions_origin",
-            &self.scoped_callable(&READ, &read)?,
-        )?;
+        let document = class("DecisionsDocument", "str")?;
+        decisions.set("DecisionsDocument", &document)?;
+        let adapter = decisions.attr("DecisionsAdapter")?;
+        let pinned = self.arguments(&[&commits, &adapter.attr("_read_document")?, &document])?;
+        let pinned = self.scoped_callable(&PINNED, &pinned)?;
+        let read = self.arguments(&[&shared, &pinned, &self.text(record::DECISIONS)?])?;
+        let partial = self.module("functools")?.attr("partialmethod")?;
+        // `partialmethod` passes the instance, or a committed read view, first.
+        let install = |owner: &Object<'_>, name: &str, definition, payload: &Object<'_>| {
+            let native = self.scoped_callable(definition, payload)?;
+            owner.set(name, &partial.call(&[&native], &[])?)
+        };
+        install(&adapter, "_read_document", &READ, &read)?;
         for (module, class, name, label, definition) in [
             (
                 "plangraph.keeper.evidence_forgejo",
@@ -73,9 +83,30 @@ impl Python {
             (
                 "plangraph.keeper.evidence_git",
                 "GitAdapter",
-                "_maybe_fetch",
-                "fetch",
-                &FETCH_DUE,
+                "commit_exists",
+                record::GIT,
+                &READ,
+            ),
+            (
+                "plangraph.keeper.evidence_git",
+                "GitAdapter",
+                "merge_commit_of",
+                "merge",
+                &READ,
+            ),
+            (
+                "plangraph.keeper.evidence_git",
+                "GitAdapter",
+                "trailers",
+                "trailers",
+                &READ,
+            ),
+            (
+                "plangraph.keeper.evidence_git",
+                "GitAdapter",
+                "is_ancestor",
+                record::GIT,
+                &READ,
             ),
             (
                 "plangraph.keeper.api",
@@ -95,10 +126,7 @@ impl Python {
         ] {
             let owner = self.module(module)?.attr(class)?;
             let payload = self.arguments(&[&shared, &owner.attr(name)?, &self.text(label)?])?;
-            let native = self.scoped_callable(definition, &payload)?;
-            // `partialmethod` passes the instance, or a committed read view, first.
-            let descriptor = self.module("functools")?.attr("partialmethod")?;
-            owner.set(name, &descriptor.call(&[&native], &[])?)?;
+            install(&owner, name, definition, &payload)?;
         }
         Ok(())
     }
@@ -139,24 +167,59 @@ fn keys(verb: &str, body: &Value) -> Vec<String> {
         .collect()
 }
 
-/// `[epoch, state]` of each key as the store holds it now.
-fn states(py: &Python, store: &Object<'_>, keys: &[String]) -> Result<Vec<(String, Value)>> {
-    keys.iter()
-        .map(|key| {
-            let resolved = store.method("resolve_key", &[&py.text(key)?])?;
-            let item = store.method("_item", &[&resolved])?;
-            let state = if item.truth()? {
-                let item: Value = item.decode_json()?;
-                json!([item["epoch"], item["state"]])
-            } else {
-                Value::Null
-            };
-            Ok((key.clone(), state))
-        })
-        .collect()
+/// `[epoch, state]` of each key as the store holds it now; `None` leaves the store's own
+/// exception pending, so a lost connection stays one.
+fn states(
+    py: &Python,
+    store: &Object<'_>,
+    keys: &[String],
+) -> Result<Option<Vec<(String, Value)>>> {
+    let mut states = Vec::new();
+    for key in keys {
+        let resolve = store.attr("resolve_key")?;
+        let Some(resolved) = resolve.call_preserving_error(&[&py.text(key)?], || Ok(()))? else {
+            return Ok(None);
+        };
+        let look = store.attr("_item")?;
+        let Some(item) = look.call_preserving_error(&[&resolved], || Ok(()))? else {
+            return Ok(None);
+        };
+        let state = if item.truth()? {
+            let item: Value = item.decode_json()?;
+            json!([item["epoch"], item["state"]])
+        } else {
+            Value::Null
+        };
+        states.push((key.clone(), state));
+    }
+    Ok(Some(states))
 }
 
-/// `KeeperHandler._request_write`, repeated until the verb ran without starting a call.
+/// The `ConnectionLost` an unwound attempt ends with, if its database session is gone: its own
+/// exception, or one for a loss that another layer rewrote.
+fn lost<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    raised: Option<Object<'py>>,
+) -> Result<Option<Object<'py>>> {
+    let kind = py
+        .module("plangraph.keeper.errors")?
+        .attr("ConnectionLost")?;
+    if let Some(raised) = raised {
+        let own = py
+            .module("builtins")?
+            .method("isinstance", &[&raised, &kind])?;
+        if own.truth()? {
+            return Ok(Some(raised));
+        }
+    }
+    if store.attr_or_none("conn")?.attr_or_none("lost")?.truth()? {
+        return kind.call(&[], &[]).map(Some);
+    }
+    Ok(None)
+}
+
+/// `KeeperHandler._request_write`, repeated until the verb made no new call under the lock.
 unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
     super::batch::invoke(data, args, |py, data, args| {
         let shared = data.tuple_at(0)?;
@@ -185,9 +248,7 @@ unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
         let reply = (|| {
             let copy = py.module("copy")?.attr("deepcopy")?;
             for attempt in 1.. {
-                REQUESTS.with(id, |request: &mut Request| {
-                    request.start(attempt > ATTEMPTS)
-                });
+                REQUESTS.with(id, Request::start);
                 // The route may edit its body, so each attempt receives its own.
                 let fresh = copy.call(&[&body], &[])?;
                 let call = py.arguments(&[
@@ -197,20 +258,31 @@ unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
                     &args.tuple_at(3)?,
                     &args.tuple_at(4)?,
                 ])?;
-                let value = original.forward_keywords(&call, std::ptr::null_mut());
+                let value = original.forward_keywords(&call, std::ptr::null_mut())?;
                 // The unwind signal may reach here rewritten by a native layer, or be
                 // swallowed; the request's own record says whether the attempt counts.
                 if REQUESTS.with(id, |request| request.pending.is_some()) != Some(true) {
-                    let value = value?;
                     if value.is_some() && attempt > 1 {
                         eprintln!("keeper: unlocked_reads verb={verb} attempts={attempt}");
                     }
                     return Ok(value);
                 }
-                drop(value);
-                py.clear_exception();
+                let raised = match value {
+                    Some(_) => None,
+                    None => Some(py.raised()?),
+                };
+                if let Some(lost) = lost(py, &store, raised)? {
+                    py.raise(&lost)?;
+                    return Ok(None);
+                }
+                if attempt > REPLAYS {
+                    eprintln!("keeper: unlocked_reads verb={verb} retry_after={attempt}");
+                    return super::delivery::refused(py, "conflict", BUSY);
+                }
                 if REQUESTS.with(id, |request| request.expected.is_none()) == Some(true) {
-                    let seen = states(py, &store, &keys(&verb, &input))?;
+                    let Some(seen) = states(py, &store, &keys(&verb, &input))? else {
+                        return Ok(None);
+                    };
                     REQUESTS.with(id, |request| request.expected = Some(seen));
                 }
                 if let Some(unrecorded) = REQUESTS
@@ -228,7 +300,7 @@ unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
                     py.with(&py.unlocked()?, |_| {
                         record::perform(
                             py,
-                            &variable,
+                            &shared,
                             &context,
                             &unrecorded,
                             &function,
@@ -288,7 +360,10 @@ unsafe extern "C" fn checked(data: Raw, args: Raw) -> Raw {
             .flatten()
             .unwrap_or_default();
         let keys: Vec<_> = expected.iter().map(|(key, _)| key.clone()).collect();
-        for ((key, before), (_, now)) in expected.iter().zip(states(py, &store, &keys)?) {
+        let Some(current) = states(py, &store, &keys)? else {
+            return Ok(None);
+        };
+        for ((key, before), (_, now)) in expected.iter().zip(current) {
             if *before != now {
                 let message = format!("{key} changed under the transaction");
                 return super::delivery::refused(py, "conflict", &message);
@@ -299,51 +374,31 @@ unsafe extern "C" fn checked(data: Raw, args: Raw) -> Raw {
     })
 }
 
-/// `GitAdapter._maybe_fetch`: the cooldown does not hold back a request that meets a fetch
-/// another request deferred, since that one may still be on its way.
-unsafe extern "C" fn fetch_due(data: Raw, args: Raw) -> Raw {
-    super::batch::invoke(data, args, |py, data, args| {
-        let shared = data.tuple_at(0)?;
-        let original = data.tuple_at(1)?;
-        if let Some(context) = py.context(&shared.tuple_at(0)?)? {
-            let adapter = args.tuple_at(0)?;
-            let repository = py
-                .module("builtins")?
-                .method("str", &[&args.tuple_at(1)?])?;
-            let path = py.decode(&repository)?;
-            let missed = REQUESTS
-                .with(context.id.abs(), |request| request.missed_a_fetch(&path))
-                .unwrap_or(false);
-            if missed {
-                let none = py.module("builtins")?.attr("None")?;
-                adapter
-                    .attr("_last_fetch")?
-                    .method("pop", &[&repository, &none])?;
-            }
-        }
-        original.forward_keywords(&args, std::ptr::null_mut())
-    })
-}
-
-/// `PgConnection._control`: a committed attempt must not be repeated.
+/// `PgConnection._control`: note the request's transaction; an unwound attempt does not commit.
 unsafe extern "C" fn control(data: Raw, args: Raw) -> Raw {
     super::batch::invoke(data, args, |py, data, args| {
         let shared = data.tuple_at(0)?;
-        let context = py.context(&shared.tuple_at(0)?)?;
-        let commits = context.is_some() && py.decode(&args.tuple_at(1)?)? == "commit";
-        if let Some(context) = context.as_ref().filter(|_| commits) {
-            let unwound = REQUESTS.with(context.id.abs(), |request| request.pending.is_some());
-            if unwound == Some(true) {
-                let message = py.text("an unwound attempt does not commit")?;
-                unsafe { (py.0.set_exception)(shared.tuple_at(1)?.value, message.value) };
-                return Ok(None);
-            }
+        let Some(context) = py.context(&shared.tuple_at(0)?)? else {
+            return data
+                .tuple_at(1)?
+                .forward_keywords(&args, std::ptr::null_mut());
+        };
+        let step = py.decode(&args.tuple_at(1)?)?;
+        if step == "commit"
+            && REQUESTS.with(context.id, |request| request.pending.is_some()) == Some(true)
+        {
+            let message = py.text("an unwound attempt does not commit")?;
+            unsafe { (py.0.set_exception)(shared.tuple_at(1)?.value, message.value) };
+            return Ok(None);
         }
         let value = data
             .tuple_at(1)?
             .forward_keywords(&args, std::ptr::null_mut())?;
-        if let Some(context) = context.filter(|_| commits && value.is_some()) {
-            REQUESTS.with(context.id.abs(), |request| request.committed = true);
+        if value.is_some() {
+            REQUESTS.with(context.id, |request| {
+                request.open = step == "begin";
+                request.committed |= step == "commit";
+            });
         }
         Ok(value)
     })
