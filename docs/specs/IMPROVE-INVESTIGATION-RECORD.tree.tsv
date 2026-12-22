@@ -1,43 +1,15 @@
 path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_policy.rs	write	45	Keeper migration and investigation CLI dispatch	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	28	installed Keeper native callback registration	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	28	authenticated server callback bridge	changed
-rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	305	define the investigation SQL step called by the shared executor	new
-rust/plangraph-cli/src/land/keeper_schema.rs	write	75	preserve predecessor's single combined registry reader for added step	changed
-rust/plangraph-cli/src/keeper_policy/investigation.rs	write	370	typed transaction and auth	new
-rust/plangraph-cli/src/keeper_policy/investigation/storage.rs	write	380	Keeper migration and immutable state	new
-rust/plangraph-cli/src/oversight/mod.rs	write	16	existing oversight command integration	changed
-rust/plangraph-cli/src/oversight/investigation.rs	write	360	loop and evaluator invocations	new
-rust/plangraph-cli/src/evidence/front_matter.rs	write	40	structured investigation link	changed
-rust/plangraph-cli/tests/keeper_investigation.rs	write	400	register the authorization fixture module and keep server, migration and replay tests | Tests: investigation_start_and_links_count_one_attempt, investigation_terminal_refuses_origin_same_family_and_untrusted_evaluator, investigation_terminal_is_immutable_under_concurrent_finishes, investigation_routes_preserve_http_admission	new
-docs/keeper-operations.md	write	35	authority and rollout procedure	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	50	pre-serve callback registration	changed
-rust/plangraph-cli/src/keeper_restart.rs	write	90	adapt predecessor’s migration dispatch while preserving installed manager and scope	changed
-docs/landing-train.md	write	14	document the combined registry for protected deployment	changed
-docs/host-tools.md	write	12	document the investigation attempt and evaluator entry points	changed
-deploy/systemd/keeper-deploy.md	write	14	document the protected native migration and schema checks	changed
-capabilities.toml	write	10	register the native migration and investigation commands	changed
-changelog.d/improve-investigation-record.md	write	6	record migration and launcher rollout verification	new
-docs-map.d/954c0ffff084651bd7bbe4b4da39350f3163cc162f1d39bef5a67766976d34fd.map	write	1	rust/plangraph-cli/src/keeper_policy/native_migrations.rs -> docs/keeper-operations.md	new
-docs-map.d/92664ac752a0f57608c3380386d384da294a8a25a4ca07695cadfd3832f4615f.map	write	1	rust/plangraph-cli/src/keeper_policy/investigation.rs -> docs/keeper-operations.md	new
-docs-map.d/a9cd01daf72c9e3555a317f30880913418c1b36a413863616f41936e92e49569.map	write	1	rust/plangraph-cli/src/keeper_policy/investigation/storage.rs -> docs/keeper-operations.md	new
-docs-map.d/8745d84d4ae51a7cce578f6698e240f262c756afdb60855377fd7c2b6d758af7.map	write	1	rust/plangraph-cli/tests/keeper_investigation.rs -> docs/keeper-operations.md	new
-rust/plangraph-cli/src/keeper_policy/native_migrations/command.rs	write	260	migration CLI flags, baseline adapter, and runtime readback	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/investigation_routes.rs	write	280	register exact authenticated routes before daemon construction	new
-rust/plangraph-cli/tests/keeper_native_migrations.rs	write	375	exercise the protected migration contract | Tests: native_migration_dry_run_validates_dsn_without_connecting, native_migration_refuses_unsafe_or_missing_dsn_file, native_migration_resumes_after_failed_native_phase	new
-rust/plangraph-cli/tests/cli.rs	write	60	exercise native dry-run, apply, runtime check and restart ordering | Tests: keeper_restart_checks_the_candidate_schema_before_requesting_restart	changed
-docs/keeper-postgres.md	write	38	publish the native DSN interface and baseline versus managed schema scope	changed
-docs/RUNBOOK.md	write	12	initialize a fresh managed schema before router enrollment	changed
-docs/adr-exec-ownership.md	write	7	point the active migration step to the managed release path	changed
-tools/devstack.sh	write	38	switch keeper migration/start and share exact keeper process matching for status and stop	changed
-tools/pg-drill-local.sh	write	4	correct the existing devstack migration comments	changed
-docs-map.d/69021c2e0419fae99356adb44b83d4ddacef777e4531011a6772351fd397b36b.map	write	1	rust/plangraph-cli/src/keeper_policy/native_migrations/command.rs -> docs/keeper-postgres.md	new
-docs-map.d/cbbd344db35dbcdf40e13c240d72ca27e107b6d3a08cc3db58e3cd927f1c591a.map	write	1	rust/plangraph-cli/tests/keeper_native_migrations.rs -> docs/keeper-postgres.md	new
-CONTRIBUTING.md	write	4	point the existing devstack guidance at native migration and startup	changed
-rust/plangraph-cli/tests/keeper_investigation/authorization.rs	write	385	installed-path fixtures | Tests: investigation_rechecks_run_credentials_under_the_write_lock, investigation_origin_family_comes_from_the_bound_writer_job, investigation_reader_assignment_requires_router_approval	new
-docs-map.d/51cb55fc131fdff1053a9a75f71e957fb8fb0537a0205774178a49b5f39f1685.map	write	1	rust/plangraph-cli/tests/keeper_investigation/authorization.rs -> docs/keeper-operations.md	new
-rust/plangraph-cli/tests/devstack_keeper.rs	write	220	installed-path fixtures | Tests: devstack_keeper_status_and_stop_match_native_invocation	new
-docs-map.d/3597e66a2e40c908208a266972869c64e500940301a8454c7d9cf3ccd38f17ef.map	write	1	rust/plangraph-cli/tests/devstack_keeper.rs -> CONTRIBUTING.md	new
-configuration/keeper-native-migrations.toml	write	12	append the investigation version to the inherited contiguous manifest	changed
-rust/plangraph-cli/src/keeper_merge_lock/migration.rs	write	70	reuse shared manifest runner, dispatch investigation SQL and preserve the lock alias	changed
-rust/plangraph-cli/src/keeper_merge_lock.rs	write	10	expose the shared migration runner inside the crate	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	650	Keeper migration and investigation CLI dispatch	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	760	installed Keeper native callback registration	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	650	authenticated server callback bridge	changed
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	460	native upgrade registry and version checks	new
+rust/plangraph-cli/src/land/keeper_schema.rs	write	430	protected migration version readback	changed
+rust/plangraph-cli/src/keeper_policy/investigation.rs	write	710	typed transaction and auth	new
+rust/plangraph-cli/src/keeper_policy/investigation/storage.rs	write	530	Keeper migration and immutable state	new
+rust/plangraph-cli/src/oversight/mod.rs	write	800	existing oversight command integration	changed
+rust/plangraph-cli/src/oversight/investigation.rs	write	575	loop and evaluator invocations	new
+rust/plangraph-cli/src/evidence/front_matter.rs	write	500	structured investigation link	changed
+rust/plangraph-cli/tests/keeper_investigation.rs	write	750	server, migration and replay tests	new
+docs/keeper-operations.md	write	950	authority and rollout procedure	changed
+src/plangraph/keeper/db_pg.py	write	800	replace migration transaction with one native runner call	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	620	pre-serve callback registration	changed
