@@ -30,8 +30,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 /// Prepare a standalone clone or report readiness for the selected host.
-fn run() -> io::Result<bool> {
-    let mut args = env::args().skip(1);
+fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::Result<bool> {
     let first = args.next();
     if first.as_deref() == Some("--child-start") {
         return Ok(true);
@@ -169,6 +168,7 @@ fn run() -> io::Result<bool> {
             .collect();
     }
     report.cargo_build = build.ok();
+    report.postgres_test_fixture = Some(pg_worker_core::test_postgres::local_status(&project));
     if let Some((host, state)) = destination {
         Record {
             host,
@@ -180,28 +180,40 @@ fn run() -> io::Result<bool> {
             errors: report.errors.clone(),
             profile_drift: report.profile_drift.clone(),
             sandbox_status: report.sandbox_status.clone(),
+            postgres_test_fixture: report.postgres_test_fixture,
         }
         .save(&state)?;
     }
     if json {
-        println!("{}", json_report(&report)?);
+        writeln!(out, "{}", json_report(&report)?)?;
         return Ok(true);
     }
+    writeln!(out, "{}", postgres_status_line(&report))?;
     for finding in &report.profile_drift {
-        println!("DRIFT {finding}");
+        writeln!(out, "DRIFT {finding}")?;
     }
     let sandbox_refusal = report.sandbox_status.refusal();
     let ready = readiness_ok(&report);
     if ready {
-        println!("READY");
+        writeln!(out, "READY")?;
     }
     for error in report.errors.iter().chain(sandbox_refusal.iter()) {
-        println!("MISSING {error}");
+        writeln!(out, "MISSING {error}")?;
     }
     Ok(ready)
 }
+/// Publish the same fixed fixture category in text as in the JSON record.
+fn postgres_status_line(report: &Report) -> String {
+    format!(
+        "postgres_test_fixture {}",
+        report
+            .postgres_test_fixture
+            .map_or("unknown", |status| status.label())
+    )
+}
+
 fn main() -> std::process::ExitCode {
-    match run() {
+    match run(env::args().skip(1), &mut io::stdout().lock()) {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(e) => {
@@ -228,6 +240,11 @@ fn readiness_ok(report: &Report) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod postgres {
+        include!("pg-host-readiness/postgres_tests.rs");
+    }
+
     use super::*;
     use pg_worker_core::disk_runtime::DiskSpace;
 

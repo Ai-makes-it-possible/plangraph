@@ -70,19 +70,37 @@ fn queue_gate_requires_fresh_full_coverage() {
         cases.push(("merge_group", inconsistent, false));
     }
     for (event, outputs, succeeds) in cases {
-        let result = run_gate(gate, event, "feature/fixture", &outputs, "success");
+        let result = run_gate(
+            gate,
+            event,
+            "feature/fixture",
+            &outputs,
+            "success",
+            env!("CARGO_BIN_EXE_plangraph"),
+        );
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert_eq!(
             result.status.success(),
             succeeds,
             "{event} {outputs}: {stderr}"
         );
-        assert!(String::from_utf8_lossy(&result.stdout).contains("ci-gate: ok"));
-        if !succeeds {
+        if outputs["tested"] == "true" || outputs["duplicate"] == "success" {
+            assert!(stderr.contains("merge group cannot reuse"), "{stderr}");
+        } else {
+            assert!(String::from_utf8_lossy(&result.stdout).contains("ci-gate: ok"));
+        }
+        if !succeeds && outputs["tested"] != "true" && outputs["duplicate"] != "success" {
             assert!(stderr.contains("Wrong CI tier for merge_group"), "{stderr}");
         }
     }
-    let result = run_gate(gate, "merge_group", "feature/fixture", &full, "skipped");
+    let result = run_gate(
+        gate,
+        "merge_group",
+        "feature/fixture",
+        &full,
+        "skipped",
+        env!("CARGO_BIN_EXE_plangraph"),
+    );
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("rust-test: skipped"));
     for (output, variable) in TIER_OUTPUTS {
@@ -93,14 +111,59 @@ fn queue_gate_requires_fresh_full_coverage() {
     }
 }
 
-/// Run the gate step against the local policy binary as the comparison-base stand-in.
+/// Older base policy can pass reuse, so the workflow must still check both reuse outputs.
+#[test]
+fn queue_gate_rejects_reuse_with_an_older_base_policy() {
+    let workflow = workflow();
+    let gate = step_named(&workflow["jobs"]["ci-gate"], "Gate").unwrap();
+    for (key, value) in [("tested", "true"), ("duplicate", "success")] {
+        let mut outputs = json!({"full": "true", "pytest": "true"});
+        let fresh = run_gate(
+            gate,
+            "merge_group",
+            "feature/fixture",
+            &outputs,
+            "success",
+            "true",
+        );
+        assert!(fresh.status.success(), "{fresh:?}");
+        outputs[key] = json!(value);
+        let reused = run_gate(
+            gate,
+            "merge_group",
+            "feature/fixture",
+            &outputs,
+            "success",
+            "true",
+        );
+        assert!(!reused.status.success(), "{reused:?}");
+        let stderr = String::from_utf8_lossy(&reused.stderr);
+        assert!(stderr.contains("Wrong CI tier for merge_group"), "{stderr}");
+        assert!(stderr.contains(&format!("{key}={value}")), "{stderr}");
+    }
+}
+
+/// Replay the gate step with the supplied comparison-base policy command.
 fn run_gate(
     gate: &Value,
     event: &str,
     head_ref: &str,
     outputs: &Value,
     archive: &str,
+    policy: &str,
 ) -> std::process::Output {
+    let mut outputs = outputs.clone();
+    if outputs["base"].is_null() {
+        outputs["base"] = json!("base");
+    }
+    if outputs["tree-guard-mode"].is_null() {
+        outputs["tree-guard-mode"] =
+            json!(if event == "merge_group" || outputs["affected"] == "true" {
+                "required"
+            } else {
+                "off"
+            });
+    }
     let mut needs = json!({"select": {"result": "success", "outputs": outputs}});
     for job in ["scrub", "file-size", "new-code-lang", "changelog-docs"]
         .into_iter()
@@ -114,11 +177,19 @@ fn run_gate(
         .args(["-c", gate["run"].as_str().unwrap()])
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .env("CI_BASE_POLICY", env!("CARGO_BIN_EXE_plangraph"))
+        .env("CI_BASE_POLICY", policy)
         .env("EVENT", event)
         .env("PR_BASE_REF", "main")
         .env("PR_HEAD_REF", head_ref)
         .env("PR_LABELS", "[]")
+        .env("BASE_SHA", "base")
+        .env("SELECT_BASE", outputs["base"].as_str().unwrap())
+        .env("HEAD_SHA", "head")
+        .env(
+            "SELECT_TREE_GUARD_MODE",
+            outputs["tree-guard-mode"].as_str().unwrap(),
+        )
+        .env("SELECT_PYTEST", outputs["pytest"].as_str().unwrap_or(""))
         .env("NEEDS_JSON", needs.to_string());
     for (output, variable) in TIER_OUTPUTS {
         command.env(variable, outputs[output].as_str().unwrap_or(""));
@@ -216,6 +287,7 @@ fn full_pr_duplicate_requires_current_terminal_attempt() {
             "land/train-fixture",
             &json!(outputs),
             "success",
+            env!("CARGO_BIN_EXE_plangraph"),
         );
         assert_eq!(
             result.status.success(),
@@ -297,9 +369,14 @@ fn exact_tree_reuse_or_full_ci() {
             .output()
             .unwrap();
         assert!(result.status.success(), "{result:?}");
+        let mode = if expected == "evidence=fixture" {
+            "tree-guard-mode=reused\n"
+        } else {
+            ""
+        };
         assert_eq!(
             std::fs::read_to_string(&output).unwrap(),
-            format!("{expected}\nbase=base\n")
+            format!("{expected}\nbase=base\n{mode}")
         );
         std::fs::remove_file(&output).unwrap();
     }
@@ -314,6 +391,11 @@ fn base_policy_controls_the_required_verdict() {
         .unwrap();
     let policy = r#"
         fixture_policy() {
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
+            [ "$CI_TREE_GUARD_BASE:$CI_TREE_GUARD_HEAD" = base:head ] || return 22
+          else
+            [ -z "${CI_TREE_GUARD_BASE:-}${CI_TREE_GUARD_HEAD:-}" ] || return 22
+          fi
           [ "$*" = "ci gate --needs fixture --event $EVENT --base-ref main --head-ref land/train-fixture --labels []" ] || return 23
           return "$GATE_STATUS"
         }
@@ -330,6 +412,11 @@ fn base_policy_controls_the_required_verdict() {
                 .env("PR_BASE_REF", "main")
                 .env("PR_HEAD_REF", "land/train-fixture")
                 .env("PR_LABELS", "[]")
+                .env("BASE_SHA", "base")
+                .env("HEAD_SHA", "head")
+                .env("SELECT_TREE_GUARD_MODE", "required")
+                .env("SELECT_PYTEST", "true")
+                .env("SELECT_BASE", "base")
                 .env("GATE_STATUS", status)
                 .envs(full_tier)
                 .output()

@@ -386,15 +386,19 @@ Keep `~/.local/bin` on the landing and pre-push workers' PATH.
 The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
+When the installed candidate differs from the CLI checking the release, the
+handoff sends the requested readback scope to the digest-verified candidate.
+Full and receipted checks verify installed units. Artifact-only checks verify
+the release receipt, binaries and hooks.
 
-On Linux, initial privileged process reader promotion is an operator step.
-From the installed checkout on the landed release, run
-`host-sync --promote-process-reader "$PWD"` with the host's authorized sudo
-commands available. Later landed installs refresh the privileged reader from
-the release receipt. If a privileged staging step fails, the release can
-activate with the existing root reader and an oversight finding for the owner.
-`host-sync --check-release` includes the privileged reader's protocol readback
-in `process_reader_current`.
+On Linux, host-sync publishes the process reader in `~/.local/bin` with
+disk hygiene. `host-sync --check-release` verifies its user artifact digest and
+reports the live protocol result in `process_reader_current`. After verifying
+the user release, an operator of a previously enrolled host should remove the
+old capability-bearing executable at `/usr/local/libexec/pg-process-cwds`.
+Inspect the first
+hygiene preview and authorize deletion through the host configuration before
+expecting the timer to reclaim files.
 The controller's `host-sync --release-receipts` verifies artifacts concurrently
 within the fleet deadline using each host's installed Plangraph client.
 
@@ -538,3 +542,17 @@ host sync enables and starts the timer.
 Keep both merge-close timers inactive and the merge-close marker present while
 rehearsing or installing the additive Keeper deployment schema. See the
 [native deployment schema procedure](../../docs/keeper-postgres.md#native-deployment-schema).
+
+## Writer PostgreSQL test fixture
+
+The worker-only `plangraph-writer-test-postgres.service` owns the scratch
+cluster under the writer's Plangraph state directory. The site package
+provisioner supplies PostgreSQL 16. Run
+`plangraph host-sync --install-env writer-test-postgres` from the Plangraph
+checkout as the writer account before installing the release. The installer
+preserves a healthy cluster and writes its assignment mode 0600 after a
+successful bootstrap probe. Its Unix socket is private to the writer.
+
+Release activation enables the unit and starts the foreground postmaster.
+After restart, publish fresh writer readiness and execute the scoped Keeper
+selector. See [writer fixture readiness](../../docs/host-tools.md#writer-postgresql-test-readiness).
