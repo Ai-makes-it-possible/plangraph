@@ -6,14 +6,30 @@ use std::{
     path::Path,
 };
 
+/// Refuse a link or a file: a folder mode would make a file executable.
+fn assert_folder(path: &Path) {
+    let folder = fs::symlink_metadata(path).unwrap().is_dir();
+    assert!(folder, "{} is no real folder", path.display());
+}
+
 /// Give the owner all rights on a folder.
 pub(crate) fn open_folder(path: &Path) {
+    assert_folder(path);
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// Take the right to write into a folder away.
 pub(crate) fn make_read_only(path: &Path) {
+    assert_folder(path);
     fs::set_permissions(path, fs::Permissions::from_mode(0o500)).unwrap();
+}
+
+#[test]
+fn the_folder_helpers_refuse_a_file() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    for helper in [open_folder, make_read_only] {
+        assert!(std::panic::catch_unwind(|| helper(file.path())).is_err());
+    }
 }
 
 /// Stands in for npm on PATH. The files of the ui/ fixture steer it; it names the bundle by its
