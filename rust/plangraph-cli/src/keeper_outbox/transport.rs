@@ -19,6 +19,13 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn execute(args: &[String]) -> io::Result<Value> {
+    if let Some((command, arguments)) = args.split_first() {
+        match command.as_str() {
+            "part-credit" => return super::part_credit::execute(arguments),
+            "part-credit-context" => return super::part_credit::context(arguments),
+            _ => {}
+        }
+    }
     if let [command, id, decision] = args {
         if command == "resolve" {
             let path = std::env::var_os("PG_OUTBOX")
@@ -64,7 +71,7 @@ fn execute(args: &[String]) -> io::Result<Value> {
         .ok_or_else(|| io::Error::other(format!("{verb} queued ({id})")))
 }
 
-fn queue_path(fingerprint: &str) -> io::Result<PathBuf> {
+pub(super) fn queue_path(fingerprint: &str) -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os("PG_OUTBOX").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
     }
@@ -97,14 +104,14 @@ impl Queue {
     }
 }
 
-struct Transport<'a> {
+pub(super) struct Transport<'a> {
     agent: ureq::Agent,
     url: &'a str,
     authorization: String,
 }
 
 impl<'a> Transport<'a> {
-    fn new(url: &'a str, token: &str) -> Self {
+    pub(super) fn new(url: &'a str, token: &str) -> Self {
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(15)))
             .max_redirects(0)
@@ -162,6 +169,59 @@ impl<'a> Transport<'a> {
         Err(io::Error::other(format!("keeper HTTP {status}")))
     }
 
+    /// Keep the exact queued request pending until the protected receipt matches.
+    pub(super) fn send_part(&self, entry: &Entry) -> io::Result<Value> {
+        use super::part_credit::{Request, VERB};
+        if entry.legacy || entry.verb != VERB {
+            return Err(io::Error::other("invalid part reconciliation queue entry"));
+        }
+        let request: Request = serde_json::from_value(entry.body.clone())?;
+        request.validate()?;
+        if entry.id != request.receipt_id() {
+            return Err(io::Error::other(
+                "part reconciliation queue identity mismatch",
+            ));
+        }
+        let mut response = self
+            .agent
+            .post(format!("{}/v1/{VERB}", self.url))
+            .header("Authorization", &self.authorization)
+            .send_json(&entry.body)
+            .map_err(http_error)?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            if matches!(status, 400 | 401 | 403 | 404 | 409) {
+                let refusal: Value = response.body_mut().read_json().map_err(http_error)?;
+                if let Some(code) = part_refusal(status, &refusal) {
+                    return Ok(
+                        json!({"id":entry.id,"result":"refused","code":code,"msg":refusal["msg"]}),
+                    );
+                }
+            }
+            return Err(io::Error::other(format!("keeper HTTP {status}")));
+        }
+        let receipt: Value = response.body_mut().read_json().map_err(http_error)?;
+        request.check_receipt(&receipt)?;
+        Ok(json!({"id":entry.id,"result":"ok","reply":receipt}))
+    }
+
+    /// Read the exact admission binding through the scoped service credential.
+    pub(super) fn part_context(&self, key: &str) -> io::Result<Value> {
+        let mut response = self
+            .agent
+            .post(format!("{}/v1/part_review_context", self.url))
+            .header("Authorization", &self.authorization)
+            .send_json(json!({"key":key}))
+            .map_err(http_error)?;
+        if response.status().as_u16() != 200 {
+            return Err(io::Error::other(format!(
+                "keeper HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        response.body_mut().read_json().map_err(http_error)
+    }
+
     fn context(&self, key: &str) -> io::Result<Value> {
         let mut response = self
             .agent
@@ -180,9 +240,65 @@ impl<'a> Transport<'a> {
     }
 }
 
+/// A route missing during deployment is retryable, while an absent item is terminal.
+fn part_refusal(status: u16, refusal: &Value) -> Option<&str> {
+    let code = refusal["error"].as_str()?;
+    let message = refusal["msg"].as_str();
+    if status == 404 {
+        return (code == "not_found" && message.is_some_and(|msg| msg.starts_with("no item ")))
+            .then_some(code);
+    }
+    (code != "unavailable" && !message.is_some_and(|msg| msg.starts_with("protected ")))
+        .then_some(code)
+}
+
 fn http_error(error: ureq::Error) -> io::Error {
     match error {
         ureq::Error::StatusCode(status) => io::Error::other(format!("keeper HTTP {status}")),
         _ => io::Error::other("keeper transport did not return a receipt"),
+    }
+}
+
+#[cfg(test)]
+mod part_refusal_tests {
+    use super::*;
+
+    /// An endpoint rollout must not settle an otherwise deliverable queue entry.
+    #[test]
+    fn part_refusals_keep_missing_routes_retryable() {
+        assert_eq!(
+            part_refusal(
+                404,
+                &json!({"error":"not_found","msg":"no route POST /part_review_reconcile"})
+            ),
+            None
+        );
+        assert_eq!(
+            part_refusal(
+                404,
+                &json!({"error":"not_found","msg":"no item 'demo:ONE'"})
+            ),
+            Some("not_found")
+        );
+        assert_eq!(
+            part_refusal(
+                409,
+                &json!({"error":"conflict","msg":"protected proof is missing"})
+            ),
+            None
+        );
+        assert_eq!(
+            part_refusal(409, &json!({"error":"conflict","msg":"stale review round"})),
+            Some("conflict")
+        );
+        assert_eq!(
+            part_refusal(409, &json!({"error":"conflict"})),
+            Some("conflict")
+        );
+        assert_eq!(
+            part_refusal(403, &json!({"error":"forbidden","msg":false})),
+            Some("forbidden")
+        );
+        assert_eq!(part_refusal(404, &json!({"error":"not_found"})), None);
     }
 }

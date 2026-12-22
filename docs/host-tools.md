@@ -20,6 +20,10 @@ well-known include files that match its system protoc and repeat the check.
 Temporal builds use the SDK's vendored descriptor compiler. Verify the worker
 build during the Dell push-gate probe with its normal shared Cargo target.
 
+Standalone `plangraph-cli` and `pg-spawnd` builds both preserve JSON object
+order when serializing part-credit generations. The outbox checks those
+bytes against the producer's stored digests before replay.
+
 Build `pg-disk-hygiene` with `cd rust && cargo build -p pg-worker-core --bin
 pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared `CARGO_TARGET_DIR`.
 
@@ -99,6 +103,9 @@ their absolute paths, then from `rust/` run
 `cargo test -p plangraph-cli --test sccache measure_sccache_across_worktrees -- --ignored --nocapture`.
 Keep the output with both build exit statuses, times, target sizes and cache
 counter differences. Run on an idle host to attribute those differences to the trial.
+
+The CLI workflow fixtures use `shlex` as a dev dependency to verify the
+quoting of pytest node IDs in `PYTEST_ADDOPTS`.
 
 The shared target cap defaults to 32 GiB per root. A valid
 `PLANGRAPH_CARGO_TARGET_CAP_GB` value takes precedence over the host file

@@ -97,10 +97,41 @@ fn completion_batch_main_dispatch_refusal_cannot_publish_ci_gate() {
     assert!(
         display_name.contains(concat!(
             "github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && ",
-            "needs.select.result == 'failure' && needs.select.outputs.base == '' && ",
+            "needs.select.result != 'success' && needs.select.outputs.base == '' && ",
             "'ci-dispatch-refused' || 'ci-gate'"
         )),
         "the failed selector would still produce the protected check: {display_name}"
+    );
+}
+
+/// All range guards on a main dispatch consume the resolved base instead of a moving ref.
+#[test]
+fn main_dispatch_pins_the_policy_guard_ranges() {
+    let workflow = workflow();
+    for (job, variable) in [
+        ("file-size", "FILESIZE_REQUIRE_BASE"),
+        ("new-code-lang", "NEWCODE_BASE"),
+        ("changelog-docs", "CHANGELOG_BASE"),
+    ] {
+        assert!(super::steps(&workflow["jobs"][job]).iter().any(|step| {
+            step["env"][variable].as_str().is_some_and(|value| {
+                value.contains("github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.outputs.base")
+            })
+        }), "{job} must read the dispatched commit's resolved parent");
+    }
+}
+
+/// The language gate consumes the exact comparison base in a merge group.
+#[test]
+fn merge_group_pins_new_code_language_range() {
+    let workflow = workflow();
+    let base = super::steps(&workflow["jobs"]["new-code-lang"])
+        .into_iter()
+        .find_map(|step| step["env"]["NEWCODE_BASE"].as_str())
+        .unwrap();
+    assert!(
+        base.starts_with("${{ github.event.merge_group.base_sha || "),
+        "{base}"
     );
 }
 
