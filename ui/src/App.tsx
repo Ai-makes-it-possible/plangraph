@@ -8,6 +8,7 @@ import { OTHER } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
 import { ProjectList } from "@/pages/ProjectList"
 import { ProjectPage } from "@/pages/ProjectPage"
+import { PullsPage } from "@/pages/PullsPage"
 import { Note } from "@/shell/Note"
 import { Search } from "@/shell/Search"
 import { Shell, type Crumb } from "@/shell/Shell"
@@ -75,6 +76,8 @@ export function App() {
             <ProjectPage key={route.project} items={data.plan.data.items} groups={groups} route={route} pulls={pulls} />
           ) : route.page === "now" ? (
             <NowPage plan={data.plan.data} agents={data.agents} groups={groups} />
+          ) : route.page === "pulls" ? (
+            <PullsPage pulls={data.pulls} items={data.plan.data.items} groups={groups} />
           ) : route.page === "item" ? (
             !data.plan.data.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
           ) : (

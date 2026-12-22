@@ -1,0 +1,1 @@
+- **WEB-NEXT-PULL-REQUESTS:** The Pull requests page lists the open pull requests grouped by the reason they wait, those that need a person first, with links to the pull request and its items, its age and the time of the data; it says when the list could not be updated.
