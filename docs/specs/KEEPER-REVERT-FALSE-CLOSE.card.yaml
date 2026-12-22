@@ -4,6 +4,7 @@ cards:
     outcome: "Restore a done item to its earlier active state through an audited router-only reversal."
     read_set:
       - "rust/plangraph-cli/src/land/keeper_schema.rs"
+      - "docs/specs/KEEPER-PRINCIPAL-PROJECT-SCOPE-EDIT.md"
       - "docs/specs/LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH.md"
       - "docs/specs/IMPROVE-INVESTIGATION-RECORD.md"
       - "docs/specs/KEEPER-EVENT-FOLD-AND-TERMINAL-LOCK-IN-RUST.md"
@@ -55,10 +56,10 @@ cards:
       - "rust/pg-keeper-state/src/lock.rs"
       - "rust/plangraph-cli/src/keeper_restart.rs"
       - "rust/plangraph-cli/src/keeper_policy.rs"
-      # Changed after the shared native migration prerequisites land.
+      # Changed after IMPROVE-INVESTIGATION-RECORD lands the shared runner.
       - "rust/plangraph-cli/src/keeper_policy/native_migrations.rs"
       - "rust/plangraph-cli/src/keeper_policy/native_migrations/false_close.rs"
-      # Changed after the shared native migration prerequisites land.
+      # Changed after IMPROVE-INVESTIGATION-RECORD lands the shared manifest.
       - "configuration/keeper-native-migrations.toml"
       # E1 new router_reopens_code_landed_and_spec_only_done_items
       # E2 new router_reversal_reblocks_dependants
@@ -76,8 +77,6 @@ cards:
       - "docs-map.d/<recovery-route>.map"
       - "docs-map.d/<recovery-restart>.map"
       - "docs-map.d/<recovery-migration>.map"
-      - "docs-map.d/<shared-native-runner>.map"
-      - "docs-map.d/<recovery-registry>.map"
       - "docs-map.d/<recovery-tests>.map"
       - "docs-map.d/unmapped.json"
     exports:

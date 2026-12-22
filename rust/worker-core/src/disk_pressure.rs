@@ -3,11 +3,33 @@ use crate::{lockfile, run::record_io};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, env, fs, io, path::Path};
 
-const FILE: &str = "disk-build-pressure.json";
+#[cfg(target_os = "linux")]
+#[path = "disk_pressure_builds.rs"]
+mod builds;
+#[cfg(target_os = "linux")]
+pub use builds::control_builds;
+
+pub(crate) const FILE: &str = "disk-build-pressure.json";
+const LOCK: &str = "disk-build-pressure.lock";
 const HORIZON_S: u128 = 600;
 const MAX_SAMPLE_GAP_S: u64 = 60;
 /// Host-link rule for changes in build pressure.
 pub const RULE: &str = "disk-build-pressure";
+
+/// Check an actual mounted filesystem independently of any Cargo or worktree directory.
+#[cfg(target_os = "linux")]
+pub fn validate_work_mount(path: &Path) -> io::Result<()> {
+    if path.parent().is_none() || path.canonicalize()? != path || !path.is_dir() {
+        return Err(io::Error::other("invalid work mount"));
+    }
+    if crate::reap_journal::mount_points()?
+        .iter()
+        .any(|mount| mount == path)
+    {
+        return Ok(());
+    }
+    Err(io::Error::other("work mount unavailable"))
+}
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -90,7 +112,7 @@ impl Snapshot {
             .any(|sample| sample.held_since.is_some())
     }
 
-    /// Queue transition alerts through the existing host-link delivery path.
+    /// Queue independently acknowledged alerts for routing and the attended inbox.
     #[cfg(target_os = "linux")]
     pub fn publish(&self, state: &Path) -> io::Result<()> {
         if self.events.is_empty() {
@@ -107,7 +129,15 @@ impl Snapshot {
                 event.observed_at,
                 u32::from(event.status == Status::Alarm),
             );
-            crate::host_link::enqueue_disk_hygiene(state, time, &host, row)?;
+            for recipient in ["routing", "attended-impl"] {
+                crate::host_link::enqueue_disk_hygiene_to(
+                    state,
+                    time,
+                    &host,
+                    recipient,
+                    row.clone(),
+                )?;
+            }
         }
         Ok(())
     }
@@ -120,6 +150,20 @@ fn read(state: &Path) -> io::Result<Snapshot> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Snapshot::default()),
         Err(error) => Err(error),
     }
+}
+
+/// Raise the cleanup floor to the resume line on any currently held device.
+pub(crate) fn held_cleanup_floors(state: &Path) -> io::Result<BTreeMap<u64, u64>> {
+    let snapshot = read(state)?;
+    if !snapshot.cleanup_needed() {
+        return Ok(BTreeMap::new());
+    }
+    let resume = Limits::configured()?.resume;
+    Ok(snapshot
+        .devices
+        .into_iter()
+        .filter_map(|(device, sample)| sample.held_since.map(|_| (device, resume)))
+        .collect())
 }
 
 /// Apply one set of device measurements and preserve holds for unavailable devices.
@@ -142,7 +186,7 @@ pub fn record_with(
     publish: impl FnOnce(&Snapshot) -> io::Result<()>,
 ) -> io::Result<Snapshot> {
     record_io::ensure_private_dir(state)?;
-    let _lease = lockfile::try_lock(&state.join("disk-build-pressure.lock"))
+    let _lease = lockfile::try_lock(&state.join(LOCK))
         .map_err(io::Error::other)?
         .ok_or_else(|| io::Error::other("disk pressure sampler already running"))?;
     let mut snapshot = read(state)?;

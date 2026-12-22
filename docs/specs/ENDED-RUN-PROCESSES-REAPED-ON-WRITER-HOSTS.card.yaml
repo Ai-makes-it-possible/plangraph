@@ -1,0 +1,73 @@
+project: plangraph
+cards:
+  ENDED-RUN-PROCESSES-REAPED-ON-WRITER-HOSTS:
+    outcome: The scheduled worker hygiene pass stops proven abandoned run processes on each writer host and journals each result.
+    read_set:
+      - deploy/manifest.toml
+      - deploy/systemd/pg-disk-hygiene.timer
+      - deploy/systemd/pg-disk-pressure.service
+      - deploy/systemd/hand-writer-reaper.env.example
+      - rust/worker-core/src/cleanup_policy.rs
+      - rust/worker-core/src/host_link.rs
+      - rust/worker-core/src/lockfile.rs
+      - rust/worker-core/src/reap_run_dirs.rs
+      - rust/worker-core/src/sweep_runs.rs
+      - rust/worker-core/src/work_disks.rs
+      - rust/worker-core/src/writer_docs_map_snapshot.rs
+      - rust/worker-core/src/run/group.rs
+      - rust/worker-core/src/run/monitor.rs
+      - rust/worker-core/src/run/record.rs
+      - rust/worker-core/src/run/review_signal.rs
+      - rust/worker-core/src/bin/pg_disk_hygiene/transient_units.rs
+      - rust/worker-core/src/bin/pg_disk_hygiene/copies.rs
+      - rust/worker-core/src/bin/pg_disk_hygiene/protection_tests.rs
+      - rust/worker-core/src/bin/pg_disk_hygiene/review_cache_tests.rs
+      - rust/worker-core/src/bin/pg_disk_hygiene/scratch_tests.rs
+      - rust/worker-core/src/bin/pg_disk_hygiene/tests.rs
+      - rust/pg-spawnd/src/native_writer_commands.rs
+      - rust/pg-spawnd/src/reconcile_store.rs
+      - rust/pg-spawnd/src/session/round_host.rs
+      - rust/plangraph-cli/src/watchers.rs
+      - docs/specs/HAND-WRITER-CLONE-REAPER.md
+      - docs/specs/RUN-RECORD-RETENTION.md
+      - docs/specs/DISK-HYGIENE-CLEANS-WITHOUT-PRIVILEGED-READER.md
+    write_set:
+      - rust/worker-core/src/bin/pg-disk-hygiene.rs
+      - rust/worker-core/src/bin/pg_disk_hygiene/linux_pass.rs
+      - rust/worker-core/src/bin/pg_disk_hygiene/linux_pass_tests.rs
+      - rust/worker-core/src/lib.rs
+      - rust/worker-core/src/ended_run_processes/mod.rs
+      - rust/worker-core/src/ended_run_processes/ownership.rs
+      - rust/worker-core/src/ended_run_processes/processes.rs
+      - rust/worker-core/src/ended_run_processes/tests.rs
+      - rust/worker-core/src/run/mod.rs
+      - rust/worker-core/src/run/group_unix.rs
+      - rust/worker-core/src/run/group_member.rs
+      - rust/pg-spawnd/src/session/round_signal.rs
+      - rust/worker-core/tests/ended_run_process_cli.rs
+      - deploy/systemd/pg-disk-hygiene.service
+      - deploy/systemd/disk-hygiene.env.example
+      - docs/operations/worker-disks.md
+      - capabilities.toml
+      - changelog.d/ended-run-process-reaper.md
+      - docs-map.d/<linux-pass>.map
+      - docs-map.d/<ended-run-processes>.map
+      - docs-map.d/<group-member>.map
+      - docs-map.d/<process-cli-test>.map
+    exports:
+      - pg-disk-hygiene --reap-ended-processes
+    forbid_paths:
+      - .github/
+      - tools/new_code_allowlist.txt
+    smoke_checks:
+      - git diff --check
+    # E1 B5 B6 X5 X6 / E2 B1 B2 B3 B4 X1 X2 X3 X4 / S1 deployment evidence
+    check_cmd: >-
+      cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib ended_run_processes
+      && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test ended_run_process_cli
+      && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-disk-hygiene
+      && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib session::round_host_tests
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [live-step, public-contract]
+    estimate_tokens: 24000

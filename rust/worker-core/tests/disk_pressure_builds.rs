@@ -1,0 +1,195 @@
+#![cfg(target_os = "linux")]
+
+#[path = "support/disk_hygiene.rs"]
+#[allow(dead_code)] // The sampler fixture needs no Git checkout.
+mod support;
+
+use pg_worker_core::{
+    disk_pressure::{self, Limits},
+    disk_runtime::disk_space,
+    executable_test_support, host_command,
+};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+struct Build(Child);
+
+impl Drop for Build {
+    /// Terminate and reap the stand-in even when an assertion leaves it stopped.
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Build {
+    /// Read the kernel's current stop state for the fixture.
+    fn stopped(&self) -> bool {
+        let status = fs::read_to_string(format!("/proc/{}/status", self.0.id())).unwrap();
+        status.lines().any(|line| line.starts_with("State:\tT"))
+    }
+
+    /// Allow scheduling time for a real stop or continue to reach the fixture.
+    fn wait_for_stop_state(&self, stopped: bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while self.stopped() != stopped && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(self.stopped(), stopped);
+    }
+}
+
+fn cargo_fixture(root: &Path) -> PathBuf {
+    let cargo = root.join("cargo");
+    executable_test_support::write_executable(
+        &cargo,
+        fs::read(std::env::current_exe().unwrap()).unwrap(),
+    );
+    cargo
+}
+
+fn spawn_build(cargo: &Path, root: &Path) -> Build {
+    let mut build = Build(
+        executable_test_support::spawn(
+            Command::new(cargo)
+                .args([
+                    "--exact",
+                    "held_device_pauses_youngest_cargo_and_resumes_it",
+                    "--nocapture",
+                ])
+                .env("PG_FIXTURE_BUILD", "1")
+                .env("CARGO_TARGET_DIR", root)
+                .env_remove("CARGO_BUILD_TARGET_DIR")
+                .current_dir(root)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped()),
+        )
+        .unwrap(),
+    );
+    assert!(BufReader::new(build.0.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .any(|line| line == "fixture ready"));
+    build
+}
+
+/// Drive the real pause controller with deterministic device samples and disposable builds.
+#[test]
+fn held_device_pauses_youngest_cargo_and_resumes_it() {
+    if std::env::var_os("PG_FIXTURE_BUILD").is_some() {
+        println!("fixture ready");
+        std::io::stdout().flush().unwrap();
+        let _ = std::io::stdin().read(&mut [0u8]);
+        return;
+    }
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let cargo = cargo_fixture(root);
+    let older = spawn_build(&cargo, root);
+    std::thread::sleep(Duration::from_millis(30));
+    let younger = spawn_build(&cargo, root);
+
+    let state = root.join("state");
+    let roots = [root.canonicalize().unwrap()];
+    let device = root.metadata().unwrap().dev();
+    let limits = Limits::new(1, 2, 3).unwrap();
+    let tick = |at, free| {
+        let sample =
+            disk_pressure::record(&state, at, BTreeMap::from([(device, free)]), limits).unwrap();
+        disk_pressure::control_builds(&state, &roots, true).unwrap();
+        sample.cleanup_needed()
+    };
+    assert!(tick(100, 2));
+    younger.wait_for_stop_state(true);
+    assert!(!older.stopped());
+
+    // SAFETY: this PID is the live child owned and reaped by the fixture.
+    assert_eq!(
+        unsafe { libc::kill(younger.0.id() as libc::pid_t, libc::SIGCONT) },
+        0
+    );
+    younger.wait_for_stop_state(false);
+    assert!(tick(120, 2));
+    younger.wait_for_stop_state(true);
+
+    let journal = state.join("disk-paused-builds.json");
+    let saved = fs::read(&journal).unwrap();
+    fs::write(&journal, "{").unwrap();
+    disk_pressure::control_builds(&state, &roots, false).unwrap();
+    assert_eq!(fs::read(&journal).unwrap(), b"{");
+    assert!(younger.stopped());
+    fs::write(&journal, saved).unwrap();
+    disk_pressure::control_builds(&state, &roots, false).unwrap();
+    younger.wait_for_stop_state(false);
+    older.wait_for_stop_state(false);
+
+    assert!(tick(140, 2));
+    younger.wait_for_stop_state(true);
+    assert!(!tick(160, 3));
+    younger.wait_for_stop_state(false);
+    older.wait_for_stop_state(false);
+}
+
+#[test]
+fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let writers = root.join("writers");
+    fs::create_dir(&writers).unwrap();
+    let build = spawn_build(&cargo_fixture(&root), &writers);
+    let state = root.join("state");
+    let cleanup = root.join("cleanup");
+    executable_test_support::write_script(
+        &root,
+        "systemctl",
+        "#!/bin/sh\n[ \"$*\" = '--user start --no-block pg-disk-hygiene.service' ] || exit 1\nprintf 'cleanup\\n' >> \"$PG_TEST_CLEANUP\"\n",
+    );
+    // A line above both filesystems' capacity forces a hold regardless of free-space changes.
+    let hold = [Path::new("/"), root.as_path()]
+        .map(|path| disk_space(path).unwrap().total >> 30)
+        .into_iter()
+        .max()
+        .unwrap()
+        .max(1)
+        + 1;
+    let tick = |pause: Option<&str>| {
+        let mut command = support::hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"));
+        command
+            .env_clear()
+            .env("HOME", &root)
+            .env("PATH", &root)
+            .env("HOST_LINK_ID", "fixture")
+            .env("PLANGRAPH_SPAWN_STATE", &state)
+            .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers)
+            .env("PG_TEST_CLEANUP", &cleanup)
+            .env("PG_DISK_FLOOR_GIB", "1")
+            .env("PG_DISK_HOLD_GIB", hold.to_string())
+            .env("PG_DISK_RESUME_GIB", (hold + 1).to_string())
+            .arg("--sample-pressure");
+        if let Some(value) = pause {
+            command.env("PG_DISK_PAUSE_BUILDS", value);
+        }
+        let output = host_command::capture(&mut command, Duration::from_secs(15)).unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("cleanup_needed=true"));
+    };
+    tick(Some("0"));
+    assert!(!build.stopped());
+    assert!(!state.join("disk-paused-builds.json").exists());
+    tick(Some("1"));
+    build.wait_for_stop_state(true);
+    tick(None);
+    build.wait_for_stop_state(false);
+    assert_eq!(fs::read_to_string(cleanup).unwrap(), "cleanup\n".repeat(3));
+}

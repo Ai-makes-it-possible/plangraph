@@ -38,6 +38,7 @@ deploy/systemd/README.md
 # plangraph-cli lessons_catalogue checks every line's fields.
 lessons/catalogue.jsonl
 deploy/systemd/disk-hygiene.env.example
+deploy/systemd/hand-writer-reaper.env.example
 deploy/systemd/keeper-backup.env.example
 # a ci_watch test pins its flags.
 deploy/systemd/pg-ci-watch.service

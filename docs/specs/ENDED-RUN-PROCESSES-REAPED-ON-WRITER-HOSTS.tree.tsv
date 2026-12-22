@@ -1,0 +1,23 @@
+path	write	budget	entry points	new or changed
+rust/worker-core/src/bin/pg-disk-hygiene.rs	write	400	E1 Linux command dispatch and Linux pass module declarations	changed
+rust/worker-core/src/bin/pg_disk_hygiene/linux_pass.rs	write	400	E1 extract the existing disk pass with its current behavior	new
+rust/worker-core/src/bin/pg_disk_hygiene/linux_pass_tests.rs	write	400	E1 existing inline Linux fixture tests moved intact	new
+rust/worker-core/src/lib.rs	write	400	E2 export the Linux reaper to the host binary	changed
+rust/worker-core/src/ended_run_processes/mod.rs	write	400	E2 pass entry, mode, deadline and journal emission	new
+rust/worker-core/src/ended_run_processes/ownership.rs	write	400	E2 run activation and orphan ownership, protection and final authority checks	new
+rust/worker-core/src/ended_run_processes/processes.rs	write	400	E2 record-independent process inventory, identity and bounded stops	new
+rust/worker-core/src/ended_run_processes/tests.rs	write	400	E2 B1 X1 stops_ended_run_with_children, B2 X2 stops_old_orphan_watcher_pipeline, B3 X3 keeps_protected_or_ambiguous_processes, B4 X4 rechecks_authority_before_each_signal	new
+rust/worker-core/src/run/mod.rs	write	400	E2 declare the shared Linux group-member signal module	changed
+rust/worker-core/src/run/group_unix.rs	write	400	E2 share the stat parser with the process inventory	changed
+rust/worker-core/src/run/group_member.rs	write	120	E2 shared pinned group-member signal and identity check	new
+rust/pg-spawnd/src/session/round_signal.rs	write	20	E2 retain the round watchdog import via worker-core re-export	changed
+rust/worker-core/tests/ended_run_process_cli.rs	write	400	E1 B5 X5 service_entry_reports_without_signalling, B6 X6 service_entry_uses_independent_apply_gate	new
+deploy/systemd/pg-disk-hygiene.service	write	40	E1 ordered bounded process pass under the existing user service	changed
+deploy/systemd/disk-hygiene.env.example	write	70	E1 process pass settings and report-first default	changed
+docs/operations/worker-disks.md	write	400	E1 S1 command, configuration, journal fields and rollout readback	changed
+capabilities.toml	write	400	E1 process pass capability and docs pointer	changed
+changelog.d/ended-run-process-reaper.md	write	12	E1 release note	new
+docs-map.d/<linux-pass>.map	write	1	E1 map rust/worker-core/src/bin/pg_disk_hygiene/linux_pass*.rs to docs/operations/worker-disks.md	new
+docs-map.d/<ended-run-processes>.map	write	1	E2 map rust/worker-core/src/ended_run_processes/** to docs/operations/worker-disks.md	new
+docs-map.d/<group-member>.map	write	1	E2 map rust/worker-core/src/run/group_member.rs to docs/operations/worker-disks.md	new
+docs-map.d/<process-cli-test>.map	write	1	E1 map rust/worker-core/tests/ended_run_process_cli.rs to docs/operations/worker-disks.md	new

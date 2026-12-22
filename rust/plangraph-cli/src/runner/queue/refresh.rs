@@ -1,0 +1,262 @@
+//! Corroborate canary jobs with the runner inventory, then publish the short-lived pool.
+use super::{pool_label, Admitted, Gh, Github, Pool, Value, POOL_VARIABLE, TTL};
+use crate::ci_watch::github::command;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) const WORKFLOW: &str = ".github/workflows/ci-queue-support.yml";
+pub(super) const CANARY_JOB: &str = "Queue Linux runner canary";
+const INVENTORY: &str = "actions/runners?per_page=100";
+
+pub(super) trait PoolWriter: Github {
+    fn label(&mut self, id: u64, label: &str, add: bool) -> Result<(), String>;
+    fn publish(&mut self, pool: &Pool) -> Result<(), String>;
+}
+
+impl PoolWriter for Gh {
+    /// Change just the shared label, preserving the per-runner canary label.
+    fn label(&mut self, id: u64, label: &str, add: bool) -> Result<(), String> {
+        let path = format!("repos/{}/actions/runners/{id}/labels", self.repo);
+        if add {
+            command(
+                "gh",
+                &[
+                    "api",
+                    "--method",
+                    "POST",
+                    &path,
+                    "-f",
+                    &format!("labels[]={label}"),
+                ],
+            )?;
+        } else {
+            command(
+                "gh",
+                &["api", "--method", "DELETE", &format!("{path}/{label}")],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Publish a single compact record under the repository's protected refresh credential.
+    fn publish(&mut self, pool: &Pool) -> Result<(), String> {
+        let body = serde_json::to_string(pool).map_err(|_| "cannot serialize queue pool")?;
+        command(
+            "gh",
+            &[
+                "variable",
+                "set",
+                POOL_VARIABLE,
+                "--repo",
+                &self.repo,
+                "--body",
+                &body,
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+struct Proof {
+    runner: u64,
+    label: String,
+    job: u64,
+}
+
+pub(super) struct Observation {
+    pub pool: Pool,
+    pub unavailable: Vec<u64>,
+}
+
+/// Revoke stray eligibility before activation, and publish only authenticated readback.
+pub(super) fn refresh(
+    api: &mut impl PoolWriter,
+    repo: u64,
+    shared: &str,
+    labels: &BTreeMap<String, String>,
+    runs: &[u64],
+    now: impl FnOnce() -> i64,
+) -> Result<Observation, String> {
+    if !pool_label(shared)
+        || runs.len() > labels.len()
+        || runs.contains(&0)
+        || runs.iter().collect::<BTreeSet<_>>().len() != runs.len()
+    {
+        return Err("expected a plangraph-queue-* pool label and at most one canary run per configured slot".into());
+    }
+    let proofs = runs
+        .iter()
+        .map(|id| verify_canary(api, repo, labels, *id))
+        .collect::<Result<Vec<_>, _>>()?;
+    if proofs
+        .iter()
+        .map(|p| &p.label)
+        .collect::<BTreeSet<_>>()
+        .len()
+        != proofs.len()
+        || proofs
+            .iter()
+            .map(|p| p.runner)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != proofs.len()
+    {
+        return Err("multiple canary proofs name the same slot or registration".into());
+    }
+    let before = inventory(api)?;
+    for (id, runner) in &before {
+        if has_label(runner, shared)
+            && !proofs
+                .iter()
+                .any(|p| p.runner == *id && matches(p, &before))
+        {
+            api.label(*id, shared, false)?;
+        }
+    }
+    for proof in &proofs {
+        if matches(proof, &before) && !has_label(&before[&proof.runner], shared) {
+            api.label(proof.runner, shared, true)?;
+        }
+    }
+    let after = inventory(api)?;
+    if after.iter().any(|(id, runner)| {
+        has_label(runner, shared) && !proofs.iter().any(|p| p.runner == *id && matches(p, &after))
+    }) {
+        return Err("queue pool label still appears on an unqualified registration".into());
+    }
+    let mut runners = Vec::new();
+    let mut unavailable = Vec::new();
+    for proof in &proofs {
+        let admitted = matches(proof, &after) && has_label(&after[&proof.runner], shared);
+        let online = admitted && after[&proof.runner]["status"] == "online";
+        if admitted {
+            runners.push(Admitted {
+                id: proof.runner,
+                online,
+                canary_job_id: proof.job,
+            });
+        }
+        if !online {
+            unavailable.push(proof.runner);
+        }
+    }
+    let observed_at = now();
+    let pool = Pool {
+        repository_id: repo,
+        label: shared.into(),
+        observed_at,
+        expires_at: observed_at + TTL,
+        runners,
+    };
+    api.publish(&pool)?;
+    Ok(Observation { pool, unavailable })
+}
+
+/// Accept only a successful attempt of the exact same-repository canary workflow on main.
+fn verify_canary(
+    api: &mut impl Github,
+    repo: u64,
+    labels: &BTreeMap<String, String>,
+    id: u64,
+) -> Result<Proof, String> {
+    let refusal = || format!("run {id} has no verified successful queue runner canary");
+    let run = api.value(&format!("actions/runs/{id}"))?;
+    let attempt = positive(&run["run_attempt"]).ok_or_else(refusal)?;
+    if run["id"] != id
+        || run["repository"]["id"] != repo
+        || run["head_repository"]["id"] != repo
+        || run["head_branch"] != "main"
+        || run["event"] != "workflow_dispatch"
+        || run["path"] != WORKFLOW
+        || !green(&run)
+    {
+        return Err(refusal());
+    }
+    let jobs = api.pages(
+        &format!("actions/runs/{id}/attempts/{attempt}/jobs?per_page=100"),
+        Some("jobs"),
+    )?;
+    let canaries: Vec<_> = jobs
+        .iter()
+        .filter(|job| job["name"] == CANARY_JOB)
+        .collect();
+    let [job] = canaries.as_slice() else {
+        return Err(refusal());
+    };
+    let [label] = job["labels"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    else {
+        return Err(refusal());
+    };
+    let label = label
+        .as_str()
+        .filter(|s| labels.values().any(|label| label == *s))
+        .ok_or_else(refusal)?;
+    if job["run_id"] != id
+        || job
+            .get("run_attempt")
+            .is_some_and(|value| *value != attempt)
+        || job["runner_name"] != label
+        || !green(job)
+    {
+        return Err(refusal());
+    }
+    Ok(Proof {
+        runner: positive(&job["runner_id"]).ok_or_else(refusal)?,
+        job: positive(&job["id"]).ok_or_else(refusal)?,
+        label: label.into(),
+    })
+}
+
+/// Reject a partial identity or a duplicate registration in authenticated inventory.
+fn inventory(api: &mut impl Github) -> Result<BTreeMap<u64, Value>, String> {
+    let mut inventory = BTreeMap::new();
+    for runner in api.pages(INVENTORY, Some("runners"))? {
+        let id = positive(&runner["id"]).ok_or("invalid runner ID in repository inventory")?;
+        if !runner["labels"].is_array() || inventory.insert(id, runner).is_some() {
+            return Err(
+                "invalid runner labels or duplicate runner ID in repository inventory".into(),
+            );
+        }
+    }
+    Ok(inventory)
+}
+
+/// Bind the proof to a unique current registration and its current per-runner label.
+fn matches(proof: &Proof, runners: &BTreeMap<u64, Value>) -> bool {
+    runners.get(&proof.runner).is_some_and(|r| {
+        r["name"] == proof.label
+            && r["ephemeral"] != true
+            && r["os"]
+                .as_str()
+                .is_some_and(|os| os.eq_ignore_ascii_case("linux"))
+            && has_label(r, &proof.label)
+            && runners
+                .values()
+                .filter(|r| has_label(r, &proof.label))
+                .count()
+                == 1
+    })
+}
+
+/// GitHub matches custom labels case-insensitively when assigning jobs.
+fn has_label(runner: &Value, label: &str) -> bool {
+    runner["labels"].as_array().is_some_and(|ls| {
+        ls.iter().any(|l| {
+            l["name"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(label))
+        })
+    })
+}
+
+/// Accept only completed successful runs/jobs.
+fn green(row: &Value) -> bool {
+    row["status"] == "completed" && row["conclusion"] == "success"
+}
+
+/// Forge IDs and attempts are strictly positive.
+fn positive(value: &Value) -> Option<u64> {
+    value.as_u64().filter(|id| *id > 0)
+}

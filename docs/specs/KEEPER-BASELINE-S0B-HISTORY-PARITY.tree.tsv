@@ -1,0 +1,16 @@
+path	write	budget	entry points	new or changed
+rust/pg-telemetry/src/lib.rs	write	85	Extract snapshot SQL and transaction owner before wiring history	changed
+rust/pg-telemetry/src/history.rs	write	350	Historical metrics and missing-evidence accounting	new
+rust/pg-telemetry/src/history_graph.rs	write	280	Reference graph gauges and keyed validation tuples	new
+rust/pg-telemetry/tests/postgres.rs	write	40	Wire history fixture to the existing database target	changed
+rust/pg-telemetry/tests/history/mod.rs	write	350	Run restricted-role full-report parity fixture; X1 keeper_history_matches_the_reference_by_key; X2 history_window_preserves_full_graph_gauges; X3 unprovable_history_reports_unknown_counts	new
+rust/pg-telemetry/tests/history/expected.json	write	300	Reviewed per-field key-level reference results	new
+docs/keeper-postgres.md	write	65	History output, event windows and SELECT grants	changed
+capabilities.toml	write	5	Document history in baseline capability	changed
+changelog.d/keeper-baseline-s0b-history-parity.md	write	30	Record the item outcome	new
+docs-map.d/<history-rs-fragment>.map	write	1	Map rust/pg-telemetry/src/history.rs to docs/keeper-postgres.md	new
+docs-map.d/<history-graph-rs-fragment>.map	write	1	Map rust/pg-telemetry/src/history_graph.rs to docs/keeper-postgres.md	new
+docs-map.d/<mod-rs-fragment>.map	write	1	Map rust/pg-telemetry/tests/history/mod.rs to docs/keeper-postgres.md	new
+rust/pg-telemetry/src/snapshot.rs	write	260	Move repeatable-read query, clock and row loading from report_client	new
+docs-map.d/<snapshot-rs-fragment>.map	write	1	Map rust/pg-telemetry/src/snapshot.rs to docs/keeper-postgres.md	new
+docs-map.d/<expected-json-fragment>.map	write	1	Map rust/pg-telemetry/tests/history/expected.json to docs/keeper-postgres.md	new

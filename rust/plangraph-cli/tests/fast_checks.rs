@@ -1,3 +1,6 @@
+#[cfg(unix)]
+#[path = "fast_checks/batch_open_pr.rs"]
+mod batch_open_pr;
 #[path = "../../test_support/build_host.rs"]
 mod build_host;
 #[path = "fast_checks/paths.rs"]

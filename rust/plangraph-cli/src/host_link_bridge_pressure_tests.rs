@@ -21,6 +21,7 @@ fn delivers_disk_pressure_transitions_from_the_sampler_outbox() {
     }
 
     let mut messages = Vec::new();
+    let mut deliveries = std::collections::BTreeSet::new();
     for entry in fs::read_dir(state.join("watchdog/outbox")).unwrap() {
         let bytes = fs::read(entry.unwrap().path()).unwrap();
         let event: Value = serde_json::from_slice(&bytes).unwrap();
@@ -30,7 +31,10 @@ fn delivers_disk_pressure_transitions_from_the_sampler_outbox() {
             &|key| (key == "PG_HOST_LINK_SENDER").then(|| "system".into()),
             |message| {
                 assert_eq!(message["from"], "system");
-                assert_eq!(message["to"], "routing");
+                assert_eq!(message["to"], event["recipient"]);
+                let recipient = message["to"].as_str().unwrap().to_owned();
+                let status = event["status"].as_str().unwrap().to_owned();
+                assert!(deliveries.insert((recipient, status)));
                 assert_eq!(
                     message["key"],
                     "plangraph:LE-DISK-FILL-RATE-NOT-WATCHED-BUILDS-NOT-HELD-BEFORE-THE-FLOOR"
@@ -51,10 +55,10 @@ fn delivers_disk_pressure_transitions_from_the_sampler_outbox() {
             &format!("Disk build {status} on {host}, device 7, {free} bytes free")
         );
     }
-    assert_eq!(messages.len(), 3);
+    assert_eq!(messages.len(), 6);
     for status in ["hold", "alarm", "resume"] {
-        assert!(messages
-            .iter()
-            .any(|line| line.starts_with(&format!("Disk build {status} "))));
+        for recipient in ["routing", "attended-impl"] {
+            assert!(deliveries.contains(&(recipient.to_owned(), status.to_owned())));
+        }
     }
 }

@@ -182,11 +182,20 @@ fn check(
         .map(|pr| pr.head_ref_oid.as_str())
         .collect();
     let folded = heads.difference(&unfolded).copied().collect();
-    ancestry
+    let code = ancestry
         .check(head, &pending, &heads, &folded, writer, |line| {
             eprintln!("{line}")
         })
-        .map_err(str::to_owned)
+        .map_err(str::to_owned)?;
+    if code == 0
+        && branch.starts_with("batch/")
+        && pending
+            .iter()
+            .any(|(_, parent)| folded.contains(parent.as_str()))
+    {
+        eprintln!("open_pr_merged expected (batch)");
+    }
+    Ok(code)
 }
 
 /// Writer merge boundaries still apply when no PR snapshot can be fetched.

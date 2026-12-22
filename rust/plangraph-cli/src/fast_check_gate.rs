@@ -112,6 +112,31 @@ fn resolve(root: &Path, base: &str) -> Result<(Gate, Option<String>)> {
     Ok((gate, Some(merge_base)))
 }
 
+/// Apply the push hook's exact folded-part policy before checking a batch tree.
+pub(super) fn check_batch_open_parts(root: &Path, pinned_head: Option<&str>) -> Result<()> {
+    let branch = git(root, &["branch", "--show-current"]).map_err(|e| e.to_string())?;
+    if !branch.starts_with("batch/") {
+        return Ok(());
+    }
+    let head = match pinned_head {
+        Some(head) => head.to_owned(),
+        None => {
+            git(root, &["rev-parse", "--verify", "HEAD^{commit}"]).map_err(|e| e.to_string())?
+        }
+    };
+    let main = pg_worker_core::fast_check_stamp::landing_gate::candidate::tracking_main(root)?;
+    let tracked = format!("refs/remotes/origin/{branch}^{{commit}}");
+    let previous =
+        git(root, &["rev-parse", "--verify", &tracked]).unwrap_or_else(|_| "0".repeat(head.len()));
+    let remote = format!("refs/heads/{branch}");
+    // Prior CI is a push condition. This invocation is checking the candidate itself.
+    if pg_hook::pre_push::run(&[remote, previous, main, head]) == 0 {
+        Ok(())
+    } else {
+        Err("batch open PR check refused".into())
+    }
+}
+
 /// Full selection is tied to the checked-out train, including its owned detached checkout.
 pub(super) fn require_train(root: &Path) -> Result<()> {
     let eligible = |name: &str| {

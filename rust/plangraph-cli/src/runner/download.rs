@@ -19,14 +19,19 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
+/// Hash a file without changing how its caller opens or controls the path.
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::File::open(path)
+        .and_then(sha256_reader)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Hash an already open input so a later use can consume those same bytes.
+pub(super) fn sha256_reader(mut reader: impl Read) -> std::io::Result<String> {
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     loop {
-        let n = f
-            .read(&mut buf)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let n = reader.read(&mut buf)?;
         if n == 0 {
             return Ok(hex(&h.finalize()));
         }
