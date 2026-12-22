@@ -237,3 +237,80 @@ fn hand_writer_reaper_skips_a_vanished_tree() {
         &io::Error::from_raw_os_error(libc::ENOENT).to_string(),
     );
 }
+
+/// An unreadable status keeps that checkout and lets other candidates proceed.
+#[test]
+fn hand_writer_unreadable_status_keeps_only_the_affected_checkout() {
+    let fixture = Fixture::new();
+    let broken = fixture.clone("broken-index");
+    let good = fixture.clone("good-index");
+    fs::write(broken.join(".git/index"), "invalid index").unwrap();
+
+    let report = fixture.reap(Mode::ClonesAndTargets, None);
+    kept(&report, &broken, "status_unreadable");
+    assert!(broken.exists() && !good.exists(), "{report:?}");
+    assert!(report.error.is_none(), "{report:?}");
+}
+
+/// A clean checkout of origin's default branch can pass with no pull lookup.
+#[test]
+fn hand_writer_default_branch_needs_publication_and_no_pull() {
+    let fixture = Fixture::new();
+    let good = fixture.clone("default-clean");
+    let busy = fixture.clone("default-busy");
+    let unpushed = fixture.clone("default-local");
+    for checkout in [&good, &busy, &unpushed] {
+        git(checkout, &["switch", "main"]);
+    }
+    fs::write(unpushed.join("source"), "private work").unwrap();
+    git(&unpushed, &["commit", "-am", "keep local work"]);
+
+    let in_use = |path: &Path, _| Ok(busy.starts_with(path));
+    let mut report = Report::default();
+    fixture.inspect(
+        &fixture.cleanup(&in_use),
+        Mode::ClonesAndTargets,
+        &|_, _, _| panic!("default branch should not require a pull"),
+        &mut report,
+    );
+    assert!(!good.exists(), "{report:?}");
+    kept(&report, &busy, "in use by a live process");
+    kept(&report, &unpushed, "unpushed commits");
+}
+
+/// An ignored nested checkout must independently pass the same safety proof.
+#[test]
+fn hand_writer_nested_checkout_must_pass_its_own_proof() {
+    let fixture = Fixture::new();
+    let good = fixture.clone("nested-good");
+    let bad = fixture.clone("nested-bad");
+    for outer in [&good, &bad] {
+        fs::write(outer.join(".git/info/exclude"), "nested/\n").unwrap();
+        git(outer, &["clone", fixture.seed.to_str().unwrap(), "nested"]);
+    }
+    fs::write(bad.join("nested/source"), "private work").unwrap();
+
+    let report = fixture.reap(Mode::ClonesAndTargets, None);
+    assert!(!good.exists(), "{report:?}");
+    assert!(bad.exists(), "{report:?}");
+    kept(&report, &bad.join("nested"), "dirty checkout");
+}
+
+/// A tagged cache with an ignored lock stays while leased and can go after release.
+#[test]
+fn hand_writer_default_branch_rechecks_cargo_lease_before_removal() {
+    let fixture = Fixture::new();
+    let clone = fixture.clone("leased-default");
+    git(&clone, &["switch", "main"]);
+    fs::write(clone.join(".git/info/exclude"), "*.plangraph-lock\n").unwrap();
+    let target = cache(&clone);
+    let lease = crate::cargo_cache::writer_lease(&target).unwrap();
+
+    let report = fixture.reap(Mode::ClonesAndTargets, None);
+    assert!(target.exists() && clone.exists(), "{report:?}");
+    kept(&report, &target, "Cargo target is leased");
+    drop(lease);
+
+    let report = fixture.reap(Mode::ClonesAndTargets, None);
+    assert!(!target.exists() && !clone.exists(), "{report:?}");
+}

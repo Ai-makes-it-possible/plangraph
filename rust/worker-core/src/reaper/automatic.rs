@@ -2,20 +2,22 @@
 use crate::{
     cargo_cache, cargo_pool_trim, cleanup_policy,
     disk_hygiene::{Guards, Report},
-    disk_runtime,
-    main_target::GitMarkers,
-    reap_journal,
+    disk_runtime, reap_journal,
     sweep_facts::{self, Pull, UnitRef},
 };
 use std::{
     env, fs, io,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 #[path = "hand_writer.rs"]
 mod hand_writer;
+#[path = "hand_writer_report.rs"]
+mod hand_writer_report;
+#[path = "automatic_walk.rs"]
+mod walk;
+pub use hand_writer_report::{hand_writer_summary, AutomaticDetails};
 #[cfg(test)]
 #[path = "automatic_tests.rs"]
 mod tests;
@@ -26,6 +28,7 @@ pub use hand_writer::{
 
 const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
 type PullReader<'a> = dyn Fn(&Path, &str, &[u8]) -> io::Result<Vec<Pull>> + 'a;
+type GuardRefresh<'a> = dyn Fn(&Path) -> io::Result<bool> + 'a;
 
 /// Limit a pressure-triggered pass to cache directories.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,10 +75,17 @@ pub(crate) fn with_cleanup(
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/pins.json"));
+    let units = sweep_facts::systemd_user_dir()?;
+    let refresh = |path: &Path| -> io::Result<bool> {
+        let guards = Guards::load(&pins, &state)?;
+        let units = sweep_facts::unit_file_refs(&units, &home)?;
+        Ok(guards.protects(path) || !sweep_facts::unit_names(&units, path, path).is_empty())
+    };
     let cleanup = Cleanup {
         state: &state,
         guards: Guards::load(&pins, &state)?,
-        units: sweep_facts::unit_file_refs(&sweep_facts::systemd_user_dir()?, &home)?,
+        units: sweep_facts::unit_file_refs(&units, &home)?,
+        refresh_guards: Some(&refresh),
         end,
         in_use: &|path, end| {
             let inventory = disk_runtime::hygiene_references(end)?.require_complete()?;
@@ -96,6 +106,7 @@ pub(crate) struct Cleanup<'a> {
     pub(crate) state: &'a Path,
     pub(crate) guards: Guards,
     pub(crate) units: Vec<UnitRef>,
+    pub(crate) refresh_guards: Option<&'a GuardRefresh<'a>>,
     pub(crate) end: Instant,
     pub(crate) in_use: &'a dyn Fn(&Path, Instant) -> io::Result<bool>,
 }
@@ -168,51 +179,19 @@ impl Cleanup<'_> {
         self.check_time()
     }
 
-    /// Walk without following symlinks and count blocks only when the caller has authorized it.
-    fn walk(
-        &self,
-        path: &Path,
-        own_git: Option<&Path>,
-        policy: &cleanup_policy::Policy,
-        measure: bool,
-    ) -> io::Result<u64> {
-        let unreadable = |error: io::Error| match error.kind() {
-            io::ErrorKind::NotFound => error,
-            _ => unavailable("cleanup tree unavailable", error),
-        };
-        let mut pending = vec![path.to_path_buf()];
-        let mut bytes = 0u64;
-        while let Some(directory) = pending.pop() {
-            self.check_time()?;
-            let mut markers = GitMarkers::default();
-            for entry in fs::read_dir(&directory).map_err(unreadable)? {
-                self.check_time()?;
-                let entry = entry.map_err(unreadable)?;
-                let path = entry.path();
-                let name = entry.file_name();
-                let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
-                if cleanup_policy::Policy::contains_reserved_project_name(&name.to_string_lossy())
-                    || (meta.is_dir()
-                        && name
-                            .to_str()
-                            .is_some_and(|name| policy.protects_project_name(name)))
-                {
-                    return Err(cleanup_policy::protected());
-                }
-                if own_git != Some(path.as_path()) {
-                    markers.observe(&name, meta.file_type());
-                }
-                if meta.is_dir() {
-                    pending.push(path);
-                } else if measure && meta.is_file() && meta.nlink() == 1 {
-                    bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
-                }
-            }
-            if own_git != Some(directory.as_path()) && markers.is_repository() {
-                return Err(io::Error::other("nested Git repository"));
+    /// Refresh run, unit and pin ownership immediately before an applied unlink.
+    fn refresh_ownership(&self, path: &Path) -> io::Result<()> {
+        self.check_time()?;
+        if let Some(refresh) = self.refresh_guards {
+            if refresh(path)
+                .map_err(|error| unavailable("run and pin inventory unavailable", error))?
+            {
+                return Err(io::Error::other(
+                    "pinned or referenced by a run or user unit",
+                ));
             }
         }
-        Ok(bytes)
+        Ok(())
     }
 
     /// Reclaim the standard in-checkout targets that Git treats entirely as ignored output.
@@ -257,7 +236,7 @@ impl Cleanup<'_> {
             return Err(io::Error::other("missing or invalid Cargo cache tag"));
         }
         let _lease = target_lease(path, receipt.is_some())?;
-        let bytes = self.walk(path, None, &policy, true)?;
+        let bytes = self.walk(path, &policy, true)?;
         let removed = self.remove(
             root,
             path,
@@ -319,6 +298,9 @@ impl Cleanup<'_> {
                     check_identity()?;
                     self.check_use(path)?;
                     confirm()?;
+                    if apply {
+                        self.refresh_ownership(path)?;
+                    }
                     check_identity()?;
                     self.check_time()
                 })();
@@ -333,6 +315,10 @@ impl Cleanup<'_> {
             } else {
                 ("would remove", report.projected.project(path, bytes))
             };
+            report.automatic.removed.push(hand_writer_report::Removal {
+                path: path.to_string_lossy().into_owned(),
+                bytes: credit,
+            });
             report
                 .actions
                 .push(format!("{verb} {} bytes={credit}", path.display()));
@@ -383,6 +369,11 @@ pub(crate) fn keep(report: &mut Report, path: &Path, error: io::Error) {
     {
         report.error.get_or_insert_with(|| reason.clone());
     }
+    *report
+        .automatic
+        .kept_counts
+        .entry(hand_writer_report::keep_reason(&error))
+        .or_default() += 1;
     report.skipped.push(reason);
 }
 

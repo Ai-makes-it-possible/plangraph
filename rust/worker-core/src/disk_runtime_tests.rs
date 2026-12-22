@@ -95,7 +95,7 @@ fn disk_hygiene_shared_cache_apply_rechecks_builds_cwds_and_symlinks() {
         actions: vec![],
         skipped: vec![],
         error: None,
-        projected: Default::default(),
+        ..Default::default()
     };
     shared_cache_using(
         &cache,
@@ -337,7 +337,7 @@ fn shared_cap_evicts_old_build_variants_and_rechecks_live_cargo() {
         actions: vec![],
         skipped: vec![],
         error: None,
-        projected: Default::default(),
+        ..Default::default()
     };
     shared_cache_using(
         cache,
@@ -427,7 +427,7 @@ fn shared_cache_honors_run_and_cleanup_leases_through_reclaim() {
         actions: vec![],
         skipped: vec![],
         error: None,
-        projected: Default::default(),
+        ..Default::default()
     };
     for mode in [libc::LOCK_SH, libc::LOCK_EX] {
         // SAFETY: lock owns the descriptor.

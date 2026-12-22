@@ -235,8 +235,10 @@ private run pools. It removes a reclaimed private run target's lease receipt
 while holding the target lease.
 The same pass also inspects Cargo targets in finished hand-writer clones.
 Those targets start in report-only mode and use the sweep timer's
-`hand-writer-reaper.env` settings. The release log reports proposals in
-`would_remove`.
+`hand-writer-reaper.env` settings. The release log samples proposals in
+`would_remove`, reports counts by reason, and lists the ten largest
+eligible paths. The complete receipt is written to `host-sync-reap.json`
+under the host's spawner state directory.
 See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 A remaining refusal reports the fresh measurements, reclaimed paths and
 bytes, and why candidate targets were retained, including an error when the

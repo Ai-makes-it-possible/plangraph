@@ -80,6 +80,7 @@ fn finished_run_targets_reap_only_verified_inactive_caches() {
         state: &state,
         guards: Guards::default(),
         units: vec![],
+        refresh_guards: None,
         end: Instant::now() + Duration::from_secs(30),
         in_use: &|_, _| Ok(false),
     };

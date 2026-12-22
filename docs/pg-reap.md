@@ -203,22 +203,35 @@ authentication for each clone's origin and the existing privileged process
 reader where needed.
 
 The scheduled reaper and host-sync cache pass start in report-only mode.
-Inspect `would_remove` and `kept` in the journal after the first pass on each
-host. Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
+Inspect `kept_counts` and `top_by_size` in the journal after the first pass on
+each host. The journal lists up to ten of the largest eligible paths by
+estimated reclaimable bytes and samples the detailed outcomes. The complete
+list, including nested paths, is replaced atomically in the private
+`hand-writer-reap.json` file under the spawner state directory.
+Host-sync writes its separate complete cache report to `host-sync-reap.json`
+in the same directory.
+Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
 deletion on that host. Report-only mode leaves the proposed paths in place
 and reports zero freed bytes.
 
-Both passes require a merged or closed PR without an open PR, the site project
-policy, a clean checkout, published commits, and complete idle-process
-evidence, in that order. Install `plangraph/protected-projects.json` in the user
+A feature branch requires a merged or closed PR without an open PR. A branch
+that matches the default branch advertised by its hosted origin can pass
+without a PR. Both routes require the site project policy, a clean checkout,
+published commits, and complete idle-process evidence. The default branch also
+requires an empty stash and a checkout free of linked worktrees and live run
+references. Install `plangraph/protected-projects.json` in the user
 configuration directory. Use `[]` to opt into the built-in project names alone.
 The site policy covers the configured root, protected project ancestors and
 nested directories. A regular file can share an exact configured project name.
 The reserved default substrings protect paths that contain them.
 
-The clean checkout check includes untracked and ignored files. It allows only
-verified ignored Cargo caches marked with `CACHEDIR.TAG` at `target`,
-`rust/target`, or `rust/worker/target`. Commits held by HEAD, any local ref
+The clean checkout check includes untracked and ignored files. An unreadable
+status keeps the checkout with reason `status_unreadable` and the pass continues.
+The reaper reports nested Git checkouts and independently checks every one
+before removing an enclosing clone. An ignored nested checkout can pass after
+those checks. Cargo cache removal still requires a wholly ignored target marked
+with `CACHEDIR.TAG` at `target`, `rust/target`, or `rust/worker/target`.
+Commits held by HEAD, any local ref
 or a reflog must be reachable from currently advertised origin refs. An unborn
 HEAD, a missing origin or a local-path origin keeps that clone and lets the
 pass continue. Local origins include relative paths resolved from the checkout,

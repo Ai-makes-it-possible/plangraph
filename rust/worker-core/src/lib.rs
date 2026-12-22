@@ -205,3 +205,5 @@ pub mod orphan_keepalives;
 #[cfg(target_os = "linux")]
 #[path = "reaper/automatic.rs"]
 pub mod automatic_reap;
+#[cfg(target_os = "linux")]
+pub mod ended_run_processes;
