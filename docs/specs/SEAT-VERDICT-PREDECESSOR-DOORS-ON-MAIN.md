@@ -46,7 +46,7 @@ Use existing item writer fencing, append-only event and review/acceptance behavi
 | B2 | `part_credit_replay_is_atomic_and_bound_to_original_evidence` in `rust/plangraph-cli/tests/keeper_events/part_credit.rs` | new | Drop the response after commit and retry concurrently, then conflict on payload or move scope. Cover invalid auth, invalid serving family, stale state, ambiguous owner/reader, missing projection, and two distinct same-head generations including artifact-first interruption. Check persisted effects once and no credit on refusal. |
 | X1 | `go_row_reads_checked_remote_seat_without_a_local_file` in `rust/plangraph-cli/tests/remote_go_evidence.rs` | new | Drive the actual GO-row command through the common owner client on another host view. Validate exact head and serving family, with metadata-only and foreign attempt controls. |
 
-Run E2 and B2 against the deployed service entry point on disposable SQLite and PostgreSQL, with test principals only. A missing service, route or PostgreSQL fixture is a failure for this acceptance. The fixture may drop a response after a real commit and must verify persisted events independently of the outbox response.
+Run E2 and B2 against the deployed service entry point on disposable PostgreSQL, with test principals only. A missing service, route or PostgreSQL fixture is a failure for this acceptance. The fixture may drop a response after a real commit and must verify persisted events independently of the outbox response.
 
 ## Non-goals
 

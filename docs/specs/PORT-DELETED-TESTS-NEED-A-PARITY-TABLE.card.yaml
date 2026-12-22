@@ -1,0 +1,55 @@
+project: plangraph
+cards:
+  PORT-DELETED-TESTS-NEED-A-PARITY-TABLE:
+    outcome: Require case-level parity evidence for Python tests deleted in a protected change.
+    read_set:
+      - tools/ci_commit_gate.py
+      - tools/check_new_code_lang.py
+      - .github/workflows/tests.yml
+      - rust/pg-policy/Cargo.toml
+      - rust/pg-policy/src/python_ports/references.rs
+      - rust/worker-core/src/git.rs
+      - rust/worker-core/src/writer_docs_map.rs
+      - rust/pg-hook/src/writer_commit.rs
+      - docs/specs/MERGE-GATE-OFFLINE-RUST-PORT.md
+      - docs/specs/LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED.md
+      - tests/test_merge_gate.py
+      - tests/test_merge_gate_fail_closed.py
+      - tests/test_keeper_messages.py
+    write_set:
+      - rust/pg-policy/src/lib.rs
+      - rust/pg-policy/src/python_ports.rs
+      - rust/pg-policy/src/python_ports/test_removal.rs
+      - rust/pg-policy/src/python_ports/test_removal/cases.rs
+      - rust/pg-policy/src/python_ports/test_removal/table.rs
+      - rust/pg-policy/src/python_ports/test_removal/rust_tests.rs
+      # E1 new python_test_removal_accepts_complete_parity_table
+      # B1 new python_test_removal_refuses_missing_parity_row
+      # B2 new python_test_removal_requires_every_parametrized_case
+      # B3 new python_test_removal_refuses_missing_rust_test_or_case
+      # B4 new python_test_removal_refuses_unreachable_without_reason
+      - rust/pg-policy/tests/python_ports.rs
+      - rust/pg-spawnd/Cargo.toml
+      - rust/Cargo.lock
+      # X1 new resolution_requires_parity_for_the_tests_it_drops
+      - rust/pg-spawnd/tests/ci_resolution_test_removal.rs
+      - docs/ci-gate.md
+      - docs/test-parity/history/pr-1606.tsv
+      - docs/test-parity/history/pr-1604.tsv
+      - docs-map.d/<fragment-resolution-test>.map
+      - docs-map.d/unmapped.json
+      - changelog.d/PORT-DELETED-TESTS-NEED-A-PARITY-TABLE.md
+    exports:
+      - "pg-policy range validation through the existing CLI"
+      - "pg_policy::check_test_removal(repo, base, head) for the shared Rust range check"
+      - "docs/test-parity/<ITEM-KEY>.tsv schema and diagnostics"
+    forbid_paths: [".github/", "tools/", "src/plangraph/", "tests/"]
+    smoke_checks:
+      - "git diff --check"
+      - "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports -- --list # E1 B1 B2 B3 B4"
+      - "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test ci_resolution_test_removal -- --list # X1"
+    check_cmd: "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test ci_resolution_test_removal"
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [public-contract]
+    estimate_tokens: 58000
