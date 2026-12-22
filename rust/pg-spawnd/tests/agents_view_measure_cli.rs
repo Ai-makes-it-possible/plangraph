@@ -145,67 +145,99 @@ fn running(pid: &str) -> bool {
 }
 
 #[test]
-fn no_process_of_the_measurement_survives_a_hung_program() {
-    for program in ["mountpoint", "systemctl"] {
+fn no_process_of_the_measurement_survives_it() {
+    // The program only hangs; it stops the measuring process, so that nothing there can end it
+    // in time; or the measuring process is gone before the program is.
+    let endings = ["", "kill -STOP $PPID", "kill -KILL $PPID"];
+    for (name, then) in ["mountpoint", "systemctl"]
+        .iter()
+        .flat_map(|name| endings.map(|then| (*name, then)))
+    {
         let home = tempfile::tempdir().unwrap();
         let path = home.path();
         computer(path, "box-a", "");
-        let drive = path.canonicalize().unwrap().join("drive");
-        fs::create_dir_all(drive.join("plangraph/worktrees")).unwrap();
+        let drive = drive(path, "drive");
         let search = mounted(path, &[&drive]);
-        hanging(path, program);
+        hanging(path, name, then);
         let mut run = command(path, &search);
         run.args(["agents-view", "--json", "--local"]);
-        if program == "mountpoint" {
+        if name == "mountpoint" {
             run.env("PLANGRAPH_WORKTREE_MOUNTS", &drive);
         }
         let data = printed(run);
-        assert_eq!(data["hosts"][0]["readable"], true, "{data}");
+        // Looked for at once: nothing may still be ending when the program has ended.
         let pids = fs::read_to_string(path.join("pids")).unwrap();
-        assert_eq!(pids.lines().count(), 2, "{program}: {pids}");
-        // A kill signal takes a moment to arrive.
-        std::thread::sleep(std::time::Duration::from_millis(200));
         let survivors: Vec<_> = pids.lines().filter(|pid| running(pid)).collect();
-        assert!(survivors.is_empty(), "{program}: {survivors:?}");
+        assert!(survivors.is_empty(), "{name} {then}: {survivors:?}");
+        assert_eq!(pids.lines().count(), 2, "{name} {then}: {pids}");
+        assert_eq!(data["hosts"][0]["readable"], true, "{data}");
     }
 }
 
 #[test]
-fn the_rows_of_other_hosts_do_not_wait_for_the_measurement() {
+fn the_collection_does_not_wait_for_the_measurement() {
     let near = tempfile::tempdir().unwrap();
     let far = tempfile::tempdir().unwrap();
     computer(near.path(), "box-a", "");
     computer(far.path(), "far", "");
-    hang(&near.path().join("checkout/configuration/hosts/box-a.toml"));
+    let drive = drive(near.path(), "drive");
+    mounted(near.path(), &[&drive]);
     let search = ssh_to(near.path(), far.path(), 0);
-    let data = view(near.path(), &search, &["--json"]);
-    let host = &data["hosts"][1];
-    assert_eq!(host["readable"], true, "{data}");
-    // Collected beside this computer's measurement, not after its 3 seconds.
-    let waited = seconds(&host["last_contact_at"]) - seconds(&data["generated_at"]);
-    assert!(waited < 3, "{data}");
+    // The mount check of this computer ends only once the other host is being asked.
+    let seen = near.path().join("saw-ssh");
+    program(
+        near.path(),
+        "mountpoint",
+        &format!(
+            "until [ -e '{}' ]; do sleep 0.02; done\n: > '{}'",
+            near.path().join("ssh-started").display(),
+            seen.display()
+        ),
+    );
+    let mut run = command(near.path(), &search);
+    run.args(["agents-view", "--json"])
+        .env("PLANGRAPH_WORKTREE_MOUNTS", &drive);
+    let data = printed(run);
+    assert_eq!(data["hosts"][1]["readable"], true, "{data}");
+    assert!(seen.exists(), "{data}");
 }
 
 #[test]
 fn a_measurement_takes_at_most_a_quarter_of_the_time_of_the_caller() {
     let near = tempfile::tempdir().unwrap();
     let far = tempfile::tempdir().unwrap();
+    let near_drive = drive(near.path(), "drive");
+    let far_drive = drive(far.path(), "drive");
     computer(near.path(), "box-a", "");
-    computer(far.path(), "far", "");
-    for (home, name) in [(near.path(), "box-a"), (far.path(), "far")] {
-        hang(&home.join(format!("checkout/configuration/hosts/{name}.toml")));
-    }
+    computer(
+        far.path(),
+        "far",
+        &format!(
+            "[[drives]]\npath = '{}'\nroles = ['worktree']\norder = 1\nmin_free_gb = 1\n",
+            far_drive.display()
+        ),
+    );
+    mounted(near.path(), &[&near_drive, &far_drive]);
     let search = ssh_to(near.path(), far.path(), 0);
+    // A mount check that needs 1.5 of the caller's 6 seconds: a quarter leaves a measurement
+    // 1.5 seconds and its programs 1, half would leave the programs 2.
+    program(
+        near.path(),
+        "mountpoint",
+        ": > \"$3.called\"\nsleep 1.5\n: > \"$3.outlived\"",
+    );
     let mut run = command(near.path(), &search);
     run.args(["agents-view", "--json"])
-        .env("PLANGRAPH_AGENTS_TIMEOUT_S", "2");
+        .env("PLANGRAPH_AGENTS_TIMEOUT_S", "6")
+        .env("PLANGRAPH_WORKTREE_MOUNTS", &near_drive);
     let data = printed(run);
-    // The other host learns the caller's time, so its answer arrives within it.
-    let far = &data["hosts"][1];
-    assert_eq!(far["readable"], true, "{data}");
-    assert_eq!(far["resources"]["places"]["allowed"], Value::Null, "{data}");
-    let waited = seconds(&data["hosts"][0]["last_contact_at"]) - seconds(&data["generated_at"]);
-    assert!(waited <= 1, "{data}");
+    assert_eq!(data["hosts"][1]["readable"], true, "{data}");
+    // The other host learns the caller's time and keeps to the same quarter.
+    for drive in [&near_drive, &far_drive] {
+        let mark = |end: &str| std::path::PathBuf::from(format!("{}.{end}", drive.display()));
+        assert!(mark("called").exists(), "{data}");
+        assert!(!mark("outlived").exists(), "{}: {data}", drive.display());
+    }
 }
 
 #[test]

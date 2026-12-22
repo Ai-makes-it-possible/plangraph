@@ -3,6 +3,8 @@ use super::group_unix::parse_process_stat;
 use std::{
     fs, io,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    thread,
+    time::{Duration, Instant},
 };
 
 /// The identity and process group a signal must still match.
@@ -93,4 +95,40 @@ pub fn signal_member(member: &Member, signal: i32) -> bool {
     PinnedMember::open(*member)
         .and_then(|pinned| pinned.send(signal))
         .is_ok()
+}
+
+/// Kill every process of the session `session`, in whatever process group of it, and wait
+/// until none of them can run. A process that an uninterruptible call holds past `until` is
+/// left behind, and the answer is `false`. The caller keeps the leader unreaped, or knows a
+/// member, so that no new session can carry the same number meanwhile.
+pub fn end_session(session: u32, until: Instant) -> io::Result<bool> {
+    loop {
+        let mut running = false;
+        for entry in fs::read_dir("/proc")? {
+            let name = entry?.file_name();
+            let Some(pid) = name.to_str().and_then(|name| name.parse::<u32>().ok()) else {
+                continue;
+            };
+            // A process that has gone meanwhile is no member any more.
+            let Ok(text) = fs::read(format!("/proc/{pid}/stat")) else {
+                continue;
+            };
+            let Some(stat) = parse_process_stat(&String::from_utf8_lossy(&text))
+                .filter(|stat| stat.session == session && !stat.exited())
+            else {
+                continue;
+            };
+            running = true;
+            let member = Member {
+                pid,
+                start_time: stat.start,
+                group: stat.group,
+            };
+            signal_member(&member, libc::SIGKILL);
+        }
+        if !running || Instant::now() >= until {
+            return Ok(!running);
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
 }

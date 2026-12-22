@@ -210,3 +210,7 @@ verified as unattended. Remove the enrollment after the tick. Record the
 installed release, effective unit, pre-tick PID identities, journal outcomes
 and post-tick readback in private rollout evidence. Record verified prior
 exits separately.
+
+The same pidfd signalling ends a session that the caller itself started: the
+agent inventory's measurement sends KILL to every process of its own session,
+in whatever process group of it, before the inventory is printed.

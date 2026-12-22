@@ -1,7 +1,7 @@
 //! The measurement of this computer as a process of its own under one time limit, so that a
 //! file system or a program that hangs costs neither the agent rows nor the answer of this
-//! computer. Each program that the measurement runs has to end before the measuring process
-//! does, and that before the collector stops waiting for it.
+//! computer. The measuring process leads a session of its own, and the collector ends every
+//! process of that session before it goes on, however the measurement ended.
 use super::agent_view_resources::{Configured, Sources, SECTIONS};
 use pg_worker_core::host_probe::{probe_load_optional, HostProbe};
 use serde_json::{json, Map, Value};
@@ -17,6 +17,8 @@ use std::{
 
 /// What the whole measurement may take at most.
 const LIMIT: Duration = Duration::from_secs(3);
+/// How long the collector waits for the killed processes of a measurement to be gone.
+const SETTLE: Duration = Duration::from_millis(500);
 
 /// The time of one measurement: never more than a quarter of what the caller of the collection
 /// gives one computer.
@@ -87,6 +89,24 @@ fn measure(
     Ok(())
 }
 
+/// Let the child lead a new session: what it starts stays in it, in whatever process group.
+#[cfg(unix)]
+fn lead_session(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the child calls only setsid, a kernel operation, before exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(unix))]
+fn lead_session(_: &mut Command) {}
+
 /// A measurement under way.
 pub(super) struct Measurement {
     lines: mpsc::Receiver<String>,
@@ -105,13 +125,15 @@ pub(super) fn start(state: &Path) -> Measurement {
         .to_string();
     let mut process = env::current_exe()
         .and_then(|program| {
-            Command::new(program)
+            let mut command = Command::new(program);
+            command
                 .args(["agents-view", "--measure", &deadline, "--state"])
                 .arg(state)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
+                .stderr(Stdio::null());
+            lead_session(&mut command);
+            command.spawn()
         })
         .ok();
     let (sender, lines) = mpsc::channel();
@@ -142,12 +164,23 @@ impl Measurement {
                 found.extend(section);
             }
         }
-        if let Some(mut process) = self.process {
-            // A process stuck in a file system call cannot be waited for.
-            let _ = process.kill();
-            let _ = process.try_wait();
-        }
         super::agent_view_projection::resources(&Value::Object(found))
+    }
+}
+
+impl Drop for Measurement {
+    /// End the measuring process and everything it started, also when it has ended by itself.
+    fn drop(&mut self) {
+        let Some(mut process) = self.process.take() else {
+            return;
+        };
+        // Not yet reaped, the child holds its number, which is also that of its session.
+        #[cfg(target_os = "linux")]
+        let _ =
+            pg_worker_core::run::group_member::end_session(process.id(), Instant::now() + SETTLE);
+        // A process stuck in a file system call cannot be waited for.
+        let _ = process.kill();
+        let _ = process.try_wait();
     }
 }
 

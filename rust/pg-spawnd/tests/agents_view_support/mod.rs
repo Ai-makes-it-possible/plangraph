@@ -100,7 +100,7 @@ pub fn tenth(number: f64) -> f64 {
 }
 
 /// A search path on which `ssh` runs the remote command line here, in `far`, after `delay`. Like
-/// ssh, it carries none of the caller's variables over.
+/// ssh, it carries none of the caller's variables over. It leaves `ssh-started` below `near`.
 pub fn ssh_to(near: &Path, far: &Path, delay: u32) -> String {
     let bin = near.join("bin");
     fs::create_dir_all(&bin).unwrap();
@@ -108,9 +108,10 @@ pub fn ssh_to(near: &Path, far: &Path, delay: u32) -> String {
         &bin,
         "ssh",
         &format!(
-            "#!/bin/sh\nfor last; do :; done\nsleep {delay}\nexec env -i HOME='{0}' HOSTNAME=far PATH=\"$PATH\" \
+            "#!/bin/sh\n[ $# -gt 0 ] || exit 0\n: > '{1}'\nfor last; do :; done\nsleep {delay}\nexec env -i HOME='{0}' HOSTNAME=far PATH=\"$PATH\" \
              PLANGRAPH_SCRUB_WORDS='{0}/words.txt' /bin/sh -c \"$last\"\n",
-            far.display()
+            far.display(),
+            near.join("ssh-started").display()
         ),
     );
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pg-spawnd"), bin.join("pg-spawnd")).unwrap();
@@ -155,15 +156,32 @@ pub fn manager(home: &Path, lines: &[String]) {
 }
 
 /// Make `program` on the search path of [`mounted`] hang, with a child of its own; both write
-/// their process ids to `pids` below `home`.
-pub fn hanging(home: &Path, program: &str) {
+/// their process ids to `pids` below `home`, and then `program` runs the shell line `then`.
+pub fn hanging(home: &Path, program: &str, then: &str) {
     let pids = home.join("pids");
     write_ready_script(
         &home.join("bin"),
         program,
         &format!(
-            "#!/bin/sh\n[ $# -gt 0 ] || exit 0\necho $$ >> '{0}'\nsleep 40 &\necho $! >> '{0}'\nwait\n",
+            "#!/bin/sh\n[ $# -gt 0 ] || exit 0\necho $$ >> '{0}'\nsleep 40 &\necho $! >> '{0}'\n{then}\nwait\n",
             pids.display()
         ),
     );
+}
+
+/// Put a `program` on the search path of [`mounted`] that runs the shell lines `body` when it
+/// is given arguments.
+pub fn program(home: &Path, program: &str, body: &str) {
+    write_ready_script(
+        &home.join("bin"),
+        program,
+        &format!("#!/bin/sh\n[ $# -gt 0 ] || exit 0\n{body}\n"),
+    );
+}
+
+/// A canonical directory `name` below `home` that can hold worktrees.
+pub fn drive(home: &Path, name: &str) -> std::path::PathBuf {
+    let drive = home.canonicalize().unwrap().join(name);
+    fs::create_dir_all(drive.join("plangraph/worktrees")).unwrap();
+    drive
 }
