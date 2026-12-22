@@ -176,3 +176,43 @@ fn a_queued_check_run_is_not_the_newest_for_want_of_a_time() {
     ]));
     expect(&world, "checks_running", json!("0 of 1"));
 }
+
+#[test]
+fn only_the_heads_an_error_names_lose_their_further_checks() {
+    let mut world = World::new();
+    world.open(2, &head(2));
+    world.open(3, &head(3));
+    for (index, oid) in [HEAD.to_owned(), head(2), head(3)].iter().enumerate() {
+        world.accept(oid);
+        world.rollup(index, contexts(json!([passed(1, "a")]), Some("100")));
+        world.github.further.insert(
+            (oid.clone(), "100".into()),
+            contexts(json!([passed(2, "b")]), None),
+        );
+    }
+    let waits = |world: &World| -> Vec<String> {
+        world
+            .rows()
+            .iter()
+            .map(|row| row["waits_for"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (ready, lost) = ("decision_missing", "unknown");
+    world.github.further_errors =
+        Some(json!([{"message":"x","path":["repository","c1","statusCheckRollup"]}]));
+    assert_eq!(waits(&world), [ready, lost, ready]);
+    for errors in [
+        json!([{"message":"x"}]),
+        json!([{"message":"x","path":["repository","c1"]},{"message":"y"}]),
+        json!([{"message":"x","path":["repository"]}]),
+    ] {
+        world.github.further_errors = Some(errors);
+        assert_eq!(waits(&world), [lost, lost, lost]);
+    }
+    world.github.further_errors = None;
+    world
+        .github
+        .further
+        .insert((head(3), "100".into()), Value::Null);
+    assert_eq!(waits(&world), [ready, ready, lost]);
+}

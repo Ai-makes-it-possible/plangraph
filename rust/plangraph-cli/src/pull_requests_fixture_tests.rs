@@ -12,8 +12,10 @@ pub(super) struct Recorded {
     pub(super) queue: Vec<Value>,
     /// Replaces every answer of the merge queue query.
     pub(super) queue_answer: Option<Value>,
-    /// Further check pages by head and cursor.
+    /// Further check pages by head and cursor; a null page is a null alias.
     pub(super) further: BTreeMap<(String, String), Value>,
+    /// The `errors` of every answer to a further check query.
+    pub(super) further_errors: Option<Value>,
     pub(super) requests: Arc<Mutex<Vec<String>>>,
 }
 
@@ -53,8 +55,14 @@ impl Github for Recorded {
                 let after = part.split("after:\"").nth(1).unwrap();
                 let key = (oid.to_owned(), after.split('"').next().unwrap().to_owned());
                 let contexts = self.further.get(&key).ok_or("no such page")?;
-                repository[format!("c{alias}")] =
-                    json!({"statusCheckRollup":{"contexts":contexts}});
+                repository[format!("c{alias}")] = if contexts.is_null() {
+                    Value::Null
+                } else {
+                    json!({"statusCheckRollup":{"contexts":contexts}})
+                };
+            }
+            if let Some(errors) = &self.further_errors {
+                return Ok(json!({"data":{"repository":repository},"errors":errors}));
             }
             repository
         };

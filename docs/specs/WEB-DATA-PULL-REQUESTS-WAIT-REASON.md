@@ -15,7 +15,7 @@ The published data lists every open pull request with the one reason it waits fo
 The batch brief. Decisions taken by the writer:
 
 - Order: `in_queue`, `draft`, `conflict`, `check_failed`, `finding_open`, `review_missing`, `checks_running`, `decision_missing`. `unknown` names the query whose failure leaves the order open.
-- All open pull requests are read by one paged GraphQL query (25 per page) with the head, `mergeable`, draft, labels, review decision, the newest 100 commit messages (for `items`) and the status rollup of exactly that head; checks past 100 are read for up to 25 heads per request. 60 open pull requests need at most 10 requests.
+- All open pull requests are read by one paged GraphQL query (25 per page) with the head, `mergeable`, draft, labels, review decision, the newest 100 commit messages (for `items`) and the status rollup of exactly that head; checks past 100 are read for up to 25 heads per request, and of an answer with `errors` only the heads an error path names (or that are null) lose their checks, unless an error has no such path. 60 open pull requests need at most 10 requests.
 - Each row also carries `mergeable` (boolean or null), `labels` and `review_decision`.
 - A review is complete by the two existing rules: an exact-head ACCEPT receipt that the accept gate still counts (`ready.rs`), or a passing stored approval of the head or an ancestor (`review_gate.rs`) with one reviewer family outside the writers (D-7449) and at most 300 changed lines after it.
 - `finding_open` needs a REQUEST_CHANGES of exactly this head and no exact-head acceptance. Its count is the distinct HIGH and MED lines of the seat answers, or null when no answer is stored.

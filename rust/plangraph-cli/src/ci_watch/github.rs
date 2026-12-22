@@ -2,7 +2,7 @@ use super::logs::LOG_CAP;
 use serde_json::Value;
 use std::cell::Cell;
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::Instant;
 
 pub trait Github {
@@ -45,9 +45,18 @@ pub(crate) fn set_deadline(deadline: Instant) {
 }
 
 pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
+    let output = run(program, args)?;
+    if !output.status.success() {
+        return Err(format!("{program} request failed (details suppressed)"));
+    }
+    String::from_utf8(output.stdout).map_err(|_| "non-UTF8 response".into())
+}
+
+/// Run within this thread's deadline, whatever the program's exit status.
+fn run(program: &str, args: &[&str]) -> Result<Output, String> {
     let mut command = Command::new(program);
     command.args(args);
-    let output = match DEADLINE.get() {
+    match DEADLINE.get() {
         None => command.output(),
         Some(deadline) => {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -58,11 +67,7 @@ pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
             pg_worker_core::host_command::capture_with_stdout_limit(&mut command, left, 16 << 20)
         }
     }
-    .map_err(|_| format!("cannot execute {program}"))?;
-    if !output.status.success() {
-        return Err(format!("{program} request failed (details suppressed)"));
-    }
-    String::from_utf8(output.stdout).map_err(|_| "non-UTF8 response".into())
+    .map_err(|_| format!("cannot execute {program}"))
 }
 
 pub fn repository(remote: &str) -> Result<String, String> {
@@ -258,7 +263,12 @@ impl Github for Gh {
         for variable in &variables {
             args.extend(["-f", variable]);
         }
-        serde_json::from_str(&command("gh", &args)?).map_err(|_| "invalid gh JSON".into())
+        // `gh` fails on any answer with `errors`; the caller reads what is complete in it.
+        let output = run("gh", &args)?;
+        serde_json::from_slice::<Value>(&output.stdout)
+            .ok()
+            .filter(|reply| output.status.success() || reply["errors"].is_array())
+            .ok_or_else(|| "gh request failed (details suppressed)".into())
     }
     fn value(&mut self, endpoint: &str) -> Result<Value, String> {
         let raw = command("gh", &["api", &format!("repos/{}/{endpoint}", self.repo)])?;

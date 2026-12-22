@@ -2,7 +2,7 @@
 //! carries everything about a head, so no field of a row can come from another head.
 use crate::{ci_watch::github::Github, wait_ci::rollup::FAILED};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Pull requests per list page, and commits per follow-up request for further checks.
 const PAGE: usize = 25;
@@ -234,8 +234,24 @@ fn pull(node: &Value) -> Option<Pull> {
     })
 }
 
-/// Read the checks past the first page, for many heads in one request. A failed request leaves
-/// only the heads it asked about without checks.
+/// The aliases the errors of an answer name; `None` when an error names none, which leaves
+/// nothing of the answer to trust.
+fn named_by_errors(reply: &Value) -> Option<BTreeSet<&str>> {
+    match &reply["errors"] {
+        Value::Null => Some(BTreeSet::new()),
+        errors => errors
+            .as_array()?
+            .iter()
+            .map(|error| {
+                let path = &error["path"];
+                path[1].as_str().filter(|_| path[0] == "repository")
+            })
+            .collect(),
+    }
+}
+
+/// Read the checks past the first page, for many heads in one request. A head whose alias is
+/// null or named by an error stays without checks, as do all heads of a failed request.
 fn further_checks(gh: &mut dyn Github, slug: &str, pulls: &mut [Pull]) {
     let Some((owner, name)) = slug.split_once('/') else {
         return;
@@ -258,14 +274,18 @@ fn further_checks(gh: &mut dyn Github, slug: &str, pulls: &mut [Pull]) {
             query += "}}}}";
         }
         query += "}}";
-        let reply = gh
-            .graphql(&query, &[("owner", owner), ("name", name)])
-            .ok()
-            .filter(|reply| reply["errors"].is_null());
+        let reply = gh.graphql(&query, &[("owner", owner), ("name", name)]).ok();
+        let answer = reply
+            .as_ref()
+            .and_then(|reply| Some((reply, named_by_errors(reply)?)));
         for (alias, &index) in batch.iter().enumerate() {
             let pull = &mut pulls[index];
-            let cursor = reply.as_ref().and_then(|reply| {
-                let commit = &reply["data"]["repository"][format!("c{alias}")];
+            let cursor = answer.as_ref().and_then(|(reply, named)| {
+                let alias = format!("c{alias}");
+                if named.contains(alias.as_str()) {
+                    return None;
+                }
+                let commit = &reply["data"]["repository"][alias];
                 add(
                     pull.checks.as_mut()?,
                     &commit["statusCheckRollup"]["contexts"],

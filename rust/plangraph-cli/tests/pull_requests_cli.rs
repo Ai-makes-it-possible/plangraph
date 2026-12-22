@@ -107,3 +107,57 @@ fn without_a_token_file_the_environment_credential_is_used() {
     let credentials = read(&home.path().join("credentials"));
     assert!(credentials.starts_with(FROM_ENVIRONMENT), "{credentials}");
 }
+
+/// Serves the three answers from files; like `gh`, it fails on an answer with `errors`.
+const GH_PARTIAL: &str = r#"#!/bin/sh
+if [ -z "$GH_LOG" ]; then exit 0; fi
+case "$*" in
+  *mergeQueue*) cat "$GH_LOG/queue.json" ;;
+  *pullRequests*) cat "$GH_LOG/list.json" ;;
+  *) cat "$GH_LOG/further.json"; exit 1 ;;
+esac
+"#;
+
+#[test]
+fn the_complete_heads_of_a_partly_failed_answer_of_gh_count() {
+    let home = home();
+    let path = home.path();
+    write_ready_script(path, "gh", GH_PARTIAL);
+    let page = |nodes: Value, next: bool| json!({"nodes":nodes,"pageInfo":{"hasNextPage":next,"endCursor":"100"}});
+    let node = |number: u64| {
+        let oid = format!("{number:040x}");
+        json!({"number":number,"isDraft":false,"mergeable":"MERGEABLE","headRefOid":oid,
+            "history":{"totalCount":0,"nodes":[]},
+            "head":{"nodes":[{"commit":{"oid":oid,
+                "statusCheckRollup":{"contexts":page(json!([]), true)}}}]}})
+    };
+    let failed = json!([{"__typename":"CheckRun","databaseId":1,"name":"last",
+        "status":"COMPLETED","conclusion":"FAILURE"}]);
+    let commit = json!({"statusCheckRollup":{"contexts":page(failed, false)}});
+    for (name, answer) in [
+        (
+            "list",
+            json!({"data":{"repository":{"pullRequests":
+            page(json!([node(1), node(2)]), false)}}}),
+        ),
+        (
+            "queue",
+            json!({"data":{"repository":{"mergeQueue":{"entries":
+            page(json!([]), false)}}}}),
+        ),
+        (
+            "further",
+            json!({"data":{"repository":{"c0":commit,"c1":commit}},
+            "errors":[{"message":"x","path":["repository","c1","statusCheckRollup"]}]}),
+        ),
+    ] {
+        fs::write(path.join(format!("{name}.json")), answer.to_string()).unwrap();
+    }
+    let output = run(path, None);
+    assert!(output.status.success(), "{output:?}");
+    let written: Value = serde_json::from_str(&read(&path.join("out.json"))).unwrap();
+    let rows = &written["pull_requests"];
+    assert_eq!(rows[0]["waits_for"], "check_failed", "{rows}");
+    assert_eq!(rows[1]["waits_for"], "unknown", "{rows}");
+    assert_eq!(rows[1]["detail"], "check runs", "{rows}");
+}
