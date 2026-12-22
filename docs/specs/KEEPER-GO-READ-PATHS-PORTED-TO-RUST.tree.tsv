@@ -1,0 +1,51 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy.rs	write	25	Expose GO compatibility and decisions verification through shared Rust reader	changed
+src/plangraph/keeper/evidence_decisions.py	write	646	Delete superseded Python module after native imports pass	changed
+src/plangraph/keeper/store_runs.py	write	275	Delete GO scope and row parsing once native symbols are available	changed
+src/plangraph/keeper/store_waiver.py	write	200	Delete ported GO proof and grammar after native bindings pass	changed
+tests/test_keeper_decisions_origin.py	write	350	Delete adapter coverage after Rust parity	changed
+rust/plangraph-cli/tests/keeper_go_reads.rs	write	350	Rust parity through ready, claim, close and reconcile; X1 protected_decision_read_pins_fetched_blob; X2 go_scope_matches_legacy_and_train_rows; X3 ready_and_claim_fail_closed_on_unreadable_go_authority; X4 merged_close_and_auto_reconcile_use_same_go_reader; X5 native_decision_imports_survive_python_deletion; X6 retired_go_exports_remain_callable; X7 python_adapter_observes_origin_reader_replacement	new
+docs/keeper/keeper-decision-close.md	write	45	Authority and runtime for GO reads	changed
+changelog.d/keeper-go-read-paths-ported-to-rust.md	write	30	Record the item outcome	new
+docs-map.d/<keeper-go-reads-rs-fragment>.map	write	1	Map rust/plangraph-cli/tests/keeper_go_reads.rs to docs/keeper/keeper-decision-close.md	new
+rust/Cargo.toml	write	8	Register the shared Rust decision library and extension	changed
+rust/Cargo.lock	write	30	Record decision library workspace dependency wiring	changed
+rust/plangraph-cli/Cargo.toml	write	8	Link the shared Rust decision library for the Keeper CLI	changed
+rust/pg-keeper-decisions/Cargo.toml	write	45	Build shared reader and native extension	new
+rust/pg-keeper-decisions/src/lib.rs	write	200	Shared decision API and error types	new
+docs-map.d/<lib-rs-fragment>.map	write	1	Map rust/pg-keeper-decisions/src/lib.rs to docs/keeper/keeper-decision-close.md	new
+rust/pg-keeper-decisions/src/authority.rs	write	325	Bounded credential-safe protected decision Git reads	new
+docs-map.d/<authority-rs-fragment>.map	write	1	Map rust/pg-keeper-decisions/src/authority.rs to docs/keeper/keeper-decision-close.md	new
+rust/pg-keeper-decisions/src/book.rs	write	345	Typed decision rows, authority fields and index	new
+docs-map.d/<book-rs-fragment>.map	write	1	Map rust/pg-keeper-decisions/src/book.rs to docs/keeper/keeper-decision-close.md	new
+rust/pg-keeper-decisions/src/scope.rs	write	350	GO grammar, part scope and bound ancestry	new
+docs-map.d/<scope-rs-fragment>.map	write	1	Map rust/pg-keeper-decisions/src/scope.rs to docs/keeper/keeper-decision-close.md	new
+rust/pg-keeper-decisions/src/python.rs	write	285	Expose native evidence_decisions API and PyInit entry points	new
+docs-map.d/<python-rs-fragment>.map	write	1	Map rust/pg-keeper-decisions/src/python.rs to docs/keeper/keeper-decision-close.md	new
+rust/pg-keeper-decisions/src/python/go_exports.rs	write	280	Supply native GO functions and bind ported mixin methods after source execution	new
+docs-map.d/<go-exports-rs-fragment>.map	write	1	Map rust/pg-keeper-decisions/src/python/go_exports.rs to docs/keeper/keeper-decision-close.md	new
+docs-map.d/<cargo-toml-fragment>.map	write	1	Map rust/pg-keeper-decisions/Cargo.toml to docs/keeper/keeper-decision-close.md	new
+rust/plangraph-cli/src/host_sync_plan.rs	write	33	Deploy approved native decision extension with Keeper runtime	changed
+pyproject.toml	write	18	Include platform native decision module in the supported package	changed
+src/plangraph/keeper/store_context.py	write	140	Delete ported delivery and GO guard blocks after native binding parity	changed
+tests/test_go_row_check.py	write	272	Delete dedicated Python coverage after named Rust parity	changed
+tests/test_keeper_origin_git_env.py	write	39	Delete dedicated Python coverage after named Rust parity	changed
+rust/pg-spawnd/src/cli_review_tests.rs	write	45	Run fixture against installed native reader and GO exports	changed
+rust/pg-train-model/tests/support/protected_go.rs	write	45	Run fixture against installed native reader and GO exports	changed
+rust/plangraph-cli/src/router_batch_tests.rs	write	45	Run fixture against installed native reader and GO exports	changed
+rust/plangraph-cli/tests/go_verifier_entrypoint.rs	write	45	Run fixture against installed native reader and GO exports	changed
+rust/plangraph-cli/tests/apply_batch_support/stateful/keeper.rs	write	45	Run fixture against installed native reader and GO exports	changed
+docs/PY-TO-RUST-MIGRATION-PLAN.md	write	20	Record compatibility rollout and evidence before deletion	changed
+capabilities.toml	write	6	Document Rust decisions read path and native compatibility	changed
+docs/host-tools.md	write	24	Update mapped documentation for the changed entry point	changed
+docs/keeper-operations.md	write	24	Document the native daemon seam and operational readback	changed
+docs/BATCH.md	write	24	Update mapped documentation for the changed entry point	changed
+docs/landing-train.md	write	24	Document protected landing job verification	changed
+docs/KEEPER.md	write	12	Replace existing topic text with a link; zero net new lines	changed
+rust/plangraph-cli/src/land/go_document.rs	write	28	Call the shared Rust GO grammar; preserve landing-specific acceptance	changed
+rust/plangraph-cli/src/host_sync_release.rs	write	35	Build and stage the native decision package for one release	changed
+rust/plangraph-cli/src/host_sync_release/build.rs	write	45	Verify and publish the complete ABI-specific artifact set	changed
+rust/plangraph-cli/src/host_sync_release/tests.rs	write	40	Validate exact release artifact completeness and rollback; X8 decision_bundle_is_complete_before_publication	changed
+rust/pg-keeper-decisions/src/python/store_facade.rs	write	280	Load remaining sibling source in native store module namespaces	new
+docs-map.d/<store-facade-rs-fragment>.map	write	1	Map rust/pg-keeper-decisions/src/python/store_facade.rs to docs/keeper/keeper-decision-close.md	new
+deploy/systemd/README.md	write	16	Update existing mapped documentation for the scoped interface	changed

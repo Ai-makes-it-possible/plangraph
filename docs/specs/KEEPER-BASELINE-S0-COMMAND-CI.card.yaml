@@ -1,0 +1,87 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-BASELINE-S0-COMMAND-CI": {
+      "outcome": "Make the existing keeper-only Rust baseline and its PostgreSQL parity check a repeatable protected gate.",
+      "read_set": [
+        "rust/plangraph-cli/src/baseline.rs",
+        "rust/pg-telemetry/src/main.rs",
+        "rust/pg-telemetry/src/lib.rs",
+        "rust/pg-telemetry/tests/cli.rs",
+        "rust/pg-telemetry/tests/postgres.rs",
+        ".github/workflows/tests.yml",
+        "deploy/ci-watch/matrix.toml",
+        "rust/plangraph-cli/src/ci_select/selection.rs",
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "CONTRIBUTING.md",
+        "rust/plangraph-cli/src/land/go_collect.rs",
+        "rust/plangraph-cli/src/land/go_verify_tests.rs",
+        "rust/plangraph-cli/src/land/main_gh_tests.rs",
+        "tools/check_file_size.py",
+        "docs/ci-gate.md",
+        "rust/plangraph-cli/src/land/main_gh.rs",
+        "tools/ci_commit_gate.py",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/ci_select/input_tests.rs",
+        "rust/plangraph-cli/src/ci_select/policy_tests.rs"
+      ],
+      "write_set": [
+        ".github/workflows/tests.yml",
+        "rust/plangraph-cli/src/ci_select/selection.rs",
+        "rust/plangraph-cli/src/ci_select/inputs.rs",
+        "rust/plangraph-cli/src/ci_select/input_tests.rs",
+        "rust/plangraph-cli/src/ci_select/gate.rs",
+        "rust/plangraph-cli/src/ci_select/gate-golden.json",
+        "deploy/ci-watch/matrix.toml",
+        "rust/pg-telemetry/tests/postgres.rs",
+        "docs/keeper-postgres.md",
+        "changelog.d/keeper-baseline-s0-command-ci.md",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/entry.rs",
+        "rust/plangraph-cli/src/ci_select/facts.rs",
+        "rust/plangraph-cli/src/ci_select/mod.rs",
+        "rust/plangraph-cli/src/ci_select/policy_tests.rs",
+        "rust/plangraph-cli/src/ci_select/selection-golden.zip",
+        "rust/plangraph-cli/src/land/go_verify.rs",
+        "rust/plangraph-cli/src/land/go_verify_tests.rs",
+        "rust/plangraph-cli/tests/keeper_baseline_ci_matrix.rs",
+        "docs-map.d/<keeper-baseline-ci-matrix-rs-fragment>.map",
+        "rust/plangraph-cli/src/ci_select/command/selection_output.rs",
+        "rust/plangraph-cli/src/ci_select/entry/pytest_commands.rs",
+        "rust/plangraph-cli/src/ci_select/facts/selection_facts.rs",
+        "rust/plangraph-cli/src/land/go_verify_tests/postgres_jobs.rs",
+        "docs-map.d/<postgres-jobs-rs-fragment>.map",
+        "docs/ci-gate.md",
+        "docs/landing-train.md",
+        "rust/plangraph-cli/src/land/go_verify_cli.rs",
+        "docs-map.d/<go-verify-cli-rs-fragment>.map"
+      ],
+      "exports": [
+        "plangraph baseline --keeper-only",
+        "rust-postgres",
+        "ci-gate",
+        "X1 keeper_schema_and_telemetry_select_rust_postgres (rust/plangraph-cli/src/ci_select/input_tests.rs; changed)",
+        "X2 ci_gate_requires_selected_rust_postgres (rust/plangraph-cli/src/ci_select/policy_tests.rs; changed)",
+        "X3 telemetry_parity_refuses_absent_database (rust/pg-telemetry/tests/postgres.rs; changed)",
+        "X4 landing_requires_selected_postgres_job (rust/plangraph-cli/src/land/go_verify_tests/postgres_jobs.rs; new)",
+        "X5 keeper_postgres_job_matches_workflow_and_landing_matrix (rust/plangraph-cli/tests/keeper_baseline_ci_matrix.rs; new)",
+        "X6 keeper_queries_share_the_full_graph_and_report_unknown_idle (rust/pg-telemetry/tests/postgres.rs; changed)"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/keeper/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_select && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib go_verify_tests && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_baseline_ci_matrix && cargo test --manifest-path rust/Cargo.toml -p pg-telemetry --test cli && cargo test --manifest-path rust/Cargo.toml -p pg-telemetry --test postgres -- --ignored",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 37000
+    }
+  }
+}
