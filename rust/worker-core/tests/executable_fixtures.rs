@@ -103,6 +103,13 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
         "plangraph-cli/tests/land_train_merge_body.rs" => {
             line.trim() == "fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();"
         }
+        // Folders of the published page: npm's private home, and release folders the web server reads.
+        "plangraph-cli/src/live_page/web_build.rs" => {
+            line.trim() == "fs::DirBuilder::new().mode(0o700).create(&home)?;"
+        }
+        "plangraph-cli/src/live_page/web_release.rs" => {
+            line.trim() == "fs::set_permissions(path, fs::Permissions::from_mode(0o755))"
+        }
         // Python inside a Rust string: a stand-in for an old installed binary that the code under
         // test only finds on PATH (its subprocess calls are patched out).
         "pg-spawnd/tests/named_host_overflow.rs" => line.trim() == "installed.chmod(0o700)",
