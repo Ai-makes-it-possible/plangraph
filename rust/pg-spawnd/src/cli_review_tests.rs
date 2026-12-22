@@ -60,6 +60,9 @@ fn detached_sonnet_admission_uses_file_tools_without_a_stamp() {
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message))
         .unwrap();
     assert_eq!(dispatch.head, head);
+    let mut evidence = json!({"review_read_only":false});
+    dispatch.apply(&mut evidence);
+    assert_eq!(evidence["review_read_only"], true);
     assert!(launch
         .argv
         .windows(2)
@@ -597,7 +600,18 @@ fn real_sonnet_launch_adapter_keeps_the_selected_harness_and_python_rejects_kind
         .status()
         .unwrap()
         .success());
-    let output = test_python::command().current_dir(&checkout)
+    let mut python = test_python::command();
+    let target = dir.path().join("cargo-target");
+    std::fs::create_dir(&target).unwrap();
+    // Supply the same private placement that the native adapter passes to Python.
+    let placement = pg_worker_core::cargo_build_target::Placement::legacy(target);
+    python
+        .env(
+            pg_worker_core::cargo_build_target::PIN_ENV,
+            serde_json::to_string(&placement).unwrap(),
+        )
+        .env_remove(pg_worker_core::cargo_build_target::BUILD_MOUNTS);
+    let output = python.current_dir(&checkout)
         .env("PYTHONPATH", root.join("src")).env("XDG_STATE_HOME", dir.path())
         .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
         .args(["-c", r#"
@@ -684,6 +698,85 @@ print(json.dumps(dict(argv=argv, status=record['status'])))
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["argv"][0], "claude");
     assert_eq!(value["status"], "dry_run");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn read_only_sonnet_restricts_real_sandbox_launch_argv() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    git_ok(&repo, &["init", "-q"]);
+    // Simulate host tools. The launch adapter still renders all reviewer options.
+    for name in ["bwrap", "socat", "claude", "plangraph"] {
+        std::os::unix::fs::symlink("/bin/true", bin.join(name)).unwrap();
+    }
+    pg_worker_core::executable_test_support::write_executable(
+        bin.join("pg-spawnd"),
+        "#!/bin/sh\ntest \"$*\" = 'host build-target --pin' || exit 2\nprintf '%s\\n' \"$PLANGRAPH_ADMITTED_CARGO_TARGET\"\n",
+    );
+    let mut python = test_python::command();
+    let path = python
+        .get_envs()
+        .find_map(|(name, value)| (name == "PATH").then_some(value))
+        .flatten()
+        .unwrap();
+    let path =
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(path))).unwrap();
+    let state = dir.path().join("state");
+    let run = new_run_id();
+    let _target = crate::review_cargo::prepare(&state, &run, &mut python).unwrap();
+    python
+        .current_dir(&repo)
+        .env("PATH", path)
+        .env("XDG_CACHE_HOME", dir.path().join("cache"))
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_STATE_HOME", &state)
+        .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
+        .env_remove("PG_JAIL_BIN")
+        .args(["-m", "plangraph.spawner.cli", "--state"])
+        .arg(&state)
+        .arg("launch-spec");
+    let request = json!({"run_id":run,"job_id":"fixture","role":"review","dry_run":true,
+        "leg":{"id":SONNET_HIGH_MODEL},"prompt":"review","writer_families":["openai"],
+        "card":{"estimate_tokens":1000,"review_read_only":true},"cwd":repo,"state":state});
+    let (code, output, reason) = crate::adapter::run_command_input(
+        python,
+        Duration::from_secs(30),
+        Some(&request.to_string()),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(code, 0, "{reason}: {}", String::from_utf8_lossy(&output));
+    let mut launch: LaunchSpec = serde_json::from_slice(&output).unwrap();
+    restrict_claude(&mut launch)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let value = |flag| {
+        let index = claude_option(&launch.argv, flag)
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message))
+            .unwrap();
+        &launch.argv[index]
+    };
+    assert_eq!(value("--model"), "claude-sonnet-5-6");
+    assert_eq!(value("--effort"), "high");
+    assert_eq!(value("--tools"), "Read,Grep,Glob");
+    for flag in ["--allowedTools", "--disallowedTools"] {
+        assert!(claude_option(&launch.argv, flag).is_ok_and(|index| index.is_none()));
+    }
+    assert!(!value("--append-system-prompt").contains("Run scoped tests"));
+    let settings: Value = serde_json::from_str(value("--settings")).unwrap();
+    assert_eq!(
+        settings["permissions"]["allow"],
+        json!(["Read", "Grep", "Glob"])
+    );
+    assert!(settings["permissions"]["deny"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("Bash")));
+    assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
+    assert_eq!(settings["sandbox"]["filesystem"]["denyWrite"], json!(["."]));
+    assert!(settings["hooks"].is_null());
 }
 
 #[test]

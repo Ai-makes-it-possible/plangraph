@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 fn extract_records(raw: &Value) -> Result<Vec<Value>, String> {
@@ -55,6 +56,7 @@ pub(super) fn spawn_one_seat(
     paths: &[String],
     args: &ReviewArgs,
     alternate: Option<&str>,
+    dispatched: &AtomicBool,
     native: bool,
 ) -> Result<Vec<SeatOutcome>, String> {
     let card_path = work_dir.join(format!("card-{slot}.json"));
@@ -67,7 +69,7 @@ pub(super) fn spawn_one_seat(
     fs::write(&prompt_path, prompt).map_err(|e| format!("write {}: {e}", prompt_path.display()))?;
 
     let raw = if native {
-        pg_worker_core::review_split::dispatch_review_seats(
+        let response = pg_worker_core::review_split::dispatch_review_seats(
             card,
             prompt,
             families,
@@ -75,8 +77,14 @@ pub(super) fn spawn_one_seat(
             args.dry_run,
             alternate,
             args.seats && alternate.is_none(),
-        )?
+        );
+        if !matches!(&response, Err(error) if pg_worker_core::review_split::dispatch_prelaunch(error))
+        {
+            dispatched.store(true, Ordering::Relaxed);
+        }
+        response?
     } else {
+        dispatched.store(true, Ordering::Relaxed);
         spawn_legacy_seat(
             range,
             state_dir,
@@ -314,6 +322,22 @@ mod tests {
                 "stdout_tail": format!("HEAD: {head}\nFILES READ: item.rs\nTEST-GAMING: no\nVERDICT: PASS\n"),
             })
         };
+        let single = json!({"seat_group":"seats-fixture", "seats":[pass(0)]});
+        let seats = evaluate_seats(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            &single,
+            None,
+            1,
+            1,
+            &head,
+            &[],
+            &[],
+            &required,
+            None,
+        )
+        .unwrap();
+        assert_eq!(seats.len(), 1);
+        assert!(all_seats_passed(&seats));
         for (second, approved) in [
             (
                 json!({"run_id":"run-1","status":"failed","exit_code":7,"chosen_leg":legs[1]}),

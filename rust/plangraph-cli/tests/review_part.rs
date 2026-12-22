@@ -290,17 +290,27 @@ fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
             let chosen = plan["review_seats"].as_array().unwrap();
             assert_eq!(chosen.iter().collect::<Vec<_>>(), expected, "{case}");
             if expected.len() < count {
-                assert!(plan["error"].is_string(), "{case}");
+                let error = plan["error"].as_str().unwrap();
+                if pair {
+                    assert_eq!(error, "two distinct review families unavailable", "{case}");
+                } else {
+                    assert!(
+                        error.starts_with("seat coverage unmet for writer parts:"),
+                        "{case}"
+                    );
+                }
                 continue;
             }
             assert!(plan["error"].is_null(), "{case}");
-            for row in plan["seat_coverage"].as_array().unwrap() {
-                let covers = row["covers"].as_array().unwrap();
-                assert!(
-                    writers.iter().all(|writer| covers.contains(writer)),
-                    "{case}"
-                );
-            }
+            let covers: std::collections::BTreeSet<_> = writers
+                .iter()
+                .map(|writer| writer.as_str().unwrap())
+                .collect();
+            let coverage: Vec<_> = chosen
+                .iter()
+                .map(|leg| json!({"leg":leg["id"],"covers":covers}))
+                .collect();
+            assert_eq!(plan["seat_coverage"], json!(coverage), "{case}");
             let seats: Vec<_> = chosen.iter().enumerate().map(|(index, leg)| json!({
                 "leg":leg["id"], "review_file":format!("review-{index}.txt"), "reviewer_family":leg["family"]
             })).collect();
@@ -315,7 +325,14 @@ fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
                     "HEAD: {head}\nFILES READ: src/lib.rs\nVERDICT: ACCEPT\n"
                 ))
             };
-            assert!(go_row(&input, &review, &family).is_ok(), "{case}");
+            let row =
+                go_row(&input, &review, &family).unwrap_or_else(|error| panic!("{case}: {error}"));
+            for leg in chosen {
+                assert!(
+                    row.contains(&format!("leg {} reviewer", leg["id"].as_str().unwrap())),
+                    "{row}"
+                );
+            }
         }
     }
 }
@@ -399,5 +416,40 @@ fn review_part_passes_every_key_and_the_resolved_head() {
             "{out:?}"
         );
         assert!(rows.is_empty(), "{rows:?}");
+    }
+}
+
+#[test]
+fn go_command_rejects_additional_writer_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let review = dir.path().join("review.txt");
+    fs::write(
+        &review,
+        format!("HEAD: {head}\nFILES READ: src/lib.rs\nVERDICT: ACCEPT\n"),
+    )
+    .unwrap();
+    let path = dir.path().join("go.json");
+    for (primary, additional, leg, family) in [
+        ("openai", "claude", "claude-sonnet-5-5-high", "anthropic"),
+        ("anthropic", "gpt", "gpt-6.2-sol-medium", "openai"),
+    ] {
+        let input = json!({"decision":"D-7461","project":"demo","pr":1,"head":head,
+            "parts":[{"name":"part","head":head,"ci":"green","writer_family":primary,
+                      "writer_families":[additional],
+                      "seats":[{"leg":leg,"reviewer_family":family,"review_file":"review.txt"}]}]});
+        fs::write(&path, input.to_string()).unwrap();
+        let result = Command::new(plangraph_bin())
+            .current_dir(dir.path())
+            .env("PYTHONPATH", repo_root().join("src"))
+            .args(["router", "go-row", "go.json"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("reviewer family is the writer family"),
+            "{result:?}"
+        );
     }
 }

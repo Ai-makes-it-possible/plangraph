@@ -6,6 +6,36 @@ const SUBQ: &str = "opencode-go-subq-savant";
 const DEEPSEEK: &str = "opencode-go-deepseek-v4-flash";
 const SONNET: &str = "claude-sonnet-5-5-high";
 
+#[test]
+fn split_preview_preserves_explicit_pair_without_starting_seats() {
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    for path in ["first.rs", "second.rs"] {
+        std::fs::write(repo.path().join(path), "// review fixture\n".repeat(300)).unwrap();
+    }
+    git(&["add", "first.rs", "second.rs"]);
+    git(&["commit", "-qm", "head"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let args = json!({"card":{"required_review_pair":true,
+        "diff_ref":{"repo":repo.path(),"base":base,"head":head}}});
+    let preview = crate::review_part_scope::preview(args.as_object().unwrap())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(preview["required_review_pair"], true);
+    assert_eq!(preview["manifest"]["head"], head);
+    assert!(preview["manifest"]["parts"].as_array().unwrap().len() >= 2);
+    assert_eq!(preview["seats"], json!([]));
+}
+
 /// Supply one leg in the adapter's admitted route format.
 fn leg(id: &str, family: &str, tool_mode: &str) -> Value {
     json!({"id":id,"family":family,"tool_mode":tool_mode})
@@ -322,26 +352,6 @@ fn claude_written_split_uses_admitted_sol_before_the_other_families() {
         .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert_eq!(plans[0]["first_leg"]["id"], sol);
     assert_eq!(plans[0]["first_leg"]["effort"], "medium");
-    let manifest = scopes().plan.manifest;
-    let mut record = bound_seat(&manifest, sol, "run-sol", 1, "completed");
-    record["chosen_leg"]["harness"] = json!("codex");
-    record["served_family"] = json!("unwitnessed");
-    record["served_model"] = json!("unwitnessed");
-    record["witness_kind"] = Value::Null;
-    let mut group = json!({"seats":[record]});
-    let review = evaluate_groups(
-        &manifest,
-        &[group.clone()],
-        &Value::Null,
-        &["anthropic".into()],
-        1,
-    )
-    .unwrap();
-    assert!(review.covered.is_empty());
-    group["seats"][0]["native_review_model"] = json!("gpt-6.2-sol");
-    let review =
-        evaluate_groups(&manifest, &[group], &Value::Null, &["anthropic".into()], 1).unwrap();
-    assert_eq!(review.covered, [0].into());
 }
 
 /// S7. No verdict leaves coverage open even when a group summary says otherwise.

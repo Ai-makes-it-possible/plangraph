@@ -17,16 +17,22 @@ pub(crate) fn execute(args: &[std::ffi::OsString], out: &mut dyn Write) -> Resul
         return Err("usage: pg-spawnd review-probe --state PATH".into());
     }
     let state = Path::new(state);
-    // systemd already bounds and reaps the sweep. Keep every stderr line in its journal.
+    // systemd bounds the sweep. Scrub all diagnostics before publishing them.
     let result = crate::adapter::command(false)
         .map_err(|error| error.into_error_data().message.into_owned())?
         .arg("--state")
         .arg(state)
         .args(["probe", "--all-reviewers", "--timeout", "120", "--json"])
         .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .output()
         .map_err(|error| error.to_string())?;
+    if !result.stderr.is_empty() {
+        eprint!(
+            "{}",
+            pg_worker_core::redact::redact(&String::from_utf8_lossy(&result.stderr))
+        );
+    }
     let probe = serde_json::from_slice(&result.stdout).unwrap_or(Value::Null);
     let timestamp = now();
     let records = crate::records::run_record_paths(state)
@@ -49,6 +55,7 @@ fn launches(records: impl IntoIterator<Item = Value>, now: f64) -> (usize, usize
                 && record["dry_run"] != true
                 && record["status"] != "dry_run"
                 && (record["review_launch"] == true
+                    || record["placement"].is_object()
                     || record["job_id"].is_string()
                     || record["chosen_leg"].is_object()
                     || record["attempts"]

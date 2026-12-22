@@ -402,7 +402,7 @@ fn owner_review_order_uses_one_outside_family_unless_the_card_requests_a_pair() 
                 "--card",
             ])
             .arg(
-                json!({"estimate_tokens":1000,"risk":"high","risk_tags":["auth"],
+                json!({"estimate_tokens":1000,
                         "required_review_pair":pair})
                 .to_string(),
             )

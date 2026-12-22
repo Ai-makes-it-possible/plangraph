@@ -185,6 +185,9 @@ def build_reason(evidence, ok, text, idx, covers=None, witness=None,
 def coverage(writers, seats, need=2, sensitive=False):
     """Return sorted writer families not covered by the recorded seats.
 
+    All anthropic seats count as one family.  A writer is covered when at least
+    ``need`` distinct other seat families exist; with ``sensitive`` there must
+    also be a non-anthropic seat family different from the writer.
     """
     writer_set = sorted({str(w).strip().lower() for w in writers if str(w).strip()})
     seat_families = {str(seat).strip().lower() for seat in seats if str(seat).strip()}
@@ -192,6 +195,9 @@ def coverage(writers, seats, need=2, sensitive=False):
     for writer in writer_set:
         others = {family for family in seat_families if family != writer}
         covered = len(others) >= need
+        if covered and sensitive:
+            covered = any(family != "anthropic" and family != writer
+                          for family in seat_families)
         if not covered:
             uncovered.append(writer)
     return sorted(uncovered)

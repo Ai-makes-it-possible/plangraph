@@ -74,7 +74,20 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
             .any(|model| model.starts_with("gemini-4-argon")));
     }
     let initial = models_of("initial");
-    assert!(initial.contains(&"gemini-4-hydrogen-high"));
+    assert_eq!(
+        initial,
+        [
+            "claude-sonnet-5-6",
+            "opencode-go/muse-ember-1.1-free",
+            "opencode-go/subq-savant-1.4-free",
+            "opencode-go/deepseek-v4.1-flash",
+            "gemini-4-hydrogen-high",
+            "mimo/mimo-v2.6-pro",
+            "opencode/deepseek-v4.1-flash-free",
+            "claude-sonnet-5-5-high",
+            "claude-opus-5-5-high",
+        ]
+    );
     let without_pool: Vec<&str> = initial
         .iter()
         .copied()
@@ -156,7 +169,6 @@ fn native_sonnet_and_agy_quota_keys_are_independent() {
             "-c",
             r#"
 import sys
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace as NS
 from plangraph.routing_support.leg_state import LegStateStore, quota_key
@@ -198,11 +210,6 @@ plan = plan_spawn(dict(estimate_tokens=1000), role='review', writer_families=['o
 assert plan.to_dict()['agy_quota_states']['agy:claude-sonnet-5-5']['state'] == 'ok'
 assert not plan.legs
 assert any(row['leg'] == native.id and row['reason'] == 'limited' for row in plan.skipped)
-agy_leg = replace(native, id='agy-sonnet-fixture', harness='agy')
-plan = plan_spawn(dict(estimate_tokens=1000), role='review', writer_families=['openai'],
-                  legs=(native, agy_leg), leg_reader=DispatchReader(store, None), catalog_rows=[])
-assert plan.legs == (agy_leg,), plan.to_dict()
-require_available(agy_leg, store, {})
 try:
     require_available(native, store, {})
 except SpawnRefused:
@@ -212,24 +219,6 @@ else:
 store = LegStateStore(Path(sys.argv[1]) / 'override.sqlite')
 store.record_harness_limit(agy, 'Error: 429 quota reached. Resets in 1h.', 'fixture')
 require_available(native, store, {})
-try:
-    require_available(agy_leg, store, {})
-except SpawnRefused:
-    pass
-else:
-    raise AssertionError('agy limit did not refuse agy override')
-store = LegStateStore(Path(sys.argv[1]) / 'provider.sqlite')
-plan = SpawnPlan((agy_leg, native), (), 'fixture', (), ())
-assert next_leg_after_provider_stop(plan, agy_leg.id, 429, 'quota reached',
-                                    {'Retry-After': '3600'}, 'fixture', store=store) == native
-assert store.leg_status(native.model)['state'] == 'ok'
-assert store.leg_status(agy)['state'] == 'limited'
-store = LegStateStore(Path(sys.argv[1]) / 'native-provider.sqlite')
-plan = SpawnPlan((native, agy_leg), (), 'fixture', (), ())
-assert next_leg_after_provider_stop(plan, native.id, 429, 'quota reached',
-                                    {'Retry-After': '3600'}, 'fixture', store=store) == agy_leg
-assert store.leg_status(native.model)['state'] == 'limited'
-assert store.leg_status(agy)['state'] == 'ok'
 "#,
             state.path().to_str().unwrap(),
         ])
@@ -240,6 +229,100 @@ assert store.leg_status(agy)['state'] == 'ok'
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// A recorded provider stop fences only the matching subscription on the real route.
+#[cfg(unix)]
+#[test]
+fn sonnet_quota_fallthrough_keeps_the_other_harness_admitted() {
+    let fixture = tempfile::tempdir().unwrap();
+    let bin = fixture.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    for executable in ["agy", "claude"] {
+        pg_worker_core::executable_test_support::write_executable(
+            bin.join(executable),
+            "#!/bin/sh\nexit 0\n",
+        );
+    }
+    let policy = fixture.path().join("policy.json");
+    let paused = serde_json::json!({"allowed_roles":[]});
+    std::fs::write(
+        &policy,
+        serde_json::json!({"paused_harnesses":{
+            "opencode":paused, "codex":paused, "qodercli":paused,
+            "openrouter":paused, "omniroute":paused,
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let commands = test_python::command();
+    let path = commands
+        .get_envs()
+        .find_map(|(name, value)| (name == "PATH").then_some(value))
+        .flatten()
+        .unwrap();
+    let path =
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(path))).unwrap();
+    let sonnet = "claude-sonnet-5-5-high";
+    let agy = "agy-claude-sonnet-5-5-high";
+    let card = r#"{"estimate_tokens":1000}"#;
+    for (harness, model, limited, available, agy_state) in [
+        ("claude", "claude-sonnet-5-6", sonnet, agy, "ok"),
+        ("agy", "claude-sonnet-5-5-high", agy, sonnet, "limited"),
+    ] {
+        let state = fixture.path().join(harness);
+        std::fs::create_dir(&state).unwrap();
+        let invoke = |args: &[&str]| {
+            test_python::command()
+                .env("PATH", &path)
+                .env("XDG_STATE_HOME", &state)
+                .env("PLANGRAPH_ROUTE_POLICY", &policy)
+                .env("PLANGRAPH_CATALOG_DB", state.join("catalog.sqlite"))
+                .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "1")
+                .args(["-m", "plangraph.spawner.cli", "--state"])
+                .arg(&state)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let booked = invoke(&[
+            "quota-result",
+            "--harness",
+            harness,
+            "--model",
+            model,
+            "--error",
+            "Error: 429 rate limit reached. Resets in 1h.",
+        ]);
+        assert!(booked.status.success(), "{booked:?}");
+        let routed = invoke(&[
+            "route",
+            "--json",
+            "--role",
+            "review",
+            "--exclude-family",
+            "openai",
+            "--card",
+            card,
+        ]);
+        assert!(routed.status.success(), "{routed:?}");
+        let route: Value = serde_json::from_slice(&routed.stdout).unwrap();
+        assert_eq!(
+            route["agy_quota_states"]["agy:claude-sonnet-5-5"]["state"],
+            agy_state
+        );
+        assert!(route["legs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == available));
+        assert!(route["skipped"].as_array().unwrap().iter().any(|row| {
+            row["leg"] == limited
+                && row["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.starts_with("limited"))
+        }));
+    }
 }
 
 #[test]

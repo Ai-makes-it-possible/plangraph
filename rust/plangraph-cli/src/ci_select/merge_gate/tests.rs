@@ -24,6 +24,20 @@ fn evidence() -> Value {
     baseline["cases"][0]["facts"].clone()
 }
 
+#[test]
+fn explicit_pair_requires_two_independent_seats() {
+    let mut facts = evidence();
+    let policy = Policy::release(&facts["changed_paths"]).unwrap();
+    facts["required_review_pair"] = json!(true);
+    assert_eq!(decide(&facts, Some(&policy)), NO_SEAT);
+    let mut second = facts["seats"][0].clone();
+    second["family"] = json!("deepseek");
+    facts["seats"].as_array_mut().unwrap().push(second);
+    assert_eq!(decide(&facts, Some(&policy)), Decision::Go(SHA));
+    facts["required_review_pair"] = json!("true");
+    assert_ne!(decide(&facts, Some(&policy)), Decision::Go(SHA));
+}
+
 /// Exercise the live selector, path authority and typed dependency failures.
 #[test]
 fn offline_gate_uses_live_local_policy_and_stays_pure() {

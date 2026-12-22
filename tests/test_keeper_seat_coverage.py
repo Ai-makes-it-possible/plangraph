@@ -17,6 +17,7 @@ import pytest
 
 from evidence_fakes import FakeDecisions, FakeGit, make_ctx
 from keeper_seat_helpers import (
+    DECISION,
     PHASE_SHA,
     SHA_A,
     SHA_B,
@@ -187,12 +188,15 @@ def test_high_mixed_writers_close_only_when_every_family_is_covered(w):
     assert len(verdict_events(w, refused)) == 1
 
 
+# 2. two Claude seats are ONE family, even with a D-217 waiver
+
 def test_two_claude_seats_are_one_family(w):
     plain, waived = seed(
         w, [("A", []), ("B", [])],
         evidence_kinds=("commit+ci",), review_tier="high")
     trailers = {SHA_A: writer("mimo-v2 run1")}   # xiaomi
     to_review_with_commits(w, plain, trailers)
+    to_review_with_commits(w, waived, trailers)
 
     # Without a waiver the existing second-family gate refuses first.
     assert w.store.verdict(w.p("rAnthropic1"), plain, True, "one")["state"] == "in_review"
@@ -200,6 +204,42 @@ def test_two_claude_seats_are_one_family(w):
         w.store.verdict(w.p("rAnthropic2"), plain, True, "two")
     assert exc.value.code in ("same_family", "coverage")
     assert w.store._item(plain)["state"] == "in_review"
+
+    # The waiver lowers need to one; sensitive coverage still refuses Claude alone.
+    w.store.ctx = make_ctx(
+        git=git_with(trailers),
+        decisions=FakeDecisions(waiving={(DECISION, waived)}))
+    w.store.waive_second_family(w.p("router"), waived, DECISION)
+    assert w.store._item(waived)["review_waiver"] == DECISION
+    for reviewer in ("rAnthropic1", "rAnthropic2"):
+        with pytest.raises(Refused) as exc:
+            w.store.verdict(w.p(reviewer), waived, True, "claude only")
+        assert exc.value.code == "coverage"
+        assert "xiaomi" in exc.value.msg
+    assert w.store._item(waived)["state"] == "in_review"
+    assert len(verdict_events(w, waived)) == 0
+
+
+# 3. a sensitive (HIGH) item can never close on Claude seats alone
+
+def test_sensitive_high_cannot_close_with_claude_seats_only(w):
+    (key,) = seed(w, [("A", [])], evidence_kinds=("commit+ci",),
+                  review_tier="high")
+    trailers = {SHA_A: writer("mimo-v2 run1")}
+    to_review_with_commits(w, key, trailers)
+    w.store.ctx = make_ctx(
+        git=git_with(trailers),
+        decisions=FakeDecisions(waiving={(DECISION, key)}))
+    w.store.waive_second_family(w.p("router"), key, DECISION)
+
+    for reviewer in ("rAnthropic1", "rAnthropic2", "rAnthropic2"):
+        with pytest.raises(Refused) as exc:
+            w.store.verdict(w.p(reviewer), key, True, "claude only")
+        assert exc.value.code == "coverage"
+        assert "xiaomi" in exc.value.msg
+    assert w.store._item(key)["state"] == "in_review"
+    assert len(verdict_events(w, key)) == 0
+
 
 # 4. standard item: one seat covers the sole writer, not a mixed pair
 
@@ -352,6 +392,7 @@ def test_first_high_verdict_is_not_checked_and_refusal_is_atomic(w):
     (["xiaomi"], ["anthropic", "anthropic"], 2, False, ["xiaomi"]),
     (["xiaomi"], ["anthropic", "alibaba"], 2, False, []),
     (["xiaomi"], ["anthropic"], 1, False, []),
+    (["xiaomi"], ["anthropic"], 1, True, ["xiaomi"]),
     (["xiaomi"], ["anthropic", "alibaba"], 1, True, []),
     (["xiaomi", "alibaba"], ["alibaba", "google"], 2, False, ["alibaba"]),
     (["xiaomi", "deepseek"], ["alibaba", "anthropic"], 2, True, []),

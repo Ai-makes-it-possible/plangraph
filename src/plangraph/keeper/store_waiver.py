@@ -346,6 +346,9 @@ class WaiverMixin:
         need = 1
         if len(seats) < need:
             raise Refused("coverage", f"insufficient_seat_families: need {need}")
+        if self._card_requires_non_anthropic_seats(item) \
+                and len(set(seats) - {"anthropic"}) < 2:
+            raise Refused("coverage", "insufficient_non_anthropic_seat_families: need 2")
         writers = self._merged_writer_families(item, now)
         recorded_seats = {model_family(s["model"]) for s in witnessed}
         for row in self.conn.execute(
@@ -479,6 +482,7 @@ class WaiverMixin:
             if not isinstance(tags, list) or any(
                     not isinstance(tag, str) or tag not in RISK_TAGS for tag in tags):
                 raise Refused("validation", "card_risk_tags_invalid")
+        return bool({"auth", "secrets"}.intersection(tags))
 
     def _close_merged(self, principal, key, decision_id, families, now, from_open=False, apply=False,
                       waive_seats=None, dry_run=False, require_seats=None):

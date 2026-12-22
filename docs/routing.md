@@ -344,7 +344,7 @@ Sonnet xhigh before Sonnet high. A booked Codex quota remains visible as
 writer family regardless of the serving subscription. `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
 routes `research` and `review` only; cards whose
-estimate exceeds the `1m` window class prefer it first while smaller cards do not. D-7461 selects one independent reviewer at every tier. The direct Claude
+estimate exceeds the `1m` window class prefer it first while smaller cards do not. D-7461 sets the ordinary minimum to one independent reviewer at every tier. The direct Claude
 subscription serves Sonnet 5.6 high first. Claude-written heads prefer native
 GPT-6.2 Sol medium when OpenAI is outside the writer set. The card may request
 `required_review_pair: true` to select the first two distinct eligible families.

@@ -36,7 +36,7 @@ pub fn is_canonical_family(family: &str) -> bool {
 }
 
 /// Return the sorted normalized writers without the requested independent coverage.
-pub fn coverage(writers: &[&str], seats: &[&str], need: usize, _sensitive: bool) -> Vec<String> {
+pub fn coverage(writers: &[&str], seats: &[&str], need: usize, sensitive: bool) -> Vec<String> {
     /// Normalize and deduplicate family names as the historical coverage helper does.
     fn families(names: &[&str]) -> BTreeSet<String> {
         names
@@ -50,7 +50,10 @@ pub fn coverage(writers: &[&str], seats: &[&str], need: usize, _sensitive: bool)
     let seats = families(seats);
     families(writers)
         .into_iter()
-        .filter(|writer| seats.iter().filter(|seat| *seat != writer).count() < need)
+        .filter(|writer| {
+            let others = || seats.iter().filter(|seat| *seat != writer);
+            others().count() < need || (sensitive && !others().any(|seat| seat != "anthropic"))
+        })
         .collect()
 }
 

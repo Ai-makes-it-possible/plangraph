@@ -97,7 +97,7 @@ pub(super) fn advisory_base(repo: &Path, head: &str) -> Result<String, String> {
 /// Resolve the pinned range and give local seats an exact checkout for the review.
 pub(super) fn with_review_range(
     args: &ReviewArgs,
-    review: impl FnOnce(&ResolvedRange) -> Result<i32, String>,
+    review: impl FnOnce(&ResolvedRange, &std::sync::atomic::AtomicBool) -> Result<i32, String>,
 ) -> Result<i32, String> {
     let advisory = args.advisory();
     let freshness = (!advisory).then_some(!args.no_fetch);
@@ -112,9 +112,10 @@ pub(super) fn with_review_range(
     let checkout = Detached::add(&range.repo_root, &range.head_sha, "review")
         .map_err(|error| format!("could not prepare the review head: {error}"))?;
     range.repo_root = checkout.path().to_path_buf();
-    let result = review(&range);
+    let dispatched = std::sync::atomic::AtomicBool::new(false);
+    let result = review(&range, &dispatched);
     // A failed group can still have a sibling seat running against this checkout.
-    if args.dry_run || matches!(result, Ok(0)) {
+    if args.dry_run || matches!(result, Ok(0)) || !dispatched.into_inner() {
         checkout
             .remove_in(args.state.as_deref())
             .map_err(|error| format!("could not remove review checkout: {error}"))?;

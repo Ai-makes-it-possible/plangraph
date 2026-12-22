@@ -11,6 +11,7 @@ use std::{
 pub(crate) struct Dispatch {
     pub head: String,
     pub binding: Option<Value>,
+    pub read_only: bool,
 }
 
 impl Dispatch {
@@ -35,11 +36,16 @@ impl Dispatch {
                 binding(cwd, &base, &head)
             })
             .transpose()?;
-        Ok(Self { head, binding })
+        Ok(Self {
+            head,
+            binding,
+            read_only: false,
+        })
     }
 
     pub fn apply(&self, metadata: &mut Value) {
         metadata["head_sha"] = json!(self.head);
+        metadata["review_read_only"] = json!(self.read_only);
         if let Some(binding) = &self.binding {
             metadata["review_base"] = binding["base_sha"].clone();
             metadata["review_binding"] = binding.clone();

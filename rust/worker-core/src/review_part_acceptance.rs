@@ -288,7 +288,7 @@ pub fn evaluate_review_join<'a>(
             guard_failed = true;
             continue;
         }
-        let mut family = record["served_family"]
+        let family = record["served_family"]
             .as_str()
             .ok_or("split review has no serving family")?;
         let seen = record["head_sha"]
@@ -298,18 +298,6 @@ pub fn evaluate_review_join<'a>(
             .as_str()
             .and_then(required_review_leg)
             .ok_or("split review serving leg is outside the required chain")?;
-        let native_sol = leg.family == "openai"
-            && record["chosen_leg"]["harness"] == "codex"
-            && record["native_review_model"] == "gpt-6.2-sol"
-            && family == "unwitnessed"
-            && record["served_model"] == "unwitnessed"
-            && record["witness_kind"].is_null();
-        if leg.family == "openai" && family == "unwitnessed" {
-            if !native_sol {
-                continue;
-            }
-            family = "openai";
-        }
         let witnessed = record["witness_kind"] == "response-side-gateway-call-log"
             || (leg.family == "anthropic"
                 && record["chosen_leg"]["harness"] == "claude"
@@ -324,11 +312,10 @@ pub fn evaluate_review_join<'a>(
                 .as_str()
                 .is_some_and(|family| leg.matches_family(family))
             || record["served_model_mismatch"] == true
-            || (!native_sol
-                && !record["served_model"]
-                    .as_str()
-                    .is_some_and(|model| !model.is_empty() && model != "unwitnessed"))
-            || !(witnessed || native_sol)
+            || !record["served_model"]
+                .as_str()
+                .is_some_and(|model| !model.is_empty() && model != "unwitnessed")
+            || !witnessed
         {
             return Err("split review serving witness is invalid".into());
         }

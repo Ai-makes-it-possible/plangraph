@@ -68,32 +68,65 @@ pub(crate) fn read_only_claude(card: &Value, leg: &Value) -> bool {
         && eligible(leg)
 }
 
-/// Apply the same file-tool permissions used by the no-sandbox Claude profile.
+/// Find one option value in the prepared Claude command.
+fn claude_option(argv: &[String], flag: &str) -> Result<Option<usize>, ToolError> {
+    let assignment = format!("{flag}=");
+    let mut matches = argv
+        .iter()
+        .enumerate()
+        .filter(|(_, arg)| *arg == flag || arg.starts_with(&assignment));
+    let Some((index, arg)) = matches.next() else {
+        return Ok(None);
+    };
+    if arg != flag
+        || matches.next().is_some()
+        || argv
+            .get(index + 1)
+            .is_none_or(|value| value.starts_with("--"))
+    {
+        return Err(parameter("invalid Claude review permissions"));
+    }
+    Ok(Some(index + 1))
+}
+
+/// Restrict either prepared Claude review profile to file tools.
 fn restrict_claude(launch: &mut LaunchSpec) -> Result<(), ToolError> {
+    let tools = claude_option(&launch.argv, "--tools")?
+        .ok_or_else(|| parameter("missing Claude review permissions"))?;
+    launch.argv[tools] = "Read,Grep,Glob".into();
+    let settings = claude_option(&launch.argv, "--settings")?;
+    if let Some(index) = settings {
+        let mut profile: Value = serde_json::from_str(&launch.argv[index])
+            .map_err(|_| parameter("invalid Claude review settings"))?;
+        let profile = profile
+            .as_object_mut()
+            .ok_or_else(|| parameter("invalid Claude review settings"))?;
+        profile.insert(
+            "permissions".into(),
+            json!({
+                "allow": ["Read", "Grep", "Glob"],
+                "deny": ["Write", "Edit", "Bash", "mcp__*"],
+            }),
+        );
+        // The launch profile's hooks only handle sandboxed Bash calls.
+        profile.remove("hooks");
+        launch.argv[index] = json!(profile).to_string();
+    }
     for (flag, tools) in [
-        ("--tools", "Read,Grep,Glob"),
         ("--allowedTools", "Read,Grep,Glob"),
         ("--disallowedTools", "Write,Edit,Bash,mcp__*"),
     ] {
-        let flag_assignment = format!("{flag}=");
-        let mut matches = launch
-            .argv
-            .iter()
-            .enumerate()
-            .filter(|(_, arg)| *arg == flag || arg.starts_with(&flag_assignment));
-        let Some((index, arg)) = matches.next() else {
-            return Err(parameter("missing Claude review permissions"));
-        };
-        if matches.next().is_some()
-            || arg != flag
-            || launch
-                .argv
-                .get(index + 1)
-                .is_none_or(|value| value.starts_with("--"))
-        {
-            return Err(parameter("invalid Claude review permissions"));
+        match claude_option(&launch.argv, flag)? {
+            Some(index) => launch.argv[index] = tools.into(),
+            None if settings.is_none() => {
+                return Err(parameter("missing Claude review permissions"))
+            }
+            None => {}
         }
-        launch.argv[index + 1] = tools.into();
+    }
+    if let Some(index) = claude_option(&launch.argv, "--append-system-prompt")? {
+        launch.argv[index] =
+            "Review with Read, Grep and Glob. Do not run commands or tests.".into();
     }
     if !launch.argv.iter().any(|arg| arg == "--restricted") {
         launch.argv.push("--restricted".into());
@@ -174,7 +207,8 @@ pub(crate) fn prepare(
     if !read_only {
         crate::pre_review::require_review_shell(launch, leg)?;
     }
-    let dispatch = Dispatch::new(&launch.cwd, head, reference)?;
+    let mut dispatch = Dispatch::new(&launch.cwd, head, reference)?;
+    dispatch.read_only = read_only;
     let access = if read_only {
         "Use Read, Grep, and Glob. Do not run commands or tests. "
     } else if leg["harness"] == "agy" {

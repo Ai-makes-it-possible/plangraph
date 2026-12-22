@@ -80,7 +80,7 @@ fn fam(name: &str) -> String {
     match name {
         "claude" => "anthropic",
         "gpt" | "codex" => "openai",
-        "muse" => "meta",
+        "muse" | "opencode-meta-muse-ember" => "meta",
         "agy-gemini-4-hydrogen-high" => "google",
         other => other,
     }

@@ -230,6 +230,9 @@ fn required_seat_refusal(
     for seat in seats {
         let reviewer = match required_review_leg(&seat.leg) {
             Some(leg) => family(leg.family),
+            None if seat.leg == "opencode-meta-muse-ember" => {
+                return Some("required review seat missing from the chain");
+            }
             None if ordinary.contains(&seat.leg.as_str()) => family(&seat.leg),
             None => return Some("review leg is outside the registered route"),
         };
@@ -315,11 +318,13 @@ fn keeper_family_table(
         .iter()
         .map(|leg| leg.family.to_owned())
         .chain(input.parts.iter().flat_map(|p| {
-            std::iter::once(p.writer_family.clone()).chain(
-                p.seats
-                    .iter()
-                    .flat_map(|s| [s.reviewer_family.clone(), s.leg.clone()]),
-            )
+            std::iter::once(p.writer_family.clone())
+                .chain(p.writer_families.iter().cloned())
+                .chain(
+                    p.seats
+                        .iter()
+                        .flat_map(|s| [s.reviewer_family.clone(), s.leg.clone()]),
+                )
         }))
         .collect();
     names.sort();

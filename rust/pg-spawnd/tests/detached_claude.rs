@@ -1,4 +1,40 @@
-use super::*;
+#![cfg(unix)]
+
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[path = "../../test_support/build_host.rs"]
+mod build_host;
+
+const REVIEW_ARGS: &str = "PG_DETACHED_CLAUDE_REVIEW_ARGS";
+
+/// Enter the production review command in a process with isolated fixture settings.
+#[test]
+fn review_command_fixture() {
+    if let Ok(args) = std::env::var(REVIEW_ARGS) {
+        let args: Vec<String> = serde_json::from_str(&args).unwrap();
+        std::process::exit(plangraph_cli::review::run(&args));
+    }
+}
+
+/// Run Git against the isolated fixture repository.
+fn git(repo: &Path, args: &[&str]) -> String {
+    let output = pg_worker_core::git_test_support::command(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
 
 /// Exercise the real CLI, Unix supervisor, and record writer with a local Claude fixture.
 #[test]
@@ -52,7 +88,8 @@ fn detached_head_review_launches_claude_without_a_stamp_or_shell_tools() {
     let bin = tmp.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let trace = tmp.path().join("claude-cwd");
-    let binary = test_python::cargo_binary("pg-spawnd").expect("build the pg-spawnd test binary");
+    let binary = spawnd_env::spawnd_binary();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
     std::os::unix::fs::symlink(binary, bin.join("pg-spawnd")).unwrap();
     let answer = format!("FILES READ: reviewed.rs\nHEAD: {head}\nTEST-GAMING: no\nVERDICT: PASS\n");
     let init = json!({"type":"system","subtype":"init","model":"claude-sonnet-5-6"});
@@ -82,24 +119,28 @@ printf '%s\n' '{init}' '{result}'
     )
     .unwrap();
     let configure = |cmd: &mut Command| {
+        build_host::configure(
+            cmd,
+            &tmp.path().join("host"),
+            "fixture-review",
+            Some(&tmp.path().join("build-mount")),
+        );
         cmd.env("PATH", &path)
             .env("HOME", tmp.path())
             .env("XDG_RUNTIME_DIR", &runtime)
-            .env("XDG_CONFIG_HOME", tmp.path().join("config"))
             .env("XDG_STATE_HOME", tmp.path().join("xdg-state"))
-            .env("PYTHONPATH", repo_root().join("src"))
+            .env("PYTHONPATH", &source)
             .env("PG_SPAWND_PYTHON", test_python::command().get_program())
-            .env("PLANGRAPH_BIN", plangraph_bin())
             .env("PLANGRAPH_ROUTE_POLICY", &policy)
             .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
             .env("PLANGRAPH_OWN_HARNESS", "off")
             .env("PLANGRAPH_CATALOG_DB", tmp.path().join("catalog.sqlite"))
             .env_remove("PLANGRAPH_HOST")
-            .env_remove("PLANGRAPH_HOST_NAME")
             .env_remove("PLANGRAPH_PLACED_HOST")
             .env_remove("PLANGRAPH_PLACEMENT")
             .env_remove("PG_SPAWND_ADAPTER")
             .env_remove("PG_SPAWND_LAUNCH_CMD")
+            .env_remove("PLANGRAPH_BIN")
             .env_remove("PLANGRAPH_SPAWNER_CMD")
             .env_remove("PG_SPAWND_INSTALLED_LAUNCHER");
     };
@@ -127,13 +168,15 @@ printf '%s\n' '{init}' '{result}'
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    let mut command = Command::new(plangraph_bin());
+    let mut command = Command::new(std::env::current_exe().unwrap());
     configure(&mut command);
     let output = command
-        .args(["review", "--repo"])
-        .arg(&repo)
-        .args(["--head", &head, "--seats", "--wait", "20", "--state"])
-        .arg(&state)
+        .args(["--exact", "review_command_fixture", "--nocapture"])
+        .env(
+            REVIEW_ARGS,
+            json!(["--repo", repo, "--head", head, "--seats", "--wait", "20", "--state", state])
+                .to_string(),
+        )
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

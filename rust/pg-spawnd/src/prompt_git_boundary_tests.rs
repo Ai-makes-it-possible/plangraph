@@ -113,7 +113,7 @@ fn batch_fix_repository_tool_review_does_not_require_patch_planning() {
 fn batch_fix_scoped_attachment_uses_the_prepared_request_budget() {
     use crate::review_part_scope::{attach, PartDispatch};
     use pg_worker_core::review_split::{ReviewManifest, ReviewPart};
-    let (root, mut launch, _, _) = review_fixture();
+    let (root, mut launch, args, _) = review_fixture();
     launch.max_request_tokens = Some(100);
     let manifest = ReviewManifest {
         criteria_digest: String::new(),
@@ -139,7 +139,7 @@ fn batch_fix_scoped_attachment_uses_the_prepared_request_budget() {
         inline: true,
     };
     let leg = serde_json::json!({"tool_mode":"inline-only","max_request_tokens":500});
-    let error = attach(&part, &mut launch, &leg, "run-fixture", true).unwrap_err();
+    let error = attach(&part, &mut launch, &leg, &args["card"], "run-fixture", true).unwrap_err();
     std::fs::remove_dir_all(root).unwrap();
     assert!(error
         .into_error_data()

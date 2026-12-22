@@ -350,6 +350,7 @@ fn review_check_receipt_refuses_unisolated_start() {
     ));
     let request = json!({"card":{"expected_test":expected()}});
     let dispatch = Dispatch {
+        read_only: false,
         head: HEAD.into(),
         binding: None,
     };

@@ -4,8 +4,6 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-#[path = "review_cmd/detached_claude.rs"]
-mod detached_claude;
 #[path = "review_cmd/native_muse.rs"]
 mod native_muse;
 mod review_support;
@@ -195,6 +193,7 @@ fn writer_families_extracted_from_trailers_and_fallback() {
             &head_sha,
             "--item",
             "plangraph:REVIEW-CMD",
+            "--required-review-pair",
             "--state",
             state.to_str().unwrap(),
             "--approval",
@@ -230,7 +229,7 @@ fn writer_families_extracted_from_trailers_and_fallback() {
         for family in ["deepseek", "google", "openai"] {
             assert!(writers.contains(&json!(family)), "{entry}");
         }
-        assert!(entry["required_review_pair"].is_null());
+        assert_eq!(entry["required_review_pair"], true);
     }
     assert!(String::from_utf8_lossy(&out.stdout).contains("seats=2 verdict=PASS"));
 
@@ -274,7 +273,7 @@ fn three_review_parts() -> (TempDir, PathBuf, String, String) {
 }
 
 #[test]
-fn each_split_part_accepts_the_available_outside_reviewers() {
+fn each_split_part_requires_its_explicit_pair() {
     for (mode, expected_second) in [
         ("split_pair", Some("opencode-go-subq-savant")),
         ("split_pair_capped", Some("opencode-go-deepseek-v4-flash")),
@@ -299,7 +298,7 @@ fn each_split_part_accepts_the_available_outside_reviewers() {
                 "--approval",
                 approval.to_str().unwrap(),
                 "--no-fetch",
-                "--seats",
+                "--required-review-pair",
             ])
             .env("PLANGRAPH_SPAWNER_CMD", &mock)
             .env("PYTHONPATH", repo_root().join("src"))
@@ -327,15 +326,9 @@ fn each_split_part_accepts_the_available_outside_reviewers() {
             }
             assert!(approval.is_file(), "{mode}: {stdout} {stderr}");
         } else {
-            assert!(out.status.success(), "{mode}: {stdout} {stderr}");
-            assert!(approval.is_file(), "{mode}: {stdout} {stderr}");
-            assert_eq!(
-                stdout
-                    .lines()
-                    .filter(|line| line.starts_with("SEAT "))
-                    .count(),
-                3
-            );
+            assert!(!out.status.success(), "{mode}: {stdout} {stderr}");
+            assert!(stderr.contains("verdict=MISSING second family"), "{stderr}");
+            assert!(!approval.exists(), "{mode}: {stdout} {stderr}");
         }
     }
 }
@@ -568,7 +561,6 @@ fn redacted_head_line_blocks_pass_and_seats_envelope_extracts_records() {
             state.to_str().unwrap(),
             "--approval",
             approval_seats.to_str().unwrap(),
-            "--seats",
             "--no-fetch",
         ])
         .env("PLANGRAPH_SPAWNER_CMD", &mock_seats)
@@ -583,6 +575,7 @@ fn redacted_head_line_blocks_pass_and_seats_envelope_extracts_records() {
         String::from_utf8_lossy(&out_seats.stdout)
     );
     let body = fs::read_to_string(&approval_seats).unwrap();
+    assert!(String::from_utf8_lossy(&out_seats.stdout).contains("seats=1 verdict=PASS"));
     assert!(body.contains(r#"harness=opencode files_read="src/lib.rs""#));
     assert!(body.contains(&format!("HEAD: {head_sha}\nVERDICT: PASS")));
 }
@@ -650,7 +643,8 @@ fn review_with_options(
 fn split_review_requests_distinct_seats_for_every_part() {
     let body = format!("// {}\n", "a".repeat(260));
     let files = [("a.rs", body.as_bytes()), ("b.rs", body.as_bytes())];
-    let (out, _, log, _tmp) = review_with_options("split_pair", &files, &["--seats"]);
+    let (out, _, log, _tmp) =
+        review_with_options("split_pair", &files, &["--required-review-pair"]);
     assert!(out.status.success(), "{out:?}");
     let rows: Vec<Value> = fs::read_to_string(log)
         .unwrap()
@@ -660,7 +654,7 @@ fn split_review_requests_distinct_seats_for_every_part() {
         .collect();
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(
-        rows.iter().all(|row| row["seats_requested"] == true),
+        rows.iter().all(|row| row["required_review_pair"] == true),
         "{rows:?}"
     );
 }
@@ -780,10 +774,7 @@ fn dry_run_defers_binary_evidence_to_split_review() {
 fn one_outside_seat_reviews_single_and_multiple_writer_families() {
     let (tmp, work, _bare, base_sha) = init_repo_with_origin();
     git(&work, &["checkout", "-b", "feat"]);
-    for (name, trailer) in [
-        ("a.rs", "Writer: gemini run-1"),
-        ("b.rs", "Writer: gemini run-2"),
-    ] {
+    for (name, trailer) in [("a.rs", "Writer: gpt run-1"), ("b.rs", "Writer: gpt run-2")] {
         fs::write(work.join(name), "pub fn f() {}\n").unwrap();
         git(&work, &["add", name]);
         git(&work, &["commit", "-m", &format!("c\n\n{trailer}")]);
@@ -816,11 +807,15 @@ fn one_outside_seat_reviews_single_and_multiple_writer_families() {
     let (out, entries) = run("pass", "single");
     assert_eq!(entries, 2, "one route + one spawn for one family");
     assert!(String::from_utf8_lossy(&out.stdout).contains("seats=1 verdict=PASS"));
+    let (refused, entries) = run("fail_openai_group", "single-refused");
+    assert_eq!(entries, 2);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("seats=1 verdict=REQUEST_CHANGES"));
 
     // One seat outside both families judges the entire head.
     fs::write(work.join("c.rs"), "pub fn g() {}\n").unwrap();
     git(&work, &["add", "c.rs"]);
-    git(&work, &["commit", "-m", "c\n\nWriter: gpt run-3"]);
+    git(&work, &["commit", "-m", "c\n\nWriter: gemini run-3"]);
     let head_sha = git(&work, &["rev-parse", "HEAD"]);
     let run_two = |mode: &str, dir: &str| {
         let root = tmp.path().join(dir);

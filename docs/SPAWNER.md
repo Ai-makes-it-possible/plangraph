@@ -302,7 +302,7 @@ The Mimo path fence still applies to overrides. Review seats: [spawner-seats.md]
 CLI `probe --leg ID | --all-writers | --all-reviewers` and `plangraph_agent_probe`
 report [leg liveness](spawner-leg-state.md). The scheduled
 `pg-spawnd review-probe --state PATH` command runs the existing reviewer sweep
-and preserves stdout, journal stderr and the exit code. It raises an alarm after
+and preserves stdout and the exit code. The journal receives redacted stderr. It raises an alarm after
 four consecutive complete sweeps with no serving leg, or when every recorded
 launch in a nonempty 24-hour window was refused. Provider limits and host
 admission failures count as refusals. An unusable sweep leaves both alarms and

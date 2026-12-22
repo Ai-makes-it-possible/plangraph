@@ -2,13 +2,13 @@
 
 - plan_source. D-7461 supersedes D-7362, D-7363 and the Helium-first implementation described under this key.
 - base commit. b1c4eeed2d161168bef9beb39fb09daee0485c49
-- card SHA-256. 4c93e41b4626b57ebc0411e963c9d5cfd95e2cff39d90004893383421e3f756f
-- tree SHA-256. ca0289de17a7b7de57120198e8d475d6634a68f581fc1c059baf1b9e99da140f
+- card SHA-256. 242cb443b539836d44574d058eaabbf41bce0362218d9e0e3bb49625a0395c81
+- tree SHA-256. f4070c28222b6d0f26e0127d5f784cce18daa9f13d16435e123889160113577f
 - evidence_after_deploy. Capture the deployed revision, one ordinary route per writer family, one explicit pair route, and a scheduled probe receipt with routing alarm state.
 
 ## Slice 1. Restore native review routing
 
-D-7461 requires one reviewer family outside every writer family at every risk tier. Only a card with `required_review_pair: true` requires two distinct outside families. Exact-head checks, required repository access, privacy, context limits, quota and witness admission still apply. Oversize reviews need the same coverage on each manifest scope. The same independence rule applies when admitting a seat, issuing a review approval or preparing a GO row.
+D-7461 lowers the ordinary independent-family minimum to one at every risk tier. A card with `required_review_pair: true` requests two distinct outside families. Preserve the existing Keeper gates for sensitive cards, including router-only close, witnessed non-Anthropic coverage, refusal of missing seats and waivers, and limits on CLI-reported seats. Exact-head checks, required repository access, privacy, context limits, quota and witness admission still apply. Oversize reviews need the same coverage on each manifest scope. The same independence rule applies when admitting a seat, issuing a review approval or preparing a GO row.
 
 Ordinary review routes prefer the direct Claude subscription with model `claude-sonnet-5-6` at high effort. Keep the leg ID `claude-sonnet-5-5-high` for identity and quota continuity. The next candidate is the native `gpt-6.2-sol-medium` seat, which leads for a Claude-written head when OpenAI is outside the writer set and the leg is admitted. Honor admission on all fallbacks. Retire Argon from the review order and retain the configured fallback legs after Sonnet and Sol. Preserve the Claude quota interlock for non-review roles.
 
@@ -16,19 +16,19 @@ The selected route, launch arguments, registry family and direct CLI completion 
 
 The systemd sweep runs the Rust `pg-spawnd review-probe` wrapper around the existing review probe transport. Raise one alarm per active cause under the spawner's state `alerts` directory. The thresholds are four consecutive sweeps with every route refused and a nonempty trailing 24-hour window with every review launch refused. An unusable sweep leaves both cause records and the sweep counter unchanged. Quota-limited and host-refused launches count. An empty 24-hour window preserves the launch alarm. Queue each newly active cause through the watchdog outbox. Recovery clears the relevant active alarm.
 
-A local `plangraph review --seats` cuts a clean detached checkout of the requested head. The direct Claude seat uses Read, Grep and Glob, without a stamp or a build. Its run record carries the admitted file-only policy so seat evidence can store a witnessed exact-head verdict without a test report. A card with `expected_test` retains the stamped test path. The CLI accepts `--required-review-pair` and GO input carries the card’s `required_review_pair` flag.
+A local `plangraph review --seats` cuts a clean detached checkout of the requested head. The direct Claude seat uses Read, Grep and Glob, without a stamp or a build, including when its launch profile uses sandbox settings. Launch preparation retains the existing build-placement admission. The run record carries the admitted tool policy for each attempt so seat evidence can store a witnessed exact-head verdict without a test report. A card with `expected_test` retains the stamped test path. The CLI accepts `--required-review-pair`, and GO input and merge-gate facts carry the card’s `required_review_pair` flag.
 
 Use Rust for implementation and tests. D-7358 permits up to ten changed Python lines for the compatibility changes in slice 1. Record the line count and use `Part-Of: plangraph:REVIEW-ROUTE-HELIUM-FIRST` and `Decision: D-7358` in the commit.
 
 ## Slice 2. Port the review route selector to Rust
 
-Move review ordering, family filtering and seat selection out of the Python planner and onto the Rust route shared by preview, launch and queued reroute. Reuse the admitted leg model and the existing reservation, witness and refusal contracts. Switch the compatibility callers and delete the superseded Python once the Rust path is authoritative. This slice stays open after the urgent routing change. Move the legacy Keeper verdict threshold and offline compatibility defaults under the shared policy before closing the remaining work.
+Move review ordering, family filtering and seat selection out of the Python planner and onto the Rust route shared by preview, launch and queued reroute. Apply sensitive eligibility before stopping at the required number of families, so the selector can advance to an eligible witness. Reuse the admitted leg model and the existing reservation, witness and refusal contracts. Switch the compatibility callers and delete the superseded Python once the Rust path is authoritative. This slice stays open after the urgent routing change. Move the legacy Keeper verdict threshold and offline compatibility defaults under the shared policy before closing the remaining work.
 
 ## Acceptance
 
 | Row | Evidence |
 | --- | --- |
-| E1 | `route --role review` returns Sonnet 5.6 high as the sole seat for an admitted GPT-written high-risk head. |
+| E1 | `route --role review` returns Sonnet 5.6 high as the sole seat for an admitted GPT-written head with ordinary coverage. |
 | E2 | The same command returns Sol medium as the sole seat for an admitted Claude-written head. |
 | E3 | An explicit pair returns two distinct eligible families; an unfillable pair refuses without booking. |
 | E4 | Launch and witness regressions cover the new model through the direct Claude harness and preserve the previous-generation receipt. |

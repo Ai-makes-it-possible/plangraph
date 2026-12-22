@@ -473,6 +473,7 @@ fn advance(
         review.apply(&mut metadata);
     } else {
         metadata["review_binding"] = Value::Null;
+        metadata["review_read_only"] = json!(false);
         metadata["review_base"] = Value::Null;
     }
     let pre_isolate_cwd = launch.cwd.clone();
@@ -895,6 +896,7 @@ mod tests {
             &run_id,
             "fixture",
             json!({"role":"review","cwd":state.path(),"seat_group":"fixture-group",
+                "review_read_only":true,
                 "plan":{"first_leg":previous,"legs":[previous,leg],"seat_admission":policy,
                     "seat_coverage":[coverage]},
                 "attempts":[{"leg":previous,"status":"failed","skip_reason":"quota"}]}),
@@ -953,6 +955,7 @@ mod tests {
             expected["family"] = json!("claude");
             expected["keeper_family"] = json!("anthropic");
             assert_eq!(saved["plan"]["seat_coverage"], json!([expected]));
+            assert_eq!(saved["review_read_only"], false);
         } else {
             assert_eq!(
                 record.to_value()["plan"]["seat_coverage"],

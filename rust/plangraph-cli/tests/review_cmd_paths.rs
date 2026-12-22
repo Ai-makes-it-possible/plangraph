@@ -70,7 +70,7 @@ fn advisory_seats_review_a_range_without_a_remote() {
     let head = git(&work, &["rev-parse", "HEAD"]);
     let state = tmp.path().join("state");
     let log = tmp.path().join("spawner.jsonl");
-    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair_missing");
     let registry = tmp.path().join("hosts.json");
     let mut hosts: serde_json::Value = serde_json::from_str(include_str!(
         "../../../docs/schemas/examples/hosts.example.json"
@@ -116,7 +116,7 @@ fn advisory_multi_commit_range_uses_a_clean_checkout_at_head() {
     fs::write(work.join("fixture-seed.txt"), "dirty\n").unwrap();
     let state = tmp.path().join("state");
     let log = tmp.path().join("spawner.jsonl");
-    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair_missing");
     let output = Command::new(plangraph_bin())
         .args(["review", "--seats", "--head", &head, "--repo"])
         .arg(&work)
@@ -296,7 +296,7 @@ fn inline_only_leg_review_keeps_the_repo_checkout() {
 }
 
 #[test]
-fn seat_review_of_local_diff_uses_the_existing_checkout_without_origin() {
+fn seat_review_detaches_without_origin_and_cleans_up_prelaunch_refusal() {
     let (tmp, work, _bare, base) = init_repo_with_origin();
     git(&work, &["remote", "remove", "origin"]);
     fs::write(work.join("change.rs"), "pub fn change() {}\n").unwrap();
@@ -308,7 +308,7 @@ fn seat_review_of_local_diff_uses_the_existing_checkout_without_origin() {
     let head = git(&work, &["rev-parse", "HEAD"]);
     let state = tmp.path().join("state");
     let log = tmp.path().join("spawner.jsonl");
-    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair_missing");
     let output = Command::new(plangraph_bin())
         .current_dir(&work)
         .args([
@@ -331,15 +331,31 @@ fn seat_review_of_local_diff_uses_the_existing_checkout_without_origin() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let logged = fs::read_to_string(log).unwrap();
+    let logged = fs::read_to_string(&log).unwrap();
     let seat = logged
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .find(|row| row["verb"] == "spawn")
         .expect("seat dispatched");
-    assert_eq!(seat["cwd"].as_str(), work.to_str());
+    let cwd = std::path::Path::new(seat["cwd"].as_str().unwrap());
+    assert_ne!(cwd, work.as_path());
+    assert!(!cwd.exists(), "dry-run checkout retained");
     assert_eq!(seat["diff_ref"]["head"], head);
     assert_eq!(seat["seats_requested"], true);
+
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "null_leg");
+    let refused = Command::new(plangraph_bin())
+        .current_dir(&work)
+        .args(["review", "--base", &base, "--head", &head, "--seats"])
+        .arg("--state")
+        .arg(&state)
+        .env("PLANGRAPH_SPAWNER_CMD", &mock)
+        .env("PYTHONPATH", repo_root().join("src"))
+        .output()
+        .unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    let registered = git(&work, &["worktree", "list", "--porcelain"]);
+    assert_eq!(registered.matches("worktree ").count(), 1, "{registered}");
 }
 
 #[test]
@@ -372,7 +388,7 @@ fn writer_run_seats_pin_the_recorded_head_in_the_same_object_store() {
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     );
     let log = tmp.path().join("spawner.jsonl");
-    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "split_pair_missing");
     for moved in [false, true] {
         if moved {
             git(
@@ -403,23 +419,19 @@ fn writer_run_seats_pin_the_recorded_head_in_the_same_object_store() {
         assert_eq!(seat["diff_ref"]["head"], head);
         assert_eq!(seat["seats_requested"], true);
         let cwd = seat["cwd"].as_str().expect("explicit checkout");
-        if moved {
-            assert_ne!(Some(cwd), work.to_str());
-            assert!(std::path::Path::new(cwd).starts_with(&common));
-            assert!(
-                !std::path::Path::new(cwd).exists(),
-                "finished seat checkout retained"
-            );
-            assert_eq!(
-                git(&work, &["worktree", "list", "--porcelain"])
-                    .lines()
-                    .filter(|line| line.starts_with("worktree "))
-                    .count(),
-                1
-            );
-        } else {
-            assert_eq!(Some(cwd), work.to_str());
-        }
+        assert_ne!(Some(cwd), work.to_str());
+        assert!(std::path::Path::new(cwd).starts_with(&common));
+        assert!(
+            !std::path::Path::new(cwd).exists(),
+            "finished seat checkout retained"
+        );
+        assert_eq!(
+            git(&work, &["worktree", "list", "--porcelain"])
+                .lines()
+                .filter(|line| line.starts_with("worktree "))
+                .count(),
+            1
+        );
     }
 
     let logged = fs::read_to_string(&log).unwrap();

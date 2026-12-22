@@ -104,7 +104,13 @@ impl<'de> Visitor<'de> for Unique {
 
 /// Verify the outer facts shape independently of all semantic checks.
 pub(super) fn valid_shape(value: &Value) -> bool {
-    exact_keys(value, &FACT_KEYS)
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    let pair = object.get("required_review_pair");
+    pair.is_none_or(Value::is_boolean)
+        && object.len() == FACT_KEYS.len() + usize::from(pair.is_some())
+        && FACT_KEYS.iter().all(|field| object.contains_key(*field))
 }
 
 /// Validate field names without validating values before their stage.

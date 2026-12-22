@@ -209,7 +209,7 @@ fn review_keeps_a_legacy_muse_replacement_on_the_legacy_transport() {
     assert!(fixture.approval.is_file());
     assert_eq!(
         fs::read_to_string(&fixture.log).unwrap(),
-        format!("{ROUTE_PREVIEW}legacy:route\nlegacy:spawn\nlegacy:replace\n")
+        format!("{ROUTE_PREVIEW}legacy:route\nlegacy:spawn\nlegacy:replace\nkeeper:seat-family\n")
     );
 }
 

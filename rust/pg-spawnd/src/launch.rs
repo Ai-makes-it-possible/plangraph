@@ -259,7 +259,6 @@ impl LaunchAdapter {
         };
         #[cfg(unix)]
         let review_target = if request["role"] == "review"
-            && !crate::cli_review::read_only_claude(&request["card"], &request["leg"])
             && *self.cargo_mounts.as_ref().map_err(|error| {
                 internal(&format!("review Cargo mount configuration failed: {error}"))
             })? {

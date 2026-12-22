@@ -260,7 +260,8 @@ pub(crate) fn preview(args: &Args) -> Result<Value, ToolError> {
     let plan = plan_joint_range(args, limits)?;
     Ok(json!({
         "status":"dry_run", "passed":false, "manifest_digest":plan.manifest.digest(),
-        "manifest":plan.manifest, "seats":[], "planning_limits":"configured"
+        "manifest":plan.manifest, "seats":[], "planning_limits":"configured",
+        "required_review_pair":args["card"]["required_review_pair"] == true,
     }))
 }
 
@@ -286,11 +287,11 @@ fn plan_joint_range(args: &Args, combined: ReviewLimits) -> Result<ReviewPlan, T
     if plan.manifest.parts.len() < 2 && !files.iter().any(|file| file.omitted) {
         return Err(parameter("split review requires multiple scopes"));
     }
+    let criteria = args.get("prompt").and_then(Value::as_str).unwrap_or("");
     plan.manifest.criteria_digest = args["card"]["review_criteria_digest"]
         .as_str()
         .map(str::to_owned)
-        .unwrap_or_else(|| core::digest(args["prompt"].as_str().unwrap_or("").as_bytes()));
-    let criteria = args["prompt"].as_str().unwrap_or("");
+        .unwrap_or_else(|| core::digest(criteria.as_bytes()));
     let checkout = args["card"]["review_checkout"]
         .as_str()
         .map(Path::new)
@@ -363,29 +364,6 @@ pub(crate) fn attach(
         .map_err(|_| parameter("unsafe review prompt carrier"))?;
     let text = launch.prompt.as_deref().unwrap_or("");
     crate::prompt::check_prepared_prompt(launch, text)
-}
-
-/// Verify the local Codex request identity used for scoped reviews without a gateway witness.
-pub(crate) fn native_review_model(
-    leg: &Value,
-    card: &Value,
-    launch: &LaunchSpec,
-) -> Option<&'static str> {
-    let mut models = launch.argv.windows(2).filter(|arg| arg[0] == "--model");
-    let exact_model =
-        models.next().is_some_and(|pair| pair[1] == "gpt-6.2-sol") && models.next().is_none();
-    let exact_effort = launch
-        .argv
-        .windows(2)
-        .filter_map(|arg| (arg[0] == "-c").then_some(arg[1].as_str()))
-        .filter(|setting| setting.starts_with("model_reasoning_effort="))
-        .eq(["model_reasoning_effort=medium"]);
-    (leg["id"] == "gpt-6.2-sol-medium"
-        && leg["harness"] == "codex"
-        && card["witness_required"] != true
-        && exact_model
-        && exact_effort)
-        .then_some("gpt-6.2-sol")
 }
 
 fn write_patch(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), ToolError> {

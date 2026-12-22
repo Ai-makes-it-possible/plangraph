@@ -611,13 +611,17 @@ impl Host {
         } else {
             review_group::attached(&self.state, &record)?
         };
-        if card["required_review_pair"] == true
-            && group
-                .as_ref()
-                .and_then(|group| review_group::seats(group).ok())
-                .is_none_or(|seats| seats.len() < 2)
-        {
-            return Err("required_review_pair needs two review receipts".into());
+        if card["required_review_pair"] == true {
+            let pair = group.as_ref().is_some_and(|group| {
+                if group["manifest"].is_object() {
+                    group["required_review_pair"] == true
+                } else {
+                    review_group::seats(group).is_ok_and(|seats| seats.len() == 2)
+                }
+            });
+            if !pair {
+                return Err("required_review_pair needs two review receipts".into());
+            }
         }
         let expected_leg = self.review_override.as_ref().map(|(leg, _)| leg.as_str());
         if expected_leg.is_some() && group.is_some() {

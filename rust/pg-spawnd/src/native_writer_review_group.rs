@@ -86,7 +86,7 @@ pub(crate) fn reload(
     let replacement = group["pending_replacement"] == true
         && old_ids.len() == 1
         && receipt["replaced_run"] == old_ids[0]
-        && !new_ids.is_empty()
+        && matches!(new_ids.len(), 1..=2)
         && !new_ids.contains(&old_ids[0]);
     if new_ids != old_ids && !replacement {
         return Err("review seat group run ids changed".into());

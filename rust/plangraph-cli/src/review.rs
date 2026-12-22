@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "review_args.rs"]
 mod args;
@@ -278,12 +279,17 @@ fn family_exclusions(writers: &[String], additional: &[String]) -> Vec<String> {
 fn review_group(
     args: &ReviewArgs,
     resolved: &ResolvedRange,
-    state_dir: Option<&Path>,
     work: &Path,
     focus_text: Option<&str>,
     writers: &[String],
+    dispatched: &AtomicBool,
     reserve: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Vec<SeatOutcome>, String> {
+    let state_dir = resolve_state_dir(args.state.as_deref())
+        .map(std::path::absolute)
+        .transpose()
+        .map_err(|error| format!("review state directory: {error}"))?;
+    let state_dir = state_dir.as_deref();
     let exclusions = family_exclusions(writers, &args.excluded_families);
     let families = exclusions.as_slice();
     let mut base_card = make_card(
@@ -399,6 +405,7 @@ fn review_group(
                         group_paths,
                         args,
                         alternate,
+                        dispatched,
                         alternate.map_or(native, |id| {
                             supervisor_selected
                                 && route_legs
@@ -448,8 +455,8 @@ fn review_group(
 
 /// Resolve the review range and supply an exact local checkout when the seats use one.
 pub fn execute(args: &ReviewArgs) -> Result<i32, String> {
-    with_review_range(args, |range| {
-        execute_range(args, range, false, &mut || Ok(()))
+    with_review_range(args, |range, dispatched| {
+        execute_range(args, range, false, dispatched, &mut || Ok(()))
     })
 }
 
@@ -458,7 +465,9 @@ pub(crate) fn execute_counted(
     args: &ReviewArgs,
     reserve: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<i32, String> {
-    with_review_range(args, |range| execute_range(args, range, true, reserve))
+    with_review_range(args, |range, dispatched| {
+        execute_range(args, range, true, dispatched, reserve)
+    })
 }
 
 /// Route and evaluate seats against the resolved range.
@@ -466,6 +475,7 @@ fn execute_range(
     args: &ReviewArgs,
     resolved: &ResolvedRange,
     counted: bool,
+    dispatched: &AtomicBool,
     reserve: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<i32, String> {
     let groups = writer_groups(
@@ -520,22 +530,22 @@ fn execute_range(
             &exclusions,
             args.wait_s,
             args.dry_run,
-        )?;
-        return crate::review_join::write_approval(args, resolved, &families, &group);
+        );
+        if !matches!(&group, Err(error) if pg_worker_core::review_split::dispatch_prelaunch(error))
+        {
+            dispatched.store(true, Ordering::Relaxed);
+        }
+        return crate::review_join::write_approval(args, resolved, &families, &group?);
     }
 
     let tmp = tempfile::tempdir().map_err(|e| format!("tempdir failed: {e}"))?;
-    let state_dir = resolve_state_dir(args.state.as_deref())
-        .map(std::path::absolute)
-        .transpose()
-        .map_err(|error| format!("review state directory: {error}"))?;
     let outcomes = review_group(
         args,
         resolved,
-        state_dir.as_deref(),
         tmp.path(),
         focus_text.as_deref(),
         &families,
+        dispatched,
         reserve,
     )?;
 

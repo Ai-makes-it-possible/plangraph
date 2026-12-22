@@ -303,7 +303,13 @@ print(json.dumps({
         );
         assert_eq!(alternative[1][1]["covers"], serde_json::json!(["gpt"]));
     }
-    assert_eq!(result["unfilled"], serde_json::json!([[], []]));
+    assert_eq!(
+        result["unfilled"],
+        serde_json::json!([
+            ["opencode-go-deepseek-v4-flash"],
+            [{"leg":"opencode-go-deepseek-v4-flash","covers":["gpt"]}]
+        ])
+    );
 }
 
 /// Check the native request boundary with one common two-family positive control.
