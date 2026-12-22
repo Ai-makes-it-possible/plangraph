@@ -16,6 +16,7 @@ pub(super) mod reconcile_tests;
 mod release;
 pub(super) mod request_rss;
 mod trace;
+mod unlocked;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
 use std::{

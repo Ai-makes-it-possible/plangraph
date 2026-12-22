@@ -1,4 +1,7 @@
 //! Run embedded Keeper tests in an isolated interpreter.
+#[path = "../../../../../test_support/keeper_postgres.rs"]
+pub(in crate::keeper_policy::refresh_preview) mod keeper_postgres;
+
 use crate::keeper_policy::refresh_preview::{shared_library, Python};
 use std::path::{Path, PathBuf};
 use std::process::Command;

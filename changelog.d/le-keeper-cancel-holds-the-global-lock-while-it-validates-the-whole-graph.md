@@ -1,0 +1,1 @@
+Keeper write requests no longer run git, gh, helper processes or evidence connections while they hold the request lock: the call runs with the lock free and the verb starts again, a request reads the decisions log once, and an item that moved in between is refused `conflict`. Deploy with a keeper restart.

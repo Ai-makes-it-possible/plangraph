@@ -2,8 +2,8 @@
 
 - plan_source. Batch sb5, pipeline-plan-1100 order, 2026-12-21 at 10:33 UTC. Keeper item `plangraph:LE-KEEPER-CANCEL-HOLDS-THE-GLOBAL-LOCK-WHILE-IT-VALIDATES-THE-WHOLE-GRAPH` in the supplied order.
 - base commit. 6e886ac6e3b689dd2fef8d0b1709ab09c172f9ad
-- card SHA-256. 98a64c607449232ffdcd226b66268472f09b2463974adc74fe1c20ea400dee37
-- tree SHA-256. 24656af9e055df705f2e090825b0f00d666157826b2967da4d6f3fa1c7c58b53
+- card SHA-256. ae615864c463e97f06dd8228a4bba4d22a7ffc2afb44748881d2479bc991905f
+- tree SHA-256. 9e96a4db981b6a298dc34c3fbfb8ae3256d50bd1d8774c95cd7c180d1097694c
 - evidence_after_deploy. For two hours after authorized deployment, retain the Keeper invocation and journal bounds. Check for `keeper: lock_hold holder=cancel` and `keeper: lock_wait` rows with `holder=cancel` above two seconds. Use `request_timing` for the cancel request's own wait and hold measurements (`src/plangraph/keeper/timing.py:47–63,105–108,374–398`).
 
 Implementation follows D-7207. Put new behavior in Rust and retire redundant Python by deletion after its supported callers switch.
@@ -54,3 +54,53 @@ Resolve each `docs-map.d/<...-fragment>.map` placeholder to the filename derived
 
 - Which snapshot fence already covers every cancellation graph input? Default proposed: use a verified existing revision only if every graph mutation advances it transactionally. Option: add an approved PostgreSQL graph revision/fence as a prerequisite and amend the card for its real files. State/epoch of the target alone cannot establish parity.
 - How should batch cancel keep a single implementation while preserving final batch validation? Default proposed: move the shared mutation and repair helper to Rust, with standalone prevalidation and the batch's authoritative final validation as separate callers. Option: block standalone dispatch on the native apply_ops cutover if the shared helper cannot be wired under the frozen-Python rule.
+
+## Change 1: no process or connection under the request lock (D-7482)
+
+This change lands alone and before the graph work above. It changes no Python line.
+
+### Measured
+
+Live keeper, 2026-12-22 (attended-impl-1126): one dry run of the four-operation close batch (edit, legacy_state, add_evidence of kind decision, close_on_decision) held the lock 9183 ms, of which 7 to 9 s were twelve `git fetch origin` runs of the decisions repository in turn (0.5 to 0.75 s each), beside four `git log --grep` runs. Since 08.00 UTC: 68 batches held it 1189 s (46 over 8 s, longest 216 s), `claim` 113 calls 404 s, `close_merged_auto` 332 calls 625 s. `src/plangraph/keeper/evidence_decisions.py::read_decisions_origin` keeps nothing, so every reader of one request fetches again.
+
+Synthetic graph of 8,000 items, PostgreSQL 16, decisions read from a local file (so no fetch shows), milliseconds per phase:
+
+| Verb | total | reads of all items | validations |
+| --- | --- | --- | --- |
+| close batch, dry run | 1437 | 4 x, 1200 | 2 x, 163 |
+| one-operation batch | 1282 | 4 x, 1110 | 2 x, 105 |
+| edit title | 429 | 2 x, 307 | 2 x, 86 |
+| edit dependencies | 921 | 3 x, 577 | 4 x, 284 |
+| define | 666 | 2 x, 523 | 2 x, 90 |
+| cancel | 1315 | 3 x, 735 | 6 x, 451 |
+| priority | 3 | none | none |
+
+One uncached read of all items takes 224 ms and one `views.validate` 83 ms. That is the second change; it is not part of this one.
+
+### Design
+
+- The daemon's `ready` hook installs `keeper_policy/refresh_preview/python/unlocked.rs`. It replaces `subprocess.run` (the one place the Keeper starts git, gh and helper processes), `read_decisions_origin`, the Forgejo and semaphore clients, the GitHub opener and the Temporal signal.
+- Inside `KeeperHandler._request_write` each call is recorded for that request. A call that would start under the request lock raises a `BaseException` that unwinds the whole verb (an open transaction rolls back), runs with the lock free, and the verb runs again with the recorded outcome. All checks therefore run in one hold, on the current database state; only external facts come from before it.
+- A fetch of `origin main` runs once per request per repository and the decisions document is read once, before the lock for close and decision-evidence requests. A process otherwise replays in the order it ran, so a repeat sees what the first attempt saw. Nothing is kept after the request.
+- After a repeat, `Store._run` refuses `conflict: <key> changed under the transaction` when a key of the request no longer has the epoch and state it had at the first attempt. Claims keep their own comparison and refusal texts. A failed fetch is recorded like any outcome, so its refusal code and text are unchanged.
+- Decision: a call after the request has committed (`close_merged_auto` commits item by item) runs under the lock, because repeating would lose what the request reports; the same after 64 attempts. Both print `keeper: call_under_request_lock`.
+- Decision: the Temporal signal follows the commit and ends its verb, so the lock is only released around it.
+
+### Tests
+
+`cargo test -p plangraph-cli --lib -- python::unlocked` (needs a PostgreSQL test database). All four fail without the install line.
+
+| Test | Proves |
+| --- | --- |
+| `a_batch_of_four_fetches_the_decisions_once_and_holds_the_lock_briefly` | one fetch (nine without the change), lock under 250 ms with a 1 s fetch, a read verb still starts git |
+| `an_item_changed_while_the_reads_ran_is_refused` | a second writer proceeds while git runs; the batch is refused |
+| `a_failed_fetch_refuses_with_the_code_and_text_of_today` | same reply as before the change, one fetch |
+| `every_writing_verb_starts_no_process_or_connection_under_the_request_lock` | one request for each entry of `WRITE_VERBS` under an audit hook |
+
+### Acceptance
+
+Live, a day with closes running: no `call_under_request_lock` line outside `close_merged_auto`, and `lock_hold` lines of write verbs show only database work.
+
+### Left for the next change
+
+The reads and validation of the whole graph (table above), and with them the sb5 cancel design. A repeated verb redoes its database reads once per unrecorded call (verdict took 13 attempts in the test), which the graph work makes cheap. The merge refresh pass (body `refresh`) already runs unlocked and is not recorded; its in-process git is invisible to the audit hook.

@@ -12,6 +12,26 @@ path takes the shared request lock briefly for each read on the writer's connect
 With request timing enabled and valid clock samples, a completed authenticated poll
 emits one `request_timing` record with `verb=messages` and the authenticated principal.
 
+## Write requests read before they lock
+
+The daemon starts no git, gh or helper process and opens no evidence, GitHub or
+Temporal connection while a write request holds the request lock. It records
+each one per request. A call that would start under the lock ends the attempt
+(its transaction rolls back), runs with the lock free, and the whole verb runs
+again with the recorded outcome. So every check still happens in one hold, and a
+failed call refuses with its usual code and text.
+
+- One request fetches `origin main` of a repository once. The decisions document
+  is read once, before the lock for close and decision-evidence requests, and
+  every later reader in the request gets that text. Nothing is kept afterwards.
+- After a repeat, a key of the request whose epoch or state moved since the
+  first attempt is refused `conflict: <key> changed under the transaction`;
+  send the request again. Claims keep their own refusals.
+- `keeper: unlocked_reads verb=V attempts=N` records a repeated request.
+  `keeper: call_under_request_lock kind=K` records a call that ran under the
+  lock: after the request had committed (a repeat would lose what it reported),
+  or after 64 attempts.
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line

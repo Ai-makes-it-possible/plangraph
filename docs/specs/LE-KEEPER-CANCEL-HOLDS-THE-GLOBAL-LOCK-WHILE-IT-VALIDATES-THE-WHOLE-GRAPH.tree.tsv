@@ -13,3 +13,17 @@ docs-map.d/<keeper-cancel-lock-rs-fragment>.map	write	1	Map rust/plangraph-cli/t
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	18	Register native server factory before Python daemon run	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/before_serve.rs	write	190	Bind native cancel before first request	new
 docs/KEEPER.md	write	12	Replace existing topic text with a link; zero net new lines	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked.rs	write	370	Install the recorder; repeat a write verb; refuse a moved item	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/record.rs	write	370	Record and replay processes and reads	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/record/keys.rs	write	60	Identity of a call	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests.rs	write	120	Batch, moved item and failed fetch	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/fixture.rs	write	370	Server fixture with a counting git	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/probes.rs	write	70	Lock audit hook and fake git	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/verbs.rs	write	270	One request per writing verb	new
+docs-map.d/96ef6d9c73c8a4bbd04429ae450b4c36136a26af465c4d41bf3bab2dba0de1fd.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked.rs to docs/keeper-operations.md	new
+docs-map.d/01690c0d3cac0d839faf9b2a9fd25b9b59bc1b64eb0ae6638073ed2beb7e1125.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/record.rs to docs/keeper-operations.md	new
+docs-map.d/5005f0bc058f40bdefbb8260357b7c36fda1f069a25e850ef10a2339b28ffcaf.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/record/keys.rs to docs/keeper-operations.md	new
+docs-map.d/2562693f67ec6f6c83a832bbfe3b7b045538e7a2b565cb51f70c9137fce70e52.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests.rs to docs/keeper-operations.md	new
+docs-map.d/79a1be3e1ffd447368c14d99a7d945b351eb89c7f48930336b25400ca94334f0.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/fixture.rs to docs/keeper-operations.md	new
+docs-map.d/40b6b921eca005270a5f7ab7680c11f83e0b6e8b7822c16dfa6541154fbc39ab.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/probes.rs to docs/keeper-operations.md	new
+docs-map.d/085e75f32a4252b1215f448ddf7b48698bac4132648d475ff10e339630e49e77.map	write	1	Map rust/plangraph-cli/src/keeper_policy/refresh_preview/python/unlocked/tests/verbs.rs to docs/keeper-operations.md	new
