@@ -67,12 +67,10 @@ fn telemetry_replays_duplicate_pending_and_terminal_observations_once() {
 fn telemetry_replays_historical_attempts_and_both_current_work_modes() {
     let mut historical: Value =
         serde_json::from_str(include_str!("fixtures/landing_report_historical.json")).unwrap();
-    for source in [
-        include_str!("../src/land/fixtures/go-ci-45581988751.json"),
-        include_str!("../src/land/fixtures/go-ci-45588099867.json"),
-        include_str!("../src/land/fixtures/go-ci-45591011901.json"),
-    ] {
-        let record: Value = serde_json::from_str(source).unwrap();
+    for run in ["45581988751", "45588099867", "45591011901"] {
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/src/land/fixtures");
+        let source = std::fs::read_to_string(format!("{fixtures}/go-ci-{run}.json")).unwrap();
+        let record: Value = serde_json::from_str(&source).unwrap();
         let batch = format!("train-{}", record["pr"]);
         let jobs = historical["landing"][&batch]["jobs"]
             .as_array_mut()
