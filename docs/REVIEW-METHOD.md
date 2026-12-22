@@ -138,6 +138,17 @@ An integration scope checks changed contracts against callers and readers
 outside their file scopes. Findings are deduplicated and each needs a check
 against the pinned checkout before it is passed to the writer.
 
+Item attribution uses the same pinned Git comparison as the review patches.
+Each commit that changes a path must carry one canonical `Plan-Item` trailer
+for that path to have an owner. Both names of a rename share one binding.
+Shared paths and commits with multiple trailers retain their candidate owners.
+Missing or malformed trailers leave an unattributed contribution, so the
+path cannot supply an item binding.
+
+For a registered review, native Claude witness capture reads the closed log of
+the terminal attempt. The supervisor keeps the legacy diagnostic tail available
+for unbound reviews.
+
 ### Advisory review of a local checkout
 
 Run `plangraph review --seats --repo PATH --head REV` to review a local
@@ -318,3 +329,8 @@ I/O failure at publication. Artifact path lookup failures include the underlying
 filesystem error. Exit 0 reports `PASS` when every verified seat
 accepts, or `REQUEST_CHANGES` with the path of the single fix brief. Each output's
 parent directory must already exist.
+
+Checked result sealing uses the same Markdown field parser as the review
+evaluator. A scoped item receives passing credit only from witnessed PASS
+sources that cover its parts. A dissent for a different item is not a
+passing source.

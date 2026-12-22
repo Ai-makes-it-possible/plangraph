@@ -1,0 +1,17 @@
+path	write	budget	entry points	new or changed
+ui/src/data/plan.ts	write	+40 lines	E1	changed
+ui/src/model/questions.ts	write	+120 lines	E2	new
+ui/src/model/questions.test.ts	write	+180 lines	T1	new
+ui/src/pages/QuestionsPage.tsx	write	+320 lines	E3 to E9	new
+ui/src/lib/route.ts	write	+15 lines	E3	changed
+ui/src/lib/route.test.ts	write	+15 lines	E3	changed
+ui/src/App.tsx	write	+15 lines	E3	changed
+ui/src/shell/Shell.tsx	write	+15 lines	E3	changed
+ui/tests/questions.spec.ts	write	+320 lines	T2 T3	new
+ui/tests/support/fixtures.ts	write	+60 lines	T2	changed
+docs/specs/PG-ANSWER-UI.md	read	-	context	-
+docs/specs/PG-PROJECT-PRIORITY.md	read	-	context	-
+ui/src/data/owner.ts	read	-	context	-
+ui/src/model/details.ts	read	-	context	-
+ui/src/pages/ItemDetails.tsx	read	-	context	-
+src/plangraph/web/page_qa.js	read	-	context	-

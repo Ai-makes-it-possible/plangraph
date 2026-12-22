@@ -57,6 +57,7 @@ See [MiMo seats](operations/spawner-mimo-seats.md) for seat timeout retries and 
 A review card with an empty diff fails once with `empty_diff` before any leg.
 
 ### Writer result finalization
+Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks).
 Terminal saves dispatch review verdicts to the keeper:
 - `verdict.json` audits outcomes; `verdict.delivered` stops replay.
 - Invalid evidence, missing keys, unwitnessed families and unparseable verdicts skip.
@@ -66,9 +67,7 @@ Terminal saves dispatch review verdicts to the keeper:
 - Delivery markers stop retries even when the completion field is absent.
 Spawn records take `item_key` (or the legacy `item` alias) from the card, falling back to `PLANGRAPH_SPAWN_ITEM` only when neither card field supplies a value. Python and `pg-spawnd` require an ASCII `project:ID` key (at most 200 characters total and 180 in the ID); invalid explicit values stay null with a warning rather than falling through to another identity. Prompt mentions never supply an item key. Review/judge records without a key retain a `seat_item_missing` warning event. Main's verdict outbox above is the only automatic posting path; record-derived posting refuses a `--key` that differs from a recorded `item_key`, including null. At launch, item seats record the keeper's epoch, review round, head, and seat run in `request.verdict_binding`. Legacy records without a proven binding remain discoverable for routing recovery. A batch card's `item_keys` (valid keys, at most 50) are stored on the record and shown in local and remote `ps` rows. A landed part's seat is started with `plangraph review --head PART_HEAD --item KEY --item KEY`: the launcher refuses a malformed or oversized list before any route or spawn, deduplicates it in input order, and gives every route and split-seat card the first key as `item`, the whole list as `item_keys` and the resolved head as `diff_ref.head`; the merge close reader then counts that one run for every listed key at that exact head.
 
-At every risk tier, one reviewer family outside every writer family can approve the
-exact head. An explicit `required_review_pair: true` card requires two independent
-families. The allocator assigns each spare family to one seat when booking a group.
+At every risk tier, one reviewer family outside every writer family can approve the exact head. An explicit `required_review_pair: true` card requires two independent families. The allocator assigns each spare family to one seat when booking a group.
 
 A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)).
 The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check. Standalone native preflight uses the mount settings carried by its request when it has no launcher pin.
@@ -299,19 +298,7 @@ Slice 1 cancellation with survivors ends the run as `failed` with reason `kill_i
 audited through `routing.hand_picked` to `spawn-overrides.jsonl`. A pinned plan keeps the route's other eligible legs behind the pin, in route order and without the route's excluded families (`liveness.pin_fallthrough`), and carries the route's `agy_quota_states`; a pinned leg that ends on a harness limit or another unavailable reason falls through to them like a routed leg (a provider stop too); an ordinary failure, a review crash or a missing verdict included, ends the run on the pin (`exit_outcome.dead_leg`). Admission skips a pinned leg whose leg state is limited or down (a real 429 or harness limit inside its reset window outranks a later provider-probe pass): the run records a `skipped` attempt and plan skip for the pin and starts on the route's first leg, and the spawn is refused when the route has no other leg. `--leg-only` (or `--no-fallthrough`, MCP `no_fallthrough`) keeps the strict single-leg plan and refuses a dead pin; `--leg-only` without `--leg` or `--model` is refused.
 The Mimo path fence still applies to overrides. Review seats: [spawner-seats.md](spawner-seats.md) (D-3198); split-review spares: [spawner-seats.md](spawner-seats.md#split-review-spares).
 
-CLI `probe --leg ID | --all-writers | --all-reviewers` and `plangraph_agent_probe`
-report [leg liveness](spawner-leg-state.md). The scheduled
-`pg-spawnd review-probe --state PATH` command runs the existing reviewer sweep
-and preserves stdout and the exit code. At exit it redacts the complete diagnostic stream before writing it to the journal. It raises an alarm after
-four consecutive complete sweeps with no serving leg, or when every recorded
-launch in a nonempty 24-hour window was refused. Provider limits and host
-admission failures count as refusals. Previews and queued records are excluded. An unusable sweep leaves both alarms and
-the sweep count unchanged. An empty launch window leaves the launch alarm
-unchanged. The state directory holds one active record per cause under
-`alerts/` and queues each newly active cause for routing in `watchdog/outbox/`.
-Recovery clears that cause and permits a later incident to raise a new alert.
-The existing manage-key check runs before
-the sweep. Codex writer probes use a disposable writable checkout.
+CLI `probe --leg ID | --all-writers | --all-reviewers` and `plangraph_agent_probe` report [leg liveness](spawner-leg-state.md). The scheduled `pg-spawnd review-probe --state PATH` command runs the existing reviewer sweep and preserves stdout and the exit code. At exit it redacts the complete diagnostic stream before writing it to the journal. It raises an alarm after four consecutive complete sweeps with no serving leg, or when every recorded launch in a nonempty 24-hour window was refused. Provider limits and host admission failures count as refusals. Previews and queued records are excluded. An unusable sweep leaves both alarms and the sweep count unchanged. An empty launch window leaves the launch alarm unchanged. The state directory holds one active record per cause under `alerts/` and queues each newly active cause for routing in `watchdog/outbox/`. Recovery clears that cause and permits a later incident to raise a new alert. The existing manage-key check runs before the sweep. Codex writer probes use a disposable writable checkout.
 
 Review manifests bind a base and head to ordered file and hunk scopes. The
 `review_parts` policy defaults to 400 changed lines, 12 files, 256 KiB of patch
@@ -323,7 +310,7 @@ also refuses an oversized patch line and names the file. Inline prompts obey
 the request limit after applying the card's paths, escaping the patch and
 adding context.
 Eligible repository-tool reviews with no split request read their pinned checkout. An inline
-attachment uses the request cap of the prepared launch.
+attachment uses the request cap of the prepared launch. See [split-review item credit](operations/spawner-run-queries.md#split-review-item-credit).
 
 Split review requests use the running spawner's seat admission. Reviewers read
 their assigned patch from an ignored file in the review checkout. The spawner
@@ -603,7 +590,7 @@ an interpreter; CRLF checkouts cannot break the doctor's deadline-limit checks.
 
 OOM wrapper lines are recognized by their known event shape, including `wrapper:` prefixes and extra metadata. The known event is retained in `events`; extra metadata is redacted into an `oom_telemetry_detail` event. Unknown or diagnostic-bearing envelopes remain in stderr. These untrusted telemetry events confer no provider identity or authorization. OpenCode structured `type=error` messages survive display-text decoding and supply attempt diagnostics. When all legs fail, the run reason selects the last real attempt before accumulated errors or stderr. The three Dell incident captures are replayed by `tests/test_spawner_oom_reason.py` using `tests/fixtures/spawner_dell_oom.json`. Failure classification also uses the route harness for jobs without command metadata and filters progress from a stored final-attempt reason.
 
-See [admission contracts](operations/spawner-admission-contracts.md) for split admission and cleanup details.
+See [admission contracts](operations/spawner-admission-contracts.md) for split admission and cleanup details, and [writer batch admission](operations/spawner-admission-contracts.md#writer-batch-admission) for roster validation.
 
 Quota polling considers only the newest request of a session, including a 429 without text. Timestamp-less pool observations keep their first-seen hold until recovery; database reads select the latest row per window. Gateway session tags retain the full per-launch UUID to avoid truncated-ID collisions across retries or parallel runs; see the [witness-share alert](spawner-reliability.md#witnessed-share-alerts).
 
@@ -662,26 +649,8 @@ Review hard walls default to 25 minutes and implement/fix to 90 minutes; progres
 
 Every emitted context pack includes this rule within its size cap: new code is Rust with Rust tests; no new Python or shell file; an allowlist line needs an operator D-id. The planner brief template carries the same rule (D-5912).
 
-Under D-7461, the admitted native review order starts with Claude Sonnet 5.6 high
-through the direct `claude` subscription, then GPT-6.2 Sol medium through `codex`.
-Claude-written heads exclude Claude; GPT-written heads exclude GPT. Mixed heads
-exclude all their writer families. The Claude quota interlock still applies to
-non-review roles. Argon leaves the native review order. Liveness, context size,
-repository tools and explicit witness requirements still control admission.
-The Rust `agy-cli` and `claude-cli` selectors use admitted CLI legs. A queued
-selector that loses its eligible leg hands off to the fallback chain.
-Waiting parents read the final seat group receipt before reporting its seats.
-Writer aliases share `review.family.writer_key` across routing and admission.
-The spawner passes known writer exclusions in its review headers and fails closed
-when a required writer identity is unavailable. The run record identifies its
-harness, harness version, host and any fallback used.
-Sonnet uses the direct Claude harness at high effort. For `plangraph review`,
-Sonnet receives the bound diff and runs with Read, Grep and Glob in a clean,
-detached checkout of the requested head. The caller can be dirty or on another
-commit. This file-only review needs no fast-checks stamp and cannot run a build
-or test. A card that requests `expected_test` uses the stamped checkout and
-test-evidence path. Other test-enabled CLI reviews retain their stamp, sandbox
-and `TESTS:` report requirements. Rust binds the review verdict and findings to the checked head. Agy keeps the selected model as request metadata and reports the served model as unwitnessed when authenticated telemetry is unavailable. Claude must report a single Sonnet model for CLI-reported provenance. Repository HEAD and tracked cleanliness are rechecked at completion. Failed/quota streams never count. When tests share a Cargo target across worktrees, verify that `CARGO_BIN_EXE_pg-spawnd` belongs to the intended revision: a stale main executable can reject branch-only CLI kinds or misinterpret checkout diff_ref. A controlled main/branch comparison reproduced stale executable and unit-test inventory reuse. Use the inherited host shared Cargo target; private diagnostic targets are forbidden. See [disk admission and cleanup](operations/spawner-disk-admission.md) for leases and target limits. The Unix keeper integration uses production modules with stdlib setup; its direct Python inputs in `tools/ci_select.py` select Rust CI. The writer-family regression imports the checkout's table through the Rust test helper. Record/provenance assertions also run on Windows. Initial launch and quota fallthrough share Rust review preparation: select transport before interpreting diff_ref. CLI checkout refs avoid the inline SHA validator; inline-only legs retain strict validation. Each native CLI retry checks the same pinned HEAD and reapplies the original tool and stamp requirements. Keeper counts the final serving attempt after quota refusals, preserving cli_reported trust for Sonnet. Native CLI reviews use card.cwd or legacy diff_ref.repo, then the daemon checkout if neither is supplied. Symbolic diff heads resolve there and must equal its stamped HEAD. Rust paired fallback follows the [required review seat chain](routing.md#required-review-seat-chain).
+Under D-7461, the admitted native review order starts with Claude Sonnet 5.6 high through the direct `claude` subscription, then GPT-6.2 Sol medium through `codex`. Claude-written heads exclude Claude; GPT-written heads exclude GPT. Mixed heads exclude all their writer families. The Claude quota interlock still applies to non-review roles. Argon leaves the native review order. Liveness, context size, repository tools and explicit witness requirements still control admission. The Rust `agy-cli` and `claude-cli` selectors use admitted CLI legs. A queued selector that loses its eligible leg hands off to the fallback chain. Waiting parents read the final seat group receipt before reporting its seats. Writer aliases share `review.family.writer_key` across routing and admission. The spawner passes known writer exclusions in its review headers and fails closed when a required writer identity is unavailable. The run record identifies its harness, harness version, host and any fallback used.
+Sonnet uses the direct Claude harness at high effort. For `plangraph review`, Sonnet receives the bound diff and runs with Read, Grep and Glob in a clean, detached checkout of the requested head. The caller can be dirty or on another commit. This file-only review needs no fast-checks stamp and cannot run a build or test. A card that requests `expected_test` uses the stamped checkout and test-evidence path. Other test-enabled CLI reviews retain their stamp, sandbox and `TESTS:` report requirements. Rust binds the review verdict and findings to the checked head. Agy keeps the selected model as request metadata and reports the served model as unwitnessed when authenticated telemetry is unavailable. Claude must report a single Sonnet model for CLI-reported provenance. Repository HEAD and tracked cleanliness are rechecked at completion. Failed/quota streams never count. When tests share a Cargo target across worktrees, verify that `CARGO_BIN_EXE_pg-spawnd` belongs to the intended revision: a stale main executable can reject branch-only CLI kinds or misinterpret checkout diff_ref. A controlled main/branch comparison reproduced stale executable and unit-test inventory reuse. Use the inherited host shared Cargo target; private diagnostic targets are forbidden. See [disk admission and cleanup](operations/spawner-disk-admission.md) for leases and target limits. The Unix keeper integration uses production modules with stdlib setup; its direct Python inputs in `tools/ci_select.py` select Rust CI. The writer-family regression imports the checkout's table through the Rust test helper. Record/provenance assertions also run on Windows. Initial launch and quota fallthrough share Rust review preparation: select transport before interpreting diff_ref. CLI checkout refs avoid the inline SHA validator; inline-only legs retain strict validation. Each native CLI retry checks the same pinned HEAD and reapplies the original tool and stamp requirements. Keeper counts the final serving attempt after quota refusals, preserving cli_reported trust for Sonnet. Native CLI reviews use card.cwd or legacy diff_ref.repo, then the daemon checkout if neither is supplied. Symbolic diff heads resolve there and must equal its stamped HEAD. Rust paired fallback follows the [required review seat chain](routing.md#required-review-seat-chain).
 
 A review card can request pre-launch Rust test evidence with `expected_test` containing `package`, `binary_id` and `test_name`. Admission requires the normal green stamp and verifies the clean isolated checkout at the review head before and after nextest. It checks the inventory for one runnable exact match and verifies one passing case in a report written for this attempt. The run record stores the head, tuple, count and timings in `review_check_receipt`. Retry uses the original tuple and head with a fresh report. A dry run validates the tuple without running nextest.
 

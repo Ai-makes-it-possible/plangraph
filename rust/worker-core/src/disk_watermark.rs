@@ -242,7 +242,7 @@ pub(crate) fn record_sampled<'a>(
     Ok(events)
 }
 
-/// Sample configured hygiene roots and add new crossings to the report.
+/// Report watermark crossings only for filesystems included in this hygiene pass.
 pub fn record_configured(
     state: &Path,
     worktrees: impl IntoIterator<Item = PathBuf>,
@@ -252,7 +252,10 @@ pub fn record_configured(
     room: impl Fn() -> bool,
 ) {
     let roots = configured_paths(worktrees, shared, scratch);
-    let paths = roots.iter().map(PathBuf::as_path);
+    let paths = roots.iter().map(PathBuf::as_path).filter(|path| {
+        path.metadata()
+            .is_ok_and(|meta| report.devices.contains_key(&meta.dev()))
+    });
     match record_crossings(state, paths, &room, &report.kept) {
         Ok(events) => {
             report.summary.alarm |= !events.is_empty();

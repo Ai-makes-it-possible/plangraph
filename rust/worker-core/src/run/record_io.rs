@@ -156,6 +156,28 @@ pub fn read_retry(path: &Path) -> io::Result<String> {
     )
 }
 
+/// Read an owner record from one regular descriptor, with a strict byte limit.
+#[cfg(target_os = "linux")]
+pub(crate) fn read_bounded_regular(path: &Path, limit: usize) -> io::Result<String> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > limit as u64 {
+        return Err(io::Error::other(
+            "not a regular record within its size limit",
+        ));
+    }
+    let mut text = String::new();
+    file.take(limit as u64 + 1).read_to_string(&mut text)?;
+    if text.len() > limit {
+        return Err(io::Error::other("record exceeds its size limit"));
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

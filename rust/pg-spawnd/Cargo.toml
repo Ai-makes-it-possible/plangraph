@@ -12,6 +12,7 @@ host-binaries = ["pg-spawnd", "plangraph-spawn"]
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tempfile = "3"
 pg-worker-core = { path = "../worker-core" }
@@ -60,7 +61,6 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-base64 = "0.22"
 fancy-regex = "0.16"
 
 [[test]]

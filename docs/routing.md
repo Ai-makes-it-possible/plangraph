@@ -545,3 +545,15 @@ The shared review supervisor records quota and silence separately. The router
 can fall back after a quota refusal and suppresses a leg for 24 hours after three
 consecutive terminal reviews without a verdict when another eligible leg remains.
 The supervisor also handles [review attempt Cargo cleanup](operations/spawner-disk-admission.md#review-attempt-cargo-cleanup) before routing to an alternate.
+
+### Checked run references in GO rows
+
+A seat's `review_file` can be `run:<run-id>@<project:item>` when the GO writer
+has an inherited checked-result channel. For a split seat append
+`/<manifest-digest>/<part-index>`. The GO command checks the returned item and
+part head, split binding when present, and witnessed reviewer family before
+evaluating the same review text. This input needs no caller-local review file.
+
+Only a verified broker result can use the checked verdict format in a GO
+row. The evidence reader confirms the serving family against the required
+seat and resolves aliases through the Keeper family table.

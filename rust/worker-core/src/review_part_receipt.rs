@@ -1,5 +1,5 @@
 use super::{validate_review_join, PartVote, ReviewManifest, SeatVerdict};
-use crate::review_split::{self, ReviewPart};
+use crate::review_split::{self, ReviewPart, CODEX_REVIEW_MODEL};
 use crate::review_text::{classify_answer, completed_seat_verdict, record_answer, AnswerDecision};
 use serde::Deserialize;
 use serde_json::Value;
@@ -17,6 +17,8 @@ pub fn compact_receipt(group: &Value) -> Value {
         let mut compact = serde_json::json!({
             "run_id": seat["run_id"], "head_sha": seat["head_sha"], "host":seat["host"],
             "role": seat["role"], "status":seat["status"], "exit_code":seat["exit_code"],
+            "generation":seat["generation"], "checked_review_repository":seat["checked_review_repository"],
+            "checked_review_result":seat["checked_review_result"],
             "verdict": seat["verdict"],
             "review_group":seat["review_group"], "chosen_leg":seat["chosen_leg"],
             "served_family":seat["served_family"], "served_model":seat["served_model"],
@@ -45,7 +47,15 @@ pub fn compact_receipt(group: &Value) -> Value {
         "receipt_run_id":group["receipt_run_id"], "seats":seats, "reused":group["reused"],
         "reuse_manifest":group["reuse_manifest"],
     });
-    for field in ["status", "passed", "reason", "verdict", "spare_refusals"] {
+    for field in [
+        "status",
+        "passed",
+        "reason",
+        "verdict",
+        "spare_refusals",
+        "part_credit_history",
+        "part_credit_gap",
+    ] {
         if let Some(value) = group.get(field) {
             receipt[field] = value.clone();
         }
@@ -112,6 +122,38 @@ fn receipt_path(state: &std::path::Path, head: &str) -> Result<std::path::PathBu
     Ok(state
         .join("review-parts")
         .join(format!("joined-{head}.json")))
+}
+
+/// Verify the session proof travels with the same job, final attempt and scope.
+pub(super) fn codex_session_witnessed(record: &Value) -> bool {
+    let proof = &record["codex_session_witness"];
+    let Some(attempts) = record["attempts"].as_array() else {
+        return false;
+    };
+    let Some(attempt) = attempts.last() else {
+        return false;
+    };
+    record["chosen_leg"]["harness"] == "codex"
+        && record["witness_kind"] == "codex_session"
+        && record["served_model"] == CODEX_REVIEW_MODEL
+        && record["served_model_mismatch"] != true
+        && record["served_family"] == "openai"
+        && proof["model"] == CODEX_REVIEW_MODEL
+        && proof["session"]
+            .as_str()
+            .is_some_and(|session| !session.is_empty())
+        && proof["job_id"].is_string()
+        && proof["job_id"] == record["job_id"]
+        && proof["head"].is_string()
+        && proof["head"] == record["head_sha"]
+        && proof["card_hash"].is_string()
+        && proof["card_hash"] == record["card_hash"]
+        && proof["scope"].is_object()
+        && proof["scope"] == record["review_group"]
+        && proof["attempt"] == attempts.len()
+        && attempt["status"] == "completed"
+        && attempt["leg"] == record["chosen_leg"]
+        && attempt["codex_session_witness"] == *proof
 }
 
 /// Decode shared provenance or a legacy per-seat manifest and compute its digest.
@@ -208,7 +250,7 @@ pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Va
 }
 
 /// Reuse only full patch evidence whose paths, bytes, criteria, and dependencies still match.
-fn reusable(
+pub fn reusable(
     old_manifest: &ReviewManifest,
     old: &ReviewPart,
     new_manifest: &ReviewManifest,
@@ -223,4 +265,26 @@ fn reusable(
         && old.digest == new.digest
         && !new.dependency_digest.is_empty()
         && old.dependency_digest == new.dependency_digest
+}
+
+#[cfg(test)]
+mod checked_history_tests {
+    use super::*;
+
+    /// Keep scoped result identifiers and the durable history locator in compact projections.
+    #[test]
+    fn compact_checked_history_keeps_generation_and_scope() {
+        let reference =
+            serde_json::json!({"version":1,"attempt":1,"artifact_digest":"a".repeat(64)});
+        let history = serde_json::json!({"version":1,"locator":"full.json"});
+        let gap = serde_json::json!({"kind":"item_review_unresolved","items":["demo:ONE"]});
+        let group = serde_json::json!({"seats":[{"generation":9,"checked_review_repository":"demo",
+            "checked_review_result":reference}],"part_credit_history":history,"part_credit_gap":gap});
+        let compact = compact_receipt(&group);
+        assert_eq!(compact["seats"][0]["generation"], 9);
+        assert_eq!(compact["seats"][0]["checked_review_repository"], "demo");
+        assert_eq!(compact["seats"][0]["checked_review_result"], reference);
+        assert_eq!(compact["part_credit_history"], history);
+        assert_eq!(compact["part_credit_gap"], gap);
+    }
 }

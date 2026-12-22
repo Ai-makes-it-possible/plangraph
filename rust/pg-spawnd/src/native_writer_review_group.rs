@@ -238,9 +238,9 @@ pub(crate) fn verdict(
         {
             return Err("review seat belongs to a different group".into());
         }
-        let served = seat["served_family"].as_str().filter(|name| {
-            !name.trim().is_empty() && !name.trim().eq_ignore_ascii_case("unwitnessed")
-        });
+        let served = seat["served_family"]
+            .as_str()
+            .filter(|name| pg_worker_core::review_text::known_identity(name));
         let served = served
             .map(|name| {
                 canonical
@@ -252,7 +252,7 @@ pub(crate) fn verdict(
         let served_model = seat["served_model"]
             .as_str()
             .and_then(|name| canonical.get(name))
-            .filter(|family| !family.is_empty() && family.as_str() != "unwitnessed");
+            .filter(|family| pg_worker_core::review_text::known_identity(family));
         if served.is_some_and(|served| writers.contains(served)) {
             return Err("review seat served family is a writer family".into());
         }

@@ -12,6 +12,7 @@ mod keeper_restart;
 mod port_commands;
 
 fn main() {
+    pg_worker_core::review_split::take_result_handle();
     std::process::exit(run());
 }
 /// Dispatch the installed CLI and return the selected command's exit status.
@@ -143,7 +144,7 @@ fn run() -> i32 {
     }
     if args.first().map(String::as_str) == Some("host-sync") {
         let rest: Vec<std::ffi::OsString> = std::env::args_os().skip(2).collect();
-        if plangraph_cli::host_sync::is_rollout_preview(&rest) {
+        if plangraph_cli::host_sync::bypass_rollout_command_log(&rest) {
             return plangraph_cli::host_sync::run_cli(&rest);
         }
         return plangraph_cli::site::observe_command("host-sync", || {

@@ -11,6 +11,8 @@ const VERDICT_REMINDER: &str = "Finish with the verdict required by the review b
 pub const DEFAULT_DIFF_CAP: usize = 262_144;
 pub const CODEX_REVIEW_LEG: &str = "gpt-6.2-sol-medium";
 pub const CODEX_REVIEW_MODEL: &str = "gpt-6.2-sol";
+pub const MAX_PART_FINDINGS: usize = 256;
+pub const MAX_PART_FINDING_DESCRIPTION: usize = 8192;
 
 /// Identify the direct Codex Sol review leg.
 pub fn native_sol_review(leg: &Value) -> bool {
@@ -170,19 +172,20 @@ pub fn group_banner(index: usize, total: usize, paths: &[String]) -> String {
 #[path = "review_part_acceptance.rs"]
 mod part_acceptance;
 pub use part_acceptance::{
-    compact_receipt, evaluate_review_join, joined_part_verdict, publish_review_join,
-    read_review_history, read_review_join, required_review_leg, reusable_part_receipts,
-    review_seat_count, save_review_history, sonnet_model_matches, validate_review_join,
-    validate_review_join_with_families, PartVote, ReviewJoin, DIRECT_SONNET_MODEL, REQUIRED_LEGS,
-    REQUIRED_PART_FAMILIES, REQUIRED_SEATS,
+    compact_receipt, compatible_reused_part, evaluate_review_join, joined_part_verdict,
+    publish_review_join, read_review_history, read_review_join, required_review_leg,
+    reusable_part_receipts, review_seat_count, save_review_history, sonnet_model_matches,
+    validate_review_join, validate_review_join_with_families, PartVote, ReviewJoin,
+    DIRECT_SONNET_MODEL, REQUIRED_LEGS, REQUIRED_PART_FAMILIES, REQUIRED_SEATS,
 };
 
 #[path = "review_part_client.rs"]
 mod part_client;
 pub use part_client::{
-    configured_review_parts, dispatch_prelaunch, dispatch_review_parts,
+    checked_review, configured_review_parts, dispatch_prelaunch, dispatch_review_parts,
     dispatch_review_parts_typed, dispatch_review_seats, needs_review_parts, preview_limits,
-    supervisor_review_route, ReviewPartsError,
+    supervisor_review_route, take_result_handle, ReviewOwnership, ReviewPartsError,
+    ReviewPathOwnership,
 };
 
 #[path = "review_part_integration.rs"]
@@ -193,10 +196,12 @@ pub use integration::add_integration_parts;
 mod git_plan;
 #[path = "review_part_plan.rs"]
 mod part_plan;
-pub use git_plan::measure_review_patches;
+pub use git_plan::{measure_review_patches, measure_review_patches_and_ownership};
+#[cfg(unix)]
+pub use part_client::has_result_handle;
 pub use part_plan::{
-    digest, plan_review_parts, MeasuredPatch, ReviewHunk, ReviewLimits, ReviewManifest, ReviewPart,
-    ReviewPlan,
+    digest, part_delivery_id, plan_review_parts, MeasuredPatch, ReviewHunk, ReviewLimits,
+    ReviewManifest, ReviewPart, ReviewPlan, ReviewReaderEdge,
 };
 
 #[cfg(test)]
@@ -407,13 +412,17 @@ pub fn parse_test_gaming_text(text: &str) -> TestGaming {
 /// Extract the trimmed value of the last unquoted, unfenced `HEAD:` line, if present.
 pub fn parse_head_line_text(text: &str) -> Option<String> {
     let tail = last_unquoted_key_tail(text, &["HEAD"])?;
-    let token = tail
-        .trim()
+    let token = normalize_head_tail(&tail)
         .trim_end_matches(['*', '_', '`', '.', ',', ';'])
         .split_whitespace()
         .next()
         .unwrap_or("");
     (!token.is_empty()).then(|| token.to_owned())
+}
+
+/// Remove surrounding Markdown wrappers from a HEAD field value.
+pub fn normalize_head_tail(tail: &str) -> &str {
+    tail.trim().trim_matches(['*', '_', '`']).trim()
 }
 
 pub use crate::review_text::extract_review_text_from_live_log;

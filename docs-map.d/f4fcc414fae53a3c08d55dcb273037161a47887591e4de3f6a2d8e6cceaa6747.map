@@ -1,1 +1,1 @@
-rust/worker-core/src/cleanup_policy.rs -> docs/host-tools.md
+rust/worker-core/src/cleanup_policy.rs -> docs/host-tools.md, docs/operations/worker-disks.md

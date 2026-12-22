@@ -714,6 +714,18 @@ pub(super) fn scoped_review_record_verdict(
     paths: &[String],
     expected_leg: Option<&str>,
 ) -> Result<Value, String> {
+    let text = review_run_text(state, record)?;
+    scoped_review_answer_verdict(record, text, head, paths, expected_leg)
+}
+
+/// Apply the native verdict checks to the answer already verified for this evaluation.
+pub(super) fn scoped_review_answer_verdict(
+    record: &Value,
+    mut text: String,
+    head: &str,
+    paths: &[String],
+    expected_leg: Option<&str>,
+) -> Result<Value, String> {
     if record["head_sha"] != head || !record["host"].as_str().is_some_and(|host| !host.is_empty()) {
         return Err("review worker returned no exact-head receipt with host".into());
     }
@@ -723,7 +735,6 @@ pub(super) fn scoped_review_record_verdict(
             return Err(format!("review leg differs from requested leg {leg}"));
         }
     }
-    let mut text = review_run_text(state, record)?;
     if crate::review_test_evidence::tests_line(&text).is_none_or(str::is_empty) {
         text.insert_str(0, "TESTS: none: reviewer supplied no test result\n");
     }
@@ -788,10 +799,14 @@ pub(super) fn printed_record(stdout: &str) -> Option<Value> {
         })
         .filter(|record| record["run_id"].is_string() || record["seat_group"].is_string())
 }
-/// Read the rendered group answer, the live log, or the record's saved output.
+/// Verify registered review answers before applying the native decision checks.
 pub(crate) fn review_run_text(state: &Path, record: &Value) -> Result<String, String> {
     if let Some(error) = record["review_binding_error"].as_str() {
         return Err(error.to_owned());
+    }
+    if crate::checked_run_result::requires_checked(record) {
+        return crate::result_owner::review_answer(state, record)
+            .map(|answer| crate::review_artifacts::with_sandbox_test_status(record, answer));
     }
     if let Some(tail) = record["rendered_review_answer"].as_str().or_else(|| {
         (record["overflow_remote"] == true)

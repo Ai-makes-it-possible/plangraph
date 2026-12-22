@@ -1,4 +1,65 @@
 use super::*;
+use support::{idle_writer_target, successful_report};
+/// Reclaim an idle slot under an isolated shared-cache cap.
+#[test]
+fn disk_hygiene_cli_trims_over_cap_idle_pool_slots_beside_the_shared_target() {
+    let (tmp, repo, root) = fixture();
+    let primary = tmp.path().join("cache/cargo-target");
+    let slot = tmp.path().join("cache/cargo-target-pool/slot-1");
+    fs::create_dir_all(slot.join("debug")).unwrap();
+    fs::write(slot.join("debug/blob"), vec![0u8; 16384]).unwrap();
+    fs::write(slot.join(".rustc_info.json"), r#"{"rustc_fingerprint":0}"#).unwrap();
+    fs::write(slot.join("debug/.cargo-lock"), "").unwrap();
+    let old = SystemTime::now() - Duration::from_secs(25 * 3600);
+    for entry in ["debug/blob", "debug/.cargo-lock", "debug"] {
+        fs::File::open(slot.join(entry))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    fs::create_dir_all(&primary).unwrap();
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let state = tmp.path().join("state");
+    fs::create_dir_all(&state).unwrap();
+    fs::create_dir_all(tmp.path().join("home")).unwrap();
+    fs::create_dir_all(tmp.path().join("tmp-sweep")).unwrap();
+    let reader = tmp.path().join("process-cwds");
+    pg_worker_core::executable_test_support::write_executable(
+        &reader,
+        "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
+    );
+    let mut command = hygiene_command(&tmp.path().join("home"));
+    release_fixture(&mut command, &state);
+    let output = support::capture(
+        command
+            .args(["--apply", "--shared-target-cap-bytes", "2048", "--repo"])
+            .arg(&repo)
+            .arg("--root")
+            .arg(&root)
+            .arg("--pins")
+            .arg(&pins)
+            .arg("--tmp-root")
+            .arg(tmp.path().join("tmp-sweep"))
+            .arg("--state")
+            .arg(&state)
+            .env("PG_PROCESS_CWD_READER", &reader)
+            .env("PG_PROCESS_INVENTORY", "reader")
+            .env("PLANGRAPH_CARGO_TARGET_DIR", &primary),
+    );
+    let row: serde_json::Value =
+        serde_json::from_slice(&fs::read(state.join("disk-hygiene.json")).unwrap()).unwrap();
+    assert!(output.status.success(), "{row}");
+    assert!(
+        !slot.join("debug/blob").exists(),
+        "idle over-cap slot must be trimmed: {row}"
+    );
+    assert!(row["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a.as_str().is_some_and(|a| a.contains("pool_"))));
+}
 
 /// Even a fixture configured to apply must clear inherited site roots.
 #[test]
@@ -15,6 +76,7 @@ fn hygiene_fixtures_clear_site_roots() {
         ("PG_DISK_FLOOR_GIB", "invalid"),
         ("PG_DISK_HOLD_GIB", "invalid"),
         ("PG_DISK_RESUME_GIB", "invalid"),
+        ("PLANGRAPH_WORK_COPY_DSN", "dbname=fixture invalid-key=1"),
     ];
     let Some(site) = std::env::var_os(SITE).map(PathBuf::from) else {
         let (tmp, repo, _) = fixture();
@@ -25,7 +87,13 @@ fn hygiene_fixtures_clear_site_roots() {
         let mut child = Command::new(std::env::current_exe().unwrap());
         child
             .args(["--exact", TEST, "--nocapture"])
-            .env(SITE, &site);
+            .env(SITE, &site)
+            .env("XDG_RUNTIME_DIR", site.join("runtime"))
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}", site.join("runtime/bus").display()),
+            )
+            .env("HOST_LINK_ID", "fixture-parent");
         for (name, value) in settings {
             child.env(name, site.join(value));
         }
@@ -52,8 +120,26 @@ fn hygiene_fixtures_clear_site_roots() {
     let row = successful_report(&output);
     assert!(!target.exists(), "{row:#}");
     assert!(!row.to_string().contains(site.to_str().unwrap()), "{row:#}");
+    assert!(!row.to_string().contains("work-copy"), "{row:#}");
 
-    let command = hygiene_command();
+    let command = hygiene_command(tmp.path());
+    let fixture_env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+    for (key, expected) in [
+        (
+            "XDG_RUNTIME_DIR",
+            tmp.path().join("runtime").into_os_string(),
+        ),
+        (
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", tmp.path().join("runtime/bus").display()).into(),
+        ),
+        ("HOST_LINK_ID", "fixture".into()),
+    ] {
+        assert_eq!(
+            fixture_env[std::ffi::OsStr::new(key)],
+            Some(expected.as_os_str())
+        );
+    }
     for (key, value) in settings {
         assert_eq!(
             std::env::var_os(key).map(PathBuf::from),
@@ -66,38 +152,6 @@ fn hygiene_fixtures_clear_site_roots() {
             "{key}"
         );
     }
-}
-
-fn successful_report(output: &std::process::Output) -> serde_json::Value {
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let row: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(row.get("error"), Some(&serde_json::Value::Null), "{row:#}");
-    row
-}
-
-fn idle_writer_target(repo: &Path, clone: &Path) -> PathBuf {
-    git(
-        repo,
-        &[
-            "clone",
-            "-q",
-            repo.to_str().unwrap(),
-            clone.to_str().unwrap(),
-        ],
-    );
-    let target = aged_rust_target(clone, 8192);
-    let tag = target.join("CACHEDIR.TAG");
-    fs::write(&tag, "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
-    let old = SystemTime::now() - Duration::from_secs(3600);
-    for path in [&tag, &target] {
-        fs::File::open(path).unwrap().set_modified(old).unwrap();
-    }
-    target
 }
 
 /// An optional pressure ledger must never disable the disk cleanup pass.
@@ -137,7 +191,7 @@ fn unusable_pressure_floors_do_not_disable_hygiene() {
                 fs::create_dir(&ledger).unwrap();
             }
         }
-        let output = command.output().unwrap();
+        let output = support::capture(&mut command);
         let row = successful_report(&output);
         assert!(!target.exists(), "{condition}: {row:#}");
         assert!(
@@ -191,10 +245,10 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
         &format!("#!/bin/sh\nprintf '%s\\n' '{references}'\n"),
     );
     let run = |mode| {
-        pressure_cli(tmp.path(), &repo, &roots, &reader, "state", mode)
-            .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers)
-            .output()
-            .unwrap()
+        support::capture(
+            pressure_cli(tmp.path(), &repo, &roots, &reader, "state", mode)
+                .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers),
+        )
     };
     let checkout = idle.parent().unwrap().parent().unwrap();
     let clean = || {
@@ -272,15 +326,15 @@ fn tmp_scratch_uses_family_age_and_keeps_unknown_entries() {
     fs::File::open(&leased).unwrap().set_modified(old).unwrap();
 
     let entries = [
-        ("pg-route-policy-fixture", 6 * 60 + 2, true, false),
-        ("memgraph-fixture", 6 * 60 + 2, false, false),
-        ("native-writer-e2e-fixture", 6 * 60 + 2, true, false),
-        ("alphafix-fixture", 6 * 60 + 2, true, false),
+        ("pg-route-policy-fixture", 24 * 60 + 2, true, false),
+        ("memgraph-fixture", 24 * 60 + 2, false, false),
+        ("native-writer-e2e-fixture", 24 * 60 + 2, true, false),
+        ("alphafix-fixture", 24 * 60 + 2, true, false),
         ("run-old", 24 * 60 + 2, true, false),
         ("tmp.old", 24 * 60 + 2, false, false),
         ("pg-affected-legacy", 25 * 60, true, true),
         ("run-recent", 24 * 60 - 2, true, true),
-        ("pg-recent", 6 * 60 - 2, true, true),
+        ("pg-recent", 24 * 60 - 2, true, true),
         ("unrelated", 30 * 60, true, true),
     ]
     .map(|(name, minutes, directory, remains)| {

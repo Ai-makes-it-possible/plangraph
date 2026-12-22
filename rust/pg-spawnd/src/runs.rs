@@ -331,6 +331,9 @@ impl Runs {
             .map(Value::Object)
             .collect();
         crate::records::annotate_item(&mut base, &args["card"], &mut events);
+        if role == "review" && !dry {
+            crate::checked_run_result::admit(&mut base, &args["card"], &pre_isolate_cwd);
+        }
         if plan["effort"].is_object() {
             base["attempt_capture"] = json!(1);
             if let Some(assigned) = plan["effort"]["lowered"].as_str() {

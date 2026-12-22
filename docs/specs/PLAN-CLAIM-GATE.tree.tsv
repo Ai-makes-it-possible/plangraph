@@ -1,0 +1,71 @@
+path	disposition	required	row IDs	label
+changelog.d/PLAN-CLAIM-GATE.md	write	yes	E1	new
+deploy/systemd/README.md	write	yes	E1	changed
+docs-map.d/<fragment>.map	write	yes	E1	new
+docs/KEEPER.md	write	yes	E1	changed
+docs/SPAWNER.md	write	yes	E2	changed
+docs/contract/keeper-contract-v1-routes.md	write	yes	E1	changed
+docs/keeper-delivery-evidence.md	write	yes	E1	changed
+docs/keeper-operations.md	write	yes	E1	changed
+docs/keeper-postgres.md	write	yes	E1 E7	changed
+docs/landing-train.md	write	yes	E1 E7	changed
+docs/native-codex-writer.md	write	yes	E3	changed
+docs/native-writer-progress-admission.md	write	yes	E2	changed
+docs/operations/spawner-writer-launch.md	write	yes	E5	changed
+docs/spec-tools.md	write	yes	E6	changed
+docs/writer-feeder.md	write	yes	E4	changed
+rust/pg-spawnd/src/errors.rs	write	yes	E2	changed
+rust/pg-spawnd/src/lane_admit.rs	write	yes	E2	changed
+rust/pg-spawnd/src/lane_keeper.rs	write	yes	E2	changed
+rust/pg-spawnd/src/native_batch_services.rs	write	yes	E3	changed
+rust/pg-spawnd/src/native_batch_steps.rs	write	yes	E3	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E3	changed
+rust/pg-spawnd/src/placement.rs	write	yes	E2	changed
+rust/pg-spawnd/src/session/external_run.rs	write	yes	E5	changed
+rust/pg-spawnd/src/session/lane_tests.rs	write	yes	E5 X6	changed file, changed check X6, new Rust test external_first_launch_cannot_bypass_spec_policy
+rust/pg-spawnd/tests/lane_admit/keeper.rs	write	yes	E2 X2	changed file, changed check X2, new Rust test first_launch_refuses_each_unready_batch_member
+rust/pg-spawnd/tests/native_writer.rs	write	yes	E3 X3	changed file, changed check X3, new Rust test fresh_native_writer_checks_spec_but_same_epoch_resume_continues
+rust/plangraph-cli/src/feeder/adapters.rs	write	yes	E4	changed
+rust/plangraph-cli/src/feeder/receipts.rs	write	yes	E4	changed
+rust/plangraph-cli/src/feeder/runtime.rs	write	yes	E4	changed
+rust/plangraph-cli/src/feeder/specs.rs	write	yes	E4	changed
+rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E4	changed ready-subset floor and return waiting keys to the pool
+rust/plangraph-cli/src/keeper_deploy.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/project_spec_gate.rs	write	yes	E1	new lane classifier and confirmation invalidation on changed spec blobs or missing paths
+rust/plangraph-cli/src/keeper_policy/project_spec_gate/store.rs	write	yes	E1 E7	new receipt identity slots and adjusted loss inputs
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs	write	yes	E1	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_restart.rs	write	yes	E1 E7	changed
+rust/plangraph-cli/src/land/keeper_schema.rs	write	yes	E1 E7	changed
+rust/plangraph-cli/src/plan_order_launch.rs	write	yes	E5	changed
+rust/plangraph-cli/src/spec/mod.rs	write	yes	E6	changed
+rust/plangraph-cli/src/spec/refresh.rs	write	yes	E6	new repair of stale legacy metadata with unchanged design receipt
+rust/plangraph-cli/src/spec/render.rs	write	yes	E6	changed
+rust/plangraph-cli/src/writer_launch.rs	write	yes	E5	changed hand launch uses ready-subset and refresh result
+rust/plangraph-cli/tests/feeder_specs.rs	write	yes	E4 X4	changed file, changed check X4, new Rust test feeder_preserves_spec_refusal_and_releases_unstarted_claims
+rust/plangraph-cli/tests/keeper_spec_claim_gate.rs	write	yes	E1 X1 E7 X8	new file, changed check X1, new Rust test define_and_claim_use_protected_current_spec, changed check X8, new Rust test ready_and_counts_report_spec_findings_without_revoking_leases
+rust/plangraph-cli/tests/spec_tools.rs	write	yes	E6 X7	changed file, changed check X7, new Rust test refresh_existing_spec_from_a_pinned_shallow_repo
+rust/plangraph-cli/tests/writer_launch.rs	write	yes	E5 X5	changed file, changed check X5, new Rust test hand_and_external_entry_go_through_writer_admission
+skills/plangraph-oversight/SKILL.md	write	yes	E7	changed adjusted stop-rule counts and five-key timing
+skills/spec-creation/SKILL.md	write	yes	E7	changed
+docs/specs/KEEPER-STATE-DEPLOYED.md	read	yes	E1	base context
+docs/specs/LE-ITEMS-ACCEPTED-AND-CLAIMED-WITHOUT-A-SPEC.md	read	yes	E1	base context
+docs/specs/SPEC-BATCH-REFUSES-KEY-WITH-A-SPEC-ON-MAIN-OR-IN-AN-OPEN-PR.md	read	yes	E6	proposed new-spec check, separate from existing-spec refresh
+rust/pg-spawnd/src/lane_launch.rs	read	yes	E1	base context
+rust/pg-spawnd/src/launch.rs	read	yes	E1	base context
+rust/pg-spawnd/src/native_writer.rs	read	yes	E1	base context
+rust/plangraph-cli/src/main.rs	read	yes	E1	base context
+rust/plangraph-cli/src/spec/rows.rs	read	yes	E1	base context
+rust/plangraph-cli/src/spec/start.rs	read	yes	E1	base context
+src/plangraph/keeper/api_routes.py	read	yes	E1	base context
+src/plangraph/keeper/config.py	read	yes	E1	base context
+src/plangraph/keeper/schema_pg.py	read	yes	E1	base context
+src/plangraph/keeper/store_context.py	read	yes	E1	base context
+src/plangraph/keeper/store_create.py	read	yes	E1	base context
+src/plangraph/keeper/store_read.py	read	yes	E1	base context
+src/plangraph/keeper/store_runs.py	read	yes	E1	base context
+src/plangraph/keeper/store_verbs.py	read	yes	E1	base context
+src/plangraph/planner/worker_claim.py	read	yes	E1	base context
+src/plangraph/spawner/overflow.py	read	yes	E1	base context

@@ -62,6 +62,22 @@ fn id(value: &Value, field: &str) -> Result<u64> {
         .ok_or_else(|| format!("missing GitHub {field}"))
 }
 
+/// Hash observations in the sorted representation used by existing cursors.
+fn observation_digest(data: &Value) -> String {
+    let mut canonical = data.clone();
+    canonical.sort_all_objects();
+    format!("{:x}", Sha256::digest(canonical.to_string().as_bytes()))
+}
+
+/// Prefer GitHub's identity and use the stable observation hash when it is absent.
+fn timeline_identity(row: &Value) -> String {
+    row["node_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| observation_digest(row))
+}
+
 fn save_row(
     seen: &mut BTreeMap<String, String>,
     events: &mut Vec<Event>,
@@ -69,7 +85,7 @@ fn save_row(
     kind: &str,
     data: Value,
 ) {
-    let digest = format!("{:x}", Sha256::digest(data.to_string().as_bytes()));
+    let digest = observation_digest(&data);
     if seen.get(&key) != Some(&digest) {
         seen.insert(key, digest);
         let mut event = Event::new("github", kind, data);
@@ -144,11 +160,7 @@ pub(super) fn history(config: &Config, cursor: Value, deadline: Instant) -> Resu
             None,
             deadline,
         )? {
-            let identity = row["node_id"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("{:x}", Sha256::digest(row.to_string().as_bytes())));
+            let identity = timeline_identity(&row);
             save_row(
                 &mut seen,
                 &mut events,
@@ -231,6 +243,23 @@ pub(super) fn main(config: &Config, cursor: Value, deadline: Instant) -> Result<
 mod tests {
     use super::*;
 
+    /// Existing cursors and timeline fallback IDs survive reordered object keys.
+    #[test]
+    fn observation_keys_keep_legacy_sorted_hashes() {
+        let before = br#"{"a":[{"b":2,"y":1}],"z":3}"#;
+        let legacy = format!("{:x}", Sha256::digest(before));
+        let reordered: Value = serde_json::from_str(r#"{"z":3,"a":[{"y":1,"b":2}]}"#).unwrap();
+        assert_eq!(timeline_identity(&reordered), legacy);
+        assert_eq!(
+            timeline_identity(&serde_json::from_slice(before).unwrap()),
+            legacy
+        );
+        let key = format!("pr:1:{legacy}");
+        let mut seen = BTreeMap::from([(key.clone(), legacy)]);
+        let mut events = Vec::new();
+        save_row(&mut seen, &mut events, key, "pr_timeline", reordered);
+        assert!(events.is_empty());
+    }
     #[test]
     fn red_attempt_and_green_rerun_are_observed_independently() {
         let mut seen = BTreeMap::new();

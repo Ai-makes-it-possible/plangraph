@@ -30,6 +30,15 @@ pub(crate) fn is_run(path: &Path) -> bool {
         .is_some_and(|name| name.starts_with("pg-affected-"))
 }
 
+/// Locate selector scratch that must still pass its in-directory lease proof.
+pub(crate) fn has_lease(path: &Path) -> bool {
+    is_run(path)
+        && !path
+            .join(".lease")
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
 pub(crate) fn acquire(
     root: &Path,
     guards: &Guards,

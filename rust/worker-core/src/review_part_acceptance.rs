@@ -1,5 +1,5 @@
 //! Require independently served verdicts for every pinned manifest scope.
-use super::{ReviewManifest, SeatVerdict, CODEX_REVIEW_LEG, CODEX_REVIEW_MODEL};
+use super::{ReviewManifest, SeatVerdict, CODEX_REVIEW_LEG};
 use crate::review_text::{completed_seat_verdict, record_answer, AnswerDecision};
 use crate::run::record::valid_run_id;
 use serde_json::Value;
@@ -201,6 +201,8 @@ pub struct ReviewJoin {
     pub covered: BTreeSet<usize>,
     pub passing_families: BTreeSet<String>,
     pub has_review: bool,
+    /// The actual witnessed run assigned to each validated manifest index.
+    pub delivered: BTreeMap<String, usize>,
 }
 
 /// Verify a joined transport receipt using the actual terminal review records.
@@ -306,7 +308,10 @@ pub fn evaluate_review_join<'a>(
             || record["witness_kind"] == "response-side-gateway-call-log"
             || (leg.family == "anthropic"
                 && record["chosen_leg"]["harness"] == "claude"
-                && record["witness_kind"] == "cli_reported"
+                && matches!(
+                    record["witness_kind"].as_str(),
+                    Some("cli_reported" | "native_harness")
+                )
                 && record["served_model"].as_str().is_some_and(|model| {
                     let requested = record["chosen_leg"]["model"].as_str().unwrap_or(leg.id);
                     sonnet_model_matches(requested, model)
@@ -319,7 +324,7 @@ pub fn evaluate_review_join<'a>(
             || record["served_model_mismatch"] == true
             || !record["served_model"]
                 .as_str()
-                .is_some_and(|model| !model.is_empty() && model != "unwitnessed")
+                .is_some_and(crate::review_text::known_identity)
             || !witnessed
         {
             return Err("split review serving witness is invalid".into());
@@ -336,7 +341,7 @@ pub fn evaluate_review_join<'a>(
         if vote.head != seen {
             return Err("split review scope and witness heads differ".into());
         }
-        if seen != head {
+        if seen != head || vote.manifest_digest != digest {
             let proof = proofs
                 .get(vote.run)
                 .ok_or("split review is missing its prior witness provenance")?;
@@ -350,6 +355,10 @@ pub fn evaluate_review_join<'a>(
         votes.push(vote);
     }
     let has_review = pending || guard_failed || !votes.is_empty();
+    let delivered = votes
+        .iter()
+        .map(|vote| (vote.run.to_owned(), vote.index))
+        .collect();
     let (verdict, covered) = join_votes(manifest, head, count, votes, |_| true)?;
     let verdict = match verdict {
         SeatVerdict::RequestChanges | SeatVerdict::Fail => verdict,
@@ -362,47 +371,16 @@ pub fn evaluate_review_join<'a>(
         covered,
         passing_families,
         has_review,
+        delivered,
     })
-}
-
-/// Verify the session proof travels with the same job, final attempt and scope.
-fn codex_session_witnessed(record: &Value) -> bool {
-    let proof = &record["codex_session_witness"];
-    let Some(attempts) = record["attempts"].as_array() else {
-        return false;
-    };
-    let Some(attempt) = attempts.last() else {
-        return false;
-    };
-    record["chosen_leg"]["harness"] == "codex"
-        && record["witness_kind"] == "codex_session"
-        && record["served_model"] == CODEX_REVIEW_MODEL
-        && record["served_model_mismatch"] != true
-        && record["served_family"] == "openai"
-        && proof["model"] == CODEX_REVIEW_MODEL
-        && proof["session"]
-            .as_str()
-            .is_some_and(|session| !session.is_empty())
-        && proof["job_id"].is_string()
-        && proof["job_id"] == record["job_id"]
-        && proof["head"].is_string()
-        && proof["head"] == record["head_sha"]
-        && proof["card_hash"].is_string()
-        && proof["card_hash"] == record["card_hash"]
-        && proof["scope"].is_object()
-        && proof["scope"] == record["review_group"]
-        && proof["attempt"] == attempts.len()
-        && attempt["status"] == "completed"
-        && attempt["leg"] == record["chosen_leg"]
-        && attempt["codex_session_witness"] == *proof
 }
 
 #[path = "review_part_receipt.rs"]
 mod receipt;
-use receipt::prior_manifest;
+use receipt::{codex_session_witnessed, prior_manifest};
 pub use receipt::{
     compact_receipt, publish_review_join, read_review_history, read_review_join,
-    reusable_part_receipts, save_review_history,
+    reusable as compatible_reused_part, reusable_part_receipts, save_review_history,
 };
 
 #[cfg(test)]

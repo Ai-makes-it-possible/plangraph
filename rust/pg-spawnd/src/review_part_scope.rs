@@ -98,7 +98,7 @@ fn refuse(message: String) -> ToolError {
 }
 
 /// Read the requested path scope for either single or joint split planning.
-fn scoped_paths(reference: &Value) -> Result<Option<Vec<String>>, ToolError> {
+pub(crate) fn scoped_paths(reference: &Value) -> Result<Option<Vec<String>>, ToolError> {
     reference
         .get("paths")
         .map(|value| serde_json::from_value(value.clone()))

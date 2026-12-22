@@ -137,6 +137,7 @@ fn held_device_pauses_youngest_cargo_and_resumes_it() {
     older.wait_for_stop_state(false);
 }
 
+/// Observe cleanup requests and build control through temporary site settings.
 #[test]
 fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
     let fixture = tempfile::tempdir().unwrap();
@@ -160,12 +161,11 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
         .max(1)
         + 1;
     let tick = |pause: Option<&str>| {
-        let mut command = support::hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"));
+        command.env_clear();
+        support::fixture_environment(&mut command, &root);
         command
-            .env_clear()
-            .env("HOME", &root)
             .env("PATH", &root)
-            .env("HOST_LINK_ID", "fixture")
             .env("PLANGRAPH_SPAWN_STATE", &state)
             .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers)
             .env("PG_TEST_CLEANUP", &cleanup)

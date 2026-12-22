@@ -233,6 +233,7 @@ fn setup_boundary_rejects_missing_cargo_for_placement_before_launching_tests() {
     assert!(!fixture.home.path().join("test-args").exists());
 }
 
+/// Fleet staging uses the caller's Cargo wrapper before running pytest.
 #[test]
 fn fleet_build_precedes_pytest_and_blocks_it_on_build_failure() {
     for code in [0, 1] {
@@ -243,17 +244,22 @@ fn fleet_build_precedes_pytest_and_blocks_it_on_build_failure() {
             &tools.join("cargo"),
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FIXTURE/build\"\nexit \"$BUILD_CODE\"\n",
         );
+        let cargo_home = fixture.home.path().join("cargo-home");
+        let rustup_bin = cargo_home.join("bin");
+        fs::create_dir_all(&rustup_bin).unwrap();
+        executable(&rustup_bin.join("cargo"), "#!/bin/sh\nexit 97\n");
         let mut request = fixture.request();
         request["tests"] = json!(["tests/test_fleet_snapshot.py"]);
         let mut command = fixture.command();
         let path = std::env::join_paths(
-            [tools]
+            [tools, rustup_bin]
                 .into_iter()
                 .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
         )
         .unwrap();
         command
             .env("PATH", path)
+            .env("CARGO_HOME", cargo_home)
             .env("BUILD_CODE", code.to_string());
         let output = fixture.run(&mut command, &request);
         assert_eq!(output.status.code(), Some(code), "{output:?}");
