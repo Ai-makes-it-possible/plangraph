@@ -8,7 +8,7 @@ mod callbacks;
 mod keys;
 
 use super::super::{MethodCall, MethodDef, Object, Python, Raw, Result};
-pub(super) use callbacks::{pinned, read, run, wait};
+pub(super) use callbacks::{kill, pinned, read, run, wait};
 use serde_json::Value;
 use std::{
     collections::HashMap,

@@ -502,12 +502,15 @@ impl Drop for Keeper<'_> {
 
 #[test]
 fn a_teardown_that_cannot_drop_its_schema_fails() {
-    let Some((py, _)) = interpreter("fixture::a_teardown_that_cannot_drop_its_schema_fails") else {
+    let Some((py, shims)) = interpreter("fixture::a_teardown_that_cannot_drop_its_schema_fails")
+    else {
         return;
     };
+    // The test database may be shared: the schema that is missing is named for this run.
+    let run = shims.file_name().unwrap().to_string_lossy();
     let missing = Schema {
         py: &py,
-        name: "kl_missing".into(),
+        name: format!("{run}_missing"),
     };
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(missing)));
     let failure = dropped.expect_err("the teardown accepted a missing schema");

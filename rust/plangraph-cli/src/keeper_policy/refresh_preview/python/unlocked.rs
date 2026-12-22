@@ -22,6 +22,7 @@ static STORE_RUN: super::MethodDef = keywords(c"native_checked_run", store_run);
 static CHECKED: super::MethodDef = method(c"native_checked_verb", checked);
 static CONTROL: super::MethodDef = method(c"native_transaction_seen", control);
 static WAIT: super::MethodDef = keywords(c"native_bounded_wait", record::wait);
+static KILL: super::MethodDef = keywords(c"native_noted_kill", record::kill);
 static NEXT: AtomicI64 = AtomicI64::new(1);
 /// How many reads one request may defer; one that needs another is asked to retry, as is one
 /// whose deferred reads together take longer than the handler's `claim_preflight_s`.
@@ -154,6 +155,8 @@ impl Python {
             let payload = self.arguments(&[&shared, &original, &self.int(position)?])?;
             install(&process, name, &WAIT, &payload)?;
         }
+        let killed = self.arguments(&[&shared, &process.attr("kill")?])?;
+        install(&process, "kill", &KILL, &killed)?;
         // The one git-only module function: `_landing_floor` reads a merge's commits with it,
         // three processes a commit. `trailer_candidates` rebuilds the original from its code.
         let sources = self.module("plangraph.keeper.context_sources")?;

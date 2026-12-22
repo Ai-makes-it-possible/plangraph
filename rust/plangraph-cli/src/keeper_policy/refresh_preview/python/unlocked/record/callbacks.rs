@@ -132,6 +132,18 @@ pub(in super::super) unsafe extern "C" fn run(data: Raw, args: Raw, kwargs: Raw)
     })
 }
 
+/// Set on a process whose kill was sent: what is left is to collect it.
+const KILLED: &str = "_keeper_killed";
+
+/// `Popen.kill`, noted on the process.
+pub(in super::super) unsafe extern "C" fn kill(data: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(data, args, |py, data, args| {
+        let yes = py.module("builtins")?.attr("True")?;
+        args.tuple_at(0)?.set(KILLED, &yes)?;
+        data.tuple_at(1)?.forward_keywords(&args, kwargs)
+    })
+}
+
 /// `Popen.wait` and `Popen.communicate`, for a process a reader starts without `subprocess.run`.
 pub(in super::super) unsafe extern "C" fn wait(data: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(data, args, |py, data, args| {
@@ -156,8 +168,12 @@ pub(in super::super) unsafe extern "C" fn wait(data: Raw, args: Raw, kwargs: Raw
         } else {
             keywords.method("get", &[&name])?
         };
-        // A process that was just killed still needs a moment to be collected.
-        let time = at_most(py, &given, left.max(0.5))?;
+        // Zero ends a wait at once; only collecting a killed process gets a moment more.
+        let process = args.tuple_at(0)?;
+        let never = builtins.attr("False")?;
+        let killed = builtins.method("getattr", &[&process, &py.text(KILLED)?, &never])?;
+        let limit = if killed.truth()? { left.max(0.5) } else { left };
+        let time = at_most(py, &given, limit)?;
         keywords.method("__setitem__", &[&name, &time])?;
         function.forward_keywords(&call, keywords.value)
     })

@@ -78,7 +78,8 @@ fn holder_waits(py: &Python, lock: &Object<'_>) -> super::super::super::Result<b
 }
 
 /// Log `subcommand<TAB>arguments`, delay a fetch by one second and any subcommand by the
-/// seconds in its `delay-` file and log `slept` once such a delay has passed, hold the first call of a gated
+/// seconds in its `delay-` file and log `slept` once such a delay has passed, sleep in its own
+/// place for a `hang-` file, note the process in `pid-` for either, hold the first call of a gated
 /// subcommand until the gate goes, and keep a push to GitHub on this machine.
 pub(super) fn fake_git(real: &Path) -> String {
     let real = real.display().to_string().replace('\'', r"'\''");
@@ -92,7 +93,12 @@ subcommand() {{
 }}
 sub=$(subcommand "$@")
 printf '%s\t%s\n' "$sub" "$*" >> "$dir/calls"
+if [ -f "$dir/hang-$sub" ]; then
+  printf '%s' "$$" > "$dir/pid-$sub"
+  exec sleep "$(cat "$dir/hang-$sub")"
+fi
 if [ -f "$dir/delay-$sub" ]; then
+  printf '%s' "$$" > "$dir/pid-$sub"
   sleep "$(cat "$dir/delay-$sub")"
   printf 'slept\t%s\n' "$sub" >> "$dir/calls"
 elif [ "$sub" = fetch ]; then sleep 1; fi

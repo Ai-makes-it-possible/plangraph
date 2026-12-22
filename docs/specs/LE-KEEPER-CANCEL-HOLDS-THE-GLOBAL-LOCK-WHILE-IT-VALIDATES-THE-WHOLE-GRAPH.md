@@ -87,7 +87,7 @@ One uncached read of all items takes 224 ms and one `views.validate` 83 ms. That
 - The git adapter's fetch cooldown is not read or written. `commit_exists`, `is_ancestor` and `plan_item_commits` of one repository take turns, so one that meets another request's fetch waits for it.
 - `phase_finish` stays in one hold, and the Temporal signal is not touched.
 - After a repeat, `Store._run` refuses `conflict: <key> changed under the transaction` when a key of the request no longer has the epoch and state it had at the first attempt. Claims keep their own comparison and refusal texts. A failed fetch is recorded like any outcome, so its refusal code and text are unchanged.
-- A request that needs more than 1024 deferred reads, or whose deferred reads take longer together than `claim_preflight_s`, is answered `conflict: keeper database is busy`; a process of a deferred read, one started with `Popen` too, gets at most the time that is left, the ref-refresh helper through its input so that its Git ends with it (attended-impl-1144); no read runs under the lock. A read after the request committed gives the lock back where it stands, and inside a transaction opened since it is answered busy. A lost database keeps its `ConnectionLost`: 503 and `server.fail()`. The frozen automatic close re-reads the default tip inside each item's transaction, as before.
+- A request that needs more than 1024 deferred reads, or whose deferred reads take longer together than `claim_preflight_s`, is answered `conflict: keeper database is busy`; a process of a deferred read, one started with `Popen` too, gets at most the time that is left, the ref-refresh helper through its input so that its Git ends with it (attended-impl-1144). No read runs past the budget by more than one process start, the helper's start being that one. A first wait on a `Popen` process gets exactly the time left, and only collecting a killed one half a second more; no read runs under the lock. A read after the request committed gives the lock back where it stands, and inside a transaction opened since it is answered busy. A lost database keeps its `ConnectionLost`: 503 and `server.fail()`. The frozen automatic close re-reads the default tip inside each item's transaction, as before.
 
 ### Tests
 
@@ -107,7 +107,8 @@ One uncached read of all items takes 224 ms and one `views.validate` 83 ms. That
 | `handler::a_request_defers_as_many_reads_as_the_limit_and_no_more` | both sides of the read limit; an unwound write is discarded |
 | `handler::reads_that_together_take_longer_than_the_request_has_are_asked_to_retry` | one time budget for all reads |
 | `handler::a_process_of_a_reader_ends_with_the_time_of_the_request` | no process outlives the budget |
-| `handler::a_slow_credential_lookup_ends_with_the_time_of_the_request` | the budget holds for `Popen` |
+| `handler::the_first_wait_on_a_process_gets_exactly_the_time_that_is_left` | no floor before a kill |
+| `handler::a_slow_credential_lookup_ends_with_the_time_of_the_request` | the budget holds for `Popen`, and the child ends |
 | `handler::a_slow_ref_refresh_ends_with_its_git` | the helper's Git ends with the request |
 | `a_decisions_read_that_is_repeated_reads_the_commit_it_first_named` | the name is resolved once |
 | `a_later_fetch_drops_the_answer_of_a_reader_that_fetched_itself` | a reader's own fetch does not protect its answer |

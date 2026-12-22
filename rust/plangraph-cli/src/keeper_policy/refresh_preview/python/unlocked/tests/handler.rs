@@ -4,10 +4,10 @@ use super::super::super::{
     batch::{invoke, method},
     MethodDef, Object, Raw,
 };
-use super::super::record::keywords;
+use super::super::record::{keywords, REQUESTS};
 use super::super::READS;
 use super::fixture::{interpreter, Keeper};
-use super::{git, share_repository};
+use super::{commit_on_origin, git, share_repository};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -247,11 +247,12 @@ fn rows(keeper: &Keeper<'_>) -> u64 {
 
 /// The verb body's own reads since the last look: background threads log their calls too.
 fn versions(keeper: &Keeper<'_>) -> usize {
-    let calls = keeper.calls();
-    calls
-        .iter()
-        .filter(|call| call.starts_with("version\t"))
-        .count()
+    versions_in(&keeper.calls())
+}
+
+fn versions_in(calls: &[String]) -> usize {
+    let own = calls.iter().filter(|call| call.starts_with("version\t"));
+    own.count()
 }
 
 fn read() -> (u16, Value) {
@@ -330,6 +331,58 @@ fn a_process_of_a_reader_ends_with_the_time_of_the_request() {
 }
 
 #[test]
+fn the_first_wait_on_a_process_gets_exactly_the_time_that_is_left() {
+    let Some((py, _)) =
+        interpreter("handler::the_first_wait_on_a_process_gets_exactly_the_time_that_is_left")
+    else {
+        return;
+    };
+    crate::keeper_policy::refresh_preview::daemon::before_listening(&py).unwrap();
+    let subprocess = py.module("subprocess").unwrap();
+    let popen = subprocess.attr("Popen").unwrap();
+    // The context variable of the recorder, from the payload of the installed wait.
+    let shared = popen
+        .attr("__dict__")
+        .unwrap()
+        .method("__getitem__", &[&py.text("communicate").unwrap()])
+        .unwrap()
+        .attr("func")
+        .unwrap()
+        .attr("__self__")
+        .unwrap()
+        .tuple_at(0)
+        .unwrap();
+    let variable = shared.tuple_at(0).unwrap();
+    let outcomes = py.dict().unwrap();
+    let pending = py.module("builtins").unwrap().method("list", &[]).unwrap();
+    let id = 7;
+    REQUESTS.insert(id);
+    let token = py.enter(&variable, id, &outcomes, &pending).unwrap();
+    let none = py.arguments(&[]).unwrap();
+    let ten = py.json(&json!({"timeout": 10})).unwrap();
+    let pipe = subprocess.attr("PIPE").unwrap();
+    for left in [Duration::from_millis(100), Duration::ZERO] {
+        let command = py.json(&["sleep", "5"]).unwrap();
+        let child = popen.call(&[&command], &[("stdout", &pipe)]).unwrap();
+        REQUESTS.with(id, |request| request.deadline = Some(Instant::now() + left));
+        let communicate = child.attr("communicate").unwrap();
+        let started = Instant::now();
+        let waited = communicate.forward_keywords(&none, ten.value).unwrap();
+        let took = started.elapsed();
+        assert!(waited.is_none(), "the child was waited for");
+        py.clear_exception();
+        assert!(took < Duration::from_millis(450), "{left:?} left: {took:?}");
+        // With nothing left, the killed child is still collected.
+        child.method("kill", &[]).unwrap();
+        child.method("communicate", &[]).unwrap();
+        let code = child.attr("returncode").unwrap();
+        assert_eq!(code.decode_json::<i64>().unwrap(), -9);
+    }
+    variable.method("reset", &[&token]).unwrap();
+    REQUESTS.remove(id);
+}
+
+#[test]
 fn a_slow_credential_lookup_ends_with_the_time_of_the_request() {
     let Some((py, shims)) =
         interpreter("handler::a_slow_credential_lookup_ends_with_the_time_of_the_request")
@@ -339,30 +392,21 @@ fn a_slow_credential_lookup_ends_with_the_time_of_the_request() {
     let keeper = Keeper::configured_recorded(&py, shims.clone(), &json!({"claim_preflight_s": 4}));
     keeper.ready();
     // The decisions reader starts the lookup with `Popen` and gives it 10 seconds.
-    fs::write(shims.join("delay-config"), "30").unwrap();
+    fs::write(shims.join("hang-config"), "30").unwrap();
     keeper.calls();
     let started = Instant::now();
     let answer = keeper.post("router", "apply_ops", &keeper.close_batch());
     let took = started.elapsed();
     assert_eq!(answer, busy());
     assert!(took < Duration::from_secs(10), "the request took {took:?}");
-    let calls = keeper.calls();
-    assert!(
-        calls.iter().any(|call| call.starts_with("config\t")),
-        "{calls:#?}"
-    );
+    assert!(ended(&shims, "config"), "the lookup outlived the request");
 }
 
-/// The command lines of the processes now running the recording `git` with `subcommand`.
-fn running(shims: &Path, subcommand: &str) -> Vec<String> {
-    let git = shims.join("git").display().to_string();
-    let lines = fs::read_dir("/proc").unwrap().filter_map(|entry| {
-        let line = fs::read(entry.ok()?.path().join("cmdline")).ok()?;
-        Some(String::from_utf8_lossy(&line).replace('\0', " "))
-    });
-    lines
-        .filter(|line| line.contains(&git) && line.contains(subcommand))
-        .collect()
+/// Whether the process the recording `git` noted for `subcommand` is gone, collected too.
+fn ended(shims: &Path, subcommand: &str) -> bool {
+    let noted = fs::read_to_string(shims.join(format!("pid-{subcommand}"))).unwrap();
+    let alive = unsafe { libc::kill(noted.parse().unwrap(), 0) } == 0;
+    !alive && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 #[test]
@@ -375,10 +419,7 @@ fn a_slow_ref_refresh_ends_with_its_git() {
     replace_verb(&keeper);
     // Origin moves on, so a fetch that lived would move the tracking branch.
     let root = keeper.root.path();
-    git(root, &["clone", "-q", "code.git", "elsewhere"]);
-    let elsewhere = root.join("elsewhere");
-    git(&elsewhere, &["commit", "--allow-empty", "-qm", "later"]);
-    git(&elsewhere, &["push", "-q", "origin", "main"]);
+    commit_on_origin(&keeper);
     let tracking = || {
         git(
             &root.join("code"),
@@ -390,7 +431,7 @@ fn a_slow_ref_refresh_ends_with_its_git() {
     keeper.calls();
     let answer = keeper.post("system", "reap", &json!({"refresh": true}));
     assert_eq!(answer, busy());
-    assert_eq!(running(&shims, "fetch"), Vec::<String>::new());
+    assert!(ended(&shims, "fetch"), "the helper's Git outlived it");
     let calls = keeper.calls();
     assert_eq!(super::fixture::fetches(&calls), 1, "{calls:#?}");
     assert!(!calls.contains(&"slept\tfetch".to_owned()), "{calls:#?}");
@@ -413,8 +454,7 @@ fn a_fetch_outside_the_lock_is_not_run_again_by_a_repeat() {
     assert_eq!(keeper.post("system", "reap", &body), read());
     let calls = keeper.calls();
     assert_eq!(super::fixture::fetches(&calls), 1, "{calls:#?}");
-    let versions = calls.iter().filter(|call| call.starts_with("version\t"));
-    assert_eq!(versions.count(), 2, "{calls:#?}");
+    assert_eq!(versions_in(&calls), 2, "{calls:#?}");
 }
 
 #[test]
