@@ -154,7 +154,9 @@ fn name_lifetime_collision_and_drop() {
     assert!(named(unit));
     // SAFETY: the handle belongs to the live child.
     let priority = unsafe { GetPriorityClass(g.child.as_raw_handle()) };
-    assert_eq!(priority, BELOW_NORMAL_PRIORITY_CLASS);
+    // SAFETY: as above; an idle test runner keeps its child idle.
+    let idle = unsafe { GetPriorityClass(GetCurrentProcess()) } == IDLE_PRIORITY_CLASS;
+    assert!(priority == BELOW_NORMAL_PRIORITY_CLASS || (idle && priority == IDLE_PRIORITY_CLASS));
     assert!(g.group.members().unwrap().contains(&g.child.id()));
     assert_eq!(g.group.identity().start_time, creation_time(g.child.id()));
     assert!(g.group.identity().start_time.is_some());

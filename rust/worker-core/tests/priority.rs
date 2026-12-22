@@ -2,9 +2,13 @@
 //! nice 19 and idle I/O, which the test runner's own priority cannot give a child.
 #![cfg(target_os = "linux")]
 
+#[path = "../../test_support/parent_priority.rs"]
+mod parent_priority;
+
+use parent_priority::start_at_normal_priority;
 use pg_worker_core::{
-    cargo_pool::configure_build_command_at,
-    check::run_check_scoped_at,
+    cargo_pool::{configure_build_command, configure_build_command_at},
+    check::{run_check, run_check_scoped_at},
     priority::{self, Class},
     run::group::{Confinement, LaunchSpec, Launcher, RunLimits, SystemLauncher},
     rust_build::BuildMode,
@@ -134,6 +138,52 @@ fn a_card_check_runs_in_the_given_class() {
     )
     .unwrap();
     assert_eq!(result.tail.trim(), "19\nidle");
+}
+
+/// The agent door, as the supervisor uses it: no class is given.
+#[test]
+fn the_agent_door_starts_at_nice_10_and_best_effort_7() {
+    std::thread::spawn(|| {
+        if start_at_normal_priority("the_agent_door_starts_at_nice_10_and_best_effort_7") {
+            run_tree(RunLimits::default().class, 10, BEST_EFFORT_7);
+        }
+    })
+    .join()
+    .unwrap();
+}
+
+/// The build doors production calls: the cargo pool's command and a card check.
+#[test]
+fn the_build_doors_start_at_nice_15_and_best_effort_7() {
+    std::thread::spawn(|| {
+        if !start_at_normal_priority("the_build_doors_start_at_nice_15_and_best_effort_7") {
+            return;
+        }
+        let target = tempfile::tempdir().unwrap();
+        let mut command = Command::new("sh");
+        command.args(["-c", TREE]).stdout(Stdio::piped());
+        configure_build_command(
+            &mut command,
+            &target.path().join("cargo-target"),
+            2,
+            None,
+            BuildMode::Suite,
+        )
+        .unwrap();
+        let mut child = command.spawn().unwrap();
+        assert_tree(child.stdout.take().unwrap(), 15, BEST_EFFORT_7);
+        child.wait().unwrap();
+        let check = run_check(
+            "cut -d' ' -f19 /proc/self/stat; ionice -p $$",
+            target.path(),
+            Duration::from_secs(20),
+            5,
+        )
+        .unwrap();
+        assert_eq!(check.tail.trim(), "15\nbest-effort: prio 7");
+    })
+    .join()
+    .unwrap();
 }
 
 #[test]

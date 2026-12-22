@@ -155,12 +155,64 @@ fn lowered_runs_ended_records_reused_pids_and_processes_without_a_record_are_sil
 }
 
 #[test]
-fn an_unreadable_record_leaves_the_check_incomplete() {
+fn the_members_of_a_recorded_cgroup_are_seen_after_their_parent_ended() {
     let mut host = Host::new();
-    host.record("run-a", "{");
+    let group = tempfile::tempdir().unwrap();
+    std::fs::create_dir(group.path().join("nested")).unwrap();
+    std::fs::write(group.path().join("cgroup.procs"), "11\n13\n15\n").unwrap();
+    std::fs::write(group.path().join("nested/cgroup.procs"), "14\n").unwrap();
+    let record = json!({"run_id": "run-a", "status": "running", "pid": 11, "pid_start": 1100,
+        "proc": {"group": group.path()}});
+    host.record("run-a", &record.to_string());
+    host.process(11, 1, 10, LOWERED, "claude");
+    // Its parent 12 ended: 13 now belongs to init, and only the cgroup still names it.
+    host.process(13, 1, 0, UNSET, "node");
+    host.process(14, 1, 0, UNSET, "cargo");
+    // 15 ended after the cgroup was listed; 16 left the group.
+    host.process(16, 11, 0, UNSET, "watcher");
+    let observation = host.observe();
+    assert!(observation.complete);
+    assert_eq!(
+        found(&observation),
+        [(
+            "run-a",
+            "run run-a stands above agent priority: node (pid 13, nice 0, io none 0), \
+             cargo (pid 14, nice 0, io none 0)"
+        )]
+    );
+}
+
+#[test]
+fn an_unread_io_priority_or_record_neither_raises_nor_clears_a_finding() {
+    let mut host = Host::new();
+    host.record("run-a", &spawned("run-a", 11));
+    host.record("run-b", &spawned("run-b", 21));
+    host.process(11, 1, 10, LOWERED, "node");
+    host.process(21, 1, 0, UNSET, "codex");
+    host.probe.io.remove(&11);
     let observation = host.observe();
     assert!(!observation.complete);
-    assert!(observation.blind.is_some());
+    assert_eq!(found(&observation), []);
+    assert_eq!(
+        observation.blind.as_deref(),
+        Some("I/O priority of run run-a not read")
+    );
+
+    // The same process, ended between the listing and the read, is left out.
+    host.process(12, 11, 0, UNSET, "cargo");
+    host.probe.io.remove(&12);
+    host.probe
+        .files
+        .remove(std::path::Path::new("/proc/12/stat"));
+    host.probe.io.insert(11, LOWERED);
+    let observation = host.observe();
+    assert!(observation.complete);
+    assert_eq!(found(&observation).len(), 1);
+
+    host.record("run-c", "{");
+    let observation = host.observe();
+    assert!(!observation.complete);
+    assert_eq!(found(&observation), []);
 }
 
 #[test]

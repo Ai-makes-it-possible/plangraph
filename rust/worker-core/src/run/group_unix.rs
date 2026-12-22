@@ -356,7 +356,7 @@ impl RunGroup for UnixGroup {
 
 /// Unlike slot liveness's current flat-scope assumption, stopping must include
 /// nested cgroups and must not mistake an unreadable subtree for emptiness.
-fn scope_members(dir: &Path) -> io::Result<Vec<u32>> {
+pub fn scope_members(dir: &Path) -> io::Result<Vec<u32>> {
     let text = match fs::read_to_string(dir.join("cgroup.procs")) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),

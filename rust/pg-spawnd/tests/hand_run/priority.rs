@@ -39,12 +39,19 @@ fn hand_runs_start_at_agent_priority() {
     assert_eq!(nice.trim(), expected.to_string());
     let unit = fs::read_to_string(fixture.root.path().join("unit-args")).unwrap();
     let unit: Vec<_> = unit.lines().collect();
+    let io = Command::new("ionice")
+        .arg("-p")
+        .arg(std::process::id().to_string())
+        .output()
+        .unwrap();
+    let io = if io.stdout.starts_with(b"idle") {
+        "idle"
+    } else {
+        "best-effort"
+    };
+    let io = format!("IOSchedulingClass={io}");
     let nice = format!("Nice={expected}");
-    for property in [
-        nice.as_str(),
-        "IOSchedulingClass=best-effort",
-        "IOSchedulingPriority=7",
-    ] {
+    for property in [nice.as_str(), io.as_str(), "IOSchedulingPriority=7"] {
         assert!(unit.windows(2).any(|w| w == ["-p", property]), "{unit:?}");
     }
 }
