@@ -194,6 +194,7 @@ pub mod cargo_pool;
 mod cargo_pool_telemetry;
 mod cargo_pool_trim;
 pub mod cargo_run_target;
+pub mod cargo_size;
 mod cargo_target_links;
 pub mod claude_job_reports;
 pub mod cleanup_policy;

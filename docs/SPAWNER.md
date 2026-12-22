@@ -173,7 +173,7 @@ An implement run can place an explicit cwd on a ready registry worker when the c
 
 See [installed spawner run queries](operations/spawner-run-queries.md) for the launcher, owner receipts, bounded waits, and the release fixture.
 
-A queued admission is rechecked for cancellation before placement, removed when a host accepts it, and finalized as failed if admission raises an exception. A native writer waiting for a build host records each worker refusal in its queue entry.
+A queued admission is rechecked for cancellation before placement, removed when a host accepts it, and finalized as failed if admission raises an exception. A native writer waiting for a build host records each worker refusal in its queue entry. Admission waits at most 10 s for a [Cargo target size](operations/spawner-disk-admission.md#cargo-target-size); without a stored measurement that refusal is `disk_low:` and the writer queues.
 An acceptance needs a `FILES READ:` line naming an opened repository file. Missing file evidence advances to the next leg in the same run, as do quota refusals, including zero-exit CLI refusals. `--no-fallthrough` stops after the failed leg and retains its reason. See [review quota fallthrough](review-quota-fallthrough.md).
 Review/seat routes record each failed, limited or not-served attempt with its reason
 and try the next leg in the same run, failing only after route exhaustion. Ordinary

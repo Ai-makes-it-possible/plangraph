@@ -272,6 +272,21 @@ within it. The timer rechecks the newest unit before removal. A slot total
 cut short by the deadline is treated as incomplete unless the bytes already
 observed exceed the cap.
 
+### Cargo target size
+
+Admission asks `pg-spawnd host cargo-size <target>` for the allocated bytes of a
+target. A walk under 2 s is answered exactly. A target whose last walk took
+longer is answered from `<target>.plangraph-size.json`, and a record older than
+10 minutes starts `pg-spawnd host cargo-size-record <target>` in the background.
+A walk that exceeds 10 s (`PLANGRAPH_CARGO_SIZE_BUDGET_MS`) answers from the
+record, or without one refuses with `disk_low: cargo target size of <target> is
+not measured yet`, so a native writer is queued. A replaced target directory has
+no record. One walk per target runs at a time, and `pg-disk-hygiene` records the
+shared targets and their pool slots after its report. A cap decision on a slow
+target can therefore lag its real size until the next walk ends.
+[Stored measurement](../../rust/worker-core/src/cargo_size.rs),
+[tests](../../rust/worker-core/src/cargo_size_tests.rs).
+
 ## Controlled build reuse fixture (D-7070 X0)
 
 The December 2, 2026 workstation comparison used the stock fast-check CLI at

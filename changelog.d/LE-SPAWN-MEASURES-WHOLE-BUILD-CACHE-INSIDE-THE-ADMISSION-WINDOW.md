@@ -1,0 +1,1 @@
+- **LE-SPAWN-MEASURES-WHOLE-BUILD-CACHE-INSIDE-THE-ADMISSION-WINDOW:** Spawn admission waits at most 10 s for the size of a Cargo target: a slow cache is answered from a stored measurement or refused as `disk_low:` with a reason, and the walk finishes in the background.

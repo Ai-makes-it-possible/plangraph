@@ -414,3 +414,6 @@ documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
 
 ["plangraph runner select-pool"]
 documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
+
+["pg-spawnd host cargo-size"]
+documentation = "docs/operations/spawner-disk-admission.md#cargo-target-size"

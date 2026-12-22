@@ -1,6 +1,6 @@
 //! Local host maintenance commands.
 use pg_worker_core::cargo_build_target;
-use pg_worker_core::{cargo_cache, disk_hygiene::Report, disk_runtime};
+use pg_worker_core::{cargo_cache, cargo_size, disk_hygiene::Report, disk_runtime};
 use std::{
     fs,
     io::{self, Write},
@@ -10,7 +10,7 @@ use std::{
 };
 
 const WSL_GUARD_USAGE: &str = "Usage: pg-spawnd host wsl-cache-guard [--min-free-mb N]";
-const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|startup-writability|post-run-cargo|wsl-cache-guard|check-spawn-host>";
+const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|startup-writability|post-run-cargo|cargo-size|cargo-size-record|wsl-cache-guard|check-spawn-host>";
 
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -54,6 +54,11 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             let report = post_run_cargo().map_err(|e| e.to_string())?;
             serde_json::to_string(&report).map_err(|error| error.to_string())?
         }
+        ["cargo-size", target] => cargo_size_bytes(Path::new(target))?,
+        ["cargo-size-record", target] => {
+            cargo_size::record(Path::new(target)).map_err(|error| error.to_string())?;
+            return Ok(());
+        }
         ["wsl-cache-guard", "--help" | "-h"] => WSL_GUARD_USAGE.into(),
         ["wsl-cache-guard"] => wsl_guard(pg_worker_core::wsl::CACHE_GUARD_FLOOR_MB)?,
         ["wsl-cache-guard", "--min-free-mb", value] => {
@@ -68,6 +73,18 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         _ => return Err(HOST_USAGE.into()),
     };
     writeln!(out, "{line}").map_err(|error| error.to_string())
+}
+
+/// The bytes spawn admission counts for `target`; a refusal starts with `disk_low:`.
+fn cargo_size_bytes(target: &Path) -> Result<String, String> {
+    let refresh = |target: &Path| {
+        if let Err(error) = cargo_size::spawn_detached(&["host", "cargo-size-record"], target) {
+            eprintln!("background cargo size measurement not started: {error}");
+        }
+    };
+    cargo_size::size(target, cargo_size::budget(), refresh)
+        .map(|bytes| bytes.to_string())
+        .map_err(|error| format!("disk_low: {error}"))
 }
 
 fn startup_writability(state: Option<&str>) -> String {

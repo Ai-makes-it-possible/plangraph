@@ -229,7 +229,10 @@ fn disk_bridge(script: &str) -> serde_json::Value {
 fn disk_bridge_with(arg: impl AsRef<std::ffi::OsStr>, script: &str) -> serde_json::Value {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
-    let output = test_python::command()
+    let mut command = test_python::command();
+    // The size of a Cargo target is read through the pg-spawnd built with these tests.
+    test_python::use_cargo_binary(&mut command, "pg-spawnd");
+    let output = command
         .args(["-c", script])
         .arg(root.path())
         .arg(arg)

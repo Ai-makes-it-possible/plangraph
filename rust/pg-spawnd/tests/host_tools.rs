@@ -359,3 +359,60 @@ fn host_readiness_commands_do_not_advance_build_placement() {
         assert!(!state.join("plangraph/host-profile-cursor").exists());
     }
 }
+
+/// A cache too slow to walk queues a start with a named reason, then admits it from the store.
+#[cfg(unix)]
+#[test]
+fn admission_never_waits_for_a_slow_cargo_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut python = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+    let output = python
+        .args([
+            "-c",
+            r#"
+import json, sys, time
+from pathlib import Path
+from types import SimpleNamespace
+from plangraph.spawner import host_ready as h
+
+root = Path(sys.argv[1])
+target = root / 'cargo-target'
+target.mkdir()
+(target / 'artifact').write_bytes(b'x' * 4096)
+service = SimpleNamespace(ps=lambda: {'runs': []})
+(root / 'checkout').mkdir()
+first = h.local_disk_refusal(root / 'checkout', service)
+record = root / 'cargo-target.plangraph-size.json'
+end = time.monotonic() + 30
+while not record.exists() and time.monotonic() < end:
+    time.sleep(.05)
+print(json.dumps([first, h.local_disk_refusal(root / 'checkout', service), record.exists()]))
+"#,
+        ])
+        .arg(temp.path())
+        .env("HOME", temp.path())
+        .env("XDG_CONFIG_HOME", temp.path().join("config"))
+        .env(
+            "PLANGRAPH_CARGO_TARGET_DIR",
+            temp.path().join("cargo-target"),
+        )
+        .env("PLANGRAPH_CARGO_SIZE_BUDGET_MS", "0")
+        .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "12")
+        .env("PLANGRAPH_DISK_FLOOR_GB", "0")
+        .env_remove("PLANGRAPH_SETTINGS")
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
+        .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
+        .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let first = result[0].as_str().unwrap_or_default();
+    assert!(
+        first.starts_with("disk_low: cargo target size of ") && first.contains("not measured yet"),
+        "{result}"
+    );
+    assert_eq!(result[1], serde_json::Value::Null, "{result}");
+    assert_eq!(result[2], true, "{result}");
+}
