@@ -261,15 +261,19 @@ fn resolve_with_policy(
                     .as_ref()
                     .and_then(|paths| paths.iter().position(|path| path == mount))
                     .ok_or_else(|| pin.lost_mount())?;
-                if !probe
-                    .sample(mount)?
-                    .meets_floor(policy.floor(i), minimum_percent(percent, true)?)
-                {
+                let space = probe.sample(mount)?;
+                let minimum = minimum_percent(percent, true)?;
+                if space.total == 0 {
+                    return Err(pin.lost_mount());
+                }
+                if !space.meets_floor(policy.floor(i), minimum) {
                     return Err(io::Error::new(
                         io::ErrorKind::StorageFull,
                         format!(
-                            "disk_low: pinned build mount below configured floor: {}",
-                            mount.display()
+                            "disk_low: need {} bytes free at {}; available_bytes={}; pinned build mount below configured floor",
+                            space.required_free(policy.floor(i), minimum),
+                            mount.display(),
+                            space.free
                         ),
                     ));
                 }

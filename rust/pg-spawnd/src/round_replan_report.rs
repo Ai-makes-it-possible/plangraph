@@ -28,16 +28,60 @@ pub(super) fn save_prelaunch_notice(
 
 /// Deliver one idempotent notice without blocking the next planning attempt.
 pub(super) fn try_prelaunch_notice(path: &Path, job: &mut Value, ports: &dyn Ports) {
-    if let Some(line) = job["plan_notice"]
-        .as_str()
-        .filter(|_| job["plan_notice_sent"] != true)
+    if job["plan"].is_null()
+        && job["plan_run"].is_null()
+        && job["report"] == "pending"
+        && job["plan_exhausted"] != true
+        && job["plan_submission_pending"] != true
     {
+        try_notice(
+            path,
+            job,
+            ports,
+            "plan_notice",
+            "plan_notice_sent",
+            "replan-prelaunch",
+        );
+    }
+}
+
+/// Save an operator notice when a planner receipt can no longer be recovered automatically.
+pub(super) fn save_block_notice(
+    path: &Path,
+    job: &mut Value,
+    reason: &str,
+) -> Result<(), ToolError> {
+    let reason = pg_worker_core::redact::redacted_tail(reason, 4, 1024);
+    let line = format!(
+        "Planner for {} PR {} needs operator attention. {reason}",
+        job["item"].as_str().unwrap_or(""),
+        job["pr"].as_str().unwrap_or("")
+    );
+    job["plan_block_notice"] = json!(bounded(&line, path));
+    save(path, job)
+}
+
+/// Retry notification delivery under the same id without rerunning an unresolved planner.
+pub(super) fn try_block_notice(path: &Path, job: &mut Value, ports: &dyn Ports) {
+    try_notice(
+        path,
+        job,
+        ports,
+        "plan_block_notice",
+        "plan_block_notice_sent",
+        "replan-blocked",
+    );
+}
+
+/// Deliver a saved notice once under its own deduplication id.
+fn try_notice(path: &Path, job: &mut Value, ports: &dyn Ports, body: &str, sent: &str, kind: &str) {
+    if let Some(line) = job[body].as_str().filter(|_| job[sent] != true) {
         let key = format!(
             "{:x}",
-            Sha256::digest(format!("replan-prelaunch\n{}", report_key(job)))
+            Sha256::digest(format!("{kind}\n{}", report_key(job)))
         );
         if ports.send_routing(&key[..32], line).is_ok() {
-            job["plan_notice_sent"] = json!(true);
+            job[sent] = json!(true);
             let _ = save(path, job);
         }
     }

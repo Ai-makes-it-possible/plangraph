@@ -5,7 +5,7 @@ mod state;
 
 use crate::{
     lane_guard::valid_key,
-    step_runner::{Limits, Outcome, StepActions},
+    step_runner::{terminal_target_refusal, Limits, Outcome, StepActions},
 };
 use pg_worker_core::lockfile::LockGuard;
 use serde::Serialize;
@@ -231,7 +231,11 @@ impl ReceiptOutcome {
                 step_index,
                 reason,
             } => (
-                4,
+                if terminal_target_refusal(step, &reason) {
+                    8
+                } else {
+                    4
+                },
                 Self::Failed {
                     step,
                     step_index,
@@ -254,6 +258,21 @@ impl ReceiptOutcome {
             ),
         }
     }
+}
+
+/// The batch CLI retains the target refusal and uses the same exit as the writer lifecycle.
+#[test]
+fn permanent_check_target_refusal_uses_exit_eight() {
+    let reason = "disk_low: invalid admitted cargo target";
+    let (code, outcome) = ReceiptOutcome::report(Outcome::Failed {
+        step: "fast_checks",
+        step_index: 3,
+        reason: reason.into(),
+    });
+    assert_eq!(code, 8);
+    assert!(
+        matches!(outcome, ReceiptOutcome::Failed { reason: diagnostic, .. } if diagnostic == reason)
+    );
 }
 
 fn command_args(argv: &[String], out: &mut dyn Write) -> Result<Option<Args>, Refusal> {

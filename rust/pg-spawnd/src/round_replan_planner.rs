@@ -34,7 +34,12 @@ fn check_failures(ports: &CommandPorts<'_>, input: &PlanInput) -> Result<Vec<Val
 }
 
 /// Submit the evidence without waiting, so the run id can be saved before polling.
-fn submit(ports: &CommandPorts<'_>, leg: &Leg, input: &PlanInput<'_>) -> Result<Value, ToolError> {
+fn submit(
+    ports: &CommandPorts<'_>,
+    leg: &Leg,
+    input: &PlanInput<'_>,
+    attempt: &mut Attempt<'_>,
+) -> Result<Value, ToolError> {
     let recent_reviews = if input.reason == crate::round_progress::HIGH_FILE_CHURN {
         super::findings::recent_review_findings(ports.state, input.ledger, Some(input.pr), 3)?
     } else {
@@ -67,7 +72,8 @@ fn submit(ports: &CommandPorts<'_>, leg: &Leg, input: &PlanInput<'_>) -> Result<
         .to_str()
         .ok_or_else(|| parameter("replan_prompt_unavailable: path is not UTF-8"))?;
     let card = json!({"item_key":input.item,"estimate_tokens":20000}).to_string();
-    let out = ports.exec.run(
+    attempt.begin_submission()?;
+    let result = ports.exec.run(
         Tool::Spawner,
         &strings(&[
             "spawn",
@@ -87,8 +93,28 @@ fn submit(ports: &CommandPorts<'_>, leg: &Leg, input: &PlanInput<'_>) -> Result<
             "--prompt-file",
             path,
         ]),
-    )?;
-    parse(&out, "planner")
+    );
+    match result {
+        Ok(out) => parse(&out, "planner"),
+        Err(error) => {
+            if before_launch(&error) {
+                attempt.refused_submission()?;
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Only an admission refusal or an adapter that could not start proves no planner was launched.
+fn before_launch(error: &ToolError) -> bool {
+    match error {
+        ToolError::Refused { .. } => true,
+        ToolError::Internal(message) => {
+            message.starts_with("route adapter could not start")
+                || message.starts_with("cannot determine spawn adapter cgroup:")
+        }
+        _ => false,
+    }
 }
 
 /// A queued or refused request has no launch evidence. An observed child or completed run does.
@@ -129,10 +155,10 @@ pub(super) fn run(
     let (id, deadline, initial) = if let Some((id, _, deadline)) = attempt.submitted() {
         (id.to_owned(), deadline, None)
     } else {
-        let run = submit(ports, leg, input)?;
+        let run = submit(ports, leg, input, attempt)?;
         let id = run["run_id"]
             .as_str()
-            .filter(|id| valid_run_id(id))
+            .filter(|id| valid_run_id(id) && run["status"].is_string())
             .ok_or_else(|| parameter("replan_planner_unavailable: no submitted run"))?;
         let deadline = now() + WAIT_SECONDS as f64;
         attempt.bind(id, &leg.name, deadline)?;

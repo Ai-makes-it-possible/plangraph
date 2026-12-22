@@ -292,9 +292,15 @@ pub(crate) fn resume(args: Vec<String>, output: &mut dyn Write) -> Result<(), St
 /// Recognize both the old bare disk refusal and the current diagnostic.
 #[cfg(unix)]
 fn disk_stop(record: &Value) -> bool {
-    record["reason"]
-        .as_str()
-        .is_some_and(|reason| reason == "disk_low" || reason.starts_with("disk_low:"))
+    use pg_worker_core::fast_check_stamp::refusal::Refusal;
+    record["reason"].as_str().is_some_and(|reason| {
+        reason == "disk_low"
+            || reason.starts_with("disk_low:")
+            || matches!(
+                Refusal::classify(reason),
+                Some(Refusal::DiskLow | Refusal::TargetInvalid)
+            )
+    })
 }
 
 /// A disk refusal with details uses the same fresh path as a bare refusal.
@@ -303,5 +309,9 @@ fn disk_stop(record: &Value) -> bool {
 fn alpha_regression_detailed_disk_stop_routes_fresh() {
     assert!(disk_stop(&json!({"reason":"disk_low: need more room"})));
     assert!(disk_stop(&json!({"reason":"disk_low"})));
+    assert!(disk_stop(
+        &json!({"reason":"cargo_target_unavailable: fixture"})
+    ));
+    assert!(disk_stop(&json!({"reason":"disk_capacity: fixture"})));
     assert!(!disk_stop(&json!({"reason":"another disk_low error"})));
 }

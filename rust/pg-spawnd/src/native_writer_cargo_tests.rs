@@ -65,6 +65,29 @@ fn pre_review_lint_preserves_a_held_target_refusal() {
     );
 }
 
+/// The real head gate reports a capacity wait while its policy build lease is reclaimed.
+#[cfg(target_os = "linux")]
+#[test]
+fn language_gate_preserves_the_busy_build_lease() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _, worktree) = fixture_host(&dir);
+    host.git(&["update-ref", &host.base_pin(), "HEAD"]).unwrap();
+    let pin = Placement::legacy(dir.path().join("cache").join("target"));
+    pinned(&host, &pin);
+    fs::create_dir_all(pin.primary.parent().unwrap()).unwrap();
+    let _held = cargo_cache::try_exclusive_lease(&pin.primary)
+        .unwrap()
+        .unwrap();
+    for path in ["tools/check_new_code_lang.py", "rust/pg-policy/Cargo.toml"] {
+        let path = worktree.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, []).unwrap();
+    }
+    let error = host.checks_run(None).unwrap_err();
+    assert!(error.starts_with("cargo_lease_timeout:"), "{error}");
+    assert!(super::super::native_writer::wait::check_capacity(&error));
+}
+
 #[test]
 fn writer_creates_missing_primary_before_configuring_the_sandbox() {
     let pool = tempfile::tempdir().unwrap();

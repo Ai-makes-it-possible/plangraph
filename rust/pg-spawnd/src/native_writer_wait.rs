@@ -58,9 +58,9 @@ pub(crate) fn clear(driver: &mut impl Driver, record: &mut Value) -> Result<(), 
     Ok(())
 }
 
-/// A check result with these markers never reached the affected tests.
+/// Park a check only for resource shortages that can clear on the current host.
 pub(crate) fn check_capacity(error: &str) -> bool {
-    Refusal::classify(error).is_some_and(|reason| reason != Refusal::NoCheckSlot)
+    Refusal::classify(error).is_some_and(Refusal::is_capacity)
 }
 
 /// A target held by an older process is a wait. Other target errors are permanent.
@@ -68,6 +68,21 @@ pub(crate) fn cargo_capacity(error: &str) -> bool {
     matches!(
         Refusal::classify(error),
         Some(Refusal::TargetHeld | Refusal::LeaseBusy | Refusal::DiskLow)
+    )
+}
+
+/// Wait for an exact-head CI result while keeping the current head and claim.
+pub(crate) fn ci<D: Driver, T>(
+    driver: &mut D,
+    record: &mut Value,
+    operation: impl FnMut(&mut D) -> Result<T, String>,
+) -> Result<T, String> {
+    retry(
+        driver,
+        record,
+        "ci",
+        |reason| reason.starts_with("ci_pending:"),
+        operation,
     )
 }
 
@@ -136,5 +151,12 @@ pub(crate) fn retry<D: Driver, T>(
 
 /// A cooperative writer stop remains distinct from a bookkeeping error.
 pub(crate) fn driver_error(error: String) -> (i32, String) {
-    (if error == super::STOPPED { 10 } else { 6 }, error)
+    let code = if error == super::STOPPED {
+        10
+    } else if Refusal::classify(&error) == Some(Refusal::TargetInvalid) {
+        8
+    } else {
+        6
+    };
+    (code, error)
 }

@@ -16,7 +16,13 @@ fn falling_work_disk_holds_admission_and_requests_cleanup_until_recovered() {
     assert!(!sample(100, 25 * GIB).cleanup_needed());
     let crossing = sample(130, 24 * GIB);
     assert!(crossing.cleanup_needed());
-    assert!(disk_pressure::require_capacity(state.path()).is_err());
+    let error = disk_pressure::require_capacity(state.path()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+    use pg_worker_core::fast_check_stamp::refusal::Refusal;
+    assert_eq!(
+        Refusal::classify(&error.to_string()),
+        Some(Refusal::DiskLow)
+    );
     assert!(sample(160, 14 * GIB).cleanup_needed());
     assert!(!sample(190, 16 * GIB).cleanup_needed());
     assert!(disk_pressure::require_capacity(state.path()).is_ok());

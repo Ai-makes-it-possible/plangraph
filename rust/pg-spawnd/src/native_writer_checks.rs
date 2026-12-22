@@ -108,7 +108,9 @@ fn fast_checks_through_infra(
                 .as_str()
                 .filter(|_| placement["host_busy_retry_from"].is_null())
             {
-                if let Some(mut replacement) = alternate_host(driver, record, busy_host, &failure)?
+                if let Some(mut replacement) = driver
+                    .replace_fast_check_host(record, busy_host)
+                    .filter(|host| host["host"].as_str().is_some_and(|host| host != busy_host))
                 {
                     replacement["host_busy_retry_from"] = json!(busy_host);
                     placement = replacement;
@@ -120,12 +122,13 @@ fn fast_checks_through_infra(
             return unavailable(driver, record, head, reason, failure);
         }
         let writer = record["host"].as_str().unwrap_or("local");
-        if matches!(
-            reason,
-            Refusal::NoCheckSlot | Refusal::SlotTimeout | Refusal::PrepareTimeout
-        ) && placement["host_busy_retry_from"] != writer
-        {
-            if let Some(remote) = placement["remote"].as_str() {
+        if let Some(remote) = placement["remote"].as_str().filter(|_| {
+            reason.is_capacity() || matches!(reason, Refusal::NoCheckSlot | Refusal::PrepareTimeout)
+        }) {
+            if placement["host_busy_retry_from"] != writer
+                && placement["fallback_from"].is_null()
+                && remote != writer
+            {
                 placement = json!({
                     "host":writer, "remote":null, "fallback_from":remote,
                     "reason":reason.marker(), "host_busy_retry_from":placement["host_busy_retry_from"],
@@ -134,9 +137,22 @@ fn fast_checks_through_infra(
                 driver.save(record).map_err(|e| (6, e))?;
                 continue;
             }
-        }
-        if reason == Refusal::NoCheckSlot {
             return unavailable(driver, record, head, reason, failure);
+        }
+        match reason {
+            Refusal::NoCheckSlot => return unavailable(driver, record, head, reason, failure),
+            Refusal::TargetInvalid => {
+                wait::clear(driver, record).map_err(wait::driver_error)?;
+                record["fast_checks"] =
+                    json!({"head":head,"status":"failed","cause":reason.marker(),"output":failure});
+                return Err((8, failure));
+            }
+            Refusal::PrepareTimeout => {
+                wait::clear(driver, record).map_err(wait::driver_error)?;
+                return Ok(Err(failure));
+            }
+            // The host-busy branch made its one replacement decision above.
+            _ => {}
         }
         record["fast_checks"] = json!({"head":head, "status":"busy", "output":failure});
         record["fast_check_infra_reruns"] = json!(record["fast_check_infra_reruns"]
@@ -145,26 +161,6 @@ fn fast_checks_through_infra(
             .saturating_add(1));
         if !wait::park(driver, record, "fast-checks", &failure).map_err(wait::driver_error)? {
             return unavailable(driver, record, head, reason, failure);
-        }
-    }
-}
-
-/// Re-probe eligible hosts after each capacity poll and never retry the excluded host.
-fn alternate_host(
-    driver: &mut impl Driver,
-    record: &mut Value,
-    excluded: &str,
-    failure: &str,
-) -> Result<Option<Value>, (i32, String)> {
-    loop {
-        if let Some(host) = driver
-            .replace_fast_check_host(record, excluded)
-            .filter(|host| host["host"].as_str().is_some_and(|host| host != excluded))
-        {
-            return Ok(Some(host));
-        }
-        if !wait::park(driver, record, "fast-checks", failure).map_err(wait::driver_error)? {
-            return Ok(None);
         }
     }
 }

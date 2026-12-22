@@ -578,6 +578,11 @@ pub(crate) fn admit_disk(
     wait::retry(driver, record, "disk", wait::cargo_capacity, |driver| {
         driver.check_disk_floor(DISK_FLOOR_GB)
     })
+    .inspect_err(|reason| {
+        if reason != STOPPED {
+            record["reason"] = json!(reason);
+        }
+    })
     .map_err(|error| (if error == STOPPED { 10 } else { 8 }, error))
 }
 /// Prepare a writer session and keep its assigned work with any open findings.

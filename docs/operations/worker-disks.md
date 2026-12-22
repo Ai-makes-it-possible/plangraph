@@ -118,7 +118,8 @@ An unavailable configured mount or a device identity change during sampling
 preserves an established hold. A complete
 sample retires device IDs that disappeared after a mount was reconfigured.
 
-The hold closes native and child Cargo placement and requests
+The hold closes native and child Cargo placement, reports the free bytes
+required to reach the resume line, and requests
 `pg-disk-hygiene.service` immediately. Hygiene raises the cleanup floor on
 the held device to at least its resume line. If reading the pressure ledger
 or its configured limits fails, hygiene reports the error and uses its ordinary

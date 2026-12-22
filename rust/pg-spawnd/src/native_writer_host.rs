@@ -197,12 +197,13 @@ impl Host {
 
     fn cargo_build(&self) -> Result<Placement, String> {
         if let Ok(record) = fs::read(&self.record_path) {
-            let record: Value =
-                serde_json::from_slice(&record).map_err(|error| error.to_string())?;
+            use pg_worker_core::fast_check_stamp::refusal::Refusal;
+            let record: Value = serde_json::from_slice(&record)
+                .map_err(|error| Refusal::TargetInvalid.diagnostic(error))?;
             if let Some(value) = record.get("cargo_build") {
-                let pin: Placement =
-                    serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
-                pin.revalidate().map_err(|error| error.to_string())?;
+                let pin: Placement = serde_json::from_value(value.clone())
+                    .map_err(|error| Refusal::TargetInvalid.diagnostic(error))?;
+                pin.revalidate().map_err(Refusal::build_target)?;
                 return Ok(pin);
             }
         }

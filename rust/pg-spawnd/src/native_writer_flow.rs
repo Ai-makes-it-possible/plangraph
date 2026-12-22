@@ -187,7 +187,7 @@ pub(super) fn writer_attempt(
         // Host gates read the verified review range from the run record.
         driver.save(record).map_err(|error| (7, error))?;
         if let Err((code, failure)) = final_gates(driver, record, &base, &head) {
-            if code == 4 || failure == STOPPED || session.is_empty() {
+            if matches!(code, 4 | 8) || failure == STOPPED || session.is_empty() {
                 return Err((code, failure));
             }
             if python_freeze(&failure) {

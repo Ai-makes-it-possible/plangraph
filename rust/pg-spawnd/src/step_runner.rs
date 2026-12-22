@@ -133,6 +133,13 @@ fn failure(step: &Step) -> Option<&str> {
     }
 }
 
+/// A permanent target refusal ends disk admission or checking without consuming another attempt.
+pub(crate) fn terminal_target_refusal(step: &str, reason: &str) -> bool {
+    use pg_worker_core::fast_check_stamp::refusal::Refusal;
+    matches!(step, "worktree" | "fast_checks")
+        && Refusal::classify(reason) == Some(Refusal::TargetInvalid)
+}
+
 /// Where the list stands: the state, and the step index and attempt the next row gets.
 struct Progress {
     state: State,
@@ -283,6 +290,18 @@ impl Runner {
     }
 
     fn terminal(&self) -> Option<Outcome> {
+        if let Some(row) = self.steps.rows.last() {
+            let step = step_name(&row.step);
+            if let Some(reason) =
+                failure(&row.step).filter(|reason| terminal_target_refusal(step, reason))
+            {
+                return Some(Outcome::Failed {
+                    step,
+                    step_index: row.stage.step_index,
+                    reason: reason.into(),
+                });
+            }
+        }
         match &self.progress.state {
             State::Joined { train, manifest } => Some(Outcome::Joined {
                 train: train.clone(),

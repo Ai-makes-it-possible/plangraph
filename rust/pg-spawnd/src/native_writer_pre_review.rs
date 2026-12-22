@@ -73,7 +73,11 @@ pub(super) fn final_gates(
         .map_err(|failure| {
             record["pre_review_gate_failure"] = json!({"head":head, "output":failure});
             record["head_gate"] = pg_spawnd::head_gate::diagnostic(base, head, false, &failure);
-            if pre_review_timeout(&failure) {
+            if pg_worker_core::fast_check_stamp::refusal::Refusal::classify(&failure)
+                == Some(pg_worker_core::fast_check_stamp::refusal::Refusal::TargetInvalid)
+            {
+                (8, failure)
+            } else if pre_review_timeout(&failure) {
                 record["pre_review_gate_failure"]["status"] = json!("unavailable");
                 (
                     4,

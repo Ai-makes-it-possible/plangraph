@@ -617,6 +617,8 @@ Owned fast checks wait up to 900 seconds for a warm slot by default. Set
 without a wait setting can use a temporary target when warm slots are busy.
 The shared Cargo pool uses CPU, memory and disk capacity. Admission records
 name the lock, holder PID and run. Final records include milliseconds waited.
+A slot timeout prints the holders and ends with a `check_slot_timeout`
+diagnostic and exit 75.
 Dispatch applies each host's memory floor and load threshold, ranks eligible
 hosts by CPU load and pressure, and records the placement reason. Exit 75 or a
 completed `host_busy` result can retry on another eligible host. Exit 76

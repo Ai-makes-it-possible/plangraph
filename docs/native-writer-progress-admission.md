@@ -63,6 +63,10 @@ blockers in that case.
 
 ### Native batch ownership
 
+A permanent Cargo target admission failure in the worktree or fast-check step
+ends the batch with exit 8 and its recorded reason. Reopening the step log
+preserves that terminal result.
+
 Rust submissions check the originating state's run records before placement,
 including its forwarded receipts. The explicit CLI batch preflight checks the
 configured spawn state. Target admission checks the owning host's records
@@ -129,10 +133,14 @@ counts. The planner groups files by failing area and puts shared test selection,
 execution or setup changes in their own slices. The job rejects a plan with
 missing or duplicated files or a shared test path mixed into another
 slice. Lockfiles and generated files are excluded. The job saves the submitted
-run ID before waiting and charges one of its three attempts only when the
+submission intent before launching and the run ID before waiting. It charges
+one of its three attempts only when the
 planner started. A failure before launch is retried on the next pass and
 reported to routing once. A planner still running or queued at the wait limit
-is cancelled before the next submission.
+is cancelled before the next submission. If an admission acknowledgment is
+lost, or the expired run cannot be read or cancelled after three tries, the
+job keeps the unresolved submission and reports the stop to routing for
+operator attention.
 The final report uses one delivery ID per job and reaches `sent` only after a
 receiver receipt of the form `sent <id> seq=<n>`.
 

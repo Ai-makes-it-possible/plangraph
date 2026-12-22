@@ -2,7 +2,7 @@
 use super::{Host, Placement, PIN_ENV};
 use pg_worker_core::{
     cargo_build_target::native_directory, cargo_cache, cargo_pool, cargo_run_target,
-    redact::redacted_tail,
+    fast_check_stamp::refusal::Refusal, redact::redacted_tail,
 };
 use std::{
     io,
@@ -91,7 +91,7 @@ pub(super) fn configure_build(
     command
         .env(
             PIN_ENV,
-            serde_json::to_string(pin).map_err(|error| error.to_string())?,
+            serde_json::to_string(pin).map_err(|error| Refusal::TargetInvalid.diagnostic(error))?,
         )
         .env("CARGO_TARGET_DIR", target)
         .env("CARGO_BUILD_BUILD_DIR", target);
@@ -113,20 +113,20 @@ impl Host {
         pin: &Placement,
     ) -> Result<&cargo_pool::SlotLease, String> {
         let checkout = self.cwd.canonicalize().map_err(|error| error.to_string())?;
-        pin.revalidate().map_err(|error| error.to_string())?;
-        let original_pool =
-            cargo_pool::pool_root(&pin.primary).map_err(|error| error.to_string())?;
-        let pool = native_directory(&original_pool).map_err(|error| error.to_string())?;
+        pin.revalidate().map_err(Refusal::build_target)?;
+        let original_pool = cargo_pool::pool_root(&pin.primary).map_err(Refusal::build_target)?;
+        let pool = native_directory(&original_pool).map_err(Refusal::build_target)?;
         let candidate = cargo_run_target::run_target_path(&pin.primary, &self.run_id)
-            .map_err(|error| error.to_string())?;
+            .map_err(Refusal::build_target)?;
         let target = native_directory(&pool.join(candidate.file_name().expect("run target name")))
-            .map_err(|error| error.to_string())?;
+            .map_err(Refusal::build_target)?;
         for path in [&target, &pool] {
             let canonical =
                 cargo_cache::require_writer_target(&checkout, Some(path.as_os_str()), path)
-                    .map_err(|error| error.to_string())?;
+                    .map_err(Refusal::build_target)?;
             if canonical != *path {
-                return Err("native writer Cargo directory has a symlink ancestor".into());
+                return Err(Refusal::TargetInvalid
+                    .diagnostic("native writer Cargo directory has a symlink ancestor"));
             }
         }
         let prepare_primary = || {
@@ -134,12 +134,12 @@ impl Host {
             prepare_directory(&checkout, pin, &primary)
         };
         prepare_primary().map_err(|error| {
-            pg_worker_core::fast_check_stamp::refusal::Refusal::label(
+            Refusal::label(
                 &format!(
                     "cannot prepare primary Cargo target {}",
                     pin.primary.display()
                 ),
-                &error.to_string(),
+                &Refusal::build_target(error),
             )
         })?;
         // The pool trim below must find this run's target freshly used, not idle since its last turn.
@@ -157,7 +157,7 @@ impl Host {
                 self.run_id
             );
         }
-        pin.revalidate().map_err(|error| error.to_string())?;
+        pin.revalidate().map_err(Refusal::build_target)?;
         // A seed copy may use what is free beyond the start floor.
         let budget = self
             .free()
@@ -169,7 +169,7 @@ impl Host {
             .unwrap_or(0);
         let lease =
             cargo_run_target::acquire_at(&pin.primary, &pool, &target, &self.run_id, budget)
-                .map_err(|error| error.to_string())?;
+                .map_err(Refusal::build_target)?;
         eprintln!(
             "native writer {} took its Cargo target {}",
             self.run_id,
@@ -260,12 +260,9 @@ impl Host {
         )
         .map_err(|error| {
             if error.kind() == io::ErrorKind::WouldBlock {
-                pg_worker_core::fast_check_stamp::refusal::Refusal::PoolBusy.diagnostic(error)
+                Refusal::PoolBusy.diagnostic(error)
             } else {
-                pg_worker_core::fast_check_stamp::refusal::Refusal::label(
-                    "Cargo build admission",
-                    &error.to_string(),
-                )
+                Refusal::label("Cargo build admission", &Refusal::build_target(error))
             }
         })
     }
@@ -400,9 +397,7 @@ fn run_pre_review_lints(
         ))
     }) {
         for command in pre_review_lint_commands(args) {
-            run(&command, budget).map_err(|error| {
-                pg_worker_core::fast_check_stamp::refusal::Refusal::label(label, &error)
-            })?;
+            run(&command, budget).map_err(|error| Refusal::label(label, &error))?;
         }
     }
     Ok(())

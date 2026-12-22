@@ -234,6 +234,39 @@ fn a_step_that_keeps_failing_stops_the_batch_with_its_reason() {
     );
 }
 
+/// A permanent Cargo target error remains terminal after reopening the saved steps.
+#[test]
+fn a_permanent_target_refusal_stops_before_retry_and_survives_resume() {
+    let reason = "disk_low: invalid admitted cargo target";
+    for (step, index) in [("worktree", 1), ("fast_checks", 3)] {
+        let expected = Outcome::Failed {
+            step,
+            step_index: index,
+            reason: reason.into(),
+        };
+        let mut actions = Script::new(&[]);
+        actions.fail.push_back((step, reason));
+        let mut runner = Runner::new(inputs(), Limits::default());
+        assert_eq!(
+            runner.run(&mut actions, &mut Rows::default(), &mut tick()),
+            expected
+        );
+        assert_eq!(
+            actions.calls.iter().filter(|call| **call == step).count(),
+            1
+        );
+        let saved = serde_json::to_vec(runner.steps()).unwrap();
+        let steps = serde_json::from_slice(&saved).unwrap();
+        let mut reopened = Runner::resume(inputs(), Limits::default(), steps).unwrap();
+        let mut actions = Script::new(&[]);
+        assert_eq!(
+            reopened.run(&mut actions, &mut Rows::default(), &mut tick()),
+            expected
+        );
+        assert!(actions.calls.is_empty());
+    }
+}
+
 #[test]
 fn a_red_ci_class_ends_the_list_without_a_train_join() {
     let mut actions = Script::new(&[]);

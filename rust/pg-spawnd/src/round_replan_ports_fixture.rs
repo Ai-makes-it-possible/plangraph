@@ -25,6 +25,72 @@ fn failed_planner_submissions_retry_without_charging_and_report_once() {
     assert_eq!(exec.count("Bus send"), 2);
 }
 
+/// An ambiguous spawn receipt never authorizes a second detached submission.
+#[test]
+fn a_lost_spawn_receipt_blocks_and_reports_once() {
+    let dir = tempfile::tempdir().unwrap();
+    replan::tests::refused_run(dir.path());
+    let exec = Recorder {
+        lost_spawn_receipt: true,
+        ..Recorder::default()
+    };
+    assert!(pass(dir.path(), &exec)[0]
+        .1
+        .contains("replan_planner_unconfirmed"));
+    assert_eq!(pass(dir.path(), &exec)[0].1, "exhausted");
+    assert_eq!(exec.count("Spawner spawn"), 1);
+    assert_eq!(exec.count("Bus send"), 1);
+}
+
+/// An expired unreadable planner keeps its identity and stops polling after three failed reads.
+#[test]
+fn an_unreadable_expired_planner_blocks_and_reports_once() {
+    let dir = tempfile::tempdir().unwrap();
+    replan::tests::refused_run(dir.path());
+    let exec = Recorder {
+        planner_wait_status: Some("running"),
+        planner_wait_unavailable: true,
+        planner_result_unavailable: true,
+        ..Recorder::default()
+    };
+    let outcome = pass(dir.path(), &exec);
+    let path = dir.path().join("replans").join(&outcome[0].0);
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+    let mut saved = read();
+    saved["plan_run"]["deadline"] = json!(1.0);
+    std::fs::write(&path, saved.to_string()).unwrap();
+    for _ in 0..2 {
+        assert!(pass(dir.path(), &exec)[0].1.contains("unknown run id"));
+    }
+    assert!(pass(dir.path(), &exec)[0]
+        .1
+        .contains("replan_planner_unconfirmed"));
+    assert_eq!(pass(dir.path(), &exec)[0].1, "exhausted");
+    assert_eq!(read()["plan_run"]["id"], "run-planner");
+    assert_eq!(read()["plan_attempts"], 1);
+    assert_eq!(exec.count("Spawner spawn"), 1);
+    assert_eq!(exec.count("Spawner result"), 3);
+    assert_eq!(exec.count("Bus send"), 1);
+}
+
+/// A queued prelaunch notice is obsolete once the final plan exists.
+#[test]
+fn a_saved_plan_suppresses_an_undelivered_prelaunch_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    replan::tests::refused_run(dir.path());
+    let exec = Recorder::default();
+    *exec.bus_queues.borrow_mut() = true;
+    *exec.planner_unavailable.borrow_mut() = true;
+    assert!(pass(dir.path(), &exec)[0].1.contains("launch unavailable"));
+    *exec.planner_unavailable.borrow_mut() = false;
+    assert_ne!(pass(dir.path(), &exec)[0].1, "done");
+    let calls = exec.count("Bus send");
+    *exec.bus_queues.borrow_mut() = false;
+    assert_eq!(pass(dir.path(), &exec)[0].1, "done");
+    assert_eq!(exec.count("Bus send"), calls + 1);
+    assert!(exec.calls.borrow().last().unwrap().contains("REPLAN"));
+}
+
 /// A restart reattaches to the submitted run, including after the wait deadline.
 #[test]
 fn planner_wait_transport_failure_reattaches_to_the_saved_run() {
@@ -93,6 +159,8 @@ pub(crate) struct Recorder {
     pub(crate) planner_wait_status: Option<&'static str>,
     pub(crate) planner_unavailable: RefCell<bool>,
     pub(crate) planner_wait_unavailable: bool,
+    pub(crate) planner_result_unavailable: bool,
+    pub(crate) lost_spawn_receipt: bool,
 }
 impl Recorder {
     pub(crate) fn count(&self, prefix: &str) -> usize {
@@ -123,6 +191,9 @@ impl Exec for Recorder {
             (Tool::Spawner, "spawn", _) if *self.planner_unavailable.borrow() => {
                 Err(parameter("fixture planner launch unavailable"))
             }
+            (Tool::Spawner, "spawn", _) if self.lost_spawn_receipt => Err(ToolError::Internal(
+                "fixture adapter lost the launch receipt".into(),
+            )),
             (Tool::Spawner, "spawn", _) => {
                 let option = |name| &args[args.iter().position(|arg| arg == name).unwrap() + 1];
                 assert_eq!(option("--role"), "orchestrate");
@@ -168,6 +239,9 @@ impl Exec for Recorder {
             }
             (Tool::Spawner, "wait", "run-planner") if self.planner_wait_unavailable => {
                 Err(parameter("fixture planner wait transport unavailable"))
+            }
+            (Tool::Spawner, "result", "run-planner") if self.planner_result_unavailable => {
+                Err(parameter("unknown run id"))
             }
             (Tool::Spawner, "wait" | "result", "run-planner") => {
                 let status = self.planner_wait_status.expect("initial live planner");

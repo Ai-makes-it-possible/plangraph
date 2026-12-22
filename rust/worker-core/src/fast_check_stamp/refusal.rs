@@ -10,6 +10,7 @@ pub enum Refusal {
     PrepareTimeout,
     HostBusy,
     DiskLow,
+    TargetInvalid,
     TargetHeld,
     LeaseBusy,
 }
@@ -23,7 +24,8 @@ impl Refusal {
             Self::SlotTimeout => "check_slot_timeout",
             Self::PrepareTimeout => "cargo_prepare_timeout",
             Self::HostBusy => super::HOST_BUSY,
-            Self::DiskLow => "disk_low",
+            Self::DiskLow => "disk_capacity",
+            Self::TargetInvalid => "cargo_target_unavailable",
             Self::TargetHeld => "cargo_target_held",
             Self::LeaseBusy => "cargo_lease_timeout",
         }
@@ -32,6 +34,29 @@ impl Refusal {
     /// Attach detail without changing the leading disposition.
     pub fn diagnostic(self, detail: impl std::fmt::Display) -> String {
         format!("{}: {detail}", self.marker())
+    }
+
+    /// Only resource shortages that can clear without changing the setup may park a check.
+    pub fn is_capacity(self) -> bool {
+        matches!(
+            self,
+            Self::PoolBusy | Self::SlotTimeout | Self::DiskLow | Self::TargetHeld | Self::LeaseBusy
+        )
+    }
+
+    /// Classify an error at the Cargo target admission boundary using its measured state.
+    pub fn build_target(error: std::io::Error) -> String {
+        if error.kind() == std::io::ErrorKind::StorageFull {
+            Self::DiskLow.diagnostic(error)
+        } else {
+            // Preserve existing disk diagnostics that already identify the failed setup.
+            let detail = error.to_string();
+            if Self::classify(&detail).is_some() {
+                detail
+            } else {
+                Self::TargetInvalid.diagnostic(detail)
+            }
+        }
     }
 
     /// Finish the CLI report with its own diagnostic after any captured detail.
@@ -49,21 +74,32 @@ impl Refusal {
     /// Classify the first line of a diagnostic emitted by an admission boundary.
     pub fn classify(error: &str) -> Option<Self> {
         let first = error.lines().next()?;
-        let (marker, _) = first.split_once(':').unwrap_or((first, ""));
+        let (marker, detail) = first.split_once(':').unwrap_or((first, ""));
+        let detail = detail.trim_start();
         match marker {
-            "fast_checks_busy" | "cargo pool busy" => Some(Self::PoolBusy),
+            "fast_checks_busy" => Some(Self::PoolBusy),
+            "cargo pool busy" if detail.contains("none is reserved for checks") => {
+                Some(Self::NoCheckSlot)
+            }
+            "cargo pool busy" if detail.starts_with("preparation timed out for ") => {
+                Some(Self::PrepareTimeout)
+            }
+            "cargo pool busy" => Some(Self::PoolBusy),
             "no_check_slot" => Some(Self::NoCheckSlot),
             "check_slot_timeout" => Some(Self::SlotTimeout),
             "cargo_prepare_timeout" => Some(Self::PrepareTimeout),
             super::HOST_BUSY => Some(Self::HostBusy),
-            "disk_low" => Some(Self::DiskLow),
+            "disk_capacity" => Some(Self::DiskLow),
+            "disk_low" if measured_floor(detail) => Some(Self::DiskLow),
+            "disk_low" | "cargo_target_unavailable" => Some(Self::TargetInvalid),
             "cargo_target_held" | "the run's cargo target is held by another process" => {
                 Some(Self::TargetHeld)
             }
-            "cargo_lease_timeout"
-            | "cargo lease unavailable"
-            | "CargoLeaseTimeout"
-            | "cache lease held" => Some(Self::LeaseBusy),
+            "cargo_lease_timeout" | "CargoLeaseTimeout" | "cache lease held" => {
+                Some(Self::LeaseBusy)
+            }
+            "cargo lease unavailable" if detail == "target busy" => Some(Self::LeaseBusy),
+            "cargo lease unavailable" => Some(Self::TargetInvalid),
             _ => None,
         }
     }
@@ -78,24 +114,37 @@ impl Refusal {
             Self::DiskLow => 77,
             Self::TargetHeld => 78,
             Self::LeaseBusy => 79,
+            Self::TargetInvalid => 8,
         }
     }
 
-    /// Use the CLI's diagnostic only to refine an already-confirmed busy exit.
+    /// Decode only a known fast-check process, including legacy disk and busy reports.
     pub fn from_process(code: i32, output: &str) -> Option<Self> {
+        let reports = || {
+            output
+                .lines()
+                .rev()
+                .filter_map(|line| Self::classify(line.strip_prefix("fast-checks: ")?))
+        };
         match code {
             BUSY_EXIT => Some(
-                output
-                    .lines()
-                    .rev()
-                    .filter_map(|line| Self::classify(line.strip_prefix("fast-checks: ")?))
-                    .find(|reason| reason.exit_code() == BUSY_EXIT)
+                reports()
+                    .find(|reason| reason.exit_code() == BUSY_EXIT && *reason != Self::PoolBusy)
                     .unwrap_or(Self::PoolBusy),
             ),
             HOST_BUSY_EXIT => Some(Self::HostBusy),
-            77 => Some(Self::DiskLow),
+            77 => Some(
+                reports()
+                    .find(|reason| matches!(reason, Self::DiskLow | Self::TargetInvalid))
+                    .unwrap_or(Self::DiskLow),
+            ),
             78 => Some(Self::TargetHeld),
-            79 => Some(Self::LeaseBusy),
+            79 => Some(
+                reports()
+                    .find(|reason| matches!(reason, Self::LeaseBusy | Self::TargetInvalid))
+                    .unwrap_or(Self::LeaseBusy),
+            ),
+            8 => Some(Self::TargetInvalid),
             _ => None,
         }
     }
@@ -108,4 +157,46 @@ impl Refusal {
             format!("{label}: {error}")
         }
     }
+}
+
+/// Identify the legacy "need N bytes/GiB" form from an actual free-space measurement.
+fn measured_floor(detail: &str) -> bool {
+    let Some((amount, rest)) = detail.strip_prefix("need ").and_then(|s| s.split_once(' ')) else {
+        return false;
+    };
+    amount.parse::<u64>().is_ok() && matches!(rest.split_whitespace().next(), Some("bytes" | "GiB"))
+}
+
+/// Legacy protocol codes distinguish measured shortages from broken admission setup.
+#[test]
+fn legacy_disk_and_lease_failures_preserve_their_wait_disposition() {
+    for (code, line, expected) in [
+        (77, "disk_low: need 10 bytes free", Refusal::DiskLow),
+        (
+            77,
+            "disk_low: host fixture: missing build drives",
+            Refusal::TargetInvalid,
+        ),
+        (
+            79,
+            "cargo lease unavailable: target busy",
+            Refusal::LeaseBusy,
+        ),
+        (
+            79,
+            "cargo lease unavailable: read-only file system",
+            Refusal::TargetInvalid,
+        ),
+    ] {
+        let report = Refusal::cli_report(line);
+        assert_eq!(Refusal::from_process(code, &report), Some(expected));
+    }
+    let output = concat!(
+        "fast-checks: cargo pool busy: preparation timed out for fixture\n",
+        "fast-checks: cargo pool busy: nothing checked; no receipt"
+    );
+    assert_eq!(
+        Refusal::from_process(75, output),
+        Some(Refusal::PrepareTimeout)
+    );
 }

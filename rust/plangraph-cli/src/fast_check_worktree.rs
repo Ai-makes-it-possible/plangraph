@@ -17,8 +17,6 @@ use std::{
 
 /// The child writes one `check` line per executed step into the file this variable names.
 pub(super) const RESULTS_ENV: &str = "PG_FAST_CHECK_RESULTS";
-/// Compiler-admission budget handed to the owned child after the lease was acquired.
-pub(super) const PREPARE_MILLIS: &str = "PG_FAST_CHECK_PREPARE_MILLIS";
 
 /// The nested check inherits the results file from its owning check process.
 #[cfg(target_os = "linux")]
@@ -92,7 +90,8 @@ fn lease_slot(
     wait: Option<Duration>,
 ) -> Result<cargo_pool::SlotLease> {
     #[cfg(target_os = "linux")]
-    let mount = pg_worker_core::cargo_cache::BuildMount::open(pin).map_err(|e| e.to_string())?;
+    let mount =
+        pg_worker_core::cargo_cache::BuildMount::open(pin).map_err(Refusal::build_target)?;
     #[cfg(not(target_os = "linux"))]
     let mount = None;
     super::target::resolve_cargo_target(
@@ -147,6 +146,9 @@ pub(super) fn run_at(
     let local_env = LocalEnv::discover(root).map_err(|error| error.to_string())?;
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let lease_started = Instant::now();
+    let prepare_budget = selector
+        .then(super::readiness::preparation_budget)
+        .transpose()?;
     let wait = if selector {
         super::target::configured_slot_wait(true)?
     } else {
@@ -242,11 +244,16 @@ pub(super) fn run_at(
             return Err("FC-REFUSED: check shares the source worktree identity".into());
         }
         verify_checkout(&local_env, &checkout, &identity, checkout_head, &tree)?;
-        set_preparation_budget(&mut check);
-        let status = pin
-            .as_ref()
-            .map_or(Ok(()), |pin| pin.revalidate())
-            .and_then(|()| check.status());
+        if let Some(budget) = prepare_budget {
+            check.env(
+                super::readiness::PREPARE_MILLIS,
+                budget.as_millis().to_string(),
+            );
+        }
+        if let Some(pin) = &pin {
+            pin.revalidate().map_err(Refusal::build_target)?;
+        }
+        let status = check.status();
         verify_checkout(&local_env, &checkout, &identity, checkout_head, &tree)?;
         status.map_err(|error| error.to_string())
     })();
@@ -267,33 +274,6 @@ pub(super) fn run_at(
             .map_err(|error| error.to_string())?;
     }
     settle_at(root, head, &tree, &results, status, candidate, lane_base)
-}
-
-/// Pass the compile budget to the child independently of slot wait and checkout time.
-fn set_preparation_budget(check: &mut Command) {
-    check.env(
-        PREPARE_MILLIS,
-        super::readiness::DEFAULT_PREPARE_BUDGET
-            .as_millis()
-            .to_string(),
-    );
-}
-
-/// The actual check child receives the full compiler budget with a short queue setting.
-#[cfg(unix)]
-#[test]
-fn owned_child_gets_full_preparation_budget_after_a_short_slot_wait() {
-    let mut child = Command::new("sh");
-    child
-        .args([
-            "-c",
-            "printf '%s/%s' \"$PG_FAST_CHECK_SLOT_WAIT_S\" \"$PG_FAST_CHECK_PREPARE_MILLIS\"",
-        ])
-        .env("PG_FAST_CHECK_SLOT_WAIT_S", "60");
-    set_preparation_budget(&mut child);
-    let output = child.output().unwrap();
-    assert!(output.status.success());
-    assert_eq!(output.stdout, b"60/900000");
 }
 
 /// Publish the check result under the scope and inputs used by the child.

@@ -371,15 +371,18 @@ wait. A cooperative writer stop interrupts the next retry boundary.
 - CI pending keeps the same head until CI settles or the writer is stopped.
 - Review pending retains the review's own deadline. Polling seat capacity
   has no repeat cap and remains cancellable.
-- A full Cargo pool, held target or lease, and low disk keep the head and
-  wait for capacity. Each check attempt has its own slot queue and preparation
-  budgets. There is no repeat cap on these waits.
+- A full Cargo pool, held target or lease, and a measured disk shortfall keep
+  the head and wait for local capacity. A remote capacity refusal can switch
+  once to the eligible writer host before waiting there.
+- An invalid target, missing build mount or missing build-drive configuration
+  ends the run with exit 8 and the admission reason.
 - A pool with no dedicated slot uses the writer once if the writer is an
   eligible fallback. Without that fallback the head ends as unavailable,
   since waiting cannot change the pool configuration.
-- After a host-busy result, placement polls for a different eligible host
-  until one qualifies or the writer is stopped. A host-busy result on the
-  replacement ends that host retry.
+- An affected-test timeout under load can run once on a different eligible host.
+  If none qualifies or the replacement also times out under load, the check
+  ends as unavailable. An expired local preparation or overall check budget
+  ends the check as failed.
 
 [Writer-place record](../../rust/pg-spawnd/src/native_writer_stage.rs#L51-L55)
 and [feeder occupancy](../../rust/plangraph-cli/src/feeder/sources.rs#L256-L262).

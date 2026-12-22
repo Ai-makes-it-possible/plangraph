@@ -60,10 +60,10 @@ pub(in crate::fast_checks) fn resolve_with_cap(
 ) -> Result<cargo_pool::SlotLease> {
     let worktree = root.canonicalize().map_err(|e| e.to_string())?;
     let count = cargo_pool::configured_slot_count(primary);
-    let slots = cargo_pool::pool_slots(primary, count).map_err(|e| e.to_string())?;
+    let slots = cargo_pool::pool_slots(primary, count).map_err(Refusal::build_target)?;
     // Only the paths the pool creates must be plain directories; an ancestor such as
     // `~/.cache` may legitimately be a symlink onto a work drive.
-    let pool_root = cargo_pool::pool_root(primary).map_err(|e| e.to_string())?;
+    let pool_root = cargo_pool::pool_root(primary).map_err(Refusal::build_target)?;
     for path in slots.iter().chain(std::iter::once(&pool_root)) {
         if path.starts_with(&worktree)
             || worktree.starts_with(path)
@@ -72,12 +72,13 @@ pub(in crate::fast_checks) fn resolve_with_cap(
                 .any(|c| c == std::path::Component::ParentDir)
             || path.is_symlink()
         {
-            return Err("cargo pool must be outside the checkout and must not be a symlink".into());
+            return Err(Refusal::TargetInvalid
+                .diagnostic("cargo pool must be outside the checkout and must not be a symlink"));
         }
     }
     #[cfg(target_os = "linux")]
     if let Some(mount) = guard {
-        mount.revalidate().map_err(|error| error.to_string())?;
+        mount.revalidate().map_err(Refusal::build_target)?;
     }
     let mut report = pg_worker_core::disk_hygiene::Report::default();
     let _ = cargo_pool::enforce_pool_cap(primary, &slots[1..], cap_bytes, true, &mut report);
@@ -95,17 +96,17 @@ pub(in crate::fast_checks) fn resolve_with_cap(
             };
             eprintln!("fast-checks: {reason}; using a temporary Cargo target");
         }
-        Err(error) => return Err(format!("cargo pool: {error}")),
+        Err(error) => return Err(Refusal::label("cargo pool", &Refusal::build_target(error))),
     }
     #[cfg(target_os = "linux")]
     if let Some(mount) = guard {
-        mount.directory(&pool_root).map_err(|e| e.to_string())?;
+        mount.directory(&pool_root).map_err(Refusal::build_target)?;
     }
     let target = cargo_pool::acquire_temporary_check_target(primary, run)
-        .map_err(|error| format!("temporary Cargo target: {error}"))?;
+        .map_err(|error| Refusal::label("temporary Cargo target", &Refusal::build_target(error)))?;
     #[cfg(target_os = "linux")]
     if let Some(mount) = guard {
-        mount.revalidate().map_err(|e| e.to_string())?;
+        mount.revalidate().map_err(Refusal::build_target)?;
     }
     Ok(target)
 }
@@ -161,12 +162,15 @@ pub(super) fn acquire_slot_with_wait(
     let result = loop {
         #[cfg(target_os = "linux")]
         if let Some(mount) = guard {
-            mount.revalidate().map_err(|error| error.to_string())?;
+            mount.revalidate().map_err(Refusal::build_target)?;
         }
         let attempt = try_check_slot(primary, count, run, guard);
         let busy = match attempt {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => error,
-            result => break result.map_err(|error| format!("cargo pool: {error}")),
+            result => {
+                break result
+                    .map_err(|error| Refusal::label("cargo pool", &Refusal::build_target(error)))
+            }
         };
         if !announced {
             eprintln!(

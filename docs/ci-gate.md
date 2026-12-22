@@ -261,7 +261,11 @@ running the standalone checks. A workspace used only to exclude standalone
 crates skips the policy prebuild. Cached policy reads use a read lease. Cargo
 formatting and inspection run without compiler admission even with global Cargo
 options. A compiler child with an inherited target pin still checks the host's
-disk-pressure hold before using that pin. Managed compilers use the checkout's
+disk-pressure hold before using that pin.
+An invalid Cargo target or missing build mount ends native fast checks with exit
+8 and the admission reason. A measured disk shortfall reports the required
+free bytes and can be retried once capacity recovers.
+Managed compilers use the checkout's
 Rust toolchain pin when the caller has no override. Ordinary Windows checks run
 in a job that terminates the tree when its supervisor exits.
 Private records are written atomically through the worker-core record helper. A

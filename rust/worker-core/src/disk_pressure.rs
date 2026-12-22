@@ -263,10 +263,14 @@ pub fn require_capacity(state: &Path) -> io::Result<()> {
         .into_iter()
         .find(|(_, sample)| sample.held_since.is_some())
     {
-        return Err(io::Error::other(format!(
-            "disk_low: build hold on device {device}, {} bytes free",
-            sample.free
-        )));
+        let need = Limits::configured()?.resume;
+        return Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!(
+                "disk_low: need {need} bytes free or more and a cleared pressure projection on device {device}; available_bytes={}",
+                sample.free
+            ),
+        ));
     }
     Ok(())
 }

@@ -366,6 +366,7 @@ fn run_job(state: &Path, path: &Path, ports: &dyn Ports) -> String {
         return "done".into();
     }
     if job["plan_exhausted"] == true {
+        report::try_block_notice(path, &mut job, ports);
         return "exhausted".into();
     }
     let outcome = drive(state, path, &mut job, ports);

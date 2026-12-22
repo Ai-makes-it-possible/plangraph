@@ -439,7 +439,13 @@ impl StepActions for Actions {
                 services.renew(items, claim)?;
                 host.fast_checks(head)
             },
-        )?;
+        )
+        .inspect_err(|reason| {
+            use pg_worker_core::fast_check_stamp::refusal::Refusal;
+            if Refusal::classify(reason) == Some(Refusal::TargetInvalid) {
+                self.record["reason"] = json!(reason);
+            }
+        })?;
         let stamp = self.stamp(head, None)?;
         self.record["review_base"] = json!(basis);
         self.record["final_head"] = json!(head);
@@ -582,16 +588,10 @@ impl StepActions for Actions {
         let services = &self.services;
         let items = &self.items;
         let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
-        let output = native_writer::wait::retry(
-            &mut self.host,
-            &mut self.record,
-            "ci",
-            |reason| reason.starts_with("ci_pending:"),
-            |_| {
-                services.renew(items, claim)?;
-                services.ci_class(head, pr)
-            },
-        )?;
+        let output = native_writer::wait::ci(&mut self.host, &mut self.record, |_| {
+            services.renew(items, claim)?;
+            services.ci_class(head, pr)
+        })?;
         self.green = Some((
             head.into(),
             pr,

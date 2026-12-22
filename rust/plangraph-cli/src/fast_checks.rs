@@ -418,16 +418,13 @@ fn execute(args: &[String]) -> Result<()> {
         let encoded = serde_json::to_string(&pin).map_err(|error| error.to_string())?;
         #[cfg(target_os = "linux")]
         let mount = pg_worker_core::cargo_cache::BuildMount::open(&pin)
-            .map_err(|error| error.to_string())?;
+            .map_err(stamp::refusal::Refusal::build_target)?;
         #[cfg(not(target_os = "linux"))]
         let mount = None;
         let head = pg_worker_core::git::git(&root, &["rev-parse", "HEAD"])
             .map_err(|error| error.to_string())?;
         let wait = target::configured_slot_wait(results.is_some())?;
-        let inherited = std::env::var(owned::PREPARE_MILLIS)
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .map(Duration::from_millis);
+        let prepare_budget = readiness::preparation_budget()?;
         let report_lease = std::env::var_os(LEASED_SLOT_ENV).is_none();
         if report_lease {
             readiness::phase(
@@ -461,7 +458,7 @@ fn execute(args: &[String]) -> Result<()> {
         }
         // Every step, the Python ones too, finds cargo on a host whose PATH lacks rustup's bin.
         let cargo_path = pg_worker_core::cargo_bin::child_path();
-        let deadline = Instant::now() + inherited.unwrap_or(readiness::DEFAULT_PREPARE_BUDGET);
+        let deadline = Instant::now() + prepare_budget;
         Some((pin, encoded, mount, target, cargo_path, deadline))
     } else {
         None

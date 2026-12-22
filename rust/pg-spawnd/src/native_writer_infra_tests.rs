@@ -13,10 +13,8 @@ struct Fake {
     checked: Vec<String>,
     stamped: Vec<String>,
     waits: Vec<u32>,
-    saved_busy: Vec<Value>,
     last_saved: Value,
     parked: Vec<Value>,
-    placements: usize,
     selected_hosts: Vec<String>,
     reclaims: Vec<bool>,
     no_replacement: bool,
@@ -25,6 +23,7 @@ struct Fake {
     shared_review: Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>,
     review_busy: usize,
     pre_review_failure: Option<&'static str>,
+    disk_error: Option<&'static str>,
     park_checks_until: usize,
 }
 fn fake(checks: Vec<String>) -> Fake {
@@ -36,10 +35,8 @@ fn fake(checks: Vec<String>) -> Fake {
         checked: vec![],
         stamped: vec![],
         waits: vec![],
-        saved_busy: vec![],
         last_saved: Value::Null,
         parked: vec![],
-        placements: 0,
         selected_hosts: vec![],
         reclaims: vec![],
         no_replacement: false,
@@ -48,6 +45,7 @@ fn fake(checks: Vec<String>) -> Fake {
         shared_review: None,
         review_busy: 0,
         pre_review_failure: None,
+        disk_error: None,
         park_checks_until: 0,
     }
 }
@@ -68,7 +66,10 @@ impl Driver for Fake {
         Ok("base".into())
     }
     fn disk_free(&mut self) -> Result<crate::native_writer::DiskSample, String> {
-        Ok(crate::native_writer::DiskSample::fixture(50))
+        self.disk_error.map_or_else(
+            || Ok(crate::native_writer::DiskSample::fixture(50)),
+            |reason| Err(reason.into()),
+        )
     }
     fn execute(&mut self, _: Option<&str>, prompt: &str) -> Result<String, String> {
         self.turns += 1;
@@ -110,7 +111,6 @@ impl Driver for Fake {
         Ok(())
     }
     fn place_fast_checks(&mut self, record: &Value) -> Option<Value> {
-        self.placements += 1;
         let remote = (record["host"] != "idle").then_some("idle");
         Some(json!({"host":"idle","remote":remote,"reason":"spare capacity"}))
     }
@@ -185,7 +185,7 @@ impl Driver for Fake {
         }
         Ok(())
     }
-    /// Capture the first wait for each phase and the busy fast-check records.
+    /// Capture the first wait for each phase.
     fn save(&mut self, record: &Value) -> Result<(), String> {
         if !record["capacity_wait"].is_null()
             && !self
@@ -196,9 +196,6 @@ impl Driver for Fake {
             self.parked.push(record.clone());
         }
         self.last_saved = record.clone();
-        if record["fast_checks"]["status"] == "busy" && record["ended"].is_null() {
-            self.saved_busy.push(record["fast_checks"].clone());
-        }
         Ok(())
     }
 }
@@ -278,7 +275,7 @@ fn full_pool() -> String {
     wrapped(&Refusal::PoolBusy.diagnostic(error))
 }
 
-/// Build placement reports low disk before tests, even with the shared-output wrapper.
+/// Build placement reports an unavailable mount before tests.
 fn missing_build_mount() -> String {
     let temp = tempfile::tempdir().unwrap();
     let mount = temp.path().join("missing");
@@ -292,9 +289,54 @@ fn missing_build_mount() -> String {
     };
     assert_eq!(
         Refusal::classify(&error.to_string()),
-        Some(Refusal::DiskLow)
+        Some(Refusal::TargetInvalid)
     );
     wrapped(&error.to_string())
+}
+
+/// A measured disk floor refusal crosses the same wrapper as a CLI build refusal.
+fn measured_disk_refusal() -> String {
+    wrapped(&DiskSample::fixture(1).require(2).unwrap_err())
+}
+
+/// Permanent admission errors exit before a turn without parking the owner's claims.
+#[test]
+fn permanent_target_errors_exit_eight_without_waiting() {
+    for reason in [
+        "disk_low: invalid admitted cargo target",
+        "disk_low: native writer has no admitted cargo target",
+        "disk_low: host fixture: missing build drives in host profile",
+    ] {
+        let mut driver = Fake {
+            disk_error: Some(reason),
+            park_checks_until: usize::MAX,
+            stop_wait_after: Some(1),
+            ..fake(vec![])
+        };
+        let record = run(&mut driver, json!({}), "brief");
+        assert_eq!(record["exit_code"], 8, "{record}");
+        assert_eq!(record["reason"], reason);
+        assert!(driver.waits.is_empty());
+        assert_eq!(driver.turns, 0);
+    }
+    let mut driver = Fake {
+        pre_review_failure: Some("disk_low: invalid admitted cargo target"),
+        ..fake(vec![])
+    };
+    let record = run(&mut driver, json!({}), "brief");
+    assert_eq!(record["exit_code"], 8, "{record}");
+    assert_eq!(driver.turns, 1);
+    assert!(driver.checked.is_empty());
+
+    let mut driver = fake(vec![missing_build_mount()]);
+    let record = run(&mut driver, json!({"host":"writer"}), "brief");
+    assert_eq!(record["exit_code"], 8, "{record}");
+    assert!(record["reason"]
+        .as_str()
+        .unwrap()
+        .contains("work mount unavailable"));
+    assert_eq!(driver.selected_hosts, ["idle"]);
+    assert_eq!(driver.turns, 1);
 }
 
 /// Full pools, disk pressure and held targets keep the exact accepted head beyond eight polls.
@@ -308,18 +350,50 @@ fn transient_check_capacity_preserves_the_head_beyond_eight_polls() {
         .unwrap_err();
     for refusal in [
         full_pool(),
-        missing_build_mount(),
+        measured_disk_refusal(),
         wrapped(&held.to_string()),
     ] {
         let mut driver = Fake {
             park_checks_until: usize::MAX,
             ..fake(vec![refusal; 10])
         };
-        let record = run(&mut driver, json!({}), "brief");
+        let record = run(&mut driver, json!({"host":"idle"}), "brief");
         assert_eq!(record["exit_code"], 0, "{record}");
         assert_eq!(record["last_capacity_wait"]["attempt"], 10);
         assert_eq!(driver.checked, vec!["head-1"; 11]);
         assert_eq!(driver.turns, 1);
+    }
+}
+
+/// A remote capacity refusal gives the same head one fallback to the writer host.
+#[test]
+fn remote_capacity_refusals_fall_back_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let primary = temp.path().join("target");
+    let _held =
+        pg_worker_core::cargo_run_target::acquire_run_target(&primary, "run-fixture", 0).unwrap();
+    let held = pg_worker_core::cargo_run_target::acquire_run_target(&primary, "run-fixture", 0)
+        .unwrap_err();
+    for failure in [
+        full_pool(),
+        measured_disk_refusal(),
+        wrapped(&held.to_string()),
+        wrapped(&Refusal::LeaseBusy.diagnostic("an exclusive lease is held")),
+        wrapped_output(
+            75,
+            "fast-checks: cargo pool busy: nothing checked; no receipt",
+        ),
+        wrapped_output(
+            75,
+            "fast-checks: cargo pool busy: none is reserved for checks",
+        ),
+    ] {
+        let mut driver = fake(vec![failure]);
+        let result = run(&mut driver, json!({"host":"writer"}), "brief");
+        assert_eq!(result["exit_code"], 0, "{result}");
+        assert_eq!(driver.selected_hosts, ["idle", "writer"]);
+        assert_eq!(driver.checked, ["head-1", "head-1"]);
+        assert!(driver.waits.is_empty());
     }
 }
 
@@ -337,19 +411,13 @@ fn review_and_ci_pending_outlast_eight_polls() {
     assert_eq!(record["last_capacity_wait"]["attempt"], 10);
     let mut record = json!({});
     let mut remaining = 10;
-    wait::retry(
-        &mut driver,
-        &mut record,
-        "ci",
-        |reason| reason.starts_with("ci_pending:"),
-        |_| {
-            if remaining == 0 {
-                return Ok(());
-            }
-            remaining -= 1;
-            Err("ci_pending: fixture".into())
-        },
-    )
+    wait::ci(&mut driver, &mut record, |_| {
+        if remaining == 0 {
+            return Ok(());
+        }
+        remaining -= 1;
+        Err("ci_pending: fixture".into())
+    })
     .unwrap();
     assert_eq!(record["last_capacity_wait"]["attempt"], 10);
 }
@@ -417,6 +485,12 @@ fn host_busy_and_fixed_slot_configuration_preserve_writer_eligibility() {
     assert_eq!(result["exit_code"], 4, "{result}");
     assert_eq!(driver.selected_hosts, ["idle", "alternate"]);
     assert!(driver.waits.is_empty());
+    driver.commit_turns = 1;
+    let rechecked = run_resume(&mut driver, result, "session", "recheck the admitted head");
+    assert_eq!(rechecked["exit_code"], 0, "{rechecked}");
+    assert_eq!(driver.checked, ["head-1"; 3]);
+    assert_eq!(driver.stamped, ["head-1"]);
+    assert_eq!(driver.turns, 2);
 
     let mut driver = fake(vec![busy.clone(), busy]);
     let result = run(&mut driver, json!({"host":"writer"}), "brief");
@@ -424,20 +498,19 @@ fn host_busy_and_fixed_slot_configuration_preserve_writer_eligibility() {
     assert_eq!(driver.selected_hosts, ["idle", "alternate"]);
 }
 
-/// While replacement probes find no eligible host, a stop can end the wait without rerunning it.
+/// An execution timeout with no eligible replacement ends without polling the same host.
 #[test]
 fn unavailable_replacement_never_runs_the_excluded_host_again() {
     let mut driver = Fake {
         park_checks_until: usize::MAX,
         no_replacement: true,
-        stop_wait_after: Some(11),
         ..fake(vec![wrapped(
             &Refusal::HostBusy.diagnostic("fixture timeout"),
         )])
     };
     let record = run(&mut driver, json!({}), "brief");
-    assert_eq!(record["exit_code"], 10, "{record}");
-    assert_eq!(driver.waits.len(), 11);
+    assert_eq!(record["exit_code"], 4, "{record}");
+    assert!(driver.waits.is_empty());
     assert_eq!(driver.selected_hosts, ["idle"]);
 }
 

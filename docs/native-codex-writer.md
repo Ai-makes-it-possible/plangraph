@@ -773,20 +773,20 @@ and the writer imports the validated green receipt for the exact head before
 publication. A Cargo preparation timeout reports `host_busy` with
 `stage: cargo_prepare` and `tests_started: 0` regardless of load. It exits
 `BUSY` (75), which the native writer recognizes as a preparation timeout.
-When a remote slot wait or preparation times out, or the remote pool has no
-dedicated check slot, the writer can retry the same head on its own eligible
-host and record the remote in `fallback_from`.
+When a remote build capacity refusal or preparation timeout occurs, or the
+remote pool has no dedicated check slot, the writer can try the same head
+once on its own eligible host and record the remote in `fallback_from`.
 
 An affected-tests timeout at the load limit exits `HOST_BUSY` (76). The writer
-handles a wrapped remote exit 76 and an expired local check budget as host-busy
-results. It retries the same head once on a different eligible host and records
-the original host in `host_busy_retry_from`. If no replacement qualifies, the
-supervisor waits and re-probes until one qualifies or the writer is stopped.
-A busy replacement ends the checks as unavailable. Within the local check's
+handles a wrapped remote exit 76 as host busy. It can run the same head once
+on a different eligible host and records the original host in
+`host_busy_retry_from`. If no replacement qualifies or the replacement is
+also busy, the checks end as unavailable. Within the local check's
 1200-second overall deadline, `PG_FAST_CHECK_SLOT_WAIT_S` bounds the queue
 wait at 60 seconds. The child has its own 900-second preparation budget after
-slot acquisition. An expired overall deadline leaves scrubbed output tails
-and the timeout reason in the check log.
+slot acquisition. An expired overall deadline fails the check and writes the
+timeout reason to the log. Streams up to 4 MiB are redacted before taking
+their tails. Larger streams are omitted from the timeout diagnostic.
 [Host-busy retry](../rust/pg-spawnd/src/native_writer_checks.rs)
 and [native wait support](../rust/pg-spawnd/src/native_writer_host_driver.rs#L89).
 

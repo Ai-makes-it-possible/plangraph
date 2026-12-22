@@ -34,7 +34,10 @@ fn fixture_pin(root: &Path) -> ReviewPython {
     #[cfg(unix)]
     std::os::unix::fs::symlink(&executable, &python).unwrap();
     #[cfg(not(unix))]
-    fs::copy(&executable, &python).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        &python,
+        fs::read(&executable).unwrap(),
+    );
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()

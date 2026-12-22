@@ -50,10 +50,10 @@ pub(super) fn run_local_check(
     command.env("PG_FAST_CHECK_SLOT_WAIT_S", "60");
     pg_worker_core::host_command::capture_task(command, budget).map_err(|error| {
         let failure = if error.kind() == std::io::ErrorKind::TimedOut {
-            Refusal::HostBusy.diagnostic(format_args!(
+            format!(
                 "local fast checks exceeded their {}s budget: {error}",
                 budget.as_secs()
-            ))
+            )
         } else {
             format!("local fast checks: {error}")
         };
@@ -262,7 +262,11 @@ mod tests {
             &path,
         )
         .unwrap_err();
-        assert!(error.starts_with("host_busy:"), "{error}");
+        assert!(error.starts_with("local fast checks exceeded"), "{error}");
+        assert!(
+            !crate::native_writer::wait::check_capacity(&error),
+            "{error}"
+        );
         let log = std::fs::read_to_string(path).unwrap();
         assert!(
             log.contains("fixture gates") && log.contains(&error),

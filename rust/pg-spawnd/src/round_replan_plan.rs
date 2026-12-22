@@ -9,6 +9,7 @@ use std::{
 
 pub(super) const MAX_ATTEMPTS: u64 = 3;
 pub(super) const EXHAUSTED: &str = "replan_plan_exhausted";
+const MAX_EXPIRED_POLLS: u64 = 3;
 
 /// Durable progress of one submission, charged only on evidence of a started planner.
 pub(crate) struct Attempt<'a> {
@@ -17,6 +18,20 @@ pub(crate) struct Attempt<'a> {
 }
 
 impl Attempt<'_> {
+    /// Persist the intent before asking the adapter to launch a detached process.
+    pub(crate) fn begin_submission(&mut self) -> Result<(), ToolError> {
+        self.job["plan_submission_pending"] = json!(true);
+        super::save(self.path, self.job).inspect_err(|_| {
+            self.job["plan_submission_pending"] = Value::Null;
+        })
+    }
+
+    /// A confirmed prelaunch failure leaves this job eligible for another submission.
+    pub(crate) fn refused_submission(&mut self) -> Result<(), ToolError> {
+        self.job["plan_submission_pending"] = Value::Null;
+        super::save(self.path, self.job)
+    }
+
     /// Reattach to the same run and leg after a transport failure or supervisor restart.
     pub(crate) fn submitted(&self) -> Option<(&str, &str, f64)> {
         let run = &self.job["plan_run"];
@@ -30,6 +45,7 @@ impl Attempt<'_> {
     /// Save the submission before waiting for its launch or completion.
     pub(crate) fn bind(&mut self, id: &str, leg: &str, deadline: f64) -> Result<(), ToolError> {
         self.job["plan_run"] = json!({"id":id,"leg":leg,"deadline":deadline,"counted":false});
+        self.job["plan_submission_pending"] = Value::Null;
         super::save(self.path, self.job)
     }
 
@@ -61,17 +77,39 @@ pub(super) fn attempt(
     ports: &dyn super::Ports,
 ) -> Result<(), ToolError> {
     let attempts = count(job);
+    if job["plan_submission_pending"] == true {
+        return block_unconfirmed(path, job, ports, "spawn receipt was lost after submission");
+    }
     if job["plan_run"].is_object() && (Attempt { path, job }).submitted().is_none() {
-        return Err(parameter(
-            "replan_state_invalid: invalid saved planner submission",
-        ));
+        return block_unconfirmed(path, job, ports, "invalid saved planner submission");
     }
     let error = if attempts >= MAX_ATTEMPTS && job["plan_run"].is_null() {
         parameter("the last planning attempt ended without a saved plan")
     } else {
         match super::plan_step(&mut Attempt { path, job }, ports) {
             Ok(()) => return super::save(path, job),
-            Err(error) if job["plan_run"].is_object() => return Err(error),
+            Err(error) if job["plan_submission_pending"] == true => {
+                return block_unconfirmed(path, job, ports, &error.into_error_data().message);
+            }
+            Err(error) if job["plan_run"].is_object() => {
+                let run = &mut job["plan_run"];
+                if run["deadline"]
+                    .as_f64()
+                    .is_some_and(|deadline| deadline <= pg_worker_core::run::finalize::now())
+                {
+                    let failures = run["expired_polls"].as_u64().unwrap_or(0) + 1;
+                    run["expired_polls"] = json!(failures);
+                    if failures >= MAX_EXPIRED_POLLS {
+                        return block_unconfirmed(
+                            path,
+                            job,
+                            ports,
+                            &error.into_error_data().message,
+                        );
+                    }
+                }
+                return Err(error);
+            }
             Err(error) if count(job) < MAX_ATTEMPTS => {
                 if count(job) == attempts && job["plan_notice"].is_null() {
                     super::report::save_prelaunch_notice(path, job, &error)?;
@@ -87,6 +125,21 @@ pub(super) fn attempt(
         "{EXHAUSTED}: {MAX_ATTEMPTS} attempts: {}",
         error.into_error_data().message
     )))
+}
+
+/// Keep the unresolved receipt and report the stop without submitting a second planner.
+fn block_unconfirmed(
+    path: &Path,
+    job: &mut Value,
+    ports: &dyn super::Ports,
+    detail: &str,
+) -> Result<(), ToolError> {
+    let reason = format!("replan_planner_unconfirmed: {detail}");
+    job["plan_exhausted"] = json!(true);
+    job["error"] = json!(reason);
+    super::report::save_block_notice(path, job, &reason)?;
+    super::report::try_block_notice(path, job, ports);
+    Err(parameter(reason))
 }
 
 /// Atomically publish a new private job without overwriting a saved attempt count.
