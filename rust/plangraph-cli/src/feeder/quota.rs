@@ -2,6 +2,8 @@ use super::adapters::{quota_snapshots, Env};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+pub(super) mod booked;
 /// Read the first non-null alias supplied by the producer.
 pub(crate) fn field<'a>(r: &'a Value, names: &[&str]) -> Option<&'a Value> {
     names.iter().find_map(|n| r.get(n).filter(|v| !v.is_null()))

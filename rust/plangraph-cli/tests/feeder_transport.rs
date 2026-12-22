@@ -161,6 +161,7 @@ fn unit_timeout_leaves_room_after_the_tick_deadline() {
 }
 
 #[cfg(target_os = "linux")]
+/// Readback surfaces Windows probe failures as notices and still checks Keeper authority.
 #[test]
 fn readback_surfaces_the_live_windows_probe_and_principal_without_writes() {
     use pg_worker_core::executable_test_support::write_private_executable;
@@ -261,8 +262,11 @@ esac
             .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&output.stderr)));
         assert!(output.status.success(), "{row}");
         assert_eq!(row["dry_run"], true);
-        if expected.is_empty() {
-            assert_eq!(row["capacity"]["free_ram_bytes"], 0, "{row}");
+        if !probe_ok {
+            assert_eq!(
+                row["capacity"]["free_ram_bytes"], row["capacity"]["wsl_free_ram_bytes"],
+                "{row}"
+            );
         }
         assert_eq!(row["kill_switch_ignored"], true);
         assert_eq!(
@@ -271,7 +275,7 @@ esac
         );
         assert_eq!(
             row["decision"],
-            if probe_ok && role != "router" {
+            if role != "router" {
                 "would_spawn"
             } else {
                 "refused"
@@ -279,7 +283,9 @@ esac
         );
         let reasons = row["refusals"].as_array().unwrap();
         assert_eq!(
-            reasons
+            row["notices"]
+                .as_array()
+                .unwrap()
                 .iter()
                 .any(|v| v.as_str().unwrap().starts_with("windows_ram_live_probe:")),
             !probe_ok

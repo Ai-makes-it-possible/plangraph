@@ -239,6 +239,7 @@ pub(super) fn runs(
     decode_runs(&data, ready, &snapshot, &receipts)
 }
 #[allow(clippy::too_many_arguments)]
+/// Merge per-tick accounting and the available quota observation into the host sample.
 fn apply_facts(
     mut f: HostFacts,
     runs: &[Run],
@@ -264,7 +265,8 @@ fn apply_facts(
         .free_ram_bytes
         .saturating_sub(p.ram_per_run_bytes.saturating_mul(unmeasured));
     if let Some(rows) = quota {
-        f.quota_remaining_percent = super::quota::remaining(rows, now, p.quota_max_age_seconds);
+        f.quota_remaining_percent = super::quota::remaining(rows, now, p.quota_max_age_seconds)
+            .or(f.quota_remaining_percent);
     }
     Ok(f)
 }
@@ -332,7 +334,7 @@ pub(super) fn facts(
         .map(|outcome| (outcome, windows))
 }
 
-/// Quota can refuse admission while the sampled capacity is still usable for diagnostics.
+/// A missing observation preserves the sample and carries its quota diagnostic.
 #[derive(Debug)]
 pub(super) enum FactsOutcome {
     Ready(HostFacts),
