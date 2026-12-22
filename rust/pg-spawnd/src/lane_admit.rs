@@ -5,7 +5,7 @@ use crate::{
     errors::{RefusalKind, ToolError},
     placement::{parameter, Args},
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -13,7 +13,9 @@ use std::{
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 /// The refusal reasons of the lane guard, as they open a refusal message.
-const REASONS: [&str; 4] = [
+const REASONS: [&str; 6] = [
+    "needs_spec",
+    "unknown",
     "lane_unreadable",
     "lane_collision",
     "lane_too_many_keys",
@@ -100,6 +102,29 @@ pub(crate) fn card_keys(card: &Value, inherited: Option<String>) -> Vec<String> 
     keys.retain(|key| crate::records::valid_item(key));
     keys
 }
+
+/// Ask the spec gate for the items of a writer that is about to start.
+pub(crate) fn admit_spec(args: &Args) -> Result<(), ToolError> {
+    if args.get("role").is_some_and(|role| role != "implement")
+        || args.get("dry_run") == Some(&json!(true))
+    {
+        return Ok(());
+    }
+    let card = args.get("card").cloned().unwrap_or_default();
+    let named = card_keys(&card, std::env::var("PLANGRAPH_SPAWN_ITEM").ok());
+    let prompt = args
+        .get("prompt")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    // A brief that cannot name its members is refused by its own check; the card's keys stand.
+    let keys = pg_spawnd::lane_guard::launch_keys(prompt, &named).unwrap_or(named);
+    pg_spawnd::lane_keeper::spec_admit(&keys, "spawner").map_err(|refusal| ToolError::Refused {
+        kind: RefusalKind::Lane(refusal.code),
+        message: refusal.message,
+        legs: vec![],
+    })
+}
+
 /// Refuse a native writer for an item key another live writer run holds, naming the run; a run
 /// whose liveness cannot be decided refuses with the reason `lane_unreadable`. Check only: the admitted
 /// keys replace the card's `item_keys`, with the mark that they were admitted; any `item_keys`
@@ -109,7 +134,12 @@ pub(crate) fn admit_lane(state: &Path, args: &Args) -> Result<Args, ToolError> {
         state,
         args,
         std::env::var("PLANGRAPH_SPAWN_ITEM").ok(),
-        pg_spawnd::lane_keeper::admit,
+        |keys, repo, reason| {
+            let overridden = pg_spawnd::lane_keeper::admit(keys, repo, reason)?;
+            // A lane override never admits a start without its spec packet.
+            pg_spawnd::lane_keeper::spec_admit(keys, "spawner")?;
+            Ok(overridden)
+        },
     )
 }
 

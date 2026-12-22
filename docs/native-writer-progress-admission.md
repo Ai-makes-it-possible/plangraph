@@ -135,5 +135,10 @@ require a nonblank single-line reason. Native
 admission writes an applied reason to the run record as `lane_override`. Fleet
 admission keeps the supplied reason with the admitted launch metadata.
 With `PG_URL` unset, admission reports local-only mode and checks local run records.
+After the lane check, native lane admission and a typed-batch fleet launch ask
+Keeper whether each item's spec packet is on main. A project in `refuse` mode
+stops the start with `needs_spec` or `unknown`, and a lane override does not
+lift it. A Keeper that cannot answer this question lets the start go on. See
+[the spec gate](spec-tools.md#require-a-spec-on-main-before-a-writer-starts).
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI fixtures cover configured Keeper responses separately.

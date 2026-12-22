@@ -14,6 +14,11 @@ It considers the controller after eligible workers are exhausted. The existing
 spawner policy owns repository registration, worker readiness and fallback reasons.
 An ambiguous remote acknowledgement keeps its original host and run receipt.
 
+Before the spawner runs, `spawn-writer` and `launch writer` ask Keeper whether
+each item's spec packet is on main. A project in `refuse` mode stops the launch
+with `needs_spec` or `unknown`. A native writer is asked at lane admission. See
+[the spec gate](../spec-tools.md#require-a-spec-on-main-before-a-writer-starts).
+
 ## Launch a prepared plan-order part
 
 Run `plangraph launch writer --card FILE --prompt-file FILE` to submit a

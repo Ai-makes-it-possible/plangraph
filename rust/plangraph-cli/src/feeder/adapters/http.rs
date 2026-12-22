@@ -125,7 +125,14 @@ fn http_error_body(
     }
     if matches!(
         code,
-        "bad_state" | "conflict" | "epoch_stale" | "stale" | "not_ready" | "locked"
+        "bad_state"
+            | "conflict"
+            | "epoch_stale"
+            | "stale"
+            | "not_ready"
+            | "locked"
+            | "needs_spec"
+            | "unknown"
     ) {
         Err(format!("item_refused:{code}"))
     } else {

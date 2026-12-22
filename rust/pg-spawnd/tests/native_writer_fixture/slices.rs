@@ -193,8 +193,11 @@ impl KeeperStub {
 
     pub(super) fn verify(mut self) {
         let requests = self.stop().unwrap().unwrap();
-        assert_eq!(&requests[..2], ["lane admission", "lane admission"]);
-        verify_requests(&requests[2..]);
+        assert_eq!(
+            &requests[..4],
+            ["lane admission", "spec gate", "lane admission", "spec gate"]
+        );
+        verify_requests(&requests[4..]);
     }
 
     fn stop(&mut self) -> Option<thread::Result<Vec<String>>> {
@@ -269,6 +272,15 @@ fn serve(listener: TcpListener) -> Vec<String> {
                     Some(row) => ("200 OK", row.clone()),
                     None => ("404 Not Found", json!({"error":"not_found"})),
                 }
+            }
+            ["POST", "/v1/spec_gate?fmt=json", _] => {
+                let payload: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(
+                    payload,
+                    json!({"keys": ["demo:FIXTURE"], "path": "spawner"})
+                );
+                requests.push("spec gate".to_owned());
+                ("200 OK", json!({"refused": null, "notices": []}))
             }
             ["POST", "/v1/create_items?fmt=json", _] => {
                 requests.push("create_items".to_owned());

@@ -1,0 +1,1 @@
+- **PLAN-CLAIM-GATE:** Ask at every writer start whether the item's spec packet is on main. Projects default to `notice`, which records the start; `repos.<project>.spec_gate: "refuse"` in `keeper.json` refuses it. `plangraph spec claim` claims an item for spec work and `plangraph spec starts` counts the recorded starts.

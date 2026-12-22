@@ -362,3 +362,13 @@ evidence_unverified|bad_state`.
 Router. `{key, kind:"question"|"operator_task"}` for an `open` `lane`; sets
 `operator` true and the kind's default `wait`. `200 {key, kind, was:"lane"}`
 [SetKind]. `400 validation|bad_state`.
+
+### `POST /v1/spec_gate`
+l1, worker, phase-worker, spawner or router; keys of the caller's projects
+(router: all). One of three bodies. `{keys, path}` asks for a writer start and
+records each key without a spec packet on main: `200 {refused: string|null,
+notices:[string]}`. `{claim_for_spec: key}` claims an item to write its spec and
+replies like `claim`. `{report_hours: N}` returns `200 {project: {needs_spec|
+unknown: {starts, keys}}}`. A refused claim replies `409 needs_spec` or
+`409 unknown`. Served by the native daemon; see
+[the spec gate](../spec-tools.md#require-a-spec-on-main-before-a-writer-starts).

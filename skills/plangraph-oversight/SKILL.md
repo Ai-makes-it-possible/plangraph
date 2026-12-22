@@ -101,6 +101,9 @@ as the check: a silent alarm is itself a line-7 finding.
   and .tree.tsv. A batch takes an item that meets `references/item-standard.md`; the writer gets
   its files and symbols from the item and never has to look for them.
 - An item that falls short is the planning session's work before it is handed out, not the writer's.
+- Writer starts are checked for a spec on main. Before you set a project to `refuse`
+  (`repos.<project>.spec_gate` in keeper.json), read its `needs_spec` and `unknown` keys in
+  `plangraph spec starts` and give those items their specs.
 - A change that starts agents (launcher, feeder, policy, host setting) goes live on one host
   first until one live run there commits (rule 3.112). A dry run or a started line proves
   nothing. The next host is a separate step with its own readback.

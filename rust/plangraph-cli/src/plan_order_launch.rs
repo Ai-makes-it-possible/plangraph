@@ -87,6 +87,13 @@ fn launch(args: &[String]) -> Result<i32, String> {
         return Err("seat card must name diff_ref.base".into());
     }
 
+    // A native writer is asked by the spawner's `lane-admit`.
+    if !seat && !native {
+        let keys: Vec<String> = serde_json::from_value(card["item_keys"].clone())
+            .map_err(|_| "item_keys must contain strings")?;
+        pg_worker_core::spec_gate::admit(&keys, "hand")?;
+    }
+
     // The spawner reads the same card that passed validation even if the caller changes its file.
     let mut input = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
     serde_json::to_writer(input.as_file_mut(), &card).map_err(|error| error.to_string())?;

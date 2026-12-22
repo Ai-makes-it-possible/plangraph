@@ -102,6 +102,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
         let raw = builtins.method("getattr", &[&config, &py.text("_data")?, &py.dict()?])?;
         py.bind_plain_merge_projects(&store, &raw.decode_json()?)?;
+        py.bind_spec_gate(&store, &raw)?;
         super::super::release::install_gate(py, &store)?;
         let refresh = server.attr("merge_refresh")?;
         let original = refresh.attr("control")?;

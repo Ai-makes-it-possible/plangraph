@@ -300,6 +300,8 @@ pub(crate) fn spawn(
     {
         return placement::native_spawn(state, args);
     }
+    // A native writer is asked by `lane-admit`; every other writer is asked here.
+    crate::lane_admit::admit_spec(args)?;
     if args.get("role").is_none_or(|role| role == "implement")
         && (args
             .get("card")

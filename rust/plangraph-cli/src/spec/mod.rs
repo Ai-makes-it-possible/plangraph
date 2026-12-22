@@ -33,6 +33,12 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
             })
         }
         [verb, key, options @ ..] if verb == "render" => render::render(key, options),
+        [verb, key] if verb == "claim" => gate(env, serde_json::json!({"claim_for_spec": key})),
+        [verb] if verb == "starts" => gate(env, serde_json::json!({"report_hours": 24})),
+        [verb, flag, hours] if verb == "starts" && flag == "--hours" => hours
+            .parse::<u64>()
+            .map_err(|_| "--hours requires a whole number".to_owned())
+            .and_then(|hours| gate(env, serde_json::json!({"report_hours": hours}))),
         [verb, flag, rev, file_flag, file]
             if verb == "prerequisites-report" && flag == "--rev" && file_flag == "--snapshot" =>
         {
@@ -41,6 +47,8 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
         _ => Err(concat!(
             "usage: plangraph spec start PROJECT:KEY PLAN_REPO PLAN_PATH [--link]\n",
             "       plangraph spec render KEY [--strict] [--head SHA] [--round N] [--findings FILE]\n",
+            "       plangraph spec claim PROJECT:KEY\n",
+            "       plangraph spec starts [--hours N]\n",
             "       plangraph spec prerequisites-report --rev REV --snapshot FILE"
         )
         .into()),
@@ -55,6 +63,14 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
             2
         }
     }
+}
+
+/// Send one request of the spec gate with the Keeper settings of this command.
+fn gate(
+    env: &BTreeMap<String, String>,
+    body: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    pg_worker_core::spec_gate::call(|name| env.get(name).map(Into::into), &body)
 }
 
 /// Edit both references with the snapshot sequence as the note's concurrency guard.
@@ -110,8 +126,14 @@ fn key_parts(key: &str) -> Result<(&str, &str), String> {
     Ok((project, id))
 }
 
+/// The spec tools' card loader, for the gate that asks whether a card parses.
+#[cfg(unix)]
+pub(crate) fn load_card(card: &str) -> Result<(), String> {
+    packet::load_card(card).map(drop)
+}
+
 /// Accept a simple item ID that names exactly one spec set.
-fn safe_stem(id: &str) -> bool {
+pub(crate) fn safe_stem(id: &str) -> bool {
     !matches!(id, "" | "." | "..")
         && id.len() <= 180
         && id

@@ -144,7 +144,7 @@ fn annotate_merge<'py>(
 }
 
 /// Freeze the default commit before reading candidates and their introducing merge.
-fn pin_default<'py>(
+pub(super) fn pin_default<'py>(
     git: &Object<'py>,
     repo: &Object<'py>,
     reference: &Object<'py>,
