@@ -2,16 +2,16 @@
 //!
 //! The classes are in `lane_scope` and `lane_proof`. Dry run is the default. Any unresolved
 //! protection (claims, open PRs as head or base, checkout, hold, repository binding) keeps the head.
-use super::app_token::AppAuth;
 use super::lane_guard::load_protection;
+use super::lane_order::Attempts;
 use super::lane_proof::{out, record_replacement, replacements, Class};
+use super::lane_remote::{land_app, refresh, remote_heads, token};
 use super::lane_scope::Scope;
 use super::{lane_gate, lane_probe};
 use crate::site::config::SiteConfig;
 use pg_worker_core::{
-    lane_delete::{self, run_git_as, Outcome},
+    lane_delete::{self, Outcome},
     lane_repo, lockfile,
-    remote_auth::RemoteAuth,
     run::record_io,
 };
 use std::collections::BTreeMap;
@@ -20,7 +20,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub(super) const USAGE: &str = "usage:\n  plangraph lane-cleanup delete-gate REMOTE REF SHA\n  plangraph lane-cleanup --repo DIR --state DIR --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME] [--claims-reader CMD] [--run-state DIR] [--refs REF:SHA,... | --close-probes] [--stale-days N] [--apply]\n  plangraph lane-cleanup record-replacement --repo DIR --state DIR --batch-key KEY --old REF:SHA --new REF:SHA --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME]\n  plangraph lane-cleanup record-probe --state DIR --gh-repo OWNER/NAME --pr N --head SHA --run-id ID\n  plangraph lane-cleanup close-probes --state DIR --gh-repo OWNER/NAME [--apply]\nHOST defaults to github.com; `local` names a local-path remote (offline fixtures only).\n--apply on a hosted remote needs the land App: PLANGRAPH_LAND_APP_ID and its key file.\nexit: 0 done or kept, 3 a delete was refused (retry), 2 usage or evidence error";
+pub(super) const USAGE: &str = "usage:\n  plangraph lane-cleanup delete-gate REMOTE REF SHA\n  plangraph lane-cleanup --repo DIR --state DIR --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME] [--claims-reader CMD] [--run-state DIR] [--refs REF:SHA,... | --close-probes] [--stale-days N] [--apply]\n  plangraph lane-cleanup record-replacement --repo DIR --state DIR --batch-key KEY --old REF:SHA --new REF:SHA --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME]\n  plangraph lane-cleanup record-probe --state DIR --gh-repo OWNER/NAME --pr N --head SHA --run-id ID\n  plangraph lane-cleanup close-probes --state DIR --gh-repo OWNER/NAME [--apply]\nHOST defaults to github.com; `local` names a local-path remote (offline fixtures only).\n--apply on a hosted remote needs the land App: site config land_app.issuer and its key file.\nexit: 0 done or kept, 3 a delete was refused (retry), 2 usage or evidence error";
 
 /// Protection data older than this is read again before the next delete.
 const FRESH: Duration = Duration::from_secs(120);
@@ -84,7 +84,7 @@ pub(super) fn state_dir(args: &[String]) -> Result<PathBuf, String> {
     Ok(state)
 }
 
-fn home_dir() -> PathBuf {
+pub(super) fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
@@ -110,34 +110,6 @@ pub(super) fn append(path: &Path, text: &str) -> io::Result<()> {
         .open(path)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()
-}
-
-/// Fetch every branch, so that each head of this run is judged against objects held here.
-pub(super) fn refresh(repo: &Path, auth: Option<&RemoteAuth>, remote: &str) -> Result<(), String> {
-    let heads = format!("+refs/heads/*:refs/remotes/{remote}/*");
-    let args = ["fetch", "--prune", "--no-tags", "--quiet", remote, &heads];
-    let o = run_git_as(repo, auth, &args, 900).map_err(|e| e.to_string())?;
-    if !o.status.success() {
-        return Err("fetch of fresh main and branch heads failed".into());
-    }
-    Ok(())
-}
-
-fn remote_heads(
-    repo: &Path,
-    auth: Option<&RemoteAuth>,
-    remote: &str,
-) -> Result<Vec<(String, String)>, String> {
-    let o = run_git_as(repo, auth, &["ls-remote", remote, "refs/heads/*"], 300)
-        .map_err(|e| e.to_string())?;
-    if !o.status.success() {
-        return Err("reading the remote branches failed".into());
-    }
-    Ok(String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(sha, name)| (name.to_string(), sha.to_string()))
-        .collect())
 }
 
 fn config(args: &[String]) -> Result<Cfg, String> {
@@ -196,19 +168,6 @@ fn restore_file(cfg: &Cfg, made: &mut Option<PathBuf>) -> Result<PathBuf, String
     Ok(path)
 }
 
-/// The land App of a real run against a hosted remote, proven by a first token.
-fn land_app(cfg: &Cfg, home: &Path, site: &SiteConfig) -> Result<AppAuth, String> {
-    let id = std::env::var("PLANGRAPH_LAND_APP_ID").ok();
-    let mut app = AppAuth::load(home, id.as_deref(), &site.land_app, &cfg.gh_repo)?;
-    lane_repo::token_capable(&cfg.repo, &cfg.remote)?;
-    app.token()?;
-    Ok(app)
-}
-
-fn token(app: &mut Option<AppAuth>) -> Result<Option<RemoteAuth>, String> {
-    app.as_mut().map(AppAuth::token).transpose()
-}
-
 /// Sweep exact lane refs or perform repository-wide scheduled maintenance.
 fn sweep(args: &[String]) -> Result<i32, String> {
     let cfg = config(args)?;
@@ -233,7 +192,7 @@ fn sweep(args: &[String]) -> Result<i32, String> {
     let site = SiteConfig::load(&home)?;
     // A local-path remote has nothing to authenticate to; every hosted delete is the App's.
     let mut app = (cfg.apply && !destination.host.is_empty())
-        .then(|| land_app(&cfg, &home, &site))
+        .then(|| land_app(&cfg.repo, &cfg.remote, &home, &site.land_app))
         .transpose()?;
     let probe_status = if probes {
         match lane_probe::close_in(&cfg.state, &cfg.gh_repo, &cfg.gh_target(), cfg.apply) {
@@ -254,7 +213,7 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         .to_string();
     let all = remote_heads(&cfg.repo, auth.as_ref(), &cfg.remote)?;
     // A train scope is the exact frozen refs and SHAs; nothing else enters the deletion set.
-    let heads: Vec<(String, String)> = match &cfg.refs {
+    let mut heads: Vec<(String, String)> = match &cfg.refs {
         None => all.clone(),
         Some(scope) => {
             for (r, s) in scope.iter().filter(|p| !all.contains(p)) {
@@ -284,7 +243,10 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         history: Default::default(),
     };
     // Read once to report; the delete door reads again for its ref right before the push.
-    let open = lane_delete::open_pulls(&cfg.repo, Some(&scope.gh_target), None);
+    let open = lane_delete::open_pulls(&cfg.repo, Some(&scope.gh_target), None)
+        .map_err(|e| e.to_string())?;
+    let mut attempts = Attempts::load(&cfg.state);
+    attempts.order(&mut heads);
     let (mut tally, mut made) = (Tally::default(), None);
     for (reference, sha) in &heads {
         let judged = scope.judge(reference, sha);
@@ -321,11 +283,11 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         let name = reference
             .strip_prefix(lane_delete::BRANCH_PREFIX)
             .unwrap_or(reference);
-        let blocked = blocked.or_else(|| match &open {
-            Err(error) => Some(format!("open PR evidence unavailable: {error}")),
-            Ok(pulls) if pulls.iter().any(|p| p.head == name) => Some("open-pr-head".into()),
-            Ok(pulls) if pulls.iter().any(|p| p.base == name) => Some("open-pr-base".into()),
-            Ok(_) => None,
+        let blocked = blocked.or_else(|| {
+            let head = open.iter().any(|p| p.head == name);
+            let base = open.iter().any(|p| p.base == name);
+            let used = head.then_some("open-pr-head");
+            used.or(base.then_some("open-pr-base")).map(String::from)
         });
         if let Some(why) = blocked {
             line("kept", &why);
@@ -346,6 +308,7 @@ fn sweep(args: &[String]) -> Result<i32, String> {
             continue;
         }
         let file = restore_file(&cfg, &mut made)?;
+        attempts.began(reference)?;
         let result = match token(&mut app) {
             Ok(auth) => {
                 lane_delete::delete_as(&cfg.repo, auth.as_ref(), &cfg.remote, reference, sha, &file)
@@ -355,16 +318,21 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         };
         match result {
             Ok(Outcome::Deleted) => {
+                attempts.gone(reference)?;
                 tally.deleted += 1;
                 line(&format!("deleted restore={}", file.display()), &why);
             }
             Ok(Outcome::Absent) => {
+                attempts.gone(reference)?;
                 tally.absent += 1;
                 line("absent", &why);
             }
             Ok(Outcome::Moved(now)) => {
                 tally.moved += 1;
                 line("kept", &format!("moved-to {now}"));
+            }
+            Err(error) if error.starts_with(lane_delete::OPEN_READ_INCOMPLETE) => {
+                return Err(error);
             }
             Err(error) if error.starts_with("protected") => {
                 tally.protected += 1;

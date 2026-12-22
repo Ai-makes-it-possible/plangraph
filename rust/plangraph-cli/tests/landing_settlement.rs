@@ -348,7 +348,8 @@ print(json.dumps([outcome, calls]))
     };
     let (first, refusal) = step("deferred");
     assert!(
-        refusal.contains("pre-push: refused delete of refs/heads/lane/landed"),
+        refusal.contains("branch refs/heads/lane/landed")
+            && refusal.contains("delete refused: the remote is not marked"),
         "{refusal}"
     );
     assert_eq!(f.heads(), ["landed"], "a refused delete leaves the ref");

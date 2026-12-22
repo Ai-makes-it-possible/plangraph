@@ -305,6 +305,10 @@ fn lane_delete_refuses_a_ref_that_is_the_base_of_an_open_pull() {
         &work,
         &["push", "-q", "origin", "HEAD:refs/heads/lane/parent"],
     );
+    git(
+        &work,
+        &["config", "remote.origin.plangraph-lane-delete", "app"],
+    );
     let sha = git(&work, &["rev-parse", "HEAD"]).trim().to_string();
     let record = root.join("restore.tsv");
     fs::write(&record, "repo\tpath\tbranch\tsha\tPR\n").unwrap();

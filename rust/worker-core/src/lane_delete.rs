@@ -1,23 +1,26 @@
-//! The one door that deletes a remote branch: pinned object, synced restore row, exact-SHA
-//! lease, and a push that runs the installed pre-push hook (never `hooksPath=/dev/null`).
-//! The hook asks `plangraph lane-cleanup delete-gate`, which accepts only the remote marked
-//! `plangraph-lane-delete=app` and a record in `PLANGRAPH_LANE_DELETE_RECORD` with this ref and SHA.
+//! The one door that deletes a remote branch: pinned object, synced restore row, the checks of
+//! [`authorize`], exact-SHA lease, and a push that runs the installed pre-push hook (never
+//! `hooksPath=/dev/null`). The hook asks `plangraph lane-cleanup delete-gate`, which runs the
+//! same checks as a second door.
 use crate::{
     host_command, merged_sweep,
     remote_auth::{git_command, RemoteAuth},
 };
 use pg_reap::Worktree;
+#[path = "lane_delete_pulls.rs"]
+mod pulls;
+pub use pulls::{open_pr_use, open_pulls, OpenPull, OPEN_READ_INCOMPLETE};
 use std::{
     fs,
     io::{self, Write},
     path::Path,
-    process::Command,
     time::Duration,
 };
 
 pub const LANE_PREFIX: &str = "refs/heads/lane/";
 pub const BRANCH_PREFIX: &str = "refs/heads/";
 pub const RECORD_ENV: &str = "PLANGRAPH_LANE_DELETE_RECORD";
+const SITE_CONFIG_ENV: &str = "PLANGRAPH_SITE_CONFIG";
 /// Where a pinned object stays reachable for a restore push after its branch is gone.
 pub const PIN_PREFIX: &str = "refs/plangraph/restore/";
 
@@ -30,22 +33,23 @@ pub enum Outcome {
     Moved(String),
 }
 
+/// A path component that marks a ref of a running mechanism.
+fn reserved(name: &str) -> bool {
+    name.split('/')
+        .any(|c| c == "plangraph-md-sync" || c.starts_with("live-"))
+}
+
 pub fn is_lane_ref(reference: &str) -> bool {
-    reference.strip_prefix(LANE_PREFIX).is_some_and(|rest| {
-        !rest.is_empty()
-            && !rest
-                .split('/')
-                .any(|c| c == "plangraph-md-sync" || c.starts_with("live-"))
-    })
+    reference
+        .strip_prefix(LANE_PREFIX)
+        .is_some_and(|rest| !rest.is_empty() && !reserved(rest))
 }
 
 /// Branch names no cleanup ever deletes, whatever a record or a pull request says.
 pub fn never_deleted(name: &str) -> bool {
     matches!(name, "main" | "alpha" | "beta")
         || name.starts_with("gh-readonly-queue/")
-        || name
-            .split('/')
-            .any(|c| c == "plangraph-md-sync" || c.starts_with("live-"))
+        || reserved(name)
 }
 
 /// Evidence branches are kept: nothing in Git shows when their evidence is no longer needed.
@@ -132,6 +136,7 @@ fn pin(
             auth,
             &[
                 "fetch",
+                "--no-recurse-submodules",
                 "--no-tags",
                 "--quiet",
                 remote,
@@ -167,57 +172,46 @@ fn record(repo: &Path, file: &Path, reference: &str, sha: &str) -> io::Result<()
     handle.sync_all()
 }
 
-/// One open pull request as the sweeps read it.
-#[derive(serde::Deserialize)]
-pub struct OpenPull {
-    #[serde(rename = "headRefName")]
-    pub head: String,
-    #[serde(rename = "baseRefName")]
-    pub base: String,
-    #[serde(rename = "headRefOid")]
-    pub sha: String,
-}
-
-/// Open pull requests of `gh_target` (`[HOST/]OWNER/NAME`, the checkout's repository when `None`),
-/// optionally only those with `--head`/`--base` equal to a name. A truncated or unreadable
-/// answer is an error: unresolved evidence never authorizes a delete.
-pub fn open_pulls(
+/// The delete checks, run by the door before its push and again by the pre-push hook: a
+/// deletable branch, the remote marked as the App's, a restore row with this ref and SHA, and the
+/// commit pinned.
+pub fn authorize(
     repo: &Path,
-    gh_target: Option<&str>,
-    filter: Option<(&str, &str)>,
-) -> io::Result<Vec<OpenPull>> {
-    let mut command = Command::new("gh");
-    command
-        .current_dir(repo)
-        .args(["pr", "list", "--state", "open", "--limit", "1000"]);
-    if let Some(target) = gh_target {
-        command.args(["--repo", target]);
-    }
-    if let Some((flag, name)) = filter {
-        command.args([flag, name]);
-    }
-    command.args(["--json", "number,headRefName,baseRefName,headRefOid"]);
-    let text = host_command::output(&mut command, Duration::from_secs(120))?;
-    let rows: Vec<OpenPull> = serde_json::from_slice(&text).map_err(io::Error::other)?;
-    if rows.len() >= 1000 {
-        return Err(io::Error::other("open PR inventory truncated"));
-    }
-    Ok(rows)
-}
-
-/// The open pull request that uses `reference` as head or as base, if any (fresh, per ref).
-pub fn open_pr_use(
-    repo: &Path,
-    gh_target: Option<&str>,
+    remote: &str,
     reference: &str,
-) -> io::Result<Option<&'static str>> {
-    let short = reference.strip_prefix("refs/heads/").unwrap_or(reference);
-    for (flag, why) in [("--head", "open-pr-head"), ("--base", "open-pr-base")] {
-        if !open_pulls(repo, gh_target, Some((flag, short)))?.is_empty() {
-            return Ok(Some(why));
-        }
+    sha: &str,
+    record_file: &Path,
+) -> Result<(), &'static str> {
+    if !is_deletable_branch(reference) {
+        return Err("not a deletable branch");
     }
-    Ok(None)
+    if !valid_sha(sha) || sha.bytes().all(|b| b == b'0') {
+        return Err("no exact commit named");
+    }
+    let read = |args: &[&str]| -> Option<String> {
+        let out = run_git(repo, args, 30).ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let mark = format!("remote.{remote}.plangraph-lane-delete");
+    if read(&["config", "--get", &mark]).as_deref() != Some("app") {
+        return Err("the remote is not marked plangraph-lane-delete=app");
+    }
+    let rows = fs::read_to_string(record_file).map_err(|_| "restore record unreadable")?;
+    let recorded = rows.lines().any(|row| {
+        let fields: Vec<&str> = row.split('\t').collect();
+        fields.len() == 5 && fields[2] == reference && fields[3] == sha
+    });
+    if !recorded {
+        return Err("the restore record does not hold this ref and SHA");
+    }
+    let pin = format!("{PIN_PREFIX}{sha}^{{commit}}");
+    let pinned = read(&["--no-replace-objects", "rev-parse", "--verify", "-q", &pin]);
+    if pinned.as_deref() != Some(sha) {
+        return Err("the commit is not pinned for a restore");
+    }
+    Ok(())
 }
 
 /// Delete `reference` with the remote's own credentials; see [`delete_as`].
@@ -288,6 +282,9 @@ pub fn delete_as(
     pin(repo, auth, remote, reference, sha)?;
     record(repo, record_file, reference, sha)?;
     let record_file = record_file.canonicalize()?;
+    // The hook may be missing or old in this checkout: the checks hold without it.
+    authorize(repo, remote, reference, sha, &record_file)
+        .map_err(|why| io::Error::other(format!("delete refused: {why}")))?;
     let lease = format!("--force-with-lease={reference}:{sha}");
     let mut refused = None;
     let rule = if is_lane_ref(reference) {
@@ -303,6 +300,7 @@ pub fn delete_as(
             let mut push = git_command(repo, auth);
             push.env(RECORD_ENV, &record_file).args([
                 "push",
+                "--recurse-submodules=no",
                 "--quiet",
                 &lease,
                 remote,
@@ -310,6 +308,10 @@ pub fn delete_as(
             ]);
             if let Some(path) = gate_path() {
                 push.env("PATH", path);
+            }
+            // The hook runs in the checkout: a relative site config must still name one file.
+            if let Some(site) = std::env::var_os(SITE_CONFIG_ENV).filter(|v| !v.is_empty()) {
+                push.env(SITE_CONFIG_ENV, std::path::absolute(site)?);
             }
             let out = host_command::capture(&mut push, Duration::from_secs(120))?;
             if out.status.success() {

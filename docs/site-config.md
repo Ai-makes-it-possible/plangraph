@@ -72,8 +72,9 @@ protected_branches = ["release/**"]                   # kept besides the built-i
 max_deletes = 50
 
 [land_app]                                            # plangraph lane-cleanup --apply
-key_file = "~/.config/plangraph/land-app.pem"         # mode 0600; the app id is PLANGRAPH_LAND_APP_ID
-api_url = "https://api.github.com"                    # installation_id is looked up when unset
+issuer = "123456"                                     # the App id or client id that signs
+key_file = "~/.config/plangraph/land-app.pem"         # mode 0600
+# installation_id is looked up when unset; api_url is derived from the delete remote
 ```
 
 ## Commands that read it

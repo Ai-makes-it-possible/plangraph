@@ -61,6 +61,7 @@ fn the_dry_run_reports_every_branch_and_deletes_nothing() {
 #[test]
 fn protected_and_evidence_names_stay_while_finished_branches_go() {
     let f = mixed();
+    let tip = git(&f.work, &["rev-parse", "done"]);
     let (code, text) = f.cleanup(&["--apply"]);
     assert_eq!(code, 0, "{text}");
     assert!(!has(&f, "done") && !has(&f, "topic/squashed"), "{text}");
@@ -79,22 +80,16 @@ fn protected_and_evidence_names_stay_while_finished_branches_go() {
         assert!(line(&text, name).contains("evidence branch"), "{text}");
     }
     assert!(has(&f, "topic/wip"));
-    assert!(line(&text, "topic/wip").contains("unmerged kept (no record"));
+    assert!(line(&text, "topic/wip").contains("unmerged kept (no pull request into main"));
     // The pinned commit restores a deleted branch.
     let restore = f.restore_text();
     let row = restore
         .lines()
         .find(|row| row.contains("refs/heads/done"))
         .expect(&restore);
-    let sha = row.split('\t').nth(3).unwrap();
-    git(
-        &f.work,
-        &[
-            "rev-parse",
-            "--verify",
-            &format!("refs/plangraph/restore/{sha}"),
-        ],
-    );
+    assert_eq!(row.split('\t').nth(3), Some(tip.as_str()));
+    let pin = format!("refs/plangraph/restore/{tip}");
+    assert_eq!(git(&f.work, &["rev-parse", "--verify", &pin]), tip);
 }
 
 #[test]
@@ -114,8 +109,17 @@ fn pull_requests_claims_checkouts_and_age_decide() {
     f.merge_into_main(&names);
     f.lane("fresh", "main", "fresh.txt", "x\n");
     let pushed = f.lane("fresh-pr", "main", "fresh-pr.txt", "x\n");
+    f.lane("reused", "main", "reused.txt", "x\n");
     f.lane("lane/fresh", "main", "lane.txt", "x\n");
-    f.merge_into_main(&["fresh", "fresh-pr", "lane/fresh"]);
+    f.merge_into_main(&["fresh", "fresh-pr", "reused", "lane/fresh"]);
+    let elsewhere = "3".repeat(40);
+    f.set_history(
+        "reused",
+        &[
+            (6, "CLOSED", "main", &elsewhere, false),
+            (7, "MERGED", "main", &elsewhere, false),
+        ],
+    );
     f.set_history("fresh-pr", &[(1, "MERGED", "main", &pushed, false)]);
     let old = f.aged("moved-on", "main", "mo.txt");
     f.lane("moved-on", "moved-on", "mo2.txt", "more\n");
@@ -141,10 +145,11 @@ fn pull_requests_claims_checkouts_and_age_decide() {
         ("claimed", "(claimed)"),
         ("held", "held-for-settlement"),
         ("checked-out", "checked-out"),
-        ("fresh", "younger than 72 hours without a pull request"),
+        ("fresh", "younger than 72 hours"),
+        ("reused", "younger than 72 hours"),
         ("moved-on", "no pull request into main merged at this tip"),
         ("stacked", "no pull request into main merged at this tip"),
-        ("forked", "no record that it is finished"),
+        ("forked", "unmerged kept (no pull request into main"),
     ] {
         assert!(has(&f, name), "{name} deleted\n{text}");
         assert!(line(&text, name).contains(why), "{name}: {text}");
@@ -169,11 +174,14 @@ fn a_branch_that_moves_before_the_push_stays() {
     f.set(
         "on-head-raced",
         &format!(
-            "/usr/bin/git -C {} update-ref refs/heads/raced {other}\n",
+            "/usr/bin/git -C '{}' update-ref refs/heads/raced {other}\n",
             bare.display()
         ),
     );
-    f.hook_on(true);
+    git(
+        &f.work,
+        &["config", "remote.origin.plangraph-lane-delete", "app"],
+    );
     let (code, text) = f.cleanup(&["--apply"]);
     assert_eq!(code, 0, "{text}");
     assert!(has(&f, "raced") && !has(&f, "steady"), "{text}");
@@ -230,7 +238,7 @@ fn the_delete_gate_allows_only_what_the_door_prepared() {
     let refused = |name: &str, why: &str| {
         let out = gate("origin", name, &sha, true);
         let text = String::from_utf8_lossy(&out.stderr).to_string();
-        assert_eq!(out.status.code(), Some(1), "{name}: {text}");
+        assert_eq!(out.status.code(), Some(0), "{name}: {text}");
         assert_eq!(out.stdout, b"false\n", "{name}: {text}");
         assert!(text.contains(why), "{name}: {text}");
     };
@@ -247,8 +255,8 @@ fn the_delete_gate_allows_only_what_the_door_prepared() {
     refused("ci-evidence/x", "not a deletable branch");
     refused("topic/unrecorded", "does not hold this ref");
     let unmarked = gate("elsewhere", "topic/x", &sha, true);
-    assert_eq!(unmarked.status.code(), Some(1));
+    assert_eq!(unmarked.stdout, b"false\n");
     let plain = gate("origin", "topic/x", &sha, false);
-    assert_eq!(plain.status.code(), Some(1));
+    assert!(plain.status.success());
     assert!(plain.stderr.is_empty() && plain.stdout == b"false\n");
 }

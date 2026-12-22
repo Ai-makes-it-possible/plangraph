@@ -291,7 +291,17 @@ esac
 
     /// `lane-cleanup` over the fixture; the claims reader is the canned claims file.
     pub fn cleanup(&self, extra: &[&str]) -> (i32, String) {
-        let reader = format!("cat {}", self.gh.join("claims.json").display());
+        let out = self.cleanup_command(extra).output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.code().unwrap(), text)
+    }
+
+    pub fn cleanup_command(&self, extra: &[&str]) -> Command {
+        let reader = r#"cat "$FAKE_GH_DIR/claims.json""#;
         let work = self.work.to_str().unwrap();
         let state = self.state.to_str().unwrap();
         let mut args = vec![
@@ -305,16 +315,10 @@ esac
             "--gh-host",
             "local",
             "--claims-reader",
-            &reader,
+            reader,
         ];
         args.extend_from_slice(extra);
-        let out = self.cli(&args);
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        (out.status.code().unwrap(), text)
+        self.command(&args)
     }
 
     pub fn record_replacement(&self, key: &str, old: &str, new: &str) -> Output {

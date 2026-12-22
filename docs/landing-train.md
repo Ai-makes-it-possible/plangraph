@@ -229,8 +229,9 @@ preserve historical run conclusions independently of today's workflow and matrix
 
 Settlement deletes the landed parts' lane refs with `plangraph lane-cleanup --refs ... --apply`.
 Against a hosted repository that run authenticates as the
-[land App](lane-lifetime.md#the-land-app-token). Without the App id and key it exits 2 and deletes
-nothing, and the cleanup step stays open until a later settlement or the daily run.
+[land App](lane-lifetime.md#the-land-app-token). Without the App's issuer and key it exits 2 and
+deletes nothing, and the cleanup step stays open. Set them, then run the settlement again: the daily
+run keeps the held refs until their holds lapse and never closes the step.
 
 ## Replan after a train lands
 

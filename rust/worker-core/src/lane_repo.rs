@@ -1,6 +1,7 @@
 //! The repository the lane deletes read and push in: one canonical host and `OWNER/NAME` for
 //! the fetch URL, the effective push URL (`pushurl` and `insteadOf` applied) and the pull request reads.
 use crate::lane_delete::run_git;
+use crate::remote_auth::TokenAddress;
 use std::path::{Path, PathBuf};
 
 /// `host` is empty for a local path, whose `path` is then the canonical absolute directory (two
@@ -127,22 +128,19 @@ fn urls(repo: &Path, remote: &str, extra: &[&str]) -> Result<Vec<String>, String
     Ok(list)
 }
 
-/// A token can authenticate `remote` only when every URL is https and carries no credential
-/// of its own. The refusal never repeats a URL.
-pub fn token_capable(repo: &Path, remote: &str) -> Result<(), String> {
-    for extra in [&[][..], &["--push"][..]] {
-        for url in urls(repo, remote, extra)? {
-            let plain = url
-                .strip_prefix("https://")
-                .is_some_and(|rest| !rest.split('/').next().unwrap_or_default().contains('@'));
-            if !plain {
-                return Err(format!(
-                    "remote {remote} must use https URLs without credentials so the App token authenticates"
-                ));
-            }
-        }
+/// The one address a token for `remote` may be sent to: every fetch and push URL is this same
+/// https URL without credentials. The refusal never repeats a URL.
+pub fn token_address(repo: &Path, remote: &str) -> Result<TokenAddress, String> {
+    let mut all = urls(repo, remote, &[])?;
+    all.extend(urls(repo, remote, &["--push"])?);
+    all.dedup();
+    match all.as_slice() {
+        [url] => TokenAddress::parse(url),
+        _ => None,
     }
-    Ok(())
+    .ok_or_else(|| {
+        format!("remote {remote} must use https URLs without credentials, all the same, so the App token has one address")
+    })
 }
 
 /// Every fetch URL and every push URL of `remote` (`pushurl`, `insteadOf` applied) must reduce to

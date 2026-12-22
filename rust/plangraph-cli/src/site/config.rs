@@ -157,22 +157,26 @@ impl LaneCleanup {
     }
 }
 
-/// The land App: its id comes from `PLANGRAPH_LAND_APP_ID`, its private key from a file.
+/// The land App that signs for branch deletes.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct LandApp {
     pub key_file: String,
+    /// The App id or client id that issues the token.
+    pub issuer: Option<String>,
     /// Looked up through the API when unset.
     pub installation_id: Option<u64>,
-    pub api_url: String,
+    /// Derived from the delete remote; when set it has to be that same address.
+    pub api_url: Option<String>,
 }
 
 impl Default for LandApp {
     fn default() -> Self {
         Self {
             key_file: "~/.config/plangraph/land-app.pem".into(),
+            issuer: None,
             installation_id: None,
-            api_url: "https://api.github.com".into(),
+            api_url: None,
         }
     }
 }

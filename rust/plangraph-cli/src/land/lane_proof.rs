@@ -1,6 +1,7 @@
 //! Classification of one branch head against fresh main, by whitespace-exact git proofs only,
 //! and the replacement records that prove a lane superseded.
-use super::lane_cleanup::{append, flag, gh_host, pair, refresh, state_dir, USAGE};
+use super::lane_cleanup::{append, flag, gh_host, pair, state_dir, USAGE};
+use super::lane_remote::refresh;
 use pg_worker_core::lane_delete::{self, run_git};
 use pg_worker_core::lane_repo;
 use serde::Deserialize;
@@ -49,18 +50,6 @@ impl Class {
     }
 }
 
-/// Seconds since the commit date of `sha`.
-pub(super) fn age_secs(repo: &Path, sha: &str) -> Result<u64, String> {
-    let at = out(repo, &["log", "-1", "--format=%ct", sha])?
-        .trim()
-        .parse::<u64>()
-        .unwrap_or(0);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    Ok(now.saturating_sub(at))
-}
-
 #[derive(Deserialize, Clone)]
 pub(super) struct Replacement {
     pub batch_key: String,
@@ -70,26 +59,63 @@ pub(super) struct Replacement {
     pub new_sha: String,
 }
 
+/// A proof read in a fixed form: no replace object stands in for a commit, and no log setting of
+/// the checkout adds text to the answer.
+fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    let mut fixed = vec!["--no-replace-objects", "-c", "log.showSignature=false"];
+    fixed.extend_from_slice(args);
+    run_git(repo, &fixed, 300).map_err(|e| e.to_string())
+}
+
 pub(super) fn ok(repo: &Path, args: &[&str]) -> Result<bool, String> {
-    run_git(repo, args, 300)
-        .map(|o| o.status.success())
-        .map_err(|e| e.to_string())
+    Ok(git(repo, args)?.status.success())
 }
 
 pub(super) fn out(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let o = run_git(repo, args, 300).map_err(|e| e.to_string())?;
+    let o = git(repo, args)?;
     if !o.status.success() {
         return Err(format!("git {} failed", args.first().unwrap_or(&"")));
     }
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+/// The commit of `sha` must be held here before anything is proven about it.
+pub(super) fn present(repo: &Path, sha: &str) -> Result<(), String> {
+    if ok(repo, &["cat-file", "-e", &format!("{sha}^{{commit}}")])? {
+        Ok(())
+    } else {
+        Err("commit not fetched".into())
+    }
+}
+
+pub(super) fn inside(repo: &Path, sha: &str, main: &str) -> Result<bool, String> {
+    ok(repo, &["merge-base", "--is-ancestor", sha, main])
+}
+
+/// The committer time in the header of a raw commit object.
+fn committed_at(commit: &str) -> Option<u64> {
+    let header = commit.lines().take_while(|line| !line.is_empty());
+    let line = header
+        .into_iter()
+        .find_map(|line| line.strip_prefix("committer "))?;
+    line.split_whitespace().rev().nth(1)?.parse().ok()
+}
+
+/// Seconds since the commit date of `sha`; a date that does not parse is an error, never "old".
+pub(super) fn age_secs(repo: &Path, sha: &str) -> Result<u64, String> {
+    let commit = out(repo, &["cat-file", "commit", sha])?;
+    let at = committed_at(&commit).ok_or("commit date unreadable")?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    Ok(now.saturating_sub(at))
+}
+
 /// Merging `other` into `base` is clean and yields base's own tree: every change of `other`
 /// (merge commits and whitespace included) is already in `base`. Patch ids are never used:
 /// they ignore whitespace, which can change behaviour.
 pub(super) fn adds_nothing(repo: &Path, base: &str, other: &str) -> Result<bool, String> {
-    let merged = run_git(repo, &["merge-tree", "--write-tree", base, other], 300)
-        .map_err(|e| e.to_string())?;
+    let merged = git(repo, &["merge-tree", "--write-tree", base, other])?;
     if !merged.status.success() {
         return Ok(false);
     }
@@ -98,7 +124,8 @@ pub(super) fn adds_nothing(repo: &Path, base: &str, other: &str) -> Result<bool,
         .next()
         .unwrap_or("")
         .to_string();
-    Ok(!tree.is_empty() && tree == out(repo, &["rev-parse", &format!("{base}^{{tree}}")])?.trim())
+    Ok(lane_delete::valid_sha(&tree)
+        && tree == out(repo, &["rev-parse", &format!("{base}^{{tree}}")])?.trim())
 }
 
 /// The old branch's whole delta is in the new branch or in main.
@@ -128,10 +155,8 @@ pub(super) fn classify(
     sha: &str,
     records: &[Replacement],
 ) -> Result<Class, String> {
-    if !ok(repo, &["cat-file", "-e", &format!("{sha}^{{commit}}")])? {
-        return Err("commit not fetched".into());
-    }
-    if ok(repo, &["merge-base", "--is-ancestor", sha, main])? {
+    present(repo, sha)?;
+    if inside(repo, sha, main)? {
         return Ok(Class::Merged);
     }
     if adds_nothing(repo, main, sha)? {

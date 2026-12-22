@@ -1,53 +1,67 @@
 //! A real run against a hosted remote: it authenticates as the land App or does nothing, and the
-//! token reaches Git only. The API is a loopback stand-in; all Git transport stays local.
+//! token reaches the delete remote's Git calls only. The forge is a loopback stand-in; all Git
+//! transport stays local.
 #![cfg(unix)]
 
 #[path = "lane_support/github_api.rs"]
 mod github_api;
 mod lane_support;
+mod walk_support;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use github_api::{token_body, write_key, Api};
 use lane_support::Fixture;
 use std::{fs, path::PathBuf, process::Output};
+use walk_support::walk;
 
 const TOKEN: &str = "ghs_fixture_installation";
 
 struct Hosted {
     f: Fixture,
     api: Api,
+    host: String,
     key: PathBuf,
 }
 
 impl Hosted {
-    fn new(url: &str) -> Self {
+    fn new() -> Self {
         let f = Fixture::new();
         f.aged("topic/done", "main", "d.txt");
         f.lane("lane/done", "main", "l.txt", "l\n");
         f.merge_into_main(&["topic/done", "lane/done"]);
-        f.set_history("topic/done", &[]);
         f.hook_on(true);
         // Model a hosted remote at the URL query; record every Git call of the run.
         pg_worker_core::executable_test_support::write_script(
             &f.bin,
             "git",
-            "#!/bin/sh\nprintf 'token=%s args=%s\\n' \"${PLANGRAPH_APP_TOKEN:+set}\" \"$*\" >> \"$FAKE_GH_DIR/git.log\"\nif [ \"$1\" = -C ] && [ \"$3 $4\" = 'remote get-url' ]; then\n  cat \"$FAKE_GH_DIR/url\"\nelse\n  exec /usr/bin/git \"$@\"\nfi\n",
+            "#!/bin/sh\nprintf 'token=%s args=%s\\n' \"$PLANGRAPH_APP_TOKEN\" \"$*\" >> \"$FAKE_GH_DIR/git.log\"\nif [ \"$1\" = -C ] && [ \"$3 $4\" = 'remote get-url' ]; then\n  case \" $* \" in *' --push '*) cat \"$FAKE_GH_DIR/url-push\" ;; *) cat \"$FAKE_GH_DIR/url\" ;; esac\nelse\n  exec /usr/bin/git \"$@\"\nfi\n",
         );
-        f.set("url", &format!("{url}\n"));
         let api = Api::serve(|line, _| match line {
-            "GET /repos/fixture/origin/installation" => (200, r#"{"id":7}"#.into()),
-            "POST /app/installations/7/access_tokens" => (201, token_body(TOKEN, 3600)),
+            "GET /api/v3/repos/fixture/origin/installation" => (200, r#"{"id":7}"#.into()),
+            "POST /api/v3/app/installations/7/access_tokens" => (201, token_body(TOKEN, 3600)),
             _ => (404, "{}".into()),
         });
-        f.site_config(&format!("[land_app]\napi_url = \"{}\"\n", api.url));
+        let host = api.url.trim_start_matches("http://").to_string();
         let key = f.root.path().join(".config/plangraph/land-app.pem");
-        Self { f, api, key }
+        let hosted = Self { f, api, host, key };
+        hosted.urls(&hosted.url(""), &hosted.url(""));
+        hosted.site("issuer = \"4711\"");
+        hosted
     }
 
-    fn apply(&self, app_id: Option<&str>) -> (Output, String) {
-        let reader = format!(
-            "env > {}; cat {}",
-            self.f.gh.join("claims-env").display(),
-            self.f.gh.join("claims.json").display()
-        );
+    fn url(&self, user: &str) -> String {
+        format!("https://{user}{}/fixture/origin.git", self.host)
+    }
+
+    fn urls(&self, fetch: &str, push: &str) {
+        self.f.set("url", &format!("{fetch}\n"));
+        self.f.set("url-push", &format!("{push}\n"));
+    }
+
+    fn site(&self, land_app: &str) {
+        self.f.site_config(&format!("[land_app]\n{land_app}\n"));
+    }
+
+    fn apply(&self) -> (Output, String) {
         let mut command = self.f.command(&[
             "lane-cleanup",
             "--repo",
@@ -55,16 +69,15 @@ impl Hosted {
             "--state",
             self.f.state.to_str().unwrap(),
             "--gh-host",
-            "forge.invalid",
+            &self.host,
             "--gh-repo",
             "fixture/origin",
             "--claims-reader",
-            &reader,
+            r#"env > "$FAKE_GH_DIR/claims-env"; cat "$FAKE_GH_DIR/claims.json""#,
             "--apply",
         ]);
-        if let Some(id) = app_id {
-            command.env("PLANGRAPH_LAND_APP_ID", id);
-        }
+        // The id of the landing status creator is another setting and never issues the token.
+        command.env("PLANGRAPH_LAND_APP_ID", "999");
         let out = command.output().unwrap();
         let text = format!(
             "{}{}",
@@ -74,68 +87,86 @@ impl Hosted {
         (out, text)
     }
 
-    fn untouched(&self, text: &str) {
+    /// Exit 2 with `why`, every branch in place and no API call.
+    fn refused(&self, why: &str) {
+        let (out, text) = self.apply();
+        assert_eq!(out.status.code(), Some(2), "{text}");
+        assert!(text.contains(why), "{why}: {text}");
         let branches = self.f.branches();
         assert_eq!(branches, ["lane/done", "main", "topic/done"], "{text}");
         assert!(self.f.restore_text().is_empty(), "{text}");
+        assert!(self.api.requests().is_empty(), "{text}");
     }
 }
 
-const HTTPS: &str = "https://forge.invalid/fixture/origin.git";
-
 #[test]
-fn without_the_app_id_or_key_a_real_run_names_them_and_does_nothing() {
-    let hosted = Hosted::new(HTTPS);
-    let (out, text) = hosted.apply(None);
-    assert_eq!(out.status.code(), Some(2), "{text}");
-    assert!(text.contains("PLANGRAPH_LAND_APP_ID"), "{text}");
-    assert!(text.contains("land_app.key_file"), "{text}");
-    hosted.untouched(&text);
-    let (out, text) = hosted.apply(Some("4711"));
-    assert_eq!(out.status.code(), Some(2), "{text}");
-    assert!(text.contains("is missing"), "{text}");
-    hosted.untouched(&text);
-    assert!(hosted.api.requests().is_empty());
+fn without_the_issuer_or_key_a_real_run_names_them_and_does_nothing() {
+    let hosted = Hosted::new();
+    hosted.site("");
+    hosted.refused("land_app.issuer");
+    hosted.refused("land_app.key_file");
+    hosted.site("issuer = \"4711\"");
+    hosted.refused("is missing");
 }
 
 #[test]
-fn a_remote_that_cannot_use_the_token_is_refused() {
+fn a_token_is_never_asked_for_another_address_than_the_remotes() {
+    let hosted = Hosted::new();
+    write_key(&hosted.key, true);
     let user = format!("git{}", '@');
     for url in [
-        format!("{user}forge.invalid:fixture/origin"),
-        format!("https://{user}forge.invalid/fixture/origin"),
+        format!("{user}{}:fixture/origin", hosted.host),
+        hosted.url(&user),
     ] {
-        let hosted = Hosted::new(&url);
-        write_key(&hosted.key, true);
-        let (out, text) = hosted.apply(Some("4711"));
+        hosted.urls(&url, &url);
+        let (out, text) = hosted.apply();
         assert_eq!(out.status.code(), Some(2), "{text}");
-        assert!(text.contains("must use https URLs"), "{text}");
-        hosted.untouched(&text);
-        assert!(hosted.api.requests().is_empty());
+        assert!(hosted.api.requests().is_empty(), "{text}");
     }
+    // Two spellings of one repository are two addresses.
+    hosted.urls(&hosted.url(""), hosted.url("").trim_end_matches(".git"));
+    hosted.refused("must use https URLs");
+    hosted.urls(&hosted.url(""), &hosted.url(""));
+    hosted.site("issuer = \"4711\"\napi_url = \"https://api.github.com\"");
+    hosted.refused("is not the API of the delete remote's host");
 }
 
 #[test]
-fn the_token_reaches_git_only() {
-    let hosted = Hosted::new(HTTPS);
+fn every_remote_git_call_carries_the_token_and_nothing_else_does() {
+    let hosted = Hosted::new();
     write_key(&hosted.key, true);
-    let (out, text) = hosted.apply(Some("4711"));
+    let (out, text) = hosted.apply();
     assert!(out.status.success(), "{text}");
     assert_eq!(hosted.f.branches(), ["main"], "{text}");
     assert!(!text.contains(TOKEN), "{text}");
     let calls = fs::read_to_string(hosted.f.gh.join("git.log")).unwrap();
-    assert!(!calls.contains(TOKEN), "{calls}");
-    for operation in ["fetch --prune", "ls-remote origin", "push --quiet"] {
+    let parts: Vec<(&str, &str)> = calls
+        .lines()
+        .map(|c| c.split_once(" args=").expect(c))
+        .collect();
+    assert!(
+        parts.iter().all(|(_, args)| !args.contains(TOKEN)),
+        "{calls}"
+    );
+    let with_token = format!("token={TOKEN}");
+    for (operation, at_least) in [
+        (" fetch --no-recurse-submodules ", 1),
+        (" ls-remote origin ", 3),
+        (" push --recurse-submodules=no ", 2),
+    ] {
+        let remote: Vec<_> = parts
+            .iter()
+            .filter(|(_, args)| args.contains(operation))
+            .collect();
+        assert!(remote.len() >= at_least, "{operation}\n{calls}");
         assert!(
-            calls
-                .lines()
-                .any(|c| c.starts_with("token=set") && c.contains(operation)),
+            remote.iter().all(|(token, _)| *token == with_token),
             "{operation}\n{calls}"
         );
     }
-    assert!(!calls
-        .lines()
-        .any(|c| c.starts_with("token=set") && c.contains("worktree list")));
+    assert!(!parts
+        .iter()
+        .any(|(token, args)| *token == with_token && args.contains("worktree list")));
     let claims = fs::read_to_string(hosted.f.gh.join("claims-env")).unwrap();
     assert!(!claims.contains(TOKEN) && !claims.contains("PLANGRAPH_APP_TOKEN"));
     assert!(!hosted.f.gh.join("token-leaks").exists());
@@ -146,26 +177,19 @@ fn the_token_reaches_git_only() {
             "{entry:?}"
         );
     }
-    let lines: Vec<String> = hosted.api.requests().into_iter().map(|r| r.line).collect();
+    let requests = hosted.api.requests();
+    let lines: Vec<&str> = requests.iter().map(|r| r.line.as_str()).collect();
     assert_eq!(
         lines,
         [
-            "GET /repos/fixture/origin/installation",
-            "POST /app/installations/7/access_tokens"
+            "GET /api/v3/repos/fixture/origin/installation",
+            "POST /api/v3/app/installations/7/access_tokens"
         ]
     );
-}
-
-fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
-    fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .flat_map(|path| {
-            if path.is_dir() {
-                walk(&path)
-            } else {
-                vec![path]
-            }
-        })
-        .collect()
+    let jwt = requests[0].authorization.trim_start_matches("Bearer ");
+    let claims = URL_SAFE_NO_PAD
+        .decode(jwt.split('.').nth(1).unwrap())
+        .unwrap();
+    let claims: serde_json::Value = serde_json::from_slice(&claims).unwrap();
+    assert_eq!(claims["iss"], 4711);
 }

@@ -1,8 +1,8 @@
 # Branch and probe pull request lifetime
 
 `plangraph lane-cleanup` (code: `rust/plangraph-cli/src/land/lane_cleanup.rs`, `lane_scope.rs`,
-`lane_proof.rs`, `lane_probe.rs`, `lane_gate.rs`, `app_token.rs`; the delete door:
-`rust/worker-core/src/lane_delete.rs`) gives every remote branch and every recorded CI probe pull
+`lane_proof.rs`, `lane_order.rs`, `lane_remote.rs`, `lane_probe.rs`, `lane_gate.rs`, `app_token.rs`;
+the delete door: `rust/worker-core/src/lane_delete.rs`) gives every remote branch and every recorded CI probe pull
 request an end of life. Daily run: `deploy/systemd/pg-lane-cleanup.{service,timer}`.
 The timer uses `lane-cleanup --close-probes` to close proven ended probes before
 checking branches for open PRs. It uses the repository identity verified against
@@ -11,9 +11,11 @@ branch sweep still checks and deletes independently eligible branches. A
 train's frozen `--refs` scope (lane refs only) runs branch cleanup only.
 
 The dry run is the default. It prints one line per branch (`branch <ref> <tip> <class>
-kept|would-delete (<reason>)`), a `classes` line with the count of every class and the `reconcile`
-line. Only `--apply` deletes, at most `lane_cleanup.max_deletes` branches per run (default 50,
-[site config](site-config.md)); the rest are reported and taken by a later run.
+kept|would-delete (<reason>)`), a `classes` line with the count of each class that occurred and the
+`reconcile` line. Only `--apply` deletes, at most `lane_cleanup.max_deletes` branches per run
+(default 50, [site config](site-config.md)); the rest are reported and taken by a later run. A
+branch whose last attempt did not delete it goes behind the untried ones
+(`<state>/lane-attempts.json`, written before each attempt), so it cannot use up every run's limit.
 
 ## Classes
 
@@ -23,8 +25,8 @@ or `name/**`), and the evidence branches `ci-evidence/*` and `land-proof/*`.
 
 | Class | Branches | Proof (against a `main` fetched in the same run, for the exact head SHA) | Action |
 | --- | --- | --- | --- |
-| merged | all | head is an ancestor of main; outside `lane/*` a head committed less than 72 hours ago also needs a pull request | delete |
-| pr-merged | all | a pull request of this repository (not a fork) into `main` is merged and its last commit is still the head | delete |
+| merged | all | head is an ancestor of main; outside `lane/*` only once it was committed at least 72 hours ago | delete |
+| pr-merged | all | a pull request of this repository (not a fork) into `main` is merged and its last commit is exactly the head; no other pull request of that branch name proves anything or shortens the 72 hours | delete |
 | in main | `lane/*` | `git merge-tree --write-tree main head` is clean and yields main's own tree: merging the head changes nothing (whitespace exact, merge commits covered; patch ids are not used because they ignore whitespace) | delete |
 | superseded | `lane/*` | a replacement record (below) whose two refs still sit at the recorded SHAs on the remote, same lane stem, later round, and the old head is an ancestor of the new head or adds nothing to the new head or to main | delete |
 | stale | `lane/*` | older than `--stale-days` (3) and none of the above | report only |
@@ -38,10 +40,14 @@ request that has the branch as head **or base** (read for that ref again right b
 the claims reader, the PR read or the repository binding is unresolved. The claims reader reads the spawner's run records under `--run-state` (default `PG_SWEEP_STATE`, then
 `$HOME/.local/state/plangraph`), never the cleanup's own `--state`. When the claims reader reports
 `unbound_runs` (active runs of other hosts have no local record naming their publish ref) only the merged
-class is deleted. The pull request history behind `pr-merged` and the 72-hour rule is one
-`gh pr list --state all` read per run (forks' pull requests left out); when it fails or is
-truncated, every branch that needs it is kept. The run ends with one `reconcile heads=… eligible=… protected=… deleted=… absent=…
-moved=… refused=… stale_report_only=… deferred=… remaining=…` line.
+class is deleted. The pull request history behind `pr-merged` is one `gh pr list --state all` read
+per run (forks' pull requests left out); when it fails, every branch that needs it is kept. The open
+pull requests are read page by page to the end; a read that does not finish, for the run or for one
+branch right before its push, stops the run. The proofs read Git in a fixed form
+(`--no-replace-objects`, `log.showSignature=false`, the commit date from the raw commit object); a
+value that does not parse keeps the branch. The run ends with one
+`reconcile heads=… eligible=… protected=… deleted=… absent=… moved=… refused=…
+stale_report_only=… deferred=… remaining=…` line.
 
 Repository binding (`rust/worker-core/src/lane_repo.rs`, used by the delete door itself, so the verb
 and `pg-worktree-sweep --delete-remote` share it): every fetch URL and every push URL of the remote
@@ -67,40 +73,54 @@ fixtures); the sweeper additionally requires the delete remote to be the reposit
 ## The land App token
 
 `--apply` against a hosted remote authenticates as the land App, or does nothing and says what is
-missing. It needs `PLANGRAPH_LAND_APP_ID` and the App's private key file, `land_app.key_file` in the
-[site config](site-config.md) (default `~/.config/plangraph/land-app.pem`). The file must be a
-regular file (no symbolic link), owned by the user, with no permission for group or others. The run
+missing. It needs `land_app.issuer` (the App id or client id) and the App's private key file,
+`land_app.key_file`, both in the [site config](site-config.md) (key default
+`~/.config/plangraph/land-app.pem`). `PLANGRAPH_LAND_APP_ID` is another setting (the creator of
+`land-auth` statuses) and plays no part here. The key file must be a regular file (no symbolic
+link), owned by the user, with no permission for group or others.
+
+The token belongs to one repository address. Every fetch and push URL of the remote must be the same
+`https://HOST/OWNER/NAME` URL without credentials. The API is derived from that host
+(`api.github.com` for github.com, `api.HOST` for `*.ghe.com`, else `https://HOST/api/v3`; a loopback
+stand-in is spoken to in http); a `land_app.api_url` that says anything else refuses the run. The run
 signs an RS256 App token (issued 60 seconds back, 9 minutes), looks up the installation unless
-`land_app.installation_id` names it, and asks for an installation token limited to this one
-repository with `contents: write`, `pull_requests: read` and `metadata: read`. The token stays in
-memory, is renewed once it is within a minute of its end, and reaches only the Git commands that talk
-to the delete remote (and the hook those start): in their environment, read by an inline credential
-helper. It is never an argument, a file or part of a message. The remote's URLs must therefore be
-`https` without embedded credentials. Pull request reads use the host's `gh` login. A dry run needs
-no App and reads with the host's own credentials.
+`land_app.installation_id` names it, and asks for an installation token limited to this repository
+with `contents: write`, `pull_requests: read` and `metadata: read`.
+
+The token stays in memory, is renewed once it is within a minute of its end, and reaches only the Git
+commands that talk to the delete remote (and the hook those start), in their environment. An inline
+credential helper answers for that one protocol, host and path only. For those commands other
+credential helpers and `http.extraheader` values are cleared, also ones bound to the address,
+redirects and submodule recursion are off and TLS verification is on. The token is never an argument,
+a file or part of a message. Pull request reads use the host's `gh` login. A dry run needs no App and
+reads with the host's own credentials.
 
 ## Authority (rollout prerequisite)
 
-The delete is a push to `PG_LANE_DELETE_REMOTE`. Before `--apply` is enabled the operator must:
-1. create the GitHub App, install it on this one repository with `Contents: write`,
-   `Pull requests: read` and `Metadata: read`, and put its private key on the host (mode 0600);
-2. add the deletion ruleset (`Settings > Rules > Rulesets`): target **all branches**, enforcement
+The delete is a push to `PG_LANE_DELETE_REMOTE`. The timer stays disabled (the deploy manifest does
+not install it) until the dry run was read. The operator, in this order:
+1. creates the GitHub App, installs it on this one repository with `Contents: write`,
+   `Pull requests: read` and `Metadata: read`, puts its private key on the host (mode 0600) and sets
+   `land_app.issuer`;
+2. adds the deletion ruleset (`Settings > Rules > Rulesets`): target **all branches**, enforcement
    `active`, `Restrict deletions` on, bypass list: this App only; the `main` rules stay unchanged.
-   Then test that the merge queue can still remove its own `gh-readonly-queue/**` branches; if it
-   cannot, exclude `gh-readonly-queue/**` from the ruleset's targets. Record the installation id and
+   Then tests that the merge queue can still remove its own `gh-readonly-queue/**` branches; if it
+   cannot, excludes `gh-readonly-queue/**` from the ruleset's targets. Records the installation id and
    the ruleset id and name in the rollout record;
-3. give the host an `https` remote for the App and mark it:
+3. gives the host an `https` remote for the App and marks it:
    `git config remote.<name>.plangraph-lane-delete app`;
-4. create `~/.config/plangraph/lane-cleanup.env` from `deploy/systemd/lane-cleanup.env.example`, then
-   `systemctl --user enable --now pg-lane-cleanup.timer` and record `systemctl --user list-timers
-   pg-lane-cleanup.timer` as the activation evidence;
-5. run `plangraph lane-cleanup ...` without `--apply` and read the dry run, then once with `--apply`,
-   and keep its `reconcile` line and `git ls-remote --heads origin | wc -l` as the first-run evidence.
+4. creates `~/.config/plangraph/lane-cleanup.env` from `deploy/systemd/lane-cleanup.env.example`;
+5. runs `plangraph lane-cleanup ...` without `--apply` and reads the dry run;
+6. runs it once with `--apply` and keeps its `reconcile` line and
+   `git ls-remote --heads origin | wc -l` as the first-run evidence;
+7. only then runs `systemctl --user enable --now pg-lane-cleanup.timer` and records
+   `systemctl --user list-timers pg-lane-cleanup.timer` as the activation evidence.
 
-The repository's `tools/hooks/pre-push` runs on this push (no `core.hooksPath` override) and asks
-`plangraph lane-cleanup delete-gate REMOTE REF SHA`, which refuses a delete unless the branch may be
-deleted at all, the remote carries the mark, the file in `PLANGRAPH_LANE_DELETE_RECORD` holds the
-exact ref and SHA, and `refs/plangraph/restore/<sha>` pins the commit. `pg-worktree-sweep
+Before the push the program itself checks that the branch may be deleted at all, that the remote
+carries the mark, that the restore record holds the exact ref and SHA and that
+`refs/plangraph/restore/<sha>` pins the commit. The repository's `tools/hooks/pre-push`, which runs on
+this push (no `core.hooksPath` override), is the second door: `plangraph lane-cleanup delete-gate
+REMOTE REF SHA` repeats those checks and the site's protected names. `pg-worktree-sweep
 --delete-remote` uses the same door for `lane/*` refs.
 
 ## Restore and retry
@@ -109,7 +129,8 @@ Each delete first pins the commit as `refs/plangraph/restore/<sha>` and syncs a 
 `<state>/sweep/<ts>.tsv` (repo, `-`, ref, sha). Restore: `git push <remote> refs/plangraph/restore/<sha>:refs/heads/<name>`.
 The push uses `--force-with-lease=<ref>:<sha>`. Outcomes: deleted and absent are done; moved
 (the remote advanced) is kept and re-evaluated on the next run; refused (hook, ruleset, network) exits 3,
-so a strict settlement step fails and resumes, and the daily timer retries. Holds: `land` publishes a hold (`refs/heads/<ref>` and the epoch seconds) for every part's lane ref
+so a strict settlement step fails and resumes. Its held refs are retried only by running the settlement
+again: the daily run keeps them. Holds: `land` publishes a hold (`refs/heads/<ref>` and the epoch seconds) for every part's lane ref
 before the merge (`tools/merge_batch_plan.py::hold_lane_refs`, under a file lock), so no ref is eligible
 for the daily run before writer-stop can use its hosted ref. Settlement releases the holds after the
 lane cleanup ran with recorded writer-stop evidence (`release_lane_refs`); a hold that is never released

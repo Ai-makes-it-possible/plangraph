@@ -1,9 +1,9 @@
 //! The land App identity, and the one owner of its installation token: sign the App JWT with the
-//! key file, find the installation, ask for a token limited to one repository. The token stays in
-//! memory; every error here names what failed and never repeats key, token or response text.
+//! key file, find the installation, ask the delete remote's own forge for a token limited to that
+//! repository. The token stays in memory; no error here repeats key, token or response text.
 use crate::site::config::{expand, LandApp};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use pg_worker_core::remote_auth::RemoteAuth;
+use pg_worker_core::remote_auth::{RemoteAuth, TokenAddress};
 use ring::{
     rand::SystemRandom,
     signature::{RsaKeyPair, RSA_PKCS1_SHA256},
@@ -27,13 +27,17 @@ struct Token {
     expires: u64,
 }
 
-pub(super) struct AppAuth {
-    app_id: u64,
+/// What signs as the App: the issuer named in the site config and its private key.
+pub(super) struct AppKey {
+    issuer: Value,
     key: RsaKeyPair,
+}
+
+pub(super) struct AppAuth {
+    app: AppKey,
     api: String,
+    address: TokenAddress,
     installation: Option<u64>,
-    owner: String,
-    name: String,
     cached: Option<Token>,
 }
 
@@ -91,69 +95,72 @@ fn parse_key(pem: &[u8]) -> Result<RsaKeyPair, &'static str> {
     }
 }
 
-/// The API must be https; plain http reaches only a loopback stand-in, whose authority is the
-/// address alone or with a numeric port.
-fn api_base(url: &str) -> Result<String, String> {
-    let loopback = url.strip_prefix("http://").is_some_and(|rest| {
-        let authority = rest.split('/').next().unwrap_or_default();
-        authority.strip_prefix("127.0.0.1").is_some_and(|port| {
-            port.is_empty()
-                || port
-                    .strip_prefix(':')
-                    .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_digit()))
-        })
+/// The API of the forge the delete remote lives on. A setting may only say the same address, so
+/// neither a JWT nor a token goes to another one. A loopback forge is spoken to in plain http.
+fn api_base(host: &str, configured: Option<&str>) -> Result<String, String> {
+    let host = host.to_ascii_lowercase();
+    let loopback = host.strip_prefix("127.0.0.1").is_some_and(|port| {
+        port.is_empty()
+            || port
+                .strip_prefix(':')
+                .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_digit()))
     });
-    if url.starts_with("https://") || loopback {
-        Ok(url.trim_end_matches('/').into())
+    let api = if host == "github.com" {
+        "https://api.github.com".into()
+    } else if loopback {
+        format!("http://{host}/api/v3")
+    } else if host.ends_with(".ghe.com") {
+        format!("https://api.{host}")
     } else {
-        Err("site config land_app.api_url must be an https URL".into())
+        format!("https://{host}/api/v3")
+    };
+    match configured {
+        Some(url) if url.trim_end_matches('/') != api => {
+            Err("site config land_app.api_url is not the API of the delete remote's host".into())
+        }
+        _ => Ok(api),
     }
 }
 
-impl AppAuth {
-    /// `repo` is `OWNER/NAME`; `app_id` is the value of `PLANGRAPH_LAND_APP_ID`.
-    pub fn load(
-        home: &Path,
-        app_id: Option<&str>,
-        config: &LandApp,
-        repo: &str,
-    ) -> Result<Self, String> {
-        let app_id = app_id.and_then(super::main_gh::land_app_id);
+/// A numeric App id is sent as a number, a client id as text.
+fn issuer(value: Option<&str>) -> Option<Value> {
+    let value = value?.trim();
+    let plain = !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    plain.then(|| value.parse::<u64>().map_or(json!(value), |id| json!(id)))
+}
+
+impl AppKey {
+    /// Both parts or an error that names every missing one.
+    pub fn load(home: &Path, config: &LandApp) -> Result<Self, String> {
+        let issuer = issuer(config.issuer.as_deref());
         let key = read_key(&expand(home, &config.key_file))
             .and_then(|pem| parse_key(&pem))
             .map_err(|why| {
                 format!("App key file (site config land_app.key_file, default ~/.config/plangraph/land-app.pem) {why}")
             });
-        let (app_id, key) = match (app_id, key) {
-            (Some(id), Ok(key)) => (id, key),
-            (id, key) => {
+        match (issuer, key) {
+            (Some(issuer), Ok(key)) => Ok(Self { issuer, key }),
+            (issuer, key) => {
                 let mut missing = Vec::new();
-                if id.is_none() {
-                    missing.push("PLANGRAPH_LAND_APP_ID is not set to the App id".into());
+                if issuer.is_none() {
+                    missing.push(
+                        "site config land_app.issuer is not set to the App id or client id".into(),
+                    );
                 }
                 missing.extend(key.err());
-                return Err(format!("land App unavailable: {}", missing.join("; ")));
+                Err(format!("land App unavailable: {}", missing.join("; ")))
             }
-        };
-        let (owner, name) = repo
-            .split_once('/')
-            .ok_or("the App token needs an OWNER/NAME repository")?;
-        Ok(Self {
-            app_id,
-            key,
-            api: api_base(&config.api_url)?,
-            installation: config.installation_id,
-            owner: owner.into(),
-            name: name.into(),
-            cached: None,
-        })
+        }
     }
 
     /// The RS256 App token: issued a minute back, valid for at most nine minutes.
     fn jwt(&self, now: u64) -> Result<String, String> {
         let issued = now.saturating_sub(JWT_BACKDATE);
         let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","typ":"JWT"}"#);
-        let claims = json!({"iat": issued, "exp": issued + JWT_LIFETIME, "iss": self.app_id});
+        let claims = json!({"iat": issued, "exp": issued + JWT_LIFETIME, "iss": self.issuer});
         let message = format!("{header}.{}", URL_SAFE_NO_PAD.encode(claims.to_string()));
         let mut signature = vec![0; self.key.public().modulus_len()];
         self.key
@@ -166,6 +173,19 @@ impl AppAuth {
             .map_err(|_| "signing the App token failed")?;
         Ok(format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature)))
     }
+}
+
+impl AppAuth {
+    /// The App for the one repository at `address`.
+    pub fn bind(app: AppKey, address: TokenAddress, config: &LandApp) -> Result<Self, String> {
+        Ok(Self {
+            api: api_base(address.host(), config.api_url.as_deref())?,
+            app,
+            address,
+            installation: config.installation_id,
+            cached: None,
+        })
+    }
 
     fn call(&self, what: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -174,7 +194,7 @@ impl AppAuth {
             .build()
             .into();
         let url = format!("{}{path}", self.api);
-        let bearer = format!("Bearer {}", self.jwt(now())?);
+        let bearer = format!("Bearer {}", self.app.jwt(now())?);
         let headers = [
             ("Authorization", bearer.as_str()),
             ("Accept", "application/vnd.github+json"),
@@ -202,11 +222,13 @@ impl AppAuth {
     }
 
     fn mint(&mut self) -> Result<Token, String> {
+        let (owner, name) = self.address.repository();
+        let (owner, name) = (owner.to_string(), name.to_string());
         let installation = match self.installation {
             Some(id) => id,
             None => {
                 let what = "finding the App installation";
-                let path = format!("/repos/{}/{}/installation", self.owner, self.name);
+                let path = format!("/repos/{owner}/{name}/installation");
                 let id = self.call(what, &path, None)?["id"]
                     .as_u64()
                     .ok_or_else(|| format!("{what}: the answer names no id"))?;
@@ -215,7 +237,7 @@ impl AppAuth {
             }
         };
         let what = "requesting the installation token";
-        let body = json!({"repositories": [self.name],
+        let body = json!({"repositories": [name],
             "permissions": {"contents": "write", "pull_requests": "read", "metadata": "read"}});
         let path = format!("/app/installations/{installation}/access_tokens");
         let answer = self.call(what, &path, Some(body))?;
@@ -229,7 +251,7 @@ impl AppAuth {
             .and_then(|time| u64::try_from(time.timestamp()).ok())
             .ok_or_else(|| format!("{what}: the answer holds no expiry"))?;
         Ok(Token {
-            value: RemoteAuth::new(value.into()),
+            value: RemoteAuth::new(value.into(), self.address.clone()),
             expires,
         })
     }

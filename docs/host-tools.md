@@ -771,5 +771,5 @@ See the [host release runbook](../deploy/systemd/README.md#host-release-binaries
 ## Branch cleanup credentials
 
 `plangraph lane-cleanup --apply` signs the land App's token itself, so a host needs no separate
-GitHub tool for it: `PLANGRAPH_LAND_APP_ID` and the App's private key file (mode 0600, site config
+GitHub tool for it: the site config's `land_app.issuer` and the App's private key file (mode 0600,
 `land_app.key_file`). The dry run needs neither. Setup and refusals: [lane lifetime](lane-lifetime.md#the-land-app-token).

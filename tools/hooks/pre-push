@@ -427,9 +427,9 @@ def lane_delete_allowed(remote, remote_ref, remote_sha):
     record = os.environ.get("PLANGRAPH_LANE_DELETE_RECORD", "")
     try:
         rows = Path(record).read_text().splitlines()
+        return json.loads(subprocess.run(["plangraph", "lane-cleanup", "delete-gate", remote, remote_ref, remote_sha], check=True, capture_output=True, text=True, timeout=60).stdout)
     except OSError:
         return False
-    return json.loads(subprocess.run(["plangraph", "lane-cleanup", "delete-gate", remote, remote_ref, remote_sha], capture_output=True, text=True, timeout=60).stdout)
 
 
 def push_main():

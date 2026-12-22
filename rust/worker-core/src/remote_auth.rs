@@ -1,16 +1,55 @@
 //! The credential of the delete remote, held in memory and handed to one Git child at a time.
-//! The value travels in that child's environment and an inline credential helper reads it from
-//! there, so it is never an argument, a file or part of an error.
+//! It belongs to one repository address: an inline credential helper reads the token from that
+//! child's environment and answers for that address only, so it is never an argument or a file.
 use std::{fmt, path::Path, process::Command};
 
-/// The environment name the inline credential helper reads; set on authenticated Git children only.
-pub const TOKEN_ENV: &str = "PLANGRAPH_APP_TOKEN";
+const TOKEN_ENV: &str = "PLANGRAPH_APP_TOKEN";
 
-// An empty `helper` drops every configured helper, so none of them can answer or store.
-const HELPER: &str = r#"credential.helper=!f() { if test "$1" = get; then printf 'username=x-access-token\npassword=%s\n' "$PLANGRAPH_APP_TOKEN"; fi; }; f"#;
+/// The one `https://HOST[:PORT]/OWNER/NAME` URL a token may be sent to, as Git spells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenAddress {
+    protocol: &'static str,
+    host: String,
+    path: String,
+}
+
+impl TokenAddress {
+    /// `None` unless `url` is https, without credentials or escapes, naming an owner and a name.
+    pub fn parse(url: &str) -> Option<Self> {
+        let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+        let clean = !url.contains(['@', '?', '#', '%', '\\', ' ', '"', '=']);
+        let two = path.split('/').count() == 2 && path.split('/').all(|part| !part.is_empty());
+        (clean && two && !host.is_empty()).then(|| Self {
+            protocol: "https",
+            host: host.into(),
+            path: path.into(),
+        })
+    }
+
+    /// Host and, when it is not the default, port.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// `OWNER` and `NAME`, without a `.git` ending.
+    pub fn repository(&self) -> (&str, &str) {
+        let path = self.path.strip_suffix(".git").unwrap_or(&self.path);
+        path.split_once('/').unwrap_or((path, ""))
+    }
+
+    fn url(&self) -> String {
+        format!("{}://{}/{}", self.protocol, self.host, self.path)
+    }
+}
+
+// Git asks with `key=value` lines; anything but the one address gets no answer.
+const HELPER: &str = r#"!f() { test "$1" = get || return 0; p=; h=; q=; while IFS= read -r line; do case "$line" in '') break ;; protocol=*) p=${line#protocol=} ;; host=*) h=${line#host=} ;; path=*) q=${line#path=} ;; esac; done; if test "$p" = "$PLANGRAPH_APP_PROTOCOL" && test "$h" = "$PLANGRAPH_APP_HOST" && test "$q" = "$PLANGRAPH_APP_PATH"; then printf 'username=x-access-token\npassword=%s\n' "$PLANGRAPH_APP_TOKEN"; fi; }; f"#;
 
 #[derive(Clone)]
-pub struct RemoteAuth(String);
+pub struct RemoteAuth {
+    token: String,
+    address: TokenAddress,
+}
 
 impl fmt::Debug for RemoteAuth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -19,17 +58,38 @@ impl fmt::Debug for RemoteAuth {
 }
 
 impl RemoteAuth {
-    pub fn new(token: String) -> Self {
-        Self(token)
+    pub fn new(token: String, address: TokenAddress) -> Self {
+        Self { token, address }
     }
 
     /// Mask the token in text a server or Git wrote.
     pub fn redact(&self, text: &str) -> String {
-        if self.0.is_empty() {
+        if self.token.is_empty() {
             text.into()
         } else {
-            text.replace(&self.0, "***")
+            text.replace(&self.token, "***")
         }
+    }
+
+    /// Settings scoped to the full address win over any a checkout or a user file binds to the
+    /// host, so an empty value there drops their helpers and headers.
+    fn settings(&self) -> Vec<String> {
+        let url = self.address.url();
+        vec![
+            "credential.helper=".into(),
+            format!("credential.{url}.helper="),
+            format!("credential.{url}.helper={HELPER}"),
+            "credential.useHttpPath=true".into(),
+            format!("credential.{url}.useHttpPath=true"),
+            "core.askPass=".into(),
+            "http.extraheader=".into(),
+            format!("http.{url}.extraheader="),
+            format!("http.{url}.sslVerify=true"),
+            format!("http.{url}.followRedirects=false"),
+            "fetch.recurseSubmodules=false".into(),
+            "push.recurseSubmodules=no".into(),
+            "submodule.recurse=false".into(),
+        ]
     }
 }
 
@@ -38,58 +98,19 @@ pub fn git_command(repo: &Path, auth: Option<&RemoteAuth>) -> Command {
     let mut command = Command::new("git");
     command.arg("-C").arg(repo);
     if let Some(auth) = auth {
+        for setting in auth.settings() {
+            command.arg("-c").arg(setting);
+        }
         command
-            .args(["-c", "credential.helper=", "-c", HELPER])
-            .args(["-c", "http.extraheader="])
-            .env(TOKEN_ENV, &auth.0);
+            .env(TOKEN_ENV, &auth.token)
+            .env("PLANGRAPH_APP_PROTOCOL", auth.address.protocol)
+            .env("PLANGRAPH_APP_HOST", &auth.address.host)
+            .env("PLANGRAPH_APP_PATH", &auth.address.path)
+            .env_remove("SSH_ASKPASS");
     }
     command
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{io::Write, process::Stdio};
-
-    #[test]
-    fn git_gets_the_token_from_the_helper_and_never_as_an_argument() {
-        let repo = tempfile::tempdir().unwrap();
-        let auth = RemoteAuth::new("ghs_fixture_value".into());
-        let mut command = git_command(repo.path(), Some(&auth));
-        command.args(["credential", "fill"]);
-        assert!(command
-            .get_args()
-            .all(|arg| !arg.to_string_lossy().contains("ghs_fixture_value")));
-        let mut child = command
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"protocol=https\nhost=forge.invalid\n\n")
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
-        let text = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success(), "{text}");
-        assert!(text.contains("username=x-access-token"), "{text}");
-        assert!(text.contains("password=ghs_fixture_value"), "{text}");
-    }
-
-    #[test]
-    fn debug_and_redacted_text_never_show_the_value() {
-        let auth = RemoteAuth::new("ghs_fixture_value".into());
-        assert_eq!(format!("{auth:?}"), "RemoteAuth(redacted)");
-        assert_eq!(
-            auth.redact("remote: ghs_fixture_value no"),
-            "remote: *** no"
-        );
-        let plain = git_command(Path::new("."), None);
-        assert_eq!(plain.get_envs().count(), 0);
-    }
-}
+#[path = "remote_auth_tests.rs"]
+mod tests;

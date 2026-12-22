@@ -1,7 +1,7 @@
 //! Which remote branches may go, over all of `refs/heads/*`: protected and evidence names never,
 //! `lane/*` by the classes of `lane_proof`, every branch once its tip is inside main or its merged
 //! pull request still ends at that tip. Any doubt keeps the branch and names the reason.
-use super::lane_proof::{age_secs, classify, ok, Class, Replacement};
+use super::lane_proof::{age_secs, classify, inside, present, Class, Replacement};
 use crate::site::config::LaneCleanup;
 use pg_worker_core::{host_command, lane_delete};
 use serde::Deserialize;
@@ -11,9 +11,8 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-/// A branch with no pull request may still be in use this long after its last commit.
+/// A head inside main may still be in use this long after its last commit.
 const YOUNG_SECS: u64 = 72 * 3600;
-const YOUNG: &str = "younger than 72 hours without a pull request";
 
 /// One pull request of this repository's own branches.
 #[derive(Deserialize)]
@@ -33,8 +32,6 @@ pub(super) struct Pull {
 /// Every pull request by head branch name; an error when the list could not be read whole.
 pub(super) type History = Result<BTreeMap<String, Vec<Pull>>, String>;
 
-/// Far above the repository's pull request count; a list this long counts as truncated.
-const HISTORY_LIMIT: usize = 100_000;
 const HISTORY_BYTES: usize = 64 * 1024 * 1024;
 
 /// The class of one branch, and why it goes (`Ok`) or stays (`Err`).
@@ -59,7 +56,8 @@ fn gone(class: Class, why: impl Into<String>) -> Judgement {
 
 /// One paged read for the whole run: a call per branch would use up the shared API quota.
 fn read_history(repo: &Path, target: &str) -> History {
-    let limit = HISTORY_LIMIT.to_string();
+    // `gh` pages to the end; it needs a number, and this one is no ceiling a repository reaches.
+    let limit = i32::MAX.to_string();
     let mut command = Command::new("gh");
     command.current_dir(repo).args([
         "pr",
@@ -85,9 +83,6 @@ fn read_history(repo: &Path, target: &str) -> History {
     }
     let pulls: Vec<Pull> =
         serde_json::from_slice(&out.stdout).map_err(|e| unavailable(e.to_string()))?;
-    if pulls.len() >= HISTORY_LIMIT {
-        return Err(unavailable("list truncated".into()));
-    }
     let mut by_name = BTreeMap::<String, Vec<Pull>>::new();
     for pull in pulls.into_iter().filter(|p| !p.fork) {
         by_name.entry(pull.name.clone()).or_default().push(pull);
@@ -175,12 +170,12 @@ impl Scope<'_> {
         })
     }
 
+    /// Outside `lane/*`: a head inside main goes once it is 72 hours old; anything younger or
+    /// outside main goes only when a merged pull request into main ends at exactly this commit.
     fn other(&self, name: &str, sha: &str) -> Result<Judgement, String> {
-        if !ok(self.repo, &["cat-file", "-e", &format!("{sha}^{{commit}}")])? {
-            return Err("commit not fetched".into());
-        }
+        present(self.repo, sha)?;
         let young = age_secs(self.repo, sha)? < YOUNG_SECS;
-        let inside = ok(self.repo, &["merge-base", "--is-ancestor", sha, &self.main])?;
+        let inside = inside(self.repo, sha, &self.main)?;
         if inside && !young {
             return Ok(gone(Class::Merged, "tip is inside main"));
         }
@@ -193,16 +188,15 @@ impl Scope<'_> {
             Ok(pulls) => pulls,
             Err(why) => return Ok(keep(class, why)),
         };
-        Ok(if inside && !pulls.is_empty() {
-            gone(class, "tip is inside main")
-        } else if let Some(judged) = self.pr_merged(pulls, sha) {
-            judged
-        } else if young && pulls.is_empty() {
-            keep(class, YOUNG)
-        } else if pulls.is_empty() {
-            keep(class, "no record that it is finished")
-        } else {
-            keep(class, "no pull request into main merged at this tip")
-        })
+        Ok(self.pr_merged(pulls, sha).unwrap_or_else(|| {
+            keep(
+                class,
+                if young {
+                    "younger than 72 hours and no pull request into main merged at this tip"
+                } else {
+                    "no pull request into main merged at this tip"
+                },
+            )
+        }))
     }
 }

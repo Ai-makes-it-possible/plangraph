@@ -103,8 +103,10 @@ mod keeper_schema_tests;
 pub mod lane_cleanup;
 mod lane_gate;
 mod lane_guard;
+mod lane_order;
 mod lane_probe;
 mod lane_proof;
+mod lane_remote;
 mod lane_scope;
 pub mod main_gh;
 #[cfg(test)]
