@@ -1,76 +1,58 @@
 //! Scoped MCP results stay on the invocation's inherited point-to-point broker.
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
 
-const MAX_FRAME: usize = 16 * 1024 * 1024;
+const MAX_REQUEST: usize = 16 * 1024 * 1024;
 
-pub(super) async fn bridge<S>(stream: S) -> Result<(), String>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let (read, mut write) = tokio::io::split(stream);
-    let mut socket = BufReader::new(read);
-    let mut stdin = BufReader::new(super::BlockingStdin::default());
-    let mut stdout = super::BlockingStdout::default();
-    let mut outgoing = Vec::new();
-    let mut incoming = Vec::new();
+/// Forward ordinary traffic and intercept only complete scoped MCP requests.
+pub(super) async fn requests(
+    stdin: impl AsyncRead + Unpin,
+    socket: &mut (impl AsyncWrite + Unpin),
+    replies: mpsc::Sender<Vec<u8>>,
+) -> std::io::Result<()> {
+    let mut stdin = BufReader::new(stdin);
+    let mut buffer = Vec::new();
+    let mut bypass = false;
     let mut initialized = false;
     loop {
-        tokio::select! {
-            request = frame(&mut stdin, &mut outgoing) => {
-                if !request? {
-                    write.shutdown().await.map_err(|e| e.to_string())?;
-                    let _ = tokio::time::timeout(super::flush_deadline(), async {
-                        stdout.flush().await?;
-                        stdout.write_all(&incoming).await?;
-                        tokio::io::copy(&mut socket, &mut stdout).await?;
-                        stdout.flush().await
-                    }).await;
-                    return Ok(());
-                }
-                if let Ok(message) = serde_json::from_slice::<Value>(&outgoing) {
-                    initialized |= message["method"] == "notifications/initialized";
-                    if let Some(response) = checked_response(message, initialized).await {
-                        let mut bytes = serde_json::to_vec(&response).map_err(|e| e.to_string())?;
-                        bytes.push(b'\n');
-                        stdout.write_all(&bytes).await.map_err(|e| e.to_string())?;
-                        outgoing.clear();
-                        continue;
-                    }
-                }
-                write.write_all(&outgoing).await.map_err(|e| e.to_string())?;
-                outgoing.clear();
-            }
-            reply = frame(&mut socket, &mut incoming) => {
-                if !reply? {
-                    return stdout.flush().await.map_err(|e| e.to_string());
-                }
-                stdout.write_all(&incoming).await.map_err(|e| e.to_string())?;
-                incoming.clear();
-            }
-        }
-    }
-}
-
-async fn frame(
-    reader: &mut (impl AsyncBufRead + Unpin),
-    bytes: &mut Vec<u8>,
-) -> Result<bool, String> {
-    loop {
-        let chunk = reader.fill_buf().await.map_err(|e| e.to_string())?;
+        let chunk = stdin.fill_buf().await?;
         if chunk.is_empty() {
-            return Ok(!bytes.is_empty());
+            socket.write_all(&buffer).await?;
+            return Ok(());
         }
-        let newline = chunk.iter().position(|b| *b == b'\n');
+        let newline = chunk.iter().position(|byte| *byte == b'\n');
         let length = newline.map_or(chunk.len(), |index| index + 1);
-        if bytes.len() + length > MAX_FRAME {
-            return Err("MCP message exceeds frame limit".into());
+        if !bypass && buffer.len() + length > MAX_REQUEST {
+            socket.write_all(&buffer).await?;
+            buffer.clear();
+            bypass = true;
         }
-        bytes.extend_from_slice(&chunk[..length]);
-        reader.consume(length);
-        if newline.is_some() {
-            return Ok(true);
+        if bypass {
+            socket.write_all(&chunk[..length]).await?;
+        } else {
+            buffer.extend_from_slice(&chunk[..length]);
         }
+        stdin.consume(length);
+        if newline.is_none() {
+            continue;
+        }
+        if !bypass {
+            let mut reply = None;
+            if let Ok(message) = serde_json::from_slice::<Value>(&buffer) {
+                initialized |= message["method"] == "notifications/initialized";
+                reply = checked_response(message, initialized).await;
+            }
+            if let Some(reply) = reply {
+                let mut bytes = serde_json::to_vec(&reply)?;
+                bytes.push(b'\n');
+                replies.send(bytes).await.map_err(std::io::Error::other)?;
+            } else {
+                socket.write_all(&buffer).await?;
+            }
+            buffer.clear();
+        }
+        bypass = false;
     }
 }
 

@@ -120,6 +120,13 @@ fn part_credit_replay_is_atomic_and_bound_to_original_evidence() {
             .0,
         404
     );
+    for key in [json!({"item":"demo:REVIEW"}), json!(["demo:REVIEW"])] {
+        let mut malformed = request.clone();
+        malformed["key"] = key;
+        let (status, reply) = keeper.post("part_review_reconcile", &keeper.dispatcher, &malformed);
+        assert_eq!(status, 400, "{reply}");
+        assert_eq!(reply["error"], "validation");
+    }
     let mut stale = request.clone();
     stale["round"] = json!(4);
     for family in stale["families"].as_array_mut().unwrap() {
@@ -222,29 +229,13 @@ fn part_credit_replay_is_atomic_and_bound_to_original_evidence() {
     assert_eq!(empty["window"]["record_count"], 0);
 }
 
-/// Drive positive reconciliation through the real outbox and production Keeper writer.
+/// Exercise the routed split result through Keeper and an outbox restart.
 #[cfg(unix)]
 #[test]
-fn part_credit_records_verified_fixture_result_on_its_keeper_item() {
-    let mut keeper = fixture::Keeper::start();
-    let mut request = request(&keeper.head, "demo:PASS");
-    let bundle = keeper.bundle(&mut request, "positive");
-    keeper.protect(&request);
-    let outcome = keeper.deliver(&bundle);
-    assert_eq!(outcome["result"], "ok", "{outcome}");
-    assert_eq!(
-        outcome["reply"]["head_acceptance"]["seat_runs"],
-        json!(["run-first", "run-second"])
-    );
-    assert_eq!(keeper.deliver(&bundle), outcome);
-    let positive = keeper
-        .db
-        .query_one("SELECT state FROM items WHERE key='demo:PASS'", &[])
-        .unwrap();
-    let other = keeper
-        .db
-        .query_one("SELECT state FROM items WHERE key='demo:REVIEW'", &[])
-        .unwrap();
-    assert_eq!(positive.get::<_, String>(0), "done");
-    assert_eq!(other.get::<_, String>(0), "in_review");
+fn part_credit_records_routed_result_on_its_keeper_item() {
+    routed::records_two_scoped_decisions();
 }
+
+#[cfg(unix)]
+#[path = "part_credit_fixture_route.rs"]
+mod routed;

@@ -1,5 +1,9 @@
 //! Capture response-side review model identity for one terminal attempt.
-use pg_worker_core::{review_run::read_live_log, run::record::RunRecord};
+use pg_worker_core::{
+    review_run::read_live_log,
+    review_text::{known_identity, successful_claude_result},
+    run::record::RunRecord,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -51,16 +55,12 @@ pub(crate) fn witness(record: &mut RunRecord, leg: &Value, attempt: u32) {
         })
         .flatten();
     if admitted
-        && !last_result.as_ref().is_some_and(|frame| {
-            frame["is_error"] == false
-                && (frame["subtype"].is_null() || frame["subtype"] == "success")
-                && frame["result"].is_string()
-        })
+        && last_result
+            .as_ref()
+            .and_then(successful_claude_result)
+            .is_none()
     {
         return;
-    }
-    if last_result.is_some() {
-        record.set("finish_reason", json!("stop"));
     }
     let models: std::collections::BTreeSet<String> = stream
         .lines()
@@ -69,36 +69,40 @@ pub(crate) fn witness(record: &mut RunRecord, leg: &Value, attempt: u32) {
         .filter_map(|event| {
             event["model"]
                 .as_str()
-                .filter(|model| !model.trim().is_empty())
+                .filter(|model| known_identity(model))
                 .map(str::to_owned)
         })
         .collect();
     if models.len() != 1 {
         return;
     }
+    let mut attempts = record.get("attempts").cloned().unwrap_or(json!([]));
+    let Some(row) = attempt
+        .checked_sub(1)
+        .and_then(|index| attempts.as_array_mut()?.get_mut(index as usize))
+    else {
+        return;
+    };
     let model = models.into_iter().next().unwrap();
+    if last_result.is_some() {
+        record.set("finish_reason", json!("stop"));
+    }
     record.set("served_model", json!(model));
     record.set("served_family", json!("anthropic"));
     record.set("witness_kind", json!("native_harness"));
     record.set("request_side_model", leg["model"].clone());
     record.set("served_witness_reason", json!("claude system init model"));
-    let mut attempts = record.get("attempts").cloned().unwrap_or(json!([]));
-    if let Some(row) = attempts
-        .as_array_mut()
-        .and_then(|a| a.get_mut(attempt as usize - 1))
-    {
-        for key in [
-            "served_model",
-            "served_family",
-            "witness_kind",
-            "request_side_model",
-            "served_witness_reason",
-            "finish_reason",
-        ] {
-            row[key] = record.get(key).cloned().unwrap_or(Value::Null);
-        }
-        record.set("attempts", attempts);
+    for key in [
+        "served_model",
+        "served_family",
+        "witness_kind",
+        "request_side_model",
+        "served_witness_reason",
+        "finish_reason",
+    ] {
+        row[key] = record.get(key).cloned().unwrap_or(Value::Null);
     }
+    record.set("attempts", attempts);
 }
 
 #[cfg(test)]
@@ -119,11 +123,33 @@ mod tests {
             "checked_review_repository":"demo","live_log":path,"stdout_tail":format!("{init}\n{result}"),
             "attempts":[{"status":"completed"}]});
         std::fs::write(dir.join("record.json"), seed.to_string()).unwrap();
-        let mut record = RunRecord::read(state.path(), "run-review").unwrap();
         let leg = json!({"harness":"claude","id":"fixture","model":"claude-fixture"});
-        std::fs::write(&path, format!("{init}\n{result}")).unwrap();
-        witness(&mut record, &leg, 1);
-        assert!(record.get("witness_kind").is_none());
+        for invalid in [
+            format!("{init}\n{result}"),
+            format!("{init}\n"),
+            format!(
+                "{init}\n{result}\n{}\n",
+                json!({"type":"result","is_error":true,"result":"partial"})
+            ),
+            format!("{init}\n{}\n", json!({"type":"result","is_error":false})),
+            format!(
+                "{init}\n{}\n",
+                json!({"type":"result","is_error":false,"subtype":"error_max_turns","result":"partial"})
+            ),
+            format!("{result}\n"),
+            format!(
+                "{init}\n{}\n{result}\n",
+                json!({"type":"system","subtype":"init","model":"other-fixture"})
+            ),
+        ] {
+            std::fs::write(&path, invalid).unwrap();
+            let mut record = RunRecord::read(state.path(), "run-review").unwrap();
+            witness(&mut record, &leg, 1);
+            assert!(record.get("witness_kind").is_none());
+            assert!(record.get("finish_reason").is_none());
+            assert!(record.get("attempts").unwrap()[0]["finish_reason"].is_null());
+        }
+        let mut record = RunRecord::read(state.path(), "run-review").unwrap();
         std::fs::write(path, format!("{init}\n{result}\n")).unwrap();
         witness(&mut record, &leg, 1);
         assert_eq!(record.get("finish_reason"), Some(&json!("stop")));
@@ -131,5 +157,6 @@ mod tests {
             record.get("attempts").unwrap()[0]["witness_kind"],
             "native_harness"
         );
+        assert_eq!(record.get("attempts").unwrap()[0]["finish_reason"], "stop");
     }
 }

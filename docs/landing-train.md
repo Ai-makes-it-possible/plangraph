@@ -619,6 +619,8 @@ later of exact-head acceptance and the latest required check completion.
 The same observation feeds the `pr.ready` oversight check.
 Use `--format count` to get a single JSON number for the feeder's landing
 backlog. The count excludes heads whose review evidence no longer qualifies.
+Serving families that are blank or use placeholder identities give no
+single-seat acceptance credit, including placeholders padded with whitespace.
 When ancestry cannot be resolved, the line report starts with `INCOMPLETE`
 and lists the heads it could classify. The count command returns an error
 until the projection is complete.

@@ -19,7 +19,7 @@ pub(super) struct Keeper {
     pub db: Client,
     pub schema: String,
     pub head: String,
-    base: String,
+    pub(super) base: String,
     pub dispatcher: String,
     pub router: String,
     pub address: SocketAddr,
@@ -30,6 +30,16 @@ pub(super) struct Keeper {
 impl Keeper {
     /// Prepare the existing Keeper schema and start the installed native ready hook.
     pub(super) fn start() -> Self {
+        Self::start_with_range(false)
+    }
+
+    /// Provision two disjoint commit owners for an actual split-review route.
+    pub(super) fn start_routed() -> Self {
+        Self::start_with_range(true)
+    }
+
+    /// Prepare the schema and fixture range before binding the service.
+    fn start_with_range(routed: bool) -> Self {
         let runtime = super::super::keeper_postgres::runtime()
             .expect("part reconciliation acceptance requires PostgreSQL and psycopg");
         let dsn = runtime
@@ -50,16 +60,32 @@ impl Keeper {
         let base = git(&repo, &["rev-parse", "HEAD"]);
         git(&repo, &["checkout", "-qb", "review"]);
 
-        fs::write(repo.join("sample.rs"), "fn fixture() {}\n").unwrap();
-        git(&repo, &["add", "sample.rs"]);
-        git(
-            &repo,
-            &[
-                "commit",
-                "-qm",
-                "Fixture review\n\nPlan-Item: demo:REVIEW\nPlan-Item: demo:PASS\nWriter: gpt-5",
-            ],
-        );
+        if routed {
+            for (directory, key) in [("negative", "REVIEW"), ("positive", "PASS")] {
+                fs::create_dir(repo.join(directory)).unwrap();
+                fs::write(repo.join(directory).join("sample.rs"), "fn fixture() {}\n").unwrap();
+                git(&repo, &["add", directory]);
+                git(
+                    &repo,
+                    &[
+                        "commit",
+                        "-qm",
+                        &format!("Review fixture\n\nPlan-Item: demo:{key}\nWriter: gpt-5"),
+                    ],
+                );
+            }
+        } else {
+            fs::write(repo.join("sample.rs"), "fn fixture() {}\n").unwrap();
+            git(&repo, &["add", "sample.rs"]);
+            git(
+                &repo,
+                &[
+                    "commit",
+                    "-qm",
+                    "Fixture review\n\nPlan-Item: demo:REVIEW\nPlan-Item: demo:PASS\nWriter: gpt-5",
+                ],
+            );
+        }
         let head = git(&repo, &["rev-parse", "HEAD"]);
         git(&repo, &["checkout", "-q", "main"]);
         git(
@@ -336,7 +362,7 @@ fn start_daemon(
 }
 
 /// Run Git inside the fixture repository with its isolated identity.
-fn git(repo: &Path, args: &[&str]) -> String {
+pub(super) fn git(repo: &Path, args: &[&str]) -> String {
     let output = git_test_support::command(repo).args(args).output().unwrap();
     assert!(output.status.success(), "fixture Git command failed");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()

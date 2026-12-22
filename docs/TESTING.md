@@ -453,6 +453,9 @@ The Keeper PostgreSQL job runs both part-credit service tests in
 `keeper_events`. A missing service fails either test. The general Nextest
 `ci` profile leaves these two cases to the PostgreSQL job while keeping the
 part-credit dry run.
+The routed part-credit test requires both native binaries. It starts the
+split route against a disposable checkout and reads both item receipts from
+Keeper after restarting the delivery client.
 
 ## Replay a Rust test failure
 

@@ -59,7 +59,10 @@ unsafe extern "C" fn audited(data: Raw, arguments: Raw) -> Raw {
         let dispatch = py.arguments(&[&data.tuple_at(1)?, &arguments])?;
         let callback = py.scoped_callable(&APPLY_AUDIT, &dispatch)?;
         let body: Value = arguments.tuple_at(2)?.decode_json()?;
-        let key = py.json(&body["key"])?;
+        let key = py.json(&body["key"].as_str().filter(|key| {
+            pg_worker_core::run::record::valid_item_key(key)
+                && pg_worker_core::run::record::normalize_item_key(key) == *key
+        }))?;
         arguments
             .tuple_at(0)?
             .attr("_run")?

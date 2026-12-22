@@ -5,7 +5,7 @@ use pg_worker_core::{
     lane_delete::valid_sha,
     lockfile::lock_private,
     redact::redact_review_answer,
-    review_split::{key_tail, unquoted_lines},
+    review_split::{key_tail, normalize_head_tail, unquoted_lines},
     review_text::{classify_answer, AnswerDecision},
     run::{
         record::{normalize_item_key, run_dir, valid_item_key, RunRecord},
@@ -211,12 +211,7 @@ pub(crate) fn verified_answer(
     head: &str,
 ) -> Option<pg_worker_core::review_split::SeatVerdict> {
     let mut heads = unquoted_lines(answer).filter_map(|line| key_tail(line, "HEAD"));
-    if heads
-        .next()
-        .map(|tail| tail.trim().trim_matches(['*', '_', '`']).trim())
-        != Some(head)
-        || heads.next().is_some()
-    {
+    if heads.next().map(normalize_head_tail) != Some(head) || heads.next().is_some() {
         return None;
     }
     match classify_answer(record, answer)? {

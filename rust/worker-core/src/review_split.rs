@@ -9,6 +9,8 @@ pub const INLINE_HEADER: &str =
     "NO-tools: Review only the inline diff. No tool calls. Give a verdict.";
 const VERDICT_REMINDER: &str = "Finish with the verdict required by the review brief.";
 pub const DEFAULT_DIFF_CAP: usize = 262_144;
+pub const MAX_PART_FINDINGS: usize = 256;
+pub const MAX_PART_FINDING_DESCRIPTION: usize = 8192;
 
 /// Identify retired Antigravity Argon review legs by model name or route ID.
 pub fn retired_argon_review(name: &str) -> bool {
@@ -403,13 +405,17 @@ pub fn parse_test_gaming_text(text: &str) -> TestGaming {
 /// Extract the trimmed value of the last unquoted, unfenced `HEAD:` line, if present.
 pub fn parse_head_line_text(text: &str) -> Option<String> {
     let tail = last_unquoted_key_tail(text, &["HEAD"])?;
-    let token = tail
-        .trim()
+    let token = normalize_head_tail(&tail)
         .trim_end_matches(['*', '_', '`', '.', ',', ';'])
         .split_whitespace()
         .next()
         .unwrap_or("");
     (!token.is_empty()).then(|| token.to_owned())
+}
+
+/// Remove surrounding Markdown wrappers from a HEAD field value.
+pub fn normalize_head_tail(tail: &str) -> &str {
+    tail.trim().trim_matches(['*', '_', '`']).trim()
 }
 
 pub use crate::review_text::extract_review_text_from_live_log;

@@ -329,6 +329,26 @@ fn spawn_exit_code(row: &Value, adapter_code: i32) -> i32 {
 mod checked_flag_tests {
     use super::*;
 
+    /// Checked flags must never send a seat-group request through the compatibility launcher.
+    #[test]
+    fn installed_refuses_checked_seat_group_result() {
+        for args in [
+            vec![
+                "result",
+                "--seat-group",
+                "group",
+                "--checked-item",
+                "demo:ONE",
+            ],
+            vec!["result", "--seat-group=group", "--checked-head=fixture"],
+        ] {
+            let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+            let mut output = Vec::new();
+            assert_eq!(installed(&args, &mut output), Some(Err(QUERY_USAGE.into())));
+            assert!(output.is_empty());
+        }
+    }
+
     /// Require both binding flags and refuse state or locality overrides before dispatch.
     #[test]
     fn checked_result_flags_require_one_exact_scope() {

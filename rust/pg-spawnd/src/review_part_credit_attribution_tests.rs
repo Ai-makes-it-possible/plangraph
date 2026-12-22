@@ -1,0 +1,209 @@
+use super::*;
+
+#[test]
+fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
+    for line in [
+        "FINDING: HIGH src/lib.rs:8 - caller still uses the old contract",
+        "  - **HIGH:** `src/lib.rs:8` caller still uses the old contract",
+        "  - __HIGH:__ `src/lib.rs:8` caller still uses the old contract",
+        "2. HIGH src/lib.rs:8 caller still uses the old contract",
+    ] {
+        let parsed = finding(line).unwrap_or_else(|| panic!("{line}"));
+        assert_eq!(parsed.path, "src/lib.rs");
+        assert_eq!(parsed.line, 8);
+        assert_eq!(parsed.description, "caller still uses the old contract");
+    }
+    assert!(finding("HIGH level description without a finding").is_none());
+    for path in ["_build/x.rs", "a dir/lib.rs", "*literal.rs"] {
+        let line = format!("FINDING: **HIGH:** {path}:8 - retains the literal path");
+        assert_eq!(finding(&line).unwrap().path, path);
+        let line = format!("FINDING: HIGH:{path}:8 description");
+        assert_eq!(finding(&line).unwrap().path, path);
+    }
+}
+
+/// Demonstrate a rescued family, directory-scoped reader provenance and two item outcomes.
+#[test]
+fn scopes_keep_rescued_positive_and_exact_negative_independent() {
+    let binding = |key: &str| Binding {
+        key: key.into(),
+        head: "b".repeat(40),
+        epoch: 2,
+        round: 3,
+    };
+    let manifest = ReviewManifest {
+        head: "b".repeat(40),
+        base: "a".repeat(40),
+        criteria_digest: "fixture".into(),
+        parts: [
+            (Some("file-summary"), vec!["a.rs"]),
+            (None, vec!["b.rs"]),
+            (Some("integration"), vec!["a.rs", "reader.rs"]),
+        ]
+        .into_iter()
+        .map(|(name, paths)| ReviewPart {
+            name: name.map(str::to_owned),
+            dependency_digest: String::new(),
+            paths: paths.into_iter().map(str::to_owned).collect(),
+            hunks: vec![],
+            changed_lines: 1,
+            file_count: 1,
+            digest: "c".repeat(64),
+        })
+        .collect(),
+    };
+    let admission = Admission {
+        unmatched: Default::default(),
+        repository: "demo".into(),
+        url: String::new(),
+        proof_root: PathBuf::new(),
+        bindings: [
+            ("demo:A".into(), binding("demo:A")),
+            ("demo:B".into(), binding("demo:B")),
+        ]
+        .into(),
+        membership: [
+            ("a.rs".into(), ReviewPathOwnership::Owned("demo:A".into())),
+            ("b.rs".into(), ReviewPathOwnership::Owned("demo:B".into())),
+        ]
+        .into(),
+        integration: [(
+            2,
+            vec![ReviewReaderEdge {
+                contract: "a.rs".into(),
+                symbol: "call".into(),
+                reader: Some("reader.rs".into()),
+                line: Some(19),
+            }],
+        )]
+        .into(),
+    };
+    for (answer, verdict, expected) in [
+        (
+            "HIGH reader.rs:20 - wrong reader line",
+            "REQUEST_CHANGES",
+            vec!["demo:A"],
+        ),
+        (
+            "HIGH b.rs:1 - outside the selected part",
+            "REQUEST_CHANGES",
+            vec!["demo:A", "demo:B"],
+        ),
+        ("FINDING: HIGH a.rs - missing line", "PASS", vec!["demo:A"]),
+    ] {
+        let (findings, holds) =
+            attribution(&admission, 2, &manifest.parts[2], answer, &json!(verdict));
+        assert!(findings.is_empty(), "{answer}");
+        assert_eq!(holds, expected.into_iter().map(str::to_owned).collect());
+    }
+    let mut votes: Vec<_> = [
+        (0, "anthropic", "PASS", ""),
+        (0, "muse", "PASS", ""),
+        (1, "anthropic", "PASS", ""),
+        (1, "deepseek", "PASS", ""),
+        (
+            2,
+            "muse",
+            "REQUEST_CHANGES",
+            "FINDING: HIGH reader.rs:19 - incompatible reader",
+        ),
+        (2, "anthropic", "PASS", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(n, (index, family, verdict, answer))| {
+        let (findings, holds) = attribution(
+            &admission,
+            index,
+            &manifest.parts[index],
+            answer,
+            &json!(verdict),
+        );
+        Vote {
+            outcome: json!({"verdict":verdict}),
+            findings,
+            holds,
+            family: family.into(),
+            index,
+            run: format!("run-fixture{n}"),
+            attempt: 1,
+            record_digest: "e".repeat(64),
+            delivery_digest: "f".repeat(64),
+        }
+    })
+    .collect();
+    let (requests, holds) = requests_for(
+        &admission,
+        &manifest,
+        &votes,
+        "manifest",
+        "membership",
+        "roster",
+    )
+    .unwrap();
+    assert!(holds.is_empty(), "{holds:?}");
+    assert_eq!(requests[0]["key"], "demo:A");
+    assert_eq!(requests[0]["families"][1]["verdict"], "REQUEST_CHANGES");
+    assert_eq!(requests[1]["key"], "demo:B");
+    assert_eq!(requests[1]["families"][1]["family"], "deepseek");
+    assert!(requests[1]["families"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|family| family["verdict"] == "PASS"));
+    let large = Finding {
+        severity: "HIGH".into(),
+        path: "a.rs".into(),
+        line: 1,
+        description: "x".repeat(pg_worker_core::review_split::MAX_PART_FINDING_DESCRIPTION + 1),
+    };
+    let key = BTreeSet::from(["demo:A".into()]);
+    votes[4].findings = vec![(large.clone(), key.clone())];
+    let (requests, holds) = requests_for(
+        &admission,
+        &manifest,
+        &votes,
+        "manifest",
+        "membership",
+        "roster",
+    )
+    .unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["key"], "demo:B");
+    assert_eq!(holds["demo:A"], "item_findings_exceed_wire_limits");
+
+    let limit = pg_worker_core::review_split::MAX_PART_FINDINGS;
+    let normal = Finding {
+        description: "bounded".into(),
+        ..large
+    };
+    votes[4].findings = vec![(normal.clone(), key.clone()); limit];
+    votes[1].findings = vec![(normal.clone(), key.clone())];
+    let (requests, holds) = requests_for(
+        &admission,
+        &manifest,
+        &votes,
+        "manifest",
+        "membership",
+        "roster",
+    )
+    .unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(holds["demo:A"], "item_findings_exceed_wire_limits");
+
+    votes[4].findings.clear();
+    votes[1].findings.clear();
+    votes[2].findings = vec![(normal, key)];
+    let (requests, holds) = requests_for(
+        &admission,
+        &manifest,
+        &votes,
+        "manifest",
+        "membership",
+        "roster",
+    )
+    .unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["key"], "demo:B");
+    assert_eq!(holds["demo:A"], "ownership_or_dissent_unresolved");
+}

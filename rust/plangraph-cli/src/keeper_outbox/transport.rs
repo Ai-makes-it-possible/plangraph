@@ -192,17 +192,10 @@ impl<'a> Transport<'a> {
         if status != 200 {
             if matches!(status, 400 | 401 | 403 | 404 | 409) {
                 let refusal: Value = response.body_mut().read_json().map_err(http_error)?;
-                if let Some(code) = refusal["error"].as_str() {
-                    // Keep missing proof retryable; all scopes still deliver independently.
-                    if code != "unavailable"
-                        && !refusal["msg"]
-                            .as_str()
-                            .is_some_and(|msg| msg.starts_with("protected "))
-                    {
-                        return Ok(
-                            json!({"id":entry.id,"result":"refused","code":code,"msg":refusal["msg"]}),
-                        );
-                    }
+                if let Some(code) = part_refusal(status, &refusal) {
+                    return Ok(
+                        json!({"id":entry.id,"result":"refused","code":code,"msg":refusal["msg"]}),
+                    );
                 }
             }
             return Err(io::Error::other(format!("keeper HTTP {status}")));
@@ -247,9 +240,54 @@ impl<'a> Transport<'a> {
     }
 }
 
+/// A route missing during deployment is retryable, while an absent item is terminal.
+fn part_refusal(status: u16, refusal: &Value) -> Option<&str> {
+    let code = refusal["error"].as_str()?;
+    let message = refusal["msg"].as_str()?;
+    if status == 404 {
+        return (code == "not_found" && message.starts_with("no item ")).then_some(code);
+    }
+    (code != "unavailable" && !message.starts_with("protected ")).then_some(code)
+}
+
 fn http_error(error: ureq::Error) -> io::Error {
     match error {
         ureq::Error::StatusCode(status) => io::Error::other(format!("keeper HTTP {status}")),
         _ => io::Error::other("keeper transport did not return a receipt"),
+    }
+}
+
+#[cfg(test)]
+mod part_refusal_tests {
+    use super::*;
+
+    /// An endpoint rollout must not settle an otherwise deliverable queue entry.
+    #[test]
+    fn part_refusals_keep_missing_routes_retryable() {
+        assert_eq!(
+            part_refusal(
+                404,
+                &json!({"error":"not_found","msg":"no route POST /part_review_reconcile"})
+            ),
+            None
+        );
+        assert_eq!(
+            part_refusal(
+                404,
+                &json!({"error":"not_found","msg":"no item 'demo:ONE'"})
+            ),
+            Some("not_found")
+        );
+        assert_eq!(
+            part_refusal(
+                409,
+                &json!({"error":"conflict","msg":"protected proof is missing"})
+            ),
+            None
+        );
+        assert_eq!(
+            part_refusal(409, &json!({"error":"conflict","msg":"stale review round"})),
+            Some("conflict")
+        );
     }
 }

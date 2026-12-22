@@ -206,11 +206,9 @@ pub(crate) fn write_review_artifacts_with_allowlist(
         evidence["requested_model"] = Value::Null;
     }
     let known = |key: &str| {
-        record[key].as_str().is_some_and(|s| {
-            !s.trim().is_empty()
-                && !["unsure", "unknown", "unwitnessed", "null"]
-                    .contains(&s.to_lowercase().as_str())
-        })
+        record[key]
+            .as_str()
+            .is_some_and(pg_worker_core::review_text::known_identity)
     };
     let passing = matches!(record["finish_reason"].as_str(), Some("stop" | "end_turn"))
         && known("served_model")

@@ -148,16 +148,27 @@ fn redact_inner(
     rs[8]
         .replace_all(&out, |m: &regex::Captures| {
             let token = m.get(0).unwrap();
-            // A match can end at a dot in a path. Preserve it only when the
-            // complete pinned path occurs as a literal citation at this offset.
+            // Preserve a blob only inside a complete literal citation to a pinned path.
             if paths.iter().any(|path| {
-                let path = *path;
-                path.starts_with(token.as_str())
-                    && out[token.start()..].strip_prefix(path).is_some_and(|tail| {
+                path.match_indices(token.as_str()).any(|(offset, _)| {
+                    let Some(start) = token.start().checked_sub(offset) else {
+                        return false;
+                    };
+                    let Some(tail) = out
+                        .get(start..)
+                        .and_then(|suffix| suffix.strip_prefix(path))
+                    else {
+                        return false;
+                    };
+                    out[..start].chars().next_back().is_none_or(|prev| {
+                        prev.is_whitespace() || matches!(prev, '`' | '"' | '\'' | '(' | '[' | ',')
+                    }) && {
                         tail.chars().next().is_none_or(|next| {
-                            next.is_whitespace() || matches!(next, ':' | '`' | ',' | ')' | ']')
+                            next.is_whitespace()
+                                || matches!(next, ':' | '`' | '"' | '\'' | ',' | ')' | ']')
                         })
-                    })
+                    }
+                })
             }) {
                 return token.as_str().to_owned();
             }
@@ -291,6 +302,20 @@ AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 -----END TEST PRIVATE KEY-----"#;
+
+    /// A blob inside a pinned path is preserved only at the literal citation.
+    #[test]
+    fn review_redaction_preserves_blob_inside_a_pinned_path() {
+        let blob = "abcde29fgh".repeat(5);
+        let path = format!("docs-map.d/{blob}/sample.rs");
+        let text = format!("FILES READ: `{path}`\nstandalone {blob}");
+        let redacted =
+            redact_review_answer(&text, &BTreeSet::new(), &BTreeSet::from([path.as_str()]));
+        assert_eq!(
+            redacted,
+            format!("FILES READ: `{path}`\nstandalone {REDACTED}")
+        );
+    }
 
     fn pem_block(body_lines: usize) -> Vec<String> {
         let mut lines: Vec<String> = FAKE_PEM.lines().map(str::to_string).collect();

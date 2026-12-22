@@ -213,17 +213,18 @@ impl Request {
 impl Family {
     /// Require scoped locations for typed findings and a blocking finding for dissent.
     fn valid_findings(&self) -> bool {
+        use pg_worker_core::review_split::{MAX_PART_FINDINGS, MAX_PART_FINDING_DESCRIPTION};
         let blocking = self
             .findings
             .iter()
             .any(|finding| finding.severity != Severity::Low);
         blocking == (self.verdict != Verdict::Pass)
-            && self.findings.len() <= 256
+            && self.findings.len() <= MAX_PART_FINDINGS
             && self.findings.iter().all(|finding| {
                 pg_worker_core::review_split::valid_diff_path(&finding.path)
                     && finding.line > 0
                     && !finding.description.trim().is_empty()
-                    && finding.description.len() <= 8192
+                    && finding.description.len() <= MAX_PART_FINDING_DESCRIPTION
             })
     }
 }
@@ -237,10 +238,25 @@ fn bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    #[cfg(not(unix))]
-    crate::atomic::regular(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::other(
+                "part reconciliation evidence is a reparse point",
+            ));
+        }
+    }
+    if !metadata.is_file() {
         return Err(io::Error::other(
             "part reconciliation evidence is not a file",
         ));

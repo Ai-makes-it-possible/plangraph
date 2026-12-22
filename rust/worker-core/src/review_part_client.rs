@@ -302,6 +302,43 @@ mod ownership_tests {
         assert_eq!(ambiguous[0].item, None);
     }
 
+    /// A combined rename has one path per parent and retains ambiguous claims.
+    #[test]
+    fn measured_ownership_handles_combined_rename() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let git = |args: &[&str]| {
+            let output = crate::git_test_support::command(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-qb", "main"]);
+        let original = "unchanged line for similarity scoring\n".repeat(8);
+        std::fs::write(root.join("initial.rs"), &original).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "-qb", "rename"]);
+        git(&["mv", "initial.rs", "renamed.rs"]);
+        git(&["commit", "-qm", "rename\n\nPlan-Item: example:ONE"]);
+        git(&["checkout", "-q", "main"]);
+        std::fs::write(root.join("initial.rs"), format!("{original}added line\n")).unwrap();
+        git(&["commit", "-qam", "modify\n\nPlan-Item: example:TWO"]);
+        git(&["merge", "--no-ff", "-qm", "merge fixture", "rename"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let (_, ownership) =
+            measure_review_patches_and_ownership(root, &base, &head, None).unwrap();
+        let expected = ReviewPathOwnership::Ambiguous {
+            candidates: ["example:ONE".into(), "example:TWO".into()].into(),
+            unattributed: true,
+        };
+        assert_eq!(ownership["initial.rs"], expected);
+        assert_eq!(ownership["renamed.rs"], expected);
+    }
+
     /// An ambiguous path supplies its candidate owners without obscuring other paths.
     #[test]
     fn measured_ownership_preserves_disjoint_paths_and_ambiguous_candidates() {

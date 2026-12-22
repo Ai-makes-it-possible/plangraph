@@ -101,7 +101,7 @@ pub fn lock_private(path: &Path, budget: Duration) -> Result<LockGuard, LockErro
 #[cfg(unix)]
 /// Open and check a Unix lock file on the same descriptor that will be locked.
 fn private_anchor(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     let file = OpenOptions::new()
         .write(true)
         .create(true)
@@ -111,14 +111,15 @@ fn private_anchor(path: &Path) -> std::io::Result<File> {
         .open(path)?;
     let metadata = file.metadata()?;
     // SAFETY: geteuid does not reference caller memory.
-    if !metadata.is_file()
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.mode() & 0o077 != 0
+    if !metadata.is_file() || metadata.uid() != unsafe { libc::geteuid() } || metadata.nlink() != 1
     {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             "lock must be a private regular file",
         ));
+    }
+    if metadata.mode() & 0o077 != 0 {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(file)
 }

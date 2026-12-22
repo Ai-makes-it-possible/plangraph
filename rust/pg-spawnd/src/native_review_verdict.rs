@@ -1,6 +1,6 @@
 //! Validate and bind the native review verdict to its reviewed head.
 use pg_worker_core::{
-    review_split::{key_tail, unquoted_lines, SeatVerdict},
+    review_split::{key_tail, normalize_head_tail, unquoted_lines, SeatVerdict},
     review_text::{classify_answer, last_verdict_line, AnswerDecision},
 };
 use serde_json::{json, Value};
@@ -23,7 +23,7 @@ pub(crate) fn review_record_answer(
     let weak = |reason: &str| json!({"verdict":"no_verdict","status":"no_verdict","reason":reason,"head":head,"text":text});
     let other_head = unquoted_lines(text).any(|line| {
         key_tail(line, "HEAD").is_some_and(|sha| {
-            let sha = sha.trim().trim_matches(['*', '_', '`']).trim();
+            let sha = normalize_head_tail(sha);
             sha.len() == 40 && sha != head
         })
     });

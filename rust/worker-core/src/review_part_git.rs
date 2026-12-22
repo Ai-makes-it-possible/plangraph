@@ -85,7 +85,7 @@ fn read_entries(diff: &mut impl BufRead) -> Result<Vec<DiffEntry>, String> {
             .read_until(0, &mut raw)
             .map_err(|error| error.to_string())?;
         if read == 1 && raw.last() == Some(&0) {
-            return names(&raw);
+            return names(&raw, None);
         }
         if read == 0 || raw.last() != Some(&0) {
             return if raw.is_empty() {
@@ -135,16 +135,21 @@ struct DiffEntry {
 }
 
 /// Pair status records with their literal paths and the number of patch sections Git emits.
-fn names(bytes: &[u8]) -> Result<Vec<DiffEntry>, String> {
+fn names(bytes: &[u8], combined_parents: Option<usize>) -> Result<Vec<DiffEntry>, String> {
     let mut fields = bytes.split(|&b| b == 0).filter(|field| !field.is_empty());
     let mut files = Vec::new();
     while let Some(status) = fields.next() {
         let status = status.rsplit(|&byte| byte == b' ').next().unwrap_or(status);
-        let count = if status.starts_with(b"R") || status.starts_with(b"C") {
-            2
-        } else {
-            1
-        };
+        let count = combined_parents.map_or_else(
+            || {
+                if status.starts_with(b"R") || status.starts_with(b"C") {
+                    2
+                } else {
+                    1
+                }
+            },
+            |parents| parents + 1,
+        );
         let paths = (0..count)
             .map(|_| {
                 fields
@@ -197,23 +202,30 @@ fn owners(root: &Path, range: &str) -> Result<(BTreeMap<String, PathClaims>, boo
         // A merge can introduce resolution changes without a single owning commit.
         let origin = PathClaims::from_trailers(trailers, parents.contains(&b' '));
         let merge = parents.contains(&b' ');
-        let paths = read(
-            root,
-            &[
-                "diff-tree",
-                if merge { "--cc" } else { "--root" },
-                "--no-commit-id",
-                "-r",
-                "--name-status",
-                "-z",
-                "--find-renames",
-                sha,
-                "--",
-            ],
-        )?;
-        for entry in names(&paths)? {
-            if entry.paths.len() == 2 {
-                rename_edges.push((entry.paths[0].clone(), entry.paths[1].clone()));
+        let mut args = vec!["diff-tree"];
+        if merge {
+            args.extend(["--cc", "--combined-all-paths"]);
+        } else {
+            args.push("--root");
+        }
+        args.extend([
+            "--no-commit-id",
+            "-r",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            sha,
+            "--",
+        ]);
+        let paths = read(root, &args)?;
+        for entry in names(
+            &paths,
+            merge.then(|| parents.split(|byte| *byte == b' ').count()),
+        )? {
+            if let Some((destination, originals)) = entry.paths.split_last() {
+                for source in originals.iter().filter(|source| *source != destination) {
+                    rename_edges.push((source.clone(), destination.clone()));
+                }
             }
             let mut touched = origin.clone();
             for path in &entry.paths {

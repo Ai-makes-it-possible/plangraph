@@ -94,11 +94,7 @@ fn review_refusal(text: &str, head: &str, checked: bool) -> Option<&'static str>
         let mut heads = pg_worker_core::review_split::unquoted_lines(text)
             .filter_map(|line| pg_worker_core::review_split::key_tail(line, "HEAD"));
         heads.next().is_some_and(|value| {
-            value
-                .trim()
-                .trim_matches(['*', '_', '`'])
-                .trim()
-                .eq_ignore_ascii_case(head)
+            pg_worker_core::review_split::normalize_head_tail(value).eq_ignore_ascii_case(head)
         }) && heads.next().is_none()
     } else {
         let heads: Vec<_> = text

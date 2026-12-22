@@ -255,7 +255,7 @@ fn witness_alerts(records: &[Value], rows: &[Value], until: i64) -> Vec<String> 
         let kind = row["witness_kind"]
             .as_str()
             .or_else(|| final_leg.then(|| parent["witness_kind"].as_str()).flatten());
-        let witnessed = model.is_some_and(|m| !m.is_empty() && m != "unwitnessed")
+        let witnessed = model.is_some_and(pg_worker_core::review_text::known_identity)
             && kind != Some("request-side-opencode-store");
         runs.entry((id.into(), leg))
             .and_modify(|r| {

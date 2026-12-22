@@ -286,7 +286,7 @@ pub fn evaluate_review_join<'a>(
             || record["served_model_mismatch"] == true
             || !record["served_model"]
                 .as_str()
-                .is_some_and(|model| !model.is_empty() && model != "unwitnessed")
+                .is_some_and(crate::review_text::known_identity)
             || !witnessed
         {
             return Err("split review serving witness is invalid".into());
@@ -303,7 +303,7 @@ pub fn evaluate_review_join<'a>(
         if vote.head != seen {
             return Err("split review scope and witness heads differ".into());
         }
-        if seen != head {
+        if seen != head || vote.manifest_digest != digest {
             let proof = proofs
                 .get(vote.run)
                 .ok_or("split review is missing its prior witness provenance")?;

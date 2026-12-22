@@ -74,9 +74,12 @@ pub(super) fn matches(proof: &Value, requests: &[Request]) -> io::Result<bool> {
             result["attempt"],
             record_digest
         ]))?);
-        let prior_matches = result["head"] == manifest.head
+        let scope_matches = (result["head"] == manifest.head
+            && scope["manifest_digest"] == manifest_digest
+            && scope["index"] == row["index"])
             || prior.as_ref().is_some_and(|prior| {
-                scope["manifest_digest"] == prior.digest()
+                result["verdict"] == "PASS"
+                    && scope["manifest_digest"] == prior.digest()
                     && result["head"] == prior.head
                     && scope["index"]
                         .as_u64()
@@ -97,7 +100,7 @@ pub(super) fn matches(proof: &Value, requests: &[Request]) -> io::Result<bool> {
         let referenced_head = result["answer"]
             .as_str()
             .and_then(pg_worker_core::review_split::parse_head_line_text);
-        if !prior_matches
+        if !scope_matches
             || !family_matches
             || !witness["model"].as_str().is_some_and(known_identity)
             || !matches!(
@@ -120,8 +123,6 @@ pub(super) fn matches(proof: &Value, requests: &[Request]) -> io::Result<bool> {
             || row["delivery_digest"] != delivery_digest
             || scope["patch_digest"] != part.digest
             || scope["paths"] != json!(part.paths)
-            || (result["head"] == manifest.head
-                && (scope["manifest_digest"] != manifest_digest || scope["index"] != row["index"]))
             || !scope["manifest_digest"].as_str().is_some_and(valid_digest)
             || !result["answer"].as_str().is_some_and(|answer| {
                 result["answer_digest"] == digest(answer.as_bytes())
@@ -153,4 +154,78 @@ pub(super) fn matches(proof: &Value, requests: &[Request]) -> io::Result<bool> {
                 })
             })
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Re-hash literal producer bytes and honor a prior scope at the same head.
+    #[test]
+    fn generation_matches_producer_field_order_and_same_head_reuse() {
+        let base = "a".repeat(40);
+        let head = "b".repeat(40);
+        let part = |path: &str| pg_worker_core::review_split::ReviewPart {
+            name: None,
+            dependency_digest: digest(b"fixture dependencies"),
+            paths: vec![path.into()],
+            hunks: vec![pg_worker_core::review_split::ReviewHunk {
+                paths: vec![path.into()],
+                patch_start: 0,
+                patch_end: 1,
+                changed_lines: 1,
+            }],
+            changed_lines: 1,
+            file_count: 1,
+            digest: digest(path.as_bytes()),
+        };
+        let old = ReviewManifest {
+            base: base.clone(),
+            head: head.clone(),
+            criteria_digest: "fixture".into(),
+            parts: vec![part("one.rs"), part("two.rs")],
+        };
+        let manifest = ReviewManifest {
+            parts: vec![old.parts[1].clone(), old.parts[0].clone()],
+            ..old.clone()
+        };
+        let md = manifest.digest();
+        let prior_digest = old.digest();
+        let patch = &old.parts[0].digest;
+        let answer = format!("HEAD: {head}\nVERDICT: PASS\n");
+        let escaped = serde_json::to_string(&answer).unwrap();
+        let length = answer.len();
+        let answer_digest = digest(answer.as_bytes());
+        let raw = format!(concat!(
+            "{{\"version\":1,\"run_id\":\"run-producer\",\"repository\":\"demo\",",
+            "\"base\":\"{}\",\"head\":\"{}\",\"attempt\":1,\"part\":{{\"manifest_digest\":\"{}\",\"index\":1,\"patch_digest\":\"{}\",\"seat_group\":\"old\",\"paths\":[\"one.rs\"]}},",
+            "\"answer\":{},\"answer_bytes\":{},\"answer_digest\":\"{}\",\"verdict\":\"PASS\",",
+            "\"witness\":{{\"kind\":\"cli_reported\",\"model\":\"fixture\",\"family\":\"anthropic\",\"finish_reason\":\"stop\"}}}}"
+        ), base, head, prior_digest, patch, escaped, length, answer_digest);
+        let record = digest(raw.as_bytes());
+        let delivery = digest(
+            &serde_json::to_vec(&json!([
+                prior_digest,
+                1,
+                patch,
+                "old",
+                "run-producer",
+                1,
+                record
+            ]))
+            .unwrap(),
+        );
+        let artifact: Value = serde_json::from_str(&raw).unwrap();
+        let roster = json!([{"run_id":"run-producer","index":2,"attempt_id":1,"family":"anthropic",
+            "record_digest":record,"delivery_digest":delivery}]);
+        let roster_digest = digest(&serde_json::to_vec(&roster).unwrap());
+        let key =
+            digest(&serde_json::to_vec(&json!(["demo", base, head, md, roster_digest])).unwrap());
+        let proof = json!({"key":key,"manifest":manifest,"reuse_manifest":old,"roster":roster,"checked_results":[artifact],
+            "membership":{"version":1,"repository":"demo","base":base,"head":head,"manifest_digest":md,"paths":{},"bindings":{}}});
+        assert!(matches(&proof, &[]).unwrap());
+        let mut unbound = proof;
+        unbound["reuse_manifest"] = Value::Null;
+        assert!(!matches(&unbound, &[]).unwrap());
+    }
 }
