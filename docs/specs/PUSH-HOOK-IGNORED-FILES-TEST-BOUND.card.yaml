@@ -16,11 +16,14 @@ cards:
       - docs/specs/LE-SCRUB-EMAIL-RULE-MATCHES-ESCAPE-SEQUENCES.md
       - rust/pg-policy/src/main.rs
       - docs/rust-hooks.md
+      - rust/worker-core/src/public_scrub/git_input.rs
+      - docs-map.d/policy
     write_set:
       - rust/pg-policy/src/push_preflight_bound.rs
       - rust/pg-policy/tests/public_scrub_worktree.rs
       - rust/pg-policy/tests/push_test_bound.rs
       - changelog.d/push-hook-test-bound.md
+      - docs-map.d/<push-bound-fragment>.map
     exports:
       - E1 B1 X1 public_scrub_worktree::ignores_cache_and_checks_untracked_files
       - E2 B2 X2 push_test_bound::hook_times_out_named_stage_and_reaps_children

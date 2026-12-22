@@ -9,7 +9,9 @@
         ".filesize-allow",
         ".filesize-baseline"
       ],
-      "write_set": [],
+      "write_set": [
+        "docs/specs/PIPELINE-SPAWNER-DOC-CAP-RECHECK.evidence.md"
+      ],
       "exports": [],
       "forbid_paths": [
         ".github/",
@@ -17,7 +19,7 @@
         "tools/check_file_size.py"
       ],
       "smoke_checks": [],
-      "check_cmd": "bash -o pipefail -c 'set -e; pin=$(git rev-parse --verify b4d87d161); lines=$(git show \"$pin:docs/SPAWNER.md\" | python3 -c \"import sys; print(len(sys.stdin.buffer.read().decode(errors=\\\"replace\\\").splitlines()))\"); printf \"revision=%s lines=%s cap=668\\n\" \"$pin\" \"$lines\"; result=0; git show \"$pin:tools/check_file_size.py\" | python3 - --head \"$pin\" --doc-headroom || result=$?; printf \"checker_exit=%s\\n\" \"$result\"; test \"$result\" -eq 0 && test \"$lines\" -le 668 && printf \"X1 passed\\n\"'",
+      "check_cmd": "bash -e -o pipefail -c 'pin=$(git rev-parse --verify b4d87d161); lines=$(git show \"$pin:docs/SPAWNER.md\" | awk \"END { print NR }\"); printf \"revision=%s lines=%s cap=668\\n\" \"$pin\" \"$lines\"; result=0; git show \"$pin:tools/check_file_size.py\" | python3 - --head \"$pin\" --doc-headroom || result=$?; printf \"checker_exit=%s\\n\" \"$result\"; test \"$result\" -eq 0 && test \"$lines\" -le 668'",
       "heldout_check": null,
       "window_class": null,
       "risk_tags": [],

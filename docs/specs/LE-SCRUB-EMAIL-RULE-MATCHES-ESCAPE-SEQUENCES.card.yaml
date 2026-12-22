@@ -6,24 +6,19 @@ cards:
       - AGENTS.md
       - docs/specs/SPAWNER-WRITER-PROVENANCE.md
       - docs/specs/DUP-GATES.md
-      - tools/split/scrub_check.py
-      - tools/split/manifest.toml
-      - tools/split/scrub_ci.toml
-      - tools/split/make_public.py
-      - tools/dell_ci_run.py
-      - tools/preflight.py
-      - tools/preflight_private_scrub.py
       - src/plangraph/keeper/credential_guard.py
       - rust/worker-core/src/run/scrub.rs
       - rust/worker-core/src/git.rs
       - rust/worker-core/src/host_command.rs
       - rust/worker-core/src/workspace_resolver.rs
       - rust/plangraph-cli/src/ci_select/preflight.rs
-      - tests/test_hooks_prepush_paths.py
-      - tests/test_hooks_prepush_refs.py
       - tests/test_split_ci_hook.py
-      - tests/test_preflight.py
       - docs-map.d/policy
+      - rust/plangraph-cli/src/ci_select/preflight_cargo_commands.rs
+      - docs/specs/PUSH-HOOK-IGNORED-FILES-TEST-BOUND.md
+      - docs/specs/LE-SPEC-RUN-COPIES-PRIVATE-HOST-NAMES-SCRUB-ONLY-AT-PUSH.md
+      - tools/split/gitleaks.toml
+      - docs/keeper-scope-r8-evidence.md
     write_set:
       - rust/worker-core/src/lib.rs
       - rust/worker-core/src/public_scrub.rs
@@ -33,10 +28,10 @@ cards:
       - rust/worker-core/Cargo.toml
       - rust/Cargo.lock
       - rust/pg-policy/src/main.rs
+      - rust/pg-policy/Cargo.toml
       - rust/pg-policy/src/public_scrub_cli.rs
       - .github/workflows/tests.yml
       - tools/hooks/pre-push
-      - rust/plangraph-cli/src/ci_select/preflight_cargo_commands.rs
       - rust/pg-spawnd/src/head_gate.rs
       - rust/pg-spawnd/src/head_gate_tests.rs
       - rust/pg-hook/src/writer_commit.rs
@@ -52,11 +47,44 @@ cards:
       - deploy/systemd/README.md
       - docs/scrub-exceptions.md
       - docs/ci-gate.md
+      - docs/operations/spawner-prompt-rules.md
       - docs/rust-hooks.md
       - docs/native-codex-writer.md
       - capabilities.toml
-      - docs-map.d/<fragment>.map
+      - docs-map.d/<scrub-fragment>.map
       - changelog.d/public-scrub-rust.md
+      - rust/pg-policy/src/public_export.rs
+      - rust/pg-policy/src/public_export/manifest.rs
+      - rust/pg-policy/src/public_export/stage.rs
+      - rust/pg-policy/src/public_export/verify.rs
+      - tools/split/scrub_check.py
+      - tools/preflight_private_scrub.py
+      - tools/preflight.py
+      - tools/split/make_public.py
+      - tools/dell_ci_run.py
+      - tools/split/manifest.toml
+      - tools/split/scrub_ci.toml
+      - docs/PUBLIC.md
+      - docs/field-guide/index.md
+      - skills/attended-implementer/references/landing.md
+      - rust/plangraph-cli/src/ci_select/rust-inputs.txt
+      - rust/pg-hook/tests/commit_message.rs
+      - rust/pg-spawnd/src/external_run_gate_tests.rs
+      - rust/plangraph-cli/tests/preflight_cargo_admission/fixture.rs
+      - tests/test_split_make_public.py
+      - tests/test_dell_ci_run.py
+      - tests/test_scrub_check.py
+      - tests/test_split_scrub.py
+      - tests/test_split_examples.py
+      - tests/test_check_push_gate.py
+      - tests/test_preflight_lane.py
+      - tests/test_preflight_policy_prebuild.py
+      - tests/test_affected_tests_quiet.py
+      - tests/test_preflight.py
+      - rust/pg-spawnd/src/native_writer_host_review_tests.rs
+      - rust/pg-policy/tests/public_scrub_callers.rs
+      - tests/test_hooks_prepush_paths.py
+      - tests/test_hooks_prepush_refs.py
     exports:
       - E1 B1 X1 public_scrub_policy::matches_raw_and_decoded_rules
       - E1 B2 X2 public_scrub_policy::exempts_only_an_exact_base_file
@@ -68,11 +96,17 @@ cards:
       - E5 B6 X8 public_scrub_policy::restored_card_uses_plain_tracked_paths
       - E1 B7 X9 public_scrub_policy::allows_tracked_file_citation_near_keyword
       - E1 B7 X10 public_scrub_policy::refuses_untracked_path_and_pair_near_keyword
+      - E4 B5 X11 pg_spawnd::failing_shared_checks_preserve_streams_and_green_stamp_lists_skips
+      - E6 B8 X12 pushed_tree::push_deadline_adapter_and_worktree_selector_are_wired
+      - E7 B9 X13 public_scrub_callers::public_export_uses_only_the_rust_scanner
+      - E7 B9 X14 public_scrub_callers::replay_scrub_dispatches_the_rust_command
+      - E7 B9 X15 public_scrub_callers::retired_scanner_has_no_live_callers
+      - E4 B5 X16 pg_spawnd::completed_scrub_hit_head_becomes_failed_head_gate_rejected_with_diagnostic
     forbid_paths:
       - tools/new_code_allowlist.txt
     smoke_checks:
       - git diff --check
-    check_cmd: 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test public_scrub_policy --test pushed_tree && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test public_scrub && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test preflight_failures && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test git_install && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib head_gate_refuses_encoded_private_words'
+    check_cmd: 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test public_scrub_policy --test pushed_tree --test public_scrub_callers && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test public_scrub && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test preflight_failures && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test git_install --test commit_message && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib head_gate && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib failing_shared_checks_preserve_streams_and_green_stamp_lists_skips'
     window_class: '128k'
     risk_tags:
       - public-contract

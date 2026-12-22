@@ -1,9 +1,9 @@
 # PUSH-HOOK-IGNORED-FILES-TEST-BOUND
 
-- plan_source. Supplied item, D-5829, D-5832, D-5838, D-5843 and D-5846, ordered through attended-impl-1111.
-- base commit. b4d87d161
-- card SHA-256. 55d5f9a42d63dfe0cbcf2572c7adc3d9d8a4f180e9716145c9732bb51ac97baf
-- tree SHA-256. 8ce672187d63a1a568b12f2cb9860aa01a6b168b7fd5b9ce05dc0ccfac423006
+- plan_source. Original pipeline-plan-1110 batch brief for this item, SHA-256 8a5d6add5d24f82479ab29b4dd81678f017bc6a88f971cc41a030ecaeb29482e.
+- base commit. b4d87d161981e440dbc4c97ada4ea11dca9828a1
+- card SHA-256. 2bd0585e5a1fb59de28f548d476d6894860f2fb3ecdb2a38563aa222a9699fbc
+- tree SHA-256. 7ecbe08fd51ba985053b451ce983b9dd9277f66add64c43e2a648438bd5a58ec
 - evidence_after_deploy. Capture one authorized installed-hook run on a loaded host using the original lane fixture or an equivalent repository fixture. Record total elapsed time, outgoing revision, exit code and any named refusal.
 
 ## Objective
@@ -19,7 +19,7 @@ Bound the test-bearing push preflight, preserve fail-closed scanning in explicit
 
 ## State and ownership
 
-- Implement after `LE-SCRUB-EMAIL-RULE-MATCHES-ESCAPE-SEQUENCES`, before the spec-run item. The email item owns `tools/hooks/pre-push`, `docs/rust-hooks.md`, the common policy dispatch, capability registration and docs-map fragment for the entire batch. It adds this item's one-line hook call, wiring and worktree scan selector in that same commit series. This item owns the Rust deadline adapter and the dedicated regression targets below.
+- Implement after `LE-SCRUB-EMAIL-RULE-MATCHES-ESCAPE-SEQUENCES`, before the spec-run item. The email scrub item owns `tools/hooks/pre-push`, `docs/rust-hooks.md`, the common policy dispatch, capability registration and docs-map fragment for the entire batch. Its E6 writes the policy dispatch, one-line hook call and shared worktree selector. Its X12 drives both shared entry points. This item implements the dispatched adapter and tests its deadline and scan behavior. This item owns the Rust deadline adapter, dedicated regression targets, and its own source map. Its map covers the adapter and both regression targets.
 - Start one monotonic deadline before spawning each test-bearing preflight, and apply it through any retry and cleanup inside that child. The historical timing check measures the entire single-ref hook. On expiry, produce a named test-stage failure, stop the entire owned process tree and reap it. Keep the existing temporary checkout cleanup and leave remote refs alone on refusal. Preserve nonzero child failures and already completed diagnostics. Keep timeout, Cargo absence and scrub failure distinguishable.
 - Use the pre-push invocation's actual checked ref and inherited environment, including the Cargo directory lookup, then remove hook-local Git variables for the detached worktree as at `tools/hooks/pre-push:647`. Keep isolated worktrees and publication authority with their existing owners. Explicit worktree scanning reports a Git listing failure rather than silently omitting files.
 
@@ -45,6 +45,8 @@ Bound the test-bearing push preflight, preserve fail-closed scanning in explicit
 - X2. E2, changed. cargo target push_test_bound::hook_times_out_named_stage_and_reaps_children. Asserts B2's installed-hook path. New file `rust/pg-policy/tests/push_test_bound.rs`. Drive a sleeping test and descendant with a local bare remote and short test deadline. Check the named failure, elapsed upper bound, reaping and temporary checkout cleanup. Exercise the same bounded launch on an additional test-bearing ref.
 - X3. E2, changed. cargo target push_test_bound::hook_skips_tests_after_scrub_failure. Asserts B2's early refusal. New file `rust/pg-policy/tests/push_test_bound.rs`. An outgoing committed scrub hit refuses before a test sentinel writes. A clean lane and train retain their existing no-test routing.
 - X4. E2, changed. cargo target push_test_bound::hook_discovers_cargo_or_refuses_before_tests. Asserts B2's Cargo handling. New file `rust/pg-policy/tests/push_test_bound.rs`. With a non-login PATH verify discovery from the fixture user Cargo directory. With neither path available, verify the named Cargo refusal and no test launch. A no-Cargo check plan stays usable.
+
+On landing, existing scan evidence stays readable, in-flight pushes finish under their current hook, installed units adopt the bounded adapter at normal rollout, and open PRs get the bound on their next applicable push.
 
 ## Non-goals
 
