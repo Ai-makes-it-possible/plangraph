@@ -57,7 +57,25 @@ pub const SCRIPT: &str = r#"
           b.x1 >= inset.left - 2 && b.y1 >= inset.top - 2 &&
           b.x2 <= cy.width() - inset.right + 2 && b.y2 <= cy.height() - inset.bottom + 2;
       };
-      const tap = async (node, point = copyPoint(node.renderedPosition())) => {
+      const waitForGraph = async (expected, label) => {
+        const deadline = performance.now() + 4000;
+        // A tap can return before the debounced rebuild creates its replacement box.
+        while (!expected()) {
+          if (performance.now() >= deadline) return false;
+          await delay(16);
+        }
+        let timer;
+        try {
+          await Promise.race([ready(), new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(label + ': graph did not become idle after tap')),
+              Math.max(0, deadline - performance.now()));
+          })]);
+        } finally {
+          clearTimeout(timer);
+        }
+        return true;
+      };
+      const tap = async (node, expected, point = copyPoint(node.renderedPosition())) => {
         // The project switch check may start with the card outside the current viewport.
         const inset = PlanUI.sheetInset(), width = cy.width(), height = cy.height() - inset.bottom;
         if (point.x < 3 || point.x > width - 3 || point.y < 3 || point.y > height - 3) {
@@ -67,7 +85,7 @@ pub const SCRIPT: &str = r#"
         }
         const canvas = cy.container().getBoundingClientRect();
         await send('input', {kind: 'click', x: canvas.left + point.x, y: canvas.top + point.y});
-        return point;
+        return await waitForGraph(expected, node.id()) ? point : null;
       };
       const stable = async task => {
         const take = () => ({zoom: cy.zoom(), pan: copyPoint(cy.pan()),
@@ -82,10 +100,11 @@ pub const SCRIPT: &str = r#"
         };
         const before = take();
         const original = box(task);
-        await tap(task);
-        await ready();
-        if (ui.get('sel') !== task.data('key') || document.getElementById('details').hidden) {
-          error('task tap did not open details for ' + task.data('key'));
+        const taskKey = task.data('key');
+        const detailsOpen = () => ui.get('sel') === taskKey && !document.getElementById('details').hidden;
+        if (!await tap(task, detailsOpen) || !detailsOpen()) {
+          error('task tap did not open details for ' + taskKey);
+          return;
         }
         const clippedByDock = probeSize[0] > 700 && probeSize[0] < 1200 &&
           (original.x1 < 24 || original.x2 > cy.width() - 24 ||
@@ -148,14 +167,15 @@ pub const SCRIPT: &str = r#"
       };
       const close = async (node, id, label) => {
         const b = box(node);
-        let point = {x: (b.x1 + b.x2) / 2, y: b.y1 + 22 * cy.zoom()};
         const zoom = cy.zoom();
-        point = await tap(node, point);
-        await ready();
-        const closed = cy.getElementById(id);
-        if (!closed.length || drift(closed.renderedPosition(), point) > 4 || cy.zoom() !== zoom) {
-          error(label + ': close moved the header or changed zoom');
-        }
+        const header = {x: (b.x1 + b.x2) / 2, y: b.y1 + 22 * zoom};
+        const closedBox = () => cy.getElementById(id);
+        const point = await tap(node, () => closedBox().length, header);
+        const closed = closedBox();
+        if (!point || !closed.length) { error(label + ': closed box ' + id + ' never appeared'); return; }
+        const distance = drift(closed.renderedPosition(), point);
+        if (distance > 4) error(label + ': close moved the header by ' + distance.toFixed(2) + ' px');
+        if (cy.zoom() !== zoom) error(label + ': close changed zoom from ' + zoom + ' to ' + cy.zoom());
       };
       const taskInView = (key, label) => {
         const task = cy.getElementById('t:' + key);
@@ -276,8 +296,7 @@ pub const SCRIPT: &str = r#"
         const open = () => cy.getElementById('p:' + project.name);
         if (open().length) await close(open(), 'pc:' + project.name, project.name);
         if (!card().length) { error(project.name + ': closed project missing'); continue; }
-        await tap(card());
-        await ready();
+        if (!await tap(card(), () => open().length)) { error(project.name + ': open box missing'); continue; }
         inspect(open(), project.name);
 
         const kinds = new Map();
@@ -296,8 +315,7 @@ pub const SCRIPT: &str = r#"
           if (kind === 'unnamed' && !stub().data('label').startsWith('No phase')) {
             error(id + ': closed box is missing its No phase label');
           }
-          await tap(stub());
-          await ready();
+          if (!await tap(stub(), () => compound().length)) { error(id + ': open box missing'); continue; }
           inspect(compound(), id);
           if (!compound().length) continue;
           if (kind === 'budgeted' && !cy.getElementById('more:' + id).length) {
@@ -321,10 +339,9 @@ pub const SCRIPT: &str = r#"
       await ready();
       const task = cy.getElementById('t:' + selected.key);
       if (!task.length) throw new Error('could not reopen phase ' + selected.id + ' for the reload check');
-      await tap(task);
-      await ready();
+      const tapped = await tap(task, () => ui.get('sel') === selected.key);
       if (location.hash.length >= 1024) error('expanded graph hash is ' + location.hash.length + ' characters');
-      if (ui.get('sel') !== selected.key) error('task tap did not select ' + selected.key);
+      if (!tapped || ui.get('sel') !== selected.key) error('task tap did not select ' + selected.key);
       history.back();
       await delay(400);
       if (ui.get('sel') === selected.key || PlanUI.Pages.current() !== 'graph') {
