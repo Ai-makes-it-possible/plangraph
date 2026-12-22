@@ -30,6 +30,10 @@ records the answer length and digest after the supervisor reads the artifact
 back. Retries clear the prior current reference. The installed queries continue
 to return run metadata.
 
+A serving witness is one of `cli_reported`, `response-side-gateway-call-log`,
+`native_harness` and `codex_session`. The last one comes from the session record
+of a Codex review. Checked results and part results accept the same four kinds.
+
 ## Checked review owner wire
 
 `pg-spawnd result-owner --stdio` resolves and fetches exact review attempts on
