@@ -206,6 +206,9 @@ unsafe extern "C" fn write(payload: Raw, args: Raw) -> Raw {
         stack.method("enter_context", &[&lock])?;
         let entered: Result<_> = (|| {
             let store = server.attr("store")?;
+            if let Err(reason) = super::super::daemon::named::recheck(py, &store, &view) {
+                return refused(py, "forbidden", &reason);
+            }
             let fields = view.attr("__dict__")?;
             let previous = py.dict()?;
             let none = py.module("builtins")?.attr("None")?;

@@ -1,0 +1,27 @@
+rust/worker-core/src/quota_snapshot.rs	write	260	shared read-only view, revision readback and caller-transaction settlement API	new
+rust/worker-core/src/lib.rs	write	5	expose the feature-gated quota snapshot API	changed
+rust/worker-core/Cargo.toml	write	8	declare opt-in bundled SQLite support	changed
+rust/plangraph-cli/src/codex_booking/probe.rs	write	85	admit snapshot-only scheduled probes and capture exact exhausted revisions	changed
+rust/plangraph-cli/src/codex_booking.rs	write	70	shared booking attempt and retry floor, atomic revision settlement	changed
+rust/plangraph-cli/tests/codex_booking.rs	write	8	register snapshot tests under the prerequisite's booking test target	changed
+rust/plangraph-cli/tests/codex_booking/snapshot.rs	write	240	E2 service recovery and unverified skips, E3 newer revision, E5 all dispositions and settlement controls	new
+rust/plangraph-cli/Cargo.toml	write	5	enable the shared snapshot module for the booking command	changed
+rust/pg-spawnd/src/quota_snapshot.rs	write	140	shared gate for native route and launch using the common revision reader	new
+rust/pg-spawnd/src/main.rs	write	6	declare the native quota gate	changed
+rust/pg-spawnd/src/route_planner.rs	write	50	wire the quota reader at native route decision after routing prerequisite	changed
+rust/pg-spawnd/src/launch.rs	write	55	wire the quota reader at native launch decision	changed
+rust/pg-spawnd/tests/codex_quota.rs	write	145	E1 test_historical_pass_cannot_clear_later_undated_exhaustion; E4 route_and_launch_follow_verified_snapshot_revision	changed
+rust/pg-spawnd/Cargo.toml	write	6	enable shared SQLite snapshot support and fixture SQLite	changed
+rust/Cargo.lock	write	10	workspace dependency records	changed
+rust/worker/Cargo.lock	write	10	standalone worker lock if workspace dependency resolution changes	changed
+docs/spawner-leg-state.md	write	40	revision recovery and schema compatibility	changed
+docs/SPAWNER.md	write	18	booking command and native route and launch admissions	changed
+docs/routing.md	write	15	native routing decision and scope	changed
+docs/spawner/ROUTING-PORT.md	write	16	native routing and scheduled booking handoff after routing prerequisite	changed
+docs/host-tools.md	write	8	shared SQLite dependency and release compatibility	changed
+docs-map.d/<fragment>.map	write	8	map rust/pg-spawnd/src/quota_snapshot.rs to docs/spawner-leg-state.md	new
+docs-map.d/<shared-quota-fragment>.map	write	8	map rust/worker-core/src/quota_snapshot.rs to docs/spawner-leg-state.md	new
+docs-map.d/<quota-test-fragment>.map	write	8	map rust/pg-spawnd/tests/codex_quota.rs if still unmapped	new
+docs-map.d/<snapshot-service-test-fragment>.map	write	1	map rust/plangraph-cli/tests/codex_booking/snapshot.rs to docs/spawner-leg-state.md	new
+docs-map.d/unmapped.json	write	2	remove codex_quota.rs when mapping the fixture	changed
+changelog.d/quota-snapshot-revision-recovery.md	write	7	release step and changelog	new

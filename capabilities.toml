@@ -7,6 +7,9 @@ documentation = "docs/ci-gate.md#docs-only-workflow-selection"
 ["plangraph ci repository-guards"]
 documentation = "docs/ci-gate.md#pr-repository-guards"
 
+["plangraph ci run-affected-rust --family worker"]
+documentation = "docs/ci-gate.md#event-based-suite-selection"
+
 ["plangraph ci merge-gate"]
 documentation = "docs/offline-merge-gate.md"
 
@@ -143,7 +146,10 @@ documentation = "docs/keeper-operations.md#read-only-keeper-merge-refresh"
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
 ["Keeper spec-only claim hints"]
-documentation = "docs/KEEPER.md#cli-pg"
+documentation = "docs/keeper-delivery-evidence.md#merge-hints"
+
+["Keeper show persisted note"]
+documentation = "docs/keeper-delivery-evidence.md#persisted-notes"
 
 ["plangraph reconcile-merged deployment reasons"]
 documentation = "docs/KEEPER.md#legacy-and-decision-closes"
@@ -153,6 +159,9 @@ documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
 
 ["merge-close spec-only landing refusal"]
 documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"
+
+["plangraph merge-close --key"]
+documentation = "docs/keeper-operations.md#named-merge-close-pass"
 
 ["merge-close allow_plain_merge_landing"]
 documentation = "docs/site-config.md#plain-merge-evidence"
@@ -393,6 +402,9 @@ documentation = "docs/host-tools.md#worker-environment-from-host-profiles"
 
 ["pg-worktree-sweep --reap-hand-writers"]
 documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"
+
+["pg-disk-hygiene --reap-ended-processes"]
+documentation = "docs/operations/worker-disks.md#ended-run-processes"
 
 ["plangraph runner register"]
 documentation = "docs/operations/ci-runners.md#persistent-repository-registration"

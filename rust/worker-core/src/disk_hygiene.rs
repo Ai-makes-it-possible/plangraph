@@ -192,6 +192,9 @@ pub struct Report {
     /// Removals a dry run has named so far: a later pass over the same bytes counts them once.
     #[serde(skip)]
     pub projected: Projection,
+    #[cfg(target_os = "linux")]
+    #[serde(skip)]
+    pub automatic: crate::automatic_reap::AutomaticDetails,
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -740,7 +743,7 @@ pub fn sweep_checked_in(
         actions: vec![],
         skipped: vec![],
         error: None,
-        projected: Default::default(),
+        ..Default::default()
     };
     let policy = crate::cleanup_policy::Policy::load()?;
     let protected_repo = policy.protects_repo(repo)?;

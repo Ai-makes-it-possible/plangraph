@@ -54,7 +54,7 @@ impl Pages {
 /// Select candidates on a committed reader and apply each delivery on the writer.
 pub(super) fn apply_committed<'py>(
     session: &Session<'py>,
-    scope: Option<&scope::Selection>,
+    scope: Option<scope::Page<'_>>,
     principal: &Object<'py>,
     bundle: &Object<'py>,
     after: &Object<'py>,
@@ -70,7 +70,12 @@ pub(super) fn apply_committed<'py>(
         view.attr("__dict__")?.method("update", &[bundle])?;
         py.merge_reader_hooks(&stack, &session.server, &view, Some(principal))?;
         if let Some(scope) = scope {
-            scope.bind_page(session, &view, &session.none, after)?;
+            match scope {
+                scope::Page::Cursor(scope) => {
+                    scope.bind_page(session, &view, &session.none, after)?
+                }
+                scope::Page::Named(page) => page.bind_apply(py, &view)?,
+            }
         }
         let close = py.module("functools")?.attr("partial")?.call(
             &[&view.attr("close_merged_auto")?, principal],
@@ -107,4 +112,60 @@ pub(super) fn apply_committed<'py>(
         }
     }
     result.and_then(|page| cleanup.map(|()| page))
+}
+/// The configured snapshot captures through a separate committed reader.
+pub(super) fn publish_snapshot(session: &Session<'_>) -> Result<()> {
+    let server = &session.server;
+    let writer = server.attr("snapshot_writer")?;
+    if writer.truth()? {
+        writer.method("mark", &[])?;
+    } else {
+        session
+            .py
+            .module("plangraph.keeper.api")?
+            .method("write_snapshot", &[server, &server.attr("system")?])?;
+    }
+    Ok(())
+}
+
+impl<'py> Session<'py> {
+    /// Open and close a committed view for the existing non-applying close evaluation.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::keeper_policy::refresh_preview) fn preview_page(
+        &self,
+        principal: &Object<'py>,
+        project: &Object<'py>,
+        bundle: &Object<'py>,
+        page_size: &Object<'py>,
+        after: &Object<'py>,
+        yes: &Object<'py>,
+        scope: Option<scope::Page<'_>>,
+        seats: &Object<'py>,
+    ) -> Result<Object<'py>> {
+        let manager = self
+            .server
+            .attr("read_store")?
+            .call(&[], &[("defer_audit", yes)])?;
+        let view = manager.method("__enter__", &[])?;
+        let result = (|| {
+            view.attr("__dict__")?.method("update", &[bundle])?;
+            if let Some(scope) = scope {
+                match scope {
+                    scope::Page::Cursor(scope) => scope.bind_page(self, &view, project, after)?,
+                    scope::Page::Named(page) => page.bind(self.py, &view)?,
+                }
+            }
+            let now = view.method("now", &[])?;
+            super::super::release::with_gate(self.py, &view, || {
+                view.method(
+                    "_close_merged_auto",
+                    &[
+                        principal, project, seats, &self.no, &now, &self.no, yes, page_size, after,
+                    ],
+                )
+            })
+        })();
+        manager.method("__exit__", &[&self.none, &self.none, &self.none])?;
+        result
+    }
 }

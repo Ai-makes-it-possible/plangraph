@@ -218,7 +218,10 @@ and activation untouched, including template timers. The receipt retains
 explicit copy requests withheld by a mask. `merge-close.off` under
 `~/.config/plangraph` holds both merge-close timers, even if the marker is a
 dangling link. Host sync suspends persistent and runtime enablement in their
-original scopes and restores it when the marker is lifted. The receipt reports
+original scopes and restores it when the marker is lifted. An authorized named
+Keeper pass can run under the hold with a recorded decision that covers each
+requested key. See [named merge-close pass](../../docs/keeper-operations.md#named-merge-close-pass).
+The receipt reports
 a restored companion timer when a service is the activation target. Install and
 readback reject unknown enablement states for companion timers. An owner hold
 suppresses activation of the associated service. An invalid hold record withholds
@@ -235,8 +238,12 @@ private run pools. It removes a reclaimed private run target's lease receipt
 while holding the target lease.
 The same pass also inspects Cargo targets in finished hand-writer clones.
 Those targets start in report-only mode and use the sweep timer's
-`hand-writer-reaper.env` settings. The release log reports proposals in
-`would_remove`.
+`hand-writer-reaper.env` settings. The release log samples proposals in
+`would_remove`, reports counts by reason, and lists the ten largest
+eligible paths. The complete receipt is written to `host-sync-reap.json`
+under the host's spawner state directory. The release log's `report_only`
+and the receipt's `dry_run` describe the hand-writer gate. Run-cache
+removals can appear alongside hand-writer proposals.
 See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 A remaining refusal reports the fresh measurements, reclaimed paths and
 bytes, and why candidate targets were retained, including an error when the

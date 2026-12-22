@@ -1,0 +1,6 @@
+rust/plangraph-cli/src/ci_select/preflight_session.rs	write	80	committed revision binding and deletion diagnostic	changed
+rust/plangraph-cli/tests/pre_push_open_pr/full_hook.rs	write	110	E1 preflight_reports_deleted_tests_and_selects_live_consumers in normal and pushed-parts modes	changed
+rust/plangraph-cli/tests/preflight_failures.rs	write	35	E2 preflight_reports_deleted_tests_with_received_base_fallback	changed
+docs/ci-gate.md	write	14	committed preflight diagnostics	changed
+docs/rust-hooks.md	write	12	full pre-push deletion diagnostic	changed
+changelog.d/preflight-deleted-tests.md	write	5	changelog	new
