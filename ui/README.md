@@ -26,10 +26,13 @@ The page reads files that lie beside its `index.html`:
 
 Each file is read and checked by one module in `src/data/`; no other code touches raw JSON. A file is
 absent only on 404 or when the start page comes back; a server fault, 20 s without an answer, a
-redirect or a wrong form make it "could not be read". A broken entry is skipped and counted.
+redirect or a wrong form make it "could not be read"; so does a table given as `null`, while a
+missing one is empty (`agents: null` of one host is said of that host alone). A broken entry is
+skipped and counted.
 
 Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`,
-`#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`.
+`#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`. The
+groups stand in the order they were opened; an empty `phase=` is the box of the unsorted items.
 
 ## Tests
 

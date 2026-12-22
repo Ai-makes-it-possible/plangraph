@@ -11,11 +11,11 @@ import { useScene } from "@/graph/useScene"
 import { indexItems } from "@/model/details"
 import { warmUp } from "@/model/engine"
 import { plural } from "@/lib/format"
-import { navigate, type ProjectRoute } from "@/lib/route"
+import { navigate, useHash, type ProjectRoute } from "@/lib/route"
 import { usePhone } from "@/lib/useMedia"
 import { useSize } from "@/lib/useSize"
 import { useStoredFlag } from "@/lib/useStored"
-import { groupBox, linkPath, linksOf, phaseBox, type Link } from "@/model/scene"
+import { groupBox, linkPath, linksOf, phaseBox, restLinks, type Link } from "@/model/scene"
 import { buildTree, type PhaseNode } from "@/model/tree"
 import { READABLE_ZOOM } from "@/model/view"
 import { Legend } from "@/shell/Legend"
@@ -56,11 +56,12 @@ export function ProjectPage({ items, groups, route }: Props) {
   const name = projectName(groups, route.project)
 
   // The box to focus after a step.
-  const [wanted, setWanted] = useState<string | null>(null)
+  const [wanted, setWanted] = useState<{ box: string } | null>(null)
+  const address = useHash()
 
   const go = (over: Partial<ProjectRoute>) => navigate({ ...route, open: openList, ...over })
   const toggle = (group: string) => {
-    setWanted(groupBox(group))
+    setWanted({ box: groupBox(group) })
     if (open.has(group)) {
       const keeps = phase?.group !== group
       go({ open: openList.filter((g) => g !== group), ...(keeps ? {} : { phase: null, item: null, graph: false }) })
@@ -70,7 +71,7 @@ export function ProjectPage({ items, groups, route }: Props) {
   }
   const openPhase = (next: PhaseNode) => go({ phase: next.name, item: null, graph: false })
   const closePanel = () => {
-    if (phase) setWanted(phaseBox(phase.name))
+    if (phase) setWanted({ box: phaseBox(phase.name) })
     go({ phase: null, item: null, graph: false })
   }
   const closeAll = () => go({ open: [], phase: null, item: null, graph: false })
@@ -92,7 +93,7 @@ export function ProjectPage({ items, groups, route }: Props) {
   }, [])
 
   useEffect(() => {
-    document.title = phase ? `${phase.name} · ${name}` : name
+    document.title = phase ? `${phase.label} · ${name}` : name
   }, [name, phase])
 
   useEffect(warmUp, [])
@@ -117,8 +118,9 @@ export function ProjectPage({ items, groups, route }: Props) {
   const paths = useMemo(() => new Map<string, string>(), [scene])
   const path = useCallback(
     (link: Link) => {
-      let found = paths.get(link.id)
-      if (found === undefined) paths.set(link.id, (found = linkPath(scene!, rects, link)))
+      const key = JSON.stringify([link.id, link.plain === true])
+      let found = paths.get(key)
+      if (found === undefined) paths.set(key, (found = linkPath(scene!, rects, link)))
       return found
     },
     [scene, rects, paths],
@@ -127,8 +129,11 @@ export function ProjectPage({ items, groups, route }: Props) {
   const arrowsOf = useCallback((box: string) => linksOf(tree, shown?.open ?? new Set(), box), [tree, shown])
   // At rest only the arrows between the phases of an open group; all of them by the switch.
   const restShown = useMemo(
-    () => (scene?.links ?? []).filter((l) => allLinks || (l.source.startsWith("p:") && l.target.startsWith("p:"))),
-    [scene, allLinks],
+    () =>
+      allLinks && shown?.scene
+        ? restLinks(tree, shown.open, true)
+        : (scene?.links ?? []).filter((l) => l.source.startsWith("p:") && l.target.startsWith("p:")),
+    [scene, allLinks, tree, shown],
   )
 
   const details = marked !== null && (
@@ -209,7 +214,8 @@ export function ProjectPage({ items, groups, route }: Props) {
               key={route.project}
               sceneKey={shown!.key}
               pending={shown!.pending}
-              open={[...shown!.open].join(",")}
+              open={[...shown!.open]}
+              address={address}
               heads={heads}
               label={`Groups and phases of ${name}`}
               nodes={nodes}

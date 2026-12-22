@@ -16,7 +16,7 @@ import { jobQueue } from "./queue"
 import { Recent } from "./recent"
 import { AREA, composeScene, linksOf, phaseBox, restLinks, ROWS_OVER } from "./scene"
 import { chosen, search } from "./search"
-import { buildTree, OTHER, UNSORTED } from "./tree"
+import { buildTree, OTHER } from "./tree"
 import { keepCentre, pinnedNames, PINNED, reveal, revealIn, startView, type View } from "./view"
 import { singleWorker } from "./worker"
 
@@ -86,11 +86,14 @@ describe("layout work", () => {
     const engine = singleWorker(() => {
       const worker = ++workers
       return {
-        layout: (graph) => (graph.id === "hangs" ? new Promise(() => {}) : new Promise((done) => setTimeout(() => done(graph), 30))),
+        // A worker that has been ended answers nothing more.
+        layout: (graph) => new Promise((done) => graph.id === "hangs" || setTimeout(() => stopped.includes(worker) || done(graph), 200)),
         terminateWorker: () => stopped.push(worker),
       }
-    }, 50)
+    }, 300)
     const first = engine({ id: "hangs" })
+    // Asked for while the first one still has time, and answered only after that time is over.
+    await new Promise((done) => setTimeout(done, 200))
     const second = engine({ id: "next" })
     const third = engine({ id: "last" })
     await expect(first).rejects.toThrow("too long")
@@ -179,8 +182,8 @@ describe("files", () => {
   const groups = (over: object) => ({ schema: 1, groups: [{ id: "data", name: "Data" }], ...over })
 
   test("11: a real phase called like the box of the unsorted does not take its items", () => {
-    const wide = readGroups(groups({ phases: [{ project: "alpha", phase: UNSORTED, group: "data" }, { project: "alpha", phase: "STORE", group: "data" }], items: [{ key: "alpha:U", phase: "STORE", shown: "not-sorted-yet" }] }))
-    const list = [item("R", { track: UNSORTED }), item("U")]
+    const wide = readGroups(groups({ phases: [{ project: "alpha", phase: "to be placed", group: "data" }, { project: "alpha", phase: "STORE", group: "data" }], items: [{ key: "alpha:U", phase: "STORE", shown: "not-sorted-yet" }] }))
+    const list = [item("R", { track: "to be placed" }), item("U")]
     for (const order of [list, [...list].reverse()]) {
       const tree = buildTree(items(order), "alpha", wide)
       expect(tree.groups.map((g) => [g.id, g.counts.total, g.phases.flatMap((p) => p.items.map((i) => i.id))])).toEqual([

@@ -5,13 +5,27 @@ const unsaved = new Map<string, string>()
 
 const stored = (key: string) => unsaved.get(key) ?? localStorage.getItem(key)
 
-function write(key: string, value: string) {
+/** False where the browser does not take the value. */
+function write(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value)
     unsaved.delete(key)
+    return true
   } catch {
     // Storage can be blocked or full.
     unsaved.set(key, value)
+    return false
+  }
+}
+
+/** Whether the browser takes what is stored under `key`, asked by writing back what is there. */
+function keeps(key: string): boolean {
+  if (unsaved.has(key)) return false
+  try {
+    localStorage.setItem(key, localStorage.getItem(key) ?? "[]")
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -26,11 +40,12 @@ function read(key: string): string[] {
 
 export function useStoredList(key: string) {
   const [list, setList] = useState(() => read(key))
+  const [kept, setKept] = useState(() => keeps(key))
   const save = (next: string[]) => {
     setList(next)
-    write(key, JSON.stringify(next))
+    setKept(write(key, JSON.stringify(next)))
   }
-  return [list, save] as const
+  return [list, save, kept] as const
 }
 
 export function useStoredFlag(key: string) {

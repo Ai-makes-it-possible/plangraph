@@ -1,4 +1,5 @@
 import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
+import { painted } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
 
 const sha = "0123456789abcdef0123456789abcdef01234567"
@@ -49,6 +50,8 @@ test("WEB-NEXT-DETAILS: an item address shows its facts, links and reviews", asy
   await expect(details).not.toContainText("deeper")
   await noSidewaysOverflow(page)
   expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  // Beside the panel the graph is drawn too; its controls count once it is there.
+  if (page.viewportSize()!.width >= 640) await painted(page)
   await touchTargets(page)
 
   await details.getByTestId("needed-by").getByRole("link", { name: /PHONE-1/ }).click()

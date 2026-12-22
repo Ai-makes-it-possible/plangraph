@@ -13,7 +13,7 @@ import { orderRows, projectRows, reorder, type ProjectRow } from "@/model/projec
 const DASH = "–"
 
 export function ProjectList({ items, groups }: { items: Item[]; groups: GroupsFile }) {
-  const [stored, store] = useStoredList("plangraph-ui.project-order")
+  const [stored, store, kept] = useStoredList("plangraph-ui.project-order")
   const [finished, setFinished] = useState(false)
   const [dragged, setDragged] = useState<string | null>(null)
   const refocus = useRef<{ name: string; step: string } | null>(null)
@@ -74,7 +74,8 @@ export function ProjectList({ items, groups }: { items: Item[]; groups: GroupsFi
     <div className="mx-auto w-full max-w-5xl px-3 py-4 sm:px-6 sm:py-8">
       <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
       <p className="mt-1 mb-4 text-sm text-muted-foreground">
-        {plural(active.length, "project")} with work · your order is kept in this browser.
+        {plural(active.length, "project")} with work
+        {kept ? " · your order is kept in this browser." : ". This browser does not keep the order. It is lost when the page is reloaded."}
       </p>
       {active.length ? table(active, "Projects") : <p className="text-sm text-muted-foreground">No project has open or running items.</p>}
       {rest.length > 0 && (

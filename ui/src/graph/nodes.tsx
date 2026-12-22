@@ -144,14 +144,14 @@ const PhaseCard: BoxView = ({ id, data }) => {
     >
       <span className="flex items-center justify-between gap-1">
         <span
-          title={phase.name}
+          title={phase.label}
           className={
             phase.title
               ? "min-w-0 truncate font-mono text-sm leading-5 text-muted-foreground"
               : "line-clamp-2 min-w-0 text-[15px] leading-5 font-semibold break-all"
           }
         >
-          {phase.name}
+          {phase.label}
         </span>
         <Needs count={counts.needs} short />
       </span>
@@ -164,7 +164,7 @@ const PhaseCard: BoxView = ({ id, data }) => {
         <b className="text-foreground">{counts.open}</b> open · <b className="text-foreground">{counts.running}</b> run ·{" "}
         <b className="text-foreground">{counts.done}</b> done
       </span>
-      <Progress counts={counts} label={`${phase.name}: share done`} />
+      <Progress counts={counts} label={`${phase.label}: share done`} />
     </button>
   )
 }

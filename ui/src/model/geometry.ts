@@ -8,6 +8,9 @@ export interface Rect extends Point {
   height: number
 }
 
+export const inside = (box: Rect, outer: Rect) =>
+  box.x >= outer.x && box.y >= outer.y && box.x + box.width <= outer.x + outer.width && box.y + box.height <= outer.y + outer.height
+
 export function boundsOf(rects: Rect[]): Rect {
   if (!rects.length) return { x: 0, y: 0, width: 1, height: 1 }
   const x = Math.min(...rects.map((r) => r.x))

@@ -38,23 +38,26 @@ export interface Meter {
 
 const figure = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
 
-function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean): Meter {
+/** `sample` is what the fleet sample says of this number; it stands in where the use is not measured. */
+function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean, sample: string | null = null): Meter {
   const main =
     used !== null && allowed !== null
       ? `${figure(used)} of ${figure(allowed)} ${unit}`
       : used !== null
         ? `${figure(used)} ${unit} used, allowance not measured`
-        : allowed !== null
-          ? `use not measured, ${figure(allowed)} ${unit} allowed`
-          : "not measured"
+        : sample !== null
+          ? sample + (allowed === null ? "" : `, ${figure(allowed)} ${unit} allowed`)
+          : allowed !== null
+            ? `use not measured, ${figure(allowed)} ${unit} allowed`
+            : "not measured"
   const size = !machine ? "" : total !== null ? `, machine has ${figure(total)}` : main === "not measured" ? "" : ", machine size not measured"
   return { label, text: main + size, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
 }
 
-export const meters = (r: Resources): Meter[] => [
-  meter("Cores", "cores", r.cores, true),
-  meter("Memory", "GB memory", r.memoryGb, true),
-  meter("Disk", "GB disk", r.diskGb, true),
+export const meters = (r: Resources, load: HostCard["load"] = { cpu: null, ram: null, disk: null }): Meter[] => [
+  meter("Cores", "cores", r.cores, true, load.cpu && `${load.cpu} of CPU in use`),
+  meter("Memory", "GB memory", r.memoryGb, true, load.ram && `${load.ram} free`),
+  meter("Disk", "GB disk", r.diskGb, true, load.disk && `${load.disk} free`),
   meter("Places", "places", r.places, false),
 ]
 
@@ -105,16 +108,17 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
     // The id the file gives, else exactly the name; nothing is guessed.
     const id = h.hostId ?? h.host
     known.add(id)
+    const unread = h.agents === null
     return {
       host: h.host,
-      readable: h.readable,
-      reason: h.readable ? null : reasonWords(h.reason),
+      readable: h.readable && !unread,
+      reason: !h.readable ? reasonWords(h.reason) : unread ? "Its agents could not be read." : null,
       collectedAt: h.collectedAt,
       lastContactAt: h.lastContactAt,
       failed: h.failedSources.map((f) => ({ source: f.source, reason: reasonWords(f.reason) })),
       load: load(id),
       resources: h.resources,
-      runs: h.agents.map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
+      runs: (h.agents ?? []).map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
     }
   })
   for (const { host } of fleet) {

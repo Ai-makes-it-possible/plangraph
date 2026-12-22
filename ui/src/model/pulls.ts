@@ -1,5 +1,5 @@
 import type { PullRequest, WaitsFor } from "@/data/pulls"
-import { plural } from "@/lib/format"
+import { instant, plural } from "@/lib/format"
 
 /** In the order shown: what needs a person first, then what moves by itself. */
 export const REASON_GROUPS: { waitsFor: WaitsFor; title: string }[] = [
@@ -26,7 +26,8 @@ export function reasonText({ waitsFor, detail, queuePosition }: PullRequest): st
   return more(title)
 }
 
-const since = (p: PullRequest) => p.openedAt ?? "9999"
+/** One of unknown age stands behind the others. */
+const since = (p: PullRequest) => (Number.isNaN(instant(p.openedAt)) ? Infinity : instant(p.openedAt))
 
 export function groupPulls(pulls: PullRequest[]) {
   return REASON_GROUPS.map((group) => ({
@@ -34,6 +35,6 @@ export function groupPulls(pulls: PullRequest[]) {
     pulls: pulls
       .filter((p) => p.waitsFor === group.waitsFor)
       // The queue by place, everything else oldest first.
-      .sort((a, b) => (a.queuePosition ?? Infinity) - (b.queuePosition ?? Infinity) || since(a).localeCompare(since(b)) || a.number - b.number),
+      .sort((a, b) => (a.queuePosition ?? Infinity) - (b.queuePosition ?? Infinity) || (since(a) - since(b)) || a.number - b.number),
   })).filter((g) => g.pulls.length > 0)
 }

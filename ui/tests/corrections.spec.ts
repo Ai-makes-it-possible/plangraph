@@ -139,7 +139,7 @@ test("point 3: the unsorted stand in the last group, Not sorted yet, drawn quiet
   await expect(last).toHaveAttribute("data-unsorted", "true")
   expect(await last.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("dashed")
   await graph(app, page, `${PROJECT}?open=other`)
-  await expect(page.locator('[data-testid="phase-node"][data-phase="to be placed"]')).toBeVisible()
+  await expect(page.locator('[data-testid="phase-node"][data-phase=""]')).toBeVisible()
 })
 
 test("point 4: no arrow at first; the switch shows all of them and is kept", async ({ app, page }) => {

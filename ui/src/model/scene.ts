@@ -1,6 +1,6 @@
 import { around, crosses } from "./around"
 import { curve, spline } from "./curve"
-import type { Point, Rect } from "./geometry"
+import { inside, type Point, type Rect } from "./geometry"
 import { layoutGraph, linkId, type Layout, type LayoutInput } from "./layout"
 import { columnsFor, pack } from "./pack"
 import type { GroupNode, PhaseNode, Place, Tree } from "./tree"
@@ -33,6 +33,8 @@ export interface Link {
   target: string
   /** Number of dependencies it stands for. */
   count: number
+  /** Drawn as a simple curve, without a route around boxes. */
+  plain?: boolean
 }
 
 export interface Scene {
@@ -65,14 +67,20 @@ function aggregate(tree: Tree, ends: (from: Place, to: Place) => [string, string
   return [...links.values()]
 }
 
-/** One arrow per direction between groups, and the arrows within each open group. */
-export function restLinks(tree: Tree, open: Set<string>): Link[] {
-  const large = new Set(tree.groups.filter((g) => g.phases.length > ROWS_OVER).map((g) => g.id))
-  return aggregate(tree, (from, to) => {
+/**
+ * One arrow per direction between groups, and the arrows within each open group; within a large one
+ * only when all are asked for, and then plain.
+ */
+export function restLinks(tree: Tree, open: Set<string>, all = false): Link[] {
+  const large = tree.groups.filter((g) => g.phases.length > ROWS_OVER)
+  const ids = new Set(large.map((g) => g.id))
+  const crowded = new Set(large.flatMap((g) => g.phases.map((p) => phaseBox(p.name))))
+  const links = aggregate(tree, (from, to) => {
     if (from.group !== to.group) return [groupBox(from.group), groupBox(to.group)]
-    if (!open.has(from.group) || large.has(from.group) || from.phase === to.phase) return null
+    if (!open.has(from.group) || (!all && ids.has(from.group)) || from.phase === to.phase) return null
     return [phaseBox(from.phase), phaseBox(to.phase)]
   })
+  return links.map((link) => (crowded.has(link.source) ? { ...link, plain: true } : link))
 }
 
 /** All arrows of one box; those into a closed group are one. */
@@ -93,6 +101,8 @@ export async function composeScene(
   layout: (input: LayoutInput) => Promise<Layout> = (input) => layoutGraph(() => Promise.reject(new Error("no engine")), input),
   /** Width the side panel takes from the view once a phase is opened. */
   beside = 0,
+  /** True once a newer picture is asked for; then no further layout is started. */
+  obsolete: () => boolean = () => false,
 ): Promise<Scene> {
   const links = restLinks(tree, open)
   // An open group leaves room beside it for a part of the next one, at a readable size.
@@ -100,6 +110,7 @@ export async function composeScene(
   const inner = new Map<string, Layout>()
   for (const group of tree.groups) {
     if (!open.has(group.id)) continue
+    if (obsolete()) throw new Error("a newer picture was asked for")
     const ids = new Set(group.phases.map((p) => phaseBox(p.name)))
     inner.set(
       group.id,
@@ -141,9 +152,6 @@ export async function composeScene(
   })
   return { boxes, links, routes }
 }
-
-const inside = (box: Rect, outer: Rect) =>
-  box.x >= outer.x && box.y >= outer.y && box.x + box.width <= outer.x + outer.width && box.y + box.height <= outer.y + outer.height
 
 /** What the arrow of this link must not run across: the other boxes, and the head of an area it lies in. */
 export function obstaclesOf(scene: Scene, link: Link): Rect[] {
@@ -187,6 +195,7 @@ export function linkPath(scene: Scene, rects: Map<string, Rect>, link: Link): st
   const route = scene.routes.get(link.id)
   const from = rects.get(link.source)!
   const to = rects.get(link.target)!
+  if (link.plain) return curve(from, to)
   const direct = route ? spline(route) : curve(from, to)
   const obstacles = obstaclesOf(scene, link)
   if (!crosses(samples(direct), obstacles)) return direct

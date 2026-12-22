@@ -12,7 +12,7 @@ export const strings = (value: unknown): string[] => list(value).filter((v): v i
 
 /** A list of the file that may be left out; anything else in its place marks the file as broken. */
 export function table(value: unknown): unknown[] {
-  if (value === undefined || value === null) return []
+  if (value === undefined) return []
   if (!Array.isArray(value)) throw new Error("a table is not a list")
   return value
 }

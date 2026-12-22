@@ -5,7 +5,7 @@ import type { Item, PlanFile } from "@/data/plan"
 import { useData, type Data } from "@/data/useData"
 import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
 import { jumpTo } from "@/model/jump"
-import { OTHER, OTHER_NAME, phaseTitle, placeOf, plainTitle } from "@/model/tree"
+import { OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
 import { ProjectList } from "@/pages/ProjectList"
 import { ProjectPage } from "@/pages/ProjectPage"
@@ -29,7 +29,8 @@ function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
     }
     if (phase !== null) {
       const { title, full } = phaseTitle(groups, project, phase, items.find((i) => i.project === project && i.id === phase)?.title)
-      const names = title ? { label: title, key: phase, tooltip: full ?? title } : { label: phase }
+      const label = phaseLabel(phase)
+      const names = title ? { label: title, key: label, tooltip: full ?? title } : { label }
       path.push({ ...names, route: projectRoute(project, { open: [group!], phase }) })
     }
     if (item !== null) path.push({ label: item })

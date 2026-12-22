@@ -78,7 +78,7 @@ export function GroupList({
                     className="flex min-h-12 w-full flex-col gap-0.5 rounded-lg border bg-card px-3 py-2 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
                   >
                     <span className="flex w-full items-center justify-between gap-2">
-                      <span className={`min-w-0 text-sm break-all ${phase.title ? "font-mono text-muted-foreground" : "font-semibold"}`}>{phase.name}</span>
+                      <span className={`min-w-0 text-sm break-all ${phase.title ? "font-mono text-muted-foreground" : "font-semibold"}`}>{phase.label}</span>
                       <Needs count={phase.counts.needs} short />
                     </span>
                     {phase.title && (

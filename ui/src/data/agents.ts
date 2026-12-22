@@ -35,7 +35,8 @@ export interface AgentHost {
   lastContactAt: string | null
   resources: Resources | null
   failedSources: { source: string; reason: string | null }[]
-  agents: Agent[]
+  /** Null where the file says that they are not known. */
+  agents: Agent[] | null
 }
 
 export interface AgentsFile {
@@ -84,16 +85,19 @@ export function readAgents(value: unknown): AgentsFile {
         const source = str(f.source)
         return source ? { source, reason: str(f.reason) } : null
       }),
-      agents: entries(h.agents, (a) => ({
-        name: str(a.name),
-        runtime: str(a.runtime),
-        role: str(a.role),
-        model: str(a.model),
-        item: str(a.item),
-        project: str(a.project),
-        state: str(a.state),
-        ageS: measured(a.age_s),
-      })),
+      agents:
+        h.agents === null
+          ? null
+          : entries(h.agents, (a) => ({
+              name: str(a.name),
+              runtime: str(a.runtime),
+              role: str(a.role),
+              model: str(a.model),
+              item: str(a.item),
+              project: str(a.project),
+              state: str(a.state),
+              ageS: measured(a.age_s),
+            })),
     }
   })
   return { generatedAt: str(file.generated_at), hosts, unreadable }

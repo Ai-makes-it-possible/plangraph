@@ -3,9 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { Item } from "@/data/plan"
 import { spline, curve } from "@/model/curve"
 import { waitsForOwner } from "@/model/counts"
-import { layoutJob, workerEngine } from "@/model/engine"
+import { layoutPicture } from "@/model/engine"
 import { ITEM_SIZE, itemView } from "@/model/items"
-import { layoutGraph, type Layout } from "@/model/layout"
+import type { Layout } from "@/model/layout"
 import { Recent } from "@/model/recent"
 import type { Link } from "@/model/scene"
 import { READABLE_ZOOM } from "@/model/view"
@@ -67,30 +67,17 @@ export function ItemGraph({
 }) {
   // A marked item outside the first 150 takes the last place, which changes the graph.
   const view = useMemo(() => itemView(items, marked), [items, marked])
-  const key = useMemo(() => view.shown.map((i) => i.key).join(" "), [view])
+  const key = useMemo(() => JSON.stringify(view.shown.map((i) => i.key)), [view])
   const [result, setResult] = useState<{ key: string; layout?: Layout; error?: string }>()
   const fit = useRef<() => void>(null)
 
   useEffect(() => {
     const aspect = Math.max(0.6, innerWidth / Math.max(1, innerHeight))
-    const cache = JSON.stringify([key, aspect])
-    const hit = kept.get(cache)
-    if (hit) {
-      setResult({ key, layout: hit })
-      return
-    }
     let live = true
-    const job = layoutJob("items", () =>
-      layoutGraph(workerEngine, {
-        nodes: view.shown.map((i) => ({ id: i.key, ...ITEM_SIZE })),
-        edges: view.links,
-        aspect,
-        wrap: true,
-      }),
-    )
+    const nodes = view.shown.map((i) => ({ id: i.key, ...ITEM_SIZE }))
+    const job = layoutPicture("items", JSON.stringify([key, aspect]), kept, { nodes, edges: view.links, aspect, wrap: true })
     job.done.then(
       (layout) => {
-        kept.set(cache, layout)
         if (live) setResult({ key, layout })
       },
       (error: unknown) => {

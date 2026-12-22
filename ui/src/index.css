@@ -115,6 +115,8 @@
   --xy-attribution-background-color: transparent;
 }
 .react-flow__node { pointer-events: all !important; }
+/* The graph library's credit is a link like any other: high enough to touch, its text where it was. */
+.react-flow__attribution a { display: inline-flex; align-items: flex-end; justify-content: flex-end; min-height: 40px; }
 .box { transition: opacity 150ms; }
 .box-dim { opacity: 0.35; }
 

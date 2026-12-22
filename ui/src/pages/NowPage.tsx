@@ -36,8 +36,11 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
         <Note>{agents.ok || agents.reason === "missing" ? "No data about agents yet." : "agents.json could not be read."}</Note>
       )}
       {file !== null && file.unreadable > 0 && (
-        <p className="text-sm text-warn">{file.unreadable} entries of agents.json could not be read and are not shown.</p>
+        <p className="text-sm text-warn">
+          {file.unreadable} entries of {agents.ok ? "agents.json" : "the list of agents in plan.json"} could not be read and are not shown.
+        </p>
       )}
+      {plan?.fleetUnread && <p className="text-sm text-warn">The hosts named in plan.json could not be read.</p>}
       {file && !cards.length && <Note>No host is named in the data.</Note>}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(21rem,100%),1fr))] items-start gap-3">
         {cards.map((card) => (
@@ -86,7 +89,7 @@ function Host({ card, age, contact, groups }: { card: HostCard; age: number | nu
         </div>
         {card.resources ? (
           <div data-testid="load" className="flex flex-col gap-1">
-            {meters(card.resources).map((meter) => (
+            {meters(card.resources, card.load).map((meter) => (
               <Bar key={meter.label} meter={meter} />
             ))}
           </div>

@@ -8,7 +8,7 @@ import { day } from "@/lib/format"
 import { hrefOf, type ProjectRoute } from "@/lib/route"
 import { dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
-import { phaseTitle, placeOf } from "@/model/tree"
+import { phaseLabel, phaseTitle, placeOf } from "@/model/tree"
 
 const SHOWN = 30
 const TEXT = "text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
@@ -107,10 +107,10 @@ export function ItemDetails({
       "Phase",
       named.title ? (
         <span title={named.full ?? undefined}>
-          {named.title} <span className="font-mono text-xs text-muted-foreground">{phase}</span>
+          {named.title} <span className="font-mono text-xs text-muted-foreground">{phaseLabel(phase)}</span>
         </span>
       ) : (
-        phase
+        phaseLabel(phase)
       ),
     ],
     ["Role", item.role],

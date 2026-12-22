@@ -10,15 +10,24 @@ export function duration(seconds: number): string {
 /** How far two clocks may differ. */
 const SKEW_S = 120
 
+/** The moment a stamp names, or NaN; a clock time without an offset is read as UTC. */
+export function instant(stamp: string | null): number {
+  if (!stamp) return Number.NaN
+  return Date.parse(/[T ]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(stamp) ? `${stamp}Z` : stamp)
+}
+
 /** Seconds between a time stamp and now; null when there is no readable stamp, or it lies ahead. */
 export function secondsSince(stamp: string | null, now: number): number | null {
-  const at = stamp ? Date.parse(stamp) : Number.NaN
+  const at = instant(stamp)
   const seconds = (now - at) / 1000
   return Number.isNaN(at) || seconds < -SKEW_S ? null : Math.max(0, seconds)
 }
 
+/** The day and minute of a stamp in UTC; a stamp of a day alone stays that day. */
 export function day(stamp: string | null): string | null {
-  return stamp && !Number.isNaN(Date.parse(stamp)) ? stamp.slice(0, 16).replace("T", " ") : null
+  const at = instant(stamp)
+  if (Number.isNaN(at)) return null
+  return /^\d{4}-\d\d-\d\d$/.test(stamp!) ? stamp : new Date(at).toISOString().slice(0, 16).replace("T", " ")
 }
 
 export function bytes(value: number): string {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
-import { layoutJob, workerEngine } from "@/model/engine"
-import { layoutGraph, type Layout, type LayoutInput } from "@/model/layout"
+import { layoutPicture } from "@/model/engine"
+import type { Layout, LayoutInput } from "@/model/layout"
+import type { Job } from "@/model/queue"
 import { Recent } from "@/model/recent"
 import { composeScene, type Scene } from "@/model/scene"
 import type { Tree } from "@/model/tree"
@@ -21,16 +22,6 @@ const ids = new WeakMap<Tree, number>()
 let trees = 0
 const idOf = (tree: Tree) => ids.get(tree) ?? (ids.set(tree, ++trees), trees)
 
-/** A group that is already laid out is not laid out again when another one opens. */
-async function groupLayout(input: LayoutInput): Promise<Layout> {
-  const key = JSON.stringify([input.nodes, input.edges, input.aspect, input.maxWidth])
-  const hit = groupLayouts.get(key)
-  if (hit) return hit
-  const layout = await layoutGraph(workerEngine, input)
-  groupLayouts.set(key, layout)
-  return layout
-}
-
 /** The scene for the open groups; the last one stays on screen, as pending, while the next is laid out. */
 export function useScene(
   tree: Tree,
@@ -50,15 +41,21 @@ export function useScene(
     const { view, beside } = space.current
     if (!view) return
     const kept = JSON.stringify([key, view.width, view.height, beside])
-    const set = new Set(open)
+    // In the order the groups were opened.
+    const set = new Set(openGroups)
     const hit = scenes.get(kept)
     if (hit) {
       setShown({ tree, key, open: set, scene: hit })
       return
     }
     let live = true
-    const job = layoutJob("scene", () => composeScene(tree, set, view, groupLayout, beside))
-    job.done.then(
+    let job: Job<Layout> | undefined
+    // A group that is already laid out is not laid out again when another one opens.
+    const layout = (input: LayoutInput) => {
+      job = layoutPicture("scene", JSON.stringify([input.nodes, input.edges, input.aspect, input.maxWidth]), groupLayouts, input)
+      return job.done
+    }
+    composeScene(tree, set, view, layout, beside, () => !live).then(
       (scene) => {
         scenes.set(kept, scene)
         if (live) setShown({ tree, key, open: set, scene })
@@ -69,7 +66,7 @@ export function useScene(
     )
     return () => {
       live = false
-      job.drop()
+      job?.drop()
     }
   }, [tree, key, ready])
 

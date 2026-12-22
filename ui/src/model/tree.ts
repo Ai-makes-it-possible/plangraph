@@ -6,13 +6,21 @@ export const NO_PHASE = "no phase"
 /** The group of every phase that groups.json does not name, and of the items not sorted yet. */
 export const OTHER = "other"
 export const OTHER_NAME = "Not sorted yet"
-/** The box in that group for items whose own phase stands in another group. */
-export const UNSORTED = "to be placed"
+/**
+ * The box in that group for items whose own phase stands in another group. A phase of a file is
+ * never empty, so no file can name this box.
+ */
+export const UNSORTED = ""
+/** What the page writes for the name of a phase. */
+export const phaseLabel = (phase: string) => (phase === UNSORTED ? "to be placed" : phase)
 /** Number of group colours; "other" is grey. */
 export const HUES = 10
 
 export interface PhaseNode {
+  /** What the address and the boxes call it. */
   name: string
+  /** What the page writes for the name. */
+  label: string
   /** The plain title of the groups file, else the title of the item of the phase's name. */
   title: string | null
   /** That item's title, where the plain one stands in its place. */
@@ -49,16 +57,14 @@ export function placeOf(item: Item, groups: GroupsFile): Place {
   const phase = resolvePhase(groups, item.project, groups.itemPhases.get(item.key) ?? item.track ?? NO_PHASE)
   const group = groups.phases.get(phaseKey(item.project, phase)) ?? OTHER
   if (group === OTHER || !groups.unsorted.has(item.key)) return { phase, group }
-  // Another name for the box of the unsorted while a phase of a real group is called like it.
-  let box = UNSORTED
-  while (groups.phases.has(phaseKey(item.project, box))) box = `${box} (unsorted)`
-  return { phase: box, group: OTHER }
+  return { phase: UNSORTED, group: OTHER }
 }
 
 /** What the page calls a phase; `own` is the title of the item of the phase's name. */
 export function phaseTitle(file: GroupsFile, project: string, phase: string, own: string | undefined) {
   const plain = file.titles.get(phaseKey(project, phase))
-  return { title: plain ?? (own || null), full: plain && own && own !== plain ? own : null }
+  const item = phase === UNSORTED ? undefined : own
+  return { title: plain ?? (item || null), full: plain && item && item !== plain ? item : null }
 }
 
 /** The plain title of the phase named like this item; an alias is no phase of its own. */
@@ -83,7 +89,7 @@ export function buildTree(items: Item[], project: string, file: GroupsFile): Tre
     let phase = phases.get(home.phase)
     if (!phase) {
       const named = phaseTitle(file, project, home.phase, titles.get(home.phase))
-      phase = { name: home.phase, ...named, group: home.group, counts: noCounts(), items: [] }
+      phase = { name: home.phase, label: phaseLabel(home.phase), ...named, group: home.group, counts: noCounts(), items: [] }
       phases.set(home.phase, phase)
       group.phases.push(phase)
     }
@@ -92,6 +98,6 @@ export function buildTree(items: Item[], project: string, file: GroupsFile): Tre
     count(group.counts, item)
   }
   const used = [...byId.values()].filter((g) => g.phases.length > 0)
-  for (const group of used) group.phases.sort((a, b) => a.name.localeCompare(b.name))
+  for (const group of used) group.phases.sort((a, b) => a.label.localeCompare(b.label))
   return { project, groups: used, place }
 }

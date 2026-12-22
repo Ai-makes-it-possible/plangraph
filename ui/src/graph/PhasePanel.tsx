@@ -98,7 +98,7 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
     <aside
       tabIndex={-1}
       data-testid="panel"
-      aria-label={`Phase ${phase.name}`}
+      aria-label={`Phase ${phase.label}`}
       className={`absolute inset-0 z-10 flex flex-col bg-card ${graph ? "" : "sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]"}`}
     >
       <div data-hue={hue} className="hue-head flex items-start gap-2 border-b px-3 py-2">
@@ -106,14 +106,14 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
           {phase.title ? (
             <>
               <p data-testid="phase-key" className="font-mono text-xs break-all text-muted-foreground">
-                {phase.name}
+                {phase.label}
               </p>
               <h2 title={phase.full ?? phase.title} className="line-clamp-2 text-base font-bold break-words">
                 {phase.title}
               </h2>
             </>
           ) : (
-            <h2 className="text-base font-bold break-all">{phase.name}</h2>
+            <h2 className="text-base font-bold break-all">{phase.label}</h2>
           )}
           <p className="text-xs text-muted-foreground">
             {groupName} · {countsText(phase.counts)}

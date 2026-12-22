@@ -1,8 +1,11 @@
 import type { Item } from "@/data/plan"
+import { instant } from "@/lib/format"
 import { linkId } from "./layout"
 
 export const ITEM_LIMIT = 150
 export const ITEM_SIZE = { width: 232, height: 76 }
+
+const changed = (item: Item) => instant(item.updatedAt) || 0
 
 /** Not done first, then highest priority, then most recently changed. */
 export function listOrder(items: Item[]): Item[] {
@@ -10,7 +13,7 @@ export function listOrder(items: Item[]): Item[] {
     (a, b) =>
       Number(a.state === "done") - Number(b.state === "done") ||
       (b.priority ?? 0) - (a.priority ?? 0) ||
-      (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") ||
+      changed(b) - changed(a) ||
       a.key.localeCompare(b.key),
   )
 }

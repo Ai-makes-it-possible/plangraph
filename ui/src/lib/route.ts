@@ -58,7 +58,8 @@ export function parseHash(hash: string): Route {
     page: "project",
     project: decode(project),
     open: (params.get("open") ?? "").split(",").filter(Boolean).map(decode),
-    phase: value("phase"),
+    // An empty phase is the name of the box of the unsorted.
+    phase: params.has("phase") ? decode(params.get("phase")!) : null,
     item: value("item"),
     graph: params.get("view") === "graph",
   }

@@ -61,6 +61,8 @@ export interface PlanFile {
   /** Entries of `items` that could not be read. */
   unreadable: number
   fleet: HostSample[]
+  /** The fleet part is there, but its hosts are no list. */
+  fleetUnread: boolean
   agentsView: AgentsFile | null
 }
 
@@ -125,7 +127,9 @@ export function readPlan(value: unknown): PlanFile {
   } catch {
     // The older view is only a fallback.
   }
+  const hosts = isRaw(file.fleet) ? file.fleet.hosts : file.fleet
   return {
+    fleetUnread: hosts !== undefined && !Array.isArray(hosts),
     generated: str(file.generated),
     headSeq: num(file.head_seq),
     items,
