@@ -23,14 +23,27 @@ const file = readAgents({
   ],
 })
 
-const fleet = [{ host: "amber", cpuPercent: 12.4, ramAvailableBytes: 8e9, diskFreeBytes: null }, { host: "quiet", cpuPercent: null, ramAvailableBytes: null, diskFreeBytes: null }]
+// "amber-old" is what an older registry called the same computer.
+const sample = (host: string) => ({ host, cpuPercent: null, ramAvailableBytes: null, diskFreeBytes: null })
+const fleet = [{ ...sample("amber"), cpuPercent: 12.4, ramAvailableBytes: 8e9 }, sample("amber-old"), sample("quiet")]
 
 describe("host cards", () => {
   const cards = hostCards(file, fleet, index)
 
-  test("one card per host of either source, read hosts first", () => {
-    expect(cards.map((c) => [c.host, c.readable])).toEqual([["amber", true], ["quiet", false], ["zed", false]])
-    expect(cards[1]!.reason).toBe("No data about its agents.")
+  test("only the hosts that the agent file names, read hosts first", () => {
+    expect(cards.map((c) => [c.host, c.readable])).toEqual([["amber", true], ["zed", false]])
+  })
+
+  test("the fleet part gives the load of a named host by its id, whatever it is called", () => {
+    const named = readAgents({ hosts: [{ host: "amber", host_id: "h-1", readable: true, agents: [] }] })
+    const cards = hostCards(named, [{ ...sample("h-1"), cpuPercent: 40 }, sample("amber-old")], index)
+    expect(cards.map((c) => [c.host, c.load.cpu])).toEqual([["amber", "40 %"]])
+  })
+
+  test("without a file of agents, or with one that names no host, the fleet part stands", () => {
+    for (const [agents, reason] of [[null, "No list of agents."], [readAgents({ hosts: [] }), "No data about its agents."]] as const) {
+      expect(hostCards(agents, fleet, index).map((c) => [c.host, c.reason])).toEqual([["amber", reason], ["amber-old", reason], ["quiet", reason]])
+    }
   })
 
   test("runs carry role or runtime, the item and the state in words, newest first", () => {
@@ -47,7 +60,7 @@ describe("host cards", () => {
 
   test("load, memory and disk only where the plan holds them", () => {
     expect(cards[0]!.load).toEqual({ cpu: "12 %", ram: "8.0 GB", disk: null })
-    expect(cards[2]!.load).toEqual({ cpu: null, ram: null, disk: null })
+    expect(cards[1]!.load).toEqual({ cpu: null, ram: null, disk: null })
   })
 
   test("reasons and states are words, unknown ones stay readable", () => {
