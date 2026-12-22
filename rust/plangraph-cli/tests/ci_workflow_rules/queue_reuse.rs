@@ -1,4 +1,5 @@
 //! A push to main of a commit that passed as a merge group starts no suites.
+use super::bindings::{job_outputs, needs_outputs, step_env, step_outputs};
 use super::tree_reuse::selector_replay::{self, SUITES};
 use super::{jobs, json, step_named, workflow, Command, Value};
 use std::collections::BTreeMap;
@@ -38,20 +39,32 @@ fn select(event: &str, head_ref: &str, runs: Option<&[Value]>) -> BTreeMap<Strin
         listing.as_deref(),
     );
     outputs.remove("base");
-    outputs
+    let written = outputs.iter().map(|(n, v)| (n.as_str(), v.as_str()));
+    job_outputs("select", &step_outputs("sel", written))
 }
 
-/// Whether the job's condition has a conjunct requiring a flag the selection set to false.
+/// Whether a top-level conjunct of the condition requires a flag the selection set to false.
+/// A parenthesized group decides nothing here, and an alternative beside the conjuncts refuses.
 fn skipped(condition: &str, outputs: &BTreeMap<String, String>) -> bool {
-    condition.split(" && ").any(|part| {
-        part.strip_prefix("needs.select.outputs.")
-            .and_then(|part| part.strip_suffix(" == 'true'"))
-            .and_then(|flag| outputs.get(flag))
-            .is_some_and(|value| value == "false")
-    })
+    let mut depth = 0;
+    let top: String = condition
+        .chars()
+        .filter(|&c| {
+            depth += i32::from(c == '(') - i32::from(c == ')');
+            depth == 0 && c != ')'
+        })
+        .collect();
+    !top.contains("||")
+        && top.split("&&").any(|part| {
+            part.trim()
+                .strip_prefix("needs.select.outputs.")
+                .and_then(|part| part.strip_suffix(" == 'true'"))
+                .and_then(|flag| outputs.get(flag))
+                .is_some_and(|value| value == "false")
+        })
 }
 
-/// Replay ci-gate's verdict over a push whose suites were all skipped; returns its step summary.
+/// Replay ci-gate's verdict and summary line over a push whose suites were all skipped.
 fn gate(outputs: &BTreeMap<String, String>) -> String {
     let workflow = workflow();
     let step = step_named(&workflow["jobs"]["ci-gate"], "Gate").unwrap();
@@ -75,7 +88,6 @@ fn gate(outputs: &BTreeMap<String, String>) -> String {
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("CI_BASE_POLICY", env!("CARGO_BIN_EXE_plangraph"))
-        .env("GITHUB_STEP_SUMMARY", &summary)
         .env("NEEDS_JSON", needs.to_string())
         .env("EVENT", "push")
         .env("BASE_SHA", "a".repeat(40))
@@ -89,7 +101,23 @@ fn gate(outputs: &BTreeMap<String, String>) -> String {
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
-    std::fs::read_to_string(summary).unwrap_or_default()
+    // The line is the workflow's own, so it needs nothing from the base commit's binary.
+    let name = "Name the merge-group run this push relies on";
+    let step = step_named(&workflow["jobs"]["ci-gate"], name).unwrap();
+    assert_eq!(
+        step["if"],
+        "${{ github.event_name == 'push' && startsWith(needs.select.outputs.evidence, 'merge-group run ') }}"
+    );
+    let result = Command::new("bash")
+        .args(["-c", step["run"].as_str().unwrap()])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GITHUB_STEP_SUMMARY", &summary)
+        .envs(step_env("ci-gate", name, &needs_outputs("select", outputs)))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    std::fs::read_to_string(summary).unwrap()
 }
 
 /// The proven push skips every suite job, and the green gate names the run it relies on.
@@ -161,12 +189,11 @@ fn a_push_without_a_passed_merge_group_run_selects_as_before() {
     );
 }
 
-/// The publisher waits for no selection, so a push that skips the suites still publishes.
+/// The publisher reads no selection output, so a push that skips the suites still publishes.
 #[test]
 fn the_publisher_runs_on_main_whatever_the_selection_says() {
     let workflow = workflow();
     let publisher = &workflow["jobs"]["base-policy"];
-    assert!(publisher["needs"].is_null());
-    assert_eq!(publisher["if"], workflow["jobs"]["select"]["if"]);
-    assert!(!publisher.to_string().contains("needs."));
+    assert_eq!(publisher["needs"], "select");
+    assert!(!publisher.to_string().contains("needs.select.outputs"));
 }

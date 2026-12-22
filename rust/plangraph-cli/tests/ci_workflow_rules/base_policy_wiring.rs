@@ -1,8 +1,10 @@
 //! The shared target folder of the two builds in select, and the workflow wiring around them.
+use super::super::bindings::{commit, expand, git, runner, step_env};
 use super::super::{step_named, steps, workflow, Command};
-use super::{bash, commit, git, step_script};
+use super::{bash, step_script};
 use pg_worker_core::ci_base_policy::{MAIN_ARTIFACT, PUBLISHER, RUN_ARTIFACT};
 use std::fs;
+use std::path::Path;
 
 /// Real Cargo: the head build in the shared folder must not take the base's crates as fresh.
 #[test]
@@ -27,75 +29,86 @@ fn the_head_build_after_the_shared_base_build_compiles_the_head() {
         ],
     );
     commit(&repo, &[(main, "fn main() { print!(\"head\"); }\n")]);
-    let target = repo.join("rust/target");
+    let context = runner(&base, &temp);
+    let mut bound = step_env("select", "Build the base CI policy", &context);
+    let shared = bound["SHARED_TARGET_DIR"].clone();
+    assert!(Path::new(&shared).starts_with(&temp), "{shared}");
+    let workflow = workflow();
+    let selection = step_named(&workflow["jobs"]["select"], "Select test suites").unwrap();
+    let head_target = expand(
+        selection["env"]["CARGO_TARGET_DIR"].as_str().unwrap(),
+        &context,
+    );
     let (env_file, output_file) = (temp.join("env"), temp.join("output"));
     let script = step_script("select", "Build the base CI policy")
-        + "\ncargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph";
+        + "\nCARGO_TARGET_DIR=$HEAD_TARGET cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph";
     // The host's cargo wrapper would queue a second build inside this one.
     std::os::unix::fs::symlink(env!("CARGO"), dir.path().join("cargo")).unwrap();
-    let out = bash(
-        &repo,
-        dir.path(),
-        &script,
-        &[
-            ("BASE_SHA", &base),
-            ("SHARED_TARGET_DIR", target.to_str().unwrap()),
-            ("RUNNER_TEMP", temp.to_str().unwrap()),
-            ("GITHUB_ENV", env_file.to_str().unwrap()),
-            ("GITHUB_OUTPUT", output_file.to_str().unwrap()),
-        ],
-    );
+    for (name, value) in [
+        ("HEAD_TARGET", head_target.as_str()),
+        ("RUNNER_TEMP", temp.to_str().unwrap()),
+        ("GITHUB_ENV", env_file.to_str().unwrap()),
+        ("GITHUB_OUTPUT", output_file.to_str().unwrap()),
+    ] {
+        bound.insert(name.into(), value.into());
+    }
+    let env: Vec<_> = bound
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let out = bash(&repo, dir.path(), &script, &env);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "head", "{out:?}");
     let exported = fs::read_to_string(env_file).unwrap();
     let handed = exported.trim().strip_prefix("CI_BASE_POLICY=").unwrap();
     assert_eq!(Command::new(handed).output().unwrap().stdout, b"base");
+    // Both builds used one folder, which now holds the head's binary.
+    let shared = Path::new(&shared).join("debug/plangraph");
+    assert_eq!(Command::new(shared).output().unwrap().stdout, b"head");
 }
 
-/// Only a push to main publishes, the digest is select's output, and the upload precedes head code.
+/// Only a push to main publishes, outside the gate, and no candidate step precedes the verdict's binary.
 #[test]
 fn the_workflow_wires_the_publisher_and_the_hand_over() {
     let workflow = workflow();
     let jobs = &workflow["jobs"];
     let publisher = &jobs["base-policy"];
     assert_eq!(publisher["name"], PUBLISHER);
-    for step in steps(publisher) {
-        assert_eq!(
-            step["if"],
-            "github.event_name == 'push' && github.ref == 'refs/heads/main'"
-        );
-        assert!(!step["uses"]
-            .as_str()
-            .unwrap_or("")
-            .starts_with("actions/cache"));
-    }
     assert_eq!(
-        steps(publisher).last().unwrap()["with"]["name"],
-        MAIN_ARTIFACT
+        publisher["if"],
+        "${{ !cancelled() && needs.select.result != 'skipped' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
     );
+    assert_eq!(publisher["continue-on-error"], true);
+    for step in steps(publisher) {
+        let uses = step["uses"].as_str().unwrap_or("");
+        assert!(!uses.starts_with("actions/cache"));
+    }
+    let notice = steps(publisher).pop().unwrap();
+    assert_eq!(notice["if"], "failure()");
+    assert!(notice["run"].as_str().unwrap().contains("::notice"));
+    let upload = steps(publisher)
+        .into_iter()
+        .find(|step| step["with"]["name"] == MAIN_ARTIFACT);
+    assert!(upload.is_some());
+
+    let gate = &jobs["ci-gate"];
+    let needs = gate["needs"].as_array().unwrap();
+    assert!(needs.iter().all(|job| job != "base-policy"));
+    assert_eq!(gate["permissions"]["actions"], "read");
+    let candidate = |step: &&super::super::Value| {
+        step["uses"]
+            .as_str()
+            .is_some_and(|uses| uses.starts_with("./"))
+    };
     let select = steps(&jobs["select"]);
     let at = |name: &str| select.iter().position(|step| step["name"] == name).unwrap();
     let upload = at("Hand the base CI policy to ci-gate");
     assert_eq!(upload, at("Build the base CI policy") + 1);
     assert!(upload < at("Select test suites"));
+    assert!(select.iter().position(candidate).unwrap() > upload);
     assert_eq!(select[upload]["with"]["name"], RUN_ARTIFACT);
     assert_eq!(select[upload]["continue-on-error"], true);
-    assert_eq!(
-        select[upload]["with"]["path"],
-        "${{ steps.base-policy.outputs.path }}"
-    );
-    assert_eq!(
-        jobs["select"]["outputs"]["base-policy-sha256"],
-        "${{ steps.base-policy.outputs.sha256 }}"
-    );
-    let gate = &jobs["ci-gate"];
-    assert_eq!(gate["permissions"]["actions"], "read");
-    let fetch = step_named(gate, "Build the base CI policy").unwrap();
-    assert_eq!(
-        fetch["env"]["RUN_POLICY_SHA256"],
-        "${{ needs.select.outputs.base-policy-sha256 }}"
-    );
-    for step in [fetch, select[at("Build the base CI policy")]] {
-        assert_eq!(step["env"]["GH_TOKEN"], "${{ github.token }}");
-    }
+    let gate = steps(gate);
+    let verdict = gate.iter().position(|step| step["name"] == "Gate").unwrap();
+    assert!(gate.iter().position(candidate).unwrap() > verdict);
 }

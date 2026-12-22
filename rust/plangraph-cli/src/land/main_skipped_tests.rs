@@ -1,6 +1,8 @@
 //! A main push that relies on a merge-group run reads green from its skipped jobs.
 use super::super::main_gh::{matrix_from_toml, MATRIX};
 use super::super::main_state::{evaluate, Attempt, Job, Run, State};
+use pg_worker_core::ci_base_policy::PUBLISHER;
+use saphyr::{LoadableYamlNode, Yaml};
 
 const ALWAYS_RUN: [&str; 7] = [
     "select",
@@ -16,20 +18,19 @@ const ALWAYS_RUN: [&str; 7] = [
 fn skipped_push_jobs() -> Vec<Job> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = std::fs::read_to_string(root.join(".github/workflows/tests.yml")).unwrap();
-    let text = text.replace("\r\n", "\n");
-    let pattern = regex::Regex::new(r#"(?m)^  ([a-z-]+):\n    name: (.*)$"#).unwrap();
-    let jobs: Vec<_> = pattern
-        .captures_iter(&text)
-        .filter(|job| &job[1] != "ci-gate")
-        .map(|job| {
-            let name = job[2].trim();
-            // YAML doubles a quote inside a single-quoted scalar.
-            let name = match name.strip_prefix('\'') {
-                Some(body) => body.strip_suffix('\'').unwrap().replace("''", "'"),
-                None => name.trim_matches('"').to_owned(),
-            };
-            let ran = ALWAYS_RUN.contains(&&job[1]);
-            job_of(&name, if ran { "success" } else { "skipped" })
+    let documents = Yaml::load_from_str(&text).unwrap();
+    let workflow = documents[0]
+        .as_mapping_get("jobs")
+        .and_then(Yaml::as_mapping);
+    let jobs: Vec<_> = workflow
+        .unwrap()
+        .iter()
+        .map(|(id, job)| (id.as_str().unwrap(), job))
+        .filter(|(id, _)| *id != "ci-gate")
+        .map(|(id, job)| {
+            let name = job.as_mapping_get("name").and_then(Yaml::as_str);
+            let ran = ALWAYS_RUN.contains(&id);
+            job_of(name.unwrap_or(id), if ran { "success" } else { "skipped" })
         })
         .chain([job_of("ci-gate", "success")])
         .collect();
@@ -78,6 +79,15 @@ fn state(jobs: Vec<Job>) -> State {
 #[test]
 fn a_push_that_skips_every_suite_after_its_merge_group_run_reads_green() {
     assert_eq!(state(skipped_push_jobs()), State::Green);
+}
+
+/// The publisher's failure leaves its run green, so it leaves the commit green too.
+#[test]
+fn a_failed_publisher_does_not_turn_the_commit_red() {
+    let mut jobs = skipped_push_jobs();
+    let publisher = jobs.iter_mut().find(|job| job.name == PUBLISHER).unwrap();
+    publisher.conclusion = Some("failure".into());
+    assert_eq!(state(jobs), State::Green);
 }
 
 /// The skips count only under a green gate, and a job that is not listed is still missing.

@@ -123,16 +123,6 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
         }
         super::command::append("GITHUB_ENV", "CI_REUSED_FULL=true\n")?;
     }
-    let proof = needs["select"]["outputs"]["evidence"]
-        .as_str()
-        .unwrap_or_default();
-    if args.get("event") == "push" && proof.starts_with(super::evidence::MERGE_GROUP) {
-        let line = format!("ci-gate: every suite is skipped; this commit passed in {proof}");
-        println!("{line}");
-        if env::var_os("GITHUB_STEP_SUMMARY").is_some_and(|path| !path.is_empty()) {
-            super::command::append("GITHUB_STEP_SUMMARY", &format!("{line}\n"))?;
-        }
-    }
     println!("ci-gate: ok");
     Ok(())
 }

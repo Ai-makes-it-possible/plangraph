@@ -99,18 +99,17 @@ jobs:
             printf 'base=%s\nhead=%s\n' "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
             printf 'Docs-only changes at %s against %s\n' "$HEAD_SHA" "$BASE_SHA"
           fi
-      - uses: ./.github/actions/setup-rust
-        if: steps.docs-only.outputs.head == ''
-        with: &ci-policy-toolchain
-          configure-cache: 'false'
+      # No step of the candidate checkout runs before the base binary is built and handed over (D-7478):
+      # this step reads the base commit's objects only, and rustup takes the pin of the base export.
       - id: base-policy
         name: Build the base CI policy
         if: steps.docs-only.outputs.head == ''
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           GH_TOKEN: ${{ github.token }}
-          # The head build of "Select test suites" uses this folder, so dependencies compile once (D-7478).
-          SHARED_TARGET_DIR: ${{ github.workspace }}/rust/target
+          # Outside the checkout, whose files a candidate chooses. The head build of "Select test suites" uses
+          # this folder too, so dependencies compile once.
+          SHARED_TARGET_DIR: ${{ runner.temp }}/ci-shared-target
         run: &base-ci-policy |
           set -euo pipefail
           if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:rust/plangraph-cli/src/ci_select/mod.rs"; then
@@ -140,7 +139,7 @@ jobs:
                   cp "$binary" "$policy/plangraph"
                   binary="$policy/plangraph"
                   # Cargo compares mtimes: without this the head build takes the base's workspace crates as fresh.
-                  git ls-files -z | xargs -0 -r touch -c --
+                  git ls-files -z | xargs -0 -r touch -c -h --
                 fi
                 echo "CI_BASE_POLICY=$binary" >> "$GITHUB_ENV"
               fi
@@ -178,6 +177,10 @@ jobs:
             echo "::notice title=Queue runner placement::Rust replay uses the hosted runner because the protected placement policy is unavailable"
           fi
           printf 'label=%s\n' "$label" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-rust
+        if: steps.docs-only.outputs.head == ''
+        with: &ci-policy-toolchain
+          configure-cache: 'false'
       # A push to main of a commit the land App authorized after its full run passed (landing mode tested-ff)
       # runs only the fast jobs; the record is the commit's statuses (plangraph ci select).
       # Without the repository variable LAND_CREATOR_ID nothing is trusted and the affected selection runs.
@@ -187,6 +190,7 @@ jobs:
         if: steps.docs-only.outputs.head == ''
         env:
           GH_TOKEN: ${{ github.token }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/ci-shared-target
           LAND_CREATOR_ID: ${{ vars.LAND_CREATOR_ID }}
           # Numeric GitHub user ID of the repository's trusted dispatch producer.
           CI_FULL_DISPATCH_ACTOR_ID: ${{ vars.CI_FULL_DISPATCH_ACTOR_ID }}
@@ -305,21 +309,21 @@ jobs:
           retention-days: 1
 
   # D-7478: a push to main publishes this commit's policy binary; a later run whose comparison base is this
-  # commit fetches it instead of compiling. On every other event the job does nothing.
+  # commit fetches it instead of compiling. No job waits for it, and its failure leaves the run green: the
+  # consumer compiles.
   base-policy:
     name: 'Publish the CI policy binary'
-    if: *run-suites
+    needs: select
+    if: ${{ !cancelled() && needs.select.result != 'skipped' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        if: &publish-policy github.event_name == 'push' && github.ref == 'refs/heads/main'
         with: {persist-credentials: false}
       - uses: ./.github/actions/setup-rust
-        if: *publish-policy
         with: *ci-policy-toolchain
       - name: Build the CI policy binary of this commit
-        if: *publish-policy
         run: |
           set -euo pipefail
           # Built from an exported copy, as a compiled base policy is: no consumer has this source path.
@@ -333,13 +337,15 @@ jobs:
           tar -cf "$out/plangraph.tar" -C "$source/rust/target/debug" plangraph
           (cd "$out" && sha256sum plangraph.tar > plangraph.tar.sha256)
       - uses: actions/upload-artifact@v4
-        if: *publish-policy
         with:
           name: ci-policy-main
           path: ${{ runner.temp }}/ci-policy-main
           if-no-files-found: error
           overwrite: true
           retention-days: 14
+      - name: Note the unpublished policy binary
+        if: failure()
+        run: echo '::notice title=CI policy binary::not published for this commit; runs on this base compile it'
 
   # D-1751: public-pattern scrub over the whole tree. No --words and no private rules:
   # the private word list never enters CI; output is path:line:rule only.
@@ -1905,7 +1911,7 @@ jobs:
   ci-gate:
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.result != 'success' && needs.select.outputs.base == '' && 'ci-dispatch-refused' || 'ci-gate' }}
     runs-on: ubuntu-24.04
-    needs: [select, base-policy, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
+    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
     if: ${{ always() }}
     permissions:
       actions: read
@@ -1918,9 +1924,7 @@ jobs:
       - uses: actions/checkout@v4
         if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
         with: {fetch-depth: 0, persist-credentials: false}
-      - uses: ./.github/actions/setup-rust
-        if: *run-suites
-        with: *ci-policy-toolchain
+      # As in select: the verdict's binary is in place before any step of the candidate checkout.
       - name: Build the base CI policy
         if: *run-suites
         env:
@@ -2059,6 +2063,17 @@ jobs:
           fi
           git show "$BASE:tools/ci_commit_gate.py" > "$RUNNER_TEMP/ci_commit_gate_base.py"
           python3 "$RUNNER_TEMP/ci_commit_gate_base.py" check --base "$BASE" --head "$HEAD" --exempt tools/ci_commit_exempt.txt
+      # A plain workflow line, so the first push that skips the suites says why before its base binary can.
+      - name: Name the merge-group run this push relies on
+        if: ${{ github.event_name == 'push' && startsWith(needs.select.outputs.evidence, 'merge-group run ') }}
+        env:
+          EVIDENCE: ${{ needs.select.outputs.evidence }}
+        run: |
+          echo "ci-gate: every suite is skipped; this commit passed in $EVIDENCE" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The verdict above is given; from here the candidate's toolchain setup may run.
+      - uses: ./.github/actions/setup-rust
+        if: *run-suites
+        with: *ci-policy-toolchain
       # The trusted verifier of a computed GO (land-train go-verify): it refuses evidence with a skipped or
       # missing job, a moved head, a stale base or an operator-class path without a grant. The collector
       # writes the evidence file of the train pull request to GO_EVIDENCE; without one there is no GO to

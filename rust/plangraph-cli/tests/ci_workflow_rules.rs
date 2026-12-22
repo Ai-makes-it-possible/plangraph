@@ -11,6 +11,9 @@ use std::process::Command;
 #[path = "ci_workflow_rules/base_policy.rs"]
 mod base_policy;
 #[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/bindings.rs"]
+mod bindings;
+#[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;
 #[path = "ci_workflow_rules/pull_request.rs"]
@@ -154,7 +157,10 @@ fn every_job_is_in_the_needs_of_ci_gate_except_the_optional_one() {
     let gate = needs(&wf, "ci-gate");
     for id in jobs(&wf).keys() {
         // The README container job needs Docker Hub and PyPI: no landing requirement (OPTIONAL_JOBS).
-        if id != "ci-gate" && id != "readme-clean" {
+        // The policy publisher only saves later runs a build, so the gate never waits for it (D-7478).
+        if id == "base-policy" {
+            assert!(!gate.contains(id), "ci-gate must not wait for {id}");
+        } else if id != "ci-gate" && id != "readme-clean" {
             assert!(gate.contains(id), "{id} is not in the needs of ci-gate");
         }
     }

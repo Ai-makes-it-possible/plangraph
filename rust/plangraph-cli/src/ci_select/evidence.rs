@@ -50,9 +50,6 @@ pub(super) fn landing(statuses: &[Value], tree: &str, creator_id: u64) -> Option
         .then(|| format!("{} attempt {}", &auth[1], &auth[2]))
 }
 
-/// Prefix of the evidence naming the merge-group run that already tested a pushed commit.
-pub(super) const MERGE_GROUP: &str = "merge-group run ";
-
 /// The newest merge-group run of this workflow for the commit, when it completed successfully.
 /// The queue moves main to the commit it tested, so the head SHA identifies it.
 pub(super) fn merge_group(runs: &Value, head: &str, repository: u64) -> Option<String> {
@@ -74,7 +71,7 @@ pub(super) fn merge_group(runs: &Value, head: &str, repository: u64) -> Option<S
         return None;
     }
     Some(format!(
-        "{MERGE_GROUP}{} attempt {}",
+        "merge-group run {} attempt {}",
         newest["id"].as_u64()?,
         newest["run_attempt"].as_u64()?
     ))

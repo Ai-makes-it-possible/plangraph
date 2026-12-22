@@ -1,4 +1,5 @@
 //! Replay docs-only selection and the base-pinned verdict against real Git commits.
+use super::bindings::git;
 use super::{json, step_named, workflow};
 use pg_worker_core::executable_test_support::write_executable;
 use std::path::Path;
@@ -23,16 +24,6 @@ fn dispatch_selection(root: &Path, head: &str) -> std::process::Output {
         ])
         .output()
         .unwrap()
-}
-
-/// Build Git parents for a dispatch fixture and return the requested command's stdout.
-fn git(root: &Path, args: &[&str]) -> String {
-    let out = pg_worker_core::git_test_support::command(root)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
 /// Resolve from the dispatched merge, even after the main ref advances.

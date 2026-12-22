@@ -16,6 +16,9 @@ there is none they can trust (D-7478).
    (kept 14 days). A run qualifies only when its repository and head repository are this one, its
    workflow path is `.github/workflows/tests.yml`, its event is `push`, its branch is `main`, its
    head is the base SHA and the publisher job succeeded. The rest of the run may still be going.
+   The publisher is scheduled only for a push to `main`, never for a pull request or a merge group.
+   `ci-gate` does not depend on it. When it fails it prints a notice, the run stays green and later
+   runs on that commit compile. It starts after `select`.
 3. **Build.** Any refusal, a missing artifact or a wrong or missing digest prints a warning and
    compiles the base as before. The policy is never skipped.
 
@@ -30,16 +33,31 @@ empty directory, and runs it before any Cargo build. It uses only the standard l
 after it has merged. A base without the file compiles as before, so the first pull request with
 this route, and every run against an older base, gain nothing.
 
+## Before any candidate step
+
+In `select` and in `ci-gate` no step of the candidate checkout (an action under `./.github/actions`)
+runs before the base binary is in place. The step reads the base commit's Git objects into fresh
+folders under the runner's temporary folder, and rustup installs the toolchain that the base
+export's `rust-toolchain.toml` names. `select` records the digest and uploads the archive in the
+same stretch; the candidate's toolchain setup follows. All steps of a job share one runner user,
+so later steps can still write that folder: what they cannot change is the digest output and the
+uploaded artifact, and `ci-gate` gives its verdict before its own candidate setup.
+
 ## One dependency build in select
 
-When `select` compiles the base, it builds into the checkout's `rust/target`, copies the binary out,
-records its digest and uploads it before any head code runs. The head build then reuses the
-compiled dependencies. Cargo judges workspace crates by mtime, and the head checkout is older than
-the base outputs, so the step touches every tracked file first.
+When `select` compiles the base, it builds into `ci-shared-target` in the runner's temporary folder,
+copies the binary out, records its digest and uploads it. The head build uses the same folder and so
+reuses the compiled dependencies. Cargo judges workspace crates by mtime, and the head checkout is
+older than the base outputs, so the step touches every tracked file first.
+
+## A push that skips the suites
+
+A push to `main` of a commit whose merge-group run passed starts no suites. `ci-gate` prints a line
+naming that run after its verdict. The line comes from the workflow itself, so it appears from the
+first such push, whatever the base binary can do.
 
 ## Limits
 
 Push runs on `main` share one concurrency group: a push run waits for the previous one, and a
 waiting run is replaced by a newer push. A base without a finished publisher job is a miss and is
-compiled. The publisher is an optional job of the red-main matrix; `ci-gate` waits for it but its
-result is no coverage requirement.
+compiled. The publisher is an optional job of the red-main matrix.
