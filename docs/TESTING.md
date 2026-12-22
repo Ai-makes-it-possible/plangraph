@@ -501,3 +501,9 @@ tests still qualify. The compatibility selector calls
 Rust fixtures in relocated test archives resolve checkout files using the
 runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
 fixture uses it before searching the Cargo build directory.
+
+## Plan page viewport check
+
+Use `pg-page-check --page FILE [--browser PATH] [--width N --height N]` to check a CDN-rendered plan page with local library files. The command defaults to 1600×1000 and reports one line per fault. Set `PLANGRAPH_BROWSER` or install the Playwright Chromium headless shell to select a browser.
+
+From `rust/`, run `cargo test -p pg-page-check --test browser -- --ignored` to render the generated snapshot and check both 1600×1000 and 390×844.

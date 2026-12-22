@@ -11,11 +11,10 @@
   PlanUI.cardHeights = PlanUI.cardHeights || {};
   PlanUI.freshCanvasSize = PlanUI.freshCanvasSize || function (c) { if (!c) return { w: 0, h: 0 }; if (typeof c.resize === "function") c.resize(); return { w: typeof c.width === "function" ? c.width() : 0, h: typeof c.height === "function" ? c.height() : 0 }; };
   var GraphExt = { call: function (n, a, c) { if (PlanUI.GraphExt && typeof PlanUI.GraphExt.call === "function") return PlanUI.GraphExt.call(n, a, c); return n === "transformElements" ? a : (n === "styles" ? [] : null); } };
-
   var cy = null, currentUI = null, currentVM = null, lastElements = null, lastStackedLayout = null;
   var projectSignatures = {}, projectLayouts = {}, syncTimer = null, syncPromise = null, syncResolve = null;
-  var initialViewportDone = false, positionsApplied = false, userTouched = false, applying = false;
-  var lastToggledId = null, lastToggledRenderedPos = null;
+  var initialViewportDone = false, positionsApplied = false;
+  var closing = null, laidOutState = null;
 
   var ctx = {
     get cy() { return cy; }, set cy(v) { cy = v; }, vm: function () { return currentVM; }, ui: function () { return currentUI; },
@@ -31,7 +30,6 @@
     return typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 700px)").matches : (typeof window.innerWidth === "number" ? window.innerWidth <= 700 : false);
   }
 
-  /* §4 Cytoscape Styles ("node.phase-collapsed, node.project-collapsed": { "text-max-width": 10000, label: PlanUI.wrapLabel(t, 272) }) */
   function buildStyles() { return PlanUI.graphStyleRules ? PlanUI.graphStyleRules({ cssVar: cssVar, isPhone: isPhone }) : []; }
 
   /* Engine Missing Banner */
@@ -88,35 +86,45 @@
     });
   }
 
-  /* Semantic Zoom */
   function updateSemanticZoom() { if (PlanUI.updateSemanticZoom) PlanUI.updateSemanticZoom(cy, isPhone()); }
 
-  /* Initial Viewport */
   function setInitialViewport() {
     if (!positionsApplied || !cy || !currentVM) return;
     cy.resize();
     if (cy.width() <= 0 || cy.height() <= 0) return;
-    applying = true;
-    try {
-      PlanUI.GraphViewport.initial(cy, currentVM, currentUI, isPhone(), function (v) { applying = v; });
-    } finally {
-      applying = false;
+    var selected = currentVM.items.get(currentUI.get("sel"));
+    var target = selected && cy.getElementById("p:" + selected.project);
+    if (!target || !target.length) target = cy.nodes(".project-compound").first();
+    if (target.length && lastStackedLayout[target.id()]) {
+      fitOpened(lastStackedLayout[target.id()], 0);
+      PlanUI.GraphViewport.installHook(cy);
+    } else {
+      PlanUI.GraphViewport.initial(cy, currentVM, currentUI, isPhone());
     }
     initialViewportDone = true;
     updateSemanticZoom();
   }
 
-  function refreshInitialViewport() { if (userTouched) return; setInitialViewport(); }
+  /** Retry the initial fit when the graph first becomes visible. */
+  function refreshInitialViewport() { if (!initialViewportDone) setInitialViewport(); }
+
+  /** Fit the final layout box in the area the details sheet leaves visible. */
+  function fitOpened(box, duration) {
+    var viewport = PlanUI.fitGraphBox(cy, box, isPhone() ? PlanUI.sheetInset() : null);
+    cy.stop(true);
+    if (duration) cy.animate(viewport, { duration: duration });
+    else cy.viewport(viewport);
+  }
 
   /* Reactive Re-layout: debounced 60 ms with epoch */
-  function sync(immediate) {
+  function sync(immediate, focus) {
     if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
     if (!syncPromise) syncPromise = new Promise(function (resolve) { syncResolve = resolve; });
-    if (immediate) runSync(); else syncTimer = setTimeout(runSync, 60);
+    if (immediate) runSync(focus); else syncTimer = setTimeout(runSync, 60);
     return syncPromise;
   }
 
-  function runSync() {
+  function runSync(focus) {
     syncTimer = null;
     if (!cy || !currentVM || !currentUI) {
       if (syncResolve) { syncResolve(); syncResolve = null; syncPromise = null; }
@@ -181,31 +189,29 @@
       lastStackedLayout = stacked;
       var reducedMotion = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       var dur = (initialViewportDone && uiState.settings && uiState.settings.animate !== false && !reducedMotion) ? 250 : 0;
+      var opened = PlanUI.openingBox(laidOutState, effectiveUI, stacked);
+      laidOutState = effectiveUI;
+      var moveDuration = opened || closing || focus ? 0 : dur;
       cy.batch(function () {
         cy.nodes().forEach(function (n) {
           if (!n.isParent() && stacked[n.id()]) {
             var l = stacked[n.id()], cx = l.x + (l.width / 2), cyPos = l.y + (l.height / 2);
-            if (dur > 0) n.animate({ position: { x: cx, y: cyPos } }, { duration: dur });
+            n.stop(true);
+            if (moveDuration > 0) n.animate({ position: { x: cx, y: cyPos } }, { duration: moveDuration });
             else n.position({ x: cx, y: cyPos });
           }
         });
       });
       positionsApplied = true;
-      if (lastToggledId && lastToggledRenderedPos) {
-        var node = cy.getElementById("ph:" + lastToggledId);
-        if (!node.length) node = cy.getElementById("phc:" + lastToggledId);
-        if (!node.length) node = cy.getElementById("p:" + lastToggledId);
-        if (!node.length) node = cy.getElementById("pc:" + lastToggledId);
-        if (node.length) {
-          try {
-            var rp = node.renderedPosition();
-            if (rp) cy.panBy({ x: lastToggledRenderedPos.x - rp.x, y: lastToggledRenderedPos.y - rp.y });
-          } catch (e) {}
-        }
-        lastToggledId = null; lastToggledRenderedPos = null;
-      }
       if (!initialViewportDone) setInitialViewport();
-      else updateSemanticZoom();
+      else if (opened && !focus) fitOpened(opened, dur);
+      else if (closing && closing.point && stacked[closing.id]) {
+        cy.stop(true);
+        var stub = cy.getElementById(closing.id).renderedPosition();
+        cy.panBy({ x: closing.point.x - stub.x, y: closing.point.y - stub.y });
+      }
+      closing = null;
+      updateSemanticZoom();
       if (typeof window !== "undefined") {
         window.__planTimings = window.__planTimings || {};
         if (!window.__planTimings.graphFirstPaintMs) {
@@ -239,14 +245,14 @@
     if (targetProj && currentUI) {
       if (typeof currentUI.patch === "function") currentUI.patch({ focusProject: targetProj });
       else if (typeof currentUI.set === "function") currentUI.set("focusProject", targetProj);
-      prep = sync(true);
+      prep = sync(true, true);
     }
     prep.then(function () {
       if (!cy) return;
       selectNode(key);
       var patch = PlanUI.revealPatch(currentVM, currentUI ? currentUI.get() : null, key);
       if (patch && currentUI) currentUI.patch(patch);
-      sync(true).then(function () {
+      sync(true, true).then(function () {
         if (!cy) return;
         var z = Math.max(cy.zoom(), isPhone() ? 0.8 : 0.9);
         var b = PlanUI.fitTarget(lastElements, lastStackedLayout, key);
@@ -254,9 +260,7 @@
         if (isPhone() && (!inset || !inset.bottom)) inset = { top: 0, bottom: 120, left: 0, right: 0 };
         if (b) {
           var v = PlanUI.panZoomFor(b, PlanUI.freshCanvasSize(cy), z, inset);
-          applying = true;
-          cy.animate({ pan: v.pan, zoom: v.zoom }, { duration: 250, complete: function () { applying = false; } });
-          setTimeout(function () { applying = false; }, 300);
+          cy.stop(true).animate({ pan: v.pan, zoom: v.zoom }, { duration: 250 });
         } else {
           var node = cy.getElementById("t:" + key);
           if (!node.length) node = cy.getElementById(key);
@@ -290,16 +294,22 @@
     on("tap", "node.phase-compound, node.phase-collapsed", function (evt) {
       var d = evt.target.data(); if (!d || !d.project || !d.phase || !currentUI || !inHeader(evt)) return;
       var k = d.project + "|" + d.phase, c = new Set(currentUI.get("collapsedPhases") || []);
-      lastToggledId = k; try { var rp = evt.target.renderedPosition(); lastToggledRenderedPos = rp ? { x: rp.x, y: rp.y } : null; } catch (e) {}
-      if (c.has(k)) c.delete(k); else c.add(k);
+      if (c.has(k)) c.delete(k);
+      else { closing = { id: "phc:" + k, point: evt.renderedPosition }; c.add(k); }
       currentUI.set("collapsedPhases", c);
     });
     on("tap", "node.project-compound, node.project-collapsed", function (evt) {
       var d = evt.target.data(); if (!d || !d.project || !currentUI || !inHeader(evt)) return;
       var p = d.project, c = new Set(currentUI.get("collapsedProjects") || []);
-      lastToggledId = p; try { var rp = evt.target.renderedPosition(); lastToggledRenderedPos = rp ? { x: rp.x, y: rp.y } : null; } catch (e) {}
-      if (c.has(p)) c.delete(p); else c.add(p);
-      currentUI.set("collapsedProjects", c);
+      var focus = currentUI.get("focusProject");
+      if (evt.target.hasClass("project-collapsed")) {
+        c.delete(p);
+        currentUI.patch({ collapsedProjects: c, focusProject: isPhone() && focus ? p : focus });
+      } else {
+        closing = { id: "pc:" + p, point: evt.renderedPosition };
+        c.add(p);
+        currentUI.set("collapsedProjects", c);
+      }
     });
     on("dbltap", "node.task-node", function (evt) {
       var k = evt.target.data("key"); if (!k || !currentUI) return;
@@ -308,7 +318,6 @@
       currentUI.set("expanded", exp);
     });
     cy.on("zoom", updateSemanticZoom);
-    cy.on("viewport", function () { if (!applying) userTouched = true; });
     GraphExt.call("bind", null, ctx);
   }
 
@@ -323,20 +332,13 @@
     if (currentUI && currentVM) {
       var extPatch = GraphExt.call("state", null, ctx);
       if (extPatch && typeof extPatch === "object") currentUI.patch(extPatch);
-      else {
-        var cPh = currentUI.get("collapsedPhases"), cPr = currentUI.get("collapsedProjects");
-        if ((!cPh || cPh.size === 0) && (!cPr || cPr.size === 0)) {
-          var ov = PlanUI.overviewState ? PlanUI.overviewState(currentVM, { level: "project" }) : { collapsedPhases: PlanUI.initialCollapsed(currentVM), collapsedProjects: new Set() };
-          currentUI.patch({ collapsedPhases: ov.collapsedPhases, collapsedProjects: ov.collapsedProjects });
-        }
-      }
     }
 
     if (!cy) {
       renderFocusChips(); checkEngineBanner(false);
       cy = global.cytoscape({
         container: container, elements: [], style: buildStyles(),
-        minZoom: 0.35, maxZoom: 2.5, wheelSensitivity: 2,
+        minZoom: 0.02, maxZoom: 2.5, wheelSensitivity: 2,
         userZoomingEnabled: true, userPanningEnabled: true,
         boxSelectionEnabled: false, autoungrabify: true, selectionType: "single"
       });

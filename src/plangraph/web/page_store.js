@@ -90,6 +90,7 @@
     if (!st) return "";
     var p = [];
     try {
+      if (st.graphStateVersion) p.push("gc=2");
       if (st.view === "table") p.push("v=table");
       if (st.sel) p.push("sel=" + hEnc(st.sel));
       if (st.query) p.push("q=" + hEnc(st.query));
@@ -97,7 +98,7 @@
       if (sb.tab && sb.tab !== "needs") p.push("sb=" + hEnc(sb.tab));
       if (sb.open === false) p.push("so=0");
       var cp = hEncList(st.collapsedPhases);
-      if (cp) p.push("cph=" + cp);
+      if (cp || st.graphStateVersion) p.push("cph=" + cp);
       var cr = hEncList(st.collapsedProjects);
       if (cr) p.push("cpr=" + cr);
       var ex = hEncList(st.expanded);
@@ -127,11 +128,12 @@
         if (i < 1) return;
         var k = pair.slice(0, i), raw = pair.slice(i + 1), v = hDec(raw);
         if (k === "v") out.view = v === "table" ? "table" : "graph";
+        else if (k === "gc" && v === "2") out.graphStateVersion = 2;
         else if (k === "sel") { var s1 = hDecS(raw); if (s1) out.sel = s1; }
         else if (k === "q") { var q1 = hDecS(raw); if (q1) out.query = q1; }
         else if (k === "sb") { var t1 = hDecS(raw); if (t1) out.tab = t1; }
         else if (k === "so") out.open = v !== "0";
-        else if (k === "cph") { var a = hDecList(raw); if (a) out.collapsedPhases = a; }
+        else if (k === "cph") { var a = hDecList(raw); if (a || !raw) out.collapsedPhases = a || new Set(); }
         else if (k === "cpr") { var b = hDecList(raw); if (b) out.collapsedProjects = b; }
         else if (k === "ex") { var c = hDecList(raw); if (c) out.expanded = c; }
         else if (k === "fp") { var f1 = hDecS(raw); if (f1) out.focusProject = f1; }

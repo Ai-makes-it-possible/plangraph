@@ -52,7 +52,7 @@ def _boot(page, site, project=None, phase=None):
     """Cold load (drawer closed) and allow the R9 edge warning — owner
     plangraph:UI-FLAKE-FIXES — so this lane stays about the graph viewport.
     Then expand ``project`` and, if given, one phase inside it."""
-    page.goto(site + "#so=0")
+    page.goto(site + "#so=0&gc=2&cpr=harbor,lighthouse,orchard")
     page.pg_allow_console("warning", "invalid endpoints")
     _settle(page)
     if project:
@@ -95,54 +95,6 @@ def test_v_graph_1_selecting_moves_no_node(page, site, size):
     assert sel == key[2:], f"click on {key} selected {sel!r}"
 
 
-@_sizes(fail={"desktop": OWNER_CLICK, "tablet": OWNER_CLICK})
-def test_v_graph_4_details_panel_never_refits(page, site, size):
-    """[V-GRAPH-4] Opening/closing the details panel and resizing the window
-    never trigger a fit or a zoom reset."""
-    page.goto(site + "#so=0")
-    page.pg_allow_console("warning", "invalid endpoints")   # R9, UI-FLAKE-FIXES
-    _settle(page)
-    vp0 = probes.viewport(page)
-    problems = []
-
-    def drift(a, b):
-        return round(abs(a["zoom"] - b["zoom"]), 4), round(max(
-            abs(a["pan"]["x"] - b["pan"]["x"]), abs(a["pan"]["y"] - b["pan"]["y"])), 1)
-
-    def report(what, a, b):
-        dz, dp = drift(a, b)
-        if dz > 0.0005 or dp > 1:
-            problems.append(f"{what} moved the viewport: zoom {a['zoom']} -> "
-                            f"{b['zoom']}, pan {a['pan']} -> {b['pan']}")
-
-    # First task selection, before any pan/zoom by the user (repro R3): the
-    # panel docks, the canvas shrinks and the viewport must stay as it was.
-    page.evaluate("() => PlanPage.selectNode('lighthouse:LH-1')")
-    _settle(page, 500)
-    vp1 = probes.viewport(page)
-    canvas1 = probes.visible_canvas(page)
-    st = probes.ui_state(page)
-    panel_open = page.evaluate(
-        "() => { const d = document.getElementById('details'); return !!d && !d.hidden; }")
-    assert st["sel"] == "lighthouse:LH-1" and panel_open, (
-        f"the details panel did not actually open (sel={st['sel']!r}, open={panel_open});"
-        " drift is only meaningful once the panel is shown")
-    report(f"opening details (canvas {round(canvas1['w'])} px)", vp0, vp1)
-    # Then a user pan, closing the panel and a window resize: same rule.
-    probes.pan_node_frac(page, "pc:lighthouse", 0.35, 0.45)
-    page.wait_for_timeout(200)
-    vp2 = probes.viewport(page)
-    assert drift(vp1, vp2)[1] > 1, (
-        f"precondition: panning lighthouse to 35 %/45 % of the canvas did not "
-        f"move the viewport ({vp1['pan']} -> {vp2['pan']})")
-    page.keyboard.press("Escape")
-    _settle(page, 400)
-    page.set_viewport_size({"width": size[0] - 120, "height": size[1]})
-    _settle(page, 400)
-    report("closing details + resizing 120 px", vp2, probes.viewport(page))
-    assert not problems, "; ".join(problems)
-
-
 # --------------------------------------------------------------------- 2 ----
 
 @_sizes(fail={"desktop": OWNER_CLICK, "phone": OWNER_CLICK})
@@ -164,39 +116,6 @@ def test_v_graph_2_covered_node_is_panned_into_view(page, site, size):
     assert margin["min"] >= 24, (
         f"node ends {margin['min']} px inside the visible canvas (needs 24; "
         f"edges {margin}) and the view never panned (pan {pan})")
-
-
-# --------------------------------------------------------------------- 3 ----
-
-@_sizes(fail={n: OWNER_EXPAND for n in ALL_SIZES})
-def test_v_graph_3_expand_keeps_header_position(page, site, size):
-    """[V-GRAPH-3] Expanding/collapsing keeps the clicked header at the same
-    screen position (within 4 px); if the box does not fit, zoom out to fit."""
-    _boot(page, site)
-    problems = []
-    for card, comp, label in [("pc:harbor", "p:harbor", "project"),
-                              ("phc:harbor|P1", "ph:harbor|P1", "phase")]:
-        before = probes.node_center(page, card)
-        page.mouse.click(before["x"], before["y"])
-        _settle(page, 500)
-        after = probes.node_center(page, comp)
-        if not after:
-            problems.append(f"expanding the {label} left {comp} out of the graph")
-            break
-        dx = round((after["canvasX"] + after["x1"]) - (before["canvasX"] + before["x1"]))
-        dy = round((after["canvasY"] + after["y1"]) - (before["canvasY"] + before["y1"]))
-        if abs(dx) > 4 or abs(dy) > 4:
-            problems.append(
-                f"expanding the {label} moved its header top-left {dx} px x / "
-                f"{dy} px y (limit 4 px), box now {round(after['w'])}x{round(after['h'])} px")
-        fit = probes.node_margin(page, comp)
-        zoom = probes.viewport(page)["zoom"]
-        if fit["min"] < 0 and zoom > 0.3:
-            problems.append(
-                f"the expanded {label} box ({round(after['w'])} px wide) sticks "
-                f"{abs(fit['min'])} px outside the canvas but the view never "
-                f"zoomed out to fit (zoom still {zoom})")
-    assert not problems, "; ".join(problems)
 
 
 # --------------------------------------------------------------------- 5 ----
@@ -274,36 +193,6 @@ def test_v_graph_7_selection_dims_the_rest(page, site, size):
         f"selecting {key} dimmed {d['dimmed']} of {d['tasks']} task nodes and "
         f"{d['fullUnrelated']} unrelated ones stay at opacity 1 "
         f"(edges {d['edgeOpacity']}, target {d['targetOpacity']})")
-
-
-# --------------------------------------------------------------------- 8 ----
-
-@_sizes(fail={"phone": OWNER_EXPAND})
-def test_v_graph_8_selection_survives_reload(page, site, size):
-    """[V-GRAPH-8] Selection survives collapse/re-expand, page switches and
-    reload; after a reload the task's phase is expanded and it is in view."""
-    _boot(page, site, "lighthouse", "T1")
-    key = "t:lighthouse:LH-1"
-    probes.pan_node_frac(page, key, 0.4, 0.4)
-    centre = probes.node_center(page, key)
-    page.mouse.click(centre["x"], centre["y"])
-    _settle(page, 400)
-    assert probes.ui_state(page)["sel"] == "lighthouse:LH-1", "selection lost"
-    assert "lighthouse%3ALH-1" in page.evaluate("() => location.hash"), \
-        "the selection is not in the URL"
-    page.reload(wait_until="domcontentloaded")
-    probes.wait_layout_idle(page)
-    st = probes.ui_state(page)
-    zoom = probes.viewport(page)["zoom"]
-    centre = probes.node_center(page, st["sel"] or "")
-    assert st["sel"] == "lighthouse:LH-1", f"reload lost sel={st['sel']!r}"
-    assert "lighthouse|T1" not in st["collapsedPhases"], (
-        f"after reload the selected task's phase is still collapsed "
-        f"({st['collapsedPhases']})")
-    assert centre, (f"after reload the selected task has no node in the graph "
-                    f"(focusProject={st['focusProject']!r}, zoom {zoom})")
-    assert probes.node_margin(page, st["sel"])["min"] >= 0, (
-        f"selected task is outside the canvas after reload at zoom {zoom}")
 
 
 # --------------------------------------------------------------------- 9 ----

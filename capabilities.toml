@@ -411,3 +411,6 @@ documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
 
 ["plangraph runner select-pool"]
 documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
+
+["pg-page-check --page"]
+documentation = "docs/TESTING.md#plan-page-viewport-check"

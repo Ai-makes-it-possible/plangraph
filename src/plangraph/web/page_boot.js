@@ -291,8 +291,7 @@
     if (h.view) patch.view = h.view;
     if (h.sel) { patch.sel = h.sel; PP.state.selected = h.sel; }
     if (h.query) patch.query = h.query;
-    if (h.collapsedPhases) patch.collapsedPhases = h.collapsedPhases;
-    if (h.collapsedProjects) patch.collapsedProjects = h.collapsedProjects;
+    Object.assign(patch, PlanUI.startingClusters(vm, h), { graphStateVersion: 2 });
     if (h.expanded) patch.expanded = h.expanded;
     if (h.focusProject) patch.focusProject = h.focusProject;
     if (h.filters) patch.filters = h.filters;
