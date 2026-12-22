@@ -1,0 +1,1 @@
+- **WEB-NEXT-PROJECT-LIST:** The new interface lists projects with open, running, done, priority and share done; the start order and paused projects come from `groups.json`, the own order (button, drag, keyboard) is kept in the browser, and finished projects stand behind one switch.
