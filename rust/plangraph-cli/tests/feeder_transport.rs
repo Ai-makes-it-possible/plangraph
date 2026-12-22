@@ -4,8 +4,10 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[cfg(unix)]
 #[path = "feeder_transport/backoff.rs"]
 mod feeder_backoff;
+#[cfg(unix)]
 #[allow(dead_code)]
 mod feeder_safety_support;
 

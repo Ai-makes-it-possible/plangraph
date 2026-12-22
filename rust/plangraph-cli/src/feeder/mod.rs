@@ -365,7 +365,15 @@ pub fn spawn(card: &Value, brief: &str, claim: &mut impl Launch) -> Result<Value
         .ok_or_else(|| SpawnError::Start("card missing item_key".into()))?;
     let epoch = claim.claim(key).map_err(SpawnError::Claim)?;
     let claims = BTreeMap::from([(key.to_owned(), epoch)]);
-    match claim.start_with_ownership(card, brief, &claims) {
+    let started = match claim.reserve(&claims) {
+        Ok(held) if held.is_empty() => claim.start_with_ownership(card, brief, &claims),
+        Ok(held) => Err((
+            format!("start budget refused: {}", held[0]["reason"]),
+            false,
+        )),
+        Err(error) => Err((format!("start budget unavailable: {error}"), false)),
+    };
+    match started {
         Ok(run) => Ok(run),
         Err((e, true)) => Err(SpawnError::Start(format!(
             "spawn outcome uncertain; claims retained: {e}"

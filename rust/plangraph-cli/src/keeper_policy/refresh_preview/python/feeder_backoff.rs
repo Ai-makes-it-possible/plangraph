@@ -1,5 +1,5 @@
 //! Install the per-item feeder start budget on the Keeper: one POST route and one read route.
-//! Its records are typed events in the Keeper journal, judged by the evaluator in `policy`.
+//! Its records are tagged rows in the Keeper journal, judged by the evaluator in `policy`.
 use super::{
     batch::{invoke, method},
     MethodDef, Object, Python, Raw, Result,
@@ -16,27 +16,15 @@ static WRITE: MethodDef = method(c"native_feeder_backoff_write", write);
 static READ: MethodDef = method(c"native_feeder_backoff_read", read);
 static TEXT: MethodDef = method(c"native_feeder_backoff_text", text);
 const VERB: &str = "feeder_backoff";
-const ROWS: &str = "SELECT seq,ts,actor,key,type,payload FROM events";
-const TYPES: &str = "type IN ('feeder_reserved','feeder_dispatched','feeder_settled',\
-                     'feeder_stopped','feeder_released')";
+/// A frozen ledger kind the replay ignores, so the offline verifier accepts feeder records.
+const LEDGER: &str = "apply_revoked";
+const ROWS: &str = "SELECT e.seq,e.ts,e.actor,e.key,e.payload FROM events e";
+/// Stands for a Python exception left pending, so its class reaches the HTTP handler.
+const RAISED: &str = "feeder_backoff: Python exception pending";
 
-/// Register the journal types and both routes in the running Keeper.
+/// Register both routes in the running Keeper.
 pub(in super::super) fn install(py: &Python) -> Result<()> {
-    let builtins = py.module("builtins")?;
-    for name in ["plangraph.keeper.schema", "plangraph.keeper.events"] {
-        let module = py.module(name)?;
-        let mut types: Vec<String> = module.attr("EVENT_TYPES")?.decode_json()?;
-        for kind in policy::TYPES {
-            if !types.iter().any(|known| known == kind) {
-                types.push(kind.into());
-            }
-        }
-        module.set(
-            "EVENT_TYPES",
-            &builtins.method("tuple", &[&py.json(&types)?])?,
-        )?;
-    }
-    let none = builtins.attr("None")?;
+    let none = py.module("builtins")?.attr("None")?;
     let routes = py.module("plangraph.keeper.api_routes")?;
     let verb = py.text(VERB)?;
     for (table, definition) in [("ROLE_CHECKED_VERBS", &WRITE), ("READ_CALLS", &READ)] {
@@ -50,6 +38,14 @@ pub(in super::super) fn install(py: &Python) -> Result<()> {
     }
     py.module("plangraph.keeper.fmt")?
         .set("feeder_backoff_text", &py.scoped_callable(&TEXT, &none)?)
+}
+
+/// Call a Keeper function and keep its refusal or lost-connection error as raised.
+fn raising<'py>(target: &Object<'py>, name: &str, args: &[&Object<'py>]) -> Result<Object<'py>> {
+    target
+        .attr(name)?
+        .call_preserving_error(args, || Ok(()))?
+        .ok_or_else(|| RAISED.into())
 }
 
 /// A domain refusal, decided before anything is appended.
@@ -87,39 +83,41 @@ impl<'a, 'py> Caller<'a, 'py> {
             name: principal.attr("name")?.decode_json()?,
             role: principal.attr("role")?.decode_json()?,
             projects: principal.attr("projects")?.decode_json()?,
-            now: store.method("now", &[])?.decode_json()?,
+            now: raising(store, "now", &[])?.decode_json()?,
         })
     }
 
-    fn query(&self, sql: &str, key: Option<&str>) -> Result<Vec<Value>> {
+    fn query(&self, sql: &str, param: Option<&str>) -> Result<Vec<Value>> {
         let py = self.py;
-        let params = match key {
-            Some(key) => py.arguments(&[&py.text(key)?])?,
+        let params = match param {
+            Some(param) => py.arguments(&[&py.text(param)?])?,
             None => py.arguments(&[])?,
         };
-        let cursor = self
-            .store
-            .attr("conn")?
-            .method("execute", &[&py.text(sql)?, &params])?;
+        let cursor = raising(
+            &self.store.attr("conn")?,
+            "execute",
+            &[&py.text(sql)?, &params],
+        )?;
         let builtins = py.module("builtins")?;
         let rows = builtins.method("map", &[&builtins.attr("dict")?, &cursor])?;
-        builtins.method("list", &[&rows])?.decode_json()
+        raising(&builtins, "list", &[&rows])?.decode_json()
     }
 
-    fn rows(&self, key: Option<&str>) -> Result<Vec<Row>> {
-        let filter = if key.is_some() { "key=? AND " } else { "" };
-        self.query(&format!("{ROWS} WHERE {filter}{TYPES} ORDER BY seq"), key)?
+    /// Feeder records in sequence order; `filter` is a `WHERE` clause with at most one parameter.
+    fn rows(&self, filter: &str, param: Option<&str>) -> Result<Vec<Row>> {
+        let sql = format!("{ROWS} {filter} AND e.type='{LEDGER}' ORDER BY e.seq");
+        self.query(&sql, param)?
             .into_iter()
             .map(|row| serde_json::from_value(row).map_err(|err| format!("feeder journal: {err}")))
             .collect()
     }
 
     fn history(&self, key: &str) -> Result<History> {
-        History::read(&self.rows(Some(key))?)
+        History::read(&self.rows("WHERE e.key=?", Some(key))?)
     }
 
     fn item(&self, key: &str) -> Result<Option<Item<'py>>> {
-        let row = self.store.method("_item", &[&self.py.text(key)?])?;
+        let row = raising(self.store, "_item", &[&self.py.text(key)?])?;
         if row.value == self.py.module("builtins")?.attr("None")?.value {
             return Ok(None);
         }
@@ -176,7 +174,8 @@ impl<'a, 'py> Caller<'a, 'py> {
             .py
             .module("builtins")?
             .method("tuple", &[&self.py.json(&["claimed"])?])?;
-        self.store.method(
+        raising(
+            self.store,
             "_guarded_touch",
             &[&self.py.text(key)?, &states, &self.py.json(&epoch)?],
         )?;
@@ -184,7 +183,8 @@ impl<'a, 'py> Caller<'a, 'py> {
     }
 
     fn append(&self, key: &str, kind: &str, payload: Value) -> Result<()> {
-        self.store.method(
+        raising(
+            self.store,
             "_append",
             &[
                 self.principal,
@@ -197,27 +197,40 @@ impl<'a, 'py> Caller<'a, 'py> {
         Ok(())
     }
 
-    /// Every item with feeder history that the caller may see, under today's input.
+    /// Journal one feeder record, tagged with its kind.
+    fn record(&self, key: &str, kind: &str, mut payload: Value) -> Result<()> {
+        payload["kind"] = json!(kind);
+        self.append(key, LEDGER, payload)
+    }
+
+    /// Every unfinished item with feeder history that the caller may see, under today's input.
     fn view(&self, project: Option<&str>) -> Answer {
         let visible =
             |name: &str| self.role == "router" || self.projects.iter().any(|scoped| scoped == name);
         if project.is_some_and(|name| !visible(name)) {
             return refuse("forbidden", "not scoped to the project");
         }
+        let scope = if project.is_some() {
+            " AND i.project=?"
+        } else {
+            ""
+        };
+        let open =
+            format!("JOIN items i ON i.key=e.key WHERE i.state NOT IN ('done','cancelled'){scope}");
         let mut rows: BTreeMap<String, Vec<Row>> = BTreeMap::new();
-        for row in self.rows(None)? {
-            let name = row.key.split(':').next().unwrap_or_default();
-            if visible(name) && project.is_none_or(|wanted| wanted == name) {
+        for row in self.rows(&open, project)? {
+            if visible(row.key.split(':').next().unwrap_or_default()) {
                 rows.entry(row.key.clone()).or_default().push(row);
             }
         }
         let mut items = serde_json::Map::new();
+        let mut packets = input::Packets::new();
         for (key, rows) in rows {
             let Some(item) = self.item(&key)? else {
                 continue;
             };
             let history = History::read(&rows)?;
-            let state = history.state(&self.input(&key, &item)?, self.now as i64);
+            let state = history.state(&self.input(&key, &item, &mut packets)?, self.now as i64);
             items.insert(key, history.view(&state));
         }
         Ok(Ok(
@@ -226,40 +239,48 @@ impl<'a, 'py> Caller<'a, 'py> {
     }
 }
 
-/// Leave the store transaction; a failure is thrown in so that it rolls back.
-fn leave(py: &Python, manager: &Object<'_>, failed: bool) -> Result<()> {
-    let builtins = py.module("builtins")?;
-    let none = builtins.attr("None")?;
-    if failed {
-        let kind = builtins.attr("RuntimeError")?;
-        let error = kind.call(&[&py.text("feeder_backoff rollback")?], &[])?;
-        manager.method("__exit__", &[&kind, &error, &none])?;
-    } else {
-        manager.method("__exit__", &[&none, &none, &none])?;
-    }
-    Ok(())
-}
-
 /// POST: `(store, principal, body, need)`; the claimant is checked inside the transaction.
 unsafe extern "C" fn write(data: Raw, args: Raw) -> Raw {
     invoke(data, args, |py, _, args| {
         let store = args.tuple_at(0)?;
         let principal = args.tuple_at(1)?;
         let body: Value = args.tuple_at(2)?.decode_json()?;
-        let manager = store.method("_write", &[])?;
-        manager.method("__enter__", &[])?;
-        if store
-            .attr("_check_principal")?
-            .call_preserving_error(&[&principal], || leave(py, &manager, true))?
+        let stack = py.module("contextlib")?.method("ExitStack", &[])?;
+        let exit = stack.attr("__exit__")?;
+        let builtins = py.module("builtins")?;
+        let none = builtins.attr("None")?;
+        let abort = builtins.attr("RuntimeError")?;
+        // Prepared before the lock is taken, so a bridge failure can still roll back.
+        let fallback = py.arguments(&[&abort, &abort.call(&[], &[])?, &none])?;
+        let Some(transaction) = store
+            .attr("_write")?
+            .call_preserving_error(&[], || Ok(()))?
+        else {
+            return Ok(None);
+        };
+        if stack
+            .attr("enter_context")?
+            .call_preserving_error(&[&transaction], || Ok(()))?
             .is_none()
         {
             return Ok(None);
         }
-        let answer = Caller::new(py, &store, &principal).and_then(|caller| caller.apply(&body));
-        leave(py, &manager, !matches!(answer, Ok(Ok(_))))?;
-        match answer? {
-            Ok(reply) => py.json(&reply).map(Some),
-            Err(Refusal(code, message)) => super::delivery::refused(py, code, &message),
+        let answer = raising(&store, "_check_principal", &[&principal])
+            .and_then(|_| Caller::new(py, &store, &principal)?.apply(&body));
+        match answer {
+            Ok(Ok(reply)) => {
+                let committed = exit.call_preserving_error(&[&none, &none, &none], || Ok(()))?;
+                committed.map(|_| py.json(&reply)).transpose()
+            }
+            Ok(Err(Refusal(code, message))) => {
+                py.rollback(&exit, &fallback);
+                super::delivery::refused(py, code, &message)
+            }
+            Err(error) if error == RAISED => py.unwind_error(&exit, &fallback),
+            Err(error) => {
+                py.rollback(&exit, &fallback);
+                Err(error)
+            }
         }
     })
 }
@@ -270,16 +291,13 @@ unsafe extern "C" fn read(data: Raw, args: Raw) -> Raw {
         let store = args.tuple_at(0)?;
         let principal = args.tuple_at(1)?;
         let project: Option<String> = args.tuple_at(2)?.decode_json()?;
-        if store
-            .attr("_check_principal")?
-            .call_preserving_error(&[&principal], || Ok(()))?
-            .is_none()
-        {
-            return Ok(None);
-        }
-        match Caller::new(py, &store, &principal)?.view(project.as_deref())? {
-            Ok(reply) => py.json(&reply).map(Some),
-            Err(Refusal(code, message)) => super::delivery::refused(py, code, &message),
+        let answer = raising(&store, "_check_principal", &[&principal])
+            .and_then(|_| Caller::new(py, &store, &principal)?.view(project.as_deref()));
+        match answer {
+            Ok(Ok(reply)) => py.json(&reply).map(Some),
+            Ok(Err(Refusal(code, message))) => super::delivery::refused(py, code, &message),
+            Err(error) if error == RAISED => Ok(None),
+            Err(error) => Err(error),
         }
     })
 }

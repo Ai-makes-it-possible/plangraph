@@ -231,6 +231,20 @@ impl<'py> Journal<'py> {
         .unwrap()
     }
 
+    /// Ask for the dispatch grant of exactly these members.
+    fn dispatch(
+        &self,
+        who: &str,
+        attempt: &str,
+        members: &[(&str, u64)],
+    ) -> std::result::Result<Value, String> {
+        self.post(
+            who,
+            json!({"op":"dispatch","attempt":attempt,"status":"status",
+                   "members":members_json(members)}),
+        )
+    }
+
     fn settle(&self, who: &str, attempt: &str, key: &str, outcome: &str) -> Value {
         self.post(
             who,
@@ -245,14 +259,22 @@ impl<'py> Journal<'py> {
         let epoch = self.claim(key, who);
         let reserved = self.reserve(who, attempt, &[(key, epoch)]);
         assert_eq!(reserved["granted"], true, "{attempt}: {reserved}");
+        if outcome == "success" {
+            assert_eq!(self.dispatch(who, attempt, &[(key, epoch)]).unwrap()["dispatch"], true);
+        }
         let settled = self.settle(who, attempt, key, outcome);
         self.release_claim(key);
         settled
     }
 
+    /// Journal rows of one event type, or of one feeder record kind.
     fn count(&self, kind: &str) -> usize {
-        self.sql("SELECT seq FROM events WHERE type=?", &[json!(kind)])
-            .len()
+        let tag = format!("%\"{kind}\"%");
+        self.sql(
+            "SELECT seq FROM events WHERE type=? OR (type='apply_revoked' AND payload LIKE ?)",
+            &[json!(kind), json!(tag)],
+        )
+        .len()
     }
 
     fn view(&self, key: &str) -> Value {

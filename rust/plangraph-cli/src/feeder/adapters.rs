@@ -1,4 +1,6 @@
-use super::deadline::{deadlines, release_until, request_limit, source_deadline, DEADLINE};
+use super::deadline::{
+    deadlines, release_until, request_limit, source_deadline, Deadlines, DEADLINE,
+};
 use super::{backoff, receipts, *};
 use pg_worker_core::host_command::capture_until;
 use std::fs::{self, OpenOptions};
@@ -230,6 +232,12 @@ pub(super) struct Adapters<'a, T> {
     pub host: String,
 }
 
+/// One cleanup share for settlement, so the claim releases that follow keep their time.
+fn settle_deadline(claims: usize) -> Instant {
+    let share = |d: Deadlines| release_until(d.hard, Instant::now(), claims as u32 + 1);
+    deadlines().map_or_else(batch_call_deadline, share)
+}
+
 /// Bound an in-flight keeper call independently of the cutoff for starting batches.
 fn batch_call_deadline() -> Instant {
     let cap = Instant::now() + Duration::from_secs(KEEPER_CALL_SECONDS.into());
@@ -294,7 +302,7 @@ impl<T: Transport> Launch for Adapters<'_, T> {
     }
     fn abandon(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
         let failed = ("failure", backoff::redacted(reason));
-        let end = Some(batch_call_deadline());
+        let end = Some(settle_deadline(claims.len()));
         backoff::abandon(&self.keeper, &self.state, claims, failed, end);
     }
     /// Reserve a review directory and its status file exclusively for one launch.
@@ -395,15 +403,31 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         claims: &BTreeMap<String, u64>,
     ) -> Result<Value, (String, bool)> {
         // The reserved status file is given back only while no writer can have started: when
-        // the spawner never ran. Once it ran, a lost or malformed receipt does not prove that
-        // no writer started, and a freed name could be reserved again while that writer appends.
+        // the spawner never ran here or under an earlier grant. Once it ran, a lost or malformed
+        // receipt does not prove that no writer started, and a freed name could be reserved
+        // again while that writer appends.
         let mut spawner_ran = false;
         // A reserved start needs its single dispatch grant before the subprocess may run.
         let status = card["writer_status_path"].as_str().unwrap_or_default();
-        let end = Some(batch_call_deadline());
-        let result = backoff::dispatch(&self.keeper, &self.state, claims, status, end)
-            .map_err(io::Error::other)
-            .and_then(|()| self.launch(card, brief, claims, &mut spawner_ran));
+        // The grant must arrive while a launch is still allowed.
+        let cutoff = deadlines().map(|d| d.launch);
+        let end = cutoff.map_or_else(batch_call_deadline, |at| batch_call_deadline().min(at));
+        let result = backoff::dispatch(
+            &self.keeper,
+            &self.state,
+            claims,
+            status,
+            Some(end),
+            &mut spawner_ran,
+        )
+        .map_err(|error| {
+            if cutoff.is_some_and(|at| Instant::now() >= at) {
+                io::ErrorKind::TimedOut.into()
+            } else {
+                io::Error::other(error)
+            }
+        })
+        .and_then(|()| self.launch(card, brief, claims, &mut spawner_ran));
         if result.is_err() && !spawner_ran {
             if let Some(path) = card["writer_status_path"].as_str() {
                 let _ = fs::remove_file(path);
@@ -419,7 +443,7 @@ impl<T: Transport> Launch for Adapters<'_, T> {
                 // Only a proven end settles the reservation; anything else stays unresolved.
                 if refused || !spawner_ran {
                     let outcome = receipts::outcome(&error);
-                    let end = Some(batch_call_deadline());
+                    let end = Some(settle_deadline(claims.len()));
                     backoff::abandon(&self.keeper, &self.state, claims, outcome, end);
                 }
                 Err((command_error(error), spawner_ran && !refused))

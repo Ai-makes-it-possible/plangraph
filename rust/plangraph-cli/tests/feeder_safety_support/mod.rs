@@ -116,22 +116,49 @@ case "$verb" in
             else printf '{"limits":{},"items":{}}'; fi
         else
             printf '%s\n' "$data" >> "$HOME/backoff-writes"
+            reject() { printf '%s: %s\n' "$1" "$data" >> "$HOME/unexpected"; exit 1; }
+            attempt=${data#*'"attempt":"'}
+            [ "$attempt" != "$data" ] || reject 'no attempt'
+            attempt=${attempt%%'"'*}
+            reserved=
+            if [ -f "$HOME/reserved" ]; then
+                while read -r id roster; do
+                    [ "$id" = "$attempt" ] && reserved=$roster
+                done < "$HOME/reserved"
+            fi
             case "$data" in
-                *plangraph:AAA-[12]*) ;;
-                *) printf 'unknown member\n' >> "$HOME/unexpected"; exit 1 ;;
-            esac
-            case "$data" in
-                *'"op":"settle"'*) printf '{"settled":true}' ;;
+                *'"op":"settle"'*)
+                    key=${data#*'"key":"'}
+                    key=${key%%'"'*}
+                    case "$key" in
+                        plangraph:AAA-1|plangraph:AAA-2) ;;
+                        *) reject 'unknown member' ;;
+                    esac
+                    case "$reserved" in
+                        *"\"$key\""*) printf '{"settled":true}' ;;
+                        *) reject 'no reservation' ;;
+                    esac ;;
                 *'"op":"reserve"'* | *'"op":"dispatch"'*)
-                    case "$data" in *plangraph:AAA-1*) [ -f "$HOME/held-11" ] || exit 1 ;; esac
-                    case "$data" in *plangraph:AAA-2*) [ -f "$HOME/held-22" ] || exit 1 ;; esac
+                    members=${data#*'"members":['}
+                    members=${members%%']'*}
+                    one='{"epoch":11,"key":"plangraph:AAA-1"}' two='{"epoch":22,"key":"plangraph:AAA-2"}'
+                    uno='{"key":"plangraph:AAA-1","epoch":11}' dos='{"key":"plangraph:AAA-2","epoch":22}'
+                    case "$members" in
+                        "$one"|"$two"|"$one,$two"|"$uno"|"$dos"|"$uno,$dos") ;;
+                        *) reject 'unknown member or epoch' ;;
+                    esac
+                    case "$members" in *plangraph:AAA-1*) [ -f "$HOME/held-11" ] || exit 1 ;; esac
+                    case "$members" in *plangraph:AAA-2*) [ -f "$HOME/held-22" ] || exit 1 ;; esac
                     case "$data" in
-                        *'"op":"dispatch"'*) printf '{"dispatch":true}' ;;
+                        *'"op":"dispatch"'*)
+                            [ "$reserved" = "$members" ] || reject 'not the reservation'
+                            printf '{"dispatch":true}' ;;
                         *)
+                            printf '%s %s\n' "$attempt" "$members" >> "$HOME/reserved"
                             if [ -f "$HOME/reserve-lost" ]; then exit 1; fi
                             printf '{"granted":true}' ;;
                     esac ;;
-                *) printf 'unknown op\n' >> "$HOME/unexpected"; exit 1 ;;
+                *) reject 'unknown op' ;;
             esac
         fi ;;
     *) printf '%s\n' "$verb" >> "$HOME/unexpected"; exit 1 ;;
@@ -155,6 +182,9 @@ case "$*" in
         fi ;;
     *'cli spawn'*)
         if [ -f "$HOME/backoff-writes" ]; then /bin/cp "$HOME/backoff-writes" "$HOME/writes-at-spawn"; fi
+        for arg do
+            case "$arg" in @*) /bin/cp "${arg#@}" "$HOME/card-at-spawn" ;; esac
+        done
         printf 'spawn\n' >> "$HOME/spawns"
         printf '%s\n' "$FIXTURE_RECEIPT"
         exit 2 ;;

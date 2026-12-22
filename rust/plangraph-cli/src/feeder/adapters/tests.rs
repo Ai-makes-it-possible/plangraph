@@ -237,6 +237,9 @@ struct Fake(RefCell<Vec<(String, Option<Value>)>>);
 impl Transport for Fake {
     fn call(&self, v: &str, b: Option<Value>) -> Result<Value, String> {
         self.0.borrow_mut().push((v.into(), b));
+        if v.starts_with("feeder_backoff") {
+            return Ok(json!({"granted":true,"dispatch":true,"settled":true}));
+        }
         Ok(json!({"epoch":19}))
     }
 }

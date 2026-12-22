@@ -98,6 +98,14 @@ impl Launch for DeadlineFixture<'_> {
         result
     }
 
+    fn reserve(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        self.adapter.reserve(claims)
+    }
+
+    fn abandon(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
+        self.adapter.abandon(claims, reason)
+    }
+
     fn release(&mut self, key: &str, epoch: u64) -> Result<(), String> {
         self.adapter.release(key, epoch)
     }
@@ -167,6 +175,8 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
     done
     printf '%s\n' "$verb" >> "$FIXTURE/calls" || exit 1
     case "$verb" in
+      'feeder_backoff?fmt=json')
+        printf '{"granted":true,"dispatch":true,"settled":true}\n200' ;;
       'snapshot?fmt=json')
         [ -z "$data" ] || exit 1
         if [ "$SCENARIO" = fair ] && [ -f "$FIXTURE/held-6" ]; then

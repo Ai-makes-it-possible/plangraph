@@ -47,19 +47,11 @@ pub(super) fn parse_launch(raw: &[u8], exit: Option<i32>) -> io::Result<Value> {
     let run: Value = serde_json::from_slice(raw)
         .map_err(|_| io::Error::other("spawner failed without a JSON run receipt"))?;
     let has_id = run["run_id"].as_str().is_some_and(|id| !id.is_empty());
-    let status = run["status"].as_str();
     if admitted(&run) {
         return Ok(run);
     }
 
-    // A native writer can publish terminal status before its end record. A refusal is an
-    // admission result and may already be definitive without an end time.
-    if has_id
-        && (status == Some("refused") || run["ended"].is_number())
-        && run["reason"] != "kill_incomplete"
-        && run["error"] != "refusal_record_unreadable"
-        && pg_worker_core::run_finished(&run).unwrap_or_default()
-    {
+    if has_id && proven_end(&run) {
         let (outcome, reason) = super::backoff::classify(&run);
         return Err(io::Error::other(DefinitiveRefusal { outcome, reason }));
     }
@@ -67,6 +59,16 @@ pub(super) fn parse_launch(raw: &[u8], exit: Option<i32>) -> io::Result<Value> {
     Err(io::Error::other(format!(
         "spawner failed without an admitted run receipt (exit {exit:?})"
     )))
+}
+
+/// Whether the record proves its run ended with nothing left running.
+pub(super) fn proven_end(run: &Value) -> bool {
+    // A native writer can publish terminal status before its end record. A refusal is an
+    // admission result and may already be definitive without an end time.
+    (run["status"] == "refused" || run["ended"].is_number())
+        && run["reason"] != "kill_incomplete"
+        && run["error"] != "refusal_record_unreadable"
+        && pg_worker_core::run_finished(run).unwrap_or_default()
 }
 
 /// Whether the spawner identifies a run that owns or has used its admission.

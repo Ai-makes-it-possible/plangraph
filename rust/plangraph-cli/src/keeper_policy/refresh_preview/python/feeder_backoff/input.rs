@@ -2,10 +2,19 @@
 use super::{policy::Input, Caller, Item, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// The read runs under the Keeper's request lock.
+const GIT_LIMIT: Duration = Duration::from_secs(5);
+
+/// Each project's spec files on main, by item ID, listed once per request.
+pub(super) type Packets = BTreeMap<String, BTreeMap<String, String>>;
 
 impl Caller<'_, '_> {
     /// The Keeper definition of the item and the blobs of its spec packet on main.
-    pub(super) fn input(&self, key: &str, item: &Item<'_>) -> Result<Input> {
+    pub(super) fn input(&self, key: &str, item: &Item<'_>, packets: &mut Packets) -> Result<Input> {
         let field = |name: &str| -> Result<Value> {
             item.row
                 .method("get", &[&self.py.text(name)?])?
@@ -23,44 +32,60 @@ impl Caller<'_, '_> {
             field("depends_on")?,
             card
         ]);
+        if !packets.contains_key(&item.project) {
+            let listed = self.spec_files(&item.project)?;
+            packets.insert(item.project.clone(), listed);
+        }
+        let id = key.rsplit(':').next().unwrap_or_default();
         Ok(Input {
             tuple: digest(definition.to_string().as_bytes()),
-            spec: self.spec_revision(&item.project, key)?,
+            spec: packets[&item.project]
+                .get(id)
+                .map(|files| digest(files.as_bytes())),
         })
     }
 
-    fn spec_revision(&self, project: &str, key: &str) -> Result<Option<String>> {
+    /// A failed read is an error: only a successful listing may say a packet is absent.
+    fn spec_files(&self, project: &str) -> Result<BTreeMap<String, String>> {
         let git = self.store.attr_or_none("ctx")?.attr_or_none("git")?;
         if !git.truth()? {
-            return Ok(None);
+            return Ok(BTreeMap::new());
         }
         let project = self.py.text(project)?;
         let path: Option<String> = git.method("repo_path", &[&project])?.decode_json()?;
         let reference: String = git.method("repo_ref", &[&project])?.decode_json()?;
-        let id = key.rsplit(':').next().unwrap_or_default();
-        let safe = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
-        let Some(path) = path.filter(|_| !id.is_empty() && id.bytes().all(safe)) else {
-            return Ok(None);
+        let Some(path) = path else {
+            return Ok(BTreeMap::new());
         };
-        let files = ["md", "card.yaml", "tree.tsv"].map(|kind| format!("docs/specs/{id}.{kind}"));
-        let listing = self.py.native(|| {
-            pg_worker_core::git::git(
-                std::path::Path::new(&path),
-                &[
-                    "ls-tree",
-                    "--full-tree",
-                    &reference,
-                    "--",
-                    &files[0],
-                    &files[1],
-                    &files[2],
-                ],
+        let listed = self.py.native(|| {
+            pg_worker_core::host_command::capture(
+                Command::new("git")
+                    .current_dir(&path)
+                    .env("GIT_TERMINAL_PROMPT", "0")
+                    .stdin(Stdio::null())
+                    .args(["ls-tree", "--full-tree", &reference, "--", "docs/specs/"]),
+                GIT_LIMIT,
             )
         });
-        Ok(listing
+        let listed = listed
             .ok()
-            .filter(|listing| !listing.is_empty())
-            .map(|listing| digest(listing.as_bytes())))
+            .filter(|out| out.status.success())
+            .ok_or("feeder_backoff: cannot read the spec packets on main")?;
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
+        for line in String::from_utf8_lossy(&listed.stdout).lines() {
+            let Some((_, name)) = line.split_once("\tdocs/specs/") else {
+                continue;
+            };
+            let id = [".md", ".card.yaml", ".tree.tsv"]
+                .iter()
+                .find_map(|suffix| name.strip_suffix(suffix));
+            if let Some(id) = id {
+                let lines = files.entry(id.to_owned()).or_default();
+                lines.push_str(line);
+                lines.push('\n');
+            }
+        }
+        Ok(files)
     }
 }
 

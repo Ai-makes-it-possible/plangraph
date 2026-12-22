@@ -1,5 +1,5 @@
 //! The journal's four writes. Each runs inside the transaction its POST route opened.
-use super::{policy, refuse, Answer, Caller, Item, Result};
+use super::{input::Packets, policy, refuse, Answer, Caller, Item, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -35,31 +35,25 @@ impl Caller<'_, '_> {
             return refuse("validation", "reserve needs attempt, host and members");
         };
         let mut items = Vec::new();
-        let mut replayed = 0;
         for (key, epoch) in &members {
             let item = accept!(self.member(key));
-            let history = self.history(key)?;
-            if let Some(prior) = history.attempt(attempt) {
-                if prior.epoch != *epoch || prior.actor != self.name {
-                    return refuse("conflict", "attempt identity is already in use");
-                }
-                replayed += 1;
-            }
-            items.push((key, *epoch, item, history));
+            items.push((key, *epoch, item, self.history(key)?));
         }
-        if replayed == items.len() {
+        let reserved = self.reservation(attempt)?;
+        if !reserved.is_empty() {
+            if reserved != self.roster(&members) {
+                return refuse("conflict", "attempt identity is already in use");
+            }
             return Ok(Ok(
                 json!({"granted":true,"replay":true,"limits":policy::limits()}),
             ));
         }
-        if replayed > 0 {
-            return refuse("conflict", "attempt identity is already in use");
-        }
         let mut refusals = Vec::new();
         let mut inputs = Vec::new();
+        let mut packets = Packets::new();
         for (key, epoch, item, history) in &items {
             accept!(self.hold(key, item, *epoch));
-            let input = self.input(key, item)?;
+            let input = self.input(key, item, &mut packets)?;
             let state = history.state(&input, self.now as i64);
             if let Some(reason) = state.refusal {
                 refusals.push(json!({"item_key":key,"reason":reason,"count":state.count,
@@ -73,7 +67,7 @@ impl Caller<'_, '_> {
             ));
         }
         for ((key, epoch, ..), input) in items.iter().zip(inputs) {
-            self.append(
+            self.record(
                 key,
                 policy::RESERVED,
                 json!({"attempt":attempt,"epoch":epoch,"host":host,
@@ -85,6 +79,26 @@ impl Caller<'_, '_> {
         ))
     }
 
+    /// Who reserved each item of one attempt, at which claim epoch.
+    fn reservation(&self, attempt: &str) -> Result<BTreeMap<String, (u64, String)>> {
+        let mut reserved = BTreeMap::new();
+        for row in self.rows("WHERE e.payload LIKE ?", Some(&format!("%{attempt}%")))? {
+            let history = policy::History::read(std::slice::from_ref(&row))?;
+            if let Some(found) = history.attempt(attempt) {
+                reserved.insert(row.key, (found.epoch, found.actor.clone()));
+            }
+        }
+        Ok(reserved)
+    }
+
+    /// The reservation this caller must hold for exactly these claims.
+    fn roster(&self, members: &BTreeMap<String, u64>) -> BTreeMap<String, (u64, String)> {
+        members
+            .iter()
+            .map(|(key, epoch)| (key.clone(), (*epoch, self.name.clone())))
+            .collect()
+    }
+
     /// The single transition that lets the spawner run for a reservation.
     fn dispatch(&self, body: &Value) -> Answer {
         let (Some(attempt), Some(members), Some(status)) = (
@@ -94,16 +108,20 @@ impl Caller<'_, '_> {
         ) else {
             return refuse("validation", "dispatch needs attempt, status and members");
         };
-        for (key, epoch) in &members {
-            let item = accept!(self.member(key));
+        let mut items = Vec::new();
+        for key in members.keys() {
+            items.push(accept!(self.member(key)));
+        }
+        if self.reservation(attempt)? != self.roster(&members) {
+            return refuse(
+                "not_found",
+                "no reservation of exactly these claims to dispatch",
+            );
+        }
+        for ((key, epoch), item) in members.iter().zip(&items) {
             let history = self.history(key)?;
-            let Some(prior) = history
-                .attempt(attempt)
-                .filter(|prior| prior.actor == self.name && prior.epoch == *epoch)
-            else {
-                return refuse("not_found", format!("no reservation of {key} to dispatch"));
-            };
-            if prior.dispatched || prior.outcome.is_some() {
+            let prior = history.attempt(attempt);
+            if let Some(prior) = prior.filter(|a| a.dispatched || a.outcome.is_some()) {
                 let reason = if prior.dispatched {
                     "already_dispatched"
                 } else {
@@ -111,10 +129,10 @@ impl Caller<'_, '_> {
                 };
                 return Ok(Ok(json!({"dispatch":false,"reason":reason})));
             }
-            accept!(self.hold(key, &item, *epoch));
+            accept!(self.hold(key, item, *epoch));
         }
         for key in members.keys() {
-            self.append(
+            self.record(
                 key,
                 policy::DISPATCHED,
                 json!({"attempt":attempt,"status":status}),
@@ -148,7 +166,16 @@ impl Caller<'_, '_> {
                 json!({"settled":true,"replay":true,"disposition":disposition}),
             ));
         }
+        if outcome == "success" && !prior.dispatched {
+            return refuse("conflict", format!("{key}: no run was dispatched"));
+        }
         if body["abandoned"] == true {
+            if outcome != "failure" {
+                return refuse(
+                    "validation",
+                    "an abandoned reservation settles as a failure",
+                );
+            }
             if prior.dispatched {
                 return Ok(Ok(json!({"settled":false,"reason":"dispatched"})));
             }
@@ -163,7 +190,7 @@ impl Caller<'_, '_> {
             .chars()
             .take(200)
             .collect();
-        self.append(
+        self.record(
             key,
             policy::SETTLED,
             json!({"attempt":attempt,"outcome":outcome,"reason":reason}),
@@ -177,7 +204,10 @@ impl Caller<'_, '_> {
     /// Record a newly reached stop and its one incident in the settlement's transaction.
     fn record_stop(&self, key: &str, item: &Item<'_>) -> Result<bool> {
         let history = self.history(key)?;
-        let state = history.state(&self.input(key, item)?, self.now as i64);
+        let state = history.state(
+            &self.input(key, item, &mut Packets::new())?,
+            self.now as i64,
+        );
         let Some(stop) = state.stopped.filter(|stop| !history.stops.contains(stop)) else {
             return Ok(false);
         };
@@ -185,27 +215,26 @@ impl Caller<'_, '_> {
             .attempt(&stop)
             .map(|attempt| (attempt.host.as_str(), attempt.reason.as_str()))
             .unwrap_or_default();
-        self.append(
+        self.record(
             key,
             policy::STOPPED,
             json!({"attempt":stop,"failures":state.streak,"host":host,"reason":reason}),
         )?;
-        if !matches!(item.state.as_str(), "done" | "cancelled") {
-            let text = format!(
-                "feeder stopped {key} after {} failed starts in a row; host {host}; last reason: {reason}",
-                state.streak
-            );
-            self.append(key, "incident_appended", json!({ "text": text }))?;
-            let now = self.store.method("_iso", &[&self.py.json(&self.now)?])?;
-            let params = self.py.arguments(&[&now, &self.py.text(key)?])?;
-            self.store.attr("conn")?.method(
-                "execute",
-                &[
-                    &self.py.text("UPDATE items SET updated_at=? WHERE key=?")?,
-                    &params,
-                ],
-            )?;
-        }
+        let text = format!(
+            "feeder stopped {key} after {} failed starts in a row; host {host}; last reason: {reason}",
+            state.streak
+        );
+        self.append(key, "incident_appended", json!({ "text": text }))?;
+        let now = super::raising(self.store, "_iso", &[&self.py.json(&self.now)?])?;
+        let params = self.py.arguments(&[&now, &self.py.text(key)?])?;
+        super::raising(
+            &self.store.attr("conn")?,
+            "execute",
+            &[
+                &self.py.text("UPDATE items SET updated_at=? WHERE key=?")?,
+                &params,
+            ],
+        )?;
         Ok(true)
     }
 
@@ -224,7 +253,8 @@ impl Caller<'_, '_> {
         let history = self.history(key)?;
         let payload = match (text_field(body, "stop"), text_field(body, "attempt")) {
             (Some(stop), None) => {
-                let state = history.state(&self.input(key, &item)?, self.now as i64);
+                let input = self.input(key, &item, &mut Packets::new())?;
+                let state = history.state(&input, self.now as i64);
                 if state.stopped.as_deref() != Some(stop) {
                     return refuse(
                         "conflict",
@@ -248,13 +278,13 @@ impl Caller<'_, '_> {
             }
             _ => return refuse("validation", "release names one stop or one attempt"),
         };
-        self.append(key, policy::RELEASED, payload)?;
+        self.record(key, policy::RELEASED, payload)?;
         Ok(Ok(json!({"released":true})))
     }
 }
 
 fn text_field<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
-    body[name].as_str().filter(|value| !value.is_empty())
+    body[name].as_str().filter(|value| !value.trim().is_empty())
 }
 
 /// Members in canonical key order, so row guards are always taken alike.

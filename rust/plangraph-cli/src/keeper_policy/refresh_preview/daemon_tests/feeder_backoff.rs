@@ -225,3 +225,139 @@ fn feeder_backoff_inspect_adds_no_keeper_events() {
         .unwrap();
     assert_eq!(unknown.decode_json::<Value>().unwrap(), json!([]));
 }
+
+/// One attempt is one roster and one grant, and abandonment or release need their evidence.
+#[test]
+fn feeder_backoff_grants_and_settlements_need_their_whole_evidence() {
+    let Some(py) = test_interpreter("feeder_backoff_grants_and_settlements_need_their_whole_evidence")
+    else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    let one = keeper.claim("demo:ONE", "alpha");
+    let two = keeper.claim("demo:TWO", "alpha");
+    let both = [("demo:ONE", one), ("demo:TWO", two)];
+    assert_eq!(keeper.reserve("alpha", "r1", &both)["granted"], true);
+    for part in &both {
+        let refused = keeper.dispatch("alpha", "r1", &[*part]).unwrap_err();
+        assert!(refused.starts_with("not_found"), "{refused}");
+    }
+    let three = keeper.claim("demo:THREE", "alpha");
+    let reused = json!({"op":"reserve","attempt":"r1","host":"alpha",
+        "members":members_json(&[("demo:THREE", three)])});
+    assert!(keeper.post("alpha", reused).unwrap_err().starts_with("conflict"));
+    for key in ["demo:ONE", "demo:TWO"] {
+        keeper.release_claim(key);
+    }
+    for (outcome, abandoned, code) in [
+        ("success", false, "conflict"),
+        ("success", true, "conflict"),
+        ("capacity", true, "validation"),
+    ] {
+        let body = json!({"op":"settle","attempt":"r1","key":"demo:ONE",
+            "outcome":outcome,"abandoned":abandoned});
+        let refused = keeper.post("alpha", body).unwrap_err();
+        assert!(refused.starts_with(code), "{outcome} {abandoned}: {refused}");
+    }
+    let blank = json!({"op":"release","key":"demo:ONE","attempt":"r1",
+        "reference":"D-0003","proof":"  "});
+    assert!(keeper.post("router", blank).unwrap_err().starts_with("validation"));
+    assert_eq!(keeper.count("feeder_settled"), 0);
+
+    // A clock that moved back leaves later reservations outside the window.
+    keeper.at(-60);
+    assert_eq!(keeper.view("demo:ONE")["count"], 0);
+}
+
+/// A third failure raises its incident even when the item was cancelled while it ran.
+#[test]
+fn feeder_backoff_cancelled_item_still_gets_its_incident() {
+    let Some(py) = test_interpreter("feeder_backoff_cancelled_item_still_gets_its_incident") else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    keeper.start("alpha", "c1", "demo:ONE", "failure");
+    keeper.at(3600);
+    keeper.start("alpha", "c2", "demo:ONE", "failure");
+    keeper.at(7200);
+    let epoch = keeper.claim("demo:ONE", "alpha");
+    assert_eq!(keeper.reserve("alpha", "c3", &[("demo:ONE", epoch)])["granted"], true);
+    keeper.sql("UPDATE items SET state='cancelled' WHERE key='demo:ONE'", &[]);
+    assert_eq!(keeper.settle("alpha", "c3", "demo:ONE", "failure")["stopped"], true);
+    assert_eq!(keeper.count("incident_appended"), 1);
+}
+
+/// A batch commits whole or not at all, and a lost session keeps its own error class.
+#[test]
+fn feeder_backoff_failed_write_rolls_back_and_keeps_its_error() {
+    let Some(py) = test_interpreter("feeder_backoff_failed_write_rolls_back_and_keeps_its_error")
+    else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    let one = keeper.claim("demo:ONE", "alpha");
+    let two = keeper.claim("demo:TWO", "alpha");
+    let batch = json!({"op":"reserve","attempt":"w1","host":"alpha",
+        "members":members_json(&[("demo:ONE", one), ("demo:TWO", two)])});
+    keeper.sql(
+        "CREATE TRIGGER full BEFORE INSERT ON events WHEN NEW.key='demo:TWO' \
+         BEGIN SELECT RAISE(ABORT,'disk full'); END",
+        &[],
+    );
+    keeper.post("alpha", batch.clone()).unwrap_err();
+    assert_eq!(keeper.count("feeder_reserved"), 0, "no partial batch");
+    keeper.sql("DROP TRIGGER full", &[]);
+
+    let lost = py
+        .module("plangraph.keeper.errors")
+        .unwrap()
+        .attr("ConnectionLost")
+        .unwrap()
+        .call(&[], &[])
+        .unwrap();
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    for method in ["_write", "_append"] {
+        let failing = mock.call(&[], &[("side_effect", &lost)]).unwrap();
+        keeper.store.borrow().set(method, &failing).unwrap();
+        let error = keeper.post("alpha", batch.clone()).unwrap_err();
+        assert!(error.starts_with("ConnectionLost"), "{method}: {error}");
+        keeper.reopen();
+    }
+    assert_eq!(keeper.post("alpha", batch).unwrap()["granted"], true);
+}
+
+/// A dotted ID has a spec packet, and an unreadable main is no answer about any packet.
+#[test]
+fn feeder_backoff_spec_packet_reads_dotted_ids_and_fails_closed() {
+    let Some(py) = test_interpreter("feeder_backoff_spec_packet_reads_dotted_ids_and_fails_closed")
+    else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    keeper.sql(
+        "INSERT INTO items(key,project,title,description,done_criteria,state,epoch) \
+         VALUES('demo:A.1','demo','dotted','work','done','open',0)",
+        &[],
+    );
+    let spec = keeper.root.path().join("docs/specs");
+    std::fs::create_dir_all(&spec).unwrap();
+    std::fs::write(spec.join("A.1.md"), "first packet").unwrap();
+    git(keeper.root.path(), &["add", "-A"]);
+    git(keeper.root.path(), &["commit", "-qm", "spec"]);
+    for (at, attempt) in [(0, "d1"), (3600, "d2"), (7200, "d3")] {
+        keeper.at(at);
+        keeper.start("alpha", attempt, "demo:A.1", "failure");
+    }
+    assert_eq!(keeper.view("demo:A.1")["reason"], "feeder_stopped");
+    std::fs::write(spec.join("A.1.md"), "repaired packet").unwrap();
+    git(keeper.root.path(), &["commit", "-qam", "repair"]);
+    assert_eq!(keeper.view("demo:A.1")["eligible"], true);
+
+    git(keeper.root.path(), &["branch", "-m", "main", "moved"]);
+    keeper.inspect("alpha").unwrap_err();
+    let epoch = keeper.claim("demo:A.1", "alpha");
+    let reserve = json!({"op":"reserve","attempt":"d4","host":"alpha",
+        "members":members_json(&[("demo:A.1", epoch)])});
+    keeper.post("alpha", reserve).unwrap_err();
+    assert_eq!(keeper.count("feeder_reserved"), 3);
+}

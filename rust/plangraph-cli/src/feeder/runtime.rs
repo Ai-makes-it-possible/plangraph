@@ -207,15 +207,16 @@ fn decide(
         facts.fleet = attempts::read(keeper, &facts.host, &policy, now);
         check_source()?;
     }
-    let mut filtered = ready.clone();
-    let family_skips = attempts::skip_barren(&mut filtered, &facts.fleet);
-    // Dry and live ticks judge the start budget from the same Keeper projection.
-    let keys: Vec<String> = filtered["items"]
+    // Every ready item reports its budget, a family-paused one included.
+    let keys: Vec<String> = ready["items"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|item| item["key"].as_str().map(str::to_owned))
         .collect();
+    let mut filtered = ready.clone();
+    let family_skips = attempts::skip_barren(&mut filtered, &facts.fleet);
+    // Dry and live ticks judge the start budget from the same Keeper projection.
     let budget = keeper.map(backoff::inspect);
     check_source()?;
     let budget_skips = match &budget {

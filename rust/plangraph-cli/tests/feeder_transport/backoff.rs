@@ -47,6 +47,19 @@ fn ops(f: &Feeder) -> Vec<String> {
         .collect()
 }
 
+/// Each reserved key is settled exactly once, under the reservation's attempt ID.
+fn assert_settled_once(f: &Feeder, outcome: &str) {
+    let rows = writes(f);
+    let mut keys = Vec::new();
+    for row in rows.iter().filter(|row| row["op"] == "settle") {
+        assert_eq!(row["attempt"], rows[0]["attempt"], "{row}");
+        assert_eq!(row["outcome"], outcome, "{row}");
+        keys.push(row["key"].as_str().unwrap());
+    }
+    keys.sort_unstable();
+    assert_eq!(keys, ["plangraph:AAA-1", "plangraph:AAA-2"]);
+}
+
 #[test]
 fn feeder_backoff_dry_run_reports_shared_counts_without_starting() {
     let dry = [FIXED_FACTS, &["--dry-run"]].concat();
@@ -54,7 +67,7 @@ fn feeder_backoff_dry_run_reports_shared_counts_without_starting() {
         "plangraph:AAA-1":held("feeder_hour_limit", 2, 0),
         "plangraph:AAA-2":{"eligible":true,"count":1,"streak":1,"reason":null},
     }));
-    for host in ["dell", "peer"] {
+    for host in ["host-a", "host-b"] {
         let f = Feeder::new(host);
         f.write("backoff.json", &projection);
         let (code, row) = f.feed(SPAWNED, &dry);
@@ -91,13 +104,18 @@ fn feeder_backoff_dry_run_reports_shared_counts_without_starting() {
         assert_eq!(stopped["decision"], "idle", "{stopped}");
         assert_eq!(stopped["backoff"]["items"]["plangraph:AAA-1"]["streak"], 3);
         f.write("backoff.json", &projection);
-        f.write("policy.toml", "disk_floor_bytes = 99000000000\n");
+        let policy = std::fs::read_to_string(f.at("policy.toml")).unwrap();
+        let floor = policy.replace("disk_floor_bytes = 1\n", "disk_floor_bytes = 99000000000\n");
+        f.write("policy.toml", floor);
         let (_, full) = f.feed(SPAWNED, &dry);
         assert_eq!(full["decision"], "refused", "{full}");
+        assert_eq!(full["refusals"], json!(["disk"]), "{full}");
         assert_eq!(full["backoff"]["items"]["plangraph:AAA-2"]["count"], 1);
 
+        f.write("policy.toml", policy);
         f.write("backoff-down", "");
         let (_, down) = f.feed(SPAWNED, &dry);
+        assert_eq!(down["decision"], "refused", "{down}");
         assert!(
             down["refusals"]
                 .as_array()
@@ -137,13 +155,11 @@ fn feeder_backoff_live_reserves_before_spawn_and_reconciles() {
     f.write("ready.json", r#"{"items":[]}"#);
     f.write(
         "runs.json",
-        r#"{"runs":[{"run_id":"run-1","role":"implement","status":"completed","exit_code":0}]}"#,
+        r#"{"runs":[{"run_id":"run-1","role":"implement","status":"completed","ended":2.0,"exit_code":0}]}"#,
     );
     f.feed(SPAWNED, FIXED_FACTS);
     assert_eq!(ops(&f), ["reserve", "dispatch", "settle", "settle"]);
-    for settled in &writes(&f)[2..] {
-        assert_eq!(settled["outcome"], "success", "{settled}");
-    }
+    assert_settled_once(&f, "success");
     assert!(attempts(&f).is_empty(), "confirmed settlements are pruned");
 
     // Known pre-model refusals release the claims; only capacity uses no start.
@@ -152,12 +168,9 @@ fn feeder_backoff_live_reserves_before_spawn_and_reconciles() {
         let receipt = json!({"run_id":"run-2","status":"refused","reason":reason}).to_string();
         let (_, row) = f.feed(&receipt, FIXED_FACTS);
         assert_eq!(row["decision"], "refused", "{row}");
-        for settled in &writes(&f)[2..] {
-            assert_eq!(
-                (&settled["outcome"], &settled["reason"]),
-                (&json!(outcome), &json!(reason))
-            );
-        }
+        assert_settled_once(&f, outcome);
+        assert_eq!(writes(&f)[2]["reason"], reason);
+        assert_eq!(writes(&f)[3]["reason"], reason);
         assert_eq!(writes(&f).len(), 4);
         assert_eq!(f.rows("releases").len(), 2);
         assert!(attempts(&f).is_empty());
@@ -201,7 +214,9 @@ fn feeder_backoff_recovers_a_bound_dispatch_without_relaunch() {
     let mut command = f.mechanical_command(FIXED_FACTS);
     let output = command.env("FIXTURE_RECEIPT", "not JSON").output().unwrap();
     assert_eq!(tick_row(&output)["decision"], "refused");
-    let status = attempts(&f)[0]["status"].as_str().unwrap().to_owned();
+    let card = std::fs::read(f.at("card-at-spawn")).unwrap();
+    let card: Value = serde_json::from_slice(&card).unwrap();
+    let status = card["writer_status_path"].as_str().unwrap();
     f.write("ready.json", r#"{"items":[]}"#);
     f.feed(SPAWNED, FIXED_FACTS);
     assert_eq!(
@@ -221,9 +236,7 @@ fn feeder_backoff_recovers_a_bound_dispatch_without_relaunch() {
         f.feed(SPAWNED, FIXED_FACTS);
     }
     assert_eq!(ops(&f), ["reserve", "dispatch", "settle", "settle"]);
-    assert!(writes(&f)[2..]
-        .iter()
-        .all(|row| row["outcome"] == "failure"));
+    assert_settled_once(&f, "failure");
     assert_eq!(spawns(&f), 1);
     assert!(attempts(&f).is_empty());
     assert!(!f.at("releases").exists(), "a settlement moves no claim");

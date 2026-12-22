@@ -2,8 +2,8 @@
 
 - plan_source. Original pipeline-plan-1110 batch brief for this item, SHA-256 736b095c5b373e1d2379bb94e57b5e07375b3fa9cabc49fbd3c7008e522d2674.
 - base commit. b4d87d161981e440dbc4c97ada4ea11dca9828a1
-- card SHA-256. 0b2e98c9d17418af212e233120982bf3ceb36c491805c629db3268bcb7e4b0f2
-- tree SHA-256. 413a813e7cf0e202a9d8f0789993f19f8353ee9df1dcb8379049ea71bdd66404
+- card SHA-256. 228b6731d013b9571e54d4ae74c7cf2f0c74e39872150277ea7948ac671acb0f
+- tree SHA-256. 08a537fa3eda74a0d420f5f2e696cfde5633836ba539ed068a98c0c4b0a59b16
 - evidence_after_deploy. Run the installed feeder in dry mode on the approved host set. Compare separate ticks against the same Keeper history and capture the decision, item, host, count, limit, and next eligible time. Use controlled histories at the thresholds and demonstrate zero claims, start reservations, launches, and incidents from preview. Live enablement needs its own authorization.
 
 ## Objective

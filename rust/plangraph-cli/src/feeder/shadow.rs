@@ -56,6 +56,7 @@ fn classification(decision: &Value, reason: &str) -> (Outcome, String) {
         .any(|reason| {
             matches!(reason, "attempts_unavailable" | "stale_facts")
                 || reason.starts_with("keeper_principal_unavailable:")
+                || reason.starts_with("feeder_backoff_unavailable:")
                 || reason.starts_with("windows_ram_live_probe:")
         })
     {

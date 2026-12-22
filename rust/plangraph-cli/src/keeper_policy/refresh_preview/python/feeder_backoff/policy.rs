@@ -13,7 +13,6 @@ pub(super) const DISPATCHED: &str = "feeder_dispatched";
 pub(super) const SETTLED: &str = "feeder_settled";
 pub(super) const STOPPED: &str = "feeder_stopped";
 pub(super) const RELEASED: &str = "feeder_released";
-pub(super) const TYPES: [&str; 5] = [RESERVED, DISPATCHED, SETTLED, STOPPED, RELEASED];
 
 #[derive(Clone, Deserialize)]
 pub(super) struct Row {
@@ -21,8 +20,6 @@ pub(super) struct Row {
     pub ts: String,
     pub actor: String,
     pub key: String,
-    #[serde(rename = "type")]
-    pub kind: String,
     pub payload: String,
 }
 
@@ -34,7 +31,7 @@ pub(super) struct Input {
 }
 
 impl Input {
-    /// An unreadable packet is no evidence of a new revision.
+    /// A missing packet is no new revision.
     fn differs(&self, current: &Input) -> bool {
         self.tuple != current.tuple
             || matches!((&self.spec, &current.spec), (Some(old), Some(new)) if old != new)
@@ -93,7 +90,7 @@ impl History {
                 .map_err(|_| "unreadable feeder journal time")?
                 .timestamp();
             let id = text(&payload["attempt"]);
-            match row.kind.as_str() {
+            match payload["kind"].as_str().unwrap_or_default() {
                 RESERVED => history.attempts.push(Attempt {
                     id,
                     epoch: payload["epoch"].as_u64().unwrap_or_default(),
@@ -178,7 +175,7 @@ impl History {
         let mut starts: Vec<i64> = self
             .attempts
             .iter()
-            .filter(|attempt| attempt.at > now - HOUR)
+            .filter(|attempt| attempt.at > now - HOUR && attempt.at <= now)
             .filter(|attempt| attempt.outcome.as_deref() != Some("capacity"))
             .map(|attempt| attempt.at)
             .collect();

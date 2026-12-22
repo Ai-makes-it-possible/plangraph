@@ -106,14 +106,21 @@ pub(super) fn classify(run: &Value) -> (&'static str, String) {
         return ("success", String::new());
     }
     let fields = ["reason", "error", "overflow_reason"].map(|name| run[name].as_str());
+    // A quota stop inside a run is a start that ran; only an admission refusal is capacity.
+    let ran_out = run["quota_limited"].is_object()
+        || fields
+            .into_iter()
+            .flatten()
+            .any(|text| text.starts_with("quota_limited:"));
     // A finished run's free text may quote a marker; there only a leading one counts.
     let refused = status == "refused";
-    let capacity = status == "limited"
-        || fields.into_iter().flatten().any(|text| {
-            CAPACITY
-                .iter()
-                .any(|marker| text.starts_with(marker) || refused && text.contains(marker))
-        });
+    let capacity = !ran_out
+        && (status == "limited"
+            || fields.into_iter().flatten().any(|text| {
+                CAPACITY
+                    .iter()
+                    .any(|marker| text.starts_with(marker) || refused && text.contains(marker))
+            }));
     let reason = fields.into_iter().flatten().next().unwrap_or(status);
     (
         if capacity { "capacity" } else { "failure" },
@@ -149,13 +156,6 @@ fn saved(state: &Path) -> Vec<Attempt> {
         .filter_map(|entry| std::fs::read(entry.path()).ok())
         .filter_map(|text| serde_json::from_slice(&text).ok())
         .collect()
-}
-
-/// The reservation made for exactly these claims that has not launched yet.
-fn pending(state: &Path, claims: &BTreeMap<String, u64>) -> Option<Attempt> {
-    saved(state)
-        .into_iter()
-        .find(|record| record.members == *claims && !record.dispatched && record.outcome.is_none())
 }
 
 fn members(claims: &BTreeMap<String, u64>) -> Vec<Value> {
@@ -203,9 +203,15 @@ pub(super) fn reserve(
     if reply["granted"] == true {
         return Ok(Vec::new());
     }
+    // A row naming no claimed member would leave the batch as it is, to be claimed again.
+    let claimed = |row: &Value| {
+        row["item_key"]
+            .as_str()
+            .is_some_and(|key| claims.contains_key(key))
+    };
     let refusals = reply["refusals"]
         .as_array()
-        .filter(|rows| !rows.is_empty())
+        .filter(|rows| !rows.is_empty() && rows.iter().all(claimed))
         .cloned()
         .ok_or("keeper feeder_backoff reservation reply is incomplete")?;
     let _ = std::fs::remove_file(path(state, &attempt));
@@ -213,18 +219,25 @@ pub(super) fn reserve(
 }
 
 /// Take the single dispatch grant of the reservation; only then may the spawner run.
+/// `may_own` is set when an earlier grant may already have a writer.
 pub(super) fn dispatch(
     keeper: &dyn Transport,
     state: &Path,
     claims: &BTreeMap<String, u64>,
     status: &str,
     end: Option<Instant>,
+    may_own: &mut bool,
 ) -> Result<(), String> {
-    // Callers without a reservation are outside the production tick.
-    let Some(mut record) = pending(state, claims) else {
-        return Ok(());
-    };
-    record.status = Some(status.into());
+    const GRANTED: &str = "start budget dispatch was already granted";
+    let mut record = saved(state)
+        .into_iter()
+        .find(|record| record.members == *claims && record.outcome.is_none())
+        .ok_or("start budget reservation is missing or unreadable")?;
+    if record.dispatched {
+        *may_own = true;
+        return Err(GRANTED.into());
+    }
+    let earlier = record.status.replace(status.into());
     save(state, &record)?;
     let digest = Sha256::digest(status.as_bytes())
         .iter()
@@ -235,21 +248,24 @@ pub(super) fn dispatch(
         json!({"op":"dispatch","attempt":record.attempt,"status":digest,
                "members":members(claims)}),
         end,
-    );
-    let error = match reply {
-        Ok(reply) if reply["dispatch"] == true => {
-            // Recorded after the grant: the Keeper stays authoritative about an interruption.
-            record.dispatched = true;
-            return save(state, &record);
-        }
-        Ok(reply) if reply["reason"] == "already_dispatched" => {
-            return Err("start budget dispatch was already granted".into());
-        }
-        Ok(reply) => format!("dispatch not granted: {}", reply["reason"]),
-        Err(error) => error,
-    };
-    finish(keeper, state, record, "failure", &redacted(&error), end);
-    Err(format!("start budget dispatch failed: {error}"))
+    )
+    .map_err(|error| format!("start budget dispatch failed: {error}"))?;
+    if reply["dispatch"] == true {
+        // Recorded after the grant: the Keeper stays authoritative about an interruption.
+        record.dispatched = true;
+        return save(state, &record);
+    }
+    if reply["reason"] == "already_dispatched" {
+        *may_own = true;
+        record.dispatched = true;
+        record.status = earlier.or(record.status);
+        save(state, &record)?;
+        return Err(GRANTED.into());
+    }
+    Err(format!(
+        "start budget dispatch not granted: {}",
+        reply["reason"]
+    ))
 }
 
 /// The claims' launch ended without a run: settle it once.
@@ -344,13 +360,17 @@ pub(super) fn reconcile(
                 || record.run_id.is_some() && run["run_id"].as_str() == record.run_id.as_deref()
         });
         match run {
-            Some(run)
-                if run["status"]
-                    .as_str()
-                    .is_some_and(pg_worker_core::run::record::releases_ownership) =>
-            {
-                let (outcome, reason) = classify(run);
-                finish(keeper, state, record, outcome, &reason, end);
+            Some(run) => {
+                let ended = last_run(runs, run).filter(|run| {
+                    super::receipts::proven_end(run)
+                        && run["status"]
+                            .as_str()
+                            .is_some_and(pg_worker_core::run::record::releases_ownership)
+                });
+                if let Some(run) = ended {
+                    let (outcome, reason) = classify(run);
+                    finish(keeper, state, record, outcome, &reason, end);
+                }
             }
             // No dispatch was recorded: the Keeper accepts the failure once the claim is gone.
             None if !record.dispatched => {
@@ -358,54 +378,21 @@ pub(super) fn reconcile(
                 record.reason = "reservation abandoned before dispatch".into();
                 settle(keeper, state, &record, true, end);
             }
-            _ => (),
+            None => (),
         }
     }
+}
+
+/// The run a chain of hand-offs ends in; `None` while a named child is not listed.
+fn last_run<'a>(runs: &'a [Value], mut run: &'a Value) -> Option<&'a Value> {
+    for _ in runs {
+        let Some(child) = run["child_run_id"].as_str() else {
+            return Some(run);
+        };
+        run = runs.iter().find(|next| next["run_id"] == child)?;
+    }
+    None
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_capacity_refusals_use_no_start() {
-        for (run, outcome) in [
-            (json!({"status":"completed","exit_code":0}), "success"),
-            (
-                json!({"status":"completed","terminal_outcome":"blocked_no_diff"}),
-                "failure",
-            ),
-            (
-                json!({"status":"failed","reason":"no_commit: no new commit"}),
-                "failure",
-            ),
-            (
-                json!({"status":"failed","reason":"check_failed","error":"test quota: red"}),
-                "failure",
-            ),
-            (
-                json!({"status":"refused","reason":"host_memory_floor"}),
-                "capacity",
-            ),
-            (
-                json!({"status":"refused","reason":"no_writer_place"}),
-                "capacity",
-            ),
-            (
-                json!({"status":"refused","reason":"no_ready_host; refused: b: disk_low: free 1 GB"}),
-                "capacity",
-            ),
-            (
-                json!({"status":"failed","reason":"queue_timeout"}),
-                "capacity",
-            ),
-            (json!({"status":"limited"}), "capacity"),
-            (
-                json!({"status":"refused","refusal":"SpawnRefused","error":"card names no check"}),
-                "failure",
-            ),
-        ] {
-            assert_eq!(classify(&run).0, outcome, "{run}");
-        }
-    }
-}
+mod tests;
