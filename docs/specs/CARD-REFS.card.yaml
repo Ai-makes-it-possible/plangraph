@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CARD-REFS": {
+      "outcome": "Validate card file, symbol, create and documentation references against an explicit repository mirror revision.",
+      "read_set": [
+        "src/plangraph/planner/card.py",
+        "src/plangraph/planner/readiness.py",
+        "src/plangraph/keeper/store_cards.py",
+        "src/plangraph/keeper/store_card_updates.py",
+        "src/plangraph/keeper/schema_pg.py",
+        "rust/pg-ctx/src/mirror.rs",
+        "rust/pg-ctx/src/nav/markdown.rs",
+        "docs/contract/keeper-contract-v1.json",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_ops.py",
+        "src/plangraph/keeper/api.py",
+        "rust/plangraph-cli/src/keeper_define.rs",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-ctx/src/lib.rs"
+      ],
+      "write_set": [
+        "docs/specs/CARD-REFS.md",
+        "docs/specs/CARD-REFS.card.yaml",
+        "docs/specs/CARD-REFS.tree.tsv"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper define, edit, READY and batch paths required' >&2; exit 1; fi"
+      ],
+      "check_cmd": "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper define, edit, READY and batch paths required' >&2; exit 1; fi",
+      "heldout_check": "if true; then printf '%s\\n' 'UNCLAIMABLE - native Keeper define, edit, READY and batch paths required' >&2; exit 1; fi",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "public-contract"
+      ],
+      "estimate_tokens": 43000
+    }
+  }
+}

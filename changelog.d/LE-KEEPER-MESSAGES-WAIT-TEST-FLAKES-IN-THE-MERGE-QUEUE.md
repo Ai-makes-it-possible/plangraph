@@ -1,0 +1,1 @@
+- Replace the flaky Keeper message-wait test with deterministic Rust checks for lock release, rereading without a notification, and authenticated timing attribution.

@@ -17,3 +17,10 @@ size = 1000
 sha256 = "0000000000000000000000000000000000000000000000000000000000000002"
 requirements_file = "/path/to/requirements-ci.txt"
 tool_cache = "/opt/hostedtoolcache"
+
+# Optional, local to one persistent repository enrollment. Reserve this
+# prepared account for the installed service. Use the approved label for this host.
+# [repository_runner]
+# repository = "owner/repo"
+# user_index = 1
+# label = "plangraph-linux-dell"

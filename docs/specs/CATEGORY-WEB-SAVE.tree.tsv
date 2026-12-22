@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+docs/specs/ITEM-CATEGORY-RANKED.md	read	yes	E1	Pinned source or prerequisite
+src/plangraph/web/page_table_view.js	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/api_routes.py	read	yes	E1	Pinned source or prerequisite
+src/plangraph/keeper/store_tokens.py	read	yes	E1	Pinned source or prerequisite
+rust/plangraph-cli/src/keeper_policy.rs	read	yes	E1	Pinned source or prerequisite
+docs/contract/keeper-contract-v1.json	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-WEB-TABLE.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-WEB-TABLE.card.yaml	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-RANK-CORE.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/ITEM-CATEGORY-RANKED.card.yaml	read	yes	E1	Pinned source or prerequisite
+docs/specs/CATEGORY-WEB-SAVE.md	write	yes	E1	changed. Activation amendment only [final line budget 87]
+docs/specs/CATEGORY-WEB-SAVE.card.yaml	write	yes	E1	changed. Activation amendment only [final line budget 71]
+docs/specs/CATEGORY-WEB-SAVE.tree.tsv	write	yes	E1	changed. Activation amendment only [final line budget 47]
+rust/item-category-web/src/browser.rs	sibling	no	E1	changed only after explicit browser-write approval and owner landing
+rust/item-category-web/Cargo.toml	sibling	no	E1	read after CATEGORY-WEB-TABLE creates the shared crate
+rust/item-category-web/src/lib.rs	sibling	no	E1	read after CATEGORY-WEB-TABLE creates the shared crate

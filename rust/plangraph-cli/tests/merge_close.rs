@@ -487,32 +487,37 @@ fn scheduled_preview_fails_if_the_selected_project_scan_is_incomplete() {
     keeper.assert_finished();
 }
 
+/// Preserve deploy reasons for readback without proposing routing actions for them.
 #[test]
-fn reconcile_persists_one_routing_batch_and_only_requests_a_watched_dry_run() {
+fn completion_batch_reconcile_persists_one_routing_batch_and_only_requests_a_watched_dry_run() {
     use plangraph_cli::merge_close::reconcile_with;
 
     let control = Script::new([
         (json!({"refresh":"start"}), json!({"scan":"running"})),
         (json!({"refresh":"status"}), json!({"scan":"ready"})),
+        (json!({"refresh":"start"}), json!({"scan":"running"})),
+        (json!({"refresh":"status"}), json!({"scan":"ready"})),
     ]);
-    let keeper = Script::new([(
-        json!({"apply":false,"watch":true,"require_seats":true}),
-        json!({
-            "merged_not_done": 10, "alert": true,
-            "would_close": [{"key":"demo:A"}],
-            "listed": [
-                {"key":"demo:B","reason":"evidence_unverified: unmerged_work_or_lanes_unknown"},
-                {"key":"demo:C","reason":"evidence_unverified: deploy_pending: service"},
-                {"key":"demo:D","reason":"evidence_unverified: decision_merge_only: demo abc"},
-                {"key":"demo:E","reason":"seats_missing: required review unavailable"},
-                {"key":"demo:F","reason":"evidence_unverified: NO-WITNESS demo:F: cited review unavailable or unwitnessed"},
-                {"key":"demo:G","reason":"evidence_unverified: merge_repo_ambiguous: demo, data"},
-                {"key":"demo:H","reason":"coverage: insufficient_seat_families: need 2"},
-                {"key":"demo:I","reason":"evidence_unverified: owner_hold: fixture"},
-                {"key":"demo:J","reason":"evidence_unverified: role_not_applicable: fixture"}
-            ]
-        }),
-    )]);
+    let request = json!({"apply":false,"watch":true,"require_seats":true});
+    let pending = json!({
+        "merged_not_done": 10, "alert": true,
+        "would_close": [{"key":"demo:A"}],
+        "listed": [
+            {"key":"demo:B","reason":"evidence_unverified: unmerged_work_or_lanes_unknown"},
+            {"key":"demo:C","reason":"evidence_unverified: deploy_pending: host_sync_release_receipt_unavailable: fixture-local"},
+            {"key":"demo:D","reason":"evidence_unverified: decision_merge_only: demo abc"},
+            {"key":"demo:E","reason":"seats_missing: required review unavailable"},
+            {"key":"demo:F","reason":"evidence_unverified: NO-WITNESS demo:F: cited review unavailable or unwitnessed"},
+            {"key":"demo:G","reason":"evidence_unverified: merge_repo_ambiguous: demo, data"},
+            {"key":"demo:H","reason":"coverage: insufficient_seat_families: need 2"},
+            {"key":"demo:I","reason":"evidence_unverified: owner_hold: fixture"},
+            {"key":"demo:J","reason":"evidence_unverified: role_not_applicable: fixture"}
+        ]
+    });
+    let mut available = pending.clone();
+    available["listed"][1]["reason"] =
+        json!("evidence_unverified: deploy_pending: live_evidence_missing");
+    let keeper = Script::new([(request.clone(), pending), (request, available)]);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("watch.json");
     let line = reconcile_with(&keeper, &control, Some(true), &path, Duration::ZERO).unwrap();
@@ -520,11 +525,15 @@ fn reconcile_persists_one_routing_batch_and_only_requests_a_watched_dry_run() {
     let batch: Value =
         serde_json::from_str(line.strip_prefix("reconcile-merged\t").unwrap()).unwrap();
     assert_eq!(
-        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap(),
+        serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(),
         batch
     );
     assert_eq!(batch["alert"], true);
     assert_eq!(batch["merged_not_done"], 10);
+    assert_eq!(
+        batch["deployment_pending"],
+        json!([{"key":"demo:C","reason":"evidence_unverified: deploy_pending: host_sync_release_receipt_unavailable: fixture-local"}])
+    );
     assert_eq!(
         batch["refusals"],
         json!({"deploy_pending":1,"decision_merge_only":1,"seats_missing":3,
@@ -539,6 +548,12 @@ fn reconcile_persists_one_routing_batch_and_only_requests_a_watched_dry_run() {
             {"action":"CLOSE","item":{"key":"demo:D","reason":"evidence_unverified: decision_merge_only: demo abc"}},
             {"action":"RESCOPE","item":{"key":"demo:G","reason":"evidence_unverified: merge_repo_ambiguous: demo, data"}}
         ])
+    );
+    let line = reconcile_with(&keeper, &control, Some(true), &path, Duration::ZERO).unwrap();
+    assert!(line.contains("live_evidence_missing"), "{line}");
+    assert!(
+        !line.contains("host_sync_release_receipt_unavailable"),
+        "{line}"
     );
     control.assert_finished();
     keeper.assert_finished();

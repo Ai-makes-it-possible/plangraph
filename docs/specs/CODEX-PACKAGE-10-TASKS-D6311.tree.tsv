@@ -1,0 +1,28 @@
+path	disposition	required	row IDs	label
+docs/checkpoints/FRESH-BASE-FLEET-LAUNCH.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.card.yaml	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/work_mode_settings.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_flow.rs	read	yes	E1	Pinned source or prerequisite
+rust/worker-core/src/bin/pg-package-host.rs	read	yes	E1	Pinned source or prerequisite
+docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION.tree.tsv	read	yes	E1	Pinned source or prerequisite
+docs/REVIEW-METHOD.md	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_review_record.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_review_group.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_review_group_tests.rs	read	yes	E1	Pinned source or prerequisite
+rust/pg-spawnd/src/native_writer_review.rs	read	yes	E1	Pinned source or prerequisite
+tools/check_file_size.py	read	yes	E2	Existing lane documentation cap and reserved headroom
+skills/phase-batch-orchestration/SKILL.md	write	yes	E1 E2 E3	changed. Ten-item envelope, in-session brief and runtime [final line budget 184]
+rust/pg-hook/src/checkpoint_size.rs	write	yes	E2	changed. Configured evidence-backed check [final line budget 190]
+rust/pg-hook/tests/checkpoint_size.rs	write	yes	E2 X2	changed. Config and range check / X2 new test checkpoint_budget_reads_approved_limits [final line budget 210]
+rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E1 E2 E3	changed. Native package count and identity admission [legacy no-growth ceiling 595; keep new behavior in scoped bounded files]
+rust/pg-spawnd/src/main.rs	write	yes	E1 E3	changed. Register package admission tests [final line budget 235]
+rust/pg-spawnd/src/native_package_admission_tests.rs	write	yes	E1 X1 E3 X3	new. Ten and eleven task fixtures / X1 new test native_package_accepts_ten_and_refuses_eleven / X3 new test native_package_records_shared_continuation_receipts [final line budget 190]
+docs/checkpoints/checkpoint-size.md	write	yes	E2	changed. Ledger-backed checkpoint limits [final line budget 108]
+docs/rust-hooks.md	write	yes	E2	changed. Configuration contract [legacy no-growth ceiling 405; keep new behavior in scoped bounded files]
+docs/native-codex-writer.md	write	yes	E1 E2 E3	changed. Single package context and recorded evidence [legacy no-growth ceiling 555; keep new behavior in scoped bounded files]
+docs/SPAWNER.md	write	yes	E1 E2 E3	changed. External package wiring contract [final line budget 667, replace existing wording]
+rust/pg-spawnd/src/native_batch_admission.rs	write	yes	E1	changed. Validate package count before placement [final line budget 105]
+docs/writer-feeder.md	write	yes	E1	changed. Package admission rule [final line budget 400]
+changelog.d/CODEX-PACKAGE-10-TASKS-D6311.md	write	yes	E1 E2 E3	new. Release note and deployment action [final line budget 12]
+docs-map.d/868d931729e15fffe3a2395f9480d7f1ee22b9fda969438c6ab7ed0d33cdf17c.map	write	yes	E1 E3	new. rust/pg-spawnd/src/native_package_admission_tests.rs -> docs/native-codex-writer.md [final line budget 1]

@@ -1,47 +1,49 @@
 # LE-KEEPER-MERGED-HINT-TRAILER-ONLY
 
-- plan_source: Keeper claim gate item and the PR 1560 fix brief.
-- base commit: 6e886ac6e3
-- card SHA-256: cbaba2bc1f32b3f351efb2b6ee273866e03514b793c82d48cfa4f38bb53a7dd1
-- tree SHA-256: 2f170e3f7a7073c0e6f136f4677308725dc16f72e7872908c7bb3642d8f56ba9
-- evidence_after_deploy: Check ready, show and claim on an open item after its specification lands. Check that a mixed landing still requires reconciliation.
+- plan_source: Supplied Keeper item, PR 1560 claim-gate fix and the pipeline-plan-1106 ruling relayed by attended-impl-1105.
+- base commit: `d23a6a693`
+- card SHA-256: f955e7f90132eda751af354082f3805c026c8d9e93f13574014d50ede6b4a2c5
+- tree SHA-256: 53f4544de154582c1ad096cd82848a92cce6ecd068166e58ff321d0ce19d7ccc
+- evidence_after_deploy: Capture Keeper show, ready and the close preview for the same approved trailer-only and delivered witnesses. Record the commits, subjects, changed paths and observed classes. Resolve Q1 before using the four historical items as a live acceptance check.
 
 ## Objective
 
-Allow an item to be claimed after its specification lands.
+Separate a Plan-Item mention from delivered work in Keeper show, readiness, automatic close and replan using one per-item Git evidence rule.
 
 ## Decision sources
 
-- `context_sources.py::work_index` and `context_sources.py::plan_item_commits` supply uncancelled default-branch candidates. Preserve their trailer, revert and origin checks.
-- The predicate in `delivery/classify.rs::spec_path` on the base accepts `docs/specs/`, `changelog.d/` and direct `.map` fragments under `docs-map.d/`. The shared Rust predicate uses these same paths. Require at least one changed path relative to the first parent. An empty, unreadable or mixed diff remains a delivery candidate for claim.
-- `context_sources.py::_split` validates item keys before hint lookup. `context_sources.py::indexed_work` defines repository-local order. Apply it across full and bare item spellings. Compare eligible hints from different repositories by commit time.
+- D-6336, D-6343, D-7366, D-7397 and D-7404 are named in the supplied item. The later ruling defines delivery as the intersection of an item's own Plan-Item trailer and a verified changed path outside the spec-only set. Reuse the exact boundaries of `rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs::is_spec_path`, which covers the specification tree, changelog fragments and direct docs-map fragments. A deletion counts as a changed path. For displays, a trailed commit confined to those paths is `trailer only`; a qualifying trailed commit is `already merged`. A subject or a matching phrase in the item's done check supplies no additional authority.
+- The close-path ruling supersedes the untagged single-item allowance in [MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM](MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md) and in `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs::Delivery::delivers`. The actual contributing commit must carry its item's trailer. Preserve the pinned default history, matching of qualified and legacy bare trailers in their repository context, exclusion of inner merges and existing PR/forge checks. Compare the diff against the actual contributing commit's first parent. A merge envelope can identify the candidates. Its aggregate diff supplies no contributing paths, and its trailer cannot transfer authorship to an untagged contributor. Show, claim and close use the same authored boundaries. A non-merge or squash landing contributes its own diff.
+- The PR 1560 claim fix is already in main. This spec supersedes that landing's `spec landed` display and its treatment of unchecked objects as delivery candidates in `rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs::project`. Read failures and incomplete diffs remain unverified and retryable. A verified path outside the spec set is needed to declare delivery or refuse claim as already merged. Preserve other claim refusals.
+- Q1. Which live witnesses should the owner accept? Default A: follow the 12-21 path-class ruling and replace the four historical trailer-only expectations with a real spec-only witness and a qualifying comparison. Option B: retain the four historical expectations and request an amended, structured done-check-to-path rule before implementing them. The named commits for LE-PLAN-ORDER-WRITERS-BYPASS-HOST-PLACEMENT, LE-WRITER-STATUS-FILE-COMMITTED, LE-KEEPER-GATE-CANCELLED-DEP-BLOCKS-CHILDREN and LE-SPAWNER-SOL-SEAT-WITNESS each carry the key and change paths outside the current spec set. Under A they therefore classify as delivery if presented as current candidates. The terminal-state display rule in `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs::stale` also suppresses stale hints for terminal items. Owner confirmation is needed for the original read-back.
+- Q2. How should a verified empty diff appear? Default A: classify it as non-delivery and show `trailer only` with an empty path list. Option B: classify it as non-delivery with a distinct empty-diff reason. In either case an unreadable diff is an unverified observation and cannot prove delivery.
+
+- Q3. How should the ruling cover the distinct router `close-merged` verb? Default A: require the same diff classification for its Plan-Item-derived proof and keep independently authorized head-bound GO proofs on their existing path. Option B: apply the new classification only to automatic close and watched replan. Confirm which scope the owner meant by the close-merged fixture.
 
 ## State and ownership
 
-Retain the original index for evidence. The native context caches a projection only after every candidate object has been classified. A deadline or object read failure leaves the same index eligible for retry. Direct and indexed lookups share successful classifications by repository and object ID when the Git adapter supports caching. Concurrent reads merge their observations after reacquiring the interpreter lock. The classification writes no Keeper state.
-
-The write set covers the PR and its review corrections, including paths restored to their main-branch versions and paths removed from the reviewed revision.
+Retain the original default-branch index for evidence and audit. Resolve the pinned commit and introducing merge before projecting a delivery hint, including the direct show path that currently adds merge metadata after classification. The native claim projection and warmed close index are derived views. Store immutable subject and path observations by repo and commit, distinguish proven delivery, trailer-only and unavailable, and reuse the complete result across reader paths. Reuse the existing partial retry and concurrent cache merge in `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/cache.rs::classify`. Do not publish a complete projection from an incomplete object walk. Show the subject and changed paths with the displayed commit; preserve a verified delivery when another candidate is trailer-only. A trailer-only or unavailable observation cannot contribute to the stale-ready merged count. This classification writes no Keeper events. Automatic apply still revalidates the proof before recording a close.
 
 ## Call paths
 
-The installed daemon in `refresh_preview/daemon.rs::serve` binds the native policy to the Keeper context. `store_context.py::_claim_guard` and `_ready_items` consume the projected candidates through `_indexed_delivery`. `_work` supplies the direct show and brief context. `_stale_reason` retains real delivery and premise reasons and displays the spec SHA for active items with a spec-only landing.
+- `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs::Python::bind_claim_landings` installs the indexed and direct projections used by `src/plangraph/keeper/store_context.py::_claim_guard`, `src/plangraph/keeper/store_context.py::_ready_items` and the existing show/brief context. Use the same class, subject and path observation in both projections. Project the evidence through the existing Rust stale display callback and reuse the existing delivery-only commit field for the merged counter.
+- `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs::delivery_proofs` consumes the same classification in the close path during frozen preview and transactional apply. Watched replan calls the same close verb from `rust/plangraph-cli/src/merge_close.rs::reconcile_with`. Preserve the existing report's refusal and apply receipts, and prove the watched report does not propose CLOSE for a trailer-only item. The named pass and false-close recovery use the same delivery predicate through the close-path batch. Under Q3 default A, bind the same classifier at the trailer-derived witness used by `src/plangraph/keeper/store_waiver.py::_merged_go_proof` and `src/plangraph/keeper/store_waiver.py::_merged_waiver_only`, using `src/plangraph/keeper/store_waiver.py::_merged_work_commits` where that caller obtains its candidates. Revalidate on the pinned commit before writing. Place this Rust adapter beside the existing delivery binding and install it through the installed daemon hook.
+- Update the writer brief requirements at `skills/batch-writer/SKILL.md:53` and `skills/unattended-orchestration/SKILL.md:92`. A commit that fixes an item uses `Plan-Item`. A preparation or adjacent-only commit that should cite the item uses `Plan-Item-Part`. The key gate already validates that trailer in `rust/pg-policy/src/known_plan_item_keys.rs:44`. Keeper records the partial landing in an item note and leaves the item's state as it was, as documented in `docs/KEEPER.md:402`. Reflect this distinction in the Keeper documentation and existing capability descriptions.
 
 ## Reuse
 
-Classify spec and code paths through the tree walk in `deploy_snapshot/objects.rs::Objects::first_parent_has_path`. Share the predicate with merge-close, which reads full diffs through `Objects::first_parent_diff`. The direct context reuses the existing trailer and revert reader and resolves the introducing merge only for the first displayed delivery.
+Use `rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs::Objects::first_parent_diff` for changed paths and `rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs::Objects::raw_plan_items` for commit trailers. Reuse the authored range from `rust/plangraph-cli/src/keeper_policy/deploy_snapshot/topology.rs::Topology::landing_commits` for merged PRs, and place the shared contributing-commit classification in the existing `claim_landings.rs` module so the native context and close classifier can call it. Retain the direct/indexed key ordering and existing revert checks from `src/plangraph/keeper/context_sources.py::plan_item_commits` and `src/plangraph/keeper/context_sources.py::indexed_work`.
 
 ## Tests
 
-- `spec_paths_are_partitioned_from_mixed_and_code_landings` checks path boundaries, deletions, empty commits and reuse under an elapsed deadline.
-- `keeper_allows_spec_only_claims_and_surfaces_the_landing_sha` checks the native Keeper binding with Git fixtures for both claim guard modes, bare and full trailer ordering, and older code below many specs. The database portion drives public claim, ready and show.
-- The native fixture also retries an incomplete index, overlaps classifications from repository aliases, reuses the result on show, and covers malformed keys and adapters without an instance dictionary.
+- E1 · changed · `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs` · `keeper_allows_spec_only_claims_and_surfaces_the_landing_sha`. Extend the installed native binding fixture. Drive show, ready and claim for a trailed spec-only commit, and for a named commit with a path outside the spec set. Assert subject and paths together with `trailer only` versus `already merged`, merged counts and claim outcomes. Include an incomplete diff that retries and does not report delivery prematurely.
+- B1 · changed · `rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs` · `scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch`. Extend its existing delivery exercise with a spec-only trailed commit and an untagged code commit in a landing naming just that item, and a separate item with its own trailed code commit. Assert frozen preview and apply refuse the former and accept the latter with its exact proof. Keep the mixed-PR, inner-merge, plain-landing and reopened-key cases. For Q3 default A, exercise router preview and apply for both trailer-derived witnesses through the manual close route.
+- X1 · changed · `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs` · `watched_reconcile_reuses_published_index_without_holding_writer_lock`. Exercise both witnesses through the existing call to `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile_tests.rs::exercise_watched_report`. Extend that fixture to drive the watched native route through KeeperHandler. Verify the trailed spec-only candidate yields a refusal and the delivered key yields a would-close row from which replan can propose CLOSE.
 
 ## Non-goals
 
-Done-check path matching remains open. `store_context.py::_premise_context` consumes the item's prose done criteria. Preserve the existing open PR, decision and evidence gates.
+Preserve existing authority, deployment, lane and seat gates. The spec does not infer done-check file sets from free text. The false-close recovery item owns mutations to historically closed records.
 
 ## Acceptance
 
-```sh
-cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::python::claim::tests
-```
+Run the card checks and compare the served show and ready result to a close preview for the same two verified witnesses. Resolve Q1 before claiming the original live check. Retain the evidence for the close-path batch.

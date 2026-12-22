@@ -1,0 +1,69 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-KEEPER-BACKUP-NO-PGCLIENT": {
+      "outcome": "Make host install dry runs block deployment on a missing or too-old PostgreSQL dump client before credential placement.",
+      "read_set": [
+        "rust/plangraph-cli/src/land/deploy_host.rs",
+        "rust/plangraph-cli/src/land/deploy_host_check.rs",
+        "rust/plangraph-cli/src/land/deploy_probe.rs",
+        "rust/plangraph-cli/src/land/deploy_plan_cli.rs",
+        "deploy/manifest.toml",
+        "deploy/systemd/pg-keeper-backup.service",
+        "rust/pg-keeper-backup/src/docker.rs",
+        "docs/keeper-backup.md",
+        "CONTRIBUTING.md",
+        "tools/check_file_size.py",
+        "rust/plangraph-cli/tests/deploy_host_check.rs",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/land/deploy.rs",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/land/deploy_tests.rs"
+      ],
+      "write_set": [
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/land/deploy_host.rs",
+        "rust/plangraph-cli/src/land/deploy_host_check.rs",
+        "rust/plangraph-cli/src/land/deploy_pg_client.rs",
+        "rust/plangraph-cli/src/land/deploy_probe.rs",
+        "rust/plangraph-cli/src/land/deploy.rs",
+        "rust/plangraph-cli/src/land/deploy_tests.rs",
+        "docs/keeper-backup.md",
+        "docs/landing-train.md",
+        "capabilities.toml",
+        "changelog.d/le-keeper-backup-no-pgclient.md",
+        "rust/plangraph-cli/src/land/mod.rs",
+        "docs-map.d/<deploy-pg-client-rs-fragment>.map",
+        "rust/plangraph-cli/src/deploy_manifest/unit_entry.rs",
+        "docs-map.d/<unit-entry-rs-fragment>.map",
+        "rust/plangraph-cli/tests/deploy_pg_client.rs",
+        "docs-map.d/<tests-deploy-pg-client-rs-fragment>.map",
+        "deploy/systemd/README.md"
+      ],
+      "exports": [
+        "MISSING tool:pg_dump>=17",
+        "plangraph land-train deploy-host --op check",
+        "plangraph land-train deploy-plan",
+        "X1 keeper_backup_missing_or_old_pg_dump_blocks_dry_run (rust/plangraph-cli/tests/deploy_pg_client.rs; new)",
+        "X2 deploy_plan_shows_tool_before_key_placement (rust/plangraph-cli/src/land/deploy_tests.rs; changed)",
+        "X3 postgres_tool_finding_round_trips (rust/plangraph-cli/tests/deploy_pg_client.rs; new)"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_host_check --test deploy_pg_client && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib deploy_tests",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 26000
+    }
+  }
+}

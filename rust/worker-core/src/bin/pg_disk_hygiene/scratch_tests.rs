@@ -90,6 +90,7 @@ fn disk_hygiene_discovers_stale_fast_check_targets_in_configured_cache() {
         tmp.path(),
         &tmp.path().join("units"),
         vec![],
+        &[],
         &Budget::new(Instant::now(), &Instant::now),
         Duration::ZERO,
         |_| {

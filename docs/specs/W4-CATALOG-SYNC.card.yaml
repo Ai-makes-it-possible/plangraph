@@ -1,0 +1,47 @@
+project: plangraph
+cards:
+  W4-CATALOG-SYNC:
+    outcome: Classify every enabled route's prompt-training policy and switch all policy readers in one cutover with disabled declarations retained.
+    read_set:
+      - tools/registry.py
+      - tools/registry_loader.py
+      - tools/combo-contract.py
+      - tools/sync-ide-models.py
+      - tools/sync-router-tiers.py
+      - src/plangraph/catalog_data.py
+      - src/plangraph/spawner/service.py
+      - src/plangraph/spawner/catalog_schema.sql
+      - src/plangraph/routing_support/catalog_schema.sql
+      - src/plangraph/planner/legs.py
+      - src/plangraph/planner/routing.py
+      - rust/pg-spawnd/src/lab.rs
+      - tests/omniroute/test_registry.py
+      - deploy/omniroute/README.md
+      - docs/specs/OR-REGISTRY-RECONCILE-RUST-PLANNER.md
+      - skills/routing-registry/SKILL.md
+      - skills/routing-registry/references/file-map.md
+    write_set:
+      - catalog/ai-registry.json
+      - catalog/ai-registry.schema.json
+      - catalog/ide-models.json
+      - deploy/omniroute/combos.json
+      - deploy/omniroute/clients/litellm/config.yaml
+      - deploy/omniroute/clients/opencode.jsonc
+      - deploy/omniroute/clients/openhands/config.toml
+      - deploy/omniroute/clients/openhands/tier-profiles.json
+      - deploy/omniroute/clients/models.md
+      - docs/routing.md
+      - rust/plangraph-cli/tests/omniroute_registry_cutover.rs
+      - changelog.d/W4-CATALOG-SYNC.md
+    exports:
+      - routes[].prompt_training_policy
+      - "E1: enabled_routes_have_prompt_training_policy"
+      - "B1: disabled_catalog_declarations_stay_out_of_serving_routes"
+      - "X1: route_training_policy_drives_private_admission"
+    forbid_paths: [src/, tools/registry.py, .github/, tools/new_code_allowlist.txt]
+    smoke_checks: [git diff --check, python3 tools/combo-contract.py]
+    check_cmd: "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test omniroute_registry_cutover"
+    heldout_check: null
+    window_class: 128k
+    risk_tags: [public-contract, migration]
+    estimate_tokens: 36000
