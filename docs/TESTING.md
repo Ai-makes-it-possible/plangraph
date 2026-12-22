@@ -179,6 +179,10 @@ tests in local preflight and the affected PR tier. GitHub merge groups use
 [the docs-only exception or the full suite](specs/CI-RUNS-ONCE-PER-TREE.md)
 on the queue candidate. Train and `ci-full` pull requests
 targeting main can also run full CI or reuse a verified dispatch.
+Policy and workflow edits run the matrix, workflow-name and draft-lane checks early. Guarded CI runs upload a
+[head-bound pytest receipt](ci-gate.md#tree-wide-guard-evidence) from a probe that clears the `PYTEST_SHARD` family.
+The Rust fixture uses installed pytest and the real affected wrapper for both routes and checks a prefix-colliding sibling.
+It compares the unsharded collection with the receipt and replays the gate using the workflow's range environment.
 Bounded `plangraph fast-checks` also selects Rust tests that name a changed
 Python input, including the Keeper priority fixture for `store_input.py`.
 The `ci_workflow_rules` suite uses the checkout-built selector to verify that
@@ -494,6 +498,8 @@ tests still qualify. The compatibility selector calls
 Rust fixtures in relocated test archives resolve checkout files using the
 runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
 fixture uses it before searching the Cargo build directory.
+Fast-check fixtures copy the production commit gate from the test build's
+source so synthetic checkouts use the same `GATE_PATHS` table.
 
 ## Plan page viewport check
 
