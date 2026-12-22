@@ -111,7 +111,7 @@
           st.filters.priority = val.split(",").filter(Boolean).map(function (v) {
             return Number(safeDec(v)) || 0;
           });
-        } else if (st.filters[facet] !== undefined) {
+        } else if (Object.prototype.hasOwnProperty.call(st.filters, facet)) {
           st.filters[facet] = val.split(",").map(safeDec);
         }
       }

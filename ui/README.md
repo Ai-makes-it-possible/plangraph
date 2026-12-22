@@ -1,0 +1,55 @@
+# Web interface
+
+The main page of plangraph: `plangraph live-page publish` builds it into the folder the web server
+serves (see `../deploy/README.md`). TypeScript, React 19, Vite, Tailwind 4 and shadcn/ui components.
+It is a static page with its data files beside `index.html`, served at whatever path the folder is
+served.
+
+## Build
+
+From a clean checkout (Node 22.18 or newer):
+
+```sh
+npm --prefix ui run from-clean
+```
+
+The result is `ui/dist/`. No package install script runs, and the built page asks no other server.
+
+## Data
+
+The page reads files that lie beside its `index.html`:
+
+| File | Content | Without it |
+| --- | --- | --- |
+| `plan.json` | the published plan | the page says that there is no plan data |
+| `groups.json` | groups of phases (short and long names), an optional plain `title` per phase, project names, order, hidden, finished and paused projects, phases shown as one box, items not sorted yet | every phase stands in "Not sorted yet" |
+| `agents.json` | agents per host; optional `host_id`, `last_contact_at` and `resources` (used, allowed and total cores, memory, disk; used and allowed places) | the older `agents_view` of the plan is shown, with its age |
+| `pull-requests.json` | open pull requests of one repository | the page says that there is no data |
+
+Each file is read and checked by one module in `src/data/`; no other code touches raw JSON. A file is
+absent only on 404 or when the start page comes back; a server fault, 20 s without an answer, a
+redirect or a wrong form make it "could not be read"; so does a table given as `null`, while a
+missing one is empty (`agents: null` of one host is said of that host alone). A broken entry is
+skipped and counted.
+
+Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`,
+`#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`. The
+groups stand in the order they were opened; an empty `phase=` is the box of the unsorted items.
+
+Links of the old page still work: `#sel=<item key>`, `?sel=<item key>` and its other `#` fields open
+the item, else the project they name, else the page of the old tab, and the address takes its new
+form without a history entry.
+
+## Tests
+
+```sh
+npm --prefix ui run typecheck
+npm --prefix ui test              # unit tests (Vitest)
+npm --prefix ui run build
+npm --prefix ui run test:browser  # browser tests (Playwright) against the build
+```
+
+`UI_BROWSER` names the Chromium executable for the browser tests; without it Playwright uses its
+own download (`npx playwright install chromium`). Where a display is set and the headless browser
+then paints no frames (seen under WSL), run them with `DISPLAY` and `WAYLAND_DISPLAY` unset. The tests serve `dist/` below a folder, use
+invented data and fail on any console error or request to another server.

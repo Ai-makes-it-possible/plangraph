@@ -495,3 +495,27 @@ documentation = "docs/keeper-operations.md#named-merge-close-and-deployment-duti
 
 ["plangraph keeper-restart --deployment-state"]
 documentation = "docs/keeper-postgres.md#native-deployment-schema"
+
+["pg-page-check --page"]
+documentation = "docs/TESTING.md#plan-page-viewport-check"
+
+["plangraph live-page follow"]
+documentation = "deploy/README.md#live-page"
+
+["plangraph live-page export"]
+documentation = "deploy/README.md#live-page"
+
+["plangraph live-page check"]
+documentation = "deploy/README.md#live-page"
+
+["plangraph setup apply --component plangraph-render"]
+documentation = "deploy/README.md#live-page"
+
+["plangraph setup check --component plangraph-render"]
+documentation = "deploy/README.md#live-page"
+
+["plangraph live-page alert"]
+documentation = "docs/fleet-sync.md#production-checkout-guard-and-audit"
+
+["plangraph live-page publish --page"]
+documentation = "deploy/README.md#local-graph-libraries"
