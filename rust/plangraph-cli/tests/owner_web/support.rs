@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -224,9 +225,15 @@ pub fn own_uid(uid: u32) -> bool {
     uid == unsafe { libc::getuid() }
 }
 
+/// Write a token file, closed to others.
+pub fn secret(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 pub fn config_text(dir: &Path, url: &str, socket: &Path, start_order: &str) -> String {
     let token = dir.join("token");
-    std::fs::write(&token, format!("{TOKEN}\n")).unwrap();
+    secret(&token, &format!("{TOKEN}\n"));
     format!(
         "owner_login = \"{OWNER}\"\norigin = \"{ORIGIN}\"\nsocket = \"{}\"\nproxy_uid = 4000000\n\
          keeper_url = \"{url}\"\ntoken_file = \"{}\"\nstart_order = {start_order}\n\
@@ -274,6 +281,10 @@ impl Web {
         let listener = bind(&config).unwrap();
         std::thread::spawn(move || serve(listener, config, allow).unwrap());
         socket
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
     }
 
     pub fn keeper(&self) -> MutexGuard<'_, Keeper> {

@@ -1,8 +1,9 @@
 //! T7: the keeper of this checkout with a real database, the service and the built command.
 use super::keeper_postgres::{self, KeeperCommand};
-use super::support::{answer, config_text, own_uid, send, uuid, Request};
+use super::support::{answer, config_text, own_uid, secret, send, uuid, Request};
 use plangraph_cli::owner_web::{bind, body_bytes, serve, Config};
 use serde_json::{json, Value};
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
@@ -29,6 +30,37 @@ sys.stdin.read()
 server.shutdown()
 "#;
 
+/// The fixture may be skipped only where the environment names no database.
+fn require_no_database(env: impl Fn(&str) -> Option<OsString>) {
+    let named = [
+        "PLANGRAPH_TEST_PG_DSN",
+        "PG_BIN",
+        "PLANGRAPH_TEST_PG_PYTHONPATH",
+    ]
+    .into_iter()
+    .find(|name| env(name).is_some_and(|value| !value.is_empty()));
+    if let Some(name) = named {
+        panic!("{name} names a database and the keeper fixture cannot use it; see the SKIP line");
+    }
+}
+
+#[test]
+#[should_panic(expected = "names a database")]
+fn a_named_server_folder_is_not_skipped() {
+    require_no_database(|name| (name == "PG_BIN").then(|| "/nowhere".into()));
+}
+
+#[test]
+#[should_panic(expected = "names a database")]
+fn a_named_database_is_not_skipped() {
+    require_no_database(|name| (name == "PLANGRAPH_TEST_PG_DSN").then(|| "host=x".into()));
+}
+
+#[test]
+fn without_a_named_database_the_fixture_may_be_skipped() {
+    require_no_database(|name| (name == "PG_BIN").then(OsString::new));
+}
+
 struct RealKeeper {
     url: String,
     tokens: Value,
@@ -38,7 +70,10 @@ struct RealKeeper {
 
 impl RealKeeper {
     fn start(root: &Path) -> Option<Self> {
-        let mut command = keeper_postgres::command()?;
+        let Some(mut command) = keeper_postgres::command() else {
+            require_no_database(|name| std::env::var_os(name));
+            return None;
+        };
         command
             .arg(KEEPER)
             .arg(root)
@@ -96,7 +131,7 @@ impl RealKeeper {
     /// Run `plangraph owner …` with the profile of one principal.
     fn owner(&self, root: &Path, who: &str, args: &[&str]) -> Output {
         let token = root.join(format!("{who}.token"));
-        std::fs::write(&token, self.token(who)).unwrap();
+        secret(&token, self.token(who));
         Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .arg("owner")
             .args(args)
@@ -154,7 +189,7 @@ fn real_keeper_round_trip() {
     let file = root.join("owner-web.toml");
     let text = config_text(root, &keeper.url, &socket, "[\"demo\"]");
     std::fs::write(&file, text.replace("demo-lead", "receiver")).unwrap();
-    std::fs::write(root.join("token"), keeper.token("owner-web")).unwrap();
+    secret(&root.join("token"), keeper.token("owner-web"));
     let config = Config::load(&file, root).unwrap();
     let listener = bind(&config).unwrap();
     std::thread::spawn(move || serve(listener, config, own_uid).unwrap());

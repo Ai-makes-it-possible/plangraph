@@ -187,6 +187,16 @@ pub(super) fn in_effect<B: Body>(
     key: Option<&str>,
     deadline: Option<Instant>,
 ) -> Result<BTreeMap<String, Row<B>>, Failure> {
+    follow(keeper, key, deadline, |_| {})
+}
+
+/// `in_effect`, telling `took` each row that takes effect, oldest first.
+fn follow<B: Body>(
+    keeper: &Keeper,
+    key: Option<&str>,
+    deadline: Option<Instant>,
+    mut took: impl FnMut(&Row<B>),
+) -> Result<BTreeMap<String, Row<B>>, Failure> {
     let mut effective = BTreeMap::<String, Row<B>>::new();
     let mut since = 0;
     loop {
@@ -206,6 +216,7 @@ pub(super) fn in_effect<B: Body>(
                 continue;
             };
             if row.body.replaces() == effective.get(&row.key).map_or(0, |old| old.seq) {
+                took(&row);
                 effective.insert(row.key.clone(), row);
             }
         }
@@ -728,6 +739,18 @@ pub(super) fn answers(keeper: &Keeper, key: Option<&str>) -> Result<Vec<Value>, 
                 "epoch": body.epoch, "choices_sha256": body.choices_sha256})
         })
         .collect())
+}
+
+/// The number of the answer in effect instead of answer `seq`, when a newer one replaced it.
+pub(super) fn replaced_by(keeper: &Keeper, seq: i64) -> Result<Option<i64>, Failure> {
+    let mut key = None;
+    let current = follow::<AnswerBody>(keeper, None, None, |row| {
+        if row.seq == seq {
+            key = Some(row.key.clone());
+        }
+    })?;
+    let now = key.and_then(|key| current.get(&key)).map(|row| row.seq);
+    Ok(now.filter(|now| *now != seq))
 }
 
 /// Whether the item differs from the one an answer of `answers` was given for.

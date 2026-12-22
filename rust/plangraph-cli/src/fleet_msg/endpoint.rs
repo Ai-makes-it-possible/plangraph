@@ -133,6 +133,7 @@ impl Environment {
             url: url.clone(),
             authorization: token.map(|token| format!("Bearer {}", token.trim())),
             agent: agent(10),
+            response_max: None,
         })
     }
 }
@@ -258,6 +259,8 @@ pub(crate) struct Keeper {
     url: String,
     authorization: Option<String>,
     agent: ureq::Agent,
+    /// `None` keeps the HTTP client's own response limit, as the fleet-msg commands do.
+    response_max: Option<u64>,
 }
 
 /// A whole plan snapshot is larger than the client's default response limit.
@@ -270,6 +273,7 @@ impl Keeper {
             url: url.trim_end_matches('/').into(),
             authorization: Some(format!("Bearer {}", token.trim())),
             agent: agent(10),
+            response_max: Some(RESPONSE_MAX),
         }
     }
 
@@ -300,7 +304,7 @@ impl Keeper {
         if let Some(limit) = limit {
             request = request.config().timeout_global(Some(limit)).build();
         }
-        Self::response(request.call())
+        self.response(request.call())
     }
 
     /// A write verb; `limit` replaces the client's time limit for this call.
@@ -320,21 +324,22 @@ impl Keeper {
         if let Some(limit) = limit {
             request = request.config().timeout_global(Some(limit)).build();
         }
-        Self::response(request.send_json(body))
+        self.response(request.send_json(body))
     }
 
     fn response(
+        &self,
         sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     ) -> Result<Value, Failure> {
         let mut response =
             sent.map_err(|_| Failure::Transport("unreachable (keeper transport)".into()))?;
         let status = response.status().as_u16();
-        let raw = response
-            .body_mut()
-            .with_config()
-            .limit(RESPONSE_MAX)
-            .read_to_vec()
-            .map_err(|_| Failure::Transport("malformed keeper response".into()))?;
+        let body = response.body_mut();
+        let raw = match self.response_max {
+            Some(max) => body.with_config().limit(max).read_to_vec(),
+            None => body.read_to_vec(),
+        }
+        .map_err(|_| Failure::Transport("malformed keeper response".into()))?;
         let body = serde_json::from_slice::<Value>(&raw);
         if (200..300).contains(&status) {
             return if raw.is_empty() {
@@ -375,6 +380,54 @@ impl Keeper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+
+    /// A keeper whose message page is larger than the client's own response limit.
+    fn large_keeper() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let mut header = String::new();
+                while reader.read_line(&mut header).unwrap() > 2 {
+                    header.clear();
+                }
+                let body = if request.contains("/v1/health") {
+                    json!({"status": "ok"}).to_string()
+                } else {
+                    json!({"rows": [], "pad": "x".repeat(11 << 20)}).to_string()
+                };
+                let _ = write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn only_a_direct_keeper_reads_past_the_clients_limit() {
+        let port = large_keeper();
+        let hosts = json!({"port": port, "hosts": [
+            {"host": "local", "node_id": "n1", "key_id": "k1", "key_file": "key"}]});
+        let environment = Environment {
+            host: "local".into(),
+            inventory: inventory(hosts, "local").unwrap(),
+            status: json!({"Self": {"PublicKey": "n1", "Online": true, "HostName": "local"}}),
+        };
+        let keeper = environment.connect("local").unwrap();
+        assert_eq!(
+            keeper.request(Request::Messages(Vec::new())),
+            Err(Failure::Transport("malformed keeper response".into()))
+        );
+        let direct = Keeper::direct(&format!("http://127.0.0.1:{port}"), "token");
+        assert!(direct.get("messages", &[], None).is_ok());
+    }
 
     #[test]
     fn fleet_msg_endpoint_parity() {

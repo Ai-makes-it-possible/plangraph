@@ -66,14 +66,16 @@ plangraph owner order [--json]
 
 `--take` prints the answer with `item_changed` and then acknowledges it; the keeper accepts that only from
 the addressee. `delivery` is `confirmed` after this take and means nothing else. When `item_changed` is true,
-read the item again before acting. The decision row and the close of the item stay a step of the receiver
+read the item again before acting. `--take` of an answer that a newer one replaced is refused and names the
+answer to take. The decision row and the close of the item stay a step of the receiver
 (D-1013).
 
 ## Configuration
 
 `~/.config/plangraph/owner-web.toml`, example: `deploy/systemd/owner-web.toml.example`. The principal is
 `owner-web` with role `worker` and no projects, which allows no claim and no item change. `receivers` and
-`default_receiver` are names of keeper principals. Unit: `deploy/systemd/pg-owner-web.service`. The proxy
+`default_receiver` are names of keeper principals. The token file belongs to the user of the service and has
+mode 0600; with another owner or mode the service does not start. Unit: `deploy/systemd/pg-owner-web.service`. The proxy
 steps and live checks are in `deploy/keeper-proxy/README.md`.
 
 ## Known limits

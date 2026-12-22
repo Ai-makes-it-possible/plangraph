@@ -11,6 +11,7 @@ use crate::fleet_msg::Failure;
 use crate::site::config::expand;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: plangraph owner serve [--config FILE]
@@ -137,9 +138,11 @@ fn print_answers(keeper: &Keeper, flags: &Flags) -> Result<(), Failure> {
     });
     if let Some(take) = flags.take {
         let Some(answer) = answers.first_mut() else {
-            return Err(Failure::Refused(format!(
-                "message {take} is not an answer in effect"
-            )));
+            let said = match store::replaced_by(keeper, take)? {
+                Some(newer) => format!("message {take} was replaced by {newer}; take that one"),
+                None => format!("message {take} is not an answer in effect"),
+            };
+            return Err(Failure::Refused(said));
         };
         answer["item_changed"] = store::item_changed(keeper, answer)?.into();
     }
@@ -264,9 +267,18 @@ impl Config {
             return invalid("receivers");
         }
         config.token_file = expand(home, &config.token_file.to_string_lossy());
+        let unread = "cannot read the token file of owner-web.toml";
+        let file = std::fs::metadata(&config.token_file).map_err(|_| unread)?;
+        // SAFETY: getuid cannot fail and has no preconditions.
+        if !is_private(file.mode(), file.uid(), unsafe { libc::getuid() }) {
+            return Err(format!(
+                "the token file {} must belong to the user of the service, with mode 0600",
+                config.token_file.display()
+            ));
+        }
         config.token = std::fs::read_to_string(&config.token_file)
             .map(|token| token.trim().to_owned())
-            .map_err(|_| "cannot read the token file of owner-web.toml")?;
+            .map_err(|_| unread)?;
         if config.token.is_empty() {
             return invalid("token_file");
         }
@@ -288,6 +300,11 @@ impl Config {
     }
 }
 
+/// A secret file belongs to this user and is closed to all others.
+fn is_private(mode: u32, owner: u32, user: u32) -> bool {
+    owner == user && mode & 0o077 == 0
+}
+
 /// The keeper's form of a message recipient.
 fn is_principal(name: &str) -> bool {
     (1..=64).contains(&name.len())
@@ -297,4 +314,18 @@ fn is_principal(name: &str) -> bool {
         && !name.starts_with(['.', '-'])
         && !name.ends_with(['.', '-'])
         && name != "bus-ack"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_private;
+
+    #[test]
+    fn a_token_file_of_another_user_is_not_private() {
+        assert!(is_private(0o100600, 1000, 1000));
+        assert!(is_private(0o100400, 1000, 1000));
+        assert!(!is_private(0o100600, 0, 1000));
+        assert!(!is_private(0o100640, 1000, 1000));
+        assert!(!is_private(0o100602, 1000, 1000));
+    }
 }

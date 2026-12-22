@@ -1,0 +1,39 @@
+//! What the read commands say.
+use super::support::Web;
+use std::process::{Command, Output};
+
+fn take(web: &Web, seq: i64) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["owner", "answers", "--take", &seq.to_string()])
+        .env("HOME", web.dir.path())
+        .env("PG_URL", web.url())
+        .env("PG_TOKEN_FILE", web.dir.path().join("token"))
+        .env_remove("PLANGRAPH_ENV_FILE")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_STATE_HOME")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn take_of_a_replaced_answer_names_the_one_in_effect() {
+    let web = Web::new();
+    for (id, option, replaces) in [(1, "a", 0), (2, "b", 1), (3, "a", 2)] {
+        assert_eq!(web.answer(id, "demo:ASK", &[option], "", replaces).0, 200);
+    }
+    // A row that never took effect was not replaced.
+    let late = web.keeper().rows[1].clone();
+    let late = web.keeper().add_row("owner-web", late);
+    for (seq, message) in [
+        (1, "message 1 was replaced by 3; take that one".to_owned()),
+        (2, "message 2 was replaced by 3; take that one".to_owned()),
+        (late, format!("message {late} is not an answer in effect")),
+        (99, "message 99 is not an answer in effect".to_owned()),
+    ] {
+        let output = take(&web, seq);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains(&message), "{said}");
+    }
+}

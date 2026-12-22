@@ -1,7 +1,8 @@
 //! Who reaches the service at all, and who may write through it.
-use super::support::{answer, config_text, own_uid, send, uuid, Request, Web};
+use super::support::{answer, config_text, own_uid, secret, send, uuid, Request, Web};
 use plangraph_cli::owner_web::Config;
 use serde_json::json;
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -240,7 +241,7 @@ fn proxy_location_passes_only_what_the_service_checks() {
     let home = tempfile::tempdir().unwrap();
     let folder = home.path().join(".config/plangraph");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("owner-web.token"), "example").unwrap();
+    secret(&folder.join("owner-web.token"), "example");
     std::fs::write(folder.join("owner-web.toml"), example).unwrap();
     let config = Config::load(&folder.join("owner-web.toml"), home.path()).unwrap();
     let host = config.origin.strip_prefix("https://").unwrap();
@@ -275,4 +276,23 @@ fn proxy_location_passes_only_what_the_service_checks() {
     assert!(!location.contains("proxy_pass_header") && !location.contains("include "));
     let compose = include_str!("../../../../deploy/keeper-proxy/docker-compose.yml");
     assert!(compose.contains(":/run/owner-web:ro\n"));
+}
+
+#[test]
+fn a_token_file_open_to_others_stops_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("owner-web.toml");
+    let socket = dir.path().join("owner.sock");
+    let text = config_text(dir.path(), "http://127.0.0.1:1", &socket, "[\"demo\"]");
+    std::fs::write(&file, text).unwrap();
+    let token = dir.path().join("token");
+    assert!(Config::load(&file, dir.path()).is_ok());
+    for mode in [0o640, 0o620, 0o604, 0o602] {
+        std::fs::set_permissions(&token, std::fs::Permissions::from_mode(mode)).unwrap();
+        let refusal = Config::load(&file, dir.path())
+            .err()
+            .unwrap_or_else(|| panic!("mode {mode:o} was accepted"));
+        assert!(refusal.contains(token.to_str().unwrap()), "{refusal}");
+        assert!(!refusal.contains("stub-token"), "{refusal}");
+    }
 }
