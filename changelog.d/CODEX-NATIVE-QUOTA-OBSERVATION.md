@@ -1,0 +1,1 @@
+- Add report-first native Codex quota observation and center composition, preserving quota event timestamps and worker freshness policy. Deploy the release, then wire and verify the site-managed publisher under the approved per-host account bindings.

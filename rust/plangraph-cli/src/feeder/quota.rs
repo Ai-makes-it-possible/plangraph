@@ -2,6 +2,8 @@ use super::adapters::{quota_snapshots, Env};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+mod native_observation;
 /// Read the first non-null alias supplied by the producer.
 pub(crate) fn field<'a>(r: &'a Value, names: &[&str]) -> Option<&'a Value> {
     names.iter().find_map(|n| r.get(n).filter(|v| !v.is_null()))
@@ -80,6 +82,12 @@ fn stamp(v: &Value) -> Option<i64> {
                 .map(|t| t.and_utc().timestamp())
         })
 }
+
+/// Convert the decoded UTC instant to the reader's time-ordering units.
+fn unix_nanos(t: chrono::DateTime<chrono::Utc>) -> i128 {
+    i128::from(t.timestamp()) * 1_000_000_000 + i128::from(t.timestamp_subsec_nanos())
+}
+
 /// Latest instant the pool readout reports: nanoseconds fit an i64 (year 2255).
 pub(super) const STAMP_MAX_NS: i128 = 9_000_000_000 * 1_000_000_000;
 /// `stamp_ns` clamps to this, far inside i128, so arithmetic on any stored value cannot overflow
@@ -94,24 +102,21 @@ const STAMP_BOUND_NS: i128 = 1_000_000_000_000_000_000_000_000;
 /// future, not before 1970, not after `STAMP_MAX_NS`) is the caller's decision, taken after the
 /// newest row is chosen.
 pub(crate) fn stamp_ns(v: &Value) -> Option<i128> {
-    use chrono::{DateTime, NaiveDateTime, Utc};
+    use chrono::{DateTime, NaiveDateTime};
     let text = v.as_f64().map(|n| n.to_string());
     let s = text.as_deref().or_else(|| v.as_str().map(str::trim))?;
     let ns = if s.bytes().all(|b| b"0123456789+-.eE".contains(&b)) && s.parse::<f64>().is_ok() {
         decimal_ns(s)?
     } else {
-        let ns = |t: DateTime<Utc>| {
-            i128::from(t.timestamp()) * 1_000_000_000 + i128::from(t.timestamp_subsec_nanos())
-        };
         DateTime::parse_from_rfc3339(s)
             .or_else(|_| DateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f%#z"))
-            .map(|t| ns(t.to_utc()))
+            .map(|t| unix_nanos(t.to_utc()))
             .ok()
             .or_else(|| {
                 ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"]
                     .iter()
                     .find_map(|f| NaiveDateTime::parse_from_str(s, f).ok())
-                    .map(|t| ns(t.and_utc()))
+                    .map(|t| unix_nanos(t.and_utc()))
             })?
     };
     Some(ns.clamp(-STAMP_BOUND_NS, STAMP_BOUND_NS))
@@ -344,10 +349,14 @@ pub(super) fn rows_for_host(
 }
 
 /// Print the most recent available observation for each provider, account and window;
-/// `pool` prints the per-window readout of the codex pool instead.
+/// Dispatch the Codex pool readout and native observation commands before the store summary.
 pub fn run_status(env: &Env, args: &[String]) -> i32 {
-    if args.first().is_some_and(|a| a == "pool") {
-        return super::pool::run_pool(env, &args[1..]);
+    match args.first().map(String::as_str) {
+        Some("pool") => return super::pool::run_pool(env, &args[1..]),
+        Some(command @ ("native-observe" | "native-merge")) => {
+            return native_observation::run(command, &args[1..]);
+        }
+        _ => {}
     }
     let mut effective = env.clone();
     match args {

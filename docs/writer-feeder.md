@@ -217,25 +217,14 @@ unreadable Windows RAM probe) still refuses with `kill_switch` and exits 0, with
 error in `detail`. Removing the marker permits subsequent ticks. Capacity uses active writers on
 the facts host. Overlap and duplicate detection use all runs.
 
-Quota prefers the existing read-only
-`plangraph.routing_support.quota_snapshots.fetch_snapshot_rows` reader, including
-`QUOTA_SNAPSHOT_DB` and its gateway configuration discovery. Latest codex
-account/window observations are combined by the lowest remaining window per
-account, then the best account. Numeric/ISO timestamps, `remainingPct`,
-`provider:connection` identities and bool/numeric/string exhaustion flags match the
-existing reader's formats. Reader observations older than `quota_max_age_seconds`
-(default 10800 seconds, matching the store's hourly cadence) or from the future
-make that account unavailable. A malformed window disables its account, while
-independent healthy accounts remain usable. Exhausted accounts contribute zero.
-Hosts with their own Codex observations keep the local reader. A live host without
-those observations reads the center's `quota-facts.json` in its plangraph config
-directory. Set `PLANGRAPH_QUOTA_FACTS` to use another path. The file holds an
-`observed_at` Unix timestamp in seconds and a `rows` array in the quota reader's
-format. The worker applies its own `quota_facts_max_age_seconds` (default 900) to
-the envelope and `quota_max_age_seconds` to the observations. A missing, unreadable,
-expired or unusable snapshot refuses as `quota_stale` with both ages when available
-and retains the live capacity line. Explicit facts keep their supplied quota
-fallback when the local reader is unavailable. Invalid or exhausted quota refuses.
+The feeder prefers local Codex rows from the read-only `fetch_snapshot_rows` adapter (`QUOTA_SNAPSHOT_DB`
+or gateway discovery). It uses the lowest remaining window per account, then the best account. The
+adapter accepts numeric and ISO timestamps, `remainingPct`, `provider:connection` and bool/numeric/string
+exhaustion flags. Malformed, future or expired windows disable their account. Exhausted accounts contribute zero.
+Without local rows, live workers read `quota-facts.json` in their plangraph config directory or
+`PLANGRAPH_QUOTA_FACTS`. The envelope holds `observed_at` in Unix seconds and a `rows` array. Workers apply
+`quota_facts_max_age_seconds` (900) to the envelope and `quota_max_age_seconds` (10800) to observations.
+An unusable snapshot reports `quota_stale` with both ages and retains live capacity. Explicit facts supply fallback quota. Invalid or exhausted quota refuses.
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn
@@ -348,6 +337,17 @@ pace and implementation or unseated review work is ready, oversight reports
 the alert even on ticks with zero admitted runs.
 The feeder fills those places through its usual admission policy. A successful
 Codex quota probe can clear unscoped 429 bookings captured before that call.
+
+## Native Codex quota
+
+Run `plangraph quota native-observe [--account ALIAS]` as the writer to report the newest complete Codex
+rate-limit event under its home’s `.codex/sessions`. Enable `--write PATH` per host with an approved opaque
+subscription alias and private destination directory. Transfer the artifact only after a successful write for
+the current tick. At the center, run `plangraph quota native-merge --base DB_ENVELOPE [--input ALIAS PATH]...`
+with the approved bindings. Use `--age-limits MIN MAX` with the reviewed recipient limits in seconds to omit
+over-age sibling windows of a verified account when its fresh native window wins. Add `--write PATH` to publish
+the composed envelope atomically before the existing push. To roll back, omit the host input or disable
+composition. After rollout, verify both ages and the worker decision with `plangraph feed --once --dry-run --live-facts`.
 
 ## Scheduled shadow decisions
 

@@ -187,3 +187,92 @@ fn the_legacy_readers_keep_an_empty_connection_id_apart_from_the_suffix_account(
     assert_eq!(identity(&rows[0]), Some(("codex", "")));
     assert_eq!(pool_identity(&rows[0]), Some(("codex", "a")));
 }
+
+/// Compose a center tick and read it again under two independent worker policies.
+#[test]
+fn native_quota_x3_round_trips_center_reader() {
+    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let ts = now.timestamp();
+    let row = |account: &str, key: &str, at: Value, left: i64| {
+        json!({"provider":"codex","connection_id":account,"window_key":key,
+               "created_at":at,"remaining_percentage":left,"next_reset_at":ts + 600})
+    };
+    let old = row("a", "5h", json!(ts - 30_000), 90);
+    let native = row("a", "5h", json!("2027-01-15T08:00:00.100Z"), 71);
+    let now = now + chrono::Duration::seconds(1);
+    assert_eq!(stamp(&native["created_at"]), Some(ts));
+    let unrelated = json!({"provider":"agy","created_at":"keep","extra":42});
+    let other_account = row("b", "weekly", json!(ts - 90_000), 99);
+    let sibling = |at| row("a", "weekly", at, 25);
+    let stale = sibling(json!(ts - 21_600));
+    let fresh = sibling(json!(ts - 20));
+    let dir = tempfile::tempdir().unwrap();
+    let center = dir.path().join("facts.json");
+    let envelope = |primary: &Value, sibling: &Value| {
+        json!({"observed_at":ts,
+        "rows":[primary, sibling, unrelated, other_account]})
+    };
+    let read = |doc: &Value, clock: i64, age| {
+        std::fs::write(&center, doc.to_string()).unwrap();
+        rows_for_host(None, None, &center, clock, 90_000, age)
+            .map(|rows| remaining(&rows.unwrap(), clock, age).unwrap())
+    };
+    let compose = |doc, hosts: Vec<Value>, limits| {
+        native_observation::compose(doc, hosts, now, limits).unwrap()
+    };
+    let limits = Some((10_800, 21_600));
+    let refuse = |error: StaleQuota| assert!(error.0.starts_with("quota_stale:"), "{error:?}");
+    refuse(read(&envelope(&native, &stale), ts + 1, 10_800).unwrap_err());
+
+    let earlier = row("a", "5h", json!("2027-01-15T08:00:00.050Z"), 99);
+    let base = envelope(&old, &stale);
+    let merged = compose(
+        base.clone(),
+        vec![native.clone(), earlier, native.clone()],
+        limits,
+    );
+    assert_eq!(merged["observed_at"], ts);
+    assert_eq!(merged["rows"], json!([unrelated, other_account, native]));
+    assert_eq!(read(&merged, ts + 1, 10_800), Ok(71.0));
+    assert_eq!(read(&merged, ts + 1, 21_600), Ok(71.0));
+    refuse(read(&merged, ts + 10_801, 10_800).unwrap_err());
+
+    let fresh_merged = compose(envelope(&old, &fresh), vec![native.clone()], limits);
+    assert_eq!(read(&fresh_merged, ts + 1, 10_800), Ok(25.0));
+    let boundary = sibling(json!(ts + 1 - 21_600));
+    let middle = sibling(json!(ts - 15_000));
+    for row in [boundary, middle] {
+        let merged = compose(envelope(&old, &row), vec![native.clone()], limits);
+        assert!(merged["rows"].as_array().unwrap().contains(&row));
+        assert_eq!(read(&merged, ts + 1, 21_600), Ok(25.0));
+        refuse(read(&merged, ts + 1, 10_800).unwrap_err());
+    }
+    for row in [sibling(json!("bad")), sibling(json!(ts + 2))] {
+        let merged = compose(envelope(&old, &row), vec![native.clone()], limits);
+        assert!(merged["rows"].as_array().unwrap().contains(&row));
+        refuse(read(&merged, ts + 1, 10_800).unwrap_err());
+    }
+    let old_native = row("a", "5h", json!(ts - 11_000), 75);
+    let newer_db = row("a", "5h", json!("2027-01-15T08:00:00.200Z"), 60);
+    let tie = row("a", "5h", json!("2027-01-15T08:00:00.100Z"), 60);
+    assert_eq!(
+        compose(base.clone(), vec![native.clone(), tie.clone()], limits),
+        base
+    );
+    assert_eq!(
+        compose(envelope(&tie, &stale), vec![native.clone()], limits),
+        envelope(&tie, &stale)
+    );
+    for doc in [
+        compose(base.clone(), vec![old_native], limits),
+        compose(base, vec![native.clone()], None),
+        compose(envelope(&newer_db, &stale), vec![native.clone()], limits),
+    ] {
+        assert!(doc["rows"].as_array().unwrap().contains(&stale));
+        refuse(read(&doc, ts + 1, 10_800).unwrap_err());
+    }
+    assert_eq!(
+        compose(envelope(&newer_db, &fresh), vec![native], limits),
+        envelope(&newer_db, &fresh)
+    );
+}

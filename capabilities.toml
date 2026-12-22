@@ -16,6 +16,12 @@ documentation = "docs/ci-gate.md#event-based-suite-selection"
 ["CI dispatch on main"]
 documentation = "docs/ci-gate.md#event-based-suite-selection"
 
+["plangraph quota native-observe"]
+documentation = "docs/writer-feeder.md#native-codex-quota"
+
+["plangraph quota native-merge"]
+documentation = "docs/writer-feeder.md#native-codex-quota"
+
 ["plangraph throughput export-quota"]
 documentation = "docs/throughput-telemetry.md#publish-quota-history"
 
