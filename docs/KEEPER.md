@@ -528,7 +528,7 @@ The message row and its hash stay intact. The principal named in `to` or the hos
 may acknowledge. A retry returns the existing receipt. Ordinary posts to `bus-ack` are refused.
 The schema upgrade preserves historical rows and starts the receipt table empty because their fields cannot establish
 which verb wrote them. An addressee can acknowledge a historical message again to create a verified receipt.
-`GET /v1/messages` projects `delivery` as `confirmed` for messages with a receipt and `unconfirmed` otherwise. See [message long polling](keeper-operations.md#message-long-polling) for wait and connection behavior.
+`GET /v1/messages` projects `delivery` as `confirmed` for messages with a receipt and `unconfirmed` otherwise.
 The stored `ack_state` is returned as hashed. The `unanswered_s=S` filter lists unconfirmed messages older than S
 seconds on the keeper clock and skips internal `bus-ack` rows. A response holds at most 1000 rows in sequence order.
 The Rust `plangraph` binary backs `fleet-msg ack <seq>...`, `fleet-msg status <msg_id|seq> (--to AGENT | --local)`,

@@ -1,1 +1,0 @@
-- Verify on PostgreSQL that both Keeper long-poll modes reread a committed HTTP POST without receiving a notification and emit one router-attributed timing record.
