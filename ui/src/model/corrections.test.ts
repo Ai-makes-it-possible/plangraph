@@ -4,6 +4,7 @@ import { readPlan } from "@/data/plan"
 import { around, crosses } from "./around"
 import { count, noCounts, waitsForOwner } from "./counts"
 import type { Rect } from "./geometry"
+import { layoutGraph } from "./layout"
 import { projectRows } from "./projects"
 import { buildTree, OTHER, placeOf, UNSORTED } from "./tree"
 import { focusView } from "./view"
@@ -192,5 +193,22 @@ describe("point 7: what a step shows", () => {
         expect(rects[0]!.x * v.zoom + v.x).toBeGreaterThanOrEqual(0)
       }
     }
+  })
+})
+
+describe("point 7: an opened group is not wider than its limit", () => {
+  test("a single column of unlinked boxes does not go beside a graph that leaves no room for it", async () => {
+    // Stands in for the engine: the two linked boxes in one row, 520 wide.
+    const engine = async () => ({
+      id: "root",
+      children: [
+        { id: "a", x: 0, y: 0 },
+        { id: "b", x: 288, y: 0 },
+      ],
+    })
+    const nodes = ["a", "b", "c", "d"].map((id) => ({ id, width: 232, height: 132 }))
+    const result = await layoutGraph(engine, { nodes, edges: [{ source: "a", target: "b" }], aspect: 4, maxWidth: 700 })
+    expect(result.width).toBeLessThanOrEqual(700)
+    for (const p of result.positions.values()) expect(p.x + 232).toBeLessThanOrEqual(700)
   })
 })

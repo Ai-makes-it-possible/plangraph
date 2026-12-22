@@ -122,7 +122,8 @@ export async function layoutGraph(engine: Engine, { nodes, edges, aspect, wrap, 
     for (const beside of positions.size ? [false, true] : [false]) {
       const width = beside ? graph.width + between + gridW : Math.max(graph.width, gridW)
       const height = beside ? Math.max(graph.height, gridH) : graph.height + between + gridH
-      if (columns > 1 && width > maxWidth) continue
+      // One column below is the last resort; nothing else may pass the limit.
+      if ((columns > 1 || beside) && width > maxWidth) continue
       const zoom = Math.min(aspect / width, 1 / height)
       if (zoom > best.zoom) best = { zoom, columns, beside, width, height }
     }
