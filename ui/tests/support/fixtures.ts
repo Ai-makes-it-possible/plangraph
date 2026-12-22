@@ -88,7 +88,8 @@ export const harbourGroups = {
   projects: [],
 }
 
-const before = (s: number) => new Date(Date.now() - s * 1000).toISOString()
+/** The time `s` seconds ago as the publishers of the page's files write it: in whole seconds. */
+export const stamp = (s: number) => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d{3}Z$/, "Z")
 
 /** A row as `plangraph pull-requests` writes it: every field, null where there is nothing. */
 export const pullRow = (number: number, over: Record<string, unknown> = {}) => ({
@@ -99,8 +100,8 @@ export const pullRow = (number: number, over: Record<string, unknown> = {}) => (
   items: [] as string[],
   head: "0123456789abcdef0123456789abcdef01234567",
   base: "main",
-  opened_at: before(3600),
-  updated_at: before(600),
+  opened_at: stamp(3600),
+  updated_at: stamp(600),
   mergeable: true,
   labels: [] as string[],
   review_decision: null,
@@ -113,9 +114,9 @@ export const pullRow = (number: number, over: Record<string, unknown> = {}) => (
 /** The whole file of that command. */
 export const pullsFile = (pull_requests: unknown[], over: Record<string, unknown> = {}) => ({
   schema: 1,
-  generated_at: before(90),
+  generated_at: stamp(90),
   repository: "owner/plan",
-  last_good_at: before(90),
+  last_good_at: stamp(90),
   error: null,
   warnings: [] as unknown[],
   pull_requests,

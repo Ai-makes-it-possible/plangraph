@@ -68,14 +68,28 @@ describe("host cards", () => {
     // The publisher keeps only the reasons of this schema and writes "unreadable" for any other of a host.
     const schema = JSON.parse(readFileSync(new URL("../../../src/plangraph/web/agents_schema.json", import.meta.url), "utf8"))
     const written: string[] = [...schema.reasons, ...schema.source_reasons, "unreadable"]
-    expect(written).toContain("ssh_failed")
-    for (const code of written) expect(reasonWords(code), code).toMatch(/^[A-Z][^_:]*\.$/)
+    // Each says only what holds at every place that writes the word.
+    const sentences = {
+      not_collected: "Its agents have not been collected.",
+      source_unreadable: "No list of its agents was read.",
+      unreadable: "Not all of it could be read.",
+      invalid_response: "No usable answer from this computer was read.",
+      no_route: "No way to reach this computer is set up.",
+      ssh_failed: "Asking this computer for its agents failed.",
+      timeout: "No answer from this computer was read in time.",
+      config_unreadable: "The configuration holds no usable list of computers.",
+      scrub_words_unavailable: "The list of words to hold back could not be used, so nothing of it is published.",
+      missing: "A file or folder of it was not found.",
+      denied: "Reading a file or folder of it is not allowed.",
+      invalid: "Something in it is not valid.",
+    }
+    expect(Object.keys(sentences).sort()).toEqual([...new Set(written)].sort())
+    for (const [code, sentence] of Object.entries(sentences)) expect(reasonWords(code), code).toBe(sentence)
   })
 
   test("reasons and states are words, unknown ones stay readable", () => {
     expect(reasonWords("not_collected")).toBe("Its agents have not been collected.")
-    expect(reasonWords("scrub_words_unavailable")).toContain("publish")
-    expect(reasonWords("ssh_failed")).toBe("This computer did not answer.")
+    expect(reasonWords("scrub_words_unavailable")).toContain("published")
     expect(reasonWords("disk_full")).toBe("Reason: disk_full")
     expect(reasonWords(null)).toBe("No reason is given.")
     expect(stateWords("blocked")).toBe("Blocked")

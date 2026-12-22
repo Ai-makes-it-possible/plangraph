@@ -1,7 +1,5 @@
-import { item, plan } from "./support/fixtures.ts"
+import { item, plan, stamp } from "./support/fixtures.ts"
 import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
-
-const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString()
 
 const items = [item("alpha", "BUILD-1", "claimed", "BUILD", [], { title: "Build the frame" })]
 
@@ -15,7 +13,7 @@ const row = (host: string, over: Record<string, unknown>) => ({
   item: null,
   age_s: null,
   project: null,
-  collected_at: ago(120),
+  collected_at: stamp(120),
   stale: false,
   ...over,
 })
@@ -25,22 +23,22 @@ const host = (name: string, over: Record<string, unknown> = {}) => ({
   reason: null,
   agents: [] as unknown[],
   failed_sources: [] as unknown[],
-  collected_at: ago(30),
+  collected_at: stamp(30),
   stale: false,
   ...over,
 })
 const agents = () => ({
-  generated_at: ago(60),
+  generated_at: stamp(60),
   hosts: [
     host("host-one", {
-      collected_at: ago(120),
+      collected_at: stamp(120),
       failed_sources: [{ source: "sessions", reason: "unreadable" }],
       agents: [
         row("host-one", { name: "w1", runtime: "claude", model: "model-a", item: "alpha:BUILD-1", project: "alpha", state: "working", age_s: 3700.4 }),
         row("host-one", { name: "w2", runtime: "spawner-run", model: "model-with-a-very-long-name/that-goes-on-and-on-and-on", state: "blocked", age_s: 5.2 }),
       ],
     }),
-    host("host-two", { readable: false, reason: "not_collected", collected_at: ago(3 * 3600 + 60), stale: true }),
+    host("host-two", { readable: false, reason: "not_collected", collected_at: stamp(3 * 3600 + 60), stale: true }),
     host("host-three"),
   ],
 })
@@ -80,10 +78,10 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
 
 test("WEB-NEXT-NOW: a host with a source that was not read is not said to run nothing", async ({ app, page }) => {
   const failed_sources = [{ source: "sessions", reason: "denied" }]
-  app.files = { "plan.json": plan(items), "agents.json": { generated_at: ago(60), hosts: [host("host-one", { failed_sources })] } }
+  app.files = { "plan.json": plan(items), "agents.json": { generated_at: stamp(60), hosts: [host("host-one", { failed_sources })] } }
   await app.open("#/now")
   const card = page.getByTestId("host-card")
-  await expect(card).toContainText("Not read: sessions. Reading it is not allowed.")
+  await expect(card).toContainText("Not read: sessions. Reading a file or folder of it is not allowed.")
   await expect(card.getByText("0 runs read", { exact: true })).toBeVisible()
   await expect(card).toContainText("No runs in what could be read.")
   await expect(card).not.toContainText("No agent runs.")
@@ -97,10 +95,10 @@ test("WEB-NEXT-NOW: an older list in the plan that cannot be read is named, not 
 })
 
 test("WEB-NEXT-NOW: without agents.json the plan's older view is shown, without either a sentence", async ({ app, page }) => {
-  const view = { generated_at: ago(60), hosts: [{ host: "host-old", readable: false, reason: "unreadable", agents: [] }] }
+  const view = { generated_at: stamp(60), hosts: [{ host: "host-old", readable: false, reason: "unreadable", agents: [] }] }
   app.files = { "plan.json": plan(items, { agents_view: view }) }
   await app.open("#/now")
-  await expect(page.getByTestId("host-card")).toContainText("Its state could not be read.")
+  await expect(page.getByTestId("host-card")).toContainText("Not all of it could be read.")
   await expect(page.getByTestId("host-card")).toContainText("Age of its last data unknown")
 
   app.files = { "plan.json": plan(items) }
