@@ -421,9 +421,12 @@ disk hygiene and worktree sweep. On disk-hygiene workers,
 before the first tick. The `worktree-sweep` family generates `worktree-sweep.env`
 with the checkout, pins and worktree roots. The sweep loads existing site settings
 from `disk-hygiene.env` after those defaults, including its claims reader and token.
-The disk service uses `disk-hygiene-service.env` for keys present in both files.
-The service reads `plangraph.env` first, followed by `host-link.env` and the
-disk-specific files. Configure `PLANGRAPH_BUILD_MOUNTS` in the per-worker
+Both disk units read `plangraph.env`, `host-link.env`, `disk-hygiene.env`,
+`hand-writer-reaper.env` and `disk-hygiene-service.env` in that order.
+The installer supplies the commented hand-writer template when the file is
+absent and preserves existing settings. Set `PLANGRAPH_HAND_WRITER_ROOTS` there
+to give both units the same checkout roots as the reaper. Configure
+`PLANGRAPH_BUILD_MOUNTS` in the per-worker
 `plangraph.env` and give the long-lived worker the same environment.
 See [disk admission and build mounts](../../docs/operations/spawner-disk-admission.md)
 for filesystem requirements and rollout checks.

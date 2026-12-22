@@ -1,0 +1,6 @@
+path	disposition	required	row IDs	label
+rust/pg-policy/src/main.rs	read	yes	E1	Pinned source or prerequisite
+docs/ci-gate.md	read	yes	E1	Pinned source or prerequisite
+docs/specs/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.md	write	yes	E1	changed. Activation amendment only [final line budget 86]
+docs/specs/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.card.yaml	write	yes	E1	changed. Activation amendment only [final line budget 61]
+docs/specs/CLONE-BASELINE-REFUSALS-SHOW-ONLY-NEW.tree.tsv	write	yes	E1	changed. Activation amendment only [final line budget 36]

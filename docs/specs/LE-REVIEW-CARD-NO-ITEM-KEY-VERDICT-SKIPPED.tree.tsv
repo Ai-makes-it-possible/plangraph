@@ -1,0 +1,54 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/spawn.rs	write	yes	E1 E2 E3	changed
+rust/pg-spawnd/src/launch.rs	write	yes	E1 E2 E3	changed
+rust/pg-spawnd/src/runs.rs	write	yes	E1 E2 E3	changed
+rust/pg-spawnd/src/review_part_executor.rs	write	yes	E1 E2 E3	changed
+rust/pg-spawnd/src/review_item_delivery.rs	write	yes	E1 E2 E3	new
+rust/pg-spawnd/src/main.rs	write	yes	E1 E2 E3	changed
+rust/plangraph-cli/src/land/finish_close.rs	write	yes	E1 E2 E3	changed
+docs/landing-train.md	write	yes	E1 E2 E3	changed
+capabilities.toml	write	yes	E1 E2 E3	changed
+rust/pg-spawnd/src/runs_prepared.rs	write	yes	E1 E2 E3	new
+rust/pg-spawnd/src/runs_finish.rs	write	yes	E1 E2 E3	new
+rust/pg-spawnd/src/spawn_validation.rs	write	yes	E1 E2 E3	new
+rust/pg-spawnd/src/spawn_validation_tests.rs	write	yes	E1 E2 E3	new
+rust/pg-spawnd/tests/review_item_delivery.rs	write	yes	E1 B1 X1 E2 B2 X2	new
+rust/plangraph-cli/tests/review_go_delivery.rs	write	yes	E3 B3 X3	new
+changelog.d/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md	write	yes	E1 E2 E3	new
+docs-map.d/<fragment>.map	write	yes	E1 E2 E3	new
+src/plangraph/spawner/notify.py	write	yes	E1 E2 E3	changed
+rust/pg-spawnd/src/cli.rs	write	yes	E1 E2 E3	changed
+docs/keeper/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md	write	yes	E1 E2 E3	new
+docs/spawner/LE-REVIEW-CARD-NO-ITEM-KEY-VERDICT-SKIPPED.md	write	yes	E1 E2 E3	new
+rust/plangraph-cli/src/port_commands.rs	write	yes	E1 E2 E3	changed
+docs/TESTING.md	write	yes	E1 E2 E3	changed
+tests/test_spawner_runner_verdict.py	write	yes	E1 E2 E3	changed
+tests/test_seat_verdict_record.py	write	yes	E1 E2 E3	changed
+tests/test_seat_backfill_round2.py	write	yes	E1 E2 E3	changed
+rust/pg-spawnd/tests/review_delivery_compat.rs	write	yes	E2 B2 X4 X5 X6	new
+rust/pg-spawnd/tests/common/binary.rs	write	yes	E2 B2 X4 X5 X6	changed
+rust/test_support/checkout_binary.rs	write	yes	E2 B2 X4 X5 X6	new
+src/plangraph/spawner/service.py	read	yes	E1 E2 E3	observed
+src/plangraph/spawner/item_key.py	read	yes	E1 E2 E3	observed
+src/plangraph/keeper/store_runs.py	read	yes	E1 E2 E3	observed
+src/plangraph/keeper/cli_check.py	read	yes	E1 E2 E3	observed
+src/plangraph/keeper/store_read.py	read	yes	E1 E2 E3	observed
+tools/seat_verdict.py	read	yes	E1 E2 E3	observed
+rust/pg-spawnd/src/review_part_keeper.rs	read	yes	E1 E2 E3	observed
+docs/specs/PART-REVIEWS-POST-PER-ITEM-KEEPER-VERDICTS.md	read	yes	E1 E2 E3	observed
+rust/worker-core/src/writer_docs_map_snapshot.rs	read	yes	E1 E2 E3	observed
+src/plangraph/keeper/api_routes.py	read	yes	E1 E2 E3	observed
+rust/worker-core/src/writer_docs_map.rs	read	yes	E1 E2 E3	observed
+rust/pg-spawnd/src/health_report_rows.rs	read	yes	E1 E2 E3	observed
+rust/pg-policy/src/line_policy/port_invocation.rs	read	yes	E1 E2 E3	observed
+tests/test_seat_backfill_replay.py	read	yes	E1 E2 E3	observed
+tests/test_spawnd_tools_fixture.py	read	yes	E1 E2 E3	observed
+tests/test_spawner_seat_cwd.py	read	yes	E1 E2 E3	observed
+tests/test_spawner_seat_cwd_round2.py	read	yes	E1 E2 E3	observed
+tests/test_spawner_seat_cwd_round4.py	read	yes	E1 E2 E3	observed
+tools/seat_backfill.py	read	yes	E1 E2 E3	observed
+rust/test_support/python.rs	read	yes	E1 E2 E3	observed
+.github/actions/fleet-helper/action.yml	read	yes	E1 E2 E3	observed
+rust/plangraph-cli/Cargo.toml	read	yes	E2 B2 X6	observed
+.github/workflows/tests.yml	read	yes	E2 B2 X6	observed
+requirements-ci.txt	read	yes	E2 B2 X6	observed

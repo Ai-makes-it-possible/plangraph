@@ -1,0 +1,85 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-IN-KEEPER-MERGE-REFRESH-HOLDS-THE-LOCK-AND-GROWS-THE-HEAP": {
+      "outcome": "Keep merge-close requests below two seconds of global lock hold and establish stable anonymous RSS at unchanged load.",
+      "read_set": [
+        "deploy/systemd/plangraph-keeper.service",
+        "deploy/systemd/pg-reconcile-merged.service",
+        "rust/plangraph-cli/src/merge_close.rs",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/timing.py",
+        "docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/close_lock.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "docs/keeper-operations.md",
+        "capabilities.toml",
+        "rust/plangraph-cli/tests/keeper_merge_lock.rs",
+        "changelog.d/LE-IN-KEEPER-MERGE-REFRESH-HOLDS-THE-LOCK-AND-GROWS-THE-HEAP.md",
+        "docs-map.d/*.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock --no-tests=fail -E 'test(=paused_report_serves_whoami_and_commits_no_item)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock --no-tests=fail -E 'test(=unchanged_merge_generation_is_reused)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock --no-tests=fail -E 'test(=ordinary_dry_run_stays_under_global_lock_budget)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_lock --no-tests=fail -E 'test(=apply_revalidates_state_and_bounds_global_lock_hold)'",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 17000
+    }
+  },
+  "spec_facts": {
+    "scope_exclusions": [],
+    "scope": [],
+    "decisions": [],
+    "open_approvals": [],
+    "verification": [
+      {
+        "label": "X1 E1 B1",
+        "parts": [
+          {
+            "text": "keeper_merge_lock::paused_report_serves_whoami_and_commits_no_item in rust/plangraph-cli/tests/keeper_merge_lock.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X2 E2 B2",
+        "parts": [
+          {
+            "text": "keeper_merge_lock::unchanged_merge_generation_is_reused in rust/plangraph-cli/tests/keeper_merge_lock.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X3 E1 B1",
+        "parts": [
+          {
+            "text": "keeper_merge_lock::ordinary_dry_run_stays_under_global_lock_budget in rust/plangraph-cli/tests/keeper_merge_lock.rs (file new, test new)."
+          }
+        ]
+      },
+      {
+        "label": "X4 E1 B1",
+        "parts": [
+          {
+            "text": "keeper_merge_lock::apply_revalidates_state_and_bounds_global_lock_hold in rust/plangraph-cli/tests/keeper_merge_lock.rs (file new, test new)."
+          }
+        ]
+      }
+    ]
+  }
+}

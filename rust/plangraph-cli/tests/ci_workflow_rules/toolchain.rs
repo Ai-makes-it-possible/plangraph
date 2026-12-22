@@ -206,3 +206,9 @@ fn windows_spawner_tests_prepare_pytest_and_a_staged_policy() {
         assert!(python < packages && packages < test && policy < test);
     }
 }
+
+/// Check setup and cache rules for each Rust job with both placement tiers.
+#[test]
+fn self_hosted_rust_jobs_use_local_target_and_skip_cache() {
+    super::runner_routing::assert_rust_runner_setup();
+}

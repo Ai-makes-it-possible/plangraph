@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+AGENTS.md	read	yes	E1	base input
+tools/merge_batch.py	read	yes	E1	base input
+tools/merge_batch_util.py	read	yes	E1	base input
+tools/merge_batch_build.py	read	yes	E1	base input
+rust/plangraph-cli/src/ci_select/facts.rs	read	yes	E1	base input
+docs/ci-gate.md	read	yes	E1	base input
+rust/plangraph-cli/src/wait_ci_rollup.rs	read	yes	E1	base input
+rust/plangraph-cli/src/wait_ci.rs	read	yes	E1	base input
+docs/specs/DUP-GATES.md	read	yes	E1	base input
+docs/landing-train.md	write	yes	E1 B1	changed
+src/plangraph/views.py	read	yes	E1	base input
+rust/plangraph-cli/src/feeder/form.rs	read	yes	E1	base caller

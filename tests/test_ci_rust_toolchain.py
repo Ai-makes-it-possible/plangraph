@@ -194,38 +194,6 @@ def test_shared_installer_refuses_unpinned_channels(tmp_path, channel):
     assert not output.exists()
 
 
-SELF_HOSTED_JOBS = {
-    "rust": ("rust/Cargo.toml", "rust/target"),
-    "rust-worker": ("rust/worker/Cargo.toml", "rust/worker/target"),
-    "rust-spike": ("rust/spikes/temporal-spike/Cargo.toml", "rust/spikes/temporal-spike/target"),
-}
-
-
-@pytest.mark.parametrize("job", SELF_HOSTED_JOBS)
-def test_self_hosted_rust_jobs_use_local_target_and_skip_cache(job):
-    jobs = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text())["jobs"]
-    spec = jobs[job]
-    runs_on = spec["runs-on"]
-    gate = spec["env"]["CI_SELF_HOSTED_RUN"]
-    boolean = runs_on.removeprefix("${{ ").split(" && fromJSON(")[0]
-    assert gate == "${{ (" + boolean + ") && '1' || '0' }}"
-    # No job-level default: the overrides must not depend on GITHUB_ENV vs job env precedence.
-    assert "CARGO_BUILD_JOBS" not in spec["env"] and "CARGO_TARGET_DIR" not in spec["env"]
-    steps = spec["steps"]
-    prep = next(s for s in steps if s.get("name") == "Self-hosted cargo build settings")
-    assert prep["if"] == "env.CI_SELF_HOSTED_RUN == '1'"
-    assert "github.event_name == 'push'" in prep["env"]["CI_CARGO_PERSIST"]
-    assert "default_branch" in prep["env"]["CI_CARGO_PERSIST"]
-    for line in ('CARGO_BUILD_JOBS=$(nproc)', 'CARGO_TARGET_DIR=$target', "$HOME/cargo-target/$GITHUB_REPOSITORY/", "RUST_TEST_THREADS=8", "$GITHUB_ENV", "Cargo.lock"):
-        assert line in prep["run"]
-    hosted = next(s for s in steps if s.get("name") == "Hosted cargo build settings")
-    assert hosted["if"] == "env.CI_SELF_HOSTED_RUN != '1'"
-    assert "CARGO_BUILD_JOBS=4" in hosted["run"]
-    caches = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache")]
-    assert len(caches) == 1 and caches[0]["if"] == "env.CI_SELF_HOSTED_RUN != '1'"
-    assert SELF_HOSTED_JOBS[job][1] in caches[0]["with"]["path"]
-
-
 def _rust_prep_script():
     jobs = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text())["jobs"]
     return next(s for s in jobs["rust"]["steps"]

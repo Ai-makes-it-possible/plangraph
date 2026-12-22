@@ -15,6 +15,15 @@ pub struct Config {
     pub apt_packages: Vec<String>,
     pub actions_runner: ActionsRunner,
     pub python_seed: PythonSeed,
+    pub repository_runner: Option<Registration>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Registration {
+    pub repository: String,
+    pub user_index: u32,
+    pub label: String,
 }
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -86,6 +95,7 @@ impl Config {
             .join(&self.python_seed.version)
             .join("x64/bin/python")
     }
+    /// Validate all host inputs before they reach privileged filesystem or process operations.
     fn validate(&self) -> Result<(), String> {
         let word = |s: &str| {
             !s.is_empty()
@@ -143,6 +153,14 @@ impl Config {
         if self.count == Some(0) || self.count.is_some_and(|c| c > 64) {
             return Err("config: count must be 1..=64".into());
         }
+        if let Some(runner) = &self.repository_runner {
+            if !super::queue::repository_slug(&runner.repository)
+                || !(1..=self.count.unwrap_or(64)).contains(&runner.user_index)
+                || !super::queue::per_runner_label(&runner.label)
+            {
+                return Err("config: repository_runner needs an owner/repo, a prepared user index, and one approved label".into());
+            }
+        }
         Ok(())
     }
 }
@@ -186,6 +204,46 @@ pub(crate) fn sample() -> Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Parse real enrollment settings and reject each invalid identity coordinate.
+    #[test]
+    fn repository_runner_config_requires_an_approved_identity() {
+        let example = include_str!("../../../../docs/operations/ci-runners.example.toml");
+        let valid = format!(
+            r#"count = 2
+{example}
+[repository_runner]
+repository = "fixture/project"
+user_index = 2
+label = "plangraph-linux-dell"
+"#
+        );
+        assert_eq!(
+            Config::parse(&valid).unwrap().repository_runner,
+            Some(Registration {
+                repository: "fixture/project".into(),
+                user_index: 2,
+                label: "plangraph-linux-dell".into(),
+            })
+        );
+        for (from, to) in [
+            ("fixture/project", "fixture/project/extra"),
+            ("user_index = 2", "user_index = 0"),
+            ("user_index = 2", "user_index = 3"),
+            (
+                "\nlabel = \"plangraph-linux-dell\"",
+                "\nlabel = \"synthetic-private\"",
+            ),
+        ] {
+            let invalid = valid.replacen(from, to, 1);
+            assert_ne!(invalid, valid);
+            assert!(
+                Config::parse(&invalid)
+                    .unwrap_err()
+                    .contains("repository_runner"),
+                "{to}"
+            );
+        }
+    }
     #[test]
     fn example_parses_with_defaults() {
         let c = sample();

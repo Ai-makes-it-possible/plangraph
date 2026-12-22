@@ -23,3 +23,6 @@ rust/worker-core/src/review_part_acceptance.rs	write	160	immutable history publi
 rust/worker-core/src/review_part_acceptance_tests.rs	write	100	generation-specific replay parity	changed
 rust/worker-core/src/review_part_integration.rs	write	100	integration provenance extraction	changed
 rust/worker-core/src/review_part_integration_tests.rs	write	100	changed contract ownership cases	changed
+rust/worker-core/src/review_finding.rs	write	60	shared typed FINDING line parser moved from pre_review.rs::finding_head	new
+rust/worker-core/src/lib.rs	write	2	export the shared finding parser module	changed
+rust/pg-spawnd/src/pre_review.rs	write	20	call the shared finding parser instead of its private copy	changed

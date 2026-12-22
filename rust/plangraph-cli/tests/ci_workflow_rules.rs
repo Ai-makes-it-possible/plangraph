@@ -16,6 +16,8 @@ mod pull_request;
 mod pytest_selection;
 #[path = "ci_workflow_rules/python_inputs.rs"]
 mod python_inputs;
+#[path = "ci_workflow_rules/runner_routing.rs"]
+mod runner_routing;
 #[path = "ci_workflow_rules/toolchain.rs"]
 mod toolchain;
 #[cfg(target_os = "linux")]
@@ -319,8 +321,10 @@ fn the_windows_legs_together_run_the_two_crates_of_the_windows_selection() {
 
 const FORK_GUARD: &str = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)";
 
+/// Check GitHub-owned placement expressions and the repository-wide label guard.
 #[test]
 fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
+    runner_routing::assert_workflow_runner_labels();
     let linux =
         format!("vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && {FORK_GUARD}");
     let win = format!(
@@ -343,6 +347,10 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
         let runner = job["runs-on"].as_str().unwrap();
         if expected.contains(&id.as_str()) {
             seen.push(id.as_str());
+            if id == "rust-spike" {
+                assert_eq!(runner, runner_routing::SPIKE_RUNNER);
+                continue;
+            }
             let windows = id.starts_with("rust-windows");
             let (cond, labels, fallback) = if windows {
                 (&win, "CI_WIN_RUNNER_LABELS", "windows-latest")

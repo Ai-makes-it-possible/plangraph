@@ -1,0 +1,26 @@
+path	access	budget	entry_points	change
+rust/worker-core/src/lib.rs	write	-	Export shared writer publication policy	changed
+rust/worker-core/src/writer_publish.rs	write	-	Shared runner, moved default policy lease and policy builder, publication preparation and scrub. X1 writer_provenance_push_runs_exact_candidate_checks	new
+rust/worker-core/tests/executable_fixtures/copies.rs	write	-	X3 head_gate_exemption_names_the_staged_policy_copy	changed
+rust/pg-hook/src/commit_msg.rs	write	-	Managed hook installation, attribution and policy warmup before delegation	changed
+rust/pg-hook/src/pre_push.rs	write	-	Shared managed-update classification and validation of remote, prepared policy and outgoing head	changed
+rust/pg-hook/tests/commit_message.rs	write	-	E1 writer_provenance_commit_adds_run_owned_trailer	changed
+rust/pg-hook/tests/pre_push.rs	write	-	B3 writer_provenance_hook_checks_driver_push	changed
+rust/pg-hook/tests/git_install.rs	write	-	X4 writer_provenance_managed_hook_forwards_git_remote. X5 writer_provenance_managed_hook_prepares_policy_before_delegation	changed
+rust/pg-spawnd/src/head_gate.rs	write	-	Remove the moved default policy lease, re-export Lease and delegate execution. X2 writer_provenance_head_gate_preserves_shared_check_receipts	changed
+rust/pg-spawnd/src/head_gate_policy.rs	write	-	Move the existing policy builder into writer_publish and remove this module	changed
+rust/pg-spawnd/src/head_gate_batch_push_tests.rs	write	-	B2 writer_provenance_batch_push_refuses_before_transport and moved accepted_review_reaches_the_lane_push	new
+rust/pg-spawnd/src/hand_run.rs	write	-	Foreground and detached writer launch identity after registration	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	-	Native turn identity and shared guard before publication	changed
+rust/pg-spawnd/src/native_writer_lab.rs	write	-	Retain writer identity through lab environment filtering	changed
+rust/pg-spawnd/src/native_writer_host_sandbox_tests.rs	write	-	E2 writer_provenance_native_launch_binds_run_identity	changed
+rust/pg-spawnd/src/native_writer_base_push_tests.rs	write	-	B1 writer_provenance_native_push_refuses_before_transport	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	-	Batch push guard and test-only publication module declaration. Final file cap 1000 lines	changed
+rust/pg-spawnd/tests/hand_run.rs	write	-	E3 writer_provenance_hand_run_binds_registered_identity	changed
+docs/native-codex-writer.md	write	-	Native launch and exact-head publication contract	changed
+docs/rust-hooks.md	write	-	Installed hook version, attribution and pre-push failure behavior	changed
+docs/landing-train.md	write	-	Hand writer launcher contract and driver publication	changed
+docs/site-config.md	write	-	Lab writer provenance environment	changed
+docs/SPAWNER.md	write	-	Cross-reference in at most one new line. Final cap 728 lines, or 668 with --doc-headroom	changed
+docs/operations/spawner-writer-launch.md	write	-	Managed launch setup and shared writer publication contract	changed
+changelog.d/SPAWNER-WRITER-PROVENANCE.md	write	-	User-visible attribution and publication behavior	new

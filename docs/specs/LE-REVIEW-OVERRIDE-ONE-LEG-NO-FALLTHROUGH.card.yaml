@@ -1,0 +1,63 @@
+# X1 E1 B1 new rust/pg-spawnd/tests/review_override_auth.rs expired_override_uses_next_eligible_review_leg
+# X2 E2 B2 new rust/pg-spawnd/tests/review_override_auth.rs route_skips_expired_identity_until_matching_probe_passes
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-REVIEW-OVERRIDE-ONE-LEG-NO-FALLTHROUGH": {
+      "outcome": "Fall through from an expired-key review override and keep that leg unavailable until a matching probe recovers it.",
+      "read_set": [
+        "src/plangraph/routing_errors.py",
+        "src/plangraph/spawner/exit_outcome.py",
+        "rust/pg-spawnd/src/review_part_launch.rs",
+        "rust/pg-spawnd/src/native_writer_review_route.rs",
+        "docs/specs/LEG-STATE-REPROBED-SO-NO-LEG-STAYS-DOWN-ON-OLD-EVIDENCE.md",
+        "skills/routing-registry/SKILL.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "rust/pg-spawnd/src/tools_list.json",
+        "src/plangraph/spawner/leg_probe.py",
+        "src/plangraph/routing_support/liveness.py",
+        "rust/pg-spawnd/src/seat_admission.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "src/plangraph/routing_support/private_io.py",
+        "src/plangraph/routing_support/leg_state.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/review_retry.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/src/selected_review.rs",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/pg-spawnd/src/review_auth.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "docs/routing.md",
+        "docs/spawner-leg-state.md",
+        "capabilities.toml",
+        "rust/pg-spawnd/tests/review_override_auth.rs",
+        "changelog.d/LE-REVIEW-OVERRIDE-ONE-LEG-NO-FALLTHROUGH.md",
+        "docs-map.d/<fragment>.map",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "deploy/systemd/plangraph-review-probe.service",
+        "rust/pg-spawnd/src/launch.rs",
+        "rust/pg-spawnd/tests/review_probe_path.rs",
+        "docs/spawner/LE-REVIEW-OVERRIDE-ONE-LEG-NO-FALLTHROUGH.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_override_auth expired_override_uses_next_eligible_review_leg -- --exact && cargo test --manifest-path rust/Cargo.toml --locked -p pg-spawnd --test review_override_auth route_skips_expired_identity_until_matching_probe_passes -- --exact",
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract"
+      ],
+      "estimate_tokens": 37000
+    }
+  }
+}
