@@ -1,0 +1,1 @@
+- **WEB-NEXT-NOW:** The Now page shows one card per host with its agent runs (role or runtime, model, item with link, running time, state), CPU, free memory and disk where the plan holds them, and says why a host or source was not read and how old its last data is.

@@ -5,6 +5,7 @@ import { useData } from "@/data/useData"
 import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
 import { jumpTo } from "@/model/jump"
 import { OTHER } from "@/model/tree"
+import { NowPage } from "@/pages/NowPage"
 import { ProjectList } from "@/pages/ProjectList"
 import { ProjectPage } from "@/pages/ProjectPage"
 import { Note } from "@/shell/Note"
@@ -72,6 +73,8 @@ export function App() {
           <div className="min-h-0 flex-1 overflow-auto">
           {route.page === "project" ? (
             <ProjectPage key={route.project} items={data.plan.data.items} groups={groups} route={route} pulls={pulls} />
+          ) : route.page === "now" ? (
+            <NowPage plan={data.plan.data} agents={data.agents} groups={groups} />
           ) : route.page === "item" ? (
             !data.plan.data.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
           ) : (
