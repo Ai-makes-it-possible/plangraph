@@ -124,14 +124,19 @@ pub struct Requirements {
 }
 
 impl Requirements {
-    /// Resolve a checkout, including a Git worktree or subdirectory, and pin its origin/main tree.
-    pub fn new(repo: &Path) -> Result<Self, &'static str> {
+    /// Resolve a Git checkout root without requiring a remote-tracking main ref.
+    pub fn checkout_root(repo: &Path) -> Result<PathBuf, &'static str> {
         let top = git(repo, &["rev-parse", "--show-toplevel"])
             .map_err(|_| "trusted spec repository unavailable")?;
         let repo = PathBuf::from(top.trim_end_matches(['\r', '\n']));
-        if !repo.is_absolute() {
-            return Err("trusted spec repository unavailable");
-        }
+        repo.is_absolute()
+            .then_some(repo)
+            .ok_or("trusted spec repository unavailable")
+    }
+
+    /// Resolve a checkout, including a Git worktree or subdirectory, and pin its origin/main tree.
+    pub fn new(repo: &Path) -> Result<Self, &'static str> {
+        let repo = Self::checkout_root(repo)?;
         let tree = git(
             &repo,
             &["rev-parse", "--verify", &format!("{MAIN}^{{tree}}")],

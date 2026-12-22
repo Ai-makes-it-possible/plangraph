@@ -150,32 +150,71 @@ fn batch_check_refuses_incomplete_evidence() {
 /// Missing, malformed, or moving observations cannot clear an otherwise empty file list.
 #[test]
 fn batch_check_refuses_unknown_or_changed_pull_identity() {
+    use serde_json::{json, Value};
     let fixture = Fixture::new();
-    let identity = serde_json::json!({
+    let identity = json!({
         "number": 8, "changed_files": 0, "state":"open",
         "head": {"sha": "1".repeat(40)}, "base": {"sha": "2".repeat(40)}
     });
-    for (listed_field, detail_field) in [
-        (Some("/head/sha"), None),
-        (Some("/base/sha"), None),
-        (None, Some("/state")),
-        (None, Some("/head/sha")),
-        (None, Some("/base/sha")),
-    ] {
+    let check = |field: &str, in_list: bool, value: Value| {
         let mut listed = identity.clone();
         let mut detail = identity.clone();
-        if let Some(field) = listed_field {
-            *listed.pointer_mut(field).unwrap() = serde_json::json!(7);
-        }
-        if let Some(field) = detail_field {
-            *detail.pointer_mut(field).unwrap() = serde_json::Value::Null;
-        }
+        let pull = if in_list { &mut listed } else { &mut detail };
+        *pull.pointer_mut(field).unwrap() = value;
         let forge = format!(
             "case \"$*\" in *files*) echo '[]';; *pulls/8) echo '{detail}';; *) echo '[{listed}]';; esac"
         );
-        let out = fixture.check(&["CLEAR"], &forge);
+        fixture.check(&["CLEAR"], &forge)
+    };
+    let unchanged = check("/state", false, json!("open"));
+    assert!(unchanged.status.success(), "{unchanged:?}");
+    for (field, in_list, value, stage) in [
+        ("/head/sha", true, json!(7), "listed revision unavailable"),
+        ("/base/sha", true, json!(7), "listed revision unavailable"),
+        ("/state", false, Value::Null, "detail state unavailable"),
+        (
+            "/head/sha",
+            false,
+            Value::Null,
+            "detail revision unavailable",
+        ),
+        (
+            "/base/sha",
+            false,
+            Value::Null,
+            "detail revision unavailable",
+        ),
+        (
+            "/head/sha",
+            false,
+            json!("3".repeat(40)),
+            "changed during file observation",
+        ),
+        (
+            "/base/sha",
+            false,
+            json!("3".repeat(40)),
+            "changed during file observation",
+        ),
+        (
+            "/state",
+            false,
+            json!("closed"),
+            "changed during file observation",
+        ),
+        (
+            "/changed_files",
+            false,
+            json!(1),
+            "file list is capped or inconsistent",
+        ),
+    ] {
+        let out = check(field, in_list, value);
         let error = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success() && error.contains("PR #8"), "{error}");
+        assert!(
+            !out.status.success() && error.contains(&format!("PR #8 {stage}")),
+            "{field}: {out:?}"
+        );
     }
 }
 

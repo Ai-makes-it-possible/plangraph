@@ -137,5 +137,6 @@ admission keeps the supplied reason with the admitted launch metadata.
 With `PG_URL` unset, admission reports local-only mode and checks local run records.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
-`origin/main`. The Keeper cases cover configured responses separately, including
-the case where Keeper returns the current checkout's own lane.
+`origin/main`, as does the return-plan test that checks admission before and
+after the last survivor exits. The Keeper cases cover configured responses
+separately, including when Keeper returns the current checkout's own lane.

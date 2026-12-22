@@ -428,5 +428,7 @@ use this native admission path. A fixture refusal uses the configured host
 label or the local machine name when available.
 
 The requirements lookup resolves checkout subdirectories to their Git root.
+An explicit fixture request with no assigned keys uses the same root to find
+the checkout interpreter. Only requests with assigned keys need a pinned tree.
 An invalid launch roster or unavailable trusted tree refuses the request
 before host selection or lane admission.

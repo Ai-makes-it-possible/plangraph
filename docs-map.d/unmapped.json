@@ -343,7 +343,6 @@
   "rust/pg-spawnd/src/round_replan_return.rs",
   "rust/pg-spawnd/src/round_replan_test_fixture.rs",
   "rust/pg-spawnd/src/round_replan_tests.rs",
-  "rust/pg-spawnd/src/round_replan_wire_tests.rs",
   "rust/pg-spawnd/src/runs.rs",
   "rust/pg-spawnd/src/runs_claim_tests.rs",
   "rust/pg-spawnd/src/runs_progress_tests.rs",

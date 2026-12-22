@@ -741,7 +741,8 @@ the actual writer host. Use the current Plangraph checkout for `PATH`, the
 registry at `~/.config/plangraph/hosts.json` for `FILE`, and the state directory
 at `~/.local/state/plangraph` for `DIR`. The `postgres_test_fixture` field
 contains a fixed category such as `present`, `missing_tools`, or `connection_failed`. Fixture
-availability is independent of general host readiness. The registry binds the
+availability is independent of general host readiness and does not affect the
+JSON `ok` field. The registry binds the
 observation to its `self` host. If the periodic sampler publishes only legacy
 fields, rerun this command on the destination immediately before ranking
 fixture-required work.

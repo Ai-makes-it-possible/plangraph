@@ -3,7 +3,7 @@ use pg_worker_core::{
     executable_test_support::write_private_executable,
     host_readiness::Record,
     run::record_io,
-    test_postgres::{Managed, POSTGRES_ENV},
+    test_postgres::{Managed, Status, POSTGRES_ENV},
 };
 use serde_json::Value;
 use std::{
@@ -68,7 +68,7 @@ test -e "$HOME/connected" && echo "$HOME/.local/state/plangraph/writer-test-post
     }
 
     /// Run the ordinary readiness entry point with both output formats.
-    fn report(&self, expected: &str) -> Value {
+    fn report(&self, expected: &str) {
         let path = self.home.path();
         let run = |json| {
             Command::new(env::current_exe().unwrap())
@@ -105,7 +105,6 @@ test -e "$HOME/connected" && echo "$HOME/.local/state/plangraph/writer-test-post
         assert!([json.stdout, json.stderr, text.stdout, text.stderr]
             .iter()
             .all(|bytes| !String::from_utf8_lossy(bytes).contains(&self.fixture.dsn())));
-        value
     }
 
     /// Create a flag recognized by a fixture executable.
@@ -114,7 +113,7 @@ test -e "$HOME/connected" && echo "$HOME/.local/state/plangraph/writer-test-post
     }
 }
 
-/// Observe each prerequisite through the binary and verify unrelated readiness stays stable.
+/// Observe each prerequisite through the binary and the published host record.
 #[test]
 fn postgres_fixture_reports_presence_without_global_failure() {
     if let Ok(format) = env::var("PLANGRAPH_TEST_READINESS_FORMAT") {
@@ -135,8 +134,9 @@ fn postgres_fixture_reports_presence_without_global_failure() {
         );
         return;
     }
+    assert_fixture_status_does_not_block_general_readiness();
     let probe = Probe::new();
-    let initial = probe.report("missing_tools");
+    probe.report("missing_tools");
     probe.enable("version16");
     probe.report("missing_assignment");
     let assignment = &probe.fixture.assignment;
@@ -162,27 +162,7 @@ fn postgres_fixture_reports_presence_without_global_failure() {
     fs::remove_dir(socket).unwrap();
     record_io::create_private_dir(socket).unwrap();
     probe.enable("connected");
-    let ready = probe.report("present");
-    for key in ["ok", "sandbox_ok", "sandbox_error"] {
-        assert_eq!(initial[key], ready[key]);
-    }
-    // Free bytes in the scratch admission message can change between probes.
-    let general_errors = |report: &Value| -> Vec<String> {
-        report["errors"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|error| {
-                let message = error.as_str().unwrap();
-                if message.starts_with("tmp_low:") {
-                    "tmp_low".into()
-                } else {
-                    message.into()
-                }
-            })
-            .collect()
-    };
-    assert_eq!(general_errors(&initial), general_errors(&ready));
+    probe.report("present");
     let link = assignment.with_extension("copy");
     fs::rename(assignment, &link).unwrap();
     symlink(link, assignment).unwrap();
@@ -194,4 +174,26 @@ fn postgres_fixture_reports_presence_without_global_failure() {
     .unwrap();
     assert_eq!(legacy.postgres_test_fixture, None);
     assert_eq!(legacy.refusal("fixture", "workspace-write", 100), None);
+}
+
+/// Fixture status is independent of general readiness on a healthy host.
+fn assert_fixture_status_does_not_block_general_readiness() {
+    let mut report = crate::Report {
+        sandbox_status: crate::host_readiness::SandboxStatus::from_probe(Ok(())),
+        ..Default::default()
+    };
+    for status in [
+        Status::MissingTools,
+        Status::MissingAssignment,
+        Status::UnsafeAssignment,
+        Status::ClientUnavailable,
+        Status::ConnectionFailed,
+        Status::Present,
+    ] {
+        report.postgres_test_fixture = Some(status);
+        assert!(crate::readiness_ok(&report), "{status:?}");
+        let json = crate::json_report(&report).unwrap();
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["postgres_test_fixture"], status.label());
+    }
 }

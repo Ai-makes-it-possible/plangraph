@@ -64,4 +64,5 @@ the entire launch on nonzero. Each new attempt takes a fresh observation.
 Concurrent batches can both pass before either publishes a pull request.
 
 A clear result also requires matching head and base revisions in the pull list
-and post-file readback, and an explicit open state in the readback.
+and post-file readback, an explicit open state in the readback, and a file list
+below the API cap whose length matches the reported changed-file count.

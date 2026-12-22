@@ -113,7 +113,7 @@ fn admit_with(
         .map_err(parameter)?;
     let keys = launch_keys(prompt, &extra).map_err(parameter)?;
     let repo = request_repo(card).map_err(parameter)?;
-    check_postgres_fixture(repo, card, &keys)?;
+    check_postgres_fixture(repo, card, &keys, local_status)?;
     let reason = card
         .get("lane_override_reason")
         .map(|value| {
@@ -153,6 +153,7 @@ fn check_postgres_fixture(
     repo: Option<&Path>,
     card: &Value,
     keys: &[String],
+    probe: impl FnOnce(&Path) -> Status,
 ) -> Result<(), ToolError> {
     let explicit = request_bit(card).map_err(parameter)?;
     let repo = repo.unwrap_or(Path::new("."));
@@ -167,7 +168,14 @@ fn check_postgres_fixture(
         .map_err(parameter)?
         .unwrap_or_default();
     if explicit || pinned {
-        let status = local_status(specs.as_ref().map_or(repo, Requirements::repo));
+        let checkout;
+        let project = if let Some(specs) = &specs {
+            specs.repo()
+        } else {
+            checkout = Requirements::checkout_root(repo).map_err(parameter)?;
+            &checkout
+        };
+        let status = probe(project);
         if status != Status::Present {
             #[cfg(target_os = "linux")]
             let detected_host = pg_spawnd::session::local_hostname;

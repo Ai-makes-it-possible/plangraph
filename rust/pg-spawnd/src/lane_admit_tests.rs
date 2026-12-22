@@ -122,6 +122,28 @@ fn native_submit_requires_and_keeps_an_explicit_keeper_lane_override() {
     assert_eq!(record["lane_override"], "approved parallel repair");
 }
 
+/// A keyless fixture request uses the checkout interpreter without a spec tree pin.
+#[test]
+fn keyless_postgres_request_probes_the_checkout_root() {
+    let repo = tempfile::tempdir().unwrap();
+    let out = pg_worker_core::git_test_support::command(repo.path())
+        .args(["init", "-q"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let subdir = repo.path().join("subdir");
+    fs::create_dir(&subdir).unwrap();
+    let card = json!({"requires_postgres_test_fixture":true});
+    check_postgres_fixture(Some(&subdir), &card, &[], |project| {
+        assert_eq!(
+            project.canonicalize().unwrap(),
+            repo.path().canonicalize().unwrap()
+        );
+        Status::Present
+    })
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+}
+
 /// A mixed batch with an affirmative trusted card refuses before Keeper admission.
 #[test]
 fn postgres_requirement_refuses_destination_before_admission() {
