@@ -93,29 +93,52 @@ one first with `wsl -d Ubuntu-24.04 --exec true`, and keep-alive W5 holds it). T
 
 ## W3 Ubuntu
 
+The distribution goes on the drive that `Get-WorkDrive` picks: an SSD with at least 100 GB free,
+the one with the most free space; a hard disk only when no SSD has that much. The function maps
+each volume to its physical disk (`Get-PhysicalDisk`, `MediaType` is `SSD` or `HDD`). It is used
+again in W3b; define it again in a new session.
+
 ```powershell
+function Get-WorkDrive([switch]$NotC, [switch]$All) {
+  $v = Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter -and (-not $NotC -or $_.DriveLetter -ne 'C') } | ForEach-Object {
+    $pd = Get-Partition -DriveLetter $_.DriveLetter | Get-Disk | Get-PhysicalDisk | Select-Object -First 1
+    [pscustomobject]@{ Letter = $_.DriveLetter; Media = [string]$pd.MediaType; FreeGB = [math]::Floor($_.SizeRemaining / 1GB) }
+  }
+  if ($All) { return $v | Sort-Object FreeGB -Descending }
+  $ssd = $v | Where-Object { $_.Media -eq 'SSD' -and $_.FreeGB -ge 100 } | Sort-Object FreeGB -Descending | Select-Object -First 1
+  if ($ssd) { $ssd } else { $v | Sort-Object FreeGB -Descending | Select-Object -First 1 }
+}
+$d = (Get-WorkDrive).Letter    # shared machine: (Get-WorkDrive -NotC).Letter
+$dir = "${d}:\wsl\Ubuntu-24.04"
 $have = (wsl -l -q) -replace "`0","" | ForEach-Object { $_.Trim() }
-if ($have -notcontains "Ubuntu-24.04") { wsl --install -d Ubuntu-24.04 }
+if ($have -notcontains "Ubuntu-24.04") {
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  wsl --install -d Ubuntu-24.04 --location $dir --no-launch
+}
 wsl -l -v
 wsl --set-default Ubuntu-24.04
 ```
 
-The first start asks for the Linux user name and password: use `<fleet-user>` (operator).
-Proof: `wsl -l -v` lists exactly `Ubuntu-24.04` with version 2.
+`--no-launch` installs without the first start; start it once with `wsl -d Ubuntu-24.04`: it asks
+for the Linux user name and password, use `<fleet-user>` (operator). Read back: `Get-WorkDrive -All`
+lists every fixed drive with `Media` and `FreeGB`; `wsl -l -v` lists exactly `Ubuntu-24.04` with
+version 2; the registry value `BasePath` of the distribution
+(`(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | Where-Object { $_.GetValue("DistributionName") -eq "Ubuntu-24.04" }).GetValue("BasePath")`)
+starts with `\\?\<d>:\wsl`.
 
-## W3b work drive (disk image on the drive with the most free space)
+## W3b work drive (disk image on an SSD, else the drive with the most free space)
 
 Builds and worktrees need their own ext4 file system (linux.md L4). On Windows it is a disk image
-on the fixed drive with the most free space, mounted into WSL under the name `pgwork`, so the work
+on the drive that `Get-WorkDrive` picks (W3: an SSD with 100 GB free, else the most free space), mounted into WSL under the name `pgwork`, so the work
 root is `/mnt/wsl/pgwork`. Rules: this step creates one new file and formats only that new image;
 it never formats a drive or partition and never touches an existing image. A drive that holds a
 file system is formatted only after the owner types a yes in the session.
 
-List the drives (admin not needed). Read back: one row per fixed drive, most free first.
+List the drives (admin not needed; the function is in W3). Read back: one row per fixed drive,
+most free first, with `Media` `SSD` or `HDD`.
 
 ```powershell
-Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter } | Sort-Object SizeRemaining -Descending |
-  Format-Table DriveLetter, FileSystemType, @{n='FreeGB';e={[math]::Floor($_.SizeRemaining/1GB)}}, @{n='SizeGB';e={[math]::Floor($_.Size/1GB)}} -AutoSize
+Get-WorkDrive -All | Format-Table Letter, Media, FreeGB -AutoSize
 ```
 
 Create, format and mount (admin; Ubuntu from W3 exists). The image is sparse (`expandable`) and
@@ -123,12 +146,12 @@ takes 80 percent of the free space; it stops below 40 GB.
 
 ```powershell
 & {
-$v = Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter } | Sort-Object SizeRemaining -Descending | Select-Object -First 1
-$gb = [math]::Floor($v.SizeRemaining / 1GB * 0.8)
+$v = Get-WorkDrive
+$gb = [math]::Floor($v.FreeGB * 0.8)
 $max = 0   # shared machine: 400 (Shared machine, below)
 if ($max -gt 0) { $gb = [math]::Min($gb, $max) }
-if ($gb -lt 40) { throw "only $gb GB usable on $($v.DriveLetter):, 40 needed" }
-$img = "$($v.DriveLetter):\wsl\pgwork.vhdx"
+if ($gb -lt 40) { throw "only $gb GB usable on $($v.Letter):, 40 needed" }
+$img = "$($v.Letter):\wsl\pgwork.vhdx"
 if (Test-Path $img) { "image exists, not touched: $img"; return }
 New-Item -ItemType Directory -Force (Split-Path $img) | Out-Null
 $dp = Join-Path $env:TEMP "pgwork.dsp"
@@ -153,8 +176,8 @@ Read back: `wsl -d Ubuntu-24.04 --exec findmnt -n -o FSTYPE,TARGET /mnt/wsl/pgwo
 `ext4 /mnt/wsl/pgwork`; `(Get-ScheduledTask -TaskName plangraph-work-disk).State` prints `Ready`.
 Set `WORK_ROOT=/mnt/wsl/pgwork`; the L4 image block is then skipped (the mount exists).
 `wsl --shutdown` detaches the disk: run `Start-ScheduledTask -TaskName plangraph-work-disk` again.
-The host profile gets the keys the profile schema has, no others (`plangraph host-profile check <file>` rejects
-an unknown key):
+Add this to the host profile (linux.md L8), run its install command again, and use no other keys
+(`plangraph host-profile check <file>` rejects an unknown key); `ssd = true` only when `Media` was `SSD`:
 
 ```toml
 [[drives]]
@@ -162,6 +185,7 @@ path = "/mnt/wsl/pgwork"
 roles = ["build", "worktree"]
 order = 1
 min_free_gb = 20
+ssd = true
 [drives.wsl]
 vhdx = '<drive>:\wsl\pgwork.vhdx'
 task = "plangraph-work-disk"
@@ -205,18 +229,28 @@ wsl -d Ubuntu-24.04 -- systemctl is-system-running
 The keep-alive task is its own step, also when systemd already runs. Check:
 `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).State` prints `Running`.
 
-WSL stops when its last process ends. This task keeps one process alive after logon (admin):
+WSL stops when its last process ends. This task keeps one process alive from computer start, with
+no window, and runs whether the owner is signed in or not, so work goes on after a remote desktop
+session is closed. For that Windows needs the owner's account password once (logon type
+`Password`): the owner types it into the `Get-Credential` prompt; it is never printed or stored
+by the agent. Admin:
 
 ```powershell
-$a = New-ScheduledTaskAction -Execute "wsl.exe" -Argument "-d Ubuntu-24.04 --exec sleep infinity"
-$t = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-$s = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName "plangraph-wsl-keepalive" -Action $a -Trigger $t -Settings $s -Force
+$c = Get-Credential "$env:USERDOMAIN\$env:USERNAME"
+$a = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless wsl.exe -d Ubuntu-24.04 --exec sleep infinity"
+$t = New-ScheduledTaskTrigger -AtStartup
+$s = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName "plangraph-wsl-keepalive" -Action $a -Trigger $t -Settings $s -User $c.UserName -Password $c.GetNetworkCredential().Password -RunLevel Highest -Force | Out-Null
 Start-ScheduledTask -TaskName "plangraph-wsl-keepalive"
+Start-Sleep 5
 ```
 
-The task opens a console window while it runs. NOT AUTOMATED YET: a hidden launcher.
-After a reboot the host is back only after the owner logs on.
+Read back: `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).Principal.LogonType` prints `Password`;
+`(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).Triggers[0].CimClass.CimClassName` prints
+`MSFT_TaskBootTrigger`; `(Get-ScheduledTask -TaskName plangraph-wsl-keepalive).State` prints `Running`;
+`wsl -l --running` lists `Ubuntu-24.04`. Fails: a policy that forbids storing passwords gives a
+logon failure; report it. The task `plangraph-work-disk` (W3b) takes the same form (`-AtStartup`,
+same credentials), else the work disk is missing until the owner signs in.
 
 ## W6 OpenSSH server with key login only (admin, operator's OK: firewall change)
 
@@ -331,23 +365,12 @@ to the steps above; where it differs, it wins.
 3. **Work image at most 400 GB.** In W3b set `$max = 400`, also when more is free. Read back:
    `(Get-Item "<drive>:\wsl\pgwork.vhdx").Length / 1GB` prints a size well under 400 (the file
    is sparse), and `wsl -d Ubuntu-24.04 --exec df -BG /mnt/wsl/pgwork` shows at most `400G`.
-4. **The distribution is not on C:.** Pick the fixed drive other than C: with the most free space.
-   Install there (`--location` is an option of `wsl --install`; `wsl --manage` needs WSL 2.5 or
-   newer, check `wsl --version`):
-
-```powershell
-$d = (Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter -and $_.DriveLetter -ne 'C' } |
-  Sort-Object SizeRemaining -Descending | Select-Object -First 1).DriveLetter
-$dir = "${d}:\wsl\Ubuntu-24.04"
-New-Item -ItemType Directory -Force $dir | Out-Null
-wsl --install -d Ubuntu-24.04 --location $dir        # new distribution (replaces the W3 install line)
-# wsl --manage Ubuntu-24.04 --move $dir              # distribution already installed on C:
-```
-
-   Read back: `(Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss | Where-Object { $_.GetValue("DistributionName") -eq "Ubuntu-24.04" }).GetValue("BasePath")`
-   prints a path that starts with `\\?\<d>:\wsl`, not `C:`. Then set the swap file to the same
-   drive: in the W2 block set `$swapLine = "swapFile=${d}:\\wsl\\swap.vhdx"` (backslashes escaped
-   as the `.wslconfig` format requires) and run W2 again. Read back: `Select-String swapFile $env:USERPROFILE\.wslconfig`
+4. **The distribution is not on C:.** In W3 use `(Get-WorkDrive -NotC).Letter`. A distribution
+   already on C: moves with `wsl --manage Ubuntu-24.04 --move <dir>` (`wsl --manage` needs WSL 2.5
+   or newer, check `wsl --version`). Read back: the `BasePath` of W3 starts with `\\?\<d>:\wsl`,
+   not `C:`. Then put the swap file on the same drive: in the W2 block set
+   `$swapLine = "swapFile=${d}:\\wsl\\swap.vhdx"` (backslashes escaped as the `.wslconfig` format
+   requires) and run W2 again. Read back: `Select-String swapFile $env:USERPROFILE\.wslconfig`
    prints `swapFile=<d>:\\wsl\\swap.vhdx`.
 5. **W7 and W8 only after the owner's yes.** Ask once, in the block with the other admin steps;
    without a yes skip both and report them as skipped. W6 (SSH, firewall) keeps its own OK.
@@ -357,3 +380,12 @@ wsl --install -d Ubuntu-24.04 --location $dir        # new distribution (replace
    answers, do not do the tailscale sign-in (W4), the SSH key (W6), the logins of linux.md L4 and
    L10, or the tokens of register.md R2; report them as waiting. If he declines, stop and
    report the host as not registered.
+7. **The way in is over Ubuntu.** Windows SSH (W6) is only the second choice: its
+   `Add-WindowsCapability` can fail with "source files not found". Instead run Tailscale and the
+   SSH server inside the distribution, with systemd on (W5): linux.md L1b (tailscale sign-in and
+   the key wait for rule 6). The host is then registered like a native Linux host (register.md R1
+   to R3): `ssh_target` is `<fleet-user>@<tailnet address of the distribution>`, no `wsl_distro`,
+   host roles `worker wsl`. sshd takes key login only and listens on the tailnet address only.
+   Read back (inside Ubuntu): `sudo sshd -T | grep -Ei '^(passwordauthentication|listenaddress) '`
+   prints `passwordauthentication no` and `listenaddress <tailnet address>:22`; from the controller
+   `ssh -o BatchMode=yes <fleet-user>@<tailnet address> true` exits 0. W4 and W6 are then skipped.

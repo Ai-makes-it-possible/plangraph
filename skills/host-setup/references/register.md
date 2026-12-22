@@ -29,7 +29,9 @@ none. Put what you read into the host profile `[traits]` (keys `arch`, `cpus`, `
 `net`, `low_power`; `low_power = true` on a laptop) and run the L8 install command again.
 
 Send to the controller: id, class, OS, cores, memory, drives with free space, GPU, laptop or not,
-roles, caps, ssh target, WSL distribution. No secret.
+roles, caps, ssh target, WSL distribution. No secret. On a shared machine reached over Ubuntu
+(windows.md, Shared machine) the host card has `ssh_target` = `<fleet-user>@<tailnet address of the
+distribution>` (`tailscale ip -4` inside Ubuntu) and no WSL distribution.
 
 - `class`: `restricted` for a borrowed machine or one its owner also uses (the registry then
   enforces at most 4 runs, 2 writers, 2 seats, 5 sessions, and a memory floor of at least
@@ -50,7 +52,7 @@ The reuse and count checks were not tried on a new host:
 cd '<controller-checkout>'
 # WSL host, through Windows SSH:
 on_host() { ssh -T -o BatchMode=yes <windows-ssh> wsl -d Ubuntu-24.04 --exec "$@"; }
-# native Linux host instead: on_host() { ssh -T -o BatchMode=yes <fleet-user>@<address> "$@"; }
+# native Linux host, also a WSL host reached over Ubuntu (no Windows hop, R1): on_host() { ssh -T -o BatchMode=yes <fleet-user>@<address> "$@"; }
 dir=/home/<fleet-user>/.config/plangraph
 keeper='<keeper-url>'
 is_principal() {  # token-file name role: authenticates on the new host, prints no token
@@ -127,7 +129,7 @@ or `overflow-hosts.json` by hand: `plangraph genconfig write --registry` derives
 }
 ```
 
-Leave `wsl_distro` out of the controller entry on native Linux. `<work-root>` must be a filesystem of its own, not `/`
+Leave `wsl_distro` out of the controller entry on native Linux and on a WSL host reached over Ubuntu. `<work-root>` must be a filesystem of its own, not `/`
 or a folder on it (linux.md L4).
 `remote_placement` stays `false` until R5 passes. Run this right after adding the closed entry,
 before any R5 probe (they read `ps-hosts.json`), on the controller and the new host:
