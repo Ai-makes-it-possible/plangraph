@@ -9,6 +9,7 @@ mod entry_cargo;
 mod evidence;
 mod facts;
 mod gate;
+mod guards;
 mod host_facts;
 mod inputs;
 mod merge_gate;
@@ -17,6 +18,7 @@ mod preflight;
 mod preflight_cargo;
 mod preflight_disk;
 mod preflight_session;
+pub(crate) mod repository_guards;
 mod selection;
 
 #[cfg(test)]

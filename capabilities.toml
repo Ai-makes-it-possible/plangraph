@@ -22,6 +22,18 @@ documentation = "docs/ci-gate.md#event-based-suite-selection"
 ["CI dispatch on main"]
 documentation = "docs/ci-gate.md#event-based-suite-selection"
 
+["plangraph ci run-tree-guards"]
+documentation = "docs/ci-gate.md#tree-wide-guard-evidence"
+
+["plangraph ci tree-guard-ids"]
+documentation = "docs/ci-gate.md#tree-wide-guard-evidence"
+
+["plangraph ci verify-tree-guard-receipt"]
+documentation = "docs/ci-gate.md#tree-wide-guard-evidence"
+
+["Python test removal parity"]
+documentation = "docs/ci-gate.md#python-test-removal-parity"
+
 ["plangraph throughput export-quota"]
 documentation = "docs/throughput-telemetry.md#publish-quota-history"
 

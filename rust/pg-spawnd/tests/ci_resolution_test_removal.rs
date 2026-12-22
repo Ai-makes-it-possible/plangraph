@@ -186,3 +186,45 @@ fn side_branch_sync_checks_deletions_of_tests_from_the_landing_base() {
         }
     }
 }
+
+/// The native range check blames the deletion or resolution and accepts its own committed rows.
+#[test]
+fn resolution_requires_parity_for_the_tests_it_drops() {
+    let mut fx = Fixture::new();
+    let marker = fx
+        .dir
+        .path()
+        .join("rust/pg-policy/src/python_ports/test_removal.rs");
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(marker, "").unwrap();
+    fx.base = fx.commit("activate parity policy");
+
+    fx.merge(false);
+    std::fs::remove_file(fx.dir.path().join(TEST_PATH)).unwrap();
+    let resolution = fx.commit("drop the replayed test");
+    let diagnostics = pg_policy::check_test_removal(fx.dir.path(), &fx.base, &resolution).unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|error| error.contains(&resolution) && error.contains("test_part")),
+        "{diagnostics:?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|error| !error.contains(&resolution) && error.contains("test_keep")),
+        "{diagnostics:?}"
+    );
+
+    fx.git(&["checkout", "-qb", "reviewed", &fx.base]);
+    fx.git(&["merge", "--no-ff", "--no-commit", "part"]);
+    let table = fx.dir.path().join("docs/test-parity/FIXTURE.tsv");
+    std::fs::create_dir_all(table.parent().unwrap()).unwrap();
+    std::fs::write(&table, format!(
+        "python_path\tpython_test\tpython_case\trust_path\trust_test\trust_case\tdecision\treason\n{TEST_PATH}\ttest_part\t-\tUNREACHABLE\t-\t-\taccepted\tThe part-only entry point was removed\n"
+    )).unwrap();
+    fx.write(TEST_PATH, BASE_TESTS);
+    let head = fx.commit("keep the landing-base test and document the resolution");
+    let diagnostics = pg_policy::check_test_removal(fx.dir.path(), &fx.base, &head).unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}

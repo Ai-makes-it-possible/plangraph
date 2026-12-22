@@ -1,6 +1,7 @@
+#[path = "python_ports/parity.rs"]
+mod parity;
 use pg_worker_core::git_test_support::command;
 use std::{fs, path::Path, process::Command};
-
 const MODULE: &str = "src/plangraph/fixture.py";
 const TEST: &str = "tests/test_other_name.py";
 const CALLER: &str = "src/plangraph/caller.py";
@@ -57,7 +58,7 @@ fn check(root: &Path, base: &str, message: &str) -> (bool, String) {
         .unwrap();
     (
         output.status.success(),
-        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8([output.stdout, output.stderr].concat()).unwrap(),
     )
 }
 

@@ -101,6 +101,18 @@ fn run_gate(
     outputs: &Value,
     archive: &str,
 ) -> std::process::Output {
+    let mut outputs = outputs.clone();
+    if outputs["base"].is_null() {
+        outputs["base"] = json!("base");
+    }
+    if outputs["tree-guard-mode"].is_null() {
+        outputs["tree-guard-mode"] =
+            json!(if event == "merge_group" || outputs["affected"] == "true" {
+                "required"
+            } else {
+                "off"
+            });
+    }
     let mut needs = json!({"select": {"result": "success", "outputs": outputs}});
     for job in ["scrub", "file-size", "new-code-lang", "changelog-docs"]
         .into_iter()
@@ -119,6 +131,14 @@ fn run_gate(
         .env("PR_BASE_REF", "main")
         .env("PR_HEAD_REF", head_ref)
         .env("PR_LABELS", "[]")
+        .env("BASE_SHA", "base")
+        .env("SELECT_BASE", outputs["base"].as_str().unwrap())
+        .env("HEAD_SHA", "head")
+        .env(
+            "SELECT_TREE_GUARD_MODE",
+            outputs["tree-guard-mode"].as_str().unwrap(),
+        )
+        .env("SELECT_PYTEST", outputs["pytest"].as_str().unwrap_or(""))
         .env("NEEDS_JSON", needs.to_string());
     for (output, variable) in TIER_OUTPUTS {
         command.env(variable, outputs[output].as_str().unwrap_or(""));
@@ -297,9 +317,14 @@ fn exact_tree_reuse_or_full_ci() {
             .output()
             .unwrap();
         assert!(result.status.success(), "{result:?}");
+        let mode = if expected == "evidence=fixture" {
+            "tree-guard-mode=reused\n"
+        } else {
+            ""
+        };
         assert_eq!(
             std::fs::read_to_string(&output).unwrap(),
-            format!("{expected}\nbase=base\n")
+            format!("{expected}\nbase=base\n{mode}")
         );
         std::fs::remove_file(&output).unwrap();
     }
@@ -314,7 +339,11 @@ fn base_policy_controls_the_required_verdict() {
         .unwrap();
     let policy = r#"
         fixture_policy() {
-          [ "$*" = "ci gate --needs fixture --event $EVENT --base-ref main --head-ref land/train-fixture --labels []" ] || return 23
+          suffix=
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
+            suffix=" --base base --head head"
+          fi
+          [ "$*" = "ci gate --needs fixture --event $EVENT --base-ref main --head-ref land/train-fixture --labels []$suffix" ] || return 23
           return "$GATE_STATUS"
         }
     "#;
@@ -330,6 +359,11 @@ fn base_policy_controls_the_required_verdict() {
                 .env("PR_BASE_REF", "main")
                 .env("PR_HEAD_REF", "land/train-fixture")
                 .env("PR_LABELS", "[]")
+                .env("BASE_SHA", "base")
+                .env("HEAD_SHA", "head")
+                .env("SELECT_TREE_GUARD_MODE", "required")
+                .env("SELECT_PYTEST", "true")
+                .env("SELECT_BASE", "base")
                 .env("GATE_STATUS", status)
                 .envs(full_tier)
                 .output()

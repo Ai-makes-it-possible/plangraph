@@ -14,6 +14,11 @@ const BLOCKED: &[&str] = &[
 pub const PYTHON_FREEZE: &str = line_policy::PYTHON_FREEZE;
 pub use python_ports::report as report_python_ports;
 
+/// Verify case-level Python test removal evidence for an immutable repository range.
+pub fn check_test_removal(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
+    python_ports::test_removal::check(repo, base, head)
+}
+
 /// Anchor Git path queries at the repository root.
 pub fn enter_repository_root() -> Result<(), String> {
     let root = git(&["rev-parse", "--show-toplevel"])?;

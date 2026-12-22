@@ -4,6 +4,7 @@ use super::{blob, blocked_language, enter_repository_root, git, BlockedLanguage}
 use std::collections::BTreeSet;
 
 mod references;
+pub(crate) mod test_removal;
 use references::references;
 
 const MARKER: &str = "rust/pg-policy/src/python_ports.rs";
@@ -213,6 +214,7 @@ fn check_port(
 
 /// Check port trailers only on commits in this batch, resolving removals at its tip.
 pub(super) fn check(base: &str, head: &str) -> Result<Vec<String>, String> {
+    let mut diagnostics = test_removal::check(std::path::Path::new("."), base, head)?;
     let range = format!("{base}..{head}");
     let log = git(&[
         "log",
@@ -224,7 +226,6 @@ pub(super) fn check(base: &str, head: &str) -> Result<Vec<String>, String> {
         &range,
         "--",
     ])?;
-    let mut diagnostics = Vec::new();
     let baseline_active = active(base)?;
     if !log.is_empty() {
         let batch = Batch {

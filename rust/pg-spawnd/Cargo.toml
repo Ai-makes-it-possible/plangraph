@@ -32,6 +32,7 @@ syn = { version = "2", features = ["full", "visit"] }
 libc = "0.2"
 
 [dev-dependencies]
+pg-policy = { path = "../pg-policy" }
 pg-worker-core = { path = "../worker-core", features = ["test-support"] }
 tokio = { version = "1.53", features = ["test-util"] }
 

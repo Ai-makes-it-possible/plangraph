@@ -191,7 +191,7 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         assert_eq!(steps[0]["with"]["fetch-depth"], 0);
         let env = steps.iter().find_map(|step| step["env"][var].as_str()).unwrap();
         let queue_base = if job == "file-size" { "github.event.merge_group.base_sha || " } else { "" };
-        assert_eq!(env, format!("${{{{ {queue_base}github.event_name == 'push' && github.event.before != '{}' && {base} }}}}", "0".repeat(40)));
+        assert_eq!(env, format!("${{{{ {queue_base}github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.outputs.base || github.event_name == 'push' && github.event.before != '{}' && {base} }}}}", "0".repeat(40)));
     }
 }
 

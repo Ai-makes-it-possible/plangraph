@@ -2,7 +2,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-pub(super) use pg_worker_core::ci_docs_only::{KEYS, SUITES};
+pub(super) use pg_worker_core::ci_docs_only::{committed_paths, KEYS, SUITES};
 use regex::Regex;
 
 use super::inputs::{contains as rust_input, worker_input};

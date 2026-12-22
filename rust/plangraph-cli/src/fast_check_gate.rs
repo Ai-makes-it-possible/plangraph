@@ -179,6 +179,13 @@ impl Gate {
             Self::Selector => {
                 let (selection, mut steps) = selector::plan(root, base, paths, train)?;
                 steps.splice(0..0, super::nextest::step_for(root, &selection, paths));
+                use crate::ci_select::repository_guards::{cargo_args, early_commands};
+                for guard in early_commands(paths).filter(|guard| guard[0] == "test") {
+                    let name = guard.last().expect("early CI guard name");
+                    let mut argv = vec!["cargo"];
+                    argv.extend(cargo_args(guard));
+                    steps.push(step(&format!("early-ci/{name}/test"), &argv));
+                }
                 if paths.iter().any(|path| path.starts_with("docs/specs/")) {
                     steps.push(step(
                         "spec-skill-links",

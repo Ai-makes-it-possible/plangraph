@@ -1,146 +1,15 @@
 //! Evaluate GitHub's job results for an affected run or a full candidate.
-use std::path::Path;
-use std::process::Command;
 use std::sync::LazyLock;
+use std::{env, path::Path};
 
 use regex::Regex;
 use serde_json::Value;
 
-use super::selection::SUITES;
-use pg_worker_core::ci_docs_only::{failure, verdict as docs_only_verdict};
+use super::{args::Args, guards, selection::SUITES};
 
 pub(super) use pg_worker_core::ci_docs_only::ALWAYS;
+use pg_worker_core::ci_docs_only::{failure, verdict as docs_only_verdict};
 const FOLLOWERS: [(&str, &str); 1] = [("rust-test", "rust")];
-
-const REPOSITORY_GUARDS: &[&[&str]] = &[
-    &[
-        "test",
-        "-p",
-        "plangraph-cli",
-        "--lib",
-        "ci_select::input_tests",
-    ],
-    &[
-        "test",
-        "-p",
-        "pg-worker-core",
-        "--test",
-        "executable_fixtures",
-    ],
-    &["run", "-p", "pg-policy", "--", "--check-changelog-docs"],
-    &[
-        "test",
-        "-p",
-        "plangraph-cli",
-        "--lib",
-        "land::docs_fold::spawner_size_and_prompt_rules_pointer",
-    ],
-];
-
-/// Run every PR guard in its owning package and report all failures.
-pub(super) fn repository_guards() -> Result<(), String> {
-    repository_guards_with(Path::new("cargo"))
-}
-
-/// Run the guard inventory using the supplied Cargo executable.
-fn repository_guards_with(cargo: &Path) -> Result<(), String> {
-    let mut failures = Vec::new();
-    for argv in REPOSITORY_GUARDS {
-        let (verb, args) = argv.split_first().expect("repository guard Cargo verb");
-        let guard = args.last().expect("repository guard name");
-        println!("repository guard: {guard}");
-        let mut command = Command::new(cargo);
-        command
-            .args([*verb, "--locked", "--manifest-path", "rust/Cargo.toml"])
-            .args(args);
-        if let Err(error) = run_guard(&mut command, verb == &"test") {
-            failures.push(format!("{guard}: {error}"));
-        }
-    }
-    println!(
-        "repository guards: {}/{} passed",
-        REPOSITORY_GUARDS.len() - failures.len(),
-        REPOSITORY_GUARDS.len()
-    );
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(failures.join("\n"))
-    }
-}
-
-/// Require a passing libtest count in addition to a successful Cargo test exit.
-fn run_guard(command: &mut Command, test: bool) -> Result<(), String> {
-    let status = if test {
-        let output = command
-            .args(["--", "--color", "never"])
-            .output()
-            .map_err(|error| error.to_string())?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        print!("{stdout}");
-        eprint!("{}", String::from_utf8_lossy(&output.stderr));
-        if output.status.success()
-            && !stdout.lines().any(|line| {
-                line.strip_prefix("test result: ok. ")
-                    .and_then(|summary| summary.split_once(" passed;"))
-                    .and_then(|(passed, _)| passed.parse::<usize>().ok())
-                    .is_some_and(|passed| passed > 0)
-            })
-        {
-            return Err("no passing tests reported".into());
-        }
-        output.status
-    } else {
-        command.status().map_err(|error| error.to_string())?
-    };
-    status
-        .success()
-        .then_some(())
-        .ok_or_else(|| status.to_string())
-}
-
-/// Require every guard independently of suite selection.
-#[test]
-fn repository_guard_list_includes_every_required_guard() {
-    assert_eq!(
-        REPOSITORY_GUARDS
-            .iter()
-            .map(|args| args.join(" "))
-            .collect::<Vec<_>>(),
-        [
-            "test -p plangraph-cli --lib ci_select::input_tests",
-            "test -p pg-worker-core --test executable_fixtures",
-            "run -p pg-policy -- --check-changelog-docs",
-            "test -p plangraph-cli --lib land::docs_fold::spawner_size_and_prompt_rules_pointer",
-        ]
-    );
-}
-
-/// Treat a successful zero-match Cargo run as a guard failure and report all failures.
-#[cfg(unix)]
-#[test]
-fn repository_guards_reject_zero_matches_and_report_later_failures() {
-    let dir = tempfile::tempdir().unwrap();
-    let cargo = pg_worker_core::executable_test_support::write_ready_script(
-        dir.path(),
-        "cargo",
-        r#"#!/bin/sh
-case "$*" in
-  *--check-changelog-docs) exit 7 ;;
-  *executable_fixtures*) printf 'test result: ok. 1 passed; 0 failed\n' ;;
-  *) printf 'test result: ok. 0 passed; 0 failed\n' ;;
-esac
-"#,
-    );
-    assert_eq!(
-        repository_guards_with(&cargo).unwrap_err(),
-        concat!(
-            "ci_select::input_tests: no passing tests reported\n",
-            "--check-changelog-docs: exit status: 7\n",
-            "land::docs_fold::spawner_size_and_prompt_rules_pointer: no passing tests reported"
-        ),
-    );
-}
 
 static DISPATCH_EVIDENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\A[1-9][0-9]* attempt [1-9][0-9]* workflow [0-9a-f]{40}\z").unwrap()
@@ -176,6 +45,10 @@ pub(super) fn problems(needs: &Value, require_full: bool) -> Vec<String> {
         return vec![failure("select", select)];
     }
     let outputs = &select["outputs"];
+    let required_guards = outputs["tree-guard-mode"] == "required";
+    if required_guards && needs["pytest"]["result"] != "success" {
+        return vec![failure("pytest", &needs["pytest"])];
+    }
     if require_full {
         match outputs["duplicate"].as_str() {
             Some("success") => return vec![],
@@ -196,11 +69,12 @@ pub(super) fn problems(needs: &Value, require_full: bool) -> Vec<String> {
     let required = ALWAYS
         .into_iter()
         .map(|job| (job, true))
-        .chain(
-            SUITES
-                .into_iter()
-                .map(|job| (job, local_full || outputs[job] != "false")),
-        )
+        .chain(SUITES.into_iter().map(|job| {
+            (
+                job,
+                local_full || outputs[job] != "false" || (required_guards && job == "pytest"),
+            )
+        }))
         .chain(FOLLOWERS.into_iter().map(|(job, leader)| {
             (
                 job,
@@ -215,14 +89,87 @@ pub(super) fn problems(needs: &Value, require_full: bool) -> Vec<String> {
     problems
 }
 
-/// Describe a failed or absent result for a required job.
-fn failure(name: &str, job: &Value) -> String {
-    let result = &job["result"];
-    if result.is_null() {
-        format!("{name}: missing")
-    } else if let Some(result) = result.as_str() {
-        format!("{name}: {result}")
-    } else {
-        format!("{name}: {result}")
+/// Judge the workflow's needs object and record dispatch reuse in the environment.
+pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
+    let args = Args::parse(
+        argv,
+        &[],
+        &[
+            "needs", "event", "base-ref", "head-ref", "labels", "base", "head",
+        ],
+    )?;
+    let needs: Value =
+        serde_json::from_str(args.required("needs")?).map_err(|_| "bad needs json")?;
+    if needs["select"]["outputs"]["docs-only-head"]
+        .as_str()
+        .is_some_and(|head| !head.is_empty())
+    {
+        docs_only_verdict(
+            root,
+            &needs,
+            args.get("event"),
+            args.get("base"),
+            args.get("head"),
+        )?;
+        println!("ci-gate: docs-only checks passed for {}", args.get("head"));
+        return Ok(());
     }
+    let candidate = args.candidate()?;
+    check_guard_mode(root, &args, &needs, candidate)?;
+    let problems = problems(&needs, candidate);
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
+    if reused(&needs["select"]["outputs"]) {
+        if env::var_os("GITHUB_ENV").is_none_or(|path| path.is_empty()) {
+            return Err("GITHUB_ENV is required to record full-run reuse".into());
+        }
+        super::command::append("GITHUB_ENV", "CI_REUSED_FULL=true\n")?;
+    }
+    println!("ci-gate: ok");
+    Ok(())
+}
+
+/// Verify live selection against the same pinned range, retaining legacy callers without coordinates.
+fn check_guard_mode(
+    root: &Path,
+    args: &Args<'_>,
+    needs: &Value,
+    candidate: bool,
+) -> Result<(), String> {
+    if needs["select"]["result"] != "success" {
+        return Ok(());
+    }
+    let outputs = &needs["select"]["outputs"];
+    let mode = outputs["tree-guard-mode"]
+        .as_str()
+        .filter(|mode| !mode.is_empty());
+    let guarded_event = matches!(args.get("event"), "pull_request" | "merge_group");
+    if mode.is_none() && (!guarded_event || !args.has("base") || !args.has("head")) {
+        return Ok(());
+    }
+    let expected = if reused(outputs) {
+        "reused"
+    } else {
+        guards::mode(
+            root,
+            args.get("event"),
+            args.get("base"),
+            args.get("head"),
+            !candidate,
+        )
+    };
+    if mode != Some(expected) || (expected == "required" && outputs["pytest"] != "true") {
+        return Err(format!(
+            "select: tree-guard-mode {mode:?}, expected {expected} for {}",
+            args.get("head")
+        ));
+    }
+    if expected == "required" && args.has("base") && outputs["base"] != args.get("base") {
+        return Err(format!(
+            "select: tree guards used a different base from {}",
+            args.get("base")
+        ));
+    }
+    Ok(())
 }

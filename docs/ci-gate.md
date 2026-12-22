@@ -87,7 +87,7 @@ targeting `main`, with `land-part` taking precedence. Manual dispatches use
 the same event selector and request the full tier on train and batch refs.
 `land` accepts a verified dispatch on the exact head and records its attempts.
 The affected tier uses the PR diff or the push to `main` from
-`github.event.before` to `github.sha`. A manual dispatch on `main` uses the dispatched commit's first parent. If selection fails without a base, Actions reports `ci-dispatch-refused` and leaves the commit's `ci-gate` check untouched. The selector records explicit bases, including an empty value. The Python jobs run
+`github.event.before` to `github.sha`. A manual dispatch on `main` pins the affected suites and range guards to the dispatched commit's first parent. An unsuccessful selection without a base reports `ci-dispatch-refused`. The selector records explicit bases, including an empty value. The Python jobs run
 `tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
 to the packages named by `rust-packages`. The `rust` job replays affected
 tests or builds the full-run nextest archive. An empty package list uses the
@@ -200,6 +200,44 @@ requests and pushes beside the suites. Full pull requests also check migration
 declarations there. The required gate checks commit trailers and applicable
 migration declarations when early policy did not complete. Title, description,
 and base edits leave the existing gate result in place.
+
+### Tree-wide guard evidence
+
+Affected code PRs and full merge groups run the independently listed pytest
+nodes on shard zero, which verifies and uploads the version 1 receipt for the
+candidate checkout and exact base. The gate verifies the selector mode and
+requires the pytest job result for guarded routes. Ordinary shard invocations
+use the node options from `plangraph ci tree-guard-ids --deselect-options`,
+preserving sibling tests. Use `verify-tree-guard-receipt` to validate the
+artifact separately against the checked-out commit. Gate or workflow edits
+also trigger the matrix, workflow name, and draft lane checks in PR policy
+and local fast checks.
+
+### Python test removal parity
+
+The native language and writer gates require case-level parity once the
+comparison base contains `python_ports/test_removal.rs`. Keep the
+`Test-Removal` trailer and add the rows in the commit that removes the cases.
+Place the eight-column TSV at `docs/test-parity/<ITEM-KEY>.tsv`. Use the
+column order in [the parity spec](specs/PORT-DELETED-TESTS-NEED-A-PARITY-TABLE.md#state-and-ownership).
+Use `-` for a plain case and source-order zero-based decorator row indices
+joined with dots for a parametrized case. A replacement row names a Rust test
+and its `// parity-case: LABEL` marker beside the assertion or table row.
+Record its decision and reason. An `UNREACHABLE` row uses `-` in the Rust
+test and case columns and gives the former decision and the concrete invariant.
+The row and target must survive at the range head. The gate verifies the
+references and reviewers verify that the assertions are equivalent.
+
+The [PR #1604 audit](test-parity/history/pr-1604.tsv) compares base
+`d328aed20348854d64b6652bd334877fe68eace4` with landed head
+`a782cffbfd8988db4769a8875d6973dadbdf3b6f`. The diff removes one function and
+its two `legacy` cases. The historical tables are audit records.
+The [PR #1606 audit](test-parity/history/pr-1606.tsv) compares
+`7b6d3fa19` with merge `1dd68d979`. It inventories 308 cases across 60
+removed functions. The 285 linked rows name the native assertions located
+for those cases. The 23 gap rows describe a changed assertion or a case
+without a proven replacement in that landed tree. These counts use the
+repository's static case inventory and the Rust tests available at the merge.
 
 ## Changelog and documentation policy
 
