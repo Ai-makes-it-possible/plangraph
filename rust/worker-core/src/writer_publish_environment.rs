@@ -19,9 +19,9 @@ pub fn python_interpreter(repository: &Path, path: Option<&OsStr>) -> Result<Pat
     }
     if let Some(value) = std::env::var_os("PREFLIGHT_PYTHON").filter(|value| !value.is_empty()) {
         let candidate = crate::cargo_cache::expand_path_home(Path::new(&value), || {
-            std::env::home_dir().ok_or_else(|| io::Error::other("cannot resolve Python home"))
+            std::env::home_dir().ok_or_else(|| io::Error::other("home directory is unavailable"))
         })
-        .map_err(|_| "cannot resolve Python home")?;
+        .map_err(|error| format!("cannot expand PREFLIGHT_PYTHON: {error}"))?;
         let candidate = repository.join(candidate);
         return executable_file(&candidate)
             .then_some(candidate)
@@ -46,6 +46,30 @@ pub fn python_interpreter(repository: &Path, path: Option<&OsStr>) -> Result<Pat
         .map(|entry| repository.join(entry).join(python))
         .find(|candidate| executable_file(candidate))
         .ok_or("gate Python is unavailable".into())
+}
+
+/// Keep remote transports intact and anchor local origins in the source checkout.
+pub(super) fn protected_origin(repository: &Path, origin: &str) -> io::Result<PathBuf> {
+    let local = if let Some(local) = origin.strip_prefix("file:") {
+        if local.starts_with("//") {
+            return Ok(origin.into());
+        }
+        local
+    } else {
+        // A colon before any slash signals Git's remote transport syntax.
+        if !Path::new(origin).is_absolute()
+            && origin
+                .split_once(':')
+                .is_some_and(|(host, _)| !host.contains(['/', '\\']))
+        {
+            return Ok(origin.into());
+        }
+        origin
+    };
+    let path = crate::cargo_cache::expand_path_home(Path::new(local), || {
+        std::env::home_dir().ok_or_else(|| io::Error::other("home directory is unavailable"))
+    })?;
+    Ok(std::path::absolute(repository)?.join(path))
 }
 
 /// Ignore regular files that cannot be run when searching PATH.
@@ -107,12 +131,9 @@ pub(super) fn scrub_words(
         Some(path) => (repository.join(path), true),
         None if private => return Ok((None, false)),
         None => {
-            let config = std::env::var_os("XDG_CONFIG_HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
+            let path = default_scrub_words(std::env::home_dir().as_deref())
                 .ok_or("public scrub: cannot resolve the default private word list")?;
-            (config.join("plangraph/scrub-words.txt"), false)
+            (path, false)
         }
     };
     let metadata = match fs::metadata(&path) {
@@ -134,6 +155,21 @@ pub(super) fn scrub_words(
         return Err("public scrub: private word list is inaccessible".into());
     }
     Ok((Some(path), is_explicit))
+}
+
+/// Locate the default vocabulary for a host, honoring its XDG config directory.
+pub fn default_scrub_words(home: Option<&Path>) -> Option<PathBuf> {
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty());
+    if home.is_none() && xdg.is_none() {
+        return None;
+    }
+    Some(
+        crate::host_projection::config_dir_with_xdg(
+            home.unwrap_or_else(|| Path::new("")),
+            xdg.as_deref(),
+        )
+        .join("scrub-words.txt"),
+    )
 }
 
 /// Require a readable regular policy file.

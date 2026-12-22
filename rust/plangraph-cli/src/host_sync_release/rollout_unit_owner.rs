@@ -42,20 +42,20 @@ pub(super) fn resolve(
         }
         return Ok(owner);
     }
-    if let Ok(bytes) = std::fs::read(path) {
-        let evidence = serde_json::from_slice::<OwnerEvidence>(&bytes);
-        if evidence.as_ref().is_ok_and(|evidence| {
-            evidence.candidate == cycle.sha
-                && evidence.marker_digest == marker_digest
-                && object_id(&evidence.owner)
-                && git(
-                    repo,
-                    &["merge-base", "--is-ancestor", &evidence.owner, &cycle.sha],
-                )
-                .is_ok()
-        }) {
-            return Ok(evidence.expect("validated owner evidence").owner);
-        }
+    let evidence = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<OwnerEvidence>(&bytes).ok());
+    if let Some(evidence) = evidence.filter(|evidence| {
+        evidence.candidate == cycle.sha
+            && evidence.marker_digest == marker_digest
+            && object_id(&evidence.owner)
+            && git(
+                repo,
+                &["merge-base", "--is-ancestor", &evidence.owner, &cycle.sha],
+            )
+            .is_ok()
+    }) {
+        return Ok(evidence.owner);
     }
     revert_revision(repo, &cycle.sha, marker)
 }

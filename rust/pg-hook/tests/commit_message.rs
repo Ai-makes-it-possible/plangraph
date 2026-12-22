@@ -2,21 +2,28 @@
 use std::path::Path;
 use std::process::Output;
 
-fn git(root: &Path, args: &[&str]) -> Output {
-    pg_worker_core::git_test_support::command(root)
-        .args(args)
+/// Isolate the fixture from the managed writer invoking its test suite.
+fn fixture_git(root: &Path) -> std::process::Command {
+    let mut command = pg_worker_core::git_test_support::command(root);
+    command
         .env_remove("PG_WRITER_PLAN_ITEMS")
         .env_remove("PG_WRITER_LANGUAGE_BASE")
         .env_remove("PG_WRITER_LANGUAGE_REFUSAL")
+        .env_remove("PG_WRITER_MODEL")
+        .env_remove("PG_WRITER_RUN_ID")
         .env_remove("PLANGRAPH_SCRUB_WORDS")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
         .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
-        .output()
-        .unwrap()
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid");
+    command
+}
+
+/// Run Git with the fixture's hook and environment.
+fn git(root: &Path, args: &[&str]) -> Output {
+    fixture_git(root).args(args).output().unwrap()
 }
 
 fn repo() -> tempfile::TempDir {
@@ -89,14 +96,10 @@ fn writer_provenance_commit_adds_run_owned_trailer() {
     let dir = repo();
     let run = pg_worker_core::run::record::new_run_id();
     let command = || {
-        let mut command = pg_worker_core::git_test_support::command(dir.path());
+        let mut command = fixture_git(dir.path());
         command
             .env("PG_WRITER_MODEL", "claude-sonnet-5-5")
-            .env("PG_WRITER_RUN_ID", &run)
-            .env("GIT_AUTHOR_NAME", "Test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.invalid");
+            .env("PG_WRITER_RUN_ID", &run);
         command
     };
     let commit = |args: &[&str]| command().args(args).output().unwrap();
@@ -126,6 +129,12 @@ fn writer_provenance_commit_adds_run_owned_trailer() {
         assert!(output.status.success(), "{output:?}");
         let committed = check_message();
         assert_eq!(committed.lines().next(), message.lines().next());
+        for trailer in message
+            .lines()
+            .filter(|line| line.starts_with("Spec-For:") || line.starts_with("Plan-Item:"))
+        {
+            assert!(committed.lines().any(|line| line == trailer), "{committed}");
+        }
         if message.starts_with("subject") {
             assert!(committed.contains(message));
         }
@@ -152,7 +161,7 @@ fn writer_provenance_commit_adds_run_owned_trailer() {
     let refused = commit(&["commit", "-m", "change mapped source"]);
     assert!(
         !refused.status.success()
-            && String::from_utf8_lossy(&refused.stderr).contains("check-changelog-docs"),
+            && String::from_utf8_lossy(&refused.stderr).contains("docs/fixture.md"),
         "{refused:?}"
     );
     assert!(git(root, &["rm", "--cached", "fixture.rs"])
@@ -232,8 +241,14 @@ EOF
     assert!(message.contains("# retained above Git's scissors"));
     assert!(message.contains("Plan-Item: plangraph:EXAMPLE"));
     assert!(!message.contains("ignored tail"));
-    let no_editor = commit(&["-c", "commit.cleanup=scissors", "commit", "--allow-empty", "-m",
-        "subject\n\n# ------------------------ >8 ------------------------\n# retained without editor"]);
+    let no_editor = commit(&[
+        "-c",
+        "commit.cleanup=scissors",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "subject\n\n# retained without editor",
+    ]);
     assert!(no_editor.status.success(), "{no_editor:?}");
     assert!(check_message().contains("# retained without editor"));
     assert!(git(dir.path(), &["branch", "other", "HEAD^"])
@@ -250,6 +265,66 @@ EOF
     let merged = commit(&["merge", "--no-ff", "other", "-m", "managed merge"]);
     assert!(merged.status.success(), "{merged:?}");
     check_message();
+}
+
+#[test]
+/// An indistinguishable CLI scissors marker cannot conceal trailers or discard Writer.
+fn managed_message_checks_both_possible_scissors_results() {
+    let dir = repo();
+    let root = dir.path();
+    let run = pg_worker_core::run::record::new_run_id();
+    let commit = |args: &[&str]| {
+        fixture_git(root)
+            .env("PG_WRITER_MODEL", "gpt-fixture")
+            .env("PG_WRITER_RUN_ID", &run)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let with_banner = concat!(
+        "subject\n\n# ------------------------ >8 ------------------------\n",
+        "# Do not modify or remove the line above.\n",
+        "# Everything below it will be ignored.\n\nWriter: ",
+    );
+    let without_banner = "subject\n\n# ------------------------ >8 ------------------------\n\nPlan-Item: plangraph:FIXTURE";
+    for output in [
+        commit(&["commit", "--allow-empty", "-m", with_banner]),
+        commit(&["commit", "-v", "--allow-empty", "-m", without_banner]),
+        commit(&[
+            "-c",
+            "commit.cleanup=scissors",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "subject\n\n# ------------------------ >8 ------------------------\n# retained without editor",
+        ]),
+    ] {
+        assert!(!output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("ambiguous scissors") || stderr.contains("malformed Writer"),
+            "{stderr}"
+        );
+    }
+    let banner_only = concat!(
+        "subject\n\n# ------------------------ >8 ------------------------\n",
+        "# Vorlage nicht ändern.\n# Alles unterhalb wird ignoriert.",
+    );
+    let output = commit(&[
+        "-c",
+        "commit.cleanup=strip",
+        "commit",
+        "-v",
+        "--allow-empty",
+        "-m",
+        banner_only,
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let message = git(root, &["log", "-1", "--format=%B"]);
+    assert_eq!(
+        String::from_utf8_lossy(&message.stdout).trim_end(),
+        format!("subject\n\nWriter: gpt-fixture {run}")
+    );
 }
 
 #[test]

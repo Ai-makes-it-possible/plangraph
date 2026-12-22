@@ -150,7 +150,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     };
     // Validate Git's effective message before publishing any managed edit.
     let raw = std::fs::read(&message)?;
-    let mut cleaned = clean_message(&raw)?;
+    let mut cleaned = clean_message(&raw, writer.is_some())?;
     let (mut block, mut violations) = validate_message(&gate_script, &cleaned.bytes)?;
     let mut proposed = None;
     if let Some(writer) = writer {
@@ -171,7 +171,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
                 block.len(),
                 &writer,
             )?;
-            cleaned = clean_message(&rewritten)?;
+            cleaned = clean_message(&rewritten, true)?;
             (block, violations) = validate_message(&gate_script, &cleaned.bytes)?;
             proposed = Some(rewritten);
         }

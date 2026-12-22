@@ -109,8 +109,9 @@ fn writer_provenance_managed_hook_forwards_git_remote() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(output.stdout.len() > 1024 * 1024);
-    let stdout = String::from_utf8_lossy(&output.stdout[1024 * 1025..]);
+    let payload_len = 1024 * 1025;
+    assert!(output.stdout.len() > payload_len, "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout[payload_len..]);
     assert!(stdout.contains("custom push ran"));
     assert!(stdout.contains(&format!(
         "fixture-remote {} fixture-remote \n",
@@ -146,8 +147,12 @@ fn writer_provenance_managed_hook_prepares_policy_before_delegation() {
         let origin = git(checkout, &["remote", "get-url", "origin"]);
         assert!(origin.status.success(), "{origin:?}");
         assert_eq!(
-            String::from_utf8_lossy(&origin.stdout).trim(),
-            std::env::var("PG_FIXTURE_ORIGIN").unwrap()
+            Path::new(String::from_utf8_lossy(&origin.stdout).trim())
+                .canonicalize()
+                .unwrap(),
+            Path::new(&std::env::var_os("PG_FIXTURE_ORIGIN").unwrap())
+                .canonicalize()
+                .unwrap()
         );
         assert!(git(
             checkout,
@@ -194,8 +199,10 @@ fn writer_provenance_managed_hook_prepares_policy_before_delegation() {
     }
 
     let fixture = tempfile::tempdir().unwrap();
-    let root = fixture.path().join("repo");
-    fs::create_dir(&root).unwrap();
+    let physical_root = fixture.path().join("repo");
+    fs::create_dir(&physical_root).unwrap();
+    let root = fixture.path().join("repo-link");
+    std::os::unix::fs::symlink(&physical_root, &root).unwrap();
     assert!(git(&root, &["init", "-b", "main"]).status.success());
     fs_setup_managed_hook_fixture(&root);
     for name in [
@@ -253,11 +260,20 @@ fn writer_provenance_managed_hook_prepares_policy_before_delegation() {
         .stdout,
     )
     .unwrap();
-    let tools = fixture.path().join("tools");
-    fs::create_dir(&tools).unwrap();
+    let cargo_home = fixture.path().join("cargo-home");
+    let tools = cargo_home.join("bin");
+    fs::create_dir_all(&tools).unwrap();
+    let shadow = fixture.path().join("shadow");
+    fs::create_dir(&shadow).unwrap();
     let write = |path, body: &[u8]| {
         pg_worker_core::executable_test_support::write_ready_executable(path, body);
     };
+    for program in ["cargo", "plangraph"] {
+        pg_worker_core::executable_test_support::write_executable(
+            shadow.join(program),
+            b"#!/bin/sh\nexit 91\n",
+        );
+    }
     write(
         tools.join("plangraph"),
         b"#!/bin/sh\nprintf 'plangraph-managed-writer-hooks/1\\n'\n",
@@ -306,12 +322,23 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
             .args(["fixture-remote", "fixture-url"])
             .env(
                 "PATH",
-                std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
-                    .unwrap(),
+                std::env::join_paths([
+                    shadow.as_path(),
+                    tools.as_path(),
+                    Path::new("/usr/bin"),
+                    Path::new("/bin"),
+                ])
+                .unwrap(),
             )
+            .env("CARGO_HOME", &cargo_home)
             .env("XDG_CONFIG_HOME", fixture.path().join("config"))
             .env_remove("PLANGRAPH_BUILD_MOUNTS")
             .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
+            .env_remove("PLANGRAPH_WRITER_LAUNCH_BASE")
+            .env_remove("PLANGRAPH_SCRUB_WORDS")
+            .env_remove("PLANGRAPH_SCRUB_RULES")
+            .env_remove("PG_WRITER_MODEL")
+            .env_remove("PG_WRITER_RUN_ID")
             .env_remove("PG_TEST_BUILD_MOUNT")
             .env("PLANGRAPH_CARGO_TARGET_DIR", &target)
             .env(
@@ -334,7 +361,7 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
             .env("PG_FIXTURE_PYTHON", &python)
             .env("PG_FIXTURE_STALE_BASE", stale_base)
             .env("PG_FIXTURE_ORIGIN", root.join("../upstream.git"))
-            .env("PG_FIXTURE_REPO", &root)
+            .env("PG_FIXTURE_REPO", &physical_root)
             .env("PG_FIXTURE_TARGET", &target)
             .env("PG_FIXTURE_POLICY", tools.join("plangraph"))
             .env("PG_FIXTURE_TEST", std::env::current_exe().unwrap())
@@ -378,8 +405,8 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
         );
     }
     let non_managed = input
-        .replace("refs/heads/lane/one", "refs/heads/beta-2")
-        .replace("refs/heads/batch-two", "refs/heads/beta");
+        .replace("refs/heads/lane/one", "refs/heads/refs/heads/lane/one")
+        .replace("refs/heads/batch-two", "refs/heads/beta-2");
     assert_eq!(run(false, &non_managed, "").status.code(), Some(42));
     assert_eq!(
         fs::read_to_string(&events).unwrap(),
@@ -457,7 +484,7 @@ fn fs_setup_managed_hook_fixture(root: &Path) {
 /// Migrate a stale stock pre-commit binary, refresh a stale managed link and reuse a current generation.
 #[test]
 fn writer_provenance_managed_reinstall_refreshes_pre_commit() {
-    use pg_worker_core::executable_test_support::write_ready_executable;
+    use pg_worker_core::executable_test_support::write_executable;
     use std::fs;
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();
@@ -482,7 +509,7 @@ fn writer_provenance_managed_reinstall_refreshes_pre_commit() {
     let current = fs::read(executable).unwrap();
     let mut stale = current.clone();
     stale.extend_from_slice(b"old fixture");
-    write_ready_executable(&old, &stale);
+    write_executable(&old, &stale);
     let first = install("--install-managed");
     assert_eq!(fs::read(first.join("pre-commit")).unwrap(), current);
     fs::remove_file(first.join("pre-commit")).unwrap();
@@ -492,6 +519,12 @@ fn writer_provenance_managed_reinstall_refreshes_pre_commit() {
     assert!(!second.join("pre-commit").is_symlink());
     assert_eq!(fs::read(second.join("pre-commit")).unwrap(), current);
     assert_eq!(install("--install-managed"), second);
+    let dangling = second.join("pre-commit");
+    fs::remove_file(&dangling).unwrap();
+    std::os::unix::fs::symlink(stock.join("removed-pre-commit"), dangling).unwrap();
+    let repaired = install("--install-managed");
+    assert_ne!(repaired, second);
+    assert_eq!(fs::read(repaired.join("pre-commit")).unwrap(), current);
 }
 
 fn git(root: &Path, args: &[&str]) -> Output {

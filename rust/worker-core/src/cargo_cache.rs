@@ -241,7 +241,10 @@ fn user_home(user: &str) -> io::Result<PathBuf> {
             return Err(io::Error::from_raw_os_error(result));
         }
         if found.is_null() {
-            return Err(io::Error::other("cannot resolve home directory"));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "named user has no home directory",
+            ));
         }
         // SAFETY: a successful lookup initialized pwd and its NUL-terminated directory.
         let directory = unsafe { std::ffi::CStr::from_ptr(pwd.assume_init().pw_dir) };

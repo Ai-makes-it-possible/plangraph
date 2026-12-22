@@ -386,4 +386,16 @@ fi
         std::fs::read_to_string(fixture.join("starts")).unwrap(),
         "first.service second.service\n"
     );
+    // The same healthy invocation qualifies when the budget admits the final sample.
+    std::fs::remove_file(fixture.join("starts")).unwrap();
+    let control = rerun_with_budget(
+        fixture,
+        &["second.service".into()],
+        Duration::from_millis(2400),
+        Duration::ZERO,
+    );
+    assert!(matches!(
+        control.as_slice(),
+        [(boundary, ResultOfRerun::Recovered)] if boundary.unit == "second.service"
+    ));
 }

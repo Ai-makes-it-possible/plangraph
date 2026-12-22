@@ -4,8 +4,8 @@ use crate::{host_command, run::record_io, work_copies::Disposable};
 use serde::{Deserialize, Serialize};
 #[path = "writer_publish_environment.rs"]
 mod environment;
-pub use environment::python_interpreter;
-use environment::{private_remote, protected_python, require_file, scrub_words};
+pub use environment::{default_scrub_words, python_interpreter};
+use environment::{private_remote, protected_origin, protected_python, require_file, scrub_words};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "writer_publish_tests.rs"]
 mod tests;
 
@@ -123,11 +123,8 @@ pub fn prepare_publication(
     // The legacy hook refreshes tracking refs from its own checkout. The private
     // clone's default origin is the source worktree, which might be detached.
     if let Ok(origin) = git_text(repository, &["remote", "get-url", "origin"]) {
-        let url = if Path::new(&origin).is_relative() && !origin.contains(':') {
-            repository.join(&origin)
-        } else {
-            PathBuf::from(&origin)
-        };
+        let url = protected_origin(repository, &origin)
+            .map_err(|_| "writer publication: cannot resolve protected hook origin")?;
         run_git(
             publication_git(root)
                 .args(["remote", "set-url", "origin"])

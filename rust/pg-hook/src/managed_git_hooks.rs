@@ -128,9 +128,11 @@ fn same_file(path: &Path, expected: &[u8]) -> bool {
 /// Recognize managed copies and older symlinks that point to a managed copy.
 fn managed_pre_commit(path: &Path, managed_directory: bool) -> std::io::Result<bool> {
     if managed_directory && path.is_symlink() {
-        return path
-            .canonicalize()
-            .and_then(|target| super::should_install_pre_commit(&target));
+        return match path.canonicalize() {
+            Ok(target) => super::should_install_pre_commit(&target),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(error),
+        };
     }
     super::should_install_pre_commit(path)
 }
@@ -220,7 +222,7 @@ pub(super) fn push() -> Result<i32> {
         }
         if managed {
             let version = pg_worker_core::host_command::capture_with_environment(
-                launcher_command("plangraph")?
+                launcher_command("plangraph")
                     .args(["pre-push-open-pr", "--managed-policy-version"])
                     .stdin(Stdio::null()),
                 Duration::from_secs(10),
@@ -235,7 +237,7 @@ pub(super) fn push() -> Result<i32> {
             prepared = Some(writer_publish::prepare_publication(
                 &repo,
                 &base,
-                launcher_command("cargo")?,
+                launcher_command("cargo"),
             )?);
         }
     }
@@ -265,25 +267,12 @@ pub(super) fn push() -> Result<i32> {
 }
 
 /// Match the legacy hook's Cargo bin lookup for non-login shells.
-fn launcher_command(program: &str) -> Result<Command> {
+fn launcher_command(program: &str) -> Command {
     let mut command = Command::new(program);
-    if let Some(bin) = std::env::home_dir()
-        .map(|home| home.join(".cargo/bin"))
-        .filter(|bin| bin.is_dir())
-    {
-        let existing = std::env::var_os("PATH").unwrap_or_else(|| {
-            if cfg!(unix) {
-                "/usr/bin:/bin".into()
-            } else {
-                Default::default()
-            }
-        });
-        let paths = std::env::split_paths(&existing)
-            .filter(|path| !path.as_os_str().is_empty() && path != &bin)
-            .chain(std::iter::once(bin.clone()));
-        command.env("PATH", std::env::join_paths(paths)?);
+    if let Some(path) = pg_worker_core::cargo_bin::child_path() {
+        command.env("PATH", path);
     }
-    Ok(command)
+    command
 }
 
 /// Feed each hook the unmodified ref records with no pipe-writer race.

@@ -75,6 +75,11 @@ impl Request {
         executable_digest: &str,
         operation: Operation,
     ) -> io::Result<Self> {
+        if !home.is_absolute() {
+            return Err(io::Error::other(
+                "candidate release requires an absolute home",
+            ));
+        }
         Ok(Self {
             schema: SCHEMA,
             repo: repo.canonicalize()?,
@@ -158,6 +163,7 @@ fn respond(input: &Path, output: &Path) -> io::Result<()> {
     let request: Request = serde_json::from_slice(&bytes)?;
     let release = ReleaseStamp::from_revision(&request.repo, &request.head)?;
     if request.schema != SCHEMA
+        || !request.home.is_absolute()
         || request.head != release.head
         || request.release_digest != release.digest
         || sha256_file(&env::current_exe()?).map_err(io::Error::other)? != request.executable_digest
@@ -229,6 +235,28 @@ fn respond(input: &Path, output: &Path) -> io::Result<()> {
         payload,
     };
     atomic_write_private(output, &serde_json::to_vec(&reply)?)
+}
+
+#[cfg(test)]
+#[test]
+/// A candidate running in the checkout cannot reinterpret a relative HOME.
+fn candidate_request_rejects_relative_home() {
+    let repo = tempfile::tempdir().unwrap();
+    let release = ReleaseStamp {
+        head: "fixture-head".into(),
+        rust_tree: "fixture-tree".into(),
+        manifest_sha256: "fixture-manifest".into(),
+        digest: "fixture-release".into(),
+    };
+    let result = Request::new(
+        repo.path(),
+        Path::new("relative-home"),
+        &release,
+        false,
+        "fixture-executable",
+        Operation::Verify(Readback::Full),
+    );
+    assert!(matches!(result, Err(error) if error.to_string().contains("absolute home")));
 }
 
 /// Bind the staged set and candidate executable to the same independently verified stamp.

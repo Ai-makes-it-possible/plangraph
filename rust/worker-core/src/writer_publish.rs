@@ -10,8 +10,8 @@ use std::{
 #[path = "writer_publish_protected.rs"]
 mod protected;
 pub use protected::{
-    check, check_prepared, is_managed_repository, prepare_publication, publication_git,
-    python_interpreter, resolve_protected_base,
+    check, check_prepared, default_scrub_words, is_managed_repository, prepare_publication,
+    publication_git, python_interpreter, resolve_protected_base,
 };
 
 pub const WRITER_MODEL: &str = "PG_WRITER_MODEL";

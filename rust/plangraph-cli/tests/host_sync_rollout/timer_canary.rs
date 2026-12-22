@@ -44,11 +44,12 @@ fn timer_installs_future_manifest_with_staged_candidate() {
     );
     let state = fixture.home.join(".local/state/plangraph");
     let journal = state.join("rollout-restore.json");
-    fs::copy(
-        &fixture.config,
+    // The direct installer reads this fixture as private JSON.
+    pg_worker_core::executable_test_support::write_executable_with_mode(
         fixture.home.join(".config/plangraph/host-sync.json"),
-    )
-    .unwrap();
+        fs::read(&fixture.config).unwrap(),
+        0o600,
+    );
     fs::write(
         &journal,
         json!({

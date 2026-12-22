@@ -152,14 +152,18 @@ impl Cycle<'_> {
         if unresolved.is_empty() {
             return;
         }
+        self.record_unresolved(&unresolved, |evidence| evidence.save(self.home));
+    }
+
+    /// Publish unresolved observations even when their follow-up journal cannot be saved.
+    fn record_unresolved(
+        &self,
+        unresolved: &[(Boundary, &'static str)],
+        save: impl FnOnce(&Evidence) -> Result<(), String>,
+    ) {
         let mut observations = Vec::new();
-        let loaded = Evidence::load(self.home).inspect_err(|_| {
-            observations.extend(unresolved.iter().map(|(boundary, cause)| {
-                ReprobeObservation::unverified(&self.sha, &boundary.unit, cause)
-            }));
-        });
-        let save = loaded.and_then(|mut evidence| {
-            for (boundary, cause) in &unresolved {
+        let saved = Evidence::load(self.home).and_then(|mut evidence| {
+            for (boundary, cause) in unresolved {
                 let same = |probe: &Probe| {
                     probe.candidate == self.sha && probe.boundary.unit == boundary.unit
                 };
@@ -183,10 +187,16 @@ impl Cycle<'_> {
                     ));
                 }
             }
-            evidence.save(self.home)
+            save(&evidence)
         });
-        if let Err(error) = save {
+        if let Err(error) = saved {
             eprintln!("WARN host-sync unit evidence: {error}");
+            observations = unresolved
+                .iter()
+                .map(|(boundary, cause)| {
+                    ReprobeObservation::unverified(&self.sha, &boundary.unit, cause)
+                })
+                .collect();
         }
         if observations.is_empty() {
             return;
@@ -278,61 +288,5 @@ impl Cycle<'_> {
 }
 
 #[cfg(test)]
-#[test]
-/// A clear or replacement leaves the older local failure record ineligible for reuse.
-fn pending_failure_reuse_requires_the_live_generation() {
-    let shared = tempfile::tempdir().unwrap();
-    let path = shared.path().join("candidate.pending");
-    let first = markers::record_failure(
-        shared.path(),
-        "candidate",
-        "unit-health: fixture.service",
-        Some("base"),
-    )
-    .unwrap()
-    .1
-    .unwrap();
-    let evidence = || Evidence {
-        pending: Some(Pending {
-            candidate: "candidate".into(),
-            prior: "base".into(),
-            generation: first.clone(),
-            failures: BTreeMap::from([("fixture.service".into(), "original-invocation".into())]),
-        }),
-        probes: Vec::new(),
-    };
-    let eligible = || {
-        markers::pending_generation(shared.path(), "candidate")
-            .unwrap()
-            .and_then(|id| evidence().matching_pending("candidate", "base", &id))
-    };
-    assert!(eligible().is_some());
-    assert!(evidence()
-        .matching_pending("another-candidate", "base", &first)
-        .is_none());
-    assert!(evidence()
-        .matching_pending("candidate", "alternate-base", &first)
-        .is_none());
-    markers::clear_pending(shared.path(), "candidate").unwrap();
-    assert!(eligible().is_none());
-    for row in [
-        "legacy health marker",
-        "pending generation: malformed",
-        "pending generation: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-    ] {
-        fs::write(&path, row).unwrap();
-        assert!(eligible().is_none());
-    }
-    markers::clear_pending(shared.path(), "candidate").unwrap();
-    let second = markers::record_failure(
-        shared.path(),
-        "candidate",
-        "unit-health: fixture.service",
-        Some("base"),
-    )
-    .unwrap()
-    .1
-    .unwrap();
-    assert_ne!(first, second);
-    assert!(eligible().is_none());
-}
+#[path = "rollout_unit_evidence_tests.rs"]
+mod tests;

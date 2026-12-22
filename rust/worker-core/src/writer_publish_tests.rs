@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use crate::test_python;
 
 /// Run Git in a temporary repository whose real hooks and configuration are isolated.
@@ -35,6 +36,7 @@ fn writer_provenance_push_keeps_policy_when_markers_are_removed() {
 }
 
 /// Candidate policy edits cannot change the exact-head trailer, new-code or scrub result.
+#[cfg(unix)]
 #[test]
 fn writer_provenance_push_runs_exact_candidate_checks() {
     const CHILD: &str = "PG_WRITER_POLICY_FIXTURE";
@@ -201,23 +203,142 @@ exec "$PG_POLICY_TEST_PYTHON" "$@"
             .unwrap()
             .contains("missing protected rust/pg-policy/Cargo.toml")
     );
-    #[cfg(not(target_os = "linux"))]
-    {
-        fs::create_dir_all(root.join(MANIFEST).parent().unwrap()).unwrap();
-        fs::write(root.join(MANIFEST), []).unwrap();
-        let mut cargo = Command::new("cargo-not-needed");
-        cargo.env("CARGO_TARGET_DIR", "fixture-directory");
-        assert!(policy_lease(root, &mut cargo).unwrap().is_none());
-        assert_eq!(
-            cargo
-                .get_envs()
-                .find(|(name, _)| *name == "CARGO_TARGET_DIR")
-                .unwrap()
-                .1
-                .unwrap(),
-            "fixture-directory"
-        );
-    }
     fs::write(&record.executable, "changed").unwrap();
     assert!(run(&head).unwrap_err().contains("stale protected policy"));
+}
+
+#[test]
+/// The staged binary and copied origin belong to the protected checkout on every platform.
+fn writer_provenance_prepares_origin_relative_to_source() {
+    const CHILD: &str = "PG_PROTECTED_ORIGIN_FIXTURE";
+    let Some(fixture) = std::env::var_os(CHILD) else {
+        let fixture = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, fixture.path())
+            .env("HOME", fixture.path())
+            .env("USERPROFILE", fixture.path())
+            .env("XDG_CONFIG_HOME", fixture.path().join("xdg"))
+            .env(
+                "PREFLIGHT_PYTHON",
+                "~pg-fixture-user-not-registered/bin/python",
+            )
+            .env("PLANGRAPH_CARGO_TARGET_DIR", fixture.path().join("target"))
+            .env_remove("PLANGRAPH_BUILD_MOUNTS")
+            .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
+            .env_remove("PG_TEST_BUILD_MOUNT")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    };
+    let fixture = Path::new(&fixture);
+    let root = fixture.join("source");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-b", "main"]);
+    for name in [MANIFEST, TRAILERS, EXEMPT, NEW_CODE, SCRUB, LEGACY_HOOK]
+        .into_iter()
+        .chain(SCRUB_RULES)
+    {
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, []).unwrap();
+    }
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "protected fixture"]);
+    let base = git(&root, &["rev-parse", "HEAD"]);
+    let upstream_name = if cfg!(unix) {
+        "upstream:archive"
+    } else {
+        "upstream"
+    };
+    let upstream = fixture.join(upstream_name);
+    git(
+        &root,
+        &["clone", "-q", "--bare", ".", upstream.to_str().unwrap()],
+    );
+    git(
+        &root,
+        &["remote", "add", "origin", &format!("../{upstream_name}")],
+    );
+    let artifact = fixture.join("compiled-policy");
+    fs::write(&artifact, b"protected policy artifact").unwrap();
+    let cargo_json = serde_json::json!({
+        "reason": "compiler-artifact",
+        "target": {"name": "pg-policy", "kind": ["bin"]},
+        "executable": artifact
+    });
+    let mut cargo = Command::new("git");
+    cargo
+        .args([
+            "-c",
+            concat!(
+                "alias.build=!f() { ",
+                "test \"$CARGO_TARGET_DIR\" = \"$FIXTURE_EXPECTED\" && ",
+                "test \"$CARGO_BUILD_BUILD_DIR\" = \"$FIXTURE_EXPECTED\" && ",
+                "printf '%s\\n' \"$FIXTURE_ARTIFACT\"; }; f"
+            ),
+        ])
+        .env("CARGO_TARGET_DIR", "caller-target")
+        .env("CARGO_BUILD_BUILD_DIR", "caller-target")
+        .env(
+            "FIXTURE_EXPECTED",
+            if cfg!(target_os = "linux") {
+                fixture.join("target").into_os_string()
+            } else {
+                "caller-target".into()
+            },
+        )
+        .env("FIXTURE_ARTIFACT", cargo_json.to_string());
+    let staged = prepare_publication(&root, &base, cargo).unwrap();
+    let record: Record = serde_json::from_slice(&fs::read(staged.record()).unwrap()).unwrap();
+    assert_eq!(staged._lease.is_some(), cfg!(target_os = "linux"));
+    assert_eq!(
+        fs::read(record.executable).unwrap(),
+        b"protected policy artifact"
+    );
+    assert_eq!(
+        Path::new(&git(&record.checkout, &["remote", "get-url", "origin"]))
+            .canonicalize()
+            .unwrap(),
+        upstream.canonicalize().unwrap()
+    );
+    git(&record.checkout, &["fetch", "-q", "origin", "main"]);
+    assert_eq!(git(&record.checkout, &["rev-parse", "FETCH_HEAD"]), base);
+    for url in [
+        format!("file:../{upstream_name}"),
+        format!("~/{upstream_name}"),
+        upstream.to_str().unwrap().to_owned(),
+    ] {
+        assert_eq!(
+            protected_origin(&root, &url)
+                .unwrap()
+                .canonicalize()
+                .unwrap(),
+            upstream.canonicalize().unwrap(),
+            "{url}"
+        );
+    }
+    for url in [
+        "https://example.invalid/repository",
+        "file:///fixture/upstream",
+        "git@example.invalid:repository",
+    ] {
+        assert_eq!(protected_origin(&root, url).unwrap().as_os_str(), url);
+    }
+    assert_eq!(
+        default_scrub_words(Some(fixture)).unwrap(),
+        fixture.join("xdg/plangraph/scrub-words.txt")
+    );
+    #[cfg(unix)]
+    assert!(python_interpreter(&root, None)
+        .unwrap_err()
+        .contains("named user has no home directory"));
 }

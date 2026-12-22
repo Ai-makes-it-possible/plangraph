@@ -334,7 +334,6 @@ pub(super) fn verify(
     if matches!(scope, Readback::Reader) || !has_candidate(repo, &release.head)? {
         return Ok(None);
     }
-    receipt.verify(release)?;
     let name = executable("plangraph");
     let installed = binary_dir(home).join(&name);
     let artifact = receipt

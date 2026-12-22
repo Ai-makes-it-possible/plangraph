@@ -80,6 +80,16 @@ pub(super) fn valid_unit(unit: &str) -> bool {
         })
 }
 
+#[cfg(test)]
+#[test]
+/// A hex escape is accepted as one unit token and malformed escapes are rejected.
+fn restart_plan_validates_systemd_unit_escapes() {
+    assert!(valid_unit(r"a\x2db.service"));
+    for invalid in [r"a\", r"a\x2.service", r"a\xzg.service", r"a\*b.service"] {
+        assert!(!valid_unit(invalid), "{invalid}");
+    }
+}
+
 pub(super) fn modified_ms(stamp: &File) -> io::Result<u64> {
     let modified = stamp
         .metadata()?

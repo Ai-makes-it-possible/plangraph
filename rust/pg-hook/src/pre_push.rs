@@ -19,11 +19,14 @@ pub const MANAGED_POLICY: &str = "PLANGRAPH_MANAGED_PUSH_POLICY";
 
 /// Determine whether the destination can need a protected writer check.
 pub fn managed_destination(destination: &str) -> bool {
-    destination
-        .strip_prefix("refs/heads/")
-        .is_some_and(|branch| {
-            !matches!(branch, "alpha" | "beta" | "beta-2" | "main") && !branch.starts_with("land/")
-        })
+    managed_branch(destination).is_some()
+}
+
+/// Extract the eligible branch after exactly one Git ref namespace.
+fn managed_branch(destination: &str) -> Option<&str> {
+    destination.strip_prefix("refs/heads/").filter(|branch| {
+        !matches!(*branch, "alpha" | "beta" | "beta-2" | "main") && !branch.starts_with("land/")
+    })
 }
 
 /// Classify a full outgoing branch update against the same protected pin used by the check.
@@ -33,10 +36,9 @@ pub fn needs_managed_policy(
     base: &str,
     head: &str,
 ) -> Result<bool, String> {
-    if !managed_destination(destination) {
+    let Some(branch) = managed_branch(destination) else {
         return Ok(false);
-    }
-    let branch = destination.trim_start_matches("refs/heads/");
+    };
     if base.len() != head.len() || !valid_git_oid(base) || !valid_git_oid(head) {
         return Err("invalid writer publication range".into());
     }

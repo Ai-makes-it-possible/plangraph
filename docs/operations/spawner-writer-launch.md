@@ -36,7 +36,9 @@ inherited writer attribution.
 
 The commit hook writes one final `Writer: MODEL RUN_ID` trailer after validation.
 Git's cleanup mode controls which editor comments and scissors markers are
-discarded. A managed commit requires a subject.
+discarded. A managed commit requires a subject. If an exact scissors line would
+leave different messages depending on Git's verbose flag, remove that line or
+commit in an editor with `commit.cleanup=scissors`.
 Host Git settings supply the author and committer. Drivers making their own
 commits supply their explicit trailer.
 

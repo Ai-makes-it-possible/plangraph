@@ -196,7 +196,9 @@ and `Changelog: skip (<reason>)` validation. An active merge (`MERGE_HEAD`) bypa
 Missing files, interpreters, and failed Git probes refuse the commit.
 Git editor comments are stripped for validation with `git stripspace --strip-comments`
 (respecting `core.commentChar` and `core.commentString`); the original message file stays intact.
-Verbose editor scissors sections are excluded too.
+Unmanaged editor commits exclude Git's verbose diff section. Managed commits
+use the editor scissors setting or require both possible cleanups to agree
+before rewriting a message with an exact scissors marker.
 
 Git does not tell commit-msg whether the invocation is `--amend`. Once
 `MERGE_HEAD` is gone, amending a trailerless merge requires adding attribution
@@ -217,8 +219,11 @@ the worktree, so moving a worktree preserves its hooks. No-editor commits keep
 comment lines under Git's default cleanup; editor `auto` prefixes are inferred
 from Git's generated comment block when no scissors line exists.
 
-Managed worktrees use `commit-msg --install-managed CHECKOUT`. The Rust pre-push
-shim prepares protected policy before delegating to the existing hook.
+Managed worktrees use `commit-msg --install-managed CHECKOUT`. Reinstall repairs
+a dangling managed pre-commit link. The Rust pre-push shim looks in the Cargo
+bin directory first and prepares protected policy before delegating to the
+existing hook. The prepared checkout resolves a relative local origin from the
+source checkout.
 The launcher's identity supplies the managed Writer trailer after Git message
 cleanup and staged validation. Independent commits supply explicit attribution.
 

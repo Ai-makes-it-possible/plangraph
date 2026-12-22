@@ -270,8 +270,9 @@ Newly failed release-health units get one user-manager start in a shared
 fencing. A recovered unit produces a journal warning and, on successful
 activation, an attended inbox warning that clears on the next healthy cycle.
 An indeterminate unit produces a `NOT VERIFIED` finding and is checked read-only
-on the next live cycle. Release failure, recovery and re-probe inbox edits wait
-up to ten seconds for the lock.
+on the next live cycle. If the follow-up journal cannot be saved, host sync
+logs the write failure and still sends the finding to the inbox. Release
+failure, recovery and re-probe inbox edits wait up to ten seconds for the lock.
 
 Local activation errors restore the previous files and checkout for retry.
 Rollback restores the previous symlink when a unit lived in a checkout. A

@@ -7,8 +7,8 @@ use std::{
 
 /// `path` with the rustup bin directory first: the first existing one of `$CARGO_HOME/bin` and
 /// `<home>/.cargo/bin`. Non-login shells and services leave it off PATH, and only the rustup
-/// proxy honours `rust-toolchain.toml`. Unchanged when that directory is already on `path` or
-/// neither exists.
+/// proxy honours `rust-toolchain.toml`. Unchanged when that directory is already first or neither
+/// exists.
 pub fn path_with_cargo(
     path: Option<&OsStr>,
     cargo_home: Option<&OsStr>,
@@ -27,9 +27,10 @@ pub fn path_with_cargo(
     let Some(bin) = candidates.into_iter().flatten().find(|dir| dir.is_dir()) else {
         return path.map(OsStr::to_os_string);
     };
-    if dirs.contains(&bin) {
+    if dirs.first() == Some(&bin) {
         return path.map(OsStr::to_os_string);
     }
+    dirs.retain(|dir| dir != &bin);
     dirs.insert(0, bin);
     env::join_paths(dirs)
         .ok()
@@ -70,6 +71,13 @@ mod tests {
         assert_eq!(
             path_with_cargo(Some(&found), None, Some(&os(&home))),
             Some(found)
+        );
+        let shadowed =
+            env::join_paths([PathBuf::from("/usr/bin"), home.join(".cargo/bin")]).unwrap();
+        let found = path_with_cargo(Some(&shadowed), None, Some(&os(&home))).unwrap();
+        assert_eq!(
+            env::split_paths(&found).collect::<Vec<_>>(),
+            [home.join(".cargo/bin"), PathBuf::from("/usr/bin")]
         );
     }
 

@@ -62,8 +62,7 @@ fn batch_fix_head_gate_refuses_removed_tracked_script() {
 
 /// Return the configured private vocabulary on hosts that have one.
 pub fn scrub_words() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .map(|home| Path::new(&home).join(".config/plangraph/scrub-words.txt"))
+    pg_worker_core::writer_publish::default_scrub_words(std::env::home_dir().as_deref())
         .filter(|path| path.is_file())
 }
 

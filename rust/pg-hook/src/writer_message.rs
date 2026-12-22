@@ -14,22 +14,19 @@ pub(super) struct CleanedMessage {
 }
 
 /// Run Git's effective message cleanup while retaining the raw editor boundary.
-pub(super) fn clean_message(raw: &[u8]) -> Result<CleanedMessage, Box<dyn std::error::Error>> {
+pub(super) fn clean_message(
+    raw: &[u8],
+    managed: bool,
+) -> Result<CleanedMessage, Box<dyn std::error::Error>> {
     let cleanup = config_value("commit.cleanup")?;
-    if cleanup.as_deref() == Some("verbatim") {
-        return Ok(CleanedMessage {
-            bytes: raw.to_vec(),
-            cut: raw.len(),
-            comment: None,
-        });
-    }
+    let verbatim = cleanup.as_deref() == Some("verbatim");
     // Git sets GIT_EDITOR=: when no editor is used (-m/-F/--no-edit).
     // Its default cleanup then preserves comments, unlike editor commits.
     let editor = std::env::var_os("GIT_EDITOR").as_deref() != Some(std::ffi::OsStr::new(":"));
     let scissors_mode = cleanup.as_deref() == Some("scissors");
     let strip_comments = match cleanup.as_deref() {
         Some("strip") => true,
-        Some("whitespace" | "scissors") => false,
+        Some("whitespace" | "scissors" | "verbatim") => false,
         _ => editor,
     };
     let configured = configured_comment_prefix()?;
@@ -48,18 +45,50 @@ pub(super) fn clean_message(raw: &[u8]) -> Result<CleanedMessage, Box<dyn std::e
             .unwrap_or("#")
     };
     let marker = format!("{prefix} ------------------------ >8 ------------------------");
-    let cut = raw
+    let marker = raw
         .split_inclusive(|byte| *byte == b'\n')
         .scan(0, |offset, line| {
             let start = *offset;
             *offset += line.len();
             Some((start, *offset, line.strip_suffix(b"\n").unwrap_or(line)))
         })
-        .find(|(_, end, line)| {
-            *line == marker.as_bytes()
-                && ((editor && scissors_mode) || verbose_tail(&raw[*end..], prefix))
-        })
-        .map_or(raw.len(), |(offset, _, _)| offset);
+        .find(|(_, _, line)| *line == marker.as_bytes());
+    let clean = |message: &[u8]| {
+        if verbatim {
+            Ok(message.to_vec())
+        } else {
+            stripspace(message, prefix, strip_comments)
+        }
+    };
+    let (bytes, cut) = match marker {
+        Some((cut, _, _)) if editor && scissors_mode => (clean(&raw[..cut])?, cut),
+        Some((cut, _, _)) if managed => {
+            // Git gives commit-msg the same file for -m and -v -m. Require both
+            // possible cleanups to agree before authoring one trailing Writer.
+            let truncated = clean(&raw[..cut])?;
+            if truncated != clean(raw)? {
+                return Err("ambiguous scissors line in managed message; remove it or use an editor with commit.cleanup=scissors".into());
+            }
+            (truncated, cut)
+        }
+        Some((cut, end, _)) if editor && !verbatim && verbose_tail(&raw[end..], prefix) => {
+            (clean(&raw[..cut])?, cut)
+        }
+        _ => (clean(raw)?, raw.len()),
+    };
+    Ok(CleanedMessage {
+        bytes,
+        cut,
+        comment: strip_comments.then(|| prefix.to_owned()),
+    })
+}
+
+/// Use Git's whitespace and comment cleanup for the selected message bytes.
+fn stripspace(
+    message: &[u8],
+    prefix: &str,
+    strip_comments: bool,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut command = Command::new("git");
     command
         .arg("-c")
@@ -79,7 +108,7 @@ pub(super) fn clean_message(raw: &[u8]) -> Result<CleanedMessage, Box<dyn std::e
     let cleaned = std::thread::scope(|scope| -> Result<_, std::io::Error> {
         let writer = scope.spawn(move || {
             let mut input = input;
-            input.write_all(&raw[..cut])
+            input.write_all(message)
         });
         let output = cleaner.wait_with_output();
         writer
@@ -90,12 +119,7 @@ pub(super) fn clean_message(raw: &[u8]) -> Result<CleanedMessage, Box<dyn std::e
     if !cleaned.status.success() {
         return Err("cannot clean commit message".into());
     }
-    let comment = strip_comments.then(|| prefix.to_owned());
-    Ok(CleanedMessage {
-        bytes: cleaned.stdout,
-        cut,
-        comment,
-    })
+    Ok(cleaned.stdout)
 }
 
 /// Read Git's two aliases together so the last applicable configuration wins.
@@ -128,8 +152,7 @@ fn verbose_tail(tail: &[u8], prefix: &str) -> bool {
     };
     first.starts_with(comment.as_bytes())
         && second.starts_with(comment.as_bytes())
-        && (lines.any(|line| line.starts_with(b"diff --git "))
-            || second == format!("{prefix} Everything below it will be ignored.").as_bytes())
+        && lines.any(|line| line.starts_with(b"diff --git "))
 }
 
 /// Replace attribution inside the validated trailer block, preserving the raw editor tail.
