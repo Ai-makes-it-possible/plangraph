@@ -1,7 +1,7 @@
 import { List, Network, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
-import type { GroupsFile } from "@/data/groups"
+import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import type { PullsFile } from "@/data/pulls"
 import { Canvas, nodeTypesOf, type CanvasNode } from "@/graph/Canvas"
@@ -15,8 +15,11 @@ import { plural } from "@/lib/format"
 import { navigate, type ProjectRoute } from "@/lib/route"
 import { usePhone } from "@/lib/useMedia"
 import { useSize } from "@/lib/useSize"
+import { useStoredFlag } from "@/lib/useStored"
 import { groupBox, linkPath, linksOf, phaseBox, type Link } from "@/model/scene"
 import { buildTree, type PhaseNode } from "@/model/tree"
+import { READABLE_ZOOM } from "@/model/view"
+import { Legend } from "@/shell/Legend"
 import { Note } from "@/shell/Note"
 import { ItemDetails } from "./ItemDetails"
 
@@ -47,6 +50,9 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
   const [stage, setStage] = useState<HTMLDivElement | null>(null)
   const size = useSize(stage)
   const shown = useScene(tree, openList, drawn ? size : undefined)
+  const [allLinks, setAllLinks] = useStoredFlag("plangraph-ui.all-links")
+  const [arrows, setArrows] = useState(false)
+  const name = projectName(groups, route.project)
 
   // The box to focus and to fit after a step.
   const [wanted, setWanted] = useState<string | null>(null)
@@ -87,8 +93,8 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
   }, [])
 
   useEffect(() => {
-    document.title = phase ? `${phase.name} · ${route.project}` : route.project
-  }, [route.project, phase])
+    document.title = phase ? `${phase.name} · ${name}` : name
+  }, [name, phase])
 
   useEffect(warmUp, [])
 
@@ -110,6 +116,11 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
   const rects = useMemo(() => new Map((scene?.boxes ?? []).map((b) => [b.id, b.rect])), [scene])
   const path = useCallback((link: Link) => linkPath(scene!, rects, link), [scene, rects])
   const arrowsOf = useCallback((box: string) => linksOf(tree, shown?.open ?? new Set(), box), [tree, shown])
+  // At rest only the arrows between the phases of an open group; all of them by the switch.
+  const restShown = useMemo(
+    () => (scene?.links ?? []).filter((l) => allLinks || (l.source.startsWith("p:") && l.target.startsWith("p:"))),
+    [scene, allLinks],
+  )
 
   const details = marked !== null && (
     <ItemDetails key={marked} itemKey={marked} index={index} repository={repositoryOf(route.project, pulls)} groups={groups} route={route} />
@@ -134,12 +145,19 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
     <div className="flex h-full flex-col">
       {/* On the phone an opened phase is a page of its own. */}
       <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone) ? "hidden" : ""}`}>
-        <h1 className="sr-only">{route.project}</h1>
+        <h1 className="sr-only">{name}</h1>
         <p className="text-xs text-muted-foreground">
           {plural(tree.groups.length, "group")}
-          {drawn && <span className="max-md:hidden"> · an arrow runs from what is waited for to what waits · thicker = more</span>}
+          {drawn && <span className={arrows ? undefined : "invisible"}> · arrows point at what waits · thicker = more</span>}
         </p>
+        <Legend />
         <div className="ml-auto flex gap-2">
+          {drawn && (
+            <Button variant="outline" className="h-10" role="switch" aria-checked={allLinks} onClick={() => setAllLinks(!allLinks)}>
+              <span aria-hidden className={`size-3 rounded-sm border ${allLinks ? "border-ring bg-ring" : ""}`} />
+              Show all links
+            </Button>
+          )}
           <Button variant="outline" className="h-10" disabled={!open.size} onClick={closeAll}>
             <X /> Close all
           </Button>
@@ -164,14 +182,16 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
             <Canvas
               key={route.project}
               sceneKey={shown!.key}
-              label={`Groups and phases of ${route.project}`}
+              label={`Groups and phases of ${name}`}
               nodes={nodes}
               nodeTypes={nodeTypes}
-              links={scene.links}
+              links={restShown}
+              readable={READABLE_ZOOM}
+              onArrows={setArrows}
               path={path}
               arrowsOf={arrowsOf}
               selected={route.phase === null ? null : phaseBox(route.phase)}
-              focusBox={fitTo ? groupBox(fitTo) : null}
+              focusBox={fitTo === null ? null : phase?.group === fitTo ? phaseBox(phase.name) : groupBox(fitTo)}
               wanted={wanted}
             />
           ) : (

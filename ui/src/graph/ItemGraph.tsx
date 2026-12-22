@@ -2,6 +2,7 @@ import { Hand } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { Item } from "@/data/plan"
 import { spline, curve } from "@/model/curve"
+import { waitsForOwner } from "@/model/counts"
 import { workerEngine } from "@/model/engine"
 import { ITEM_SIZE, itemView } from "@/model/items"
 import { layoutGraph, type Layout } from "@/model/layout"
@@ -35,7 +36,7 @@ const ItemCard: BoxView = ({ id, data }) => {
         <span className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <span className="truncate font-mono">{item.id}</span>
           <span className="flex shrink-0 items-center gap-1">
-            {item.waitsOnOperator && item.state !== "done" && <Hand className="size-3 text-destructive" aria-label="needs the owner" />}
+            {waitsForOwner(item) && <Hand className="size-3 text-destructive" aria-label="waits for the owner" />}
             <span className={`size-1.5 rounded-full ${state.dot}`} />
             {state.label}
           </span>
@@ -128,6 +129,7 @@ export function ItemGraph({ items, marked, mark }: { items: Item[]; marked: stri
             arrowsOf={arrowsOf}
             selected={marked !== null && rects.has(marked) ? marked : null}
             focusBox={marked}
+            readable={0.55}
           />
         ) : (
           <Note>Laying out the graph…</Note>

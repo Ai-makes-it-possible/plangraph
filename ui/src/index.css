@@ -105,6 +105,11 @@
 }
 .hue-phase:hover { border-color: var(--hue); }
 
+/* The group of the unsorted is quieter than the real ones. */
+[data-unsorted].hue-card, [data-unsorted].hue-area, [data-unsorted].hue-head {
+  background: var(--background);
+  border-style: dashed;
+}
 .react-flow {
   --xy-background-color: transparent;
   --xy-controls-button-background-color: var(--card);

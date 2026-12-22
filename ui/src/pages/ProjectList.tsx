@@ -140,12 +140,12 @@ function Row({
           draggable={false}
           className="flex min-h-10 min-w-10 items-center rounded-sm text-base font-medium break-all underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm"
         >
-          {row.name}
+          {row.label}
         </a>
-        {row.paused && (
+        {row.paused !== null && (
           <span data-testid="paused" className="flex items-start gap-1 text-xs text-warn">
             <Pause className="mt-0.5 size-3 shrink-0" aria-hidden />
-            paused, {row.paused}
+            {row.paused ? `paused, ${row.paused}` : "paused"}
           </span>
         )}
       </TableCell>
@@ -163,7 +163,7 @@ function Row({
             variant="outline"
             size="icon-lg"
             data-testid="move-up"
-            aria-label={`Move ${row.name} up`}
+            aria-label={`Move ${row.label} up`}
             disabled={up === undefined}
             onClick={() => up !== undefined && onMove(up, "move-up")}
           >
@@ -173,7 +173,7 @@ function Row({
             variant="outline"
             size="icon-lg"
             data-testid="move-down"
-            aria-label={`Move ${row.name} down`}
+            aria-label={`Move ${row.label} down`}
             disabled={down === undefined}
             onClick={() => down !== undefined && onMove(down, "move-down")}
           >

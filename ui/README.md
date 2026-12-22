@@ -20,7 +20,7 @@ The page reads files that lie beside its `index.html`:
 | File | Content | Without it |
 | --- | --- | --- |
 | `plan.json` | the published plan | the page says that there is no plan data |
-| `groups.json` | groups of phases, project order and paused projects | every phase stands in "Other" |
+| `groups.json` | groups of phases (short and long names), project names, order, hidden, finished and paused projects, phases shown as one box, items not sorted yet | every phase stands in "Not sorted yet" |
 | `agents.json` | agents per host | the older `agents_view` of the plan is shown |
 | `pull-requests.json` | open pull requests; the item details use its repository for links | the page says that there is no data |
 

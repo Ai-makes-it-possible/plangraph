@@ -33,6 +33,8 @@ export interface Item {
   doneCriteria: string | null
   waitsOnOperator: boolean
   role: string | null
+  /** Such as "decision": a record, which waits for nobody. */
+  kind: string | null
   claimedBy: string | null
   evidence: Evidence[]
   reviews: Review[]
@@ -92,6 +94,7 @@ function readItem(value: Raw): Item | null {
     doneCriteria: str(value.done_criteria),
     waitsOnOperator: value.waits_on_operator === true,
     role: str(value.role),
+    kind: str(value.kind),
     claimedBy: str(value.claimed_by),
     evidence: list(value.evidence).map(readEvidence),
     reviews: list(value.reviews)

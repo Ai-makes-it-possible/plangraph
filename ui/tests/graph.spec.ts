@@ -72,7 +72,10 @@ test("UI-FLOW-L1: the first view shows only the groups, one arrow per direction"
   await expect(page.locator('[data-testid="group-node"][data-group="interface"]').getByTestId("needs")).toContainText("1")
   // A group without open or running items is drawn quieter, not hidden.
   await expect(page.locator('[data-testid="group-node"][data-group="other"]')).toHaveAttribute("data-quiet", "true")
-  expect(await links(page)).toEqual(["g:data>g:interface", "g:data>g:safety"])
+  // At rest no arrow between groups; the switch shows one per direction.
+  expect(await links(page)).toEqual([])
+  await page.getByRole("switch", { name: "Show all links" }).click()
+  await expect.poll(() => links(page)).toEqual(["g:data>g:interface", "g:data>g:safety"])
   await expect(page.locator('[data-testid="link"][data-source="g:data"][data-target="g:interface"]')).toHaveAttribute("data-count", "2")
   await wellPlaced(page)
 })

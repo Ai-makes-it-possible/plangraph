@@ -14,8 +14,8 @@ describe("groups.json", () => {
     expect(groups.phases.get(phaseKey("alpha", "A"))).toBe("one")
     expect(groups.phases.has(phaseKey("alpha", "B"))).toBe(false)
     expect(groups.itemPhases.get("alpha:X")).toBe("A")
-    expect(groups.projects.get("alpha")).toEqual({ order: 1, paused: null })
-    expect(groups.projects.get("field-notes")).toEqual({ order: null, paused: "waits for the owner" })
+    expect(groups.projects.get("alpha")).toEqual({ order: 1, name: null, hidden: false, finished: false, paused: null })
+    expect(groups.projects.get("field-notes")).toMatchObject({ order: null, paused: "waits for the owner" })
   })
 
   test("refuses another schema and a file without groups", () => {

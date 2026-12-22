@@ -41,7 +41,8 @@ export function pack(sizes: Size[], columns: number, gap: number): Packed {
   const positions = new Map<string, Point>()
   sizes.forEach((size, i) => {
     const c = i % columns
-    positions.set(size.id, { x: lefts[c]! + (widths[c]! - size.width) / 2, y: bottoms[c]! + gap })
+    // Left in its column, so that the next column starts near every box.
+    positions.set(size.id, { x: lefts[c]!, y: bottoms[c]! + gap })
     bottoms[c]! += gap + size.height
   })
   return { positions, width: lefts.at(-1)! + widths.at(-1)!, height: Math.max(0, ...bottoms) }

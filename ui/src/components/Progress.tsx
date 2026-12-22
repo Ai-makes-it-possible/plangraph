@@ -17,7 +17,7 @@ export function Progress({ counts, label = "Share done", number = false }: { cou
         <div className="bg-state-done" style={{ width: share(counts.done) }} />
         <div className="bg-state-claimed" style={{ width: share(counts.running) }} />
       </div>
-      {number && <span className="w-10 text-right text-xs tabular-nums">{percent === null ? "–" : `${percent}%`}</span>}
+      {number && <span className="w-10 text-right text-sm tabular-nums">{percent === null ? "–" : `${percent}%`}</span>}
     </div>
   )
 }

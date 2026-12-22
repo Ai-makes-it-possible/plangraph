@@ -1,15 +1,20 @@
-import { phaseKey, type GroupsFile } from "@/data/groups"
+import { phaseKey, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import { count, noCounts, type Counts } from "./counts"
 
 export const NO_PHASE = "no phase"
-/** The group of every phase that groups.json does not name. */
+/** The group of every phase that groups.json does not name, and of the items not sorted yet. */
 export const OTHER = "other"
+export const OTHER_NAME = "Not sorted yet"
+/** The box in that group for items whose own phase stands in another group. */
+export const UNSORTED = "to be placed"
 /** Number of group colours; "other" is grey. */
 export const HUES = 10
 
 export interface PhaseNode {
   name: string
+  /** Title of the item that carries the phase's name. */
+  title: string | null
   group: string
   counts: Counts
   /** Without cancelled items. */
@@ -19,6 +24,7 @@ export interface PhaseNode {
 export interface GroupNode {
   id: string
   name: string
+  longName: string | null
   /** Place in the palette, by the group's order; -1 is grey. */
   hue: number
   counts: Counts
@@ -38,16 +44,20 @@ export interface Tree {
 }
 
 export function placeOf(item: Item, groups: GroupsFile): Place {
-  const phase = item.track ?? groups.itemPhases.get(item.key) ?? NO_PHASE
-  return { phase, group: groups.phases.get(phaseKey(item.project, phase)) ?? OTHER }
+  const phase = resolvePhase(groups, item.project, groups.itemPhases.get(item.key) ?? item.track ?? NO_PHASE)
+  const group = groups.phases.get(phaseKey(item.project, phase)) ?? OTHER
+  return group !== OTHER && groups.unsorted.has(item.key) ? { phase: UNSORTED, group: OTHER } : { phase, group }
 }
 
 export function buildTree(items: Item[], project: string, file: GroupsFile): Tree {
   const place = new Map<string, Place>()
   const byId = new Map<string, GroupNode>()
   const phases = new Map<string, PhaseNode>()
-  const given = file.groups.map((g, i) => ({ id: g.id, name: g.name, hue: i % HUES }))
-  if (!given.some((g) => g.id === OTHER)) given.push({ id: OTHER, name: "Other", hue: -1 })
+  const given = file.groups
+    .filter((g) => g.id !== OTHER)
+    .map((g, i) => ({ id: g.id, name: g.name, longName: g.longName, hue: i % HUES }))
+  given.push({ id: OTHER, name: OTHER_NAME, longName: null, hue: -1 })
+  const titles = new Map(items.filter((i) => i.project === project).map((i) => [i.id, i.title]))
   for (const group of given) byId.set(group.id, { ...group, counts: noCounts(), phases: [] })
   for (const item of items) {
     if (item.project !== project || item.state === "cancelled") continue
@@ -56,7 +66,7 @@ export function buildTree(items: Item[], project: string, file: GroupsFile): Tre
     const group = byId.get(home.group)!
     let phase = phases.get(home.phase)
     if (!phase) {
-      phase = { name: home.phase, group: home.group, counts: noCounts(), items: [] }
+      phase = { name: home.phase, title: titles.get(home.phase) || null, group: home.group, counts: noCounts(), items: [] }
       phases.set(home.phase, phase)
       group.phases.push(phase)
     }

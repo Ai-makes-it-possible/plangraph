@@ -21,3 +21,22 @@ export function useStoredList(key: string) {
   }
   return [list, save] as const
 }
+
+export function useStoredFlag(key: string) {
+  const [on, setOn] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "true"
+    } catch {
+      return false
+    }
+  })
+  const set = (next: boolean) => {
+    setOn(next)
+    try {
+      localStorage.setItem(key, String(next))
+    } catch {
+      // Storage can be blocked; the choice then lasts until reload.
+    }
+  }
+  return [on, set] as const
+}

@@ -13,6 +13,8 @@ export interface LayoutInput {
   aspect: number
   /** Fold long chains, so that they stay readable. */
   wrap?: boolean
+  /** The result is not wider than this, unless one node is. */
+  maxWidth?: number
 }
 
 export interface Layout {
@@ -48,7 +50,7 @@ export function chainLength(edges: { source: string; target: string }[]): number
 }
 
 /** Linked nodes in layers from left to right; the others in a grid below or beside. */
-export async function layoutGraph(engine: Engine, { nodes, edges, aspect, wrap }: LayoutInput): Promise<Layout> {
+export async function layoutGraph(engine: Engine, { nodes, edges, aspect, wrap, maxWidth = Infinity }: LayoutInput): Promise<Layout> {
   const linked = new Set(edges.flatMap((e) => [e.source, e.target]))
   const positions = new Map<string, Point>()
   const routes = new Map<string, Point[]>()
@@ -100,7 +102,16 @@ export async function layoutGraph(engine: Engine, { nodes, edges, aspect, wrap }
     for (const [id, route] of routes) routes.set(id, route.map((p) => ({ x: p.x - left, y: p.y - top })))
   }
 
-  const loose = nodes.filter((n) => !linked.has(n.id))
+  let loose = nodes.filter((n) => !linked.has(n.id))
+  if (graph.width > maxWidth) {
+    // Too wide to read: all go into the grid, the linked ones first and in the order of their layers.
+    const at = (id: string) => positions.get(id)!
+    const inLayers = nodes.filter((n) => linked.has(n.id)).sort((a, b) => at(a.id).x - at(b.id).x || at(a.id).y - at(b.id).y)
+    loose = [...inLayers, ...loose]
+    positions.clear()
+    routes.clear()
+    graph = { width: 0, height: 0 }
+  }
   if (!loose.length) return { positions, routes, ...graph }
   const cell = { width: Math.max(...loose.map((n) => n.width)), height: Math.max(...loose.map((n) => n.height)) }
   const between = positions.size ? GAP * 2 : 0
@@ -111,6 +122,7 @@ export async function layoutGraph(engine: Engine, { nodes, edges, aspect, wrap }
     for (const beside of positions.size ? [false, true] : [false]) {
       const width = beside ? graph.width + between + gridW : Math.max(graph.width, gridW)
       const height = beside ? Math.max(graph.height, gridH) : graph.height + between + gridH
+      if (columns > 1 && width > maxWidth) continue
       const zoom = Math.min(aspect / width, 1 / height)
       if (zoom > best.zoom) best = { zoom, columns, beside, width, height }
     }

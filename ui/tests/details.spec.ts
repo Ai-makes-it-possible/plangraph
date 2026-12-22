@@ -34,7 +34,7 @@ test("WEB-NEXT-DETAILS: an item address shows its facts, links and reviews", asy
   await expect(details.getByTestId("state")).toHaveText("Open")
   await expect(details.getByTestId("waits")).toContainText("INDEX-1")
   await expect(details.getByTestId("waits")).not.toContainText("STORE-1")
-  await expect(details.getByTestId("waits")).toContainText("A decision of the owner")
+  await expect(details.getByTestId("waits")).toContainText("The owner: a question or a task only the owner can do.")
   await expect(details.getByTestId("depends-on").getByRole("link")).toHaveCount(2)
   await expect(details.getByTestId("depends-on")).toContainText("Done")
   await expect(details.getByTestId("needed-by").getByRole("link")).toHaveCount(2)

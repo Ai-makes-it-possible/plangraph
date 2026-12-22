@@ -16,7 +16,7 @@ The owner's choice of React and TypeScript below `ui/` (D-7467) and the item tex
 
 ## State and ownership
 
-The address owns project, open groups, phase, item and graph switch (`ui/src/lib/route.ts`). `groups.json` owns groups and phases; the page holds no list of them. A phase it does not name stands in "Other". Laid out scenes are kept in memory.
+The address owns project, open groups, phase, item and graph switch (`ui/src/lib/route.ts`). `groups.json` owns groups, phases, names, merged phases (`same_as`) and unsorted items; the page holds no list of them. A phase it does not name stands in "Not sorted yet". The switch for all links is kept in the browser. Laid out scenes are kept in memory.
 
 ## Call paths
 
@@ -36,6 +36,6 @@ Editing the plan; arrows to other projects in the graph (the item details show t
 
 ## Acceptance
 
-First view shows groups only, one arrow per direction; groups open in place and close by name, Close all and Escape; at most 150 items drawn with the hidden count; search jumps; no overlap; scripts at most 700 kB compressed; with a failing worker a reason and a plain list.
+First view shows groups only and no arrow until a box is pointed at, focused or the switch is on, then one per direction; no arrow runs over another box; an item waits for the owner only when unfinished and no decision; after a click the opened group is readable and a neighbour shows; groups open in place and close by name, Close all and Escape; at most 150 items drawn with the hidden count; search jumps; no overlap; scripts at most 700 kB compressed; with a failing worker a reason and a plain list.
 
 Written by the implementer together with the change; no separate design review ran.

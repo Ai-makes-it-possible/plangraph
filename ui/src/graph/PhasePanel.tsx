@@ -2,6 +2,7 @@ import { ArrowLeft, Hand, List, Network, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import type { Item } from "@/data/plan"
+import { waitsForOwner } from "@/model/counts"
 import { listOrder } from "@/model/items"
 import type { PhaseNode } from "@/model/tree"
 import { ItemGraph } from "./ItemGraph"
@@ -51,7 +52,8 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
     >
       <div data-hue={hue} className="hue-head flex items-start gap-2 border-b px-3 py-2">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-base font-bold">{phase.name}</h2>
+          <h2 className="text-base font-bold break-all">{phase.name}</h2>
+          {phase.title && <p className="line-clamp-2 text-sm break-words">{phase.title}</p>}
           <p className="text-xs text-muted-foreground">
             {groupName} · {countsText(phase.counts)}
           </p>
@@ -93,9 +95,9 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
                       <span className={`size-2 shrink-0 rounded-full ${STATE[item.state].dot}`} />
                       <span className="shrink-0">{STATE[item.state].label}</span>
                       <span className="min-w-0 truncate font-mono">{item.id}</span>
-                      {item.waitsOnOperator && item.state !== "done" && (
+                      {waitsForOwner(item) && (
                         <span className="ml-auto flex shrink-0 items-center gap-1 font-medium text-destructive">
-                          <Hand className="size-3" aria-hidden /> needs the owner
+                          <Hand className="size-3" aria-hidden /> waits for the owner
                         </span>
                       )}
                     </span>

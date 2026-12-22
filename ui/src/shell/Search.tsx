@@ -4,7 +4,15 @@ import { STATE } from "@/graph/states"
 import type { Item } from "@/data/plan"
 import { search } from "@/model/search"
 
-export function Search({ items, project, pick }: { items: Item[]; project: string | null; pick: (item: Item) => void }) {
+interface Props {
+  items: Item[]
+  project: string | null
+  /** The name to show for a project. */
+  nameOf: (project: string) => string
+  pick: (item: Item) => void
+}
+
+export function Search({ items, project, nameOf, pick }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(0)
@@ -95,7 +103,7 @@ export function Search({ items, project, pick }: { items: Item[]; project: strin
                 <span className={`size-2 shrink-0 rounded-full ${STATE[item.state].dot}`} />
                 <span className="shrink-0">{STATE[item.state].label}</span>
                 <span className="min-w-0 truncate font-mono">{item.id}</span>
-                <span className="ml-auto max-w-[40%] shrink-0 truncate">{item.project}</span>
+                <span className="ml-auto max-w-[40%] shrink-0 truncate">{nameOf(item.project)}</span>
               </span>
               <span className="truncate text-sm">{item.title}</span>
             </li>

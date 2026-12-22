@@ -1,12 +1,15 @@
+import { around, crosses } from "./around"
 import { curve, spline } from "./curve"
 import type { Point, Rect } from "./geometry"
 import { layoutGraph, linkId, type Layout, type LayoutInput } from "./layout"
 import { columnsFor, pack } from "./pack"
 import type { GroupNode, PhaseNode, Place, Tree } from "./tree"
+import { PEEK, READABLE_ZOOM } from "./view"
 
-export const GROUP_SIZE = { width: 296, height: 136 }
-export const PHASE_SIZE = { width: 216, height: 104 }
-export const AREA = { pad: 20, header: 52, minWidth: 300 }
+/** All boxes of a kind are of one size: a name takes up to two lines. */
+export const GROUP_SIZE = { width: 296, height: 164 }
+export const PHASE_SIZE = { width: 232, height: 132 }
+export const AREA = { pad: 20, header: 76, minWidth: 320 }
 const GROUP_GAP = 64
 
 export const groupBox = (group: string) => `g:${group}`
@@ -86,6 +89,8 @@ export async function composeScene(
   layout: (input: LayoutInput) => Promise<Layout> = (input) => layoutGraph(() => Promise.reject(new Error("no engine")), input),
 ): Promise<Scene> {
   const links = restLinks(tree, open)
+  // An open group leaves room beside it for a part of the next one, at a readable size.
+  const maxWidth = (view.width - PEEK - 40) / READABLE_ZOOM - GROUP_GAP - 2 * AREA.pad
   const inner = new Map<string, Layout>()
   await Promise.all(
     tree.groups
@@ -98,18 +103,23 @@ export async function composeScene(
             nodes: group.phases.map((p) => ({ id: phaseBox(p.name), ...PHASE_SIZE })),
             edges: links.filter((l) => ids.has(l.source) && ids.has(l.target)),
             aspect: view.width / Math.max(1, view.height),
+            maxWidth,
           }),
         )
       }),
   )
+  // In a narrow view an area is no wider than one phase needs.
+  const minWidth = Math.max(PHASE_SIZE.width + 2 * AREA.pad, Math.min(AREA.minWidth, maxWidth + 2 * AREA.pad))
   const sizes = tree.groups.map((group) => {
     const content = inner.get(group.id)
     return content
-      ? { id: group.id, width: Math.max(AREA.minWidth, content.width + 2 * AREA.pad), height: content.height + AREA.header + AREA.pad }
+      ? { id: group.id, width: Math.max(minWidth, content.width + 2 * AREA.pad), height: content.height + AREA.header + AREA.pad }
       : { id: group.id, ...GROUP_SIZE }
   })
   // From the closed size, so that opening a group does not change the columns.
-  const packed = pack(sizes, columnsFor(tree.groups.length, GROUP_SIZE, view, GROUP_GAP), GROUP_GAP)
+  // Two columns at least, so that a neighbour stands beside an open group.
+  const columns = Math.max(Math.min(2, tree.groups.length), columnsFor(tree.groups.length, GROUP_SIZE, view, GROUP_GAP))
+  const packed = pack(sizes, columns, GROUP_GAP)
   const boxes: Box[] = []
   const routes = new Map<string, Point[]>()
   tree.groups.forEach((group, i) => {
@@ -129,8 +139,52 @@ export async function composeScene(
   return { boxes, links, routes }
 }
 
+const inside = (box: Rect, outer: Rect) =>
+  box.x >= outer.x && box.y >= outer.y && box.x + box.width <= outer.x + outer.width && box.y + box.height <= outer.y + outer.height
+
+/** What the arrow of this link must not run across: the other boxes, and the head of an area it lies in. */
+export function obstaclesOf(scene: Scene, link: Link): Rect[] {
+  const ends = scene.boxes.filter((b) => b.id === link.source || b.id === link.target)
+  return scene.boxes.flatMap((box) => {
+    if (ends.includes(box) || ends.some((end) => inside(box.rect, end.rect))) return []
+    if (ends.some((end) => inside(end.rect, box.rect))) return { ...box.rect, height: AREA.header }
+    return box.rect
+  })
+}
+
+/** Points along a path of `curve` or `spline`, close enough to see what it runs across. */
+export function samples(path: string): Point[] {
+  const points: Point[] = []
+  let at: Point = { x: 0, y: 0 }
+  for (const [, command, values] of path.matchAll(/([MLQC])([^MLQC]+)/g)) {
+    const n = values!.trim().split(/[ ,]+/).map(Number)
+    const to = Array.from({ length: n.length / 2 }, (_, i) => ({ x: n[2 * i]!, y: n[2 * i + 1]! }))
+    if (command === "Q" || command === "C") {
+      const [b, c, d] = command === "C" ? to : [to[0]!, to[0]!, to[1]!]
+      // A quadratic curve as the cubic one that is the same.
+      const one = command === "C" ? b! : { x: at.x + (2 / 3) * (b!.x - at.x), y: at.y + (2 / 3) * (b!.y - at.y) }
+      const two = command === "C" ? c! : { x: d!.x + (2 / 3) * (c!.x - d!.x), y: d!.y + (2 / 3) * (c!.y - d!.y) }
+      for (let i = 1; i <= 16; i++) {
+        const t = i / 16
+        const u = 1 - t
+        points.push({
+          x: u ** 3 * at.x + 3 * u * u * t * one.x + 3 * u * t * t * two.x + t ** 3 * d!.x,
+          y: u ** 3 * at.y + 3 * u * u * t * one.y + 3 * u * t * t * two.y + t ** 3 * d!.y,
+        })
+      }
+    } else points.push(...to)
+    at = to.at(-1)!
+  }
+  return points
+}
+
+/** The layout's own route or the short curve; around the boxes where that would cross one. */
 export function linkPath(scene: Scene, rects: Map<string, Rect>, link: Link): string {
   const route = scene.routes.get(link.id)
-  if (route) return spline(route)
-  return curve(rects.get(link.source)!, rects.get(link.target)!)
+  const from = rects.get(link.source)!
+  const to = rects.get(link.target)!
+  const direct = route ? spline(route) : curve(from, to)
+  const obstacles = obstaclesOf(scene, link)
+  if (!crosses(samples(direct), obstacles)) return direct
+  return around(from, to, obstacles) ?? direct
 }

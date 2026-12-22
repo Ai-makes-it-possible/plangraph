@@ -6,7 +6,6 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
-  getViewportForBounds,
   useNodesState,
   useReactFlow,
   useViewportStore,
@@ -17,13 +16,12 @@ import {
 import "@xyflow/react/dist/style.css"
 import { Maximize } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent } from "react"
-import { boundsOf, type Rect } from "@/model/geometry"
+import type { Rect } from "@/model/geometry"
 import { isArrowKey, nextBox } from "@/model/nav"
 import type { Link } from "@/model/scene"
+import { focusView } from "@/model/view"
 import { FlowEdge, TONE, type FlowEdgeType } from "./FlowEdge"
 
-/** Below this zoom the text is too small, and the view goes to the opened group instead. */
-const READABLE_ZOOM = 0.55
 const MIN_ZOOM = 0.05
 const MOVE_MS = 220
 
@@ -70,6 +68,10 @@ export interface CanvasProps {
   selected: string | null
   /** The box to show when the whole would be too small to read. */
   focusBox: string | null
+  /** The zoom below which the text of a box cannot be read. */
+  readable: number
+  /** Told whether any arrow is drawn. */
+  onArrows?: (some: boolean) => void
   /** Box to move the keyboard focus to once it is on screen. */
   wanted?: string | null
 }
@@ -85,7 +87,7 @@ export function Canvas(props: CanvasProps) {
 const inside = (box: Rect, outer: Rect) =>
   box.x >= outer.x && box.y >= outer.y && box.x + box.width <= outer.x + outer.width && box.y + box.height <= outer.y + outer.height
 
-function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, selected, focusBox, wanted }: CanvasProps) {
+function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, selected, focusBox, wanted, readable, onArrows }: CanvasProps) {
   const [hover, setHover] = useState<string | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
   const [ready, setReady] = useState<string | null>(null)
@@ -150,8 +152,8 @@ function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, select
         source: link.source,
         target: link.target,
         type: "flow",
-        // Arrows between groups pass behind an open group; those within it lie on it.
-        zIndex: tone === "active" ? 3 : within(link) ? 1 : 0,
+        // Over the ground of an open group and behind every box.
+        zIndex: 1,
         data: { path: path(link), width: 1.2 + 4 * weight, opacity: opacity + gain * weight, tone, count: link.count },
         // The head is faded with its line.
         markerEnd: {
@@ -170,20 +172,26 @@ function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, select
     ]
   }, [links, shown, active, path])
 
-  const fit = useCallback(() => {
-    if (!width || !height || !nodes.length) return
-    const view = (rect: Rect) => getViewportForBounds(rect, width, height, MIN_ZOOM, 1.25, "20px")
-    let next = view(boundsOf(nodes.map((n) => n.rect)))
-    const opened = nodes.find((n) => n.id === focusBox)
-    if (opened && next.zoom < READABLE_ZOOM) next = view(opened.rect)
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches
-    void setViewport(next, { duration: moved.current && !still ? MOVE_MS : 0 })
-    moved.current = true
-  }, [width, height, nodes, focusBox, setViewport])
+  const some = edges.length > 0
+  useEffect(() => onArrows?.(some), [some, onArrows])
+
+  const fit = useCallback(
+    (focus: string | null) => {
+      if (!width || !height || !nodes.length) return
+      const opened = nodes.find((n) => n.id === focus)
+      // Boxes inside the opened one, or around it, are no neighbours of it.
+      const seen = nodes.filter((n) => n === opened || !opened || (!inside(n.rect, opened.rect) && !inside(opened.rect, n.rect)))
+      const next = focusView(seen.map((n) => n.rect), opened ? seen.indexOf(opened) : -1, { width, height }, readable)
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches
+      void setViewport(next, { duration: moved.current && !still ? MOVE_MS : 0 })
+      moved.current = true
+    },
+    [width, height, nodes, readable, setViewport],
+  )
 
   // Positions change only with the scene, so hovering does not refit.
-  const latest = useRef(fit)
-  latest.current = fit
+  const latest = useRef(() => {})
+  latest.current = () => fit(focusBox)
   useEffect(() => {
     if (!width || !height) return
     latest.current()
@@ -248,7 +256,7 @@ function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, select
         onScroll={(e) => e.currentTarget.scrollTo(0, 0)}
       >
         <Controls showInteractive={false} showFitView={false} showZoom={false} position="top-right">
-          <ControlButton onClick={fit} title="Fit the graph" aria-label="Fit the graph">
+          <ControlButton onClick={() => fit(null)} title="Fit the graph" aria-label="Fit the graph">
             <Maximize />
           </ControlButton>
         </Controls>

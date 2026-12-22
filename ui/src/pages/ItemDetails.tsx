@@ -1,7 +1,7 @@
 import { Hand } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
-import type { GroupsFile } from "@/data/groups"
+import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import { STATE } from "@/graph/states"
 import { day } from "@/lib/format"
@@ -43,7 +43,7 @@ function ItemLinks({ deps, groups, route }: { deps: Dependency[] } & LinkContext
                   <span className={`size-2 shrink-0 rounded-full ${STATE[item.state].dot}`} />
                   <span className="shrink-0">{STATE[item.state].label}</span>
                   <span className="min-w-0 truncate font-mono">
-                    {item.project === route.project ? item.id : `${item.project} · ${item.id}`}
+                    {item.project === route.project ? item.id : `${projectName(groups, item.project)} · ${item.id}`}
                   </span>
                 </span>
                 <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{item.title}</span>
@@ -123,7 +123,7 @@ export function ItemDetails({
           </span>
           {wait.owner && (
             <span className="flex items-center gap-1 font-medium text-destructive">
-              <Hand className="size-3.5" aria-hidden /> needs the owner
+              <Hand className="size-3.5" aria-hidden /> waits for the owner
             </span>
           )}
         </p>
@@ -131,7 +131,7 @@ export function ItemDetails({
 
       <Section title="Waits for" id="waits">
         {wait.on.length > 0 && <ItemLinks deps={wait.on} groups={groups} route={route} />}
-        {wait.owner && <p className="text-sm">A decision of the owner.</p>}
+        {wait.owner && <p className="text-sm">The owner: a question or a task only the owner can do.</p>}
         {!wait.on.length && !wait.owner && <p className="text-sm">{IDLE[item.state]}</p>}
       </Section>
 

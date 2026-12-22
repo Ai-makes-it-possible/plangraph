@@ -1,12 +1,14 @@
+import { Hand } from "lucide-react"
 import { useMemo } from "react"
 import { Badge } from "@/components/ui/badge"
 import type { AgentsFile } from "@/data/agents"
-import type { GroupsFile } from "@/data/groups"
+import { projectName, type GroupsFile } from "@/data/groups"
 import type { Loaded } from "@/data/load"
 import type { PlanFile } from "@/data/plan"
 import { duration, plural, secondsSince } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import { useNow } from "@/lib/useNow"
+import { waitsForOwner } from "@/model/counts"
 import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { hostCards, type HostCard, type Run } from "@/model/now"
@@ -102,8 +104,13 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           className="flex min-h-11 flex-col justify-center rounded-lg border px-2.5 py-1 outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring"
         >
           <span className="truncate font-mono text-xs text-muted-foreground">
-            {run.item.project} · {run.item.id}
+            {projectName(groups, run.item.project)} · {run.item.id}
           </span>
+          {waitsForOwner(run.item) && (
+            <span className="flex items-center gap-1 text-xs font-medium text-destructive">
+              <Hand className="size-3" aria-hidden /> waits for the owner
+            </span>
+          )}
           <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{run.item.title}</span>
         </a>
       ) : (
