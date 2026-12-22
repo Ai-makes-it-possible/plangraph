@@ -188,14 +188,14 @@ fn snapshot(html: &str) -> Option<&str> {
     Some(&html[start..start + length])
 }
 
-/// The interface shows nothing without the items of the plan.
+/// The interface shows nothing without the items of the plan. An array would also fill `Plan`.
 fn holds_items(plan: &str) -> bool {
     #[derive(Deserialize)]
     struct Plan {
         #[serde(rename = "items")]
         _items: Vec<IgnoredAny>,
     }
-    serde_json::from_str::<Plan>(plan).is_ok()
+    plan.trim_start().starts_with('{') && serde_json::from_str::<Plan>(plan).is_ok()
 }
 
 /// The stored agent list as it may be published: `pg-spawnd` masks it with the current

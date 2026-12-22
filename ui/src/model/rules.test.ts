@@ -24,6 +24,7 @@ describe("names of open groups", () => {
   const onView = (bar: Bar) => bar.left >= 0 && bar.left + bar.width <= size.width && bar.top >= 0 && bar.top < size.height && bar.width >= 160
 
   test("a narrow group is named when its head is out of view, at every zoom", () => {
+    // Below zoom 0.1 no bar would be needed; it is shown there too, by choice.
     for (const zoom of [0.05, 0.3, 0.6, 1]) {
       const bars = pinnedNames([area("g:a", 0)], { zoom, x: 100, y: -100 * zoom - 8 }, size)
       expect(bars, `${zoom}`).toHaveLength(1)

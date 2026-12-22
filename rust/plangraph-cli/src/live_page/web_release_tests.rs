@@ -182,3 +182,21 @@ fn one_asset_name_with_two_contents_is_refused() {
         "same"
     );
 }
+
+/// One reading of "what the page names" for the build and the release.
+#[test]
+fn the_release_check_follows_the_addresses_of_the_page() {
+    for (page, complete) in [
+        (r#"<script src="./assets/a-1.js?v=2"></script>"#, true),
+        (r#"<script src="assets/gone.js"></script>"#, false),
+        ("<link href='./assets/gone.css'>", false),
+        // What a script of the old page writes is no address of the page.
+        (r#"<script>a('<a href="' + url + '">')</script>"#, true),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mut release = files("1");
+        release.insert("index.html".into(), format!("<html>{page}</html>").into());
+        let published = publish(&root.path().join("site"), "abc", &release, &go);
+        assert_eq!(published.is_ok(), complete, "{page}: {published:?}");
+    }
+}

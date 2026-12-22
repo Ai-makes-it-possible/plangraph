@@ -1,6 +1,6 @@
 //! Write one complete release folder and switch `current` to it in one step.
 
-use super::web_source;
+use super::{web_check, web_source};
 use std::{
     collections::BTreeMap,
     fs,
@@ -195,7 +195,7 @@ fn walk(root: &Path, found: &mut Vec<(PathBuf, fs::Metadata)>) -> io::Result<()>
     Ok(())
 }
 
-/// Compare what is on disk with what was composed, and the page with the assets it names.
+/// Compare what is on disk with what was composed, and the page with the files it names.
 fn check(root: &Path, files: &Files) -> io::Result<()> {
     let mut found = Vec::new();
     walk(root, &mut found)?;
@@ -214,18 +214,13 @@ fn check(root: &Path, files: &Files) -> io::Result<()> {
         }
         count += 1;
     }
-    let page = files
+    if !files
         .get("index.html")
-        .map(|bytes| String::from_utf8_lossy(bytes))
-        .filter(|page| page.contains("</html>"))
-        .ok_or_else(|| io::Error::other("index.html is missing or incomplete"))?;
-    let assets = page
-        .split("\"./")
-        .skip(1)
-        .filter_map(|rest| rest.split_once('"'))
-        .map(|(name, _)| name)
-        .filter(|name| name.starts_with("assets/"));
-    if count != files.len() || !assets.into_iter().all(|name| files.contains_key(name)) {
+        .is_some_and(|page| String::from_utf8_lossy(page).contains("</html>"))
+    {
+        return Err(io::Error::other("index.html is missing or incomplete"));
+    }
+    if count != files.len() || web_check::missing(files, "index.html").is_some() {
         return Err(io::Error::other("the release lacks a file"));
     }
     Ok(())

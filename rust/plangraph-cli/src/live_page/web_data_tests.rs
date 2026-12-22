@@ -32,6 +32,7 @@ fn without_a_readable_plan_the_interface_is_not_switched() {
         "<html>no element</html>".to_owned(),
         format!("<html>{SNAPSHOT}{{}}</script></html>"),
         format!(r#"<html>{SNAPSHOT}{{"items":7}}</script></html>"#),
+        format!("<html>{SNAPSHOT}[[]]</script></html>"),
     ] {
         let site = Fixture::new();
         assert_eq!(site.publish("one"), 0);

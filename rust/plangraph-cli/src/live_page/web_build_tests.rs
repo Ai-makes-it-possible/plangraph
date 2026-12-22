@@ -208,3 +208,38 @@ fn a_failed_build_is_tried_again_only_after_an_hour() {
     assert_eq!(site.publish("four"), 0);
     assert_eq!(site.npm_calls(), tried + 1);
 }
+
+/// Harms the one kept build: an empty page, a lost bundle, a file of another kind.
+fn harm(site: &Fixture, name: &str, text: Option<&str>) {
+    let root = site.path("private/web-builds").join(cache(site).1);
+    match text {
+        Some(text) => fs::write(root.join(name), text).unwrap(),
+        None => fs::remove_file(root.join(name)).unwrap(),
+    }
+}
+
+#[test]
+fn a_kept_build_is_checked_like_a_fresh_one() {
+    for (name, text) in [
+        ("index.html", Some("<html></html>")),
+        ("assets/index-main.js", None),
+        ("assets/stray.map", Some("x")),
+    ] {
+        let site = Fixture::new();
+        assert_eq!(site.publish("one"), 0);
+        harm(&site, name, text);
+        assert_eq!(site.publish("two"), 0, "{name}");
+        assert_eq!(site.npm_calls(), 4, "{name}: the source is built anew");
+        assert_eq!(
+            site.served("index.html").unwrap().trim(),
+            built_page("main")
+        );
+
+        // As the last good build of a source that fails, it counts as absent too.
+        harm(&site, name, text);
+        site.ui("broken", "");
+        assert_eq!(site.publish("three"), 1, "{name}");
+        assert_eq!(site.served("plan.json").unwrap(), plan("two"), "{name}");
+        assert!(site.alerts()[0].contains("not switched"), "{name}");
+    }
+}

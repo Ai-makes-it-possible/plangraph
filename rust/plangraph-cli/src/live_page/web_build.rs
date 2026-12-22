@@ -50,7 +50,7 @@ pub(super) fn interface(
     web_source::tree(source, "", &UNBUILT[..2], "ui", &mut tree)?;
     let fault = if tree.contains_key("package-lock.json") {
         let hash = digest(&tree);
-        if let Some(built) = dist(&cache.join(&hash))? {
+        if let Some(built) = kept_build(&cache.join(&hash))? {
             remember(cache, &hash)?;
             return Ok((Some(built), None));
         }
@@ -89,7 +89,7 @@ pub(super) fn interface(
         .ok()
         .filter(|name| name.bytes().all(|byte| byte.is_ascii_hexdigit()) && !name.is_empty());
     let built = match last {
-        Some(name) => dist(&cache.join(name))?,
+        Some(name) => kept_build(&cache.join(name))?,
         None => None,
     };
     Ok((built, Some(fault)))
@@ -116,14 +116,11 @@ fn digest(tree: &Files) -> String {
     format!("{:x}", hash.finalize())
 }
 
-/// The start page and its assets. Anything else a build leaves is not served.
-fn dist(root: &Path) -> io::Result<Option<Files>> {
-    let Some(page) = web_source::file(&root.join("index.html"), "ui build")? else {
-        return Ok(None);
-    };
-    let mut files = Files::from([("index.html".to_owned(), page)]);
-    web_source::tree(&root.join("assets"), "assets/", &[], "ui build", &mut files)?;
-    Ok(Some(files))
+/// A kept build that still passes the check of a fresh one; any other counts as absent.
+fn kept_build(root: &Path) -> io::Result<Option<Files>> {
+    let mut files = Files::new();
+    web_source::tree(root, "", &[], "ui build", &mut files)?;
+    Ok(web_check::refusal(&files).is_none().then_some(files))
 }
 
 /// Keep this build as the last good one and drop the others.

@@ -8,17 +8,20 @@ const KINDS: [&str; 5] = [".js", ".css", ".woff2", ".svg", ".png"];
 
 /// What a page and its assets name by relative address: start page, worker, chunks and styles.
 static IN_PAGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\b(?:src|href)="([^"]*)""#).unwrap());
+    LazyLock::new(|| Regex::new(r#"\b(?:src|href)=(?:"([^"]*)"|'([^']*)')"#).unwrap());
+/// What a script writes is no address of the page: the old page builds links in its own.
+static SCRIPT_BODY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?s)(<script\b[^>]*>).*?</script>"#).unwrap());
 static IN_SCRIPT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?:new URL\(\s*["'`]([^"'`$]+)["'`]\s*,\s*import\.meta\.url|(?:\bfrom|\bimport\s*\()\s*["'`](\.\.?/[^"'`$\s]+\.(?:js|css))["'`])"#,
+        r#"(?:new URL\(\s*["'`]([^"'`$]+)["'`]\s*,\s*import\.meta\.url|(?:\bfrom|\bimport\s*\(?)\s*["'`](\.\.?/[^"'`$\s]+\.(?:js|css))["'`])"#,
     )
     .unwrap()
 });
 static IN_STYLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"url\(\s*["']?([^"')]+)["']?\s*\)"#).unwrap());
 static SCRIPT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"<script\b[^>]*\bsrc="[^"]"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"<script\b[^>]*\bsrc=["'][^"']"#).unwrap());
 
 /// The first reason to refuse the build.
 pub(super) fn refusal(files: &Files) -> Option<String> {
@@ -33,27 +36,30 @@ pub(super) fn refusal(files: &Files) -> Option<String> {
         return Some("npm run build wrote no dist/index.html".into());
     };
     let page = String::from_utf8_lossy(page);
-    if !page.contains(r#"id="root""#) || !SCRIPT.is_match(&page) {
+    let root = page.contains(r#"id="root""#) || page.contains("id='root'");
+    if !root || !SCRIPT.is_match(&page) {
         return Some("the built index.html has no root element or no script".into());
     }
-    for (name, bytes) in files {
-        let pattern = match name.rsplit_once('.').map(|(_, kind)| kind) {
-            Some("html") => &IN_PAGE,
-            Some("js") => &IN_SCRIPT,
-            Some("css") => &IN_STYLE,
-            _ => continue,
-        };
-        let text = String::from_utf8_lossy(bytes);
-        for found in pattern.captures_iter(&text) {
-            let address = found.iter().skip(1).flatten().next();
-            if let Some(target) = address.and_then(|found| target(name, found.as_str())) {
-                if !files.contains_key(&target) {
-                    return Some(format!("the build lacks {target}, which {name} names"));
-                }
-            }
-        }
-    }
-    None
+    files.keys().find_map(|name| {
+        let lacking = missing(files, name)?;
+        Some(format!("the build lacks {lacking}, which {name} names"))
+    })
+}
+
+/// The first file that `name` names by address and that is not among `files`.
+pub(super) fn missing(files: &Files, name: &str) -> Option<String> {
+    let text = String::from_utf8_lossy(files.get(name)?);
+    let (pattern, text) = match name.rsplit_once('.')?.1 {
+        "html" => (&IN_PAGE, SCRIPT_BODY.replace_all(&text, "$1</script>")),
+        "js" => (&IN_SCRIPT, text),
+        "css" => (&IN_STYLE, text),
+        _ => return None,
+    };
+    let lacking = pattern
+        .captures_iter(&text)
+        .filter_map(|found| target(name, found.iter().skip(1).flatten().next()?.as_str()))
+        .find(|target| !files.contains_key(target));
+    lacking
 }
 
 /// The build file an address in `from` leads to; `None` for what is no file of the build.
@@ -79,3 +85,7 @@ fn target(from: &str, address: &str) -> Option<String> {
     }
     Some(parts.join("/"))
 }
+
+#[cfg(test)]
+#[path = "web_check_tests.rs"]
+mod tests;

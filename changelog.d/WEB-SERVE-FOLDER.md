@@ -2,3 +2,4 @@
 - **WEB-SERVE-FOLDER:** `PLANGRAPH_WEB_MAIN=old` serves the old page with local graph libraries instead. The nginx example mounts the folder and serves it at `/plan/`.
 - **WEB-SERVE-FOLDER:** `agents.json` is the published, masked agent list; only a complete build of known file kinds is served; a release carries the assets of the kept releases; a page without a readable plan is not switched in.
 - **WEB-SERVE-FOLDER:** npm runs with its own home and cache and no user or global settings; a failed build waits an hour; the nginx example serves the folder at the root and shows the old file until the first release exists.
+- **WEB-SERVE-FOLDER:** A kept build is checked like a fresh one, and a page that names a missing file, also by a bare import or in single quotes, is not served.
