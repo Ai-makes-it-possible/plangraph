@@ -1,0 +1,28 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PIPELINE-SPAWNER-DOC-CAP-RECHECK": {
+      "outcome": "Record the pinned main revision, measured line count, effective cap, and result of the existing spawner document check.",
+      "read_set": [
+        "docs/SPAWNER.md",
+        "tools/check_file_size.py",
+        ".filesize-allow",
+        ".filesize-baseline"
+      ],
+      "write_set": [],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "docs/SPAWNER.md",
+        "tools/check_file_size.py"
+      ],
+      "smoke_checks": [],
+      "check_cmd": "bash -o pipefail -c 'set -e; pin=$(git rev-parse --verify b4d87d161); lines=$(git show \"$pin:docs/SPAWNER.md\" | python3 -c \"import sys; print(len(sys.stdin.buffer.read().decode(errors=\\\"replace\\\").splitlines()))\"); printf \"revision=%s lines=%s cap=668\\n\" \"$pin\" \"$lines\"; result=0; git show \"$pin:tools/check_file_size.py\" | python3 - --head \"$pin\" --doc-headroom || result=$?; printf \"checker_exit=%s\\n\" \"$result\"; test \"$result\" -eq 0 && test \"$lines\" -le 668 && printf \"X1 passed\\n\"'",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 2500,
+      "check_kind": "regression"
+    }
+  }
+}

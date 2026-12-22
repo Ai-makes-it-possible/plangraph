@@ -1,0 +1,80 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FEEDER-START-BACKOFF-PER-ITEM": {
+      "outcome": "Bound repeated feeder starts per Keeper item across hosts and stop at the approved failure threshold with one incident.",
+      "read_set": [
+        "AGENTS.md",
+        "deploy/systemd/pg-feeder.service",
+        "deploy/feeder/policy.toml",
+        "docs/specs/FEEDER-LIVE-ALL-HOSTS.md",
+        "docs/specs/SPAWNER-RUN-CAPS.md",
+        "docs/specs/PLACEMENT-READS-CPU-LOAD-AND-DISK-ON-THE-SPAWNER-PATH.md",
+        "docs/specs/FEEDER-DRY-RUN-SHADOW-CHECKED-BY-OVERSIGHT.md",
+        "rust/plangraph-cli/src/feeder/attempts.rs",
+        "rust/plangraph-cli/src/feeder/batch_admission.rs",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "rust/plangraph-cli/src/feeder/form.rs",
+        "rust/plangraph-cli/src/feeder/kill_switch.rs",
+        "rust/plangraph-cli/src/feeder/run.rs",
+        "rust/plangraph-cli/src/feeder/runtime/state.rs",
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/plangraph-cli/src/feeder/shadow.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile.rs",
+        "skills/attended-implementer/references/operating-model.md",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/schema.py",
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/store_cards.py",
+        "src/plangraph/keeper/store_create.py",
+        "src/plangraph/keeper/store_support.py",
+        "src/plangraph/keeper/worker_policy.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/receipts.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/feeder_backoff.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs",
+        "rust/plangraph-cli/tests/feeder_transport.rs",
+        "docs/keeper-operations.md",
+        "docs/writer-feeder.md",
+        "changelog.d/FEEDER-START-BACKOFF-PER-ITEM.md"
+      ],
+      "exports": [
+        "feed --once",
+        "feed --once --dry-run",
+        "GET /v1/feeder_backoff",
+        "POST /v1/feeder_backoff"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "deploy/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "bash -e -o pipefail -c 'lib=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder_backoff_); printf \"%s\\n\" \"$lib\"; for check in X1:feeder_backoff_shared_budget_survives_reopen X2:feeder_backoff_settlement_stops_once_and_releases_by_authority X3:feeder_backoff_inspect_adds_no_keeper_events; do name=${check#*:}; printf \"%s\\n\" \"$lib\" | grep -F \"::$name ... ok\" >/dev/null; printf \"%s passed\\n\" \"${check%%:*}\"; done; cases=$(cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_transport feeder_backoff_); printf \"%s\\n\" \"$cases\"; for check in X4:feeder_backoff_dry_run_reports_shared_counts_without_starting X5:feeder_backoff_live_reserves_before_spawn_and_reconciles; do name=${check#*:}; printf \"%s\\n\" \"$cases\" | grep -Fx \"test $name ... ok\" >/dev/null; printf \"%s passed\\n\" \"${check%%:*}\"; done'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 38000,
+      "check_kind": "change"
+    }
+  }
+}

@@ -1,0 +1,2 @@
+path	disposition	budget	entry points	new or changed
+tools/check_file_size.py	read	0	E1 B1 X1 existing check with --head and --doc-headroom	unchanged
