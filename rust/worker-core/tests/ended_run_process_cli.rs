@@ -1,6 +1,45 @@
 #![cfg(target_os = "linux")]
 
-use std::{fs, process::Command};
+use std::{fs, path::Path, process::Command};
+
+/// Run the service command with its own configuration and an explicit enrollment.
+fn service(state: &Path, root: Option<&Path>) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"));
+    command
+        .arg("--reap-ended-processes")
+        .env("HOME", state)
+        .env("XDG_CONFIG_HOME", state)
+        .env("PLANGRAPH_SPAWN_STATE", state)
+        .env("HOST_LINK_ID", "fixture")
+        .env("PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", "3600")
+        .env_remove("PG_ENDED_RUN_PROCESS_APPLY")
+        .env_remove("PG_ENDED_RUN_PROCESS_ORPHANS")
+        .env_remove("PG_ENDED_RUN_PROCESS_ROOTS");
+    if let Some(root) = root {
+        command.env("PG_ENDED_RUN_PROCESS_ROOTS", root);
+    }
+    command
+}
+
+/// A malformed byte sequence is distinct from an absent age setting.
+#[test]
+fn service_entry_reports_non_unicode_age_as_invalid() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let temp = tempfile::tempdir().unwrap();
+    let output = service(temp.path(), None)
+        .env(
+            "PG_ENDED_RUN_PROCESS_MIN_AGE_SECS",
+            OsString::from_vec(vec![0xff]),
+        )
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let journal = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        journal.contains("invalid PG_ENDED_RUN_PROCESS_MIN_AGE_SECS"),
+        "{journal}"
+    );
+}
 
 /// The shipped service uses a separate report-first gate for process cleanup.
 #[test]
@@ -10,19 +49,13 @@ fn service_entry_uses_independent_apply_gate() {
         .find(" --reap-ended-processes")
         .expect("process pre-start");
     assert!(pre < unit.find("ExecStart=").unwrap());
-    let state = tempfile::tempdir().unwrap();
-    let roots = state.path().join("writers");
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().canonicalize().unwrap();
+    let roots = state.join("writers");
     fs::create_dir(&roots).unwrap();
 
     for gate in [None, Some("0"), Some("1"), Some("invalid")] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"));
-        command
-            .env("PLANGRAPH_SPAWN_STATE", state.path())
-            .env("PG_ENDED_RUN_PROCESS_ROOTS", &roots)
-            .env("PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", "3600")
-            .env_remove("PG_ENDED_RUN_PROCESS_APPLY")
-            .env_remove("PG_ENDED_RUN_PROCESS_ORPHANS")
-            .arg("--reap-ended-processes");
+        let mut command = service(&state, Some(&roots));
         if let Some(value) = gate {
             command.env("PG_ENDED_RUN_PROCESS_APPLY", value);
         }
@@ -65,14 +98,8 @@ fn service_entry_refuses_protected_enrollment_roots() {
         state.join("fixture-project/writers"),
     ] {
         fs::create_dir_all(&root).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
-            .arg("--reap-ended-processes")
-            .env("XDG_CONFIG_HOME", &state)
-            .env("PLANGRAPH_SPAWN_STATE", &state)
-            .env("PG_ENDED_RUN_PROCESS_ROOTS", &root)
-            .env("PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", "3600")
+        let output = service(&state, Some(&root))
             .env("PG_ENDED_RUN_PROCESS_APPLY", "1")
-            .env_remove("PG_ENDED_RUN_PROCESS_ORPHANS")
             .output()
             .unwrap();
         let journal = String::from_utf8(output.stdout).unwrap();
@@ -82,14 +109,13 @@ fn service_entry_refuses_protected_enrollment_roots() {
     }
 }
 
-/// The exact service command reports a proven fixture identity without signalling it.
+/// The exact service command reports the fixture's disposition and leaves it running.
 #[test]
 fn service_entry_reports_without_signalling() {
     use pg_worker_core::run::{group_unix::proc_start_time, record::HELPER_OWNER_ENV};
     use std::{
         io,
         os::unix::process::CommandExt,
-        path::Path,
         process::Child,
         time::{SystemTime, UNIX_EPOCH},
     };
@@ -150,16 +176,19 @@ fn service_entry_reports_without_signalling() {
     )
     .unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"))
-        .arg("--reap-ended-processes")
-        .env("PLANGRAPH_SPAWN_STATE", &state)
-        .env("PG_ENDED_RUN_PROCESS_ROOTS", &root)
-        .env("PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", "3600")
-        .env("HOST_LINK_ID", "fixture")
-        .env_remove("PG_ENDED_RUN_PROCESS_APPLY")
-        .env_remove("PG_ENDED_RUN_PROCESS_ORPHANS")
-        .output()
-        .unwrap();
+    // setsid leaves cgroup membership intact. The fake backend exercises the
+    // candidate path independently of the service or session running this test.
+    let cgroups = fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
+    let protected = cgroups
+        .lines()
+        .find_map(|line| line.strip_prefix(concat!("0:", ":")))
+        .is_none_or(|group| {
+            group.ends_with(".service")
+                || group
+                    .split('/')
+                    .any(|part| part.starts_with("session-") && part.ends_with(".scope"))
+        });
+    let output = service(&state, Some(&root)).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let journal = String::from_utf8(output.stdout).unwrap();
     let rows: Vec<serde_json::Value> = journal
@@ -168,12 +197,21 @@ fn service_entry_reports_without_signalling() {
             serde_json::from_str(line.strip_prefix("ended-run-process-reap ").unwrap()).unwrap()
         })
         .collect();
+    let fixture = rows
+        .iter()
+        .find(|row| row["process"]["pid"] == pid)
+        .unwrap_or_else(|| panic!("{journal}"));
+    assert_eq!(fixture["process"]["argv_head"], "sleep");
+    assert!(fixture["process"]["age_secs"].is_number(), "{journal}");
+    if protected {
+        assert_eq!(fixture["outcome"], "protected", "{journal}");
+        assert!(fixture["process"]["run_id"].is_null(), "{journal}");
+    } else {
+        assert_eq!(fixture["outcome"], "would-stop", "{journal}");
+        assert_eq!(fixture["process"]["run_id"], "run-fixture", "{journal}");
+    }
     assert!(
-        rows.iter().any(|row| row["outcome"] == "would-stop"
-            && row["process"]["pid"] == pid
-            && row["process"]["run_id"] == "run-fixture"
-            && row["process"]["argv_head"] == "sleep"
-            && row["process"]["age_secs"].is_number()),
+        !rows.iter().any(|row| row["outcome"] == "intent"),
         "{journal}"
     );
     assert!(child.0.try_wait().unwrap().is_none(), "{journal}");

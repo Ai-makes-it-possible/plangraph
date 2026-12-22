@@ -318,56 +318,76 @@ fn hand_writer_default_branch_rechecks_cargo_lease_before_removal() {
 /// A pin or user unit added after planning vetoes both source and cache unlink.
 #[test]
 fn hand_writer_refresh_keeps_a_pin_or_unit_added_at_unlink() {
-    for (mode, default_branch) in [
-        (Mode::ClonesAndTargets, false),
-        (Mode::TargetsOnly, false),
-        (Mode::TargetsOnly, true),
-    ] {
-        let fixture = Fixture::new();
-        let clone = fixture.clone("late-reference");
-        if default_branch {
-            git(&clone, &["switch", "main"]);
+    const CASE: &str = "PG_TEST_HAND_WRITER_LATE_REFERENCE";
+    let Ok(case) = env::var(CASE) else {
+        for case in ["source", "unit", "default"] {
+            let fixture = Fixture::new();
+            let clone = fixture.clone("late-reference");
+            if case == "default" {
+                git(&clone, &["switch", "main"]);
+            }
+            if case != "source" {
+                cache(&clone);
+            }
+            let output = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "automatic_reap::tests::git_cases::hand_writer_refresh_keeps_a_pin_or_unit_added_at_unlink",
+                ])
+                .env(CASE, case)
+                .env("PLANGRAPH_HAND_WRITER_ROOTS", fixture.roots[0].canonicalize().unwrap())
+                .env("PLANGRAPH_SPAWN_STATE", &fixture.state)
+                .env("PG_PINS", fixture.state.join("pins.json"))
+                .env("XDG_CONFIG_HOME", &fixture.state)
+                .env("HOME", fixture.tmp.path())
+                .output()
+                .unwrap();
+            super::authority_cases::assert_child(output);
         }
-        let path = if mode == Mode::TargetsOnly {
-            cache(&clone)
+        return;
+    };
+    let (mode, default_branch) = match case.as_str() {
+        "source" => (Mode::ClonesAndTargets, false),
+        "unit" => (Mode::TargetsOnly, false),
+        "default" => (Mode::TargetsOnly, true),
+        _ => panic!("unexpected fixture case {case}"),
+    };
+    let roots = hand_writer_roots();
+    let state = crate::cleanup_policy::site_state().unwrap();
+    let clone = roots[0].join("late-reference");
+    let path = if mode == Mode::TargetsOnly {
+        clone.join("target")
+    } else {
+        clone.clone()
+    };
+    let pins = state.join("pins.json");
+    let units = state.join("systemd/user");
+    fs::write(&pins, "[]").unwrap();
+    fs::create_dir_all(&units).unwrap();
+    let in_use = |candidate: &Path, _| {
+        assert!(candidate == path || (default_branch && candidate == clone));
+        if case == "unit" {
+            fs::write(
+                units.join("late.service"),
+                format!("[Service]\nWorkingDirectory={}\n", path.display()),
+            )?;
         } else {
-            clone.clone()
-        };
-        let pins = fixture.state.join("pins.json");
-        let units = fixture.state.join("units");
-        fs::write(&pins, "[]").unwrap();
-        fs::create_dir(&units).unwrap();
-        let checked = std::cell::Cell::new(false);
-        let in_use = |candidate: &Path, _| {
-            assert!(candidate == path || (default_branch && candidate == clone));
-            if mode == Mode::TargetsOnly && !default_branch {
-                fs::write(
-                    units.join("late.service"),
-                    format!("[Service]\nWorkingDirectory={}\n", path.display()),
-                )?;
-            } else {
-                let pinned = clone.join("source");
-                fs::write(&pins, serde_json::to_vec(&[pinned])?)?;
-            }
-            Ok(false)
-        };
-        let refresh = |candidate: &Path| {
-            checked.set(true);
-            if default_branch {
-                assert_eq!(candidate, clone);
-            }
-            let units = sweep_facts::unit_file_refs(&units, fixture.tmp.path())?;
-            Ok(Guards::load(&pins, &fixture.state)?.protects(candidate)
-                || !sweep_facts::unit_names(&units, candidate, candidate).is_empty())
-        };
-        let cleanup = Cleanup {
-            refresh_guards: Some(&refresh),
-            ..fixture.cleanup(&in_use)
-        };
-        let mut report = Report::default();
-        fixture.inspect(&cleanup, mode, &|_, _, _| Ok(closed()), &mut report);
-        assert!(checked.get() && path.exists(), "{report:?}");
-        kept(&report, &path, "pinned or referenced by a run or user unit");
-        assert!(report.actions.is_empty(), "{report:?}");
-    }
+            fs::write(&pins, serde_json::to_vec(&[clone.join("source")])?)?;
+        }
+        Ok(false)
+    };
+    let report = with_cleanup_using(Duration::from_secs(30), &in_use, |cleanup, report| {
+        hand_writer::Pass {
+            cleanup,
+            pulls: &|_, _, _| Ok(closed()),
+            config: Some(&state.join("protected-projects.json")),
+            apply: true,
+            allow_local_origins: true,
+        }
+        .inspect(&roots, mode, report);
+    })
+    .unwrap();
+    assert!(path.exists(), "{report:?}");
+    kept(&report, &path, "pinned or referenced by a run or user unit");
+    assert!(report.actions.is_empty(), "{report:?}");
 }

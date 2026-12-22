@@ -1,9 +1,12 @@
 //! Regressions at process selection and transition-lock boundaries.
 use super::*;
 use std::{
-    ffi::CString,
+    ffi::{CString, OsString},
     fs,
-    os::unix::{ffi::OsStrExt, fs::symlink},
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::symlink,
+    },
 };
 
 /// A protected working directory cannot become a candidate through either cwd or argv.
@@ -14,15 +17,45 @@ fn protected_project_vetoes_an_otherwise_eligible_group() {
     let protected = policy.roots[0].join(format!("{project}-checkout"));
     let ordinary = runs[0].paths[0].clone();
     runs[0].paths = vec![protected.clone(), ordinary.clone()];
+    assert!(ownership::select(&policy, &snapshot, &runs, 30).is_ok());
     let process = snapshot.processes.get_mut(&31).unwrap();
-    process.cwd = Some(protected);
+    process.cwd = Some(protected.clone());
     process.argv = vec![
         "bwrap".into(),
         "--chdir".into(),
-        ordinary.into(),
+        ordinary.clone().into(),
         "rg".into(),
     ];
+    assert!(process.path(&policy).is_none());
     assert!(ownership::select(&policy, &snapshot, &runs, 30).is_err());
+
+    let process = snapshot.processes.get_mut(&31).unwrap();
+    process.cwd = Some(ordinary);
+    process.argv[2] = protected.into();
+    assert!(process.path(&policy).is_none());
+    assert!(ownership::select(&policy, &snapshot, &runs, 30).is_err());
+}
+
+/// Reject a possible post-positional Codex override even when its bytes are not UTF-8.
+#[test]
+fn codex_trailing_directory_overrides_use_os_bytes() {
+    for prefix in [b"-C".as_slice(), b"--cd="] {
+        let override_arg = OsString::from_vec([prefix, b"/other/\xff"].concat());
+        let mut argv = vec![
+            "codex".into(),
+            "exec".into(),
+            "--cd".into(),
+            "/fixture/work".into(),
+            "prompt".into(),
+            override_arg,
+        ];
+        assert!(crate::ended_run_processes::arguments::cwd("codex", &argv).is_err());
+        argv.insert(5, "--".into());
+        assert_eq!(
+            crate::ended_run_processes::arguments::cwd("codex", &argv),
+            Ok(Some(std::path::Path::new("/fixture/work")))
+        );
+    }
 }
 
 /// Pipe identity cannot admit a protected tail under an independently enrolled anchor.

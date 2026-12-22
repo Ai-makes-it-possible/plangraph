@@ -29,9 +29,8 @@ pub(super) fn cwd<'a>(program: &str, argv: &'a [OsString]) -> Result<Option<&'a 
             // beyond the recognized prefix invalidates that prefix as evidence.
             if program == "codex"
                 && args.take_while(|arg| *arg != "--").any(|arg| {
-                    arg.to_str().is_some_and(|arg| {
-                        arg == "--cd" || arg.starts_with("--cd=") || arg.starts_with("-C")
-                    })
+                    let arg = arg.as_encoded_bytes();
+                    arg == b"--cd" || arg.starts_with(b"--cd=") || arg.starts_with(b"-C")
                 })
             {
                 return Err(());

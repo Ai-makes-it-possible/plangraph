@@ -46,7 +46,6 @@ pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
         });
     }
     match with_cleanup(Duration::from_secs(600), |cleanup, report| {
-        report.dry_run = dry_run;
         cleanup.hand_writers(&roots, mode, &sweep_facts::origin_branch_pulls, report);
         if let Err(error) =
             AutomaticDetails::persist(report, cleanup.state, "hand-writer-reap.json")
@@ -81,13 +80,15 @@ impl Cleanup<'_> {
         pulls: &PullReader<'_>,
         report: &mut Report,
     ) {
+        let apply = hand_writer_apply();
+        report.dry_run = !apply;
         let config = crate::cargo_pool::cap_config_file()
             .map(|path| path.with_file_name("protected-projects.json"));
         Pass {
             cleanup: self,
             pulls,
             config: config.as_deref(),
-            apply: hand_writer_apply(),
+            apply,
             allow_local_origins: false,
         }
         .inspect(roots, mode, report);

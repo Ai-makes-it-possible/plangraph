@@ -91,6 +91,7 @@ struct Signals {
     veto_after: Option<usize>,
     reads: Cell<usize>,
     holds_lock: bool,
+    report_only: bool,
 }
 
 impl Backend for Signals {
@@ -124,6 +125,7 @@ impl Backend for Signals {
 
     /// Simulate an acquired or held writer transition lock.
     fn lock_run(&self, _: &str) -> io::Result<()> {
+        assert!(!self.report_only, "report mode acquired a writer lock");
         if self.holds_lock {
             Err(io::Error::other("held"))
         } else {
@@ -133,6 +135,7 @@ impl Backend for Signals {
 
     /// Preserve the exact identity in lieu of a kernel pidfd.
     fn pin(&self, member: Member) -> io::Result<Member> {
+        assert!(!self.report_only, "report mode pinned a process");
         if self.fail_on == Some(member.pid) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
@@ -167,6 +170,7 @@ fn report_and_apply_use_the_same_members() {
         policy.apply = apply_mode;
         let backend = Signals {
             immediate_exit: true,
+            report_only: !apply_mode,
             ..Signals::default()
         };
         let mut events = Vec::new();
@@ -191,9 +195,13 @@ fn report_and_apply_use_the_same_members() {
             .filter(|row| row["outcome"] == outcome)
             .collect();
         assert_eq!(selected.len(), 2, "{events:?}");
-        assert!(selected
-            .iter()
-            .all(|row| row["process"]["run_id"] == "run-fixture"));
+        for (row, pid) in selected.into_iter().zip([30, 31]) {
+            let process = &row["process"];
+            assert_eq!(process["pid"], pid);
+            assert_eq!(process["run_id"], "run-fixture");
+            assert!(process["argv_head"].is_string());
+            assert!(process["age_secs"].is_number());
+        }
     }
 }
 

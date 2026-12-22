@@ -51,9 +51,14 @@ impl Policy {
                 .ok()
                 .filter(|age| *age > 0)
                 .ok_or_else(|| io::Error::other("invalid PG_ENDED_RUN_PROCESS_MIN_AGE_SECS"))?,
-            _ => {
+            Err(env::VarError::NotPresent) => {
                 return Err(io::Error::other(
                     "missing PG_ENDED_RUN_PROCESS_MIN_AGE_SECS",
+                ))
+            }
+            Err(env::VarError::NotUnicode(_)) => {
+                return Err(io::Error::other(
+                    "invalid PG_ENDED_RUN_PROCESS_MIN_AGE_SECS",
                 ))
             }
         };

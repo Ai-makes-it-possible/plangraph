@@ -121,7 +121,7 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
     let listing = disk_hygiene::git(&repo, &["worktree", "list", "--porcelain"]).unwrap();
     assert!(!listing.contains("check-stranded-fast"), "{listing}");
 }
-/// A cargo target slot of 802 bytes: a stale build unit and a newer one that stays.
+/// A Cargo target slot with 23 bytes of metadata and two 400-byte build units.
 pub(super) fn slot(path: &Path) {
     let old = SystemTime::now() - Duration::from_secs(2 * 86_400);
     fs::create_dir_all(path).unwrap();

@@ -62,6 +62,24 @@ pub(crate) fn with_cleanup(
     budget: Duration,
     inspect: impl FnOnce(&Cleanup<'_>, &mut Report),
 ) -> io::Result<Report> {
+    let in_use = |path: &Path, end| {
+        let inventory = disk_runtime::hygiene_references(end)?.require_complete()?;
+        if inventory.cwds.is_empty() {
+            return Err(io::Error::other(
+                "empty process inventory (no working directories)",
+            ));
+        }
+        Ok(inventory.blocks(path))
+    };
+    with_cleanup_using(budget, &in_use, inspect)
+}
+
+/// Read ownership from the site and refresh it at unlink using the caller's process probe.
+fn with_cleanup_using(
+    budget: Duration,
+    in_use: &dyn Fn(&Path, Instant) -> io::Result<bool>,
+    inspect: impl FnOnce(&Cleanup<'_>, &mut Report),
+) -> io::Result<Report> {
     let end = Instant::now() + budget;
     let state = cleanup_policy::site_state()?;
     crate::run::record_io::ensure_private_dir(&state)?;
@@ -87,15 +105,7 @@ pub(crate) fn with_cleanup(
         units: sweep_facts::unit_file_refs(&units, &home)?,
         refresh_guards: Some(&refresh),
         end,
-        in_use: &|path, end| {
-            let inventory = disk_runtime::hygiene_references(end)?.require_complete()?;
-            if inventory.cwds.is_empty() {
-                return Err(io::Error::other(
-                    "empty process inventory (no working directories)",
-                ));
-            }
-            Ok(inventory.blocks(path))
-        },
+        in_use,
     };
     let mut report = Report::default();
     inspect(&cleanup, &mut report);

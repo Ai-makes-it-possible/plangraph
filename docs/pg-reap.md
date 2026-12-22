@@ -202,7 +202,8 @@ command and stops the approval report for that timer run. The pass uses GitHub
 authentication for each clone's origin and the existing privileged process
 reader where needed.
 
-The scheduled reaper and host-sync cache pass start in report-only mode.
+Hand-writer cleanup starts in report-only mode for both the scheduled reaper
+and the host-sync cache pass.
 Inspect `kept_counts` and `top_by_size` in the journal after the first pass on
 each host. The journal lists up to ten of the largest eligible paths by
 estimated reclaimable bytes and samples up to ten outcomes per action mode,
@@ -210,10 +211,12 @@ so mixed host-sync passes show both proposals and removals. The complete
 list, including nested paths, is replaced atomically in the private
 `hand-writer-reap.json` file under the spawner state directory.
 Host-sync writes its separate complete cache report to `host-sync-reap.json`
-in the same directory.
+in the same directory. The journal's `report_only` and the receipt's
+`dry_run` describe the hand-writer gate. Host-sync can still remove
+verified terminal-run caches and report the bytes they freed.
 Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
-deletion on that host. Report-only mode leaves the proposed paths in place
-and reports zero freed bytes.
+deletion on that host. Report-only mode leaves the proposed hand-writer paths
+in place.
 
 A feature branch requires a merged or closed PR without an open PR. A branch
 that matches the default branch advertised by its hosted origin can pass

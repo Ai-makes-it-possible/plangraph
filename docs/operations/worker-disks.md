@@ -191,6 +191,8 @@ is logged and the service continues with filesystem hygiene.
 An ended local run requires a terminal record, departed writer identities and
 a verified process group. Live or resumable records, checkout ownership
 conflicts, interactive sessions and active watchers protect their groups.
+A session cgroup or an unverified supervising service can protect a process
+even when it has no controlling terminal and the run record is terminal.
 Apply holds the writer-supervisor lock and any existing writer-control lock
 through the final readback and sends signals through Linux pidfds. An unavailable
 supervisor lock defers the run. TERM gets a shared five-second grace period.
