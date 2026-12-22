@@ -541,3 +541,17 @@ report `owner_hold` after the timer is inactive and disabled. To restore
 scheduled shadow decisions, remove the drop-in and reload the user manager.
 If the hold is present, scheduled ticks resume after the owner lifts it and
 host sync enables and starts the timer.
+
+## Writer PostgreSQL test fixture
+
+The worker-only `plangraph-writer-test-postgres.service` owns the scratch
+cluster under the writer's Plangraph state directory. The site package
+provisioner supplies PostgreSQL 16. Run
+`plangraph host-sync --install-env writer-test-postgres` from the Plangraph
+checkout as the writer account before installing the release. The installer
+preserves a healthy cluster and writes its assignment mode 0600 after a
+successful bootstrap probe. Its Unix socket is private to the writer.
+
+Release activation enables the unit and starts the foreground postmaster.
+After restart, publish fresh writer readiness and execute the scoped Keeper
+selector. See [writer fixture readiness](../../docs/host-tools.md#writer-postgresql-test-readiness).

@@ -33,6 +33,13 @@ impl DerefMut for KeeperCommand {
 
 /// Prepare the Python fixture command, or skip when local test dependencies are absent.
 pub fn command() -> Option<KeeperCommand> {
+    let mut runtime = runtime()?;
+    runtime.arg("-c");
+    Some(runtime)
+}
+
+/// Share the authorized disposable database and validated runtime with native service fixtures.
+pub fn runtime() -> Option<KeeperCommand> {
     let authorized = test_postgres::authorized_dsn();
     let mut python = crate::test_python::command();
     let setting = |name| {
@@ -103,7 +110,6 @@ pub fn command() -> Option<KeeperCommand> {
         "Keeper test database preflight failed"
     );
     database(&mut python, dsn);
-    python.arg("-c");
     Some(KeeperCommand {
         python,
         _fixture: fixture,

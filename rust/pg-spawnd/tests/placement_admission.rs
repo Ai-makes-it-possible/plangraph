@@ -155,6 +155,7 @@ fn health_report_replays_frozen_package_placement_pressure() {
             errors: vec![],
             profile_drift: vec![],
             sandbox_status: SandboxStatus::from_probe(Ok(())),
+            postgres_test_fixture: None,
         }),
         sample: Some(Sample {
             host: "worker".into(),

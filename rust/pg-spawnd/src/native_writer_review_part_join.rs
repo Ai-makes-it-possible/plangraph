@@ -11,6 +11,13 @@ pub(crate) fn verdict(
     head: &str,
     writers: &[String],
 ) -> Result<Value, String> {
+    let mut hydrated = group.clone();
+    if let Some(rows) = hydrated["seats"].as_array_mut() {
+        for seat in rows {
+            crate::result_owner::hydrate_join(state, seat);
+        }
+    }
+    let group = &hydrated;
     let joined = validate_review_join(group, head, writers)?;
     let mut seats = Vec::new();
     let mut seen = BTreeSet::new();
@@ -22,9 +29,9 @@ pub(crate) fn verdict(
         }
         let paths: Vec<String> = serde_json::from_value(record["review_group"]["paths"].clone())
             .map_err(|_| "split seat paths are invalid")?;
-        let mut seat = super::review::scoped_review_record_verdict(
-            state,
+        let mut seat = super::review::scoped_review_answer_verdict(
             record,
+            crate::review_artifacts::with_sandbox_test_status(record, answer),
             record["head_sha"]
                 .as_str()
                 .ok_or("split seat head missing")?,
