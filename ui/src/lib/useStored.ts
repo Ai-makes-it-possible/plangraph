@@ -18,36 +18,6 @@ function write(key: string, value: string): boolean {
   }
 }
 
-/** Whether the browser takes what is stored under `key`, asked by writing back what is there. */
-function keeps(key: string): boolean {
-  if (unsaved.has(key)) return false
-  try {
-    localStorage.setItem(key, localStorage.getItem(key) ?? "[]")
-    return true
-  } catch {
-    return false
-  }
-}
-
-function read(key: string): string[] {
-  try {
-    const value: unknown = JSON.parse(stored(key) ?? "[]")
-    return Array.isArray(value) ? value.filter((v) => typeof v === "string") : []
-  } catch {
-    return []
-  }
-}
-
-export function useStoredList(key: string) {
-  const [list, setList] = useState(() => read(key))
-  const [kept, setKept] = useState(() => keeps(key))
-  const save = (next: string[]) => {
-    setList(next)
-    setKept(write(key, JSON.stringify(next)))
-  }
-  return [list, save, kept] as const
-}
-
 export function useStoredFlag(key: string) {
   const [on, setOn] = useState(() => {
     try {

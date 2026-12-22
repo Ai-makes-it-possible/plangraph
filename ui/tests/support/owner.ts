@@ -1,0 +1,109 @@
+/** A stub of the four paths below /next/api as docs/specs/PG-ANSWER-UI.md describes them. */
+import type { Page, Route } from "@playwright/test"
+
+export const LOGIN = "alex"
+export const AT = "2030-01-02T10:00:00Z"
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const FIELDS: Record<string, string[]> = {
+  answer: ["key", "options", "replaces", "request_id", "text"],
+  order: ["order", "replaces", "request_id"],
+  undo: ["replaces", "request_id"],
+}
+
+export interface StoredAnswer {
+  options: string[]
+  text: string
+  login: string
+  at: string
+  seq: number
+  to: string
+  delivery: "confirmed" | "unconfirmed"
+  item_changed: boolean
+}
+
+export class Stub {
+  canWrite = true
+  login = LOGIN
+  order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: [], login: null, at: null, seq: 0 }
+  answers: Record<string, StoredAnswer> = {}
+  /** Every write as it arrived. */
+  posts: { path: string; text: string; body: Record<string, unknown> }[] = []
+  reads = 0
+  /** Writes that did not have the form of the spec; a test expects none. */
+  wrong: string[] = []
+  /** What happens to the next writes: refused by the keeper, stored with the reply lost, or nothing stored and the reply lost. */
+  fail: ("refuse" | "lost" | "unsent")[] = []
+  /** Replies to writes wait for this. */
+  gate: Promise<void> | null = null
+  /** A status that every request gets instead. */
+  down: number | null = null
+  private seq = 100
+  private previous: string[] | null = null
+  private rows = new Map<string, { text: string; reply: object }>()
+
+  async attach(page: Page) {
+    await page.route("**/next/api/**", (route) => this.handle(route))
+  }
+
+  /** Writes of another browser of the owner. */
+  saveElsewhere(order: string[]) {
+    this.previous = this.order.order
+    this.order = { order, login: this.login, at: AT, seq: ++this.seq }
+    return this.order.seq
+  }
+  answerElsewhere(key: string, options: string[], text = "", over: Partial<StoredAnswer> = {}) {
+    const answer = { options, text, login: this.login, at: AT, seq: ++this.seq, to: "desk", delivery: "unconfirmed" as const, item_changed: false, ...over }
+    this.answers[key] = answer
+    return answer
+  }
+
+  private async handle(route: Route) {
+    const request = route.request()
+    const path = new URL(request.url()).pathname.replace("/next/api/", "")
+    const reply = (status: number, body: object) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
+    if (this.down !== null) return route.fulfill({ status: this.down, body: "" })
+    if (path === "state" && request.method() === "GET") {
+      this.reads++
+      return reply(200, { can_write: this.canWrite, login: this.login, answers: this.answers, order: this.order, can_undo: this.previous !== null })
+    }
+    if (request.method() !== "POST" || !FIELDS[path]) return reply(404, {})
+    const text = request.postData() ?? ""
+    const body = JSON.parse(text) as Record<string, unknown>
+    this.posts.push({ path, text, body })
+    const type = (await request.allHeaders())["content-type"]
+    if (type !== "application/json" || String(Object.keys(body).sort()) !== String(FIELDS[path]) || !UUID.test(String(body.request_id))) {
+      this.wrong.push(`${path} ${type} ${text}`)
+      return reply(400, { saved: false, reason: "not the form of the spec" })
+    }
+    await this.gate
+    if (!this.canWrite) return reply(403, { saved: false, reason: "not allowed" })
+    const [status, result] = this.write(path, text, body)
+    return reply(status, result)
+  }
+
+  private write(path: string, text: string, body: Record<string, unknown>): [number, object] {
+    const id = `${path} ${body.request_id}`
+    const stored = this.rows.get(id)
+    if (stored) return stored.text === text ? [200, stored.reply] : [409, { saved: false, reason: "request_id was used for something else" }]
+    const key = String(body.key)
+    const current = path === "answer" ? (this.answers[key] ?? { seq: 0 }) : this.order
+    if (body.replaces !== current.seq) return [409, { saved: false, reason: "replaced meanwhile", value: current }]
+    const failure = this.fail.shift()
+    if (failure === "refuse") return [502, { saved: false, reason: "the keeper refused" }]
+    if (failure === "unsent") return [504, { saved: false, unknown: true }]
+    let value: object
+    let to = "owner-log"
+    if (path === "answer") {
+      const answer = this.answerElsewhere(key, body.options as string[], String(body.text))
+      value = { options: answer.options, text: answer.text }
+      to = answer.to
+    } else {
+      const next = path === "order" ? (body.order as string[]) : (this.previous ?? [])
+      this.saveElsewhere(next)
+      value = { order: next }
+    }
+    const result = { saved: true, value, login: this.login, at: AT, seq: this.seq, to, delivery: "unconfirmed" }
+    this.rows.set(id, { text, reply: result })
+    return failure === "lost" ? [504, { saved: false, unknown: true }] : [200, result]
+  }
+}
