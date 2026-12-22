@@ -62,8 +62,10 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
             .filter(|value| !value.is_empty())
     });
     let root = cwd.unwrap_or_else(|| PathBuf::from("."));
-    let report = match changelog_docs::check(&root, &base, &head, today.as_deref()) {
-        Ok(report) => report,
+    let checked = changelog_docs::check(&root, &base, &head, today.as_deref())
+        .and_then(|report| Ok((report, capability_registry::check(&root, &head)?)));
+    let (report, registry) = match checked {
+        Ok(checked) => checked,
         Err(error) if error.starts_with("the cwd is not in a git checkout") => {
             eprintln!("check-changelog-docs: {error}");
             return Ok(1);
@@ -74,7 +76,6 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
             return Ok(i32::from(!warn));
         }
     };
-    let registry = capability_registry::check(&root, &base, &head)?;
     for note in &registry.notes {
         println!("note: {note}");
     }

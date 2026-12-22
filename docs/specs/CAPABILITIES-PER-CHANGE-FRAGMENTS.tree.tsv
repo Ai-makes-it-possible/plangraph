@@ -1,6 +1,19 @@
-path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/capabilities.rs	write	260	existing gate registry reader and diagnostics	changed
-rust/plangraph-cli/tests/capabilities.rs	write	260	existing gate CLI fixtures	changed
-AGENTS.md	write	15	fragment authoring rule	changed
-capabilities.toml	write	240	one-time canonical base declaration migration	changed
-changelog.d/CAPABILITIES-PER-CHANGE-FRAGMENTS.md	write	10	release fragment	new
+path	disposition	required	row IDs	label
+rust/pg-policy/src/capability_registry.rs	write	yes	E1 E2	the one loader and the committed-tree check
+rust/pg-policy/src/changelog_docs.rs	write	yes	E2	gate call and warn-only handling
+rust/pg-policy/src/lib.rs	write	yes	E1	module export
+rust/pg-policy/Cargo.toml	write	yes	E1	TOML parser dependency
+rust/Cargo.lock	write	yes	E1	lock entry of that dependency
+rust/worker-core/src/changelog_docs.rs	write	yes	E2	cleaned Git call shared with the changelog check
+rust/pg-policy/tests/capability_registry.rs	write	yes	E1 E2	loader and gate tests
+capabilities.toml	write	yes	I1	old single file, deleted
+capabilities.d/	write	yes	I1	one fragment per table owner
+AGENTS.md	write	yes	B3	authoring rule
+skills/attended-implementer/SKILL.md	write	yes	B3	names the new place
+skills/coding-principles/SKILL.md	write	yes	B3	names the new place
+docs/ci-gate.md	write	yes	B1 B3 B5	capability registry section
+docs/SPAWNER.md	write	yes	B7	shared Git call of the changelog gate
+docs-map.d/	write	yes	B1	source to documentation mappings
+changelog.d/CAPABILITIES-PER-CHANGE-FRAGMENTS.md	write	yes	B1	release fragment
+rust/worker-core/src/workspace_resolver.rs	read	yes	B7	git_command removes inherited Git variables
+rust/worker-core/src/run/record.rs	read	yes	B5	valid_item_key is the item name rule

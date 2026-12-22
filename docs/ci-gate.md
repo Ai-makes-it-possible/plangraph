@@ -237,19 +237,34 @@ documentation = "docs/ci-gate.md#changelog-and-documentation-policy"
 The tables live in `capabilities.d/`, one `<ITEM>.toml` fragment per table owner,
 named after the keeper item that added them. A change adds its own fragment, or
 edits the fragment that already holds the table, so parallel pull requests add
-separate files. `pg_policy::capability_registry::load` is the one loader: it
-merges the fragments in path order and refuses a table or key declared twice
-(naming both files), anything in the directory that is not a direct `.toml` file,
-and unreadable TOML. `pg-policy --check-changelog-docs` loads the registry of the
-committed head, so every run of that policy checks it.
+separate files. `<ITEM>` follows the keeper item key rule without a colon and does
+not start with a dot. `[mcp_tools]`, the one table without a command of its own,
+lives only in `capabilities.d/B9A-CAPABILITY-GATE-AND-DECISIVE-DUPLICATES.toml`.
+
+`pg_policy::capability_registry::load` is the one loader: it merges the fragments
+in path order and refuses a table or key declared twice (naming both files), any
+other file name in the directory, and unreadable TOML. `pg-policy
+--check-changelog-docs` loads the registry of the committed head, so every run of
+that policy checks it. It reads regular UTF-8 files only and refuses links and
+submodules, and it runs Git from the top of the tree without inherited `GIT_*`
+variables or replacement objects, as the changelog check does. `--warn-only` prints
+a refusal and passes.
 
 `capabilities.toml` is the old single file. A branch that started before the
 fragments may still bring it: the gate accepts the tables that no fragment
-declares and prints the fragment to move them to, named from the `Plan-Item`
-trailer of the commits that touched the file. A table that a fragment already
-declares is refused. When merging `main` reports the file as deleted by `main`
-and modified by the branch, move the branch's added or changed tables into
-fragments and `git rm capabilities.toml`.
+declares and prints, for each, the fragment to move it to, named from the
+`Plan-Item` or `Plan-Item-Part` trailer of the commit that last wrote the table's
+header line; when that commit names no item or several, the line names the commit
+and its items. A table that a fragment already declares is refused, and the message
+says whether the two copies differ.
+
+When a merge of `main` reports the file as deleted on one side and modified on the
+other, keep the modified file, commit the merge, run the check and follow its
+lines: move each named table, carry each differing edit into the named fragment,
+then `git rm capabilities.toml`. The check cannot see a table that the modifying
+side removed or renamed: find those with
+`git diff <merge-base> <that side> -- capabilities.toml` and remove them from
+their fragments.
 
 ### Preflight compiler admission
 

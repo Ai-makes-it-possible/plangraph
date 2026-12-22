@@ -1,23 +1,40 @@
 {
   "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
   "cards": {
     "CAPABILITIES-PER-CHANGE-FRAGMENTS": {
-      "outcome": "Load the base capability declarations and per-item fragments as one collision-checked registry.",
+      "outcome": "Keep capability declarations in one fragment per table owner, read by one loader that refuses a second declaration.",
       "read_set": [
-        "capabilities.toml",
-        "AGENTS.md"
+        "rust/worker-core/src/workspace_resolver.rs",
+        "rust/worker-core/src/run/record.rs"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/capabilities.rs",
-        "rust/plangraph-cli/tests/capabilities.rs",
-        "AGENTS.md",
+        "rust/pg-policy/src/capability_registry.rs",
+        "rust/pg-policy/src/changelog_docs.rs",
+        "rust/pg-policy/src/lib.rs",
+        "rust/pg-policy/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/worker-core/src/changelog_docs.rs",
+        "rust/pg-policy/tests/capability_registry.rs",
         "capabilities.toml",
+        "capabilities.d/",
+        "AGENTS.md",
+        "skills/attended-implementer/SKILL.md",
+        "skills/coding-principles/SKILL.md",
+        "docs/ci-gate.md",
+        "docs/SPAWNER.md",
+        "docs-map.d/",
         "changelog.d/CAPABILITIES-PER-CHANGE-FRAGMENTS.md"
       ],
       "exports": [
-        "plangraph capabilities check",
         "capabilities.d/<ITEM>.toml",
-        "capabilities.rs Map schema"
+        "pg_policy::capability_registry::load",
+        "pg-policy --check-changelog-docs"
       ],
       "forbid_paths": [
         "tools/new_code_allowlist.txt"
@@ -25,7 +42,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test capabilities",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test capability_registry",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

@@ -49,6 +49,11 @@ impl std::fmt::Display for MissingDocs {
 
 /// Read an informational Git command without honoring replacement objects.
 pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    git_bytes(root, args).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// The bytes of one Git command, run without inherited `GIT_*` controls or replacement objects.
+pub fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = git_command(root)
         .arg("--no-replace-objects")
         .args(args)
@@ -61,7 +66,7 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(output.stdout)
 }
 
 /// List changed paths without inferring renames or quoting file names.
