@@ -8,7 +8,7 @@ export function duration(seconds: number): string {
 }
 
 /** How far two clocks may differ. */
-const SKEW_S = 120
+export const SKEW_S = 120
 
 /** The moment a stamp names, or NaN; a clock time without an offset is read as UTC. */
 export function instant(stamp: string | null): number {

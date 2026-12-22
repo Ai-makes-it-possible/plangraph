@@ -7,7 +7,6 @@ import type { Owner } from "@/data/useOwner"
 import { day, plural } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import type { ItemIndex } from "@/model/details"
-import { decisionParts } from "@/model/decisionParts"
 import { jumpTo } from "@/model/jump"
 import { projectOf, type Question } from "@/model/questions"
 import { AnswerForm } from "./AnswerForm"
@@ -38,7 +37,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
     if (changed) heading.current?.parentElement?.scrollIntoView()
   }, [changed])
   // Text of its own that the description had before the change and no longer has.
-  const removed = !parts.body && decisionParts(changed?.before ?? "").body !== ""
+  const removed = !parts.body && !!changed?.hadText
   return (
     <article data-testid="question-view" className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-3 py-4 sm:px-6 sm:py-8">
       <a href={hrefOf({ page: "questions", key: null })} className={`${LINK} flex min-h-10 items-center gap-1.5 self-start text-sm text-muted-foreground hover:underline`}>
@@ -87,7 +86,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
       <References question={question} index={index} plan={plan} groups={groups} />
 
       {(parts.body || removed) && (
-        <details open={typeof changed?.before === "string"}>
+        <details open={!!changed?.differed}>
           <summary className={`${LINK} min-h-10 cursor-pointer py-2.5 text-sm font-semibold`}>Full description</summary>
           <p className="mt-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{parts.body || "The description was removed."}</p>
         </details>
