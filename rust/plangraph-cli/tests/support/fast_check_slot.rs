@@ -13,6 +13,9 @@ use std::{
     process::{Command, Output},
 };
 
+#[path = "fast_check_gate_fixture.rs"]
+mod gate_fixture;
+
 pub const PACKAGES: [&str; 4] = ["pg-jail", "reuse-leaf", "reuse-user", "reuse-control"];
 const LEAF_SOURCE: &str = "rust/reuse-leaf/src/lib.rs";
 const TOOLCHAIN: &str = include_str!("../../../../rust-toolchain.toml");
@@ -20,7 +23,6 @@ const STUBS: &[&str] = &[
     "tools/check_file_size.py",
     "tools/check_new_code_lang.py",
     "tools/check_changelog_docs.py",
-    "tools/ci_commit_gate.py",
 ];
 
 pub struct Fixture {
@@ -220,6 +222,7 @@ fn independent_control_ran() {
     for path in STUBS {
         write(&root.join(path), "");
     }
+    gate_fixture::install(root);
     let probe = format!(
         r#"
 import json
@@ -259,7 +262,16 @@ fn leaf(root: &Path, value: u8) {
 
 fn commit(root: &Path, message: &str) -> String {
     git(root, &["add", "-A"]);
-    git(root, &["commit", "-qm", message]);
+    git(
+        root,
+        &[
+            "commit",
+            "-qm",
+            message,
+            "-m",
+            "Writer: fixture fast-check-slot",
+        ],
+    );
     git(root, &["rev-parse", "HEAD"])
 }
 

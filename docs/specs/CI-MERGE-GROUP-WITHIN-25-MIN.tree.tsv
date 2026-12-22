@@ -35,3 +35,11 @@ docs/ci-gate.md	write	0	Replace queue policy and critical-path text without grow
 docs/TESTING.md	write	0	Replace obsolete full queue instructions with scoped replay and weighted shards without growth	changed
 docs/operations/ci-runners.md	write	28	Host plan, install and check, separate persistent enrollment, per-runner canaries, shared pool label and hosted fallback	changed
 changelog.d/CI-MERGE-GROUP-WITHIN-25-MIN.md	write	5	Operator-visible queue CI change	new
+rust/worker-core/src/ci_docs_only.rs	write	20	Share the docs-only verdict and declare embedded policy inputs	changed
+rust/plangraph-cli/src/ci_select/inputs.rs	write	30	Route embedded policy inputs to all affected Rust owners	changed
+rust/plangraph-cli/src/fast_check_packages.rs	write	20	Account for shared Rust policy inputs	changed
+rust/plangraph-cli/src/fast_check_gate.rs	write	35	Run skill-link validation for all docs-only heads	changed
+rust/plangraph-cli/tests/ci_workflow_rules/spec_only.rs	write	75	Replay changelog-only and spec-only PR and merge-group guards	changed
+rust/pg-hook/tests/status_files.rs	write	35	Pin the shared always-on inventory and resolved range expressions	changed
+docs/rust-hooks.md	write	10	Describe regular PR and docs-only guard routing	changed
+docs/landing-train.md	write	10	Describe affected ownership for shared policy inputs	changed
