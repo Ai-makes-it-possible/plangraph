@@ -41,7 +41,7 @@ Collect these and ask for them in two blocks, never one by one. Do everything el
 | 4 | SSH from the controller | controller runs `ssh -o BatchMode=yes <route> true` | windows W6 | exit 0 | key in the wrong file |
 | 5 | Packages and toolchains | versions print | linux L1, L2 | `rustc 1.100.0`, node 22, protoc 29.3 | retry after the apt lock |
 | 6 | Agent CLIs | four `--version` calls | linux L3 | versions | `agy` is a hand step |
-| 7 | Repositories and folders | `git -C ~/code/plangraph log -1` | linux L4 | head subject | private repos need `gh auth login` |
+| 7 | Repositories and folders | `git -C ~/code/plangraph log -1` | linux L4 | head subject | sign in to GitHub first (block B) |
 | 8 | Binaries and Python | `plangraph --version` | linux L5, L6 | version, `python ok` | fewer Cargo jobs |
 | 9 | Tokens and configuration | `plangraph keeper --as host-<id> whoami` | linux L7, register R1 to R4 | `role reader` | router mints again under a new name |
 | 10 | Release, units, hooks | `host-sync --check-release` | linux L8, L9 | exit 0, timers listed | read the receipt: it names missing inputs |

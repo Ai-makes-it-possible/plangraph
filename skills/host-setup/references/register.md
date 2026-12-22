@@ -115,7 +115,7 @@ On the new host:
 
 ```sh
 cd ~/code/plangraph
-pg-host-readiness --project "$PWD" --registry ~/.config/plangraph/hosts.json --state ~/.local/state/plangraph
+pg-host-readiness --project . --registry ~/.config/plangraph/hosts.json --state ~/.local/state/plangraph
 ```
 
 `READY` passes; `MISSING <reason>` names the fix (login, trust, sandbox, disk). If

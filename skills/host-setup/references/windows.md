@@ -99,7 +99,7 @@ The fleet reaches a WSL host through Windows SSH and `wsl.exe` (`ssh_target` plu
 in the registry). The SSH account must be the Windows user that owns the distribution.
 
 ```powershell
-Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+Get-WindowsCapability -Online -Name OpenSSH.Server* | Add-WindowsCapability -Online
 Set-Service sshd -StartupType Automatic
 Start-Service sshd
 $key = "<controller-public-key>"
@@ -117,7 +117,7 @@ Restart-Service sshd
 Limit the firewall rule to the tailnet (admin, operator's OK: firewall change):
 
 ```powershell
-Set-NetFirewallRule -Name OpenSSH-Server-In-TCP -RemoteAddress 100.64.0.0/10
+Set-NetFirewallRule -Name OpenSSH-Server-In-TCP -InterfaceAlias "Tailscale"
 ```
 
 Proof, from the controller: `ssh -o BatchMode=yes <fleet-user>@<address> "wsl -d Ubuntu-24.04 -- id -un"`.
