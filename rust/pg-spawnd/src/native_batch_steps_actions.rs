@@ -578,8 +578,16 @@ impl StepActions for Actions {
             Err(reason) => return Err(reason),
         };
         let repository =
-            self.host
-                .publish_batch(head, &self.services.repo, authorization, saved, sink)?;
+            match self
+                .host
+                .publish_batch(head, &self.services.repo, authorization, saved, sink)
+            {
+                Ok(repository) => repository,
+                Err(reason) if reason.starts_with(super::protected_publication::POLICY_REFUSED) => {
+                    return Ok(Err(reason));
+                }
+                Err(reason) => return Err(reason),
+            };
         let pr = self.shell.publication_pr(head, &repository, None)?;
         Ok(Ok(Push { pr }))
     }
@@ -629,3 +637,7 @@ mod publication_tests;
 #[cfg(test)]
 #[path = "native_batch_steps_actions_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "head_gate_batch_push_tests.rs"]
+mod protected_publication_tests;

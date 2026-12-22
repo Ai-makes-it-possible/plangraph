@@ -10,7 +10,11 @@ use std::{
 };
 
 /// Read the settings and manifest from the same Git revision and resolve their install paths.
-fn required(repo: &Path, head: &str, home: &Path) -> io::Result<BTreeMap<PathBuf, plan::Binary>> {
+pub(super) fn required(
+    repo: &Path,
+    head: &str,
+    home: &Path,
+) -> io::Result<BTreeMap<PathBuf, plan::Binary>> {
     if git(repo, &["ls-tree", "--name-only", head, "--", SETTINGS_PATH])?.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -91,24 +95,18 @@ pub(super) fn install(
         ));
     }
     let cargo = cargo_path(home, env::var_os("PATH").as_deref());
-    let staging = tempfile::tempdir()?;
-    let source = staging.path().join("candidate");
-    let source_arg = source
-        .to_str()
-        .ok_or_else(|| io::Error::other("candidate path is not UTF-8"))?;
-    git(&repo, &["worktree", "add", "--detach", source_arg, head])?;
-    let result = build::with_artifacts(
-        &repo,
-        &source,
-        &cargo,
-        &plan::build_args(&binaries),
-        |artifacts| {
-            build::verify_artifacts(artifacts, &binaries)?;
-            publish(&hooks, artifacts, None, before_publish)
-        },
-    );
-    let cleanup = git(&repo, &["worktree", "remove", "--force", source_arg]);
-    result.and(cleanup.map(|_| ()))
+    build::with_source_at(&repo, head, |source| {
+        build::with_artifacts(
+            &repo,
+            source,
+            &cargo,
+            &plan::build_args(&binaries),
+            |artifacts| {
+                build::verify_artifacts(artifacts, &binaries)?;
+                publish(&hooks, artifacts, None, before_publish)
+            },
+        )
+    })
 }
 
 /// Snapshot every destination and check producer digests before replacing executable bytes.

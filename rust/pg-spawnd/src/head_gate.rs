@@ -1,5 +1,6 @@
 //! Shared seconds-fast validation of an exact, completed writer head.
-use pg_worker_core::fast_check_stamp::Check;
+use pg_worker_core::writer_publish::{policy_lease, CheckRunner, Policy};
+pub use pg_worker_core::writer_publish::{Checks, Lease};
 use serde_json::{json, Value};
 use std::{
     io::Write,
@@ -7,8 +8,6 @@ use std::{
     process::Command,
 };
 
-#[path = "head_gate_policy.rs"]
-mod policy_binary;
 #[path = "head_gate_remote.rs"]
 mod remote;
 use remote::remote_ancestor;
@@ -22,8 +21,9 @@ pub struct Gate<'a> {
     pub words: Option<&'a Path>,
 }
 
-pub type Checks = (String, Vec<Check>);
-pub type Lease = Option<Box<dyn std::any::Any>>;
+#[cfg(all(test, unix))]
+#[path = "head_gate_runner_tests.rs"]
+mod runner_tests;
 
 #[cfg(test)]
 #[test]
@@ -66,8 +66,7 @@ fn batch_fix_head_gate_refuses_removed_tracked_script() {
 
 /// Return the configured private vocabulary on hosts that have one.
 pub fn scrub_words() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .map(|home| Path::new(&home).join(".config/plangraph/scrub-words.txt"))
+    pg_worker_core::writer_publish::default_scrub_words(std::env::home_dir().as_deref())
         .filter(|path| path.is_file())
 }
 
@@ -92,25 +91,8 @@ pub fn run(gate: &Gate<'_>) -> Result<Checks, String> {
     run_with(
         gate,
         |program| Command::new(program),
-        |command| policy_lease(gate, command),
+        |command| policy_lease(gate.cwd, command),
     )
-}
-
-/// Keep the shared policy build target leased for the lifetime of the policy subprocess.
-fn policy_lease(gate: &Gate<'_>, command: &mut Command) -> Result<Lease, String> {
-    #[cfg(target_os = "linux")]
-    if gate.cwd.join("rust/pg-policy/Cargo.toml").is_file() {
-        use pg_worker_core::{cargo_build_target, cargo_cache};
-        let build = cargo_build_target::resolve(None).map_err(|e| e.to_string())?;
-        command
-            .env("CARGO_TARGET_DIR", &build.primary)
-            .env("CARGO_BUILD_BUILD_DIR", &build.primary);
-        return cargo_cache::build_writer_lease(&build, &build.primary)
-            .map(|lease| Some(Box::new(lease) as Box<dyn std::any::Any>))
-            .map_err(|e| e.to_string());
-    }
-    let _ = (gate, command);
-    Ok(None)
 }
 
 /// Validate the same gate set using the native writer's pinned command environment and lease.
@@ -209,11 +191,7 @@ pub fn run_with_commit_floor(
     };
     let base_gates = tracked(gate.base)?;
     let head_gates = tracked(gate.head)?;
-    let mut log = String::new();
-    let mut ran = Vec::new();
-    let mut staged_policy = None;
-    let mut policy_lease = None;
-    let mut policy_env = Vec::new();
+    let mut runner = CheckRunner::new(gate.cwd);
     for ((name, args), relative) in gates.into_iter().zip(gate_paths) {
         let path = gate.cwd.join(&relative);
         let at_head = head_gates.lines().any(|gate| gate == relative);
@@ -257,64 +235,24 @@ pub fn run_with_commit_floor(
                 .env("CLASS_SEARCH_BASE", commit_base)
                 .env("NEWCODE_BASE", gate.base);
         }
-        let started = std::time::Instant::now();
-        if (language || docs)
-            && staged_policy.is_none()
-            && gate.cwd.join(policy_binary::MANIFEST).is_file()
-        {
-            policy_lease = prepare_policy(&mut child)?;
-            policy_env = child
-                .get_envs()
-                .map(|(name, value)| (name.to_owned(), value.map(std::ffi::OsStr::to_owned)))
-                .collect();
-            let mut cargo = command("cargo");
-            for (key, value) in child.get_envs() {
-                match value {
-                    Some(value) => cargo.env(key, value),
-                    None => cargo.env_remove(key),
-                };
-            }
-            staged_policy = Some(
-                policy_binary::build(&mut cargo, gate.cwd).map_err(|e| format!("{name}: {e}"))?,
-            );
-        }
-        if let Some(policy) = staged_policy.as_ref().filter(|_| language || docs) {
-            for (key, value) in &policy_env {
-                match value {
-                    Some(value) => child.env(key, value),
-                    None => child.env_remove(key),
-                };
-            }
-            child.env("PG_POLICY_BIN", policy.as_os_str());
-        }
-        let output = child.output().map_err(|e| format!("{name}: {e}"))?;
-        if language {
-            drop(policy_lease.take());
-        }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if !output.status.success() {
-            return Err(format!(
-                "{name}: command failed ({}):\nstdout: {}\nstderr: {}",
-                output.status,
-                stdout.trim(),
-                stderr.trim()
-            ));
-        }
-        log.push_str(&format!(
-            "== {name} ({})\n{stdout}{stderr}\n",
-            output.status
-        ));
-        ran.push(Check {
-            label: name.trim_end_matches(".py").replace('_', "-"),
-            rc: 0,
-            seconds: started.elapsed().as_secs_f64(),
-        });
+        let policy = match name {
+            "check_changelog_docs.py" => Policy::Docs,
+            "check_new_code_lang.py" => Policy::NewCode,
+            _ => Policy::None,
+        };
+        runner.run_step(
+            name,
+            &mut child,
+            policy,
+            || command("cargo"),
+            &prepare_policy,
+            None,
+        )?;
     }
     if git(gate.cwd, &["rev-parse", "HEAD"])? != gate.head {
         return Err("HEAD changed during head gate".into());
     }
-    Ok((log, ran))
+    Ok(runner.finish())
 }
 
 /// Bind all writer-owned commits to admitted keys, excluding upstream refresh imports.

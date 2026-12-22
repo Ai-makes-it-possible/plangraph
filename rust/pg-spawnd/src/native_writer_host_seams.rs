@@ -13,11 +13,31 @@ thread_local! {
     static DISK_LOCK_RECORD: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
 }
 
-pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) {
-    TURN.with(|slot| *slot.borrow_mut() = turn);
-    REVIEW.with(|slot| *slot.borrow_mut() = review);
-    DISK.with(|slot| *slot.borrow_mut() = None);
-    DISK_LOCK_RECORD.with(|slot| *slot.borrow_mut() = None);
+/// Restore the caller's fixture ports when a stand-in scope ends.
+pub(crate) struct StandIns {
+    turn: Option<Vec<String>>,
+    review: Option<Vec<String>>,
+    disk: Option<DiskSamples>,
+    disk_lock_record: Option<std::path::PathBuf>,
+}
+
+impl Drop for StandIns {
+    fn drop(&mut self) {
+        TURN.with(|slot| slot.replace(self.turn.take()));
+        REVIEW.with(|slot| slot.replace(self.review.take()));
+        DISK.with(|slot| slot.replace(self.disk.take()));
+        DISK_LOCK_RECORD.with(|slot| slot.replace(self.disk_lock_record.take()));
+    }
+}
+
+/// Install thread-local ports for the lifetime of the returned fixture guard.
+pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) -> StandIns {
+    StandIns {
+        turn: TURN.with(|slot| slot.replace(turn)),
+        review: REVIEW.with(|slot| slot.replace(review)),
+        disk: DISK.with(|slot| slot.replace(None)),
+        disk_lock_record: DISK_LOCK_RECORD.with(|slot| slot.replace(None)),
+    }
 }
 
 pub(super) fn turn() -> Option<Vec<String>> {

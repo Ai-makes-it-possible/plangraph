@@ -289,6 +289,7 @@ impl Host {
         if let Some(other) = &self.merge_other {
             self.prepare_merge_clone(&admission, base, other)?;
             self.prepare_reviews_directory()?;
+            self.install_writer_hooks()?;
         } else {
             self.create_checkout_with(&admission, base)?;
         }
@@ -332,7 +333,7 @@ impl Host {
             .map_err(|error| error.to_string())?;
         }
         self.prepare_reviews_directory()?;
-        Ok(())
+        self.install_writer_hooks()
     }
 }
 

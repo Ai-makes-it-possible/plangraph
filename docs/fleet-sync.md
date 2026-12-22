@@ -201,6 +201,12 @@ a host with a good receipt, the first failed health cycle records a pending
 marker for the release head. A second failed health cycle for that head fences
 the release and requests a revert.
 
+An enrolled installer stages the exact candidate CLI before the candidate
+interprets its deploy manifest. A host running an installer from before this
+protocol needs a separately authorized bridge whose manifest its installer
+already understands. The bridge and subsequent upgrade use the usual canary and
+receipt gates.
+
 ### Fleet tool links
 
 `host-sync [--data-dir PATH] [--bin-dir PATH]` (also `plangraph host-sync` and

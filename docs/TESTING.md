@@ -18,6 +18,8 @@ the native runner owns its process scope and records its PID and start tick.
 plans, 1,500 otherwise). The runner kills the process group, waits for its live
 members to exit, then reaps the leader and records the result. Reconciliation
 verifies a killed runner's original PID is gone before releasing protection for its run directory.
+When the selected tests require a fleet helper build, the runner keeps the
+caller's Cargo wrapper ahead of a rustup bin directory already on PATH.
 
 The compatibility selector also uses the bounded checkout hash from
 `plangraph affected-tree-hash ROOT` before classifying a retry as flaky.

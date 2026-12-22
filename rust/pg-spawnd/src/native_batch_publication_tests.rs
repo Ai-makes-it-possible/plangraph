@@ -27,7 +27,7 @@ pub(super) fn check_accepted_review_publication() {
     fs::write(run.join("record.json"), record.to_string()).unwrap();
     let args = args(&run, &repo, &brief, &provider, &head);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
-    test_seam::install(None, Some(node("accept_review_stand_in")));
+    let _stand_ins = test_seam::install(None, Some(node("accept_review_stand_in")));
     let mut host = host(root.path(), &run, &repo, &tools);
     host.push_ref = Some("refs/heads/lane/fixture".into());
     let mut actions = Actions::new(
@@ -42,21 +42,8 @@ pub(super) fn check_accepted_review_publication() {
     let accepted = actions.review(&head, &checks.stamp).unwrap();
     assert!(matches!(accepted.verdict, Verdict::Accept));
 
-    // Keep a hosted identity for authority and forge lookup. The transport itself stays local.
     let forge = &head[..12];
-    let hosted = format!("https://{forge}/demo/repo.git");
-    git(&repo, &["remote", "set-url", "origin", &hosted]);
-    write_private_executable(tools.join("git"), format!(
-        concat!(
-            "#!/bin/sh\n",
-            "if [ \"$1\" = -C ]; then repo=$2; verb=$3; else repo=$PWD; verb=$1; fi\n",
-            "case \"$verb\" in\n",
-            "  remote) command -p git \"$@\";;\n",
-            "  *) command -p git -c \"url.$(dirname \"$repo\")/origin.git.insteadOf={}\" \"$@\";;\n",
-            "esac\n",
-        ),
-        hosted,
-    ));
+    use_fixture_forge(&repo, &tools, forge);
     write_private_executable(
         repo.join(".git/hooks/pre-push"),
         "#!/bin/sh\nprintf '%s\\n' hook >>.git/fixture-hooks\n",
@@ -121,12 +108,28 @@ pub(super) fn check_accepted_review_publication() {
         actions.record["reviews"][0]["head_acceptance"]["head"],
         head
     );
-    test_seam::install(None, None);
+}
+
+/// Keep a hosted identity for publication authority and route fixture transport to the local bare repo.
+pub(super) fn use_fixture_forge(repo: &std::path::Path, tools: &std::path::Path, forge: &str) {
+    let hosted = format!("https://{forge}/demo/repo.git");
+    git(repo, &["remote", "set-url", "origin", &hosted]);
+    write_private_executable(tools.join("git"), format!(
+        concat!(
+            "#!/bin/sh\n",
+            "if [ \"$1\" = -C ]; then repo=$2; verb=$3; else repo=$PWD; verb=$1; fi\n",
+            "case \"$verb\" in\n",
+            "  remote) command -p git \"$@\";;\n",
+            "  *) command -p git -c \"url.$(dirname \"$repo\")/origin.git.insteadOf={}\" \"$@\";;\n",
+            "esac\n",
+        ),
+        hosted,
+    ));
 }
 
 /// Round-trip the same publication payload that the step runner stores in its push intent.
 #[derive(Default)]
-struct PublicationSink {
+pub(super) struct PublicationSink {
     stored: Option<Vec<u8>>,
     writes: usize,
 }

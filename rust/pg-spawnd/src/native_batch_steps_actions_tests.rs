@@ -331,7 +331,7 @@ fn review_base_stale_retries_stop_at_the_native_review_try_budget() {
     fs::write(run.join("record.json"), record.to_string()).unwrap();
     let args = args(&run, &repo, &brief, &provider, &head);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
-    test_seam::install(None, Some(node("stale_review_stand_in")));
+    let _stand_ins = test_seam::install(None, Some(node("stale_review_stand_in")));
     let mut actions = Actions::new(
         host(root.path(), &run, &repo, &tools),
         record.clone(),
@@ -348,7 +348,6 @@ fn review_base_stale_retries_stop_at_the_native_review_try_budget() {
         "3"
     );
     assert_eq!(actions.record["review_base_retry"]["status"], "base_stale");
-    test_seam::install(None, None);
 }
 
 /// Verify the accepted batch head publishes once and draft lookup resumes independently.
@@ -498,7 +497,7 @@ fn native_write_review_fix_accept_replays_on_the_same_session_after_restart() {
     fs::write(run.join("record.json"), record.to_string()).unwrap();
     let args = args(&run, &repo, &brief, &provider, &base);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
-    test_seam::install(Some(node("turn_stand_in")), Some(node("review_stand_in")));
+    let _stand_ins = test_seam::install(Some(node("turn_stand_in")), Some(node("review_stand_in")));
 
     let mut actions = Actions::new(
         host(root.path(), &run, &repo, &tools),
@@ -565,5 +564,4 @@ fn native_write_review_fix_accept_replays_on_the_same_session_after_restart() {
     assert!(matches!(accepted.verdict, Verdict::Accept));
     assert_eq!(accepted.review, "run-review2");
     assert_eq!(resumed.record["session_id"], SESSION);
-    test_seam::install(None, None);
 }

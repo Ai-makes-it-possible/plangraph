@@ -333,8 +333,11 @@ fn head_gate_checks_stale_docs_map_at_the_admitted_base() {
     let policy = match policy.as_deref() {
         Some(policy) => policy,
         None => {
-            built = policy_binary::build(&mut Command::new(env!("CARGO")), &sources)
-                .expect("build pg-policy for the temporary repository");
+            built = pg_worker_core::writer_publish::stage_test_policy(
+                &mut Command::new(env!("CARGO")),
+                &sources,
+            )
+            .expect("build pg-policy for the temporary repository");
             built.as_ref()
         }
     };

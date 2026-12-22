@@ -4,6 +4,7 @@ use pg_worker_core::{
     cargo_build_target::{self, Placement, PIN_ENV},
     cargo_cache,
     host_command::child_stdin,
+    writer_publish::{self, WRITER_MODEL, WRITER_RUN_ID},
 };
 use serde_json::json;
 use std::{
@@ -13,7 +14,7 @@ use std::{
     process::{Command, ExitStatus},
 };
 
-const USAGE: &str = "Usage: pg-spawnd hand-run [--review | --unit NAME --result PATH [--review-output PATH]] -- PROGRAM [ARGS ...]";
+const USAGE: &str = "Usage: pg-spawnd hand-run [--writer-model MODEL] [--review | --unit NAME --result PATH [--review-output PATH]] -- PROGRAM [ARGS ...]";
 
 fn writer_target(cwd: &Path) -> Result<(PathBuf, Placement), String> {
     let pin = cargo_build_target::resolve_child().map_err(|e| e.to_string())?;
@@ -32,6 +33,7 @@ fn status_code(status: ExitStatus) -> i32 {
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
+/// Parse the launcher declaration before starting a writer or review process.
 pub(crate) fn execute(args: &[String]) -> Result<i32, String> {
     let separator = args.iter().position(|arg| arg == "--").ok_or(USAGE)?;
     let program = args
@@ -40,8 +42,20 @@ pub(crate) fn execute(args: &[String]) -> Result<i32, String> {
         .ok_or(USAGE)?;
     let command = &args[separator + 1..];
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
-    match &args[..separator] {
+    let (model, options) = match &args[..separator] {
+        [flag, model, rest @ ..]
+            if flag == "--writer-model" && writer_publish::valid_writer_model(model) =>
+        {
+            (Some(model.as_str()), rest)
+        }
+        [flag, ..] if flag == "--writer-model" => {
+            return Err("invalid --writer-model declaration".into())
+        }
+        flags => (None, flags),
+    };
+    match options {
         [] => {
+            verify_writer_launch(&cwd, model)?;
             let (target, pin) = writer_target(&cwd)?;
             let _lease = cargo_cache::build_writer_lease(&pin, &target)
                 .map_err(|error| error.to_string())?;
@@ -53,12 +67,12 @@ pub(crate) fn execute(args: &[String]) -> Result<i32, String> {
                 .env("CARGO_BUILD_BUILD_DIR", &target)
                 .env(PIN_ENV, encoded);
             pin.revalidate().map_err(|e| e.to_string())?;
-            run_registered(&mut child, "implement")
+            run_registered(&mut child, "implement", model)
                 .map(status_code)
                 .map_err(|error| format!("hand-run {program}: {error}"))
         }
         [review] if review == "--review" => {
-            run_registered(Command::new(program).args(&command[1..]), "review")
+            run_registered(Command::new(program).args(&command[1..]), "review", None)
                 .map(status_code)
                 .map_err(|error| format!("hand-run {program}: {error}"))
         }
@@ -67,6 +81,7 @@ pub(crate) fn execute(args: &[String]) -> Result<i32, String> {
             Path::new(result),
             (!review.is_empty()).then(|| Path::new(review)),
             command,
+            model,
         ),
         [unit_flag, unit, result_flag, result, rest @ ..]
             if unit_flag == "--unit" && result_flag == "--result" =>
@@ -81,19 +96,31 @@ pub(crate) fn execute(args: &[String]) -> Result<i32, String> {
             if unit.is_empty() || result.is_empty() {
                 return Err(USAGE.into());
             }
-            start_unit(&cwd, unit, &cwd.join(result), review.as_deref(), command)
+            start_unit(
+                &cwd,
+                unit,
+                &cwd.join(result),
+                review.as_deref(),
+                command,
+                model,
+            )
         }
         _ => Err(USAGE.into()),
     }
 }
 
+/// Transfer the hand writer's declared model to the registered unit child.
 fn start_unit(
     cwd: &Path,
     unit: &str,
     result: &Path,
     review: Option<&Path>,
     command: &[String],
+    model: Option<&str>,
 ) -> Result<i32, String> {
+    if review.is_none() {
+        verify_writer_launch(cwd, model)?;
+    }
     let target = review.is_none().then(|| writer_target(cwd)).transpose()?;
     let tools = crate::native_writer_tools::snapshot(false)?;
     let path = tools["tool_path"]
@@ -138,10 +165,12 @@ fn start_unit(
             ))
             .arg(format!("--setenv={PIN_ENV}={encoded}"));
     }
+    unit_command.arg("--").arg(launcher).arg("hand-run");
+    if let Some(model) = model.filter(|_| review.is_none()) {
+        unit_command.args(["--writer-model", model]);
+    }
     let status = child_stdin(&mut unit_command, None)
-        .arg("--")
-        .arg(launcher)
-        .args(["hand-run", "--unit-child"])
+        .arg("--unit-child")
         .arg(result)
         .arg(review.unwrap_or_else(|| Path::new("")))
         .arg("--")
@@ -152,12 +181,17 @@ fn start_unit(
     Ok(status_code(status))
 }
 
+/// Launch a detached registered harness using its declared role.
 fn run_unit_child(
     cwd: &Path,
     result: &Path,
     review: Option<&Path>,
     command: &[String],
+    model: Option<&str>,
 ) -> Result<i32, String> {
+    if review.is_none() {
+        verify_writer_launch(cwd, model)?;
+    }
     let mut child = Command::new(&command[0]);
     child.args(&command[1..]);
     let target = review.is_none().then(|| writer_target(cwd)).transpose()?;
@@ -180,6 +214,7 @@ fn run_unit_child(
         } else {
             "implement"
         },
+        model.filter(|_| review.is_none()),
     ) {
         Ok(status) => (status_code(status), None),
         Err(error) => {
@@ -219,7 +254,25 @@ fn run_unit_child(
     Ok(if stuck && rc == 0 { 1 } else { rc })
 }
 
-fn run_registered(command: &mut Command, role: &str) -> io::Result<ExitStatus> {
+/// Require managed hooks and an explicit model for hand launches from plangraph.
+fn verify_writer_launch(cwd: &Path, model: Option<&str>) -> Result<(), String> {
+    if let Some(root) = cwd
+        .ancestors()
+        .find(|path| path.join(".git").exists())
+        .filter(|root| writer_publish::is_managed_repository(root))
+    {
+        model.ok_or("managed hand writer requires --writer-model MODEL")?;
+        writer_publish::verify_managed_hooks(root)?;
+    }
+    Ok(())
+}
+
+/// Clear inherited writer attribution and label only the registered writer subprocess.
+fn run_registered(
+    command: &mut Command,
+    role: &str,
+    model: Option<&str>,
+) -> io::Result<ExitStatus> {
     let state =
         crate::state::resolve_state(None, |key| env::var_os(key)).map_err(io::Error::other)?;
     let harness = Path::new(command.get_program())
@@ -233,9 +286,15 @@ fn run_registered(command: &mut Command, role: &str) -> io::Result<ExitStatus> {
         state,
         json!({
             "run_kind":"external-harness", "host":host, "role":role, "harness":harness,
-            "item_key":env::var("PLANGRAPH_SPAWN_ITEM").ok(),
+            "item_key":env::var("PLANGRAPH_SPAWN_ITEM").ok(), "model":model,
         }),
     )?;
+    command.env_remove(WRITER_MODEL).env_remove(WRITER_RUN_ID);
+    if let Some(model) = model {
+        command
+            .env(WRITER_MODEL, model)
+            .env(WRITER_RUN_ID, lifecycle.id());
+    }
     let mut child = match child_stdin(command, None).spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -281,8 +340,9 @@ mod tests {
             for role in ["implement", "review"] {
                 let mut command = Command::new("/bin/sh");
                 command.args(["-c", "! IFS= read -r line"]);
+                let model = (role == "implement").then_some("fixture-model");
                 assert!(
-                    run_registered(&mut command, role).unwrap().success(),
+                    run_registered(&mut command, role, model).unwrap().success(),
                     "{role}"
                 );
             }

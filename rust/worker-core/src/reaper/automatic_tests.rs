@@ -1,7 +1,6 @@
 //! Temporary Git remotes exercise the same cleanup path as the sweep service.
 use super::*;
 use crate::{git_test_support, shared_target::CACHEDIR_SIGNATURE, sweep_facts::Pull};
-
 #[path = "automatic_git_tests.rs"]
 mod git_cases;
 
@@ -74,6 +73,7 @@ impl Fixture {
             state: &self.state,
             guards: Guards::default(),
             units: vec![],
+            refresh_guards: None,
             end: Instant::now() + Duration::from_secs(30),
             in_use,
         }
@@ -92,6 +92,7 @@ impl Fixture {
             pulls,
             config: Some(&self.config),
             apply: true,
+            allow_local_origins: true,
         }
         .inspect(&self.roots, mode, report);
     }
@@ -246,6 +247,7 @@ fn hand_writer_report_only_preserves_authorized_paths() {
         pulls: &|_, _, _| Ok(closed()),
         config: Some(&fixture.config),
         apply: false,
+        allow_local_origins: true,
     }
     .inspect(&fixture.roots, Mode::ClonesAndTargets, &mut report);
     assert_eq!(report.actions.len(), 2, "{report:?}");
@@ -293,6 +295,7 @@ fn hand_writer_fails_closed_without_authority() {
         state: &fixture.state,
         guards: Guards::default(),
         units: vec![],
+        refresh_guards: None,
         end: Instant::now() + Duration::from_secs(30),
         in_use: &|path, _| {
             if path == probe {
@@ -344,6 +347,7 @@ fn hand_writer_respects_pins_and_unit_references() {
             path: unit.join("source"),
             exact: true,
         }],
+        refresh_guards: None,
         end: Instant::now() + Duration::from_secs(30),
         in_use: &|_, _| Ok(false),
     };

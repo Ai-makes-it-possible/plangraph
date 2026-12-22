@@ -120,7 +120,12 @@ impl Host {
                 head,
                 target,
                 |args| host.0.publication_git(args),
-                || host.0.pre_push_cargo(),
+                || {
+                    host.0.pre_push_cargo()?;
+                    host.0.check_publication(head).map_err(|error| {
+                        format!("{}{error}", super::protected_publication::POLICY_REFUSED)
+                    })
+                },
                 save,
             )
             .map_err(|error| {

@@ -1,0 +1,67 @@
+project: plangraph
+cards:
+  LE-SPEC-RUN-COPIES-PRIVATE-HOST-NAMES-SCRUB-ONLY-AT-PUSH:
+    outcome: 'Run and record the host-word public scrub before spec design review and before a fast-check receipt can report success.'
+    read_set:
+      - tools/hooks/pre-push
+      - tools/preflight.py
+      - rust/pg-spawnd/src/head_gate.rs
+      - rust/plangraph-cli/src/fast_check_gate.rs
+      - rust/plangraph-cli/src/fast_check_worktree.rs
+      - docs/specs/LE-SCRUB-EMAIL-RULE-MATCHES-ESCAPE-SEQUENCES.md
+      - docs/specs/PUSH-HOOK-IGNORED-FILES-TEST-BOUND.md
+      - docs/specs/LE-FAST-CHECKS-WALL-BUDGET-REFUSES-A-GREEN-HEAD-ON-A-LOADED-HOST.md
+      - docs/native-codex-writer.md
+      - docs-map.d/policy
+      - docs/ci-gate.md
+      - rust/worker-core/src/fast_check_stamp/landing_gate/candidate.rs
+      - rust/plangraph-cli/src/fast_check_selector.rs
+      - rust/plangraph-cli/tests/fast_checks_foreign_repo.rs
+      - rust/plangraph-cli/tests/fast_checks.rs
+      - rust/plangraph-cli/tests/fast_checks/pool.rs
+      - rust/plangraph-cli/tests/support/fast_check_replay.rs
+      - rust/plangraph-cli/tests/support/fast_check_slot.rs
+      - docs/TESTING.md
+      - docs/host-tools.md
+      - CONTRIBUTING.md
+    write_set:
+      - skills/spec-creation/SKILL.md
+      - rust/plangraph-cli/src/spec/mod.rs
+      - rust/plangraph-cli/src/spec/render.rs
+      - rust/plangraph-cli/src/spec/scrub.rs
+      - rust/plangraph-cli/src/fast_checks.rs
+      - rust/plangraph-cli/src/fast_check_lane_gate.rs
+      - rust/plangraph-cli/src/fast_check_scrub.rs
+      - rust/worker-core/src/fast_check_stamp/landing_gate.rs
+      - rust/plangraph-cli/tests/spec_tools.rs
+      - rust/plangraph-cli/tests/fast_checks_public_scrub.rs
+      - rust/plangraph-cli/tests/fast_checks_lane_gate.rs
+      - docs/spec-tools.md
+      - changelog.d/spec-run-public-scrub.md
+      - docs-map.d/<spec-fast-check-helper>.map
+      - docs-map.d/<spec-fast-check-test>.map
+      - docs-map.d/<spec-lane-check-test>.map
+    exports:
+      - E1 B1 X1 spec_tools::spec_author_scrubs_exactly_three_files_before_review
+      - E2 B2 X2 fast_checks_public_scrub::host_word_refusal_prevents_green_receipt
+      - E2 B2 X3 fast_checks_lane_gate::lane_scrub_precedes_exact_head_receipt
+      - E2 B2 X4 pg_worker_core::landing_requires_current_scrub_result
+    forbid_paths:
+      - tools/new_code_allowlist.txt
+    smoke_checks:
+      - git diff --check
+    check_cmd: >-
+      bash -e -o pipefail -c '
+      require_ok() { output=$1; shift; printf "%s\n" "$output"; for name in "$@"; do
+      printf "%s\n" "$output" | grep -E "^test (.*::)?$name [.][.][.] ok$" >/dev/null;
+      done; };
+      cargo_test() { cargo test --locked --manifest-path rust/Cargo.toml "$@"; };
+      output=$(cargo_test -p plangraph-cli --test spec_tools --test fast_checks_public_scrub --test fast_checks_lane_gate);
+      require_ok "$output" spec_author_scrubs_exactly_three_files_before_review host_word_refusal_prevents_green_receipt lane_scrub_precedes_exact_head_receipt;
+      cargo_test -p plangraph-cli --test fast_checks --test fast_checks_foreign_repo;
+      output=$(cargo_test -p pg-worker-core --lib fast_check_stamp::landing_gate);
+      require_ok "$output" landing_requires_current_scrub_result'
+    window_class: '128k'
+    risk_tags:
+      - public-contract
+    estimate_tokens: 24000

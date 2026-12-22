@@ -17,9 +17,15 @@ pub(crate) mod recovery;
 pub(crate) use effort::writer_effort;
 #[path = "native_writer_merge.rs"]
 mod merge;
+#[path = "head_gate_publication.rs"]
+mod protected_publication;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
 use pg_worker_core::fast_check_stamp::push_with_receipt::Pending as PendingPublication;
 use pg_worker_core::run::lifecycle;
+#[cfg(test)]
+pub(crate) use protected_publication::{
+    install_publication_fixture as publication_fixture, isolate_publication_fixture,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::{
@@ -236,9 +242,13 @@ impl Host {
         output(&mut command)
     }
 
+    /// Prepare a host command outside the writer child's attribution environment.
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
         let mut command = Command::new(program);
-        command.env("PATH", &self.tool_path);
+        command
+            .env("PATH", &self.tool_path)
+            .env_remove(pg_worker_core::writer_publish::WRITER_MODEL)
+            .env_remove(pg_worker_core::writer_publish::WRITER_RUN_ID);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -307,6 +317,10 @@ impl Host {
         create_directory(run_root, directory)
             .map_err(|error| format!("writer temp directory: {error}"))?;
         self.prepare_reviews_directory()?;
+        use pg_worker_core::writer_publish;
+        if writer_publish::is_managed_repository(&self.repo) {
+            writer_publish::verify_managed_hooks(&self.cwd)?;
+        }
         let pin = self.cargo_build()?;
         let cargo_target = self.prepare_turn_target(&pin)?;
         let git_dirs = crate::native_writer_sandbox::git_dirs(&self.cwd, Some(&self.tool_path))
@@ -319,6 +333,9 @@ impl Host {
         );
         let mut command = self.command(codex);
         crate::native_writer_sandbox::apply_env(&mut command, std::env::vars_os(), &self.tool_path);
+        command
+            .env(writer_publish::WRITER_MODEL, WRITER_MODEL)
+            .env(writer_publish::WRITER_RUN_ID, &self.run_id);
         command.env(
             pg_worker_core::run::record::HELPER_OWNER_ENV,
             &self.record_path,

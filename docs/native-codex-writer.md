@@ -162,6 +162,10 @@ ancestor of the completed head, or the admitted run base otherwise.
 Class-search checks use the per-commit base.
 New-code policy keeps the admitted run base, and review uses the admitted
 review comparison.
+The launcher supplies the commit hook with the selected model and the same run
+ID across fresh, resumed and lab turns. Before pushing an accepted revision, the
+native worker checks the outgoing head with protected main policy while it holds
+the mutation guard.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
 A lint refusal names the step in the affected plan.
@@ -689,6 +693,9 @@ Commit gates prefer the recorded upstream main when it descends from the
 admitted base and the writer head contains that main commit. Otherwise they use
 the advertised push destination tip if it is an ancestor of the writer head,
 or the admitted base when no such destination tip is available.
+Native writer turns use the same default vocabulary location as publication
+and the agent inventory, under `$XDG_CONFIG_HOME/plangraph` or
+`$HOME/.config/plangraph`.
 
 Fast checks select affected Python files, named Rust integration targets, and unit
 tests. Prior-CI replay uses the same Cargo test target parser for failure hints.
@@ -705,6 +712,8 @@ when that script is tracked in the checked revision.
 When the checkout supplies the policy crate, the head gate builds and stages
 its Cargo-reported executable under the gate's Cargo lease before running the
 language and Class-Search checks.
+Publication tests use a scratch target and disk-pressure state so a hold on
+the host does not affect the fixture build.
 The writer keeps a private target on the work drive across turns and resumes.
 For local fast checks, `plangraph fast-checks --owned-worktree` acquires the
 check slot and passes its lease to the process that builds.

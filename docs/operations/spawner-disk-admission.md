@@ -360,6 +360,10 @@ slot when the active command finishes. The batch runner saves the terminal
 record before reclaiming the target. A failed final worktree check is saved
 with the diagnostic and the run still releases its target.
 
+The batch checks disk headroom before preparing its worktree and again before
+it records admission. Managed hook installation runs during preparation and
+builds the hook in the run's reserved Cargo target.
+
 When a slot, target lease, review seat or exact-head CI result is pending, the
 supervisor keeps the current head and waits. The run record's `capacity_wait`
 contains the phase, reason, start time and retry number. The owner remains
