@@ -1,41 +1,54 @@
-//! What a sweep says on stderr when it ends with exit code 2: the deletions the remote confirmed
-//! come first, because a caller such as settlement shows only the first line.
-use std::path::Path;
+//! What a sweep says on stderr. When it ends with exit code 2 after the remote confirmed a
+//! deletion, the cause and the restore facts share the first line, because a caller such as
+//! settlement shows only that one.
+use std::path::{Path, PathBuf};
+
+const GUIDE: &str = "see docs/lane-lifetime.md \"Restore and retry\"";
 
 #[derive(Default)]
 pub(super) struct Report {
-    restore: Vec<String>,
+    deleted: Vec<String>,
+    record: PathBuf,
     probe_error: Option<String>,
 }
 
-/// One shell word, whatever a ref name holds.
-fn quoted(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
-}
-
 impl Report {
-    /// Note a confirmed deletion with the command that brings the branch back.
-    pub fn deleted(&mut self, repo: &Path, remote: &str, reference: &str, sha: &str) {
-        self.restore.push(format!(
-            "{reference} {sha} (git -C {} push {} {})",
-            quoted(&repo.display().to_string()),
-            quoted(remote),
-            quoted(&format!("refs/plangraph/restore/{sha}:{reference}")),
-        ));
+    /// Note a confirmed deletion and the restore record that holds it.
+    pub fn deleted(&mut self, record: &Path, reference: &str, sha: &str) {
+        self.record = record.into();
+        self.deleted.push(format!("{reference} at {sha}"));
     }
 
-    /// Held back, so that it cannot take the first line from a restore.
+    /// Held back, so that it cannot take the first line from the cause of a failed run.
     pub fn probe_failed(&mut self, error: String) {
         self.probe_error = Some(error);
     }
 
-    /// Call once, before the reason of a failed run is written.
-    pub fn write(&self, exit_two: bool) {
-        if exit_two && !self.restore.is_empty() {
-            eprintln!("restore: {}", self.restore.join("; "));
+    /// Write the run's error lines and return its exit code.
+    pub fn finish(self, result: Result<i32, String>) -> i32 {
+        let probe = self
+            .probe_error
+            .map(|error| format!("probe reconciliation failed: {error}"));
+        let (code, cause, after) = match result {
+            Err(error) => (2, Some(error), probe),
+            Ok(2) => (2, probe, None),
+            Ok(code) => (code, None, probe),
+        };
+        if let Some(cause) = cause {
+            let facts = if code == 2 && !self.deleted.is_empty() {
+                format!(
+                    "; deleted {}, restore record {}, {GUIDE}",
+                    self.deleted.join(", "),
+                    self.record.display()
+                )
+            } else {
+                String::new()
+            };
+            eprintln!("lane-cleanup: {}{facts}", cause.replace('\n', " "));
         }
-        if let Some(error) = &self.probe_error {
-            eprintln!("lane-cleanup: probe reconciliation failed: {error}");
+        if let Some(after) = after {
+            eprintln!("lane-cleanup: {after}");
         }
+        code
     }
 }

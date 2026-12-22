@@ -316,11 +316,12 @@ pub fn remove<T>(
     operation: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<T> {
     Policy::load()?.check(path, repo)?;
+    let unwritten = |e: io::Error| io::Error::new(e.kind(), format!("{JOURNAL_FAILED}: {e}"));
     let default;
     let state = match state {
         Some(state) => state,
         None => {
-            default = site_state()?;
+            default = site_state().map_err(unwritten)?;
             &default
         }
     };
@@ -334,8 +335,7 @@ pub fn remove<T>(
             "time": chrono::Utc::now().to_rfc3339(),
         }))?;
         line.push(b'\n');
-        crate::run::record_io::append_private(&journal, &line)
-            .map_err(|e| io::Error::new(e.kind(), format!("{JOURNAL_FAILED}: {e}")))
+        crate::run::record_io::append_private(&journal, &line).map_err(unwritten)
     };
     log("removal-started")?;
     let result = operation();

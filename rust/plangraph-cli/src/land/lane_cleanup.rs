@@ -71,8 +71,7 @@ pub fn run(args: &[String]) -> i32 {
         Some(first) if first.starts_with("--") => {
             let mut report = Report::default();
             let result = sweep(args, &mut report);
-            report.write(matches!(result, Ok(2) | Err(_)));
-            result
+            return report.finish(result);
         }
         _ => Err(USAGE.into()),
     };
@@ -328,12 +327,12 @@ fn sweep(args: &[String], report: &mut Report) -> Result<i32, String> {
             Ok(Outcome::Deleted) => {
                 tally.deleted += 1;
                 line(&format!("deleted restore={}", file.display()), &why);
-                report.deleted(&cfg.repo, &cfg.remote, reference, sha);
+                report.deleted(&file, reference, sha);
                 attempts.gone(reference)?;
             }
             Ok(Outcome::Unjournaled(error)) => {
                 line(&format!("deleted restore={}", file.display()), &why);
-                report.deleted(&cfg.repo, &cfg.remote, reference, sha);
+                report.deleted(&file, reference, sha);
                 return Err(error);
             }
             Ok(Outcome::Absent) => {

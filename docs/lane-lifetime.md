@@ -48,8 +48,8 @@ branch right before its push, stops the run. The proofs read Git in a fixed form
 value that does not parse keeps the branch. A repository whose object format is not sha1 is refused
 before anything is listed. A confirmed deletion is printed with its restore file before the retry
 order is saved; when that save or the cleanup journal fails, the run ends with exit 2. Every run that
-ends with exit 2 after a confirmed deletion names the deleted branches, their commits and the restore
-commands in the first line of stderr, before the reason. The run ends
+ends with exit 2 after a confirmed deletion names the cause, the deleted branches with their commits,
+the restore record and the [way back](#restore-and-retry) in the first line of stderr. The run ends
 with one
 `reconcile heads=… eligible=… protected=… deleted=… absent=… moved=… refused=…
 stale_report_only=… deferred=… remaining=…` line.
@@ -137,8 +137,21 @@ REMOTE REF SHA` repeats those checks and the site's protected names. `pg-worktre
 ## Restore and retry
 
 Each delete first pins the commit as `refs/plangraph/restore/<sha>` and syncs a row to
-`<state>/sweep/<ts>.tsv` (repo, `-`, ref, sha). Restore: `git push <remote> refs/plangraph/restore/<sha>:refs/heads/<name>`.
-The push uses `--force-with-lease=<ref>:<sha>`. Outcomes: deleted and absent are done; moved
+`<state>/sweep/<ts>.tsv` (repo, `-`, ref, sha).
+
+The way back by hand, from the checkout the sweep ran in (`--repo`), where the pin lives:
+- an ordinary branch: `git push <remote> refs/plangraph/restore/<sha>:refs/heads/<name>`;
+- a `lane/*` ref: with a green receipt of exactly that head in the same push, else the pre-push hook
+  refuses it. Make the receipt anew: the remote still holds the old receipt ref, and a ref it already
+  has is no part of a push.
+  ```sh
+  git worktree add --detach <dir> refs/plangraph/restore/<sha>
+  (cd <dir> && plangraph fast-checks --owned-worktree)
+  git push --atomic <remote> refs/plangraph/restore/<sha>:refs/heads/lane/<name> \
+    +refs/plangraph/receipts/<sha>:"$(plangraph fast-checks --receipt-ref refs/heads/lane/<name>)"
+  ```
+
+The delete push uses `--force-with-lease=<ref>:<sha>`. Outcomes: deleted and absent are done; moved
 (the remote advanced) is kept and re-evaluated on the next run; refused (hook, ruleset, network) exits 3,
 so a strict settlement step fails and resumes. A sweep takes a held ref only once its hold is over.
 Settlement runs its own sweep while its holds still stand (that sweep keeps them as
