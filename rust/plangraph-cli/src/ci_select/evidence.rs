@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use super::dispatch::{workflow_path, WORKFLOW};
+
 static LAND_AUTH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\Aattempt \S+ evidence run ([0-9]+) attempt ([0-9]+)\z").unwrap()
 });
@@ -46,6 +48,36 @@ pub(super) fn landing(statuses: &[Value], tree: &str, creator_id: u64) -> Option
     let full = CI_FULL.captures(full["description"].as_str()?)?;
     (auth[1] == full[1] && auth[2] == full[2] && full[3] == *tree)
         .then(|| format!("{} attempt {}", &auth[1], &auth[2]))
+}
+
+/// Prefix of the evidence naming the merge-group run that already tested a pushed commit.
+pub(super) const MERGE_GROUP: &str = "merge-group run ";
+
+/// The newest merge-group run of this workflow for the commit, when it completed successfully.
+/// The queue moves main to the commit it tested, so the head SHA identifies it.
+pub(super) fn merge_group(runs: &Value, head: &str, repository: u64) -> Option<String> {
+    if repository == 0 || head.is_empty() {
+        return None;
+    }
+    let newest = runs["workflow_runs"]
+        .as_array()?
+        .iter()
+        .filter(|run| {
+            run["event"] == "merge_group"
+                && run["head_sha"] == head
+                && workflow_path(run) == WORKFLOW
+                && run["repository"]["id"].as_u64() == Some(repository)
+                && run["head_repository"]["id"].as_u64() == Some(repository)
+        })
+        .max_by_key(|run| run["id"].as_u64())?;
+    if newest["status"] != "completed" || newest["conclusion"] != "success" {
+        return None;
+    }
+    Some(format!(
+        "{MERGE_GROUP}{} attempt {}",
+        newest["id"].as_u64()?,
+        newest["run_attempt"].as_u64()?
+    ))
 }
 
 /// Reuse the latest earlier full gate receipt only if its attempt still has that conclusion.

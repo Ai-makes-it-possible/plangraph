@@ -54,8 +54,8 @@ to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
 
 ### Docs-only workflow selection
 
-A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` under `docs/specs/` and direct Markdown
-fragments under `changelog.d/` runs `scrub`, `file-size`, `new-code-lang`, `changelog-docs` and `ci-gate`.
+A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` under `docs/specs/`, direct Markdown
+fragments under `changelog.d/` and `tools/new_code_decisions_index.txt` runs `scrub`, `file-size`, `new-code-lang` (which reads that index), `changelog-docs` and `ci-gate`.
 Under D-7453 (A), its changelog job runs only `pg-policy --check-changelog-docs` and the spec skill-link check,
 including changelog-only heads. Writer fast checks run both. Regular PRs run the Cargo-test repository guards.
 `changelog.d/README.md` and registered Rust inputs, including `.docs-map` and `docs-map.d/`, take the regular suite path.
@@ -66,7 +66,7 @@ registry at the base. The workflow reads the registry the Rust selector embeds. 
 including spec cards read with `include_str!`, must register those inputs. Entries support literal paths, one `*`,
 or a literal prefix ending in `/**`. Entries prefixed with `worker ` use literal paths.
 
-The verdict builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.
+The verdict uses the base's [prebuilt policy binary](ci-base-policy.md) when one can be trusted; else it builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.
 That command recomputes classification and checks the coordinates and always-on results. Older bases use their
 existing `plangraph ci gate` command. A failed build or verdict from a base with the new command fails the gate.
 PR commit trailers are checked in `new-code-lang` with a fallback in `ci-gate`.
@@ -98,7 +98,7 @@ checks the installed contents.
 The `pg-policy` repository-configuration tests also read `.mcp.json` and
 `skills/batch-writer/references/procedures.md`, so the selector tracks both files.
 
-Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
+Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a commit whose newest `merge_group` run of this workflow in this repository (same head SHA: the queue moves `main` to the tested commit) completed successfully reports `tested=true`, starts no suites, and `ci-gate` names that run in its summary; without such a run, or on an API error, the selection is unchanged (D-7478). A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
 
 Changes to `.mcp.json` or the batch-writer procedures select Rust CI. The `pg-policy` configuration tests read both files.
 

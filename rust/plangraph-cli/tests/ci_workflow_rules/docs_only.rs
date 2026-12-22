@@ -258,6 +258,13 @@ pub(super) fn replay() {
         std::fs::write(path, "docs\n").unwrap();
     }
     let docs = commit("docs only");
+    // D-7478: the decisions index is text; new-code-lang, which reads it, stays on the short route.
+    std::fs::create_dir_all(root.join("tools")).unwrap();
+    std::fs::write(root.join("tools/new_code_decisions_index.txt"), "index\n").unwrap();
+    let indexed = commit("decisions index");
+    std::fs::write(root.join("tools/new_code_allowlist.txt"), "allow\n").unwrap();
+    let allowlisted = commit("allowlist");
+    git(&["checkout", "--detach", &docs]);
     std::fs::write(root.join("code.rs"), "fn main() {}\n").unwrap();
     let rust = commit("mixed Rust");
     std::fs::remove_file(root.join("code.rs")).unwrap();
@@ -290,6 +297,9 @@ pub(super) fn replay() {
     for event in ["pull_request", "merge_group"] {
         for (base, head, docs_only) in [
             (&base, &docs, true),
+            (&base, &indexed, true),
+            (&docs, &indexed, true),
+            (&indexed, &allowlisted, false),
             (&base, &rust, false),
             (&base, &python, false),
             (&rust, &into_docs, false),
@@ -324,6 +334,9 @@ pub(super) fn replay() {
         let policy_jobs = ["scrub", "file-size", "new-code-lang", "changelog-docs"];
         for (base, head, claim, skipped_job, passes) in [
             (&base, &docs, &docs, None, true),
+            (&base, &indexed, &indexed, None, true),
+            (&base, &indexed, &indexed, Some("new-code-lang"), false),
+            (&indexed, &allowlisted, &allowlisted, None, false),
             (&base, &docs, &rust, None, false),
             (&base, &rust, &docs, None, false),
             (&base, &python, &python, None, false),

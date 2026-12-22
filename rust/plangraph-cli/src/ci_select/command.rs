@@ -106,6 +106,7 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             "runs",
             "tree",
             "land-creator-id",
+            "repo-id",
         ],
     )?;
     let resolved = dispatch::comparison_base(root, &args);
@@ -163,23 +164,29 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    let mut proof = None;
-    if args.get("event") == "push" {
-        proof = evidence::landing(&statuses, args.get("tree"), args.id("land-creator-id")?)
-            .or_else(|| {
-                (!args.map.contains_key("full")
-                    && env::var("GITHUB_SHA").is_ok_and(|sha| text_merge(root, &sha)))
-                .then(|| "text-only merge".into())
-            });
-    }
-    let duplicate = if candidate && args.get("event") == "pull_request" {
-        let runs = fs::read(args.get("runs"))
+    let recorded_runs = || {
+        fs::read(args.get("runs"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or(Value::Null);
+            .unwrap_or(Value::Null)
+    };
+    let mut proof = None;
+    if args.get("event") == "push" {
+        let queued = (args.get("head-ref") == "main")
+            .then(|| args.id("repo-id"))
+            .transpose()?
+            .and_then(|repository| evidence::merge_group(&recorded_runs(), head, repository));
+        let landed = evidence::landing(&statuses, args.get("tree"), args.id("land-creator-id")?);
+        proof = queued.or(landed).or_else(|| {
+            (!args.map.contains_key("full")
+                && env::var("GITHUB_SHA").is_ok_and(|sha| text_merge(root, &sha)))
+            .then(|| "text-only merge".into())
+        });
+    }
+    let duplicate = if candidate && args.get("event") == "pull_request" {
         evidence::duplicate(
             &statuses,
-            &runs,
+            &recorded_runs(),
             head,
             args.get("merge"),
             args.id("pr-number")?,

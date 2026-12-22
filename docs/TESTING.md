@@ -217,6 +217,9 @@ Fast checks use the same Cargo for listing and metadata, including on hosts
 whose login PATH omits the Cargo bin directory. Metadata resolves member globs
 and exclusions before the check reads the harness declarations.
 
+The suite-selection replay (`rust/test_support/ci_workflow_selection.rs`) runs the workflow's own selection step on a
+local history; `replay_with` also sets the changed file and the answer of the merge-group run listing.
+
 ## Preflight Rust target and sccache
 
 The Linux `stable_slot_build_reuse` fixture runs owned fast checks at fixed heads

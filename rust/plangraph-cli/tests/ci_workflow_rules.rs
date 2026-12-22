@@ -8,6 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 #[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/base_policy.rs"]
+mod base_policy;
+#[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;
 #[path = "ci_workflow_rules/pull_request.rs"]
@@ -16,6 +19,9 @@ mod pull_request;
 mod pytest_selection;
 #[path = "ci_workflow_rules/python_inputs.rs"]
 mod python_inputs;
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/queue_reuse.rs"]
+mod queue_reuse;
 #[path = "ci_workflow_rules/runner_routing.rs"]
 mod runner_routing;
 #[cfg(unix)]

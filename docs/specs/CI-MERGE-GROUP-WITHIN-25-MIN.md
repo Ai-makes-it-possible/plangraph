@@ -84,3 +84,24 @@ Queue admission authority, quarantine enrollment, PR full-reuse policy and Windo
 Run the card's exact Rust selectors, each with its own no-tests failure, and confirm all thirteen test rows execute. Record first-slice hosted timing proof, the approved Gate-Edit, the rollout order and each green same-repository canary before queue routing uses its runner. Establish baseline and after windows in UTC. Retain raw queue and Actions queries with attempt identity, timing, job outcomes and coverage, and use the same class rules for the before and after windows.
 
 Starting at the predeclared first rollout attempt, retain all ten consecutive merge groups against main, including cancelled, failed and recreated attempts. Verify queue-entry and merge timestamps for every associated PR from a durable queue observation and the GitHub merge record. Use Actions timestamps for individual jobs and report created-to-merged separately. Charge repeat attempts to the original PR's time in queue. A missing timestamp or unmerged candidate cannot count as success. Require both classes in the sample, every code PR within 25 minutes, every text/index PR within 10 minutes, select job under 2 minutes and every Keeper shard under 8 minutes. Text/index attempts run only the required guard and gate jobs. Record elapsed time from last required predecessor completion to gate start and finish, with no policy build after the predecessors complete. Keep red diagnostics and any unavailable timing in the evidence. Demonstrate the fail-pass report to the correct item in a controlled hosted attempt outside the timed sample when the sample contains no eligible failure. Require merged and CI green.
+
+## One head build per run (design only, D-7478 part 3)
+
+Delivered first: the base binary is published by pushes to `main`, handed from `select` to `ci-gate`, and `select` compiles dependencies once (`docs/ci-base-policy.md`).
+Still compiled from the head: `select` (`cargo run` of `plangraph`), `postgres-fixtures` (`pg-spawnd` library and a `postgres` nextest archive) and `rust` (a `ci` nextest archive of the same crates).
+
+Proposal: the job `rust` becomes the only head test build. It archives the selected packages plus the fixture test targets and the `pg-spawnd` library once, and uploads that and the `plangraph` binary.
+`rust-test` shards and Postgres shards 0 and 1 run that archive with their own filters. `postgres-fixtures` is removed. `ci-gate`'s head commands run the uploaded binary.
+`select` keeps its own head build: it must finish before the selection that sizes every other job.
+
+| Job | Before (min) | Expected after (min) |
+| --- | --- | --- |
+| `select`, published base | 14.9 measured (base 7.3, selection 7.2; run 50809830926) | about 8 (head build only) |
+| `select`, base compiled | 7.6 base + 7.5 head, measured | about 10 (estimate: head reuses dependencies) |
+| `ci-gate` base policy | 5.4 measured | under 1 (download and digest; estimate) |
+| `postgres-fixtures` then `rust` and its shards | about 15 measured for fixtures and Rust workspace | about 10, one archive (estimate) |
+
+Record the per-job figures from the first hosted runs before the later Gate-Edit; no estimate here is a result.
+The select target of 2 minutes is not met while `select` compiles the head.
+That Gate-Edit needs `.github/workflows/tests.yml`, `deploy/ci-watch/matrix.toml`, `rust/plangraph-cli/tests/ci_workflow_rules*`, `rust/pg-spawnd/tests/ci_merge_policy*`,
+`rust/plangraph-cli/src/ci_watch/flake_artifact/`, `rust/plangraph-cli/src/land/` job fixtures and `docs/ci-gate.md`; replaced Python assertions need a `Test-Removal` with a Rust port.

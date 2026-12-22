@@ -34,7 +34,8 @@ and Rust input registry as inputs of the CLI, worker core, policy binary and sta
 - **Freeze** (`check_freeze`): the build opens with policy version, base and grant digest; the freeze must carry the same three
   and the same full selection.
 - **No train on a red main**: `build` asks `plangraph main-state` first and refuses with `main_red`, `main_pending`,
-  `state_unknown` or `ref_not_forward_only`.
+  `state_unknown` or `ref_not_forward_only`. A push whose suites its selection skipped, matrix jobs listed under their
+  `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a

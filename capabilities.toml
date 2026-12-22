@@ -429,3 +429,6 @@ documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
 
 ["plangraph runner select-pool"]
 documentation = "docs/operations/ci-runners.md#merge-queue-canary-and-pool"
+
+["CI base policy binary"]
+documentation = "docs/ci-base-policy.md"

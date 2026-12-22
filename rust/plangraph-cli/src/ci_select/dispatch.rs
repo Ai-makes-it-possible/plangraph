@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::args::Args;
 use super::is_full_sha;
 
-const WORKFLOW: &str = ".github/workflows/tests.yml";
+pub(super) const WORKFLOW: &str = ".github/workflows/tests.yml";
 const MATRIX: &str = "deploy/ci-watch/matrix.toml";
 const SELECTOR: &str = "rust/plangraph-cli/src/ci_select";
 
@@ -183,7 +183,7 @@ fn receipt(run: &Value) -> Vec<Value> {
 }
 
 /// Strip the workflow ref suffix attached by GitHub.
-fn workflow_path(run: &Value) -> &str {
+pub(super) fn workflow_path(run: &Value) -> &str {
     run["path"]
         .as_str()
         .unwrap_or_default()
