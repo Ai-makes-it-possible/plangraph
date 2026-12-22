@@ -6,6 +6,8 @@ mod test_python;
 #[path = "common/binary.rs"]
 mod binary;
 mod common;
+#[path = "../../test_support/review_registry.rs"]
+mod review_registry;
 use common::{ChildGuard, McpClient, TempDir};
 use serde_json::{json, Value};
 use std::{path::Path, process::Command};
@@ -155,12 +157,15 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
         format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' {}\n", quote(&spec))
     };
     executable(&launch, &launch_text);
+    let config = state.path().join("config");
+    review_registry::write(&config, "local", state.path(), &repo);
     let socket = state.path().join("socket");
     let child = Command::new(binary::spawnd())
-        .args(["serve", "--no-scope", "--socket"])
+        .args(["serve", "--no-scope", "--host-id", "local", "--socket"])
         .arg(&socket)
         .arg("--state")
         .arg(state.path())
+        .env("XDG_CONFIG_HOME", config)
         .env("PG_SPAWND_ADAPTER", &route)
         .env("PG_SPAWND_LAUNCH_CMD", &launch)
         .env("PLANGRAPH_RELIABILITY_LEG_REF", "on")

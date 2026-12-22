@@ -371,3 +371,18 @@ fn state_shadow_generates_role_config_from_seed_and_launch_record_once() {
 
 #[path = "host_sync_env/profile.rs"]
 mod profile;
+
+#[path = "host_sync_env/postgres.rs"]
+mod postgres;
+
+/// Provisioning survives a failed startup and preserves a successful installation.
+#[test]
+fn test_postgres_install_is_private_and_retryable() {
+    postgres::install_is_private_and_retryable();
+}
+
+/// The managed test assignment is scoped to the selector and scrubbed from output.
+#[test]
+fn test_postgres_selector_receives_private_dsn_only_in_child() {
+    postgres::selector_receives_private_dsn_only_in_child();
+}

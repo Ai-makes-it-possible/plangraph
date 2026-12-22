@@ -140,7 +140,7 @@ mod proc_fixture {
     }
     impl Live {
         fn new(host: &str, policy: &str) -> Self {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = pg_worker_core::git_test_support::main_checkout();
             let at = |name: &str| dir.path().join(name);
             fs::create_dir_all(at("proc")).unwrap();
             fs::write(

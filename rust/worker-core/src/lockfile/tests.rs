@@ -148,3 +148,34 @@ fn write_marked(marker: &str) {
     out.write_all(b"\n").unwrap();
     out.flush().unwrap();
 }
+
+/// Tighten a legacy lock through its descriptor without replacing the locked inode.
+#[cfg(unix)]
+#[test]
+fn private_lock_tightens_legacy_inode_and_refuses_links() {
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("old.lock");
+    std::fs::write(&path, "").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let old = std::fs::metadata(&path).unwrap();
+    let held = try_lock(&path).unwrap().unwrap();
+    assert!(matches!(
+        lock_private(&path, Duration::ZERO),
+        Err(LockError::Timeout)
+    ));
+    let current = std::fs::metadata(&path).unwrap();
+    assert_eq!(current.ino(), old.ino());
+    assert_eq!(current.mode() & 0o777, 0o600);
+    drop(held);
+    assert!(lock_private(&path, Duration::ZERO).is_ok());
+    let link = root.path().join("link");
+    symlink(&path, &link).unwrap();
+    assert!(lock_private(&link, Duration::ZERO).is_err());
+    let alias = root.path().join("alias");
+    std::fs::hard_link(&path, &alias).unwrap();
+    for linked in [&path, &alias] {
+        assert!(matches!(lock_private(linked, Duration::ZERO),
+            Err(LockError::Io(error)) if error.kind() == std::io::ErrorKind::PermissionDenied));
+    }
+}

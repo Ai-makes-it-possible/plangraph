@@ -206,13 +206,14 @@ impl Launch for Host {
     }
 }
 pub fn drive(ready: &Value, host: &mut Host, name: &str, batch: usize, dry: bool) -> Value {
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     tick(
         ready,
         &[],
         &facts(name),
         &policy(batch),
         "rules",
-        "/repo",
+        checkout.path().to_str().unwrap(),
         "/reviews",
         dry,
         host,
