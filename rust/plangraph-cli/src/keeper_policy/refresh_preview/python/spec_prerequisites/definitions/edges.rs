@@ -17,9 +17,9 @@ pub(super) fn required<'py>(
     key: &str,
 ) -> Result<std::result::Result<BTreeSet<String>, String>> {
     let req = match policy {
-        Policy::Absent => return Ok(Ok(BTreeSet::new())),
-        Policy::Legacy => return Ok(Err(format!("{key}: legacy_classification_needed"))),
+        Policy::Absent | Policy::Legacy => return Ok(Ok(BTreeSet::new())),
         Policy::Unverified => return Ok(Err(format!("{key}: unverified_packet"))),
+        Policy::Unavailable => return Ok(Err(format!("{key}: spec_preflight_unavailable"))),
         Policy::Verified(req) => req,
     };
     let canonical = req
@@ -98,6 +98,9 @@ pub(super) fn authorize_holder_deps(
 pub(in super::super) fn check_holder_dependencies(py: &Python, store: &Object<'_>) -> Result<()> {
     use serde_json::json;
 
+    assert!(required(py, store, Policy::Legacy, "demo:LEGACY")?
+        .unwrap()
+        .is_empty());
     let row = json!({"project":"demo","depends_on":["demo:MANUAL"]});
     let graph =
         py.json(&json!({"demo:HOLDER":row, "demo:HUMAN":{"operator":true,"state":"open"}}))?;

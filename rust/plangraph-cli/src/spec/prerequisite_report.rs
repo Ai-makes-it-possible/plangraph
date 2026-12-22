@@ -80,6 +80,7 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
     let mut findings = Vec::new();
     let mut matched = BTreeSet::new();
     let mut legacy = 0;
+    let mut active_legacy = 0;
     for stem in inventory.stems() {
         let path = format!("docs/specs/{stem}.md");
         let (key, requirements) = match inventory.packet(stem, None) {
@@ -128,6 +129,11 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
             )?),
             None => {
                 legacy += 1;
+                if item.is_some_and(|item| {
+                    matches!(item.state.as_str(), "open" | "claimed" | "in_review")
+                }) {
+                    active_legacy += 1;
+                }
                 findings.push(
                     json!({"key": key, "path": path, "reason": "legacy_classification_needed"}),
                 );
@@ -148,6 +154,7 @@ pub(super) fn report(repo: &Path, rev: &str, file: &Path) -> Result<Value, Strin
         "head_seq": snapshot.head_seq,
         "record_count": export.record_count,
         "legacy_review_required": legacy,
+        "active_legacy_lanes": active_legacy,
         "findings": findings,
     }))
 }

@@ -18,6 +18,7 @@ pub(crate) enum Policy {
     Legacy,
     Verified(Prerequisites),
     Unverified,
+    Unavailable,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -194,23 +195,30 @@ fn child_tree<'repo>(
 }
 
 /// Observe the packet for one key using its registered repository inventory.
-pub(crate) fn observe(key: &str, inventory: Result<Option<&Inventory>, ()>) -> Policy {
+pub(crate) fn observe(key: &str, inventory: &Inventory) -> Policy {
     let Ok((project, stem)) = key_parts(key) else {
         return Policy::Absent;
     };
-    match inventory {
-        Ok(Some(inventory)) => match inventory.packet(stem, Some(project)) {
-            Ok((_, req)) => req.map_or(Policy::Legacy, Policy::Verified),
-            Err(reason) if reason == "absent_packet" => Policy::Absent,
-            Err(_) => Policy::Unverified,
-        },
-        Ok(None) => Policy::Absent,
-        Err(()) => Policy::Unverified,
+    match inventory.packet(stem, Some(project)) {
+        Ok((_, req)) => req.map_or(Policy::Legacy, Policy::Verified),
+        Err(reason) if reason == "absent_packet" => Policy::Absent,
+        Err(reason)
+            if matches!(
+                reason.as_str(),
+                "inventory_budget_exhausted" | "unavailable_blob"
+            ) =>
+        {
+            Policy::Unavailable
+        }
+        Err(_) => Policy::Unverified,
     }
 }
 
 /// Bind a spec-backed lane to its own packet, leaving unrelated design references alone.
 pub(crate) fn bind(key: &str, design_ref: Option<&str>, policy: &Policy) -> Policy {
+    if matches!(policy, Policy::Legacy | Policy::Unavailable) {
+        return policy.clone();
+    }
     let Some(path) = design_ref.filter(|path| !path.is_empty()) else {
         return policy.clone();
     };

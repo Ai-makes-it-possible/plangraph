@@ -582,11 +582,8 @@ Ready orders eligible items by descending [effective priority](#effective-priori
 before using staleness to break ties and applying the requested limit. An
 untouched blocker with higher inherited priority can still appear first.
 
-The native Keeper shows `spec landed SHA` in `ready` and `show` when the
-default branch has only landed the item's specification. Such a landing
-changes only `docs/specs/`, `changelog.d/`, or direct `.map` fragments in
-`docs-map.d/`. A commit that also changes another path still counts as
-delivery. Open PRs and stale premises can still block a claim.
+See [Keeper delivery evidence](keeper-delivery-evidence.md) for merge hints,
+commit trailers and persisted notes.
 
 The keeper setting `claim_preflight_s` defaults to 30 seconds and accepts a positive
 JSON integer. The daemon applies it at startup to claim, worker claim, and claim

@@ -2,7 +2,12 @@
 use super::{installation, repos, scope, Ledger, Object, Options, Python, Result, Session};
 #[path = "daemon_pages.rs"]
 mod daemon_pages;
-use daemon_pages::Pages;
+use daemon_pages::{publish_snapshot, Pages};
+pub(super) mod named;
+#[cfg(test)]
+mod named_tests;
+#[cfg(test)]
+pub(super) mod test_support;
 #[cfg(test)]
 #[path = "daemon_tests.rs"]
 pub(super) mod tests;
@@ -103,6 +108,12 @@ pub(super) fn control<'py>(
     settings: &Object<'py>,
     action: &Object<'py>,
 ) -> Result<Object<'py>> {
+    if action
+        .method("__contains__", &[&py.text("keys")?])?
+        .truth()?
+    {
+        return named::control(py, server, action);
+    }
     let request = action.decode_json::<Request>()?;
     let settings = settings.decode_json::<Settings>()?;
     if request.full && !request.since.is_empty() {
@@ -285,7 +296,12 @@ fn pages(
                 *apply_attempted = true;
                 if py.split_close(&session.server.attr("store")?)? {
                     return daemon_pages::apply_committed(
-                        session, scope, &principal, &bundle, cursor, &seats,
+                        session,
+                        scope.map(scope::Page::Cursor),
+                        &principal,
+                        &bundle,
+                        cursor,
+                        &seats,
                     );
                 }
                 let lock = timing.method(
@@ -303,7 +319,7 @@ fn pages(
                     &py.int(scope::PAGE_SIZE as _)?,
                     cursor,
                     &yes,
-                    scope,
+                    scope.map(scope::Page::Cursor),
                     &seats,
                 )
             }
@@ -378,19 +394,4 @@ fn apply_page<'py>(
             .method("fail", &[&py.text("postgres connection lost")?])?;
     }
     result
-}
-
-/// The configured snapshot captures through a separate committed reader.
-fn publish_snapshot(session: &Session<'_>) -> Result<()> {
-    let server = &session.server;
-    let writer = server.attr("snapshot_writer")?;
-    if writer.truth()? {
-        writer.method("mark", &[])?;
-    } else {
-        session
-            .py
-            .module("plangraph.keeper.api")?
-            .method("write_snapshot", &[server, &server.attr("system")?])?;
-    }
-    Ok(())
 }

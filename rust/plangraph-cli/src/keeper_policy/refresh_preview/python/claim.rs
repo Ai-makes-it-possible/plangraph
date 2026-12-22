@@ -1,5 +1,5 @@
 //! Install spec-landing projections at the Keeper's existing context boundaries.
-mod cache;
+pub(super) mod cache;
 mod direct;
 mod index;
 #[cfg(test)]
@@ -9,12 +9,15 @@ use super::{
     batch::{invoke, method},
     MethodDef, Object, Python, Raw, Result,
 };
+use crate::keeper_policy::refresh_preview::claim_landings::spec_hint;
+use serde_json::Value;
 use std::time::{Duration, Instant};
 
-const HINT: &str = "spec_landed";
+const HINT: &str = "trailer_only";
 static WORK: MethodDef = method(c"native_claim_work", direct::work);
 static DELIVERY: MethodDef = method(c"native_indexed_delivery", index::delivery);
 static STALE: MethodDef = method(c"native_claim_stale", stale);
+static NOTE: MethodDef = method(c"native_show_note", note);
 
 impl Python {
     /// Bind the writer and all committed read views before the daemon serves requests.
@@ -24,10 +27,16 @@ impl Python {
             .attr("ContextMixin")?;
         let descriptor = self.module("functools")?.attr("partialmethod")?;
         let builtins = self.module("builtins")?;
-        for (name, callback) in [
-            ("_work", &WORK),
-            ("_indexed_delivery", &DELIVERY),
-            ("_stale_reason", &STALE),
+        for (class, name, callback) in [
+            (class.owned(), "_work", &WORK),
+            (class.owned(), "_indexed_delivery", &DELIVERY),
+            (class, "_stale_reason", &STALE),
+            (
+                self.module("plangraph.keeper.store_read")?
+                    .attr("ReadMixin")?,
+                "_run_derived",
+                &NOTE,
+            ),
         ] {
             let original = get(self, &class.attr("__dict__")?, name)?;
             if builtins
@@ -37,7 +46,7 @@ impl Python {
                 continue;
             }
             let payload = if name == "_work" {
-                self.arguments(&[&original, &direct::candidate_reader(self)?])?
+                self.arguments(&[&original, &self.trailer_candidates()?])?
             } else {
                 original
             };
@@ -48,7 +57,7 @@ impl Python {
     }
 }
 
-/// Report a spec landing on active items when the existing stale reason has no delivery.
+/// Show a trailer-only landing on an active item without a proven delivery.
 unsafe extern "C" fn stale(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let store = args.tuple_at(0)?;
@@ -59,25 +68,63 @@ unsafe extern "C" fn stale(original: Raw, args: Raw) -> Raw {
             return Ok(None);
         };
         let work = lookup(py, &ctx, "work_exists")?;
-        if !work.truth()? || lookup(py, &work, "commits")?.truth()? {
+        if !work.truth()? {
             return Ok(Some(previous));
         }
-        let hint = lookup(py, &work, HINT)?;
         let terminal = py.module("plangraph.views")?.attr("TERMINAL")?;
-        if !hint.truth()?
-            || terminal
-                .method("__contains__", &[&lookup(py, &item, "state")?])?
-                .truth()?
+        if terminal
+            .method("__contains__", &[&lookup(py, &item, "state")?])?
+            .truth()?
         {
             return Ok(Some(previous));
         }
-        let hint = py.decode(&hint)?;
+        let commits = lookup(py, &work, "commits")?;
+        if commits.truth()? {
+            let commit: Value = commits
+                .method("__getitem__", &[&py.int(0)?])?
+                .decode_json()?;
+            return match commit_details(&commit) {
+                Some(details) if previous.truth()? => py
+                    .text(&format!("{} | {details}", py.decode(&previous)?))
+                    .map(Some),
+                _ => Ok(Some(previous)),
+            };
+        }
+        let commit: Value = lookup(py, &work, HINT)?.decode_json()?;
+        let Some(hint) = spec_hint(&commit) else {
+            return Ok(Some(previous));
+        };
+        let hint =
+            commit_details(&commit).map_or(hint.clone(), |details| format!("{hint} | {details}"));
         let message = if previous.truth()? {
             format!("{}; {hint}", py.decode(&previous)?)
         } else {
             hint
         };
         py.text(&message).map(Some)
+    })
+}
+
+/// Include immutable subject and paths in the existing text rendering surfaces.
+fn commit_details(commit: &Value) -> Option<String> {
+    let paths: Vec<String> = serde_json::from_value(commit["changed_paths"].clone()).ok()?;
+    let subject = commit["subject"].as_str()?.replace(char::is_control, " ");
+    let paths = if paths.is_empty() {
+        "no changed paths".into()
+    } else {
+        paths.join(", ").replace(char::is_control, " ")
+    };
+    Some(format!("{subject} | {paths}"))
+}
+
+/// Expose the persisted note from the same row used to build Keeper show.
+unsafe extern "C" fn note(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let result = original.forward_preserving_error(&args, || Ok(()))?;
+        if let Some(info) = &result {
+            put(py, info, "note", &lookup(py, &args.tuple_at(2)?, "note")?)?;
+        }
+        Ok(result)
     })
 }
 

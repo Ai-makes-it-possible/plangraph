@@ -8,6 +8,7 @@ use pg_worker_core::{git::git, host_command};
 use serde_json::Value;
 
 use super::args::Args;
+use super::is_full_sha;
 
 const WORKFLOW: &str = ".github/workflows/tests.yml";
 const MATRIX: &str = "deploy/ci-watch/matrix.toml";
@@ -41,14 +42,6 @@ fn id(value: &Value) -> Option<u64> {
     value.as_u64().filter(|id| *id > 0)
 }
 
-/// Validate a full hexadecimal Git object name.
-fn sha(value: &str) -> bool {
-    value.len() == 40
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-}
-
 /// Compare a main dispatch to the first parent of its immutable event head.
 pub(super) fn comparison_base(root: &Path, args: &Args<'_>) -> Result<String, String> {
     let base = args.get("base");
@@ -59,7 +52,7 @@ pub(super) fn comparison_base(root: &Path, args: &Args<'_>) -> Result<String, St
         return Ok(base.into());
     }
     let head = args.get("head");
-    if !sha(head) {
+    if !is_full_sha(head) {
         return Err("main dispatch needs an event head SHA to resolve its first parent".into());
     }
     git(
@@ -112,7 +105,10 @@ fn scope(root: &Path, c: &Coordinates<'_>) -> Result<(toml::Value, String), Stri
     args.extend(paths.iter().map(String::as_str));
     let blobs = git(&args)?;
     let blobs: Vec<_> = blobs.split_whitespace().collect();
-    if blobs.len() != refs.len() || !sha(blobs[0]) || blobs.iter().any(|blob| *blob != blobs[0]) {
+    if blobs.len() != refs.len()
+        || !is_full_sha(blobs[0])
+        || blobs.iter().any(|blob| *blob != blobs[0])
+    {
         return Err("base, dispatched head and PR workflow blobs differ".into());
     }
     if git(&["merge-base", "--is-ancestor", c.base, c.head]).is_err()
@@ -305,7 +301,7 @@ pub(super) fn reusable(root: &Path, c: &Coordinates<'_>) -> Result<String, Strin
         .is_some_and(|(owner, repo)| valid_word(owner) && valid_word(repo))
         || ![c.base, c.head, c.merge, c.workflow_sha]
             .into_iter()
-            .all(sha)
+            .all(is_full_sha)
         || [c.repo_id, c.actor_id, c.run_id].contains(&0)
     {
         return Err(

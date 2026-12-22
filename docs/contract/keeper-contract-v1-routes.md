@@ -36,17 +36,19 @@ from before the audience migration lack recipient membership.
 Any role. Query: `n` (default 10), `all` (any value: no limit), `project`,
 `owner`, `mine` (`1`/`true`: items whose `owner` is the caller), `agent`
 (`1`/`true`: drop operator items). Default text. `fmt=json` gives
-`{items: [Item], needs_reconcile: [Item], spec_blocked: [{key, reasons}], merged_count: count, unblocks: {key: count}}`
+`{items: [Item], needs_reconcile: [Item], spec_blocked: [{key, reasons}], spec_notices: [{key, code}], merged_count: count, unblocks: {key: count}}`
 [Ready]. `items` contains claimable work, ordered by priority desc, `unblocks`
 desc, `estimate_h`, and key. For JSON, `include_merged=1` includes work already
 merged on the default branch in `needs_reconcile`. Merged work stays out of
 `items`. `merged_count` counts merged rows among the selected candidates before applying `n`
 and is independent of `include_merged`. A non-integer `n` returns `400`. The native
 server filters spec-blocked lanes before applying `n`. The reason codes are
-`missing_edge`, `unmet_prerequisite`, `open_question`, `held_at_dispatch`,
-`legacy_classification_needed` and `unverified_packet`. Edge reasons include
+`missing_edge`, `unmet_prerequisite`, `open_question`, `held_at_dispatch`
+and `unverified_packet`. Edge reasons include
 `prerequisite` and `state`. Question reasons include the spec-local `id`.
-Text uses `Spec blocked KEY` lines.
+Legacy packets and unavailable preflight observations keep ordinary eligibility.
+The notice codes are `legacy_classification_needed` and `spec_preflight_unavailable`.
+HTTP text uses `Spec blocked KEY` and `Spec notice KEY` lines.
 If concurrent definition changes keep adding candidates while spec prerequisites
 are verified, ready returns a retryable `409` conflict.
 
@@ -147,6 +149,8 @@ the verified spec into `depends_on`. Edits preserve caller edges and use
 the same rule in `apply_ops`. Removing a mandatory edge returns a validation
 refusal such as `demo:WORK: cannot remove mandatory spec prerequisite
 demo:PREDECESSOR`. A changed policy ref returns a retryable conflict.
+Legacy packets use the ordinary definition rules. A malformed declared packet
+or an unavailable preflight observation refuses the affected definition as `bad_state`.
 
 Set `check: true` in the object body to validate a create batch with the same
 authorisation and graph checks. Success returns `{checked:[keys]}`. Independent

@@ -145,6 +145,7 @@ fn prerequisites_report_lists_spec_keeper_drift() {
         row("demo:DOT.TED", "lane", "open", Some("")),
         row("demo:BROKEN", "lane", "open", None),
         row("demo:UNMATCHED", "lane", "open", None),
+        row("demo:LEGACY", "lane", "open", None),
     ];
     let mut chain = vec!["demo:OLD".to_owned()];
     chain.extend((0..15).map(|number| format!("demo:ALIAS-{number}")));
@@ -169,7 +170,7 @@ fn prerequisites_report_lists_spec_keeper_drift() {
             ],
         )
     };
-    let observed = |snapshot: &Value| {
+    let observed = |snapshot: &Value, active_legacy| {
         let out = run(snapshot);
         assert!(
             out.status.success(),
@@ -181,11 +182,11 @@ fn prerequisites_report_lists_spec_keeper_drift() {
         assert_eq!(result["head_seq"], snapshot["snapshot"]["head_seq"]);
         assert_eq!(result["record_count"], rows.len());
         assert_eq!(result["legacy_review_required"], 1);
+        assert_eq!(result["active_legacy_lanes"], active_legacy);
         result["findings"].as_array().unwrap().clone()
     };
     let expected = vec![
         json!({"path":"docs/specs/BROKEN.md","reason":"incomplete_packet"}),
-        json!({"key":"demo:LEGACY","path":"docs/specs/LEGACY.md","reason":"orphan_packet"}),
         json!({"key":"demo:LEGACY","path":"docs/specs/LEGACY.md","reason":"legacy_classification_needed"}),
         json!({"key":"demo:LEGACY","path":"docs/specs/LEGACY.md","reason":"ambiguous_requirements","detail":"Review legacy dispatch prose and confirm unresolved predecessor or approval requirements."}),
         json!({"key":"demo:ORPHAN","path":"docs/specs/ORPHAN.md","reason":"orphan_packet"}),
@@ -198,15 +199,16 @@ fn prerequisites_report_lists_spec_keeper_drift() {
         json!({"key":"demo:SAMPLE","reason":"held_at_dispatch"}),
         json!({"key":"demo:UNMATCHED","state":"open","reason":"lane_without_packet"}),
     ];
-    assert_eq!(observed(&snapshot), expected);
-    assert_eq!(observed(&snapshot), expected);
+    assert_eq!(observed(&snapshot, 1), expected);
+    assert_eq!(observed(&snapshot, 1), expected);
     snapshot["snapshot"]["head_seq"] = json!(41);
     snapshot["snapshot"]["items"][0]["depends_on"] = json!(["demo:ONE", "demo:TWO"]);
     let corrected: Vec<_> = expected
         .into_iter()
         .filter(|finding| finding["reason"] != "missing_edge")
         .collect();
-    assert_eq!(observed(&snapshot), corrected);
+    snapshot["snapshot"]["items"][rows.len() - 1]["state"] = json!("done");
+    assert_eq!(observed(&snapshot, 0), corrected);
 
     for (field, value) in [
         ("route", json!("/v1/snapshot?project=demo")),

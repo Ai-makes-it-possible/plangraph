@@ -117,12 +117,21 @@ No THROUGHPUT writer round starts before this amendment is on main.
   Measure the gap for 7 days. Keep 900 s if fewer than 5% of consecutive observations
   exceed it; otherwise set it to the measured p95. A longer gap splits the window and is
   reported as a gap. The 7-day result is recorded in the keeper item's evidence.
-- A4 owner-wait inputs. Three inputs wait for the owner, each as an operator leaf with a
-  gate edge: the quota attestor, the protected roster projection (A10/G0b) for review
-  rows, and the Keeper journal proof publication for landing membership. Until each one
-  is answered, the code reports `account-level estimate only` for subscription comparisons,
-  `unknown` for review rows without the protected projection, and `membership_unknown`
-  for landings without a digest-bound journal row. The code never guesses these values.
+- A4 owner inputs. On 21 December the owner chose the default for answer 13a
+  (D-7358, supplied epoch 4 decision). Subscription comparisons stay
+  `account-level estimate only` and campaign percentage points per item remain
+  unknown. This supersedes the temporary quota-attestor hold in A4 and the
+  independent-evidence exception in Decision source 8 for this item. The quota
+  attestor needs no further owner answer for this scope. Keep the existing
+  `quota_comparison` report contract, including a null
+  `campaign_percentage_points_per_item`. The A4 base `c8e0c8ee0` has this behavior in
+  `rust/plangraph-cli/src/throughput/subscriptions.rs::comparison_scope` and
+  `rust/plangraph-cli/src/throughput/report.rs:147`, with regression assertions at
+  `rust/plangraph-cli/tests/throughput.rs:112` and `rust/plangraph-cli/tests/throughput.rs:116`.
+  The protected roster projection (A10/G0b) for review rows and Keeper journal
+  proof publication for landing membership keep their own gates. Report `unknown`
+  for review rows without the projection and `membership_unknown` for landings
+  without a digest-bound journal row.
 
 ## Non-goals
 

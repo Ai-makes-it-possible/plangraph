@@ -303,6 +303,7 @@ fn ready_excludes_open_spec_prerequisites() {
     assert_valid_seed(&seed, &[]);
     let repo = repo();
     let root = repo.path();
+    graph::compatibility_packets(root);
     for (id, deps, questions, hold) in [
         ("HOLD", &[][..], &["Q1"][..], true),
         ("TRAIN", &["demo:DEP"][..], &[][..], false),
@@ -341,6 +342,7 @@ fn ready_excludes_open_spec_prerequisites() {
     assert_eq!(
         ready["spec_blocked"],
         json!([
+            {"key":"demo:BAD-DECLARATION","reasons":[{"code":"unverified_packet"}]},
             {"key":"demo:CANCEL-BLOCKED","reasons":[{"code":"missing_edge","prerequisite":"demo:STOPPED","state":"cancelled"},{"code":"unmet_prerequisite","prerequisite":"demo:STOPPED","state":"cancelled"}]},
             {"key":"demo:HOLD","reasons":[{"code":"open_question","id":"Q1"},{"code":"held_at_dispatch"}]},
             {"key":"demo:INVALID","reasons":[{"code":"unverified_packet"}]},
@@ -353,6 +355,7 @@ fn ready_excludes_open_spec_prerequisites() {
         uncapped["items"],
         keeper.json("ready?fmt=json&project=demo&all=1", None)["items"]
     );
+    graph::check_legacy_ready(&keeper, &uncapped);
     let text = keeper
         .call("ready?project=demo&n=0", None, None, false)
         .body_mut()

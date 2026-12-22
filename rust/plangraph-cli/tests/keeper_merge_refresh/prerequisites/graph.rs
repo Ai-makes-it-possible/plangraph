@@ -1,6 +1,7 @@
 //! Seed graphs for the Keeper prerequisite daemon tests.
 
-use super::daemon::lane;
+use super::daemon::{lane, row, Keeper};
+use super::fixture::{declarations, scaffold};
 use pyo3::prelude::*;
 use pyo3::types::PyList;
 use serde_json::{json, Value};
@@ -50,8 +51,44 @@ pub(super) fn readiness_seed() -> Vec<Value> {
             lane("DEP"),
             lane("DONE"),
             lane("STOPPED"),
+            lane("LEGACY"),
+            lane("BAD-DECLARATION"),
         ],
     )
+}
+
+/// Include a pre-rollout packet and a separately identified malformed declaration.
+pub(super) fn compatibility_packets(root: &Path) {
+    scaffold(root, "demo:LEGACY");
+    declarations(root, "LEGACY", None, "");
+    scaffold(root, "demo:BAD-DECLARATION");
+    declarations(
+        root,
+        "BAD-DECLARATION",
+        Some(json!([])),
+        "- Held at dispatch false",
+    );
+}
+
+/// An existing lane remains eligible and can be edited without dispatch declarations.
+pub(super) fn check_legacy_ready(keeper: &Keeper, ready: &Value) {
+    assert!(ready["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["key"] == "demo:LEGACY"));
+    assert_eq!(
+        ready["spec_notices"],
+        json!([{"key":"demo:LEGACY","code":"legacy_classification_needed"}])
+    );
+    keeper.json(
+        "edit_definition",
+        Some(json!({"key":"demo:LEGACY","fields":{"title":"Edited legacy fixture"}})),
+    );
+    assert_eq!(
+        row(&keeper.snapshot(), "demo:LEGACY")["title"],
+        "Edited legacy fixture"
+    );
 }
 
 /// Give each proposed item a path to a goal without altering its own dependencies.
