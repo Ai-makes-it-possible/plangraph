@@ -28,6 +28,8 @@ pub(super) struct Row {
 pub(super) struct Input {
     pub tuple: String,
     pub spec: Option<String>,
+    /// The commit the packet was read from; a moved ref alone is no new revision.
+    pub commit: Option<String>,
 }
 
 impl Input {
@@ -102,6 +104,7 @@ impl History {
                     input: Input {
                         tuple: text(&payload["input"]),
                         spec: payload["spec"].as_str().map(str::to_owned),
+                        commit: payload["commit"].as_str().map(str::to_owned),
                     },
                     seq: row.seq,
                     at,
@@ -131,6 +134,11 @@ impl History {
 
     pub fn attempt(&self, id: &str) -> Option<&Attempt> {
         self.attempts.iter().find(|attempt| attempt.id == id)
+    }
+
+    /// The packet digest the latest reservation read.
+    pub fn last_spec(&self) -> Option<String> {
+        self.attempts.last()?.input.spec.clone()
     }
 
     /// The first outcome of an attempt is final.

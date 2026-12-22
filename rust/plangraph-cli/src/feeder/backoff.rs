@@ -29,8 +29,10 @@ const CAPACITY: [&str; 9] = [
 #[derive(Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Dispatch {
-    /// Nothing was sent, or the Keeper refused the grant.
+    /// Nothing was sent yet, or the Keeper refused the grant.
     Unsent,
+    /// The request was stopped before it was sent.
+    Stopped,
     /// A request left this host and no answer settled it; a record without a state reads so.
     #[default]
     Unanswered,
@@ -54,7 +56,7 @@ struct Attempt {
 impl Attempt {
     /// The one question every reader asks before it treats the launch as writer-free.
     fn may_run(&self) -> bool {
-        self.dispatch != Dispatch::Unsent
+        !matches!(self.dispatch, Dispatch::Unsent | Dispatch::Stopped)
     }
 }
 
@@ -297,10 +299,22 @@ pub(super) fn dispatch(
             let failure = format!("start budget dispatch not granted: {}", reply["reason"]);
             (answer, failure)
         }
-        Err(CallError { sent: false, error }) => {
-            record.dispatch = Dispatch::Unsent;
-            save(state, &record).map_err(io::Error::other)?;
-            return Err(unsent(format!("start budget dispatch not sent: {error}")));
+        Err(CallError {
+            sent: false,
+            fault,
+            error,
+        }) => {
+            record.dispatch = Dispatch::Stopped;
+            // An unwritten stop changes nothing here: unproven, the attempt settles as capacity.
+            if let Err(error) = save(state, &record) {
+                eprintln!("feeder start budget: {error}");
+            }
+            let reason = format!("start budget dispatch not sent: {error}");
+            return Err(if fault {
+                io::Error::other(reason)
+            } else {
+                unsent(reason)
+            });
         }
         Err(CallError { error, .. }) => {
             // A refusal code is the Keeper's answer; any other failure leaves the request open.
@@ -373,7 +387,7 @@ fn settle(
 ) {
     let confirmed = record.members.keys().all(|key| {
         let body = json!({"op":"settle","attempt":record.attempt,"key":key,
-            "outcome":record.outcome.as_deref().unwrap_or("failure"),
+            "outcome":record.outcome.as_deref().unwrap_or("capacity"),
             "reason":record.reason,"abandoned":abandoned});
         match post(keeper, body, end) {
             Ok(reply) => reply["settled"] == true || reply["known"] == false,
@@ -408,7 +422,8 @@ pub(super) fn reconcile(
             Some(None) => (),
             // Only the Keeper can say that no grant was given; it refuses to abandon one.
             None if record.dispatch != Dispatch::Granted => {
-                record.outcome = Some("failure".into());
+                // No refusal, failed run or local fault is on record: the start is given back.
+                record.outcome = Some("capacity".into());
                 record.reason = "reservation abandoned before dispatch".into();
                 settle(keeper, state, &record, true, end);
             }

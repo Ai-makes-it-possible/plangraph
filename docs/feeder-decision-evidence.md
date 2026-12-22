@@ -61,9 +61,11 @@ nothing is dispatched. From the dispatch request on, a writer counts as possibly
 running: the claims are kept and the request is not sent again, until the Keeper
 refuses the grant or a run record proves the end. A lost answer changes nothing.
 Once the original claim is gone and the Keeper recorded no grant, the Keeper
-settles the unanswered dispatch as an abandoned failure. A request that never left
-the host (the launch cutoff passed, or no connection) gives the start back as
-capacity.
+settles the abandoned reservation as capacity. A request that never left the host
+because the launch cutoff passed or no connection was made also gives the start
+back. A local fault that stops it (unreadable token file, missing or unusable URL,
+curl not runnable) is a failed start. A failure always rests on a proof: a refused
+request, a failed run record or such a local fault.
 
 A run record counts for an attempt only when it is an implement run that still
 names every reserved item and carries the launch's status path. A scope addition

@@ -1,5 +1,5 @@
 //! The journal's four writes. Each runs inside the transaction its POST route opened.
-use super::{policy, refuse, Answer, Caller, Item, Result};
+use super::{attempt_filter::attempt_filter, policy, refuse, Answer, Caller, Item, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -28,9 +28,9 @@ impl Caller<'_, '_> {
 
     fn reserve(&self, body: &Value) -> Answer {
         let (Some(attempt), Some(members), Some(host)) = (
-            text_field(body, "attempt"),
+            plain_field(body, "attempt"),
             members(body),
-            text_field(body, "host"),
+            plain_field(body, "host"),
         ) else {
             return refuse("validation", "reserve needs attempt, host and members");
         };
@@ -78,7 +78,7 @@ impl Caller<'_, '_> {
                 key,
                 policy::RESERVED,
                 json!({"attempt":attempt,"epoch":epoch,"host":host,
-                       "input":input.tuple,"spec":input.spec}),
+                       "input":input.tuple,"spec":input.spec,"commit":input.commit}),
             )?;
         }
         Ok(Ok(
@@ -91,15 +91,7 @@ impl Caller<'_, '_> {
         let mut reserved = BTreeMap::new();
         // The database matches kind and attempt on the decoded JSON fields before a row is read.
         let backend = self.store.attr("conn")?.attr_or_none("backend")?;
-        let payload = if backend.truth()? {
-            "e.payload::json"
-        } else {
-            "e.payload"
-        };
-        let filter = format!(
-            "WHERE e.key IS NOT NULL AND {payload}->>'kind'='{}' AND {payload}->>'attempt'=?",
-            policy::RESERVED
-        );
+        let filter = attempt_filter(backend.truth()?, policy::RESERVED);
         for row in self.rows(&filter, Some(attempt))? {
             let history = policy::History::read(std::slice::from_ref(&row))?;
             if let Some(found) = history.attempt(attempt) {
@@ -120,9 +112,9 @@ impl Caller<'_, '_> {
     /// The single transition that lets the spawner run for a reservation.
     fn dispatch(&self, body: &Value) -> Answer {
         let (Some(attempt), Some(members), Some(status)) = (
-            text_field(body, "attempt"),
+            plain_field(body, "attempt"),
             members(body),
-            text_field(body, "status"),
+            plain_field(body, "status"),
         ) else {
             return refuse("validation", "dispatch needs attempt, status and members");
         };
@@ -188,10 +180,10 @@ impl Caller<'_, '_> {
             return refuse("conflict", format!("{key}: no run was dispatched"));
         }
         if body["abandoned"] == true {
-            if outcome != "failure" {
+            if outcome != "capacity" {
                 return refuse(
                     "validation",
-                    "an abandoned reservation settles as a failure",
+                    "nothing proves a start of an abandoned reservation; it settles as capacity",
                 );
             }
             if prior.dispatched {
@@ -300,6 +292,11 @@ impl Caller<'_, '_> {
 
 fn text_field<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
     body[name].as_str().filter(|value| !value.trim().is_empty())
+}
+
+/// A field the journal matches or repeats as an identity: no control characters.
+fn plain_field<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
+    text_field(body, name).filter(|value| !value.chars().any(char::is_control))
 }
 
 /// Members in canonical key order, so row guards are always taken alike.

@@ -111,12 +111,18 @@ pub trait Transport {
         end: Option<Instant>,
     ) -> Result<Value, CallError> {
         self.call_before(verb, body, end)
-            .map_err(|error| CallError { sent: true, error })
+            .map_err(|error| CallError {
+                sent: true,
+                fault: false,
+                error,
+            })
     }
 }
 /// A request that got no usable reply.
 pub struct CallError {
     pub sent: bool,
+    /// An unsent request that a definite local fault stopped, not a deadline or the network.
+    pub fault: bool,
     pub error: String,
 }
 pub(super) fn release_claim(keeper: &impl Transport, key: &str, epoch: u64) -> Result<(), String> {
@@ -177,6 +183,8 @@ impl Transport for SlowKeeper<'_> {
 }
 /// curl ends with these before it has a connection to send the request on.
 const CURL_NOT_CONNECTED: [i32; 5] = [5, 6, 7, 35, 60];
+/// curl ends with these on a URL it cannot use.
+const CURL_BAD_URL: [i32; 2] = [1, 3];
 
 fn post(
     env: &Env,
@@ -189,24 +197,27 @@ fn post(
     let out =
         run_curl(env, verb, body, max_time_secs, end, &mut started).map_err(|error| CallError {
             sent: started,
+            fault: !started && error != DEADLINE,
             error,
         })?;
-    let (sent, error) = match out.status.code() {
-        Some(0) => match http_response(&out.stdout, verb) {
-            Ok(reply) => return Ok(reply),
-            Err(error) => (true, error),
-        },
-        Some(28) => (true, KEEPER_TIMEOUT.into()),
-        Some(code) => (
-            !CURL_NOT_CONNECTED.contains(&code),
-            format!("keeper request failed: curl_exit={code}"),
-        ),
-        None => (
+    let failed = |sent, fault, error| Err(CallError { sent, fault, error });
+    match out.status.code() {
+        Some(0) => http_response(&out.stdout, verb).or_else(|error| failed(true, false, error)),
+        Some(28) => failed(true, false, KEEPER_TIMEOUT.into()),
+        Some(code) => {
+            let bad_url = CURL_BAD_URL.contains(&code);
+            failed(
+                !bad_url && !CURL_NOT_CONNECTED.contains(&code),
+                bad_url,
+                format!("keeper request failed: curl_exit={code}"),
+            )
+        }
+        None => failed(
             true,
+            false,
             format!("keeper request failed: curl {status}", status = out.status),
         ),
-    };
-    Err(CallError { sent, error })
+    }
 }
 
 /// Run one request; `started` says whether curl ran at all.

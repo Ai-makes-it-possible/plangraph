@@ -554,11 +554,15 @@ an unreleased form: a request that would read it is refused and names the type.
   streak. The starts of the last hour still count.
 - A reservation without a recorded outcome holds the item as
   `feeder_attempt_unresolved`.
-- The spec packets are read by their three file names, with one
-  `git cat-file --batch-check` per project repository, under one limit of 5 seconds
-  per request. A read of the projection holds the items of a repository that gave
-  no answer as `feeder_spec_unavailable` and answers the other projects. A
-  `reserve`, `release` of a stop or `settle` that needs that repository fails.
+- The spec packets are read by their three file names. Each project repository's
+  ref is resolved to one commit, every file is read from that commit with
+  `git cat-file --batch-check`, and all of a request's reads share one deadline of
+  5 seconds. A reservation records the digest with its commit; only the digest is
+  compared, so a moved ref with the same files releases nothing.
+- A read of the projection holds the items of a repository that gave no answer as
+  `feeder_spec_unavailable` (held, spec not readable), shows their history under
+  the last packet a reservation read, and answers the other projects. A `reserve`,
+  `release` of a stop or `settle` that needs that repository fails.
 
 `GET /v1/feeder_backoff?fmt=json&project=plangraph` is read-only. It returns the
 limits and, per unfinished item with history, the count, streak, stop identity,
@@ -568,7 +572,9 @@ next eligible time and unresolved attempts.
 `release`. `reserve` and `dispatch` come from the `l1` or `worker` principal that
 holds the claims, and `dispatch` names every member of the reservation. `settle`
 comes from the principal that reserved the attempt, also after its claim is gone.
-`success` needs a dispatch, and an `abandoned` settlement is a `failure`.
+`success` needs a dispatch, and an `abandoned` settlement is `capacity`: nothing
+proves that a start was made. `reserve` and `dispatch` refuse control characters
+in `attempt`, `host` and `status`.
 `release` comes from the router. It names `key`, a decision `reference` and
 either the current `stop`, or an unresolved `attempt` with `proof` that it started
 nothing and an item that is no longer claimed:

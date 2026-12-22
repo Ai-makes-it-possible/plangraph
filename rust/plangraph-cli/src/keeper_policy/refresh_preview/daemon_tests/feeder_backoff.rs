@@ -135,7 +135,7 @@ fn feeder_backoff_settlement_stops_once_and_releases_by_authority() {
     let other = json!({"op":"settle","attempt":"u1","key":"demo:THREE","outcome":"success"});
     assert!(keeper.post("beta", other).unwrap_err().starts_with("forbidden"));
     let abandoned = json!({"op":"settle","attempt":"u1","key":"demo:THREE",
-        "outcome":"failure","abandoned":true});
+        "outcome":"capacity","abandoned":true});
     assert!(keeper
         .post("alpha", abandoned.clone())
         .unwrap_err()
@@ -252,7 +252,7 @@ fn feeder_backoff_grants_and_settlements_need_their_whole_evidence() {
     for (outcome, abandoned, code) in [
         ("success", false, "conflict"),
         ("success", true, "conflict"),
-        ("capacity", true, "validation"),
+        ("failure", true, "validation"),
     ] {
         let body = json!({"op":"settle","attempt":"r1","key":"demo:ONE",
             "outcome":outcome,"abandoned":abandoned});
@@ -263,6 +263,10 @@ fn feeder_backoff_grants_and_settlements_need_their_whole_evidence() {
         "reference":"D-0003","proof":"  "});
     assert!(keeper.post("router", blank).unwrap_err().starts_with("validation"));
     assert_eq!(keeper.count("feeder_settled"), 0);
+    // Nothing proves a start of a reservation that was never dispatched, so it is given back.
+    let back = json!({"op":"settle","attempt":"r1","key":"demo:ONE",
+        "outcome":"capacity","abandoned":true});
+    assert_eq!(keeper.post("alpha", back).unwrap()["disposition"], "capacity");
 
     // A clock that moved back leaves later reservations outside the window.
     keeper.at(-60);
@@ -479,4 +483,138 @@ fn feeder_backoff_attempt_lookup_reads_only_its_own_rows() {
     assert_eq!(keeper.reserve("alpha", "mine", &members)["granted"], true);
     let granted = keeper.dispatch("alpha", "mine", &members).unwrap();
     assert_eq!(granted["dispatch"], true, "{granted}");
+}
+
+/// One read resolves the ref once, names that commit for every packet file and records it.
+#[cfg(unix)]
+#[test]
+fn feeder_backoff_spec_read_takes_every_path_from_one_commit() {
+    let Some(py) = test_interpreter("feeder_backoff_spec_read_takes_every_path_from_one_commit")
+    else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    let tip = git(keeper.root.path(), &["rev-parse", "HEAD"]);
+    let bin = tempfile::tempdir().unwrap();
+    let inherited = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("git"))
+        .find(|file| file.is_file())
+        .unwrap();
+    // A recording git in front of the real one; only this child process sees it.
+    let script = format!(
+        "#!/bin/sh\ntee -a \"$(dirname \"$0\")/asked\" | {} \"$@\"\n",
+        real.display()
+    );
+    std::fs::write(bin.path().join("git"), script).unwrap();
+    std::fs::set_permissions(
+        bin.path().join("git"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let mut path = vec![bin.path().to_path_buf()];
+    path.extend(std::env::split_paths(&inherited));
+    std::env::set_var("PATH", std::env::join_paths(path).unwrap());
+    let epoch = keeper.claim("demo:ONE", "alpha");
+    assert_eq!(keeper.reserve("alpha", "c1", &[("demo:ONE", epoch)])["granted"], true);
+    std::env::set_var("PATH", inherited);
+
+    let asked = std::fs::read_to_string(bin.path().join("asked")).unwrap();
+    let files: Vec<_> = asked.lines().filter(|line| line.contains("docs/specs/")).collect();
+    assert_eq!(files.len(), 3, "{asked}");
+    assert!(files.iter().all(|line| line.starts_with(&format!("{tip}:"))), "{asked}");
+    let stored: Value = serde_json::from_str(
+        keeper.sql("SELECT payload FROM events WHERE key='demo:ONE'", &[])[0]["payload"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stored["commit"], tip.as_str(), "{stored}");
+}
+
+/// An unreadable packet changes nothing about what the history already says.
+#[test]
+fn feeder_backoff_unreadable_spec_shows_the_history_unchanged() {
+    let Some(py) = test_interpreter("feeder_backoff_unreadable_spec_shows_the_history_unchanged")
+    else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    let spec = keeper.root.path().join("docs/specs");
+    std::fs::create_dir_all(&spec).unwrap();
+    std::fs::write(spec.join("ONE.md"), "first packet").unwrap();
+    git(keeper.root.path(), &["add", "-A"]);
+    git(keeper.root.path(), &["commit", "-qm", "spec"]);
+    for (at, attempt) in [(0, "a1"), (3600, "a2"), (7200, "a3")] {
+        keeper.at(at);
+        keeper.start("alpha", attempt, "demo:ONE", "failure");
+    }
+    std::fs::write(spec.join("ONE.md"), "repaired packet").unwrap();
+    git(keeper.root.path(), &["commit", "-qam", "repair"]);
+    keeper.at(20_000);
+    keeper.start("alpha", "b1", "demo:ONE", "failure");
+    keeper.at(30_000);
+    let read = keeper.view("demo:ONE");
+    assert_eq!((&read["streak"], &read["stopped"]), (&json!(1), &json!(null)), "{read}");
+
+    git(keeper.root.path(), &["branch", "-m", "main", "moved"]);
+    let held = keeper.view("demo:ONE");
+    assert_eq!(held["reason"], "feeder_spec_unavailable", "{held}");
+    assert_eq!(held["eligible"], false);
+    assert_eq!((&held["streak"], &held["stopped"]), (&json!(1), &json!(null)), "{held}");
+}
+
+/// A thread the system refuses holds the project; it does not end the Keeper.
+#[cfg(target_os = "linux")]
+#[test]
+fn feeder_backoff_a_refused_thread_holds_the_project() {
+    let Some(py) = test_interpreter("feeder_backoff_a_refused_thread_holds_the_project") else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    keeper.start("alpha", "t1", "demo:ONE", "failure");
+    keeper.at(3600);
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: the call writes only the struct passed to it.
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NPROC, &mut limit) }, 0);
+    let none_left = libc::rlimit {
+        rlim_cur: 1,
+        ..limit
+    };
+    // SAFETY: the calls only read the struct; the limit is this child process's own.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &none_left) }, 0);
+    let refused = std::thread::Builder::new().spawn(|| ()).is_err();
+    // A privileged user is not held to the limit, so there is nothing to observe.
+    let held = refused.then(|| keeper.view("demo:ONE"));
+    // SAFETY: as above.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &limit) }, 0);
+    match held {
+        Some(held) => assert_eq!(held["reason"], "feeder_spec_unavailable", "{held}"),
+        None => eprintln!("SKIP: this user may start threads past RLIMIT_NPROC"),
+    }
+}
+
+/// Control characters never enter the journal through an attempt, a host or a status.
+#[test]
+fn feeder_backoff_writes_refuse_control_characters() {
+    let Some(py) = test_interpreter("feeder_backoff_writes_refuse_control_characters") else {
+        return;
+    };
+    let keeper = Journal::new(&py);
+    let epoch = keeper.claim("demo:ONE", "alpha");
+    let members = members_json(&[("demo:ONE", epoch)]);
+    for (attempt, host) in [("c1", "al\u{0}pha"), ("c\n1", "alpha")] {
+        let body = json!({"op":"reserve","attempt":attempt,"host":host,"members":members});
+        let refused = keeper.post("alpha", body).unwrap_err();
+        assert!(refused.starts_with("validation"), "{refused}");
+    }
+    assert_eq!(keeper.count("feeder_reserved"), 0);
+    assert_eq!(keeper.reserve("alpha", "c1", &[("demo:ONE", epoch)])["granted"], true);
+    let body = json!({"op":"dispatch","attempt":"c1","status":"st\u{0}","members":members});
+    let refused = keeper.post("alpha", body).unwrap_err();
+    assert!(refused.starts_with("validation"), "{refused}");
+    assert_eq!(keeper.count("feeder_dispatched"), 0);
 }

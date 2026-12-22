@@ -244,3 +244,60 @@ fn a_scope_addition_keeps_the_run_bound_to_its_launch() {
     let sent = settlements(state.path(), &[wider]);
     assert_eq!(sent[0]["outcome"], "success");
 }
+
+/// The record cannot be written once the transport has said that nothing was sent.
+struct Unwritable(PathBuf);
+
+impl Transport for Unwritable {
+    fn call(&self, _verb: &str, _body: Option<Value>) -> Result<Value, String> {
+        Err("unused".into())
+    }
+    fn send(
+        &self,
+        _verb: &str,
+        _body: Option<Value>,
+        _end: Option<Instant>,
+    ) -> Result<Value, CallError> {
+        let file = std::fs::read_dir(&self.0).unwrap().next().unwrap().unwrap();
+        std::fs::remove_file(file.path()).unwrap();
+        std::fs::create_dir(file.path()).unwrap();
+        Err(CallError {
+            sent: false,
+            fault: false,
+            error: "tick_deadline".into(),
+        })
+    }
+}
+
+#[test]
+fn a_stop_before_sending_stays_capacity_when_it_cannot_be_written() {
+    let state = reserved();
+    let keeper = Unwritable(state.path().into());
+    let mut may_own = false;
+    let error = dispatch(&keeper, state.path(), &claims(), "st", None, &mut may_own).unwrap_err();
+    assert!(!may_own);
+    assert_eq!(
+        crate::feeder::receipts::outcome(&error).0,
+        "capacity",
+        "{error}"
+    );
+}
+
+#[test]
+fn reconciliation_gives_back_an_attempt_nothing_proves() {
+    // Stopped before the dispatch, and a dispatch whose answer was lost.
+    for dispatched in [false, true] {
+        let state = reserved();
+        if dispatched {
+            grant(state.path(), &failing("keeper request timed out"), "st")
+                .0
+                .unwrap_err();
+        }
+        let sent = settlements(state.path(), &[]);
+        assert_eq!(
+            (&sent[0]["outcome"], &sent[0]["abandoned"]),
+            (&json!("capacity"), &json!(true)),
+            "{dispatched}: {sent:?}"
+        );
+    }
+}

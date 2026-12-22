@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+mod attempt_filter;
 mod input;
 mod ops;
 mod policy;
@@ -261,10 +262,13 @@ impl<'a, 'py> Caller<'a, 'py> {
             .collect();
         let inputs = self.inputs(&asked)?;
         let mut items = serde_json::Map::new();
-        for ((key, _, history), (input, answered)) in found.iter().zip(inputs) {
+        for ((key, _, history), (mut input, answered)) in found.iter().zip(inputs) {
+            if !answered {
+                input.spec = history.last_spec();
+            }
             let mut state = history.state(&input, self.now as i64);
             if !answered {
-                // The packet may have changed, so nothing about the streak can be released.
+                // Held, spec not readable: the history stands as its last read packet left it.
                 state.refusal = Some("feeder_spec_unavailable");
                 state.next_eligible = None;
             }

@@ -490,3 +490,45 @@ fn a_dispatch_that_never_left_gives_the_start_back_as_capacity() {
     let attempt: Value = serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
     assert_eq!(attempt["outcome"], "capacity", "{attempt}");
 }
+
+/// A token file the feeder cannot read, or a URL curl cannot use, is a fault of this start.
+#[cfg(unix)]
+#[test]
+fn a_local_fault_before_the_dispatch_is_a_failed_start() {
+    for (url, token) in [
+        ("http://127.0.0.1:1", "absent"),
+        ("ftp://127.0.0.1:1", "token"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let claims = BTreeMap::from([("plangraph:A".to_owned(), 19)]);
+        let granted = Fake(RefCell::new(vec![]));
+        backoff::reserve(&granted, dir.path(), "fixture", &claims, None).unwrap();
+        std::fs::write(dir.path().join("token"), "fixture-token").unwrap();
+        let env = Env::from([
+            ("PG_URL".into(), url.into()),
+            (
+                "PG_TOKEN_FILE".into(),
+                dir.path().join(token).to_string_lossy().into(),
+            ),
+        ]);
+        let mut adapter = Adapters {
+            keeper: Keeper { env: &env },
+            env: &env,
+            repo: dir.path().into(),
+            state: dir.path().into(),
+            host: "fixture".into(),
+        };
+        let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
+        let (_, may_own) = adapter
+            .start_with_ownership(&card, "brief", &claims)
+            .unwrap_err();
+        assert!(!may_own, "{url}: no request left this host");
+        let attempt = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.to_string_lossy().contains("attempt-"))
+            .expect("the unsettled attempt stays on disk");
+        let attempt: Value = serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
+        assert_eq!(attempt["outcome"], "failure", "{url}: {attempt}");
+    }
+}

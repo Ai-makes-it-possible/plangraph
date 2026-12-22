@@ -188,6 +188,7 @@ fn feeder_backoff_live_reserves_before_spawn_and_reconciles() {
     f.write("ready.json", r#"{"items":[]}"#);
     f.feed(SPAWNED, FIXED_FACTS);
     assert_eq!(writes(&f)[1]["abandoned"], true);
+    assert_eq!(writes(&f)[1]["outcome"], "capacity");
     assert!(attempts(&f).is_empty());
 
     // An unknown outcome stays reserved: the restarted feeder does not launch again.
