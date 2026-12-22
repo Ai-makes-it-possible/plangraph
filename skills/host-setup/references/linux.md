@@ -3,7 +3,7 @@
 ## Contents
 
 L1 packages, L1b network and SSH (native Ubuntu), L2 toolchains, L3 agent CLIs, L4 GitHub,
-repositories and work disk, L5 build, L6 Python, L7 configuration, L8 release and units, L9 git identity and hooks, L10 logins. Test record at the end.
+repositories and work disk, L5 build, L6 Python, L7 configuration, L8 release and units, L9 git identity and hooks, L10 logins (under WSL too, before readiness). Test record at the end.
 
 Blocks marked `bash` run without logins and without systemd (they were run in a container).
 Blocks marked `sh` need a login, systemd, a token or a second host.
@@ -12,10 +12,10 @@ Run as the fleet user, a normal user with sudo. Every block can be repeated.
 Set these first in every shell (values come from the operator or the controller session):
 
 ```sh
-export REPO_SLUG=<owner>/plangraph        # public code repository
-export DATA_SLUG=<owner>/<data-repo>      # private router data repository
-export HOST_ID=<host-id>                  # lowercase, letters digits hyphens
-export WORK_ROOT=<work-root>              # own filesystem (L4); loop image: /mnt/plangraph-work
+export REPO_SLUG='<owner>/plangraph'      # public code repository
+export DATA_SLUG='<owner>/<data-repo>'    # private router data repository
+export HOST_ID='<host-id>'                # lowercase, letters digits hyphens
+export WORK_ROOT='<work-root>'            # own filesystem (L4); loop image: /mnt/plangraph-work
 ```
 
 ## L1 packages
@@ -46,8 +46,8 @@ tailscale ip -4
 ```
 
 Then SSH (operator's OK: firewall change). The firewall and key-only login are in place before
-the server is installed. `ufw` denies all other incoming connections too. The block stops at the
-first error:
+the server is installed, and a fresh install is masked so it cannot start before the checks pass.
+`ufw` denies all other incoming connections too. The block stops at the first error:
 
 ```sh
 (
@@ -63,11 +63,16 @@ chmod 600 "$HOME/.ssh/authorized_keys"
 sudo mkdir -p /etc/ssh/sshd_config.d
 printf 'PubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\nAllowUsers %s\n' "$USER" |
   sudo tee /etc/ssh/sshd_config.d/00-plangraph.conf >/dev/null
+dpkg -s openssh-server >/dev/null 2>&1 || sudo systemctl mask ssh.service ssh.socket
 sudo apt-get install -y -q openssh-server
 sudo install -d -m 0755 /run/sshd
 sudo sshd -t
 sudo sshd -T | grep -Ei '^(passwordauthentication|authenticationmethods|allowusers) '
-sudo systemctl restart ssh
+sudo systemctl unmask ssh.service ssh.socket
+sudo systemctl daemon-reload
+sudo systemctl disable --now ssh.socket || true
+sudo systemctl enable ssh.service
+sudo systemctl restart ssh.service
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 )
 ```
@@ -77,7 +82,8 @@ The controller records this host key as in windows.md W6, then
 
 ## L2 toolchains
 
-Check: `rustc +1.100.0 --version; node --version; uv --version; protoc --version`. Skip what is present.
+Check: `rustc +1.100.0 --version; cargo +stable --version; node --version; uv --version; protoc --version`.
+Skip only what prints.
 The Rust pin is `rust-toolchain.toml`; keep the number below equal to its `channel`.
 
 ```bash
@@ -142,9 +148,13 @@ Readiness needs Codex to trust the checkout and to skip its update prompt (never
 ```bash
 (
 umask 077; mkdir -p "$HOME/.codex"; f="$HOME/.codex/config.toml"; touch "$f"
-{ echo 'check_for_update_on_startup = false'; grep -v '^check_for_update_on_startup' "$f" || true; } > "$f.new"
+# drop the old top-level key, indented or quoted; keys inside tables stay
+{ echo 'check_for_update_on_startup = false'
+  awk '/^[[:space:]]*\[/{t=1} t || !/^[[:space:]]*["\047]?check_for_update_on_startup["\047]?[[:space:]]*=/' "$f"; } > "$f.new"
 grep -qF "[projects.\"$HOME/code/plangraph\"]" "$f.new" ||
   printf '\n[projects."%s/code/plangraph"]\ntrust_level = "trusted"\n' "$HOME" >> "$f.new"
+python3 -c 'import sys,tomllib; tomllib.load(open(sys.argv[1],"rb"))' "$f.new" 2>/dev/null ||
+  { echo "the new Codex config is not valid TOML: kept the old one" >&2; rm -f "$f.new"; exit 1; }
 mv "$f.new" "$f"
 )
 ```
@@ -180,33 +190,48 @@ refused. A real second drive is the better choice; use its mount and skip the im
 with one disk gets one sparse ext4 image, sized to leave 20 percent of the disk free. Under WSL
 the image counts against the Windows disk. Not tested.
 
+The block creates an image only when there is none, as a root-owned mode 0600 file, and formats
+it only then. An existing file that is not ext4 is never written to: the block stops.
+
 ```sh
 (
 set -eu
+: "${WORK_ROOT:?}"
 img=/var/lib/plangraph-work.img
+row="$img $WORK_ROOT ext4 loop,nofail 0 2"
+stop() { echo "$*: stopping" >&2; exit 1; }
 disk=/; grep -qi microsoft /proc/version && disk=/mnt/c
-gb=$(df -B1G --output=size,avail "$disk" | awk 'NR==2{print $2-int($1/5)-1}')
-if ! mountpoint -q "$WORK_ROOT"; then
-  sudo mkdir -p "$WORK_ROOT"
-  if ! sudo test -f "$img"; then
-    [ "$gb" -ge 40 ] || { echo "only $gb GB usable, 40 needed" >&2; exit 1; }
-    sudo truncate -s "${gb}G" "$img"
+if ! mountpoint -q "$WORK_ROOT" || sudo test -e "$img"; then
+  if ! sudo test -e "$img"; then
+    gb=$(df -B1G --output=size,avail "$disk" | awk 'NR==2{print $2-int($1/5)-1}')
+    [ "$gb" -ge 40 ] || stop "only $gb GB usable, 40 needed"
+    new=$(sudo mktemp "$img.new.XXXXXX")
+    sudo truncate -s "${gb}G" "$new"
+    sudo mkfs.ext4 -q -F "$new"
+    sudo mv -n "$new" "$img"
   fi
-  sudo blkid -p "$img" >/dev/null || sudo mkfs.ext4 -q -F "$img"
-  grep -qs "^$img " /etc/fstab || echo "$img $WORK_ROOT ext4 loop,nofail 0 2" | sudo tee -a /etc/fstab >/dev/null
-  sudo mount "$WORK_ROOT"
-  sudo chown "$USER:" "$WORK_ROOT"
+  [ "$(sudo stat -c '%F %U %a' "$img")" = "regular file root 600" ] || stop "$img is not a root-owned 0600 file"
+  [ "$(sudo blkid -p -s TYPE -o value "$img")" = ext4 ] || stop "$img is not ext4, nothing written"
+  have=$(awk -v i="$img" -v m="$WORK_ROOT" '$1 !~ /^#/ && ($1==i || $2==m) {print $1" "$2" "$3" "$4}' /etc/fstab)
+  case "$have" in
+    "") echo "$row" | sudo tee -a /etc/fstab >/dev/null ;;
+    "$img $WORK_ROOT ext4 loop,nofail") ;;
+    *) stop "conflicting /etc/fstab rows for $img or $WORK_ROOT" ;;
+  esac
+  sudo mkdir -p "$WORK_ROOT"
+  mountpoint -q "$WORK_ROOT" || sudo mount "$WORK_ROOT"
 fi
-)
-mountpoint -q "$WORK_ROOT" && [ "$(stat -c %d "$WORK_ROOT")" != "$(stat -c %d "$(dirname "$WORK_ROOT")")" ] &&
-  echo "work disk ok"
-```
-
-Then the folders:
-
-```sh
+mountpoint -q "$WORK_ROOT" || stop "$WORK_ROOT is not mounted"
+[ "$(stat -c %d "$WORK_ROOT")" != "$(stat -c %d "$(dirname "$WORK_ROOT")")" ] || stop "$WORK_ROOT has no own device"
+src=$(findmnt -n -o SOURCE "$WORK_ROOT")
+if sudo test -e "$img"; then
+  [ "$(sudo losetup -n -O BACK-FILE "$src")" = "$img" ] || stop "$WORK_ROOT is mounted from $src, not from $img"
+fi
+sudo chown "$USER:" "$WORK_ROOT"
 sudo install -d -o "$USER" "$WORK_ROOT/plangraph" "$WORK_ROOT/plangraph/worktrees" \
   "$WORK_ROOT/plangraph/cache" "$WORK_ROOT/plangraph/cargo-target" "$WORK_ROOT/plangraph/sccache"
+echo "work disk ok"
+)
 ```
 
 ## L5 build the binaries
@@ -297,9 +322,15 @@ prints the path and `url token`.
 
 Needs L7, the L4 sign-in and systemd (`systemctl --user show-environment` succeeds; in WSL see windows.md W5).
 
+The block writes a starter profile only when there is none; an existing profile is applied as it
+is, so edit only what you mean to change. It stops at the first error.
+
 ```sh
+(
+set -euo pipefail
 sudo loginctl enable-linger "$USER"
 cd ~/code/plangraph
+if [ ! -e ~/.config/plangraph/host-profile.toml ]; then
 cat > ~/.config/plangraph/host-profile.toml <<TOML
 host = "$HOST_ID"
 python_env = "\$HOME/code/plangraph/.venv"
@@ -314,16 +345,23 @@ min_free_gb = 20
 [checkouts]
 plangraph = "\$HOME/code/plangraph"
 TOML
+fi
 plangraph host-sync --install-host-profile ~/.config/plangraph/host-profile.toml
 plangraph host-sync --install-env disk-hygiene
 plangraph host-sync --install-env worktree-sweep
 set -a; . ~/.config/plangraph/host-profile.env; set +a
-export CARGO_TARGET_DIR="$(pg-spawnd host build-target | jq -r .primary)"
+CARGO_TARGET_DIR=$(pg-spawnd host build-target | jq -er --arg m "$WORK_ROOT" \
+  'select(.mount == $m and .primary == $m + "/plangraph/cargo-target") | .primary')
+export CARGO_TARGET_DIR
 plangraph host-sync --install-release ~/code/plangraph
 plangraph host-sync --check-release "$HOME/code/plangraph" --current
 plangraph host-sync run --dry-run
 systemctl --user list-timers --no-pager
+)
 ```
+
+If it stops at `CARGO_TARGET_DIR`, the build-target probe did not return `.mount` = `$WORK_ROOT`
+and `.primary` = `$WORK_ROOT/plangraph/cargo-target`: fix the work disk and keep placement closed.
 
 The profile names the build drive: it writes the mount lists into `plangraph.env`,
 `host-profile.env` and unit drop-ins. It lives outside the repository, so run the command again
@@ -386,6 +424,9 @@ The release installs `commit-msg`; `--install` sets the hooks of the checkout it
 
 ## L10 logins (operator only)
 
+Run these inside Ubuntu, after L3 and before readiness (register.md R5); a login in the Windows
+session does not reach Ubuntu. Check: `codex login status` succeeds.
+
 ```sh
 claude                   # then /login
 codex login              # or: codex login --device-auth
@@ -412,6 +453,9 @@ systemd.
 | L8: `--install-host-profile` | failed as expected without systemd |
 | L9: `commit-msg --install` (locally built binary) | passed; leaves an untracked `tools/hooks/pre-commit` |
 | L1b: key-only config before install, `sshd -t`, `sshd -T` | passed |
+
+Changed after the second review and not run again: the SSH mask and unmask lines, the Codex
+config edit, the work disk block, the guarded host profile and the build-target check.
 
 An earlier run on `ubuntu:26.04` passed the same first ten blocks and the `pg-host-readiness`
 build of register.md R5.
