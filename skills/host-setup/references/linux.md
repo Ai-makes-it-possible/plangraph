@@ -2,8 +2,8 @@
 
 ## Contents
 
-L1 packages, L2 toolchains, L3 agent CLIs, L4 repositories, L5 build, L6 Python,
-L7 configuration, L8 release and units, L9 git identity and hooks, L10 logins. Test record at the end.
+L1 packages, L1b network and SSH (native Ubuntu), L2 toolchains, L3 agent CLIs, L4 GitHub,
+repositories and work disk, L5 build, L6 Python, L7 configuration, L8 release and units, L9 git identity and hooks, L10 logins. Test record at the end.
 
 Blocks marked `bash` run without logins and without systemd (they were run in a container).
 Blocks marked `sh` need a login, systemd, a token or a second host.
@@ -15,7 +15,7 @@ Set these first in every shell (values come from the operator or the controller 
 export REPO_SLUG=<owner>/plangraph        # public code repository
 export DATA_SLUG=<owner>/<data-repo>      # private router data repository
 export HOST_ID=<host-id>                  # lowercase, letters digits hyphens
-export WORK_ROOT=<work-root>              # disk for builds and worktrees, e.g. a mounted data disk
+export WORK_ROOT=<work-root>              # own filesystem (L4); loop image: /mnt/plangraph-work
 ```
 
 ## L1 packages
@@ -33,6 +33,48 @@ git --version && gh --version | head -1 && rg --version | head -1
 Fails: `dpkg` lock held means unattended upgrades run; wait and repeat.
 Docker is optional: use it only when `command -v docker` already succeeds. Do not install it.
 
+## L1b network and SSH (native Ubuntu only; under WSL Windows does this, windows.md W4 and W6)
+
+Check: `tailscale status` shows the controller and `systemctl is-active ssh ssh.socket` shows one
+`active`. Tailscale first (the operator completes the sign-in):
+
+```sh
+command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh
+sudo systemctl enable --now tailscaled
+sudo tailscale up
+tailscale ip -4
+```
+
+Then SSH (operator's OK: firewall change). The firewall and key-only login are in place before
+the server is installed. `ufw` denies all other incoming connections too. The block stops at the
+first error:
+
+```sh
+(
+set -eu
+key='<controller-public-key>'
+case "$key" in ssh-*|ecdsa-*) ;; *) echo "set key to the controller's public key line" >&2; exit 1 ;; esac
+sudo apt-get install -y -q ufw
+sudo ufw allow in on tailscale0 to any port 22 proto tcp
+sudo ufw --force enable
+install -d -m 0700 "$HOME/.ssh"
+grep -qxsF "$key" "$HOME/.ssh/authorized_keys" || printf '%s\n' "$key" >> "$HOME/.ssh/authorized_keys"
+chmod 600 "$HOME/.ssh/authorized_keys"
+sudo mkdir -p /etc/ssh/sshd_config.d
+printf 'PubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\nAllowUsers %s\n' "$USER" |
+  sudo tee /etc/ssh/sshd_config.d/00-plangraph.conf >/dev/null
+sudo apt-get install -y -q openssh-server
+sudo install -d -m 0755 /run/sshd
+sudo sshd -t
+sudo sshd -T | grep -Ei '^(passwordauthentication|authenticationmethods|allowusers) '
+sudo systemctl restart ssh
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+)
+```
+
+The controller records this host key as in windows.md W6, then
+`ssh -o BatchMode=yes <fleet-user>@<address> true` passes.
+
 ## L2 toolchains
 
 Check: `rustc +1.100.0 --version; node --version; uv --version; protoc --version`. Skip what is present.
@@ -46,6 +88,8 @@ grep -qs 'plangraph-path' "$HOME/.profile" || \
 command -v rustup >/dev/null || curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
 rustup toolchain install 1.100.0 --profile minimal -c rustfmt -c clippy
 rustup default 1.100.0
+rustup toolchain install stable --profile minimal
+cargo +stable --version   # readiness checks the pin and stable
 command -v uv >/dev/null || curl -fsSL https://astral.sh/uv/install.sh | sh
 ```
 
@@ -93,15 +137,27 @@ export PATH="$HOME/.opencode/bin:$PATH"
 claude --version && codex --version && opencode --version
 ```
 
+Readiness needs Codex to trust the checkout and to skip its update prompt (never print this file):
+
+```bash
+(
+umask 077; mkdir -p "$HOME/.codex"; f="$HOME/.codex/config.toml"; touch "$f"
+{ echo 'check_for_update_on_startup = false'; grep -v '^check_for_update_on_startup' "$f" || true; } > "$f.new"
+grep -qF "[projects.\"$HOME/code/plangraph\"]" "$f.new" ||
+  printf '\n[projects."%s/code/plangraph"]\ntrust_level = "trusted"\n' "$HOME" >> "$f.new"
+mv "$f.new" "$f"
+)
+```
+
 `agy` (Antigravity CLI): NOT AUTOMATED YET, no installer is recorded in this repository.
 Follow the vendor's CLI page (https://antigravity.google/docs/cli/reference/), then check `agy --version`.
 `herdr` is needed only where an operator runs interactive fleet sessions on the host; a
 placement worker does not need it. NOT AUTOMATED YET.
 Fails: an npm permission error means the `--prefix` was dropped.
 
-## L4 repositories and folders
+## L4 GitHub, repositories and work disk
 
-Check: `git -C ~/code/plangraph rev-parse --short HEAD`.
+Check: `gh auth status` passes and `git -C ~/code/plangraph rev-parse --short HEAD` prints.
 
 ```bash
 mkdir -p "$HOME/code" "$HOME/code/plangraph-worktrees"
@@ -110,11 +166,45 @@ git -C "$HOME/code/plangraph" fetch -q origin
 git -C "$HOME/code/plangraph" log -1 --oneline
 ```
 
-Private data repository and the hook checkout (needs `gh auth login`, step L10):
+GitHub sign-in comes before the private clone (the operator completes the browser step):
 
 ```sh
+gh auth status || gh auth login --hostname github.com --git-protocol https --web
+gh auth setup-git
 [ -d ~/code/plangraph-data/.git ] || gh repo clone "$DATA_SLUG" ~/code/plangraph-data
-[ -d ~/code/plangraph-hooks/.git ] || git clone "https://github.com/$REPO_SLUG.git" ~/code/plangraph-hooks
+```
+
+`$WORK_ROOT` must be a mount with its own device number. Build admission refuses a folder on `/`
+and a bind mount (`work mount is not a separate filesystem`), so without it every build is
+refused. A real second drive is the better choice; use its mount and skip the image. A machine
+with one disk gets one sparse ext4 image, sized to leave 20 percent of the disk free. Under WSL
+the image counts against the Windows disk. Not tested.
+
+```sh
+(
+set -eu
+img=/var/lib/plangraph-work.img
+disk=/; grep -qi microsoft /proc/version && disk=/mnt/c
+gb=$(df -B1G --output=size,avail "$disk" | awk 'NR==2{print $2-int($1/5)-1}')
+if ! mountpoint -q "$WORK_ROOT"; then
+  sudo mkdir -p "$WORK_ROOT"
+  if ! sudo test -f "$img"; then
+    [ "$gb" -ge 40 ] || { echo "only $gb GB usable, 40 needed" >&2; exit 1; }
+    sudo truncate -s "${gb}G" "$img"
+  fi
+  sudo blkid -p "$img" >/dev/null || sudo mkfs.ext4 -q -F "$img"
+  grep -qs "^$img " /etc/fstab || echo "$img $WORK_ROOT ext4 loop,nofail 0 2" | sudo tee -a /etc/fstab >/dev/null
+  sudo mount "$WORK_ROOT"
+  sudo chown "$USER:" "$WORK_ROOT"
+fi
+)
+mountpoint -q "$WORK_ROOT" && [ "$(stat -c %d "$WORK_ROOT")" != "$(stat -c %d "$(dirname "$WORK_ROOT")")" ] &&
+  echo "work disk ok"
+```
+
+Then the folders:
+
+```sh
 sudo install -d -o "$USER" "$WORK_ROOT/plangraph" "$WORK_ROOT/plangraph/worktrees" \
   "$WORK_ROOT/plangraph/cache" "$WORK_ROOT/plangraph/cargo-target" "$WORK_ROOT/plangraph/sccache"
 ```
@@ -122,7 +212,7 @@ sudo install -d -o "$USER" "$WORK_ROOT/plangraph" "$WORK_ROOT/plangraph/worktree
 ## L5 build the binaries
 
 No download of prebuilt binaries exists: every host builds. NOT AUTOMATED YET before `plangraph` exists.
-Check: `plangraph --version && pg-spawnd host check-spawn-host --help` runs. Then skip to L6.
+Check: `plangraph --version && pg-spawnd --version && plangraph-spawn --version` runs. Then skip to L6.
 One Cargo build at a time; the first one takes many minutes.
 
 ```bash
@@ -162,7 +252,7 @@ PYTHONPATH=src .venv/bin/python -c 'import plangraph; print("spawner sources ok"
 Files live in `~/.config/plangraph/`. Never print them. List names with `ls`.
 
 ```bash
-install -d -m 0700 "$HOME/.config/plangraph"
+install -d -m 0700 "$HOME/.config/plangraph" "$HOME/.local/state/plangraph/shared"
 plangraph setup apply
 plangraph setup check
 ```
@@ -171,31 +261,77 @@ Hand steps, NOT AUTOMATED YET (mode 0600 each; contents: register.md R2 to R4):
 
 | File | Holds |
 |---|---|
-| `host-roles` | `worker` |
-| `plangraph.env` | `PG_URL`, `PG_TOKEN_FILE`, `PLANGRAPH_HOST_NAME`, `PLANGRAPH_BUILD_MOUNTS`, `PLANGRAPH_WORKTREE_MOUNTS` |
+| `host-roles` | `worker`; under WSL `worker wsl` |
+| `plangraph.env` | `PG_URL`, `PG_TOKEN_FILE`, `PLANGRAPH_HOST_NAME` (L8 adds the mount block) |
 | `hosts.json` | this host's registry entry, `self` = host id |
 | `site.toml` | from `examples/site.toml.example`: `[keeper] url`, `[keeper.profiles.host-<id>] token_file` |
-| `host-sync.json` | `repo`, `github_repo`, `host`, `canary` (= host id), `shared_state` (a local folder), `whoami`, `spawn` |
+| `host-sync.json` | `repo`, `github_repo`, `host`, `canary` (= host id), `shared_state` (`<home>/.local/state/plangraph/shared`, absolute; rollout refuses a missing folder), `whoami`, `spawn` |
 | `host-sync.env` | `PATH` with `~/.local/bin` and `~/.cargo/bin`, `CARGO_TARGET_DIR` |
 | `host-<id>.token`, `<id>-spawnd.token` | written by the router, see register.md |
 | `omniroute-base-url`, `omniroute-client.key` | gateway legs; the router or operator places them |
 
 `canary` is this host because `shared_state` is not mounted from another host; a follower
-would wait forever for a canary receipt.
+would wait forever for a canary receipt. When the files are in place, `plangraph env check`
+reports what is still missing.
+
+Native Linux only: the controller's commands arrive over non-interactive SSH, where Ubuntu's
+`.bashrc` returns early. These lines go above that return:
+
+```bash
+if ! grep -qs 'plangraph-ssh' "$HOME/.bashrc"; then
+  { cat <<'RC'
+# plangraph-ssh
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.opencode/bin:$PATH"
+if [ -r "$HOME/.config/plangraph/plangraph.env" ]; then set -a; . "$HOME/.config/plangraph/plangraph.env"; set +a; fi
+RC
+    cat "$HOME/.bashrc" 2>/dev/null || true
+  } > "$HOME/.bashrc.new"
+  mv "$HOME/.bashrc.new" "$HOME/.bashrc"
+fi
+```
+
+Proof, from the controller: `ssh <route> 'command -v plangraph; echo ${PG_URL:+url} ${PG_TOKEN_FILE:+token}'`
+prints the path and `url token`.
 
 ## L8 release, units, lingering
 
-Needs L7, `gh auth login` and systemd (`systemctl --user show-environment` succeeds; in WSL see windows.md W5).
+Needs L7, the L4 sign-in and systemd (`systemctl --user show-environment` succeeds; in WSL see windows.md W5).
 
 ```sh
 sudo loginctl enable-linger "$USER"
 cd ~/code/plangraph
+cat > ~/.config/plangraph/host-profile.toml <<TOML
+host = "$HOST_ID"
+python_env = "\$HOME/code/plangraph/.venv"
+max_writers = 2
+
+[[drives]]
+path = "$WORK_ROOT"
+roles = ["build", "worktree"]
+order = 1
+min_free_gb = 20
+
+[checkouts]
+plangraph = "\$HOME/code/plangraph"
+TOML
+plangraph host-sync --install-host-profile ~/.config/plangraph/host-profile.toml
+plangraph host-sync --install-env disk-hygiene
+plangraph host-sync --install-env worktree-sweep
+set -a; . ~/.config/plangraph/host-profile.env; set +a
 export CARGO_TARGET_DIR="$(pg-spawnd host build-target | jq -r .primary)"
 plangraph host-sync --install-release ~/code/plangraph
-plangraph host-sync --check-release ~/code/plangraph "$(git rev-parse HEAD)"
+plangraph host-sync --check-release "$HOME/code/plangraph" --current
 plangraph host-sync run --dry-run
 systemctl --user list-timers --no-pager
 ```
+
+The profile names the build drive: it writes the mount lists into `plangraph.env`,
+`host-profile.env` and unit drop-ins. It lives outside the repository, so run the command again
+after you edit it. `--install-release` does not create the unit env files; the two
+`--install-env` calls do, for the units a `worker` gets. A `DRIFT` line (exit 1) names a drive
+that is missing or too full. The `wsl` role adds a cache guard (system unit,
+`--install-wsl-guard POLICY HOST`) and `/usr/local/bin/pg-spawnd`; if the receipt holds them,
+report it (NOT AUTOMATED YET).
 
 `--install-release` installs every host binary and, per role in `host-roles`, the units of
 `deploy/manifest.toml`. A family with a missing input is held and named in its receipt: supply
@@ -225,8 +361,8 @@ systemctl --user enable --now pg-spawnd-serve.service
 systemctl --user is-active pg-spawnd-serve.service
 ```
 
-Non-interactive SSH does not read `~/.profile`. Placement finds tools through `env.PATH` in the
-registry entry; set it (register.md).
+Non-interactive SSH does not read `~/.profile`. Under WSL placement finds tools through
+`env.PATH` in the registry entry; set it (register.md). Native Linux also needs the L7 lines.
 
 ## L9 git identity and hooks
 
@@ -234,42 +370,52 @@ registry entry; set it (register.md).
 git config --global user.name  "<fleet commit name>"
 git config --global user.email "<fleet commit address>"
 git config --global init.defaultBranch main
-cd ~/code/plangraph-hooks
-CARGO_TARGET_DIR="$(pg-spawnd host build-target | jq -r .primary)" tools/hooks/install_hooks.sh --git
+(
+set -euo pipefail
+cd "$HOME/code/plangraph"
+"$HOME/.local/bin/commit-msg" --install "$PWD"
+set -a; . "$HOME/.config/plangraph/host-profile.env"; set +a
+CARGO_TARGET_DIR=$(pg-spawnd host build-target | jq -er .primary)
+export CARGO_TARGET_DIR
 tools/hooks/install_hooks.sh --session-rust
-git -C ~/code/plangraph config core.hooksPath   # points into the hook checkout
+git config core.hooksPath   # prints tools/hooks
+)
 ```
 
-If the last line does not point into `plangraph-hooks`, set it with
-`git -C ~/code/plangraph config core.hooksPath ~/code/plangraph-hooks/tools/hooks`.
+The release installs `commit-msg`; `--install` sets the hooks of the checkout it is given.
 
 ## L10 logins (operator only)
 
 ```sh
-gh auth login            # HTTPS, device code
-gh auth setup-git
 claude                   # then /login
 codex login              # or: codex login --device-auth
 agy                      # sign in when asked
-sudo tailscale up        # native Linux only; under WSL tailscale runs on Windows
+opencode auth login      # the providers the fleet routes use
 ```
 
+The GitHub sign-in is in L4, Tailscale on native Linux in L1b.
+
 Proof: `gh auth status`, `codex login status`, `claude --version` followed by one prompt.
-Codex must trust the checkout, else readiness reports it: add to `~/.codex/config.toml`
-(do not print that folder) `[projects."<home>/code/plangraph"]` with `trust_level = "trusted"`.
 Ubuntu restricts unprivileged user namespaces; if readiness reports `sandbox_unavailable`,
 the operator adds an AppArmor profile for `bwrap` (NOT AUTOMATED YET).
 
 ## Test record
 
-2026-12-22, fresh `ubuntu:26.04` container, normal user with sudo, no logins, no systemd.
+2026-12-22, `ubuntu:24.04` containers on a Linux host, normal user with sudo, no logins, no
+systemd.
 
-Run and passed (exit 0; a second pass over the same container also passed): every `bash` block,
-that is L1, L2, L3 (claude, codex, opencode), the public clone of L4, L5 (build,
-`--check-protoc`, sccache), L6, and `plangraph setup apply`/`check` of L7. The first pass found
-the missing `python3-dev` (link error `-lpython3.14`), now in L1. The `pg-host-readiness` build
-of register.md R5 also passed. The Codex version pin was added after the run (the unpinned
-install gave 0.179.0).
+| What | Result |
+|---|---|
+| All ten `bash` blocks of the version before the review, top to bottom (L1, L2, L3, public clone, L5, L6, L7 setup) | no failed command; release build 8 minutes on 8 CPUs; Codex 0.177.4 |
+| Added by the review, run twice: stable toolchain, Codex config, shared folder, `.bashrc` lines | passed |
+| L8: `host-profile check` and `env`, both `--install-env` calls, `env check` | passed |
+| L8: `--install-host-profile` | failed as expected without systemd |
+| L9: `commit-msg --install` (locally built binary) | passed; leaves an untracked `tools/hooks/pre-commit` |
+| L1b: key-only config before install, `sshd -t`, `sshd -T` | passed |
 
-Not run: Ubuntu 24.04, WSL, `agy`, `herdr`, the private clones and work folders of L4, the hand
-files of L7, L8, L9, L10, all of windows.md and register.md beyond that one build.
+An earlier run on `ubuntu:26.04` passed the same first ten blocks and the `pg-host-readiness`
+build of register.md R5.
+
+Never run: WSL, Tailscale, `ufw`, the SSH restart, the GitHub sign-in and private clone, the
+loop image and its mount, the hand files of L7, `--install-release`, any systemd unit, the
+session hooks, L10, `agy`, `herdr`.
