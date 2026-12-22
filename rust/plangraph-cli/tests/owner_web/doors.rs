@@ -116,10 +116,12 @@ fn writes_need_the_owner_through_the_proxy() {
     assert!(send(&closed, &save()).is_none());
 
     let bad = [
-        json!({"request_id": "1", "key": "demo:ASK", "options": ["a"], "text": "", "replaces": 0}),
-        json!({"request_id": uuid(2), "key": "demo:ASK", "options": ["a"], "text": ""}),
+        json!({"request_id": "1", "key": "demo:ASK", "options": ["a"], "text": "", "replaces": 0,
+            "shown": "0".repeat(64)}),
         json!({"request_id": uuid(2), "key": "demo:ASK", "options": ["a"], "text": "",
-            "replaces": 0, "login": "owner"}),
+            "shown": "0".repeat(64)}),
+        json!({"request_id": uuid(2), "key": "demo:ASK", "options": ["a"], "text": "",
+            "replaces": 0, "shown": "0".repeat(64), "login": "owner"}),
     ];
     for body in bad {
         assert_eq!(

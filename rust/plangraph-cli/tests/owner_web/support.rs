@@ -1,8 +1,8 @@
 //! The service on a socket in a temporary folder before the stub keeper, and a client that
 //! writes each header itself.
 pub use super::stub::Fault;
-use super::stub::{answer_keeper, Keeper, TOKEN};
-use plangraph_cli::owner_web::{bind, serve, Config};
+use super::stub::{answer_keeper, two_choices, Keeper, TOKEN};
+use plangraph_cli::owner_web::{bind, question_digest, serve, Config};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -61,8 +61,7 @@ impl Web {
         });
         {
             let mut keeper = keeper.lock().unwrap();
-            let two = json!({"options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]});
-            keeper.item("demo:ASK", "question", two);
+            keeper.item("demo:ASK", "question", two_choices());
         }
         let dir = tempfile::tempdir().unwrap();
         let mut web = Self {
@@ -107,7 +106,12 @@ impl Web {
         text: &str,
         replaces: i64,
     ) -> (u16, Value) {
-        self.send(&answer(id, key, options, text, replaces))
+        let mut request = answer(id, key, options, text, replaces);
+        let item = self.keeper().find(key).cloned();
+        if let Some(item) = item {
+            request = request.showing(&item);
+        }
+        self.send(&request)
     }
 
     pub fn state(&self) -> Value {
@@ -121,9 +125,11 @@ pub fn uuid(n: u64) -> String {
     format!("00000000-0000-4000-8000-{n:012}")
 }
 
+/// An answer to the question every stub keeper starts with.
 pub fn answer(id: u64, key: &str, options: &[&str], text: &str, replaces: i64) -> Request {
+    let shown = question_digest(&json!({"choices": two_choices()}));
     let body = json!({"request_id": uuid(id), "key": key, "options": options, "text": text,
-        "replaces": replaces});
+        "replaces": replaces, "shown": shown});
     Request::post("/next/api/answer", &body)
 }
 
@@ -136,6 +142,18 @@ pub struct Request {
 }
 
 impl Request {
+    /// The same answer from a page that showed `item`.
+    pub fn showing(self, item: &Value) -> Self {
+        self.field("shown", json!(question_digest(item)))
+    }
+
+    pub fn field(mut self, name: &str, value: Value) -> Self {
+        let mut body: Value = serde_json::from_str(&self.body).unwrap();
+        body[name] = value;
+        self.body = body.to_string();
+        self
+    }
+
     pub fn get(path: &str) -> Self {
         let headers = [("Host", HOST), ("Remote-User", OWNER)]
             .map(|(name, value)| (name.to_owned(), value.to_owned()));

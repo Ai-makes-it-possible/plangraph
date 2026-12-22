@@ -20,11 +20,16 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 | Request | Body | Success |
 | --- | --- | --- |
 | `GET /next/api/state` | | `{can_write, login, answers: {key: {options, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}` |
-| `POST /next/api/answer` | `{request_id, key, options, text, replaces}` | `{saved: true, value: {options, text}, login, at, seq, to, delivery}` |
+| `POST /next/api/answer` | `{request_id, key, options, text, replaces, shown}` | `{saved: true, value: {options, text}, login, at, seq, to, delivery}` |
 | `POST /next/api/order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST /next/api/undo` | `{request_id, replaces}` | as for the order |
 
 `request_id` is a UUID of the browser. `replaces` is the `seq` of the value the page shows, 0 for none.
+`shown` names the question the page shows, which may come from a file that is minutes old: the lower-case hex
+SHA-256 of the UTF-8 text of these parts joined by U+001F: title, description, `choices.default`, then for each
+option in the item's order its id, label and consequence. A missing value is the empty text; without choices the
+list ends after the default. It is compared after the lookup of `request_id`, `replaces` and the state of the
+item, and before the options; it is not stored.
 An order without a saved one has `seq` 0, `login` and `at` null and the configured `start_order`.
 
 | Status | Body | Meaning |
@@ -33,6 +38,7 @@ An order without a saved one has `seq` 0, `login` and `at` null and the configur
 | 401, 403, 404, 405 | `{saved: false, reason}` | Not allowed. |
 | 409 | `{saved: false, reason, value, login, at, seq, to, delivery}` | Another value is in effect; the fields show it. With none in effect `value` is null and `seq` 0. |
 | 409 | `{saved: false, reason: "request_id was used for something else"}` | |
+| 409 | `{saved: false, changed: true, reason, question: {title, description, choices}}` | The question differs from `shown`; show this one and ask again. Nothing was written. |
 | 502 | `{saved: false, reason}` | The keeper refused. |
 | 504 | `{saved: false, unknown: true}` | The outcome is not known. Repeat the identical request: it finds the row or writes it. |
 
@@ -89,4 +95,5 @@ steps and live checks are in `deploy/keeper-proxy/README.md`.
 - An answer stays under the key it was given for; after a rename of the item the page shows the question as
   unanswered.
 - The keeper stores no `choices.multiple`. A question takes several options when its description has the line
-  `Decision parts:` and below it, on a line of its own, `Several answers: yes`.
+  `Decision parts:` and below it, on a line of its own and before the first blank line,
+  `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing.

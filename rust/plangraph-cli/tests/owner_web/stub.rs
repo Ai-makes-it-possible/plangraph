@@ -8,6 +8,11 @@ use std::time::Duration;
 
 pub const TOKEN: &str = "stub-token";
 
+/// The choices of the question every stub keeper starts with.
+pub fn two_choices() -> Value {
+    json!({"options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]})
+}
+
 /// What the stub does with the next `post_message`.
 #[derive(Clone, Copy)]
 pub enum Fault {
@@ -58,6 +63,14 @@ impl Keeper {
         for row in std::mem::take(&mut self.parked) {
             self.add_row("owner-web", row);
         }
+    }
+
+    /// The item of a key or of an old name.
+    pub fn find<'a>(&'a self, mut key: &'a str) -> Option<&'a Value> {
+        while let Some(new) = self.aliases.get(key) {
+            key = new;
+        }
+        self.items.get(key)
     }
 
     pub fn item(&mut self, key: &str, kind: &str, choices: Value) {
@@ -149,11 +162,7 @@ impl Keeper {
                 reply
             }
             "/v1/show" => {
-                let mut key = &query["key"];
-                while let Some(new) = self.aliases.get(key) {
-                    key = new;
-                }
-                let reply = match self.items.get(key) {
+                let reply = match self.find(&query["key"]) {
                     Some(item) => found(item.clone()),
                     None => Some((404, json!({"error": "not_found", "msg": "no item"}))),
                 };

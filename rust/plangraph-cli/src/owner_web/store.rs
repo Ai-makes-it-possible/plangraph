@@ -276,18 +276,23 @@ fn check_length<B: Body>(body: &B, sent: &Value) -> Result<(), Reply> {
 }
 
 /// E5: whether an item allows several answers. The field wins when it exists; the keeper
-/// stores none, so one line of the description below `Decision parts:` says it.
+/// stores none, so one line of the block `Decision parts:` of the description says it. The
+/// block ends at the first blank line; a second heading leaves the setting missing.
 fn several_answers(item: &Value) -> bool {
     let field = &item["choices"]["multiple"];
     if !field.is_null() {
         return field == true;
     }
     let description = item["description"].as_str().unwrap_or_default();
-    let mut lines = description.lines().map(str::trim);
-    if !lines.any(|line| line == "Decision parts:") {
+    let lines: Vec<&str> = description.lines().map(str::trim).collect();
+    let mut headings = (0..lines.len()).filter(|at| lines[*at] == "Decision parts:");
+    let (Some(at), None) = (headings.next(), headings.next()) else {
         return false;
-    }
-    let mut values = lines.filter_map(|line| line.strip_prefix("Several answers:"));
+    };
+    let mut values = lines[at + 1..]
+        .iter()
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.strip_prefix("Several answers:"));
     values.next().map(str::trim) == Some("yes") && values.next().is_none()
 }
 
@@ -298,8 +303,8 @@ fn is_item_name(name: &str) -> bool {
         && !name.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
-/// E5: which answer an item takes.
-fn check_item(item: &Value, options: &[String], text: &str) -> Result<(), &'static str> {
+/// E5: whether an item takes an answer at all.
+fn check_open(item: &Value) -> Result<(), &'static str> {
     let state = item["state"].as_str().unwrap_or_default();
     if !["open", "claimed", "in_review"].contains(&state) {
         return Err("the item is closed");
@@ -310,6 +315,11 @@ fn check_item(item: &Value, options: &[String], text: &str) -> Result<(), &'stat
     if item["kind"] == "decision" {
         return Err("a decision record takes no answer");
     }
+    Ok(())
+}
+
+/// E5: which answer an item takes.
+fn check_choice(item: &Value, options: &[String], text: &str) -> Result<(), &'static str> {
     if options.iter().collect::<BTreeSet<_>>().len() != options.len() {
         return Err("an option is chosen twice");
     }
@@ -359,6 +369,32 @@ fn choices_digest(item: &Value) -> String {
     format!("{:x}", Sha256::digest(sorted.to_string()))
 }
 
+/// The digest of what a page showed of a question: the raw values of the item, a missing
+/// one as the empty text, joined by U+001F. The page computes the same.
+pub fn question_digest(item: &Value) -> String {
+    let choices = &item["choices"];
+    let mut parts = vec![&item["title"], &item["description"], &choices["default"]];
+    for option in choices["options"].as_array().into_iter().flatten() {
+        parts.extend([&option["id"], &option["label"], &option["consequence"]]);
+    }
+    let parts: Vec<&str> = parts
+        .into_iter()
+        .map(|part| part.as_str().unwrap_or_default())
+        .collect();
+    format!("{:x}", Sha256::digest(parts.join("\u{1f}")))
+}
+
+/// 409 with the question as it is now, for the page to show in place of its own.
+fn changed(item: &Value) -> Reply {
+    let question = json!({"title": item["title"], "description": item["description"],
+        "choices": item["choices"]});
+    Reply(
+        409,
+        json!({"saved": false, "changed": true, "reason": "the question has changed",
+            "question": question}),
+    )
+}
+
 /// The service's token makes this an id that nobody else can occupy.
 fn message_id(token: &str, path: &str, request_id: &str) -> String {
     format!(
@@ -406,6 +442,7 @@ struct AnswerRequest {
     options: Vec<String>,
     text: String,
     replaces: i64,
+    shown: String,
 }
 
 #[derive(Deserialize)]
@@ -623,6 +660,9 @@ impl Session<'_> {
     fn answer(&self, body: &[u8]) -> Result<Reply, Reply> {
         let request: AnswerRequest = parse(body)?;
         let id = self.id("/next/api/answer", &request.request_id)?;
+        if request.shown.len() != 64 || !request.shown.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(refuse(400, "shown is not a SHA-256 digest"));
+        }
         let same = |row: &Row<AnswerBody>| {
             Ok(row.body.options == request.options
                 && row.body.text == request.text
@@ -645,8 +685,12 @@ impl Session<'_> {
             replaces: request.replaces,
         };
         self.write(&id, write, same, |_| {
-            check_item(&item, &request.options, &request.text)
-                .map_err(|reason| refuse(422, reason))?;
+            let refused = |reason| refuse(422, reason);
+            check_open(&item).map_err(refused)?;
+            if request.shown != question_digest(&item) {
+                return Err(changed(&item));
+            }
+            check_choice(&item, &request.options, &request.text).map_err(refused)?;
             Ok(AnswerBody {
                 v: 1,
                 kind: AnswerBody::KIND.into(),

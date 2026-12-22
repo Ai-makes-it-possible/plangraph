@@ -127,6 +127,27 @@ fn several_answers_need_the_field_or_the_line() {
         ("Several answers: yes\nDecision parts:\n", None, 422),
         ("Several answers: yes", None, 422),
         ("", Some(true), 200),
+        (
+            "Decision parts:\nSeveral answers: yes\n\nmore text",
+            None,
+            200,
+        ),
+        (
+            "Decision parts:\nSeveral answers: yes\n\nSeveral answers: no",
+            None,
+            200,
+        ),
+        ("Decision parts:\n\nSeveral answers: yes", None, 422),
+        (
+            "Decision parts:\nKind: pick\n  \nSeveral answers: yes",
+            None,
+            422,
+        ),
+        (
+            "Decision parts:\nSeveral answers: yes\n\nDecision parts:\n",
+            None,
+            422,
+        ),
     ];
     for (number, (description, field, expected)) in cases.into_iter().enumerate() {
         let key = format!("demo:M{number}");

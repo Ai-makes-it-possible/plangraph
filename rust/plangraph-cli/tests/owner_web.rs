@@ -13,6 +13,8 @@ mod keeper_postgres;
 mod repeats;
 #[path = "owner_web/saves.rs"]
 mod saves;
+#[path = "owner_web/shown.rs"]
+mod shown;
 #[path = "owner_web/stub.rs"]
 mod stub;
 #[path = "owner_web/support.rs"]

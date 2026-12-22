@@ -193,9 +193,24 @@ fn real_keeper_round_trip() {
     let config = Config::load(&file, root).unwrap();
     let listener = bind(&config).unwrap();
     std::thread::spawn(move || serve(listener, config, own_uid).unwrap());
-    let web = |request: Request| send(&socket, &request).unwrap();
+    // The page computes `shown` from the snapshot; the service compares with `show`.
+    let web = |mut request: Request| {
+        if request.path == "/next/api/answer" {
+            let key = serde_json::from_str::<Value>(&request.body).unwrap()["key"].clone();
+            let (_, snapshot) = keeper.call("router", "snapshot", None);
+            let items = snapshot["items"].as_array().unwrap();
+            request = request.showing(items.iter().find(|item| item["key"] == key).unwrap());
+        }
+        send(&socket, &request).unwrap()
+    };
     let state = || web(Request::get("/next/api/state"));
 
+    let stale = send(&socket, &answer(9, "demo:ASK", &["yes"], "", 0)).unwrap();
+    assert_eq!(
+        (stale.0, &stale.1["changed"], &stale.1["question"]["title"]),
+        (409, &json!(true), &json!("ASK")),
+        "{stale:?}"
+    );
     let (status, both) = web(answer(7, "demo:MANY", &["yes", "no"], "", 0));
     assert_eq!((status, &both["saved"]), (200, &json!(true)), "{both}");
     let (status, two) = web(answer(8, "demo:ASK", &["yes", "no"], "", 0));
