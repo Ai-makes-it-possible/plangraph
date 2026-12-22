@@ -67,7 +67,7 @@ pub(super) fn run() -> io::Result<()> {
         }
     }
     let bytes = disk_runtime::write_hygiene_report(&state, &report.report_json()?)?;
-    println!("{}", String::from_utf8_lossy(&bytes));
+    println!("{}", disk_runtime::hygiene_summary(&state, &bytes)?);
     report
         .summary
         .error

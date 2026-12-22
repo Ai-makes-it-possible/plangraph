@@ -25,7 +25,8 @@ pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared
 
 `pg-disk-hygiene --repo PATH --root WORKTREES --pins PINS.json --dry-run`
 reports an alarm at 75% used or below 5 GiB available. At 80% used or below
-10 GB available, `--apply`
+10 GB available (on a filesystem below 64 GB neither of the two byte figures
+counts for more than a tenth of it), `--apply`
 reclaims ignored `target/`, `rust/target/`, `node_modules/`, and nested
 `__pycache__/` / `.pytest_cache/` in registered clean worktrees
 idle over 24 hours. The timer can also remove clean linked worktrees from
@@ -168,7 +169,14 @@ pressure alerts for the affected mounts.
 Every invocation with a usable state destination replaces
 `~/.local/state/plangraph/disk-hygiene.json` and appends `disk-hygiene.ndjson`.
 Collection failures write `alarm:true` and `error` and exit nonzero, replacing
-stale healthy reports. `--state DIR` overrides the destination. An unwritable
+stale healthy reports. Before a row is appended, `disk-hygiene.ndjson` is cut to
+its newest whole rows that fit into 50 MB. The command prints, and so the unit
+journals, one JSON line: `started_at`, `dry_run`, the counts `actions`,
+`skipped` and `kept`, `freed_bytes`, `would_free_bytes`, `error` and `report`,
+the path of `disk-hygiene.json`. Read the paths and reasons from that file.
+A pass ranks candidates until 180 s, starts its first removal before 240 s and
+ends by 900 s. A check that meets its deadline keeps that one candidate as
+`run_budget`. `--state DIR` overrides the destination. An unwritable
 state directory is a hard error. `--apply --dry-run` is refused.
 The report lists active remote receipts and local runs with no checkout in
 `skipped`. A pathless local run still protects its own run directory.
@@ -257,6 +265,8 @@ outside the default state directory.
 Threshold options are `--alarm-free-bytes` (default `5368709120`, 5 GiB) and
 `--cleanup-free-bytes` (default `10000000000`, 10 GB). Use
 `--shared-target-cap-bytes` to override the configured cap for one invocation.
+On a filesystem below 64 GB a default counts for at most a tenth of its size; a
+different value given here stands.
 These options take byte counts. Alarm must be positive and no larger than
 cleanup. JSON reports `free_bytes`, never a usage percentage.
 Rule 7.1 requires at least 5 GiB free to start any writer/run on every host and

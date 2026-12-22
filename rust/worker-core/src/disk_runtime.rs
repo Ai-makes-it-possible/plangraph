@@ -2,7 +2,8 @@
 use crate::disk_hygiene::{Guards, Report};
 use crate::run::record_io;
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read, Seek},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -24,8 +25,43 @@ pub fn write_hygiene_report(state: &Path, report: &serde_json::Value) -> io::Res
     record_io::atomic_write_private(&state.join("disk-hygiene.json"), &bytes)?;
     let mut line = bytes.clone();
     line.push(b'\n');
+    cut_journal(&state.join("disk-hygiene.ndjson"), line.len())?;
     record_io::append_private(&state.join("disk-hygiene.ndjson"), &line)?;
     Ok(bytes)
+}
+
+/// Cut the journal to its newest whole rows that fit into 50 MB with `next` more bytes.
+fn cut_journal(path: &Path, next: usize) -> io::Result<()> {
+    let keep = 50_000_000_u64.saturating_sub(next as u64);
+    let mut file = match fs::File::open(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        file => file?,
+    };
+    let len = file.metadata()?.len();
+    if len <= keep {
+        return Ok(());
+    }
+    // One byte earlier, so a row that starts exactly at the boundary stays.
+    file.seek(io::SeekFrom::Start(len - keep - 1))?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail)?;
+    drop(file); // Windows refuses a rename over an open file.
+    let row = tail.iter().position(|&byte| byte == b'\n');
+    record_io::atomic_write_private(path, &tail[row.map_or(tail.len(), |at| at + 1)..])
+}
+
+/// The line a host's journal gets for a persisted report: counts, and the file with the paths.
+pub fn hygiene_summary(state: &Path, report: &[u8]) -> io::Result<String> {
+    let row: serde_json::Value = serde_json::from_slice(report)?;
+    let file = state.join("disk-hygiene.json");
+    let mut line = serde_json::json!({"report": file.to_string_lossy()});
+    for key in "started_at dry_run freed_bytes would_free_bytes error".split(' ') {
+        line[key] = row[key].clone();
+    }
+    for key in ["actions", "skipped", "kept"] {
+        line[key] = row[key].as_array().map_or(0, Vec::len).into();
+    }
+    Ok(line.to_string())
 }
 
 #[cfg(target_os = "linux")]

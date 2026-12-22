@@ -267,6 +267,13 @@ pub fn aged_rust_target(tree: &Path, size: usize) -> std::path::PathBuf {
     path
 }
 
+/// Decode the report file that the CLI's printed line names.
+#[allow(dead_code)]
+pub fn printed_report(output: &std::process::Output) -> serde_json::Value {
+    let line: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    serde_json::from_slice(&fs::read(line["report"].as_str().unwrap()).unwrap()).unwrap()
+}
+
 /// Require a healthy fixture CLI result and decode its report.
 #[allow(dead_code)]
 pub fn successful_report(output: &std::process::Output) -> serde_json::Value {
@@ -276,7 +283,7 @@ pub fn successful_report(output: &std::process::Output) -> serde_json::Value {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let row: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = printed_report(output);
     assert_eq!(row.get("error"), Some(&serde_json::Value::Null), "{row:#}");
     row
 }

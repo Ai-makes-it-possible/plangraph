@@ -308,11 +308,19 @@ impl Thresholds {
     }
 
     /// Trigger at the absolute thresholds or when 75%/80% of the filesystem is used.
+    /// Below 64 GB a built-in byte threshold is at most a tenth of the size; a stated one stands.
     pub fn for_filesystem(self, total: u64) -> Self {
         let free_threshold = |percent| (u128::from(total) * percent / 100 + 1) as u64;
+        let stock = Self::default();
+        let fit = |bytes: u64, built_in: u64| match total < 64_000_000_000 && bytes == built_in {
+            true => bytes.min(total / 10),
+            false => bytes,
+        };
+        let alarm = fit(self.alarm_free_bytes, stock.alarm_free_bytes);
+        let cleanup = fit(self.cleanup_free_bytes, stock.cleanup_free_bytes);
         Self {
-            alarm_free_bytes: self.alarm_free_bytes.max(free_threshold(25)),
-            cleanup_free_bytes: self.cleanup_free_bytes.max(free_threshold(20)),
+            alarm_free_bytes: alarm.max(free_threshold(25)),
+            cleanup_free_bytes: cleanup.max(free_threshold(20)),
         }
     }
 }

@@ -38,10 +38,10 @@ impl<'a> Budget<'a> {
             start,
             first_removal: Cell::new(None),
             clock,
-            rank_for: Duration::from_secs(45),
-            first_for: Duration::from_secs(60),
+            rank_for: Duration::from_secs(180),
+            first_for: Duration::from_secs(240),
             refresh_for: Duration::from_secs(15),
-            pass_for: Duration::from_secs(300),
+            pass_for: Duration::from_secs(900),
             candidate_for: Duration::from_secs(2),
             slice_entries: 1024,
             candidate_entries: 250_000,
@@ -218,6 +218,9 @@ pub fn reclaim_with_final_protection(
                             Ok(reason) => reason.or_else(|| {
                                 inv.blocking_reason(&item.scope, Path::new(""), &item.nested)
                             }),
+                            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                                Some("run_budget")
+                            }
                             Err(error) => {
                                 report
                                     .summary
@@ -405,6 +408,10 @@ pub fn reclaim_with_final_protection(
                         Ok(None) => (),
                         Ok(reason) => {
                             row.reason = reason;
+                            return Ok(false);
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                            row.reason = Some("run_budget");
                             return Ok(false);
                         }
                         Err(error) => {

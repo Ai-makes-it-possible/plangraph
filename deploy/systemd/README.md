@@ -456,6 +456,8 @@ to give both units the same checkout roots as the reaper. Configure
 `plangraph.env` and give the long-lived worker the same environment.
 See [disk admission and build mounts](../../docs/operations/spawner-disk-admission.md)
 for filesystem requirements and rollout checks.
+The disk hygiene unit journals one JSON line per pass, with counts and the path
+of `disk-hygiene.json`; that report holds the candidates, paths and reasons.
 
 On the WSL worker, preview the system install with
 `plangraph host-sync --install-wsl-guard POLICY HOST --dry-run`. The plan

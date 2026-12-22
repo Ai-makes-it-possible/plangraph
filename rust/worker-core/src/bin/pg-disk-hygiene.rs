@@ -131,7 +131,7 @@ fn run() -> io::Result<()> {
     if let Err(error) = &queued {
         eprintln!("ALERT disk hygiene enqueue failed: {error}");
     }
-    println!("{}", String::from_utf8_lossy(&bytes?));
+    println!("{}", disk_runtime::hygiene_summary(&state, &bytes?)?);
     queued?;
     if report.summary.error.is_none() {
         if let Some(fault) = &report.process_reader {
