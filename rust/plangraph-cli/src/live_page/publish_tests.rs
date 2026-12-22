@@ -4,20 +4,20 @@ use sha2::{Digest, Sha256};
 /// Check the exact distributions referenced by the rendered page.
 #[test]
 fn vendored_libraries_have_the_pinned_digests() {
-    let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor");
-    for (file, size, digest) in [
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (library, size, digest) in [
         (
-            "elk.bundled.js",
-            1_606_238,
-            "b0745abd7f23cd91690a1587e377edbe19fd7233c783300290936720546216d4",
-        ),
-        (
-            "cytoscape.min.js",
+            &GRAPH_LIBRARIES[0],
             435_328,
             "9c2a3bf2592e0b14a1f7bec07c03a54f16dedf32af9cd0af155c716aa6c87bc3",
         ),
+        (
+            &GRAPH_LIBRARIES[1],
+            1_606_238,
+            "b0745abd7f23cd91690a1587e377edbe19fd7233c783300290936720546216d4",
+        ),
     ] {
-        let bytes = fs::read(vendor.join(file)).unwrap();
+        let bytes = fs::read(root.join(library.file_source)).unwrap();
         assert_eq!(bytes.len(), size);
         assert_eq!(format!("{:x}", Sha256::digest(bytes)), digest);
     }
@@ -35,11 +35,12 @@ fn fixture(root: &Path) -> Config {
         ("PLANGRAPH_GH_TOKEN_FILE".into(), path("token")),
     ]))
     .unwrap();
-    fs::create_dir_all(cfg.export().join("vendor")).unwrap();
     fs::create_dir(&cfg.out).unwrap();
     for library in GRAPH_LIBRARIES {
-        for name in [library.file, library.licence] {
-            fs::write(cfg.export().join("vendor").join(name), name).unwrap();
+        for (source, name) in library.files() {
+            let original = cfg.export().join(source);
+            fs::create_dir_all(original.parent().unwrap()).unwrap();
+            fs::write(original, name).unwrap();
         }
     }
     cfg
@@ -106,7 +107,7 @@ fn publish_refuses_symlinked_library_directory_asset_and_page() {
     let input = root.path().join("staged.html");
     let served = cfg.out.join("plan-cdn.html");
     let lib = cfg.out.join("lib");
-    let vendor = cfg.export().join("vendor");
+    let export = cfg.export();
     fs::write(
         &input,
         format!(
@@ -117,7 +118,7 @@ fn publish_refuses_symlinked_library_directory_asset_and_page() {
         ),
     )
     .unwrap();
-    symlink(&vendor, &lib).unwrap();
+    symlink(&export, &lib).unwrap();
     assert!(publish(&cfg, &input, true)
         .unwrap_err()
         .to_string()
@@ -126,9 +127,9 @@ fn publish_refuses_symlinked_library_directory_asset_and_page() {
     let previous = fs::read(&served).unwrap();
     fs::remove_file(&lib).unwrap();
     let library = &GRAPH_LIBRARIES[0];
-    let asset = vendor.join(library.file);
+    let asset = export.join(library.file_source);
     fs::remove_file(&asset).unwrap();
-    symlink(vendor.join(library.licence), &asset).unwrap();
+    symlink(export.join(library.licence_source), &asset).unwrap();
     assert!(publish(&cfg, &input, true)
         .unwrap_err()
         .to_string()

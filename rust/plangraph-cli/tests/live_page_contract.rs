@@ -207,15 +207,17 @@ fn render_unit_hands_off_exact_export_with_each_state_default() {
     let out = root.join("served pages");
     let home = root.join("test home");
     let xdg = root.join("xdg state");
-    fs::create_dir_all(tree.join("vendor")).unwrap();
+    fs::create_dir(&tree).unwrap();
     fs::create_dir(&out).unwrap();
     git(root, &["init", "--quiet"]);
-    for asset in pg_page_check::GRAPH_LIBRARIES {
-        for file in [asset.file, asset.licence] {
-            fs::write(tree.join("vendor").join(file), file).unwrap();
+    for library in pg_page_check::GRAPH_LIBRARIES {
+        for (source, name) in library.files() {
+            let original = tree.join(source);
+            fs::create_dir_all(original.parent().unwrap()).unwrap();
+            fs::write(original, name).unwrap();
         }
     }
-    git(root, &["add", "vendor"]);
+    git(root, &["add", "."]);
     git(
         root,
         &[
@@ -269,12 +271,18 @@ fn render_unit_hands_off_exact_export_with_each_state_default() {
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
+        let exported = state_dir.join("render-tree");
+        for library in pg_page_check::GRAPH_LIBRARIES {
+            for (source, name) in library.files() {
+                assert_eq!(fs::read_to_string(exported.join(source)).unwrap(), name);
+            }
+        }
         assert_eq!(
             fs::read_to_string(&page).unwrap(),
             format!(
                 "<html>{}|{}</html>",
                 &head[..10],
-                state_dir.join("render-tree/src").display()
+                exported.join("src").display()
             )
         );
     }

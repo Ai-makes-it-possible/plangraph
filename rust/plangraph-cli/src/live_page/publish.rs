@@ -39,7 +39,7 @@ pub(super) fn publish(cfg: &Config, page: &Path, local: bool) -> io::Result<Opti
 
 /// Stage the complete local library set before replacing any served asset.
 fn install_libraries(cfg: &Config, html: &mut String) -> io::Result<()> {
-    let source = cfg.export().join("vendor");
+    let source = cfg.export();
     let lib = cfg.out.join("lib");
     match fs::symlink_metadata(&lib) {
         Ok(metadata) if metadata.is_dir() => (),
@@ -49,8 +49,8 @@ fn install_libraries(cfg: &Config, html: &mut String) -> io::Result<()> {
     }
     let mut staged = Vec::new();
     for library in GRAPH_LIBRARIES {
-        for name in [library.file, library.licence] {
-            let original = source.join(name);
+        for (relative, name) in library.files() {
+            let original = source.join(relative);
             let metadata = fs::symlink_metadata(&original)?;
             if !metadata.is_file() {
                 return Err(io::Error::other(

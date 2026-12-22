@@ -6,6 +6,7 @@ rust/worker/tests/e2e.rs 2522
 src/plangraph/routing_support/catalog_seed.py 1004
 src/plangraph/routing_support/resolver.py 1240
 src/plangraph/spawner/runner.py 1157
+tests/browser/assets/elk.bundled.js 6696
 tests/test_ci_commit_gate.py 1057
 tests/test_keeper_oversight_scope.py 2795
 tests/test_review_method.py 1071

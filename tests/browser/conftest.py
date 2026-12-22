@@ -28,7 +28,7 @@ if str(_SRC) not in sys.path:
 from plangraph.render import CDN_BASE, CDN_ELK_URL, CDN_LIBS, render  # noqa: E402
 
 SNAPSHOT_PATH = ROOT / "tests" / "fixtures" / "ui_snapshot.json"
-ASSETS_DIR = ROOT.joinpath("vendor")
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 ALLOW_WARNINGS_PATH = Path(__file__).resolve().parent / "allow_warnings.txt"
 
 SIZES = {"desktop": (1440, 900), "tablet": (1024, 768), "phone": (390, 844)}

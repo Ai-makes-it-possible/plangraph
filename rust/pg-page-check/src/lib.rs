@@ -19,14 +19,24 @@ use std::{
     time::Instant,
 };
 
-/// An exact CDN coordinate and the corresponding vendored files.
+/// An exact CDN coordinate with repository paths and published names.
 pub struct GraphLibrary {
     pub url: &'static str,
+    pub file_source: &'static str,
+    pub licence_source: &'static str,
     pub file: &'static str,
     pub licence: &'static str,
 }
 
 impl GraphLibrary {
+    /// Pair each repository path with its published name.
+    pub fn files(&self) -> [(&'static str, &'static str); 2] {
+        [
+            (self.file_source, self.file),
+            (self.licence_source, self.licence),
+        ]
+    }
+
     /// Match the complete script element emitted by the renderer.
     pub fn cdn_tag(&self) -> String {
         format!(r#"<script defer src="{}"></script>"#, self.url)
@@ -37,11 +47,15 @@ impl GraphLibrary {
 pub const GRAPH_LIBRARIES: [GraphLibrary; 2] = [
     GraphLibrary {
         url: "https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.34.0/cytoscape.min.js",
+        file_source: "vendor/cytoscape.min.js",
+        licence_source: "vendor/LICENSE.cytoscape",
         file: "cytoscape.min.js",
         licence: "LICENSE.cytoscape",
     },
     GraphLibrary {
         url: "https://cdn.jsdelivr.net/npm/elkjs@0.9.3/lib/elk.bundled.js",
+        file_source: "tests/browser/assets/elk.bundled.js",
+        licence_source: "tests/browser/assets/LICENSE.md",
         file: "elk.bundled.js",
         licence: "LICENSE.elkjs",
     },
@@ -49,7 +63,7 @@ pub const GRAPH_LIBRARIES: [GraphLibrary; 2] = [
 #[cfg(unix)]
 const ASSETS: [&[u8]; 2] = [
     include_bytes!("../../../vendor/cytoscape.min.js"),
-    include_bytes!("../../../vendor/elk.bundled.js"),
+    include_bytes!("../../../tests/browser/assets/elk.bundled.js"),
 ];
 
 /// A temporary directory removed even when a check fails.
