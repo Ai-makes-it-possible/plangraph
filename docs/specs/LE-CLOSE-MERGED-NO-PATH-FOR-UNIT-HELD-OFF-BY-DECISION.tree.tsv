@@ -1,19 +1,12 @@
 path	disposition	required	row IDs	label
 changelog.d/LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION.md	write	yes	E1	new
-deploy/systemd/README.md	write	yes	E2	changed
 docs-map.d/<fragment>.map	write	yes	E1	new
-docs/KEEPER.md	write	yes	E2	changed
 docs/keeper-delivery-evidence.md	write	yes	E1	changed
 docs/keeper-operations.md	write	yes	E1	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment.rs	write	yes	E1	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/holds.rs	write	yes	E1	new
-rust/plangraph-cli/src/merge_close/deploy_scan.rs	write	yes	E2	changed
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1	changed register standalone hold reader
+rust/plangraph-cli/src/keeper_policy/deploy_hold.rs	write	yes	E1 E2	new verified hold reader and typed record
 rust/plangraph-cli/tests/keeper_deploy_hold.rs	write	yes	E1 X1 E2 X2	new file, changed check X1, new Rust test decision_hold_binds_exact_pair_and_never_proves_live, changed check X2, new Rust test decision_hold_and_local_owner_hold_have_distinct_readback
-docs/specs/ITEMS-CLOSE-BY-THEMSELVES-AFTER-HOST-SYNC.md	read	yes	E1	base context
-docs/specs/KEEPER-STATE-DEPLOYED.md	read	yes	E1	base context
 rust/plangraph-cli/src/deploy_manifest/mod.rs	read	yes	E1	base context
 rust/plangraph-cli/src/deploy_manifest/roles.rs	read	yes	E1	base context
-rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	read	yes	E1	base context
 src/plangraph/keeper/evidence_decisions.py	read	yes	E1	base context
 src/plangraph/keeper/store_context.py	read	yes	E1	base context
-docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md	read	yes	E1	PR 2 settlement and rollout contract

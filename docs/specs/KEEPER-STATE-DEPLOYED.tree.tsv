@@ -23,6 +23,8 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs	write	yes	E
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment.rs	write	yes	E4	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph.rs	write	yes	E3	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/named_close.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs	write	yes	E1	changed native caller of the production receipt predicate
+rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	write	yes	E1	changed production receipt predicate for the authorized named path
 rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs	write	yes	E1	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs	write	yes	E1	changed
 rust/plangraph-cli/src/keeper_restart.rs	write	yes	E5	changed
@@ -45,7 +47,6 @@ docs/specs/LE-DEPLOY-GUARD-CLOSED-UNBUILT.md	read	yes	E1	base context
 docs/specs/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md	read	yes	E1	base context
 rust/plangraph-cli/src/deploy_manifest/mod.rs	read	yes	E1	base context
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named.rs	read	yes	E1	base context
-rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	read	yes	E1	base context
 rust/plangraph-cli/src/merge_close/deploy_scan.rs	read	yes	E1	base context
 src/plangraph/keeper/api_routes.py	read	yes	E1	base context
 src/plangraph/keeper/events.py	read	yes	E1	base context

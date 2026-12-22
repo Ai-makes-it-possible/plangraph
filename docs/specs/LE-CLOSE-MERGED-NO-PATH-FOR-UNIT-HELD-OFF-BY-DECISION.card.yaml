@@ -2,32 +2,25 @@
   "project": "plangraph",
   "cards": {
     "LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION": {
-      "outcome": "Verify and record active protected decisions for exact deployment pairs.",
+      "outcome": "Deliver a verified hold reader and typed record for exact deployment pairs.",
       "read_set": [
-        "docs/specs/ITEMS-CLOSE-BY-THEMSELVES-AFTER-HOST-SYNC.md",
-        "docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md",
-        "docs/specs/KEEPER-STATE-DEPLOYED.md",
         "rust/plangraph-cli/src/deploy_manifest/mod.rs",
         "rust/plangraph-cli/src/deploy_manifest/roles.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
         "src/plangraph/keeper/evidence_decisions.py",
         "src/plangraph/keeper/store_context.py"
       ],
       "write_set": [
         "changelog.d/LE-CLOSE-MERGED-NO-PATH-FOR-UNIT-HELD-OFF-BY-DECISION.md",
-        "deploy/systemd/README.md",
         "docs-map.d/<fragment>.map",
-        "docs/KEEPER.md",
         "docs/keeper-delivery-evidence.md",
         "docs/keeper-operations.md",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/holds.rs",
-        "rust/plangraph-cli/src/merge_close/deploy_scan.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_hold.rs",
         "rust/plangraph-cli/tests/keeper_deploy_hold.rs"
       ],
       "exports": [
-        "E1 decision hold verifier",
-        "E2 hold report"
+        "E1 independent protected hold verifier",
+        "E2 verified hold disposition for settlement"
       ],
       "forbid_paths": [
         ".github/",

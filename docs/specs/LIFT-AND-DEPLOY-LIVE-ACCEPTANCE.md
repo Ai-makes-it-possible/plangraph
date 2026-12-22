@@ -2,8 +2,8 @@
 
 - plan_source. pipeline-plan-1112 supplied item contract, D-6826 and D-7457. Source identity SHA-256 7ac1c180d5eb474c9fd1e85866b196635fe75a9ef18a003f6d4a9b4fc60457e2.
 - base commit. b1c4eeed2d161168bef9beb39fb09daee0485c49
-- card SHA-256. 8f137bb20d648b9243b059a4312af51b2f0a9ac5f868eac9520e767f29e7ad55
-- tree SHA-256. acee1eb4317fa136bc9229de94ad68d713f718112c2476c095e1adf90b65b8d8
+- card SHA-256. c12f586189353455602e0841099b8011094b4d77a985983b2338415311fbb126
+- tree SHA-256. 503e73bc288074b58bf8dc6638d5ad71f160e5959bc236a80023e6a39dd38452
 - evidence_after_deploy. Capture both operator flags and the single authorized gate-lift event with the release and decision references.
 
 ## Objective
@@ -20,7 +20,7 @@ The router owns the mutation after the existing protected Keeper deploy/restart 
 
 ## Call paths
 
-- E1. After deployment and startup readback, use the authorized LIFT-GATE-DOORS batch operation or `plangraph keeper --as router lift-operator-gate` once with the exact protected decision. Compare the before and after `plangraph keeper --as router snapshot --json` and the Keeper event readback across the recorded watermark. `src/plangraph/keeper/store_ops.py:140` supplies the batch path and `src/plangraph/keeper/snapshot_filter.py:149` defines the derived flag. Use the owner's verified implementation contract for the new lift verb and event. Record the resulting revision, audit reference and deploy step in `changelog.d/LIFT-AND-DEPLOY-LIVE-ACCEPTANCE.md`, the only delivery path for this live-only slice.
+- E1. After deployment and startup readback, use the authorized LIFT-GATE-DOORS batch operation or `plangraph keeper --as router lift-operator-gate` once with the exact protected decision. Compare the before and after `plangraph keeper --as router snapshot --json` and the Keeper event readback across the recorded watermark. `src/plangraph/keeper/store_ops.py:140` supplies the batch path and `src/plangraph/keeper/snapshot_filter.py:149` defines the derived flag. Use the owning lift implementation to identify the committed event type and its decision payload field. Record the resulting revision, audit reference and deploy step in `changelog.d/LIFT-AND-DEPLOY-LIVE-ACCEPTANCE.md`, the only delivery path for this live-only slice.
 
 ## Reuse
 
@@ -28,7 +28,7 @@ Use the deployed lift door, authenticated Keeper snapshot and audit, and existin
 
 ## Tests
 
-Production readback is the acceptance check. This item adds no Rust or Python test file.
+Production readback is the acceptance check. Capture the JSON snapshot in `LIFT_SNAPSHOT` and the authenticated event pages in `LIFT_EVENTS`, using the same Keeper instance and router principal. Use `plangraph keeper events --since SEQ --limit 500` and follow each returned cursor until it covers the snapshot sequence. Record the pre-lift watermark as `LIFT_SINCE`. If the lift already happened, use the recorded pre-lift watermark. Supply the authorized router identity, protected decision, and the event type and payload field defined by the deployed lift contract as `LIFT_ACTOR`, `LIFT_DECISION`, `LIFT_EVENT_KIND` and `LIFT_DECISION_FIELD`. Use the existing page envelope at `rust/plangraph-cli/src/keeper_events.rs:11` and the scoped read at `src/plangraph/keeper/store_changelog.py:24`. The card's read-only check fails for missing or ambiguous events, incomplete event coverage, a wrong actor or decision, or either flag remaining set. This item adds no code test file.
 
 ## Non-goals
 
@@ -38,4 +38,4 @@ This slice makes no implementation or migration change. Scope is the remaining o
 
 | ID | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| I1 | E1 | For OG-MEM-SCHEMA-APPLY, operator and waits_on_operator both read false and the original authorized lift is present exactly once. | judged: requires a deployed lift door and protected operator answer / exact target and decision match one operator_gate_lifted event and both flags in the snapshot / sanitized release, event and snapshot readback |
+| I1 | E1 | For OG-MEM-SCHEMA-APPLY, operator and waits_on_operator both read false and the original authorized lift is present exactly once. | judged: requires a deployed lift door and protected operator answer / exact target and decision match one committed lift event of the type defined by the owning implementation, with both flags false in the snapshot / sanitized release, event and snapshot readback |

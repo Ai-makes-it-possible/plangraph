@@ -1,8 +1,10 @@
 path	disposition	required	row IDs	label
-changelog.d/LIFT-AND-DEPLOY-LIVE-ACCEPTANCE.md	write	yes	E1 I1	new acceptance fragment
+changelog.d/LIFT-AND-DEPLOY-LIVE-ACCEPTANCE.md	write	yes	E1 I1	new acceptance fragment after both flags and the bound event check pass
 docs/og-memory-contract.md	read	yes	E1	base context
+docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md	read	yes	E1	PR 2 settlement and rollout contract
 docs/specs/KEEPER-STATE-DEPLOYED.md	read	yes	E1	base context
 docs/specs/LE-KEEPER-OPERATOR-FLAGS-NOT-CLEARABLE.md	read	yes	E1	base context
+rust/plangraph-cli/src/keeper_events.rs	read	yes	E1	authenticated event page envelope and CLI
 src/plangraph/keeper/snapshot_filter.py	read	yes	E1	base context
+src/plangraph/keeper/store_changelog.py	read	yes	E1	scoped committed event probe
 src/plangraph/keeper/store_ops.py	read	yes	E1	base context
-docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md	read	yes	E1	PR 2 settlement and rollout contract

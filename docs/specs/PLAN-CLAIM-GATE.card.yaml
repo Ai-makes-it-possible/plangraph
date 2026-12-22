@@ -6,6 +6,7 @@
       "read_set": [
         "docs/specs/KEEPER-STATE-DEPLOYED.md",
         "docs/specs/LE-ITEMS-ACCEPTED-AND-CLAIMED-WITHOUT-A-SPEC.md",
+        "docs/specs/SPEC-BATCH-REFUSES-KEY-WITH-A-SPEC-ON-MAIN-OR-IN-AN-OPEN-PR.md",
         "rust/pg-spawnd/src/lane_launch.rs",
         "rust/pg-spawnd/src/launch.rs",
         "rust/pg-spawnd/src/native_writer.rs",
@@ -77,13 +78,13 @@
         "skills/spec-creation/SKILL.md"
       ],
       "exports": [
-        "E1 Keeper authorization, confirmation and due list",
-        "E2 Keeper-announced spawner admission",
-        "E3 first start and verified continuation",
-        "E4 feeder batch refresh",
-        "E5 hand batch refresh and external start",
-        "E6 existing-spec refresh command",
-        "E7 claimable counts and rollout stop"
+        "E1 lane implementation authorization, confirmed packet identity and refresh due",
+        "E2 announced enforcement and unset Keeper refusal",
+        "E3 first start with current blob identities and verified continuation",
+        "E4 feeder ready-subset launch and batch refresh",
+        "E5 hand ready-subset launch and external start",
+        "E6 old packet repair and existing-spec receipt",
+        "E7 adjusted claimable loss and five-key refresh timing"
       ],
       "forbid_paths": [
         ".github/",
