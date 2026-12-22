@@ -25,46 +25,63 @@ pub(super) struct Tool {
     install: Option<PathBuf>,
 }
 
-/// Find npm and what the jail needs of its installation. An installation that holds one of
-/// the `private` folders is never bound.
-pub(super) fn find(path: &OsStr, private: &[&Path]) -> Result<Tool, Failure> {
-    let program = std::env::split_paths(path)
+/// The first program of this name on PATH, with its links resolved.
+fn on_path(path: &OsStr, name: &str) -> Option<PathBuf> {
+    std::env::split_paths(path)
         .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join("npm"))
-        .find(|npm| {
-            fs::metadata(npm)
+        .map(|folder| folder.join(name))
+        .find(|program| {
+            fs::metadata(program)
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         })
-        .and_then(|npm| fs::canonicalize(npm).ok())
+        .and_then(|program| fs::canonicalize(program).ok())
+}
+
+/// Find npm and what the jail needs of its installation. An installation that holds one of
+/// the `private` folders is never bound, and `node` must come from it or from the system.
+pub(super) fn find(path: &OsStr, private: &[&Path]) -> Result<Tool, Failure> {
+    let program = on_path(path, "npm")
         .ok_or_else(|| Failure::Build("npm is not installed or not on PATH".into()))?;
-    if program.starts_with("/usr") {
-        return Ok(Tool {
-            program,
-            install: None,
-        });
+    let install = if program.starts_with("/usr") {
+        None
+    } else {
+        Some(installation(&program, private)?)
+    };
+    let outside = on_path(path, "node").is_some_and(|node| {
+        !node.starts_with("/usr")
+            && !install
+                .as_ref()
+                .is_some_and(|install| node.starts_with(install))
+    });
+    if outside {
+        return Err(Failure::Host(
+            "node on PATH lies outside the node installation of npm and outside /usr".into(),
+        ));
     }
+    Ok(Tool { program, install })
+}
+
+/// The node installation that holds `program`, when the jail may bind it.
+fn installation(program: &Path, private: &[&Path]) -> Result<PathBuf, Failure> {
     let install = program.ancestors().nth(5).filter(|prefix| {
         program
             .strip_prefix(prefix)
             .is_ok_and(|rest| rest.starts_with("lib/node_modules/npm/bin"))
     });
-    let Some(install) = install.map(Path::to_path_buf) else {
+    let Some(install) = install else {
         return Err(Failure::Host(
             "npm on PATH is neither a system package nor part of a node installation".into(),
         ));
     };
     let exposed = private
         .iter()
-        .any(|folder| fs::canonicalize(folder).is_ok_and(|folder| folder.starts_with(&install)));
+        .any(|folder| fs::canonicalize(folder).is_ok_and(|folder| folder.starts_with(install)));
     if exposed {
         return Err(Failure::Host(
             "the node installation holds the home or state folder, so it is not bound".into(),
         ));
     }
-    Ok(Tool {
-        program,
-        install: Some(install),
-    })
+    Ok(install.to_path_buf())
 }
 
 /// One build's jail: the only folders npm can write, and what it gets from the service.
@@ -156,10 +173,10 @@ impl Jail<'_> {
         command
     }
 
-    /// Start the jail around a program that does nothing, so that a fault of the jail is
-    /// never taken for a fault of the source.
+    /// Start `node --version` in the jail, so that a fault of the jail or of its node is never
+    /// taken for a fault of the source.
     pub(super) fn probe(&self, limit: Duration) -> Result<(), Failure> {
-        let mut command = self.command(false, Path::new("/usr/bin/true"), &[]);
+        let mut command = self.command(false, Path::new("node"), &["--version"]);
         let reason = match host_command::capture_task(&mut command, limit) {
             Ok(output) if output.status.success() => return Ok(()),
             Ok(output) => {
@@ -167,7 +184,7 @@ impl Jail<'_> {
                 host_readiness::bwrap_start_failure(&stderr)
                     .or_else(|| stderr.lines().map(str::trim).find(|line| !line.is_empty()))
                     .map_or_else(
-                        || format!("bwrap ended with {}", output.status),
+                        || format!("node --version ended with {} in the jail", output.status),
                         str::to_owned,
                     )
             }

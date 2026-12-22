@@ -3,6 +3,9 @@ use std::time::Instant;
 
 #[test]
 fn a_link_in_the_build_output_is_never_served() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     assert_eq!(site.publish("old"), 0);
     site.ui("linked", "");
@@ -16,6 +19,9 @@ fn a_link_in_the_build_output_is_never_served() {
 
 #[test]
 fn an_unchanged_ui_is_not_built_again_and_a_stopped_build_is_cleared() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     assert_eq!(site.publish("one"), 0);
     site.write("private/web-builds/.tmp-stopped/ui/partial", "");
@@ -31,6 +37,9 @@ fn an_unchanged_ui_is_not_built_again_and_a_stopped_build_is_cleared() {
 
 #[test]
 fn a_broken_or_missing_npm_serves_the_last_good_build_with_fresh_data() {
+    if !jail_starts() {
+        return;
+    }
     let mut site = Fixture::new();
     assert_eq!(site.publish("one"), 0);
     site.ui("src/main.js", "newer");
@@ -59,6 +68,9 @@ fn a_broken_or_missing_npm_serves_the_last_good_build_with_fresh_data() {
 
 #[test]
 fn without_any_build_nothing_is_switched_and_the_alert_says_so() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     site.ui("broken", "");
     assert_eq!(site.publish("one"), 1);
@@ -80,6 +92,9 @@ fn a_tree_without_an_interface_is_reported_without_failing() {
 
 #[test]
 fn npm_sees_no_token_and_runs_at_low_priority() {
+    if !jail_starts() {
+        return;
+    }
     let mut site = Fixture::new();
     site.write("private/npm-home/.npmrc", "left over");
     for name in ["GH_TOKEN", "GITHUB_TOKEN", "PG_TOKEN_FILE", "NPM_TOKEN"] {
@@ -115,6 +130,9 @@ fn npm_sees_no_token_and_runs_at_low_priority() {
 
 #[test]
 fn a_build_that_hangs_is_stopped_with_everything_it_started() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     site.ui("slow", "");
     let mut web = site.web();
@@ -124,9 +142,11 @@ fn a_build_that_hangs_is_stopped_with_everything_it_started() {
     assert!(start.elapsed() < Duration::from_secs(15));
     assert!(site.alerts()[0].contains("did not end in time"));
     assert_eq!(site.npm_calls(), 1);
-    // The child npm left behind would write this a second after the limit.
+    // The child in a session of its own would write this a second after the limit.
+    assert!(site.path("private/npm-cache/started").exists());
     std::thread::sleep(Duration::from_secs(3));
     assert!(!site.path("private/npm-cache/survived").exists());
+    assert_eq!(site.scratch_left(), 0);
 }
 
 /// The one cached build and the name the cache gives as the last good one.
@@ -144,6 +164,9 @@ fn cache(site: &Fixture) -> (Vec<String>, String) {
 
 #[test]
 fn an_incomplete_build_is_refused_and_the_last_good_one_stays_cached() {
+    if !jail_starts() {
+        return;
+    }
     for flaw in ["empty", "nobundle", "noworker", "nostyle"] {
         let site = Fixture::new();
         assert_eq!(site.publish("one"), 0);
@@ -163,6 +186,9 @@ fn an_incomplete_build_is_refused_and_the_last_good_one_stays_cached() {
 
 #[test]
 fn a_file_of_another_kind_refuses_the_build_by_its_name() {
+    if !jail_starts() {
+        return;
+    }
     for name in [
         "plan.json",
         "robots.txt",
@@ -194,6 +220,9 @@ fn a_file_of_another_kind_refuses_the_build_by_its_name() {
 
 #[test]
 fn a_failed_build_is_tried_again_only_after_an_hour() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     assert_eq!(site.publish("one"), 0);
     site.ui("broken", "");
@@ -224,6 +253,9 @@ fn harm(site: &Fixture, name: &str, text: Option<&str>) {
 
 #[test]
 fn a_kept_build_is_checked_like_a_fresh_one() {
+    if !jail_starts() {
+        return;
+    }
     for (name, text) in [
         ("index.html", Some("<html></html>")),
         ("assets/index-main.js", None),

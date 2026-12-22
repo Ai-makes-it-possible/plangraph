@@ -2,70 +2,19 @@ use super::*;
 use pg_page_check::GRAPH_LIBRARIES;
 use std::{cell::RefCell, os::unix::fs::symlink};
 
+#[path = "../../../test_support/jail.rs"]
+mod host;
+#[path = "web_stub_tests.rs"]
+mod stubs;
+use host::jail_starts;
+use stubs::{install_npm, NPM, SPAWND};
+
 #[path = "web_build_tests.rs"]
 mod build;
 #[path = "web_jail_tests.rs"]
 mod jail;
 #[path = "web_data_tests.rs"]
 mod switch;
-
-/// Stands in for npm on PATH. The files of the ui/ fixture steer it; it names the bundle by its
-/// content, as the real build does. It keeps its records in its package cache.
-const NPM: &str = r#"#!/bin/sh
-out=$npm_config_cache
-mkdir -p "$out"
-env > "$out/npm-env"
-nice > "$out/npm-nice"
-ls -A "$HOME" > "$out/npm-home-held"
-echo "$*" >> "$out/npm-calls"
-if test -f probe; then
-    echo "$1" >> "$out/looked"
-    while read -r path; do test -e "$path" && echo "$1 sees $path" >> "$out/seen"; done < probe
-    touch "$(dirname "$0")/planted" 2>/dev/null && echo "$1 wrote the node folder" >> "$out/seen"
-fi
-test -f real-home && ls -A "$(cat real-home)" 2>/dev/null | sed "s/^/$1 /" >> "$out/real-home"
-test -f port && { bash -c "exec 3<>/dev/tcp/127.0.0.1/$(cat port)" 2>/dev/null \
-    && echo "$1 connected" || echo "$1 cut off"; } >> "$out/net"
-test -f broken && exit 1
-test -f slow && { (sleep 3; touch "$out/survived") & sleep 30; }
-test "$1" = run || exit 0
-mkdir -p dist/assets
-word=$(cat src/main.js)
-sed "s/@@/$word/" index.html > dist/index.html
-cp src/main.js "dist/assets/index-$word.js"
-test -f empty && echo '<html></html>' > dist/index.html
-test -f nobundle && rm "dist/assets/index-$word.js"
-test -f noworker && echo 'new URL(`gone.js`,import.meta.url)' >> "dist/assets/index-$word.js"
-test -f nostyle && sed -i 's|</html>|<link href="./assets/gone.css"></html>|' dist/index.html
-test -f extra && while read -r name; do mkdir -p "dist/$(dirname "$name")"; echo x > "dist/$name"; done < extra
-test -f linked && ln -s ../index.html dist/assets/linked.js
-test -d tests && cp tests/* dist/assets/
-true
-"#;
-
-/// Lay out npm as a node installation does: a link in `bin` to the program under `lib`.
-fn install_npm(prefix: &Path, script: &str) {
-    let program = prefix.join("lib/node_modules/npm/bin/npm-cli.js");
-    fs::create_dir_all(program.parent().unwrap()).unwrap();
-    fs::create_dir_all(prefix.join("bin")).unwrap();
-    pg_worker_core::executable_test_support::write_executable(program, script);
-    symlink(
-        "../lib/node_modules/npm/bin/npm-cli.js",
-        prefix.join("bin/npm"),
-    )
-    .unwrap();
-}
-
-/// Stands in for `pg-spawnd agents-view --publish`: masks the stored view by the current words.
-const SPAWND: &str = r#"#!/bin/sh
-test "$*" = "agents-view --publish" || exit 2
-test -f "$HOME/spawnd-broken" && exit 1
-text=$(cat "$HOME/.local/state/plangraph/agents-view.json") || exit 1
-if test -f "$PLANGRAPH_SCRUB_WORDS"; then
-    while read -r word; do text=$(printf '%s' "$text" | sed "s/$word/[masked]/g"); done < "$PLANGRAPH_SCRUB_WORDS"
-fi
-printf '%s\n' "$text"
-"#;
 
 const PAGE: &str =
     r#"<html><div id="root"></div><script src="./assets/index-@@.js"></script></html>"#;
@@ -191,6 +140,24 @@ impl Fixture {
     fn alerts(&self) -> Vec<String> {
         self.alerts.borrow().clone()
     }
+
+    /// A last good build, put there without npm or a jail.
+    fn seed(&self) {
+        self.write("private/web-builds/0a/index.html", &built_page("main"));
+        self.write("private/web-builds/0a/assets/index-main.js", "main");
+        self.write("private/web-builds/last", "0a");
+    }
+
+    /// How many build folders are left in the cache.
+    fn scratch_left(&self) -> usize {
+        fs::read_dir(self.path("private/web-builds"))
+            .unwrap()
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with(".tmp-")
+            })
+            .count()
+    }
 }
 
 fn plan(marker: &str) -> String {
@@ -207,6 +174,9 @@ fn rendered(marker: &str) -> String {
 
 #[test]
 fn the_release_holds_the_interface_and_the_named_data_and_nothing_invented() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     site.write("groups.json", r#"{"groups":[]}"#);
     site.write(
@@ -246,6 +216,9 @@ fn the_release_holds_the_interface_and_the_named_data_and_nothing_invented() {
 
 #[test]
 fn missing_data_is_left_out_and_a_file_that_is_no_object_is_reported_once() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     for text in ["[1]", "[1]", "{}", "broken"] {
         site.write("out/pull-requests.json", text);
@@ -259,6 +232,9 @@ fn missing_data_is_left_out_and_a_file_that_is_no_object_is_reported_once() {
 
 #[test]
 fn a_link_among_the_sources_refuses_the_release() {
+    if !jail_starts() {
+        return;
+    }
     for source in [
         "groups.json",
         "out/pull-requests.json",
@@ -278,6 +254,9 @@ fn a_link_among_the_sources_refuses_the_release() {
 
 #[test]
 fn the_old_page_is_the_way_back_and_forth() {
+    if !jail_starts() {
+        return;
+    }
     let mut site = Fixture::new();
     for main in ["new", "old", "new"] {
         site.env.insert("PLANGRAPH_WEB_MAIN".into(), main.into());

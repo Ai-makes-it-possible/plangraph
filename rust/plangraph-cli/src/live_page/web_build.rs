@@ -1,5 +1,7 @@
 //! Build the interface of the verified tree once per content and keep the last good build.
 
+#[path = "web_folder.rs"]
+mod folder;
 #[path = "web_jail.rs"]
 mod jail;
 
@@ -25,8 +27,10 @@ pub(super) struct Npm {
     pub limit: Duration,
     /// The bubblewrap program.
     pub bwrap: PathBuf,
-    /// The account's home, which no jail may contain.
+    /// The service's `HOME`, which no jail may contain.
     pub home: PathBuf,
+    /// The home the user database names for the account, which no jail may contain either.
+    pub account_home: Option<PathBuf>,
 }
 
 /// Why the interface of this tree could not be built. `failed` is false when it has none.
@@ -52,7 +56,7 @@ pub(super) fn interface(
     npm: &Npm,
 ) -> io::Result<(Option<Files>, Option<Fault>)> {
     fs::create_dir_all(cache)?;
-    web_release::sweep(cache, web_release::TEMPORARY)?;
+    folder::sweep(cache)?;
     let mut tree = Files::new();
     web_source::tree(source, "", &UNBUILT[..2], "ui", &mut tree)?;
     let fault = if tree.contains_key("package-lock.json") {
@@ -144,11 +148,23 @@ fn remember(cache: &Path, hash: &str) -> io::Result<()> {
     crate::atomic::write(&cache.join(LAST), hash.as_bytes())?;
     for entry in fs::read_dir(cache)? {
         let entry = entry?;
-        if entry.file_type()?.is_dir() && entry.file_name() != hash {
+        let name = entry.file_name();
+        // The sweep has seen to build folders; one that stayed is no reason to stop here.
+        let leftover = name.to_string_lossy().starts_with(web_release::TEMPORARY);
+        if entry.file_type()?.is_dir() && name != hash && !leftover {
             fs::remove_dir_all(entry.path())?;
         }
     }
     Ok(())
+}
+
+/// A build folder, removed when it goes, whatever rights the build left on it.
+struct Scratch(tempfile::TempDir);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        folder::discard_or_report(self.0.path());
+    }
 }
 
 /// Build in a private copy, so that no export can change the sources underneath.
@@ -157,15 +173,21 @@ fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Fai
     // Real paths: the jail binds each folder under the name npm is told.
     let cache = &fs::canonicalize(cache).map_err(|error| fail("no build folder", error))?;
     let state = cache.parent().unwrap_or(cache);
-    let tool = jail::find(&npm.path, &[&npm.home, state])?;
+    let Some(account_home) = &npm.account_home else {
+        return Err(Failure::Host(
+            "the user database names no home for the account".into(),
+        ));
+    };
+    let tool = jail::find(&npm.path, &[&npm.home, account_home, state])?;
     let scratch = tempfile::Builder::new()
         .prefix(web_release::TEMPORARY)
         .tempdir_in(cache)
+        .map(Scratch)
         .map_err(|error| fail("no build folder", error))?;
-    let work = scratch.path().join("ui");
+    let work = scratch.0.path().join("ui");
     fs::create_dir(&work).map_err(|error| fail("no build folder", error))?;
     web_release::write(&work, tree).map_err(|error| fail("cannot copy ui", error))?;
-    let (home, packages) = own_folders(cache).map_err(|error| fail("no home for npm", error))?;
+    let (home, packages) = own_folders(cache)?;
     let jail = Jail {
         bwrap: &npm.bwrap,
         tool: &tool,
@@ -181,7 +203,11 @@ fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Fai
         (["ci", "--ignore-scripts"], true),
         (["run", "build"], false),
     ] {
-        run(cache, &jail, &args, network, deadline).map_err(Failure::Build)?;
+        // A jail that no longer starts is the host's fault, whatever npm ran into.
+        if let Err(reason) = run(cache, &jail, &args, network, deadline) {
+            jail.probe(npm.limit)?;
+            return Err(Failure::Build(reason));
+        }
     }
     let mut built = Files::new();
     web_source::tree(&jail.work.join("dist"), "", &[], "ui build", &mut built)
@@ -189,7 +215,7 @@ fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Fai
     if let Some(reason) = web_check::refusal(&built) {
         return Err(Failure::Build(reason));
     }
-    let staged = scratch.path().join("out");
+    let staged = scratch.0.path().join("out");
     fs::create_dir(&staged).map_err(|error| fail("cannot keep the build", error))?;
     web_release::write(&staged, &built)
         .and_then(|()| web_release::sync(&staged))
@@ -203,17 +229,25 @@ fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Fai
 }
 
 /// npm's home, empty for every build, and its package cache, both beside the state file.
-fn own_folders(cache: &Path) -> io::Result<(PathBuf, PathBuf)> {
+/// Neither may be a link: the jail would open what it points at.
+fn own_folders(cache: &Path) -> Result<(PathBuf, PathBuf), Failure> {
     let home = cache.with_file_name("npm-home");
-    match fs::remove_dir_all(&home) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let mut folder = fs::DirBuilder::new();
-    folder.mode(0o700).create(&home)?;
     let packages = cache.with_file_name("npm-cache");
-    folder.recursive(true).create(&packages)?;
-    Ok((home, fs::canonicalize(packages)?))
+    // SAFETY: geteuid cannot fail.
+    let account = unsafe { libc::geteuid() };
+    folder::refuse_foreign(&home, account)?;
+    folder::refuse_foreign(&packages, account)?;
+    let made = || -> io::Result<()> {
+        match folder::discard(&home) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700).create(&home)?;
+        builder.recursive(true).create(&packages)
+    };
+    made().map_err(|error| Failure::Host(format!("no home for npm ({})", error.kind())))?;
+    Ok((home, packages))
 }
 
 /// One npm step in the jail at low priority. The time limit ends the whole jail.

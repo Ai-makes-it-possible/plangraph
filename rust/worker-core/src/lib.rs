@@ -202,6 +202,7 @@ pub mod cleanup_policy;
 pub mod compiler_cache;
 #[cfg(target_os = "linux")]
 mod disk_finished_runs;
+pub mod user_database;
 
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 pub mod orphan_keepalives;

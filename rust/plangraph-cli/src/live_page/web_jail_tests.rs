@@ -1,8 +1,36 @@
 use super::*;
-use std::net::TcpListener;
+use std::{net::TcpListener, os::unix::fs::PermissionsExt};
+
+const BROKEN: &str = "#!/bin/sh
+echo 'bwrap: setting up uid map: Permission denied' >&2
+exit 1
+";
+
+/// The settings of the service with another program in the place of bwrap.
+fn with_bwrap(site: &Fixture, name: &str) -> Web {
+    let mut web = site.web();
+    web.npm.bwrap = site.path(name);
+    web
+}
+
+/// A folder outside the build that only its owner's read and search rights open.
+fn outside(site: &Fixture) -> PathBuf {
+    let path = site.path("outside");
+    fs::create_dir(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o500)).unwrap();
+    path
+}
+
+/// The permission bits of a folder.
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
 
 #[test]
 fn neither_npm_step_reads_the_home_folder_or_the_state_file_or_writes_the_node_folder() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     let hidden = ["home/marker", "private/state.json", "token"].map(|name| {
         site.write(name, "private");
@@ -24,6 +52,9 @@ fn neither_npm_step_reads_the_home_folder_or_the_state_file_or_writes_the_node_f
 
 #[test]
 fn npm_ci_has_the_network_and_npm_run_build_has_none() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     site.ui("port", &listener.local_addr().unwrap().port().to_string());
@@ -32,24 +63,19 @@ fn npm_ci_has_the_network_and_npm_run_build_has_none() {
 }
 
 #[test]
-fn without_a_working_bwrap_nothing_is_built_and_a_repaired_host_builds_at_once() {
+fn without_a_working_bwrap_nothing_is_built_and_the_last_good_build_stays() {
     let site = Fixture::new();
-    let real = site.web();
-    assert_eq!(real.npm.bwrap, Path::new("/usr/bin/bwrap"));
-    pg_worker_core::executable_test_support::write_executable(
-        site.path("broken-bwrap"),
-        "#!/bin/sh\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
-    );
-    assert_eq!(site.publish("one"), 0);
-    let calls = site.npm_calls();
-    site.ui("src/main.js", "newer");
+    assert_eq!(site.web().npm.bwrap, Path::new("/usr/bin/bwrap"));
+    site.seed();
+    pg_worker_core::executable_test_support::write_executable(site.path("broken-bwrap"), BROKEN);
     for (program, reason) in [
         ("no-bwrap", "is not installed"),
         ("broken-bwrap", "setting up uid map"),
     ] {
-        let mut web = site.web();
-        web.npm.bwrap = site.path(program);
+        // A new alert record: the two programs would else count as one outage.
+        let _ = fs::remove_file(site.path("private/web-alerts.json"));
         site.alerts.borrow_mut().clear();
+        let web = with_bwrap(&site, program);
         for marker in ["two", "three"] {
             assert_eq!(site.publish_with(&web, marker), 0, "{program}");
             assert_eq!(
@@ -58,16 +84,24 @@ fn without_a_working_bwrap_nothing_is_built_and_a_repaired_host_builds_at_once()
             );
             assert_eq!(site.served("plan.json").unwrap(), plan(marker));
         }
-        assert_eq!(site.npm_calls(), calls, "{program}: npm never runs outside");
+        assert_eq!(site.npm_calls(), 0, "{program}: npm never runs outside");
         assert!(!site.path("private/web-builds/failed").exists());
-        // The second program continues the same outage, so it raises no second alert.
-        if program == "no-bwrap" {
-            assert_eq!(site.alerts().len(), 1, "{program}");
-            assert!(site.alerts()[0].contains(reason), "{:?}", site.alerts());
-            assert!(site.alerts()[0].contains("last good build"));
-        }
+        assert_eq!(site.alerts().len(), 1, "{program}");
+        assert!(site.alerts()[0].contains(reason), "{:?}", site.alerts());
+        assert!(site.alerts()[0].contains("last good build"));
     }
-    assert_eq!(site.publish("four"), 0);
+}
+
+#[test]
+fn a_repaired_host_builds_on_the_next_publication() {
+    if !jail_starts() {
+        return;
+    }
+    let site = Fixture::new();
+    site.seed();
+    site.ui("src/main.js", "newer");
+    assert_eq!(site.publish_with(&with_bwrap(&site, "no-bwrap"), "one"), 0);
+    assert_eq!(site.publish("two"), 0);
     assert_eq!(
         site.served("index.html").unwrap().trim(),
         built_page("newer")
@@ -77,18 +111,123 @@ fn without_a_working_bwrap_nothing_is_built_and_a_repaired_host_builds_at_once()
 #[test]
 fn a_bwrap_that_cannot_start_gives_its_reason_when_there_is_no_build() {
     let site = Fixture::new();
-    pg_worker_core::executable_test_support::write_executable(
-        site.path("broken-bwrap"),
-        "#!/bin/sh\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
+    pg_worker_core::executable_test_support::write_executable(site.path("broken-bwrap"), BROKEN);
+    assert_eq!(
+        site.publish_with(&with_bwrap(&site, "broken-bwrap"), "one"),
+        1
     );
-    let mut web = site.web();
-    web.npm.bwrap = site.path("broken-bwrap");
-    assert_eq!(site.publish_with(&web, "one"), 1);
     assert_eq!(site.npm_calls(), 0);
     assert!(!site.cfg.out.join("site").exists());
     let alert = &site.alerts()[0];
     assert!(alert.contains("setting up uid map"), "{alert}");
     assert!(alert.contains("not switched"), "{alert}");
+}
+
+#[test]
+fn a_bwrap_that_breaks_while_npm_runs_is_a_fault_of_the_host() {
+    let site = Fixture::new();
+    // The first start works, as the probe before the build; every later one fails.
+    pg_worker_core::executable_test_support::write_executable(
+        site.path("breaking-bwrap"),
+        "#!/bin/sh\necho x >> \"$0.calls\"\ntest -e \"$0.used\" || { : > \"$0.used\"; exit 0; }\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
+    );
+    assert_eq!(
+        site.publish_with(&with_bwrap(&site, "breaking-bwrap"), "one"),
+        1
+    );
+    let calls = fs::read_to_string(site.path("breaking-bwrap.calls")).unwrap();
+    assert_eq!(calls.lines().count(), 3, "probe, npm ci, probe");
+    assert!(!site.path("private/web-builds/failed").exists());
+    assert!(
+        site.alerts()[0].contains("setting up uid map"),
+        "{:?}",
+        site.alerts()
+    );
+}
+
+#[test]
+fn a_linked_npm_folder_is_refused_as_a_fault_of_the_host() {
+    for name in ["npm-cache", "npm-home"] {
+        let site = Fixture::new();
+        site.write("elsewhere/kept", "");
+        fs::create_dir_all(site.path("private")).unwrap();
+        symlink(site.path("elsewhere"), site.path("private").join(name)).unwrap();
+        assert_eq!(site.publish("one"), 1, "{name}");
+        assert!(!site.path("elsewhere/npm-calls").exists(), "{name}");
+        assert!(site.path("elsewhere/kept").exists(), "{name}");
+        assert!(!site.path("private/web-builds/failed").exists(), "{name}");
+        let alert = &site.alerts()[0];
+        assert!(alert.contains(name), "{alert}");
+        assert!(alert.contains("no folder of the account"), "{alert}");
+    }
+}
+
+#[test]
+fn a_node_outside_the_installation_and_usr_is_refused() {
+    let mut site = Fixture::new();
+    site.write("stray/node", "#!/bin/sh\n");
+    fs::set_permissions(site.path("stray/node"), fs::Permissions::from_mode(0o755)).unwrap();
+    let path = ["stray", "node/bin"].map(|name| site.path(name).display().to_string());
+    site.env.insert(
+        "PATH".into(),
+        format!("{}:{}:/usr/bin:/bin", path[0], path[1]),
+    );
+    assert_eq!(site.publish("one"), 1);
+    assert_eq!(site.npm_calls(), 0);
+    assert!(!site.path("private/web-builds/failed").exists());
+    let alert = &site.alerts()[0];
+    assert!(alert.contains("node on PATH lies outside"), "{alert}");
+}
+
+#[test]
+fn a_node_that_does_not_start_in_the_jail_is_a_fault_of_the_host() {
+    if !jail_starts() {
+        return;
+    }
+    let site = Fixture::new();
+    // The installation's node comes first on the jail's PATH, before any of the system.
+    fs::write(site.path("node/bin/node"), "#!/bin/sh\nexit 1\n").unwrap();
+    assert_eq!(site.publish("one"), 1);
+    assert_eq!(site.npm_calls(), 0);
+    assert!(!site.path("private/web-builds/failed").exists());
+    let alert = &site.alerts()[0];
+    assert!(alert.contains("node --version"), "{alert}");
+}
+
+#[test]
+fn a_leftover_without_its_owners_rights_is_removed() {
+    let site = Fixture::new();
+    site.seed();
+    let target = outside(&site);
+    site.write("private/web-builds/.tmp-stopped/ui/sealed/file", "");
+    let sealed = site.path("private/web-builds/.tmp-stopped/ui/sealed");
+    symlink(&target, sealed.join("link")).unwrap();
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(site.publish_with(&with_bwrap(&site, "no-bwrap"), "one"), 0);
+    assert_eq!(site.served("plan.json").unwrap(), plan("one"));
+    assert_eq!(site.scratch_left(), 0);
+    assert_eq!(mode(&target), 0o500, "no right is given through a link");
+}
+
+#[test]
+fn a_build_that_takes_its_rights_away_leaves_no_folder() {
+    if !jail_starts() {
+        return;
+    }
+    let site = Fixture::new();
+    let target = outside(&site);
+    site.ui("seal", &target.display().to_string());
+    assert_eq!(site.publish("one"), 0);
+    assert_eq!(site.scratch_left(), 0);
+    // The same was done to npm's home, which the next build has to empty.
+    site.ui("src/main.js", "newer");
+    assert_eq!(site.publish("two"), 0);
+    assert_eq!(
+        site.served("index.html").unwrap().trim(),
+        built_page("newer")
+    );
+    assert!(site.alerts().is_empty(), "{:?}", site.alerts());
+    assert_eq!(mode(&target), 0o500, "no right is given through a link");
 }
 
 /// The installation is bound into the jail, so it must hold neither home nor state.
@@ -130,6 +269,7 @@ fn the_real_interface_builds_in_the_jail() {
         limit: BUILD_LIMIT,
         bwrap: BWRAP.into(),
         home: std::env::var_os("HOME").unwrap().into(),
+        account_home: pg_worker_core::user_database::account_home().ok(),
     };
     let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
     let start = std::time::Instant::now();
@@ -142,4 +282,25 @@ fn the_real_interface_builds_in_the_jail() {
         built.unwrap().len(),
         start.elapsed().as_secs_f64()
     );
+}
+
+#[test]
+fn an_installation_holding_the_accounts_real_home_is_refused() {
+    let site = Fixture::new();
+    let database = pg_worker_core::user_database::account_home().unwrap();
+    let mut web = site.web();
+    // The user database names it, not the service's HOME.
+    assert_eq!(web.npm.account_home.as_ref(), Some(&database));
+    assert_ne!(database, site.path("home"));
+    for account_home in [Some(site.path("node/home")), None] {
+        let _ = fs::remove_file(site.path("private/web-alerts.json"));
+        site.alerts.borrow_mut().clear();
+        fs::create_dir_all(site.path("node/home")).unwrap();
+        web.npm.account_home = account_home;
+        assert_eq!(site.publish_with(&web, "one"), 1);
+        assert_eq!(site.npm_calls(), 0);
+        let alert = &site.alerts()[0];
+        assert!(alert.contains("home"), "{alert}");
+        assert!(!site.path("private/web-builds/failed").exists());
+    }
 }

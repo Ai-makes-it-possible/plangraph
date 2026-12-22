@@ -58,6 +58,7 @@ impl Web {
                 limit: BUILD_LIMIT,
                 bwrap: BWRAP.into(),
                 home: words("HOME").into(),
+                account_home: pg_worker_core::user_database::account_home().ok(),
             },
         })
     }
