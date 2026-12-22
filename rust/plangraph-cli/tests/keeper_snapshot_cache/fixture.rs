@@ -371,12 +371,7 @@ impl Reply {
 
 /// Keep HTTP clients independent of the Python interpreter and server lock.
 pub(super) fn http(url: &str, route: &str, token: &str) -> Reply {
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(7)))
-        .http_status_as_error(false)
-        .proxy(None)
-        .build();
-    let mut response = ureq::Agent::new_with_config(config)
+    let mut response = super::hooks::http_agent()
         .get(format!("{url}/v1/{route}"))
         .header("Authorization", format!("Bearer {token}"))
         .call()

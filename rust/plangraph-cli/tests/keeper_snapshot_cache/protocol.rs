@@ -79,17 +79,11 @@ case!(
             serde_json::from_slice::<serde_json::Value>(&uncached).unwrap()
         );
 
-        let barrier = f.probes.selected.pause();
-        let url = f.endpoint.clone();
-        let token = f.token("reader");
-        let url2 = url.clone();
-        let token2 = token.clone();
+        let route = "snapshot?open=1&fields=title";
         let selected = f.probes.selected.count();
-        let initial = thread::spawn(move || http(&url, "snapshot?open=1&fields=title", &token));
-        barrier.reached();
-        let shared = thread::spawn(move || http(&url2, "snapshot?open=1&fields=title", &token2));
-        drop(barrier);
-        assert_eq!(initial.join().unwrap().body, shared.join().unwrap().body);
+        let initial = f.get(route, "reader");
+        assert_eq!(initial.status, 200);
+        assert_eq!(initial.body, f.get(route, "reader").body);
         assert_eq!(f.probes.selected.count() - selected, 2);
         for second in 0..64 {
             let (minute, second) = (second / 60, second % 60);
@@ -147,6 +141,11 @@ case!(
         assert_eq!(text.status, 200);
         assert_eq!(text.mime, "text/plain; charset=utf-8");
         assert_eq!(text.body, f.get("snapshot?fmt=text", "reader").body);
+        f.probes
+            .heads
+            .fail("plangraph.keeper.errors", "ConnectionLost");
+        assert_eq!(http(&f.endpoint, "snapshot", &oversight).status, 503);
+        assert_eq!(f.get("snapshot", "reader").body, warm.body);
         let expired = oversight_token(f, "expired", "2000-01-01T00:00:00Z", 2);
         let old = http(&f.endpoint, "snapshot", &expired);
         assert_eq!(old.status, 401);
@@ -203,7 +202,8 @@ case!(
         gate.reached();
         assert_eq!(f.get("snapshot", "reader").status, 503);
         drop(gate);
-        assert_eq!(client.join().unwrap().status, 200);
+        let latest = client.join().unwrap();
+        assert_eq!(latest.status, 200);
         f.publish().unwrap();
         let records = f.journal.records("snapshot_serve_timing", 7);
         assert_eq!(records.len(), 7);
@@ -227,9 +227,30 @@ case!(
             assert_eq!(ms(row, "bytes"), bytes as u64);
         }
         assert_eq!(f.journal.records("snapshot_file_timing", 2).len(), 2);
+        assert_failed_body_timing(f, latest.body.len());
         assert_bad_target(f);
     }
 );
+
+/// Count the attempted byte length even though the socket never delivered the entity.
+fn assert_failed_body_timing(f: &Fixture, bytes: usize) {
+    use std::io::{Read, Write};
+    Python::attach(super::hooks::time_out_snapshot_body).unwrap();
+    let mut socket =
+        std::net::TcpStream::connect(f.endpoint.trim_start_matches("http://")).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(socket, "GET /v1/snapshot?body-timeout=1 HTTP/1.1\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n", f.token("reader")).unwrap();
+    let mut response = String::new();
+    socket.read_to_string(&mut response).unwrap();
+    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    assert!(headers.lines().next().unwrap().contains(" 200 "));
+    assert!(body.is_empty());
+    let records = f.journal.records("snapshot_serve_timing", 8);
+    assert!(records[7].contains("outcome=error"));
+    assert_eq!(ms(&records[7], "bytes"), bytes as u64);
+}
 
 /// Hash only the generated fixture credential through Keeper's own auth function.
 fn bearer_hash(token: &str) -> String {

@@ -38,13 +38,14 @@
       "accepts": [2000],
       "stages": [
         {"repo":"example/repo","batch_key":"demo:ITEM0","stage":"review","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempt":1,"started_at_ms":1000,"ended_at_ms":2000},
+        {"repo":"example/repo","batch_key":"demo:ITEM0","stage":"write","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempt":1,"started_at_ms":2100,"ended_at_ms":2200},
         {"repo":"example/repo","batch_key":"current-batch","stage":"delta_review","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempt":1,"started_at_ms":1500,"ended_at_ms":2250},
         {"repo":"example/repo","batch_key":"current-batch","stage":"ci","head":"cccccccccccccccccccccccccccccccccccccccc","attempt":10001,"started_at_ms":2500,"ended_at_ms":5000},
         {"repo":"example/repo","batch_key":"current-batch","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","stage":"go","attempt":1,"started_at_ms":2400,"ended_at_ms":2450}
       ],
       "jobs": [
         {"repo":"example/repo","batch_key":"current-batch","run_id":10,"attempt":1,"job_id":1,"head":"cccccccccccccccccccccccccccccccccccccccc","name":"ci-gate","conclusion":"success","run_conclusion":"success","started_at_ms":2500,"ended_at_ms":5000},
-        {"repo":"example/repo","batch_key":"current-batch","run_id":10,"attempt":1,"job_id":2,"head":"cccccccccccccccccccccccccccccccccccccccc","name":"omitted","conclusion":"skipped","run_conclusion":"success","started_at_ms":5000,"ended_at_ms":5000}
+        {"repo":"example/repo","batch_key":"current-batch","run_id":10,"attempt":1,"job_id":2,"head":"cccccccccccccccccccccccccccccccccccccccc","name":"omitted","conclusion":"skipped","run_conclusion":"success","started_at_ms":5000,"ended_at_ms":5100}
       ]
     },
     "current-piecewise": {
@@ -60,13 +61,14 @@
       "accepts": [2000],
       "stages": [
         {"repo":"example/repo","batch_key":"demo:ITEM1","stage":"review","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","attempt":1,"started_at_ms":1000,"ended_at_ms":2000},
+        {"repo":"example/repo","batch_key":"demo:ITEM1","stage":"write","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","attempt":1,"started_at_ms":2100,"ended_at_ms":2200},
         {"repo":"example/repo","batch_key":"current-piecewise","stage":"delta_review","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","attempt":1,"started_at_ms":1500,"ended_at_ms":2250},
         {"repo":"example/repo","batch_key":"current-piecewise","stage":"ci","head":"dddddddddddddddddddddddddddddddddddddddd","attempt":11001,"started_at_ms":2500,"ended_at_ms":5000},
         {"repo":"example/repo","batch_key":"current-piecewise","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","stage":"go","attempt":1,"started_at_ms":2400,"ended_at_ms":2450}
       ],
       "jobs": [
         {"repo":"example/repo","batch_key":"current-piecewise","run_id":11,"attempt":1,"job_id":1,"head":"dddddddddddddddddddddddddddddddddddddddd","name":"ci-gate","conclusion":"success","run_conclusion":"success","started_at_ms":2500,"ended_at_ms":5000},
-        {"repo":"example/repo","batch_key":"current-piecewise","run_id":11,"attempt":1,"job_id":2,"head":"dddddddddddddddddddddddddddddddddddddddd","name":"omitted","conclusion":"skipped","run_conclusion":"success","started_at_ms":5000,"ended_at_ms":5000}
+        {"repo":"example/repo","batch_key":"current-piecewise","run_id":11,"attempt":1,"job_id":2,"head":"dddddddddddddddddddddddddddddddddddddddd","name":"omitted","conclusion":"skipped","run_conclusion":"success","started_at_ms":5000,"ended_at_ms":5100}
       ]
     }
   },

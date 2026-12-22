@@ -1,4 +1,6 @@
 //! Replay authorized landing facts without inventing missing timings or work mode.
+#[path = "landing_report_telemetry/exports.rs"]
+mod exports;
 #[path = "landing_report_telemetry/observations.rs"]
 mod observations;
 #[path = "landing_report_telemetry/read.rs"]
@@ -239,6 +241,10 @@ fn replay(facts: &Envelope, trace: &Trace) -> Result<Value, String> {
     let conflicts = stage_conflicts + job_conflicts + alert_conflicts;
     let sources: BTreeSet<&Reference> = selected.iter().map(|row| &row.reference).collect();
     let missing_receipts: Vec<_> = refs.difference(&sources).collect();
+    let missing_receipt_reasons: Vec<_> = missing_receipts.iter().map(|reference| json!({
+        "reference": reference,
+        "reason": facts.receipt_issues.get(**reference).copied().unwrap_or("reference_not_found")
+    })).collect();
     let mut missing = BTreeSet::new();
     for (absent, reason) in [
         (mode.is_none(), "work_mode_unobserved"),
@@ -271,7 +277,8 @@ fn replay(facts: &Envelope, trace: &Trace) -> Result<Value, String> {
         "stages":stages,"jobs":jobs,"attempts":attempt_rows,"stage_ms":stage_ms,
         "known_stage_ms":covered,"idle_ms":idle,"unresolved_ms":unresolved,"slowest_stage":slowest,
         "ci_critical_path":ci_path(&jobs),"decision_wait_ms":decision_wait(&stages, ready),
-        "deploy":train["deploy"],"alerts":alerts,"missing":missing,"missing_receipts":missing_receipts,"conflicts":conflicts,"sources":sources
+        "deploy":train["deploy"],"alerts":alerts,"missing":missing,"missing_receipts":missing_receipts,
+        "missing_receipt_reasons":missing_receipt_reasons,"conflicts":conflicts,"sources":sources
     }))
 }
 

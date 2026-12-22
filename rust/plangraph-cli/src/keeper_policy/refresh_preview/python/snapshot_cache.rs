@@ -3,7 +3,7 @@ mod bridge;
 pub(in crate::keeper_policy) mod cache;
 mod projection;
 mod timing;
-use bridge::{forward, keyword, keywords, wrap, Exception, SnapshotResult};
+use bridge::{forward, keyword, keywords, run_gate, wrap, Exception, SnapshotResult};
 pub(in crate::keeper_policy) mod views;
 
 use super::{
@@ -113,7 +113,7 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 &now,
                 Some(deadline),
                 &mut costs,
-                || manager.attr("gen")?.method("close", &[]).map(drop),
+                || Exception::call(&manager.attr("gen")?.attr("close")?, &[], &[]).map(drop),
             );
             generated.and_then(|resolution| {
                 response(py, resolution, filters, &mut costs).map_err(Into::into)
@@ -121,7 +121,11 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         } else {
             without_writer_lock(py, &server, || {
                 Ok((|| {
-                    let generated = committed(py, &server, Some(&now), Some(deadline), &mut costs)?;
+                    let generated =
+                        match committed(py, &server, Some(&now), Some(deadline), &mut costs) {
+                            Err(error) if error.connection_lost(py)? => Resolution::Unavailable,
+                            result => result?,
+                        };
                     Ok(response(py, generated, filters, &mut costs)?)
                 })())
             })?
@@ -181,7 +185,7 @@ fn resolve<'py>(
     now: &Object<'py>,
     deadline: Option<Instant>,
     costs: &mut timing::Costs,
-    close: impl FnOnce() -> Result<()>,
+    close: impl FnOnce() -> SnapshotResult<'py, ()>,
 ) -> SnapshotResult<'py, Resolution> {
     let owner = cache::owner(py, server)?;
     let cache = owner.cache();
@@ -270,14 +274,12 @@ fn committed<'py>(
     let none = py.module("builtins")?.attr("None")?;
     let yes = py.module("builtins")?.attr("True")?;
     costs.reader_start = Instant::now();
-    let manager = server
-        .attr("read_store")?
-        .call(&[], &[("defer_audit", &yes)])?;
+    let manager = Exception::call(&server.attr("read_store")?, &[], &[("defer_audit", &yes)])?;
     let store = Exception::call(&manager.attr("__enter__")?, &[], &[])?;
     let closed = std::cell::Cell::new(false);
     let close = || {
         closed.set(true);
-        manager.method("__exit__", &[&none, &none, &none]).map(drop)
+        Exception::call(&manager.attr("__exit__")?, &[&none, &none, &none], &[]).map(drop)
     };
     let result = (|| {
         let sampled;
@@ -354,42 +356,11 @@ unsafe extern "C" fn write(original: Raw, args: Raw) -> Raw {
                     }
                 }
             })())
-        })?;
-        costs.emit_file(result.is_ok());
-        if let Err(error) = result {
+        });
+        costs.emit_file(matches!(result, Ok(Ok(()))));
+        if let Err(error) = result? {
             return error.raise();
         }
         py.module("builtins")?.attr("None").map(Some)
-    })
-}
-
-/// Apply the original transport checks for oversight without treating its token ID as a run token.
-unsafe extern "C" fn run_gate(original: Raw, args: Raw) -> Raw {
-    invoke(original, args, |py, original, args| {
-        let verb = args.tuple_at(1)?;
-        if timing::handler(py).is_none() || py.decode(&verb)? != "snapshot" {
-            return Ok(forward(&original, &args, ptr::null_mut()));
-        }
-        let principal = args.tuple_at(0)?;
-        let builtins = py.module("builtins")?;
-        let auth = py.module("plangraph.keeper.auth")?;
-        if !builtins
-            .method(
-                "isinstance",
-                &[&principal, &auth.attr("OversightPrincipal")?],
-            )?
-            .truth()?
-        {
-            return Ok(forward(&original, &args, ptr::null_mut()));
-        }
-        let policy = py.module("plangraph.keeper.worker_policy")?;
-        match Exception::call(
-            &policy.attr("check")?,
-            &[&principal, &verb],
-            &[("transport", &builtins.attr("True")?)],
-        ) {
-            Ok(result) => Ok(Some(result)),
-            Err(error) => error.raise(),
-        }
     })
 }

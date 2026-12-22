@@ -273,13 +273,15 @@ unsafe extern "C" fn send(original: Raw, args: Raw) -> Raw {
             .tuple_at(2)?
             .method("__len__", &[])?
             .decode_json::<usize>()?;
-        let result = original.forward_preserving_error(&args, || Ok(()))?;
-        if result.is_some() {
+        let result = original.forward_preserving_error(&args, || {
             let started = handler.attr_or_none("_sent")?.truth()?;
+            if started {
+                update(|request| request.costs.bytes = bytes);
+            }
+            Ok(())
+        })?;
+        if result.is_some() {
             update(|request| {
-                if started {
-                    request.costs.bytes = bytes;
-                }
                 request.outcome = match status {
                     200..=299 => "ok",
                     400 => "invalid",

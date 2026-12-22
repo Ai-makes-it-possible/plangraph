@@ -110,6 +110,32 @@ pub(super) fn require_unlocked_response(py: Python<'_>) -> PyResult<()> {
     handler.setattr("send_response", descriptor)
 }
 
+/// Simulate a body writer timeout after the real HTTP handler has sent its headers.
+pub(super) fn time_out_snapshot_body(py: Python<'_>) -> PyResult<()> {
+    let handler = py
+        .import("plangraph.keeper.api")?
+        .getattr("KeeperHandler")?;
+    let end = handler.getattr("end_headers")?.unbind();
+    let probe = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        let py = args.py();
+        let result = end.bind(py).call(args, kwargs)?;
+        let handler = args.get_item(0)?;
+        if handler.getattr("path")?.extract::<String>()? == "/v1/snapshot?body-timeout=1" {
+            let fail = PyCFunction::new_closure(py, None, None, |_, _| -> PyResult<()> {
+                Err(pyo3::exceptions::PyTimeoutError::new_err(
+                    "fixture body timeout",
+                ))
+            })?;
+            handler.getattr("wfile")?.setattr("write", fail)?;
+        }
+        Ok::<_, PyErr>(result.unbind())
+    })?;
+    let descriptor = py
+        .import("functools")?
+        .call_method1("partialmethod", (probe,))?;
+    handler.setattr("end_headers", descriptor)
+}
+
 #[derive(Default)]
 pub(super) struct Hook {
     calls: AtomicUsize,
@@ -241,7 +267,9 @@ impl Journal {
             let event = format!("keeper: {event} ");
             let rows: Vec<_> = self
                 .text()
-                .lines()
+                .split_inclusive('\n')
+                .filter(|line| line.ends_with('\n'))
+                .map(str::trim_end)
                 .filter(|line| line.starts_with(&event))
                 .map(ToOwned::to_owned)
                 .collect();
@@ -259,4 +287,14 @@ impl Drop for Journal {
             eprintln!("{}", self.text());
         }
     }
+}
+
+/// Keep fixture traffic on loopback and bound stalls on both methods.
+pub(super) fn http_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(7)))
+        .http_status_as_error(false)
+        .proxy(None)
+        .build()
+        .into()
 }

@@ -79,7 +79,6 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/timing.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/snapshot_cache.rs",
         "docs/keeper-operations.md",
         "docs/keeper-snapshot-staleness.md",
         "docs/contract/keeper-contract-v1.md",
@@ -92,7 +91,6 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/bridge.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/projection.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/messages_wait.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/snapshot_cache/fixture.rs",
         "rust/plangraph-cli/tests/keeper_snapshot_cache/mod.rs",
         "rust/plangraph-cli/tests/keeper_snapshot_cache/fixture.rs",
         "rust/plangraph-cli/tests/keeper_snapshot_cache/hooks.rs",
@@ -101,7 +99,9 @@
         "rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs",
         "docs-map.d/939ae214dc908f2ffbbdef60c1bf704c87c3a7dea40ad749cd5e7dc35cd783be.map",
         "rust/plangraph-cli/tests/keeper_storage_schema.rs",
-        "docs/keeper-postgres.md"
+        "docs/keeper-postgres.md",
+        "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
+        "docs/ci-gate.md"
       ],
       "exports": [
         "E1 installed keeper-policy serve-merge-refresh",
@@ -131,7 +131,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "test -n \"$PLANGRAPH_TEST_PG_DSN\" && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema keeper_snapshot_cache",
+      "check_cmd": "test -n \"$PLANGRAPH_TEST_PG_DSN\" && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib --test keeper_storage_schema -- snapshot_views_ keeper_snapshot_cache",
       "heldout_check": null,
       "window_class": "1m",
       "risk_tags": [

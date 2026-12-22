@@ -64,6 +64,8 @@ pub(super) struct Envelope {
     pub landing: BTreeMap<String, Value>,
     pub attempts: Attempts,
     pub receipts: Vec<Receipt>,
+    #[serde(skip)]
+    pub receipt_issues: BTreeMap<Reference, &'static str>,
 }
 
 impl Index {
@@ -184,31 +186,6 @@ pub(super) fn load(
     Ok(envelope)
 }
 
-/// Resolve a referenced normalized collector export beneath the index directory.
-fn receipt(root: &Path, reference: &Reference) -> Result<Option<Vec<Receipt>>, String> {
-    let path = root.join(&reference.source);
-    let Ok(path) = path.canonicalize() else {
-        return Ok(None);
-    };
-    if !path.starts_with(root) {
-        return Err("landing receipt source is outside the index directory".into());
-    }
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let Ok(file) = File::open(path) else {
-        return Ok(None);
-    };
-    let Ok(rows): Result<Vec<Receipt>, _> = json_input(file, 2 << 20) else {
-        return Ok(None);
-    };
-    let found: Vec<_> = rows
-        .into_iter()
-        .filter(|row| &row.reference == reference)
-        .collect();
-    Ok((!found.is_empty()).then_some(found))
-}
-
 /// Acquire authoritative landing projections and a separate reader's attempt telemetry.
 fn live(keeper: &SlowKeeper<'_>, repo: &str, path: &Path) -> Result<Envelope, String> {
     let reader = Client::with_token_file(keeper.env, "PG_TELEMETRY_TOKEN_FILE")
@@ -243,12 +220,7 @@ fn live(keeper: &SlowKeeper<'_>, repo: &str, path: &Path) -> Result<Envelope, St
         }
         references.extend(trace.receipts.iter());
     }
-    let mut receipts = Vec::new();
-    for reference in references {
-        if let Some(found) = receipt(path.parent().unwrap(), reference)? {
-            receipts.extend(found);
-        }
-    }
+    let (receipts, receipt_issues) = super::exports::load(path.parent().unwrap(), references)?;
     let now = Utc::now();
     let first_writer = receipts
         .iter()
@@ -273,6 +245,7 @@ fn live(keeper: &SlowKeeper<'_>, repo: &str, path: &Path) -> Result<Envelope, St
         landing,
         attempts,
         receipts,
+        receipt_issues,
     })
 }
 

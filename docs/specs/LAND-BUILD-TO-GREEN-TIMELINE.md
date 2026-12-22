@@ -2,8 +2,8 @@
 
 plan_source: Keeper digest for plangraph:LAND-BUILD-TO-GREEN-TIMELINE, Plan T1 and I-04, D-6585, D-6677 and D-6912. Imported from a91ec295f and rechecked on the base.
 base commit: e75569ca387213a86155c6c1a8727b4f225d4b9a
-card SHA-256: b47770dca4f40d500a793347e8f06f24fc264d4f39f4000566072d17092a57ce
-tree SHA-256: 8e14ca10727c6498a5a4e4c4407df2e80f2f588aa4abac269b96821a1dfbe3af
+card SHA-256: f7684bf7f6fe95bd1a60245389f8c17195298023ca72ec80ca2411d546183cf4
+tree SHA-256: 1d837283c28ba3796da62644d0bd2d969a52495ac8e1c21bf915efc00e11d443
 evidence_after_deploy: Archive one batch trace and one piecewise trace from stored records, plus the three historical attempt replays and one deployed read receipt with source identity, coverage and measured waits.
 
 ## Objective
@@ -33,7 +33,7 @@ Use `src/plangraph/keeper/store_merge_locks.py::_landing_timing`, `src/plangraph
 
 ## Tests
 
-- `telemetry_replays_historical_attempts_and_both_current_work_modes` invokes the report with sanitized train 1303 and 1304 facts plus one synthetic batch trace and one synthetic piecewise trace. Pin historical CI identity from the D-6912 handover before fixture capture. Pin observed run and job identities and gate results for all three historical attempts. The checked-in CI exports contain no job intervals, ready timestamps, landing stage times, owner receipts or alert outcomes. Assert explicit missing coverage for those fields. The current-mode fixture supplies distinct ready and green times, observed waits, critical path and alert outcomes with receipts. Deployment evidence must come from recorded launches in both modes. Overlapping stages cannot double count.
+- `telemetry_replays_historical_attempts_and_both_current_work_modes` invokes the report with sanitized train 1303 and 1304 facts plus one synthetic batch trace and one synthetic piecewise trace. Read the three original CI exports at replay time. Assert their observed job identities and gate results independently. The checked-in CI exports contain no job intervals, ready timestamps, landing stage times, owner receipts or alert outcomes. Assert explicit missing coverage for those fields. The current-mode fixture supplies distinct ready and green times, observed waits, critical path and alert outcomes with receipts. Deployment evidence must come from recorded launches in both modes. Overlapping stages cannot double count.
 - `telemetry_replays_duplicate_pending_and_terminal_observations_once` supplies duplicated source windows, a valid pending progression and a conflicting terminal value. Assert one current projection per identity, explicit conflict/null coverage and unchanged totals.
 - `telemetry_scopes_live_reads_and_last_ten_landed_traces` uses the existing fixture transport to verify authorized repo-scoped queries and the same offline rendering. Test mismatched repo/attempt/head, absent usage and alert receipts and deterministic last-ten selection. The base has no telemetry mode.
 

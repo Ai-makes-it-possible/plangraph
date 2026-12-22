@@ -1,5 +1,7 @@
 //! Exercise the same report renderer that serves the installed landing CLI.
 use serde_json::{json, Value};
+#[path = "landing_report_telemetry/historical.rs"]
+mod historical;
 #[path = "landing_report_telemetry/live.rs"]
 mod live;
 use live::replay_live;
@@ -96,60 +98,10 @@ fn telemetry_replays_duplicate_pending_and_terminal_observations_once() {
 /// Preserve historical CI attempt identities and compare both recorded-plan work modes.
 #[test]
 fn telemetry_replays_historical_attempts_and_both_current_work_modes() {
-    let historical: Value =
-        serde_json::from_str(include_str!("fixtures/landing_report_historical.json")).unwrap();
-    let history = replay(&historical);
+    let history = replay(&historical::fixture());
     let traces = history["traces"].as_array().unwrap();
     assert_eq!(traces.len(), 2);
-    let gates = |pr| {
-        traces.iter().find(|row| row["train_pr"] == pr).unwrap()["jobs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|job| job["name"] == "ci-gate")
-            .map(|job| {
-                (
-                    job["run_id"].as_u64().unwrap(),
-                    job["job_id"].as_u64().unwrap(),
-                    job["run_conclusion"].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-    assert_eq!(
-        gates(1303),
-        [(45581988751, 139102516158, "success".into())].into()
-    );
-    assert_eq!(
-        gates(1304),
-        [
-            (45588099867, 139122160967, "failure".into()),
-            (45591011901, 139133614981, "success".into())
-        ]
-        .into()
-    );
-    for row in traces {
-        for field in [
-            "ready_at_ms",
-            "main_green_at_ms",
-            "ready_to_green_ms",
-            "known_stage_ms",
-            "work_mode",
-        ] {
-            assert!(row[field].is_null(), "{field}: {row}");
-        }
-        assert!(row["ci_critical_path"].as_array().unwrap().is_empty());
-        assert!(row["alerts"].as_array().unwrap().is_empty());
-        assert!(row["sources"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|source| source["kind"] == "ci"));
-        assert!(row["missing"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("stage_timing_unobserved")));
-    }
+    historical::assert_replay(traces);
 
     let mut fixture: Value =
         serde_json::from_str(include_str!("fixtures/landing_report_work_modes.json")).unwrap();
@@ -163,6 +115,13 @@ fn telemetry_replays_historical_attempts_and_both_current_work_modes() {
     for row in traces {
         assert_eq!(row["ready_to_green_ms"], 3000);
         assert_eq!(row["known_stage_ms"], 2900);
+        assert_eq!(row["stage_ms"]["write"], 100);
+        assert!(row["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|stage| stage["stage"] == "review"
+                && stage["batch_key"].as_str().unwrap().starts_with("demo:")));
         assert_eq!(row["ci_critical_path"][0]["jobs"][0]["name"], "ci-gate");
         assert_eq!(row["alerts"][0]["action"], "notify");
         assert_eq!(row["alerts"].as_array().unwrap().len(), 1);
@@ -214,8 +173,16 @@ fn telemetry_scopes_live_reads_and_last_ten_landed_traces() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let live: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(live, replay(&fixture));
+    let mut live: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut offline = replay(&fixture);
+    let strip_reasons = |report: &mut Value| {
+        for trace in report["traces"].as_array_mut().unwrap() {
+            trace
+                .as_object_mut()
+                .unwrap()
+                .remove("missing_receipt_reasons");
+        }
+    };
     let batch = live["traces"]
         .as_array()
         .unwrap()
@@ -225,6 +192,12 @@ fn telemetry_scopes_live_reads_and_last_ten_landed_traces() {
     let missing = batch["missing_receipts"].as_array().unwrap();
     assert!(missing.contains(&unknown) && missing.contains(&absent));
     assert!(!batch["sources"].as_array().unwrap().contains(&unknown));
+    let reasons = batch["missing_receipt_reasons"].as_array().unwrap();
+    assert!(reasons.contains(&json!({"reference":absent,"reason":"source_missing"})));
+    assert!(reasons.contains(&json!({"reference":unknown,"reason":"reference_not_found"})));
+    strip_reasons(&mut live);
+    strip_reasons(&mut offline);
+    assert_eq!(live, offline);
     let rejected = replay_live(&fixture, true);
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr)

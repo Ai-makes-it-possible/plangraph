@@ -177,19 +177,6 @@ impl Python {
         self.object(unsafe { (self.0.dict)() }, "dictionary")
     }
 
-    pub(super) fn arguments(&self, args: &[&Object<'_>]) -> Result<Object<'_>> {
-        let positional =
-            self.object(unsafe { (self.0.tuple)(args.len() as isize) }, "arguments")?;
-        for (index, arg) in args.iter().enumerate() {
-            // PyTuple_SetItem consumes one reference.
-            unsafe { (self.0.incref)(arg.value) };
-            if unsafe { (self.0.tuple_set)(positional.value, index as isize, arg.value) } != 0 {
-                return Err(self.error("set argument"));
-            }
-        }
-        Ok(positional)
-    }
-
     pub(super) fn snapshot(&self, values: &[&Object<'_>]) -> Result<Object<'_>> {
         let payload = self.arguments(values)?;
         self.scoped_callable(&CONSTANT, &payload)
@@ -321,22 +308,6 @@ impl<'py> Object<'py> {
             return Err(self.python.error(name));
         }
         Ok(())
-    }
-
-    /// Call an existing function with positional and keyword arguments.
-    pub(super) fn call(&self, args: &[&Self], kwargs: &[(&str, &Self)]) -> Result<Self> {
-        let py = self.python;
-        let positional = py.arguments(args)?;
-        let keywords = py.object(unsafe { (py.0.dict)() }, "keywords")?;
-        for (key, arg) in kwargs {
-            if unsafe { (py.0.dict_set)(keywords.value, cstr(key)?.as_ptr(), arg.value) } != 0 {
-                return Err(py.error("set keyword"));
-            }
-        }
-        py.object(
-            unsafe { (py.0.call)(self.value, positional.value, keywords.value) },
-            "call existing Keeper function",
-        )
     }
 
     /// Call an existing method by name.

@@ -74,7 +74,7 @@ impl Client {
             .map_err(|_| "cannot read keeper response")?;
         if bytes.len() as u64 > limit {
             return Err(format!(
-                "keeper response exceeds the {limit} byte limit; narrow the time window"
+                "keeper response exceeds the {limit} byte limit; move since later"
             ));
         }
         serde_json::from_slice(&bytes).map_err(|_| "invalid keeper response".into())

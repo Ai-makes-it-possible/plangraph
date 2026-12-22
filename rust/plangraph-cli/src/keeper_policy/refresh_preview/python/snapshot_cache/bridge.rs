@@ -1,5 +1,6 @@
 //! Keep callback arguments and Python errors across native cleanup.
 use super::super::{MethodCall, MethodDef, Object, Python, Raw, Result};
+use super::{super::batch::invoke, timing};
 use std::{ffi::CStr, ptr};
 
 /// Install a native descriptor while retaining the prior method in its payload.
@@ -83,22 +84,23 @@ impl<'py> Exception<'py> {
         args: &[&Object<'py>],
         kwargs: &[(&str, &Object<'py>)],
     ) -> SnapshotResult<'py, Object<'py>> {
-        let py = callable.python;
-        let args = py.arguments(args)?;
-        let keywords = py.dict()?;
-        for (key, value) in kwargs {
-            if unsafe {
-                (py.0.dict_set)(
-                    keywords.value,
-                    super::super::cstr(key)?.as_ptr(),
-                    value.value,
-                )
-            } != 0
-            {
-                return Err(Self::take(py)?);
-            }
+        match callable.call_unprinted(args, kwargs)? {
+            Some(value) => Ok(value),
+            None => Err(Self::take(callable.python)?),
         }
-        forward(callable, &args, keywords.value).map_or_else(|| Self::take(py).and_then(Err), Ok)
+    }
+
+    /// Check whether the saved failure was raised by a Keeper database session.
+    pub(super) fn connection_lost(&self, py: &Python) -> Result<bool> {
+        let Self::Python(_, value) = self else {
+            return Ok(false);
+        };
+        let lost = py
+            .module("plangraph.keeper.errors")?
+            .attr("ConnectionLost")?;
+        py.module("builtins")?
+            .method("isinstance", &[value, &lost])?
+            .truth()
     }
 
     /// Return the original class and value to the Python handler after native cleanup.
@@ -111,4 +113,35 @@ impl<'py> Exception<'py> {
             }
         }
     }
+}
+
+/// Apply the original transport checks for oversight without treating its token ID as a run token.
+pub(super) unsafe extern "C" fn run_gate(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let verb = args.tuple_at(1)?;
+        if timing::handler(py).is_none() || py.decode(&verb)? != "snapshot" {
+            return Ok(forward(&original, &args, ptr::null_mut()));
+        }
+        let principal = args.tuple_at(0)?;
+        let builtins = py.module("builtins")?;
+        let auth = py.module("plangraph.keeper.auth")?;
+        if !builtins
+            .method(
+                "isinstance",
+                &[&principal, &auth.attr("OversightPrincipal")?],
+            )?
+            .truth()?
+        {
+            return Ok(forward(&original, &args, ptr::null_mut()));
+        }
+        let policy = py.module("plangraph.keeper.worker_policy")?;
+        match Exception::call(
+            &policy.attr("check")?,
+            &[&principal, &verb],
+            &[("transport", &builtins.attr("True")?)],
+        ) {
+            Ok(result) => Ok(Some(result)),
+            Err(error) => error.raise(),
+        }
+    })
 }

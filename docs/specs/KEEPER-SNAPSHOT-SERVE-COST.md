@@ -2,8 +2,8 @@
 
 - plan_source. Attended sb20 item 1, from attended-impl-1102 and pipeline-plan-1103 at 2026-12-21 13:20 UTC. SHA-256 of the supplied item paragraph 1c2a177b9f21fd7bd8feb3af88c7a9fa6e376fa769b10d48ee830acab317d034. Define the new p10 item after the spec.
 - base commit. 00bd13543ca9aec5582899148e1b9d3462cb3acd
-- card SHA-256. 72bc04c9f218eae9bbd2f4c54797b33686642b1bd5ad79577bf4dab8426a72f5
-- tree SHA-256. 8245ae42c93ba630fddf112a99e2eb89bb54b84555a9c12271b16189a749b3a5
+- card SHA-256. 028e958e1686abdead2b2993b39c8f4de2446fdaeee91a7ff6d585f87ac91d9a
+- tree SHA-256. 68a083749a6da5c82576add5bce363956ccefb560cf3280f90fd879ce3ffc320
 - evidence_after_deploy. On the controller, capture at least 65 minutes and 232 authenticated snapshot requests under comparable production load. Require p95 serve_ms strictly below 2,000 across full and filtered HTTP calls, cold and warm included. Report sample counts, full/filtered and hit/miss distributions, failures, the longest hold, total hold, and timed-out workstation pulls or fallbacks.
 
 ## Objective
@@ -48,7 +48,7 @@ Register the X1–X8 module under `rust/plangraph-cli/tests/keeper_storage_schem
 
 - X1. E2, changed. test keeper_snapshot_cache_coalesces_one_head. Asserts B2's result. Race readers and a file flush against paused first capture. Assert one graph build and signature, identical warm bytes, a verified file pair, zero repeated encoding and successful unrelated lock-taking work.
 - X2. E2, changed. test keeper_snapshot_cache_advances_on_committed_head. Asserts B2's result. Commit during capture and check the new HTTP request returns coherent evidence and aliases at the new head. Cover rollback, the empty head, same-sequence different-hash refusal and rejection of an old file publication. Compare lookup sequence and hash with named graph fields.
-- X3. E3, changed. test keeper_snapshot_cache_serves_s1_projections. Asserts B3's result. Assert S1 selection, counts, blocks, decision text, progress, activity boundary and explicit false delivery. Pin parked S2a wire cases including blanks, repeats, filtered text refusal, parameter-only errors and unfiltered text. Exercise cache equivalence, eviction and concurrent view hits without another graph build.
+- X3. E3, changed. test keeper_snapshot_cache_serves_s1_projections. Asserts B3's result. Assert S1 selection, counts, blocks, decision text, progress, activity boundary and explicit false delivery. Pin parked S2a wire cases including blanks, repeats, filtered text refusal, parameter-only errors and unfiltered text. Exercise cache equivalence and eviction without another graph build. In addition to the HTTP case, assert pending-view coalescing and both retained-body budget paths with deterministic cache tests.
 - X4. E2, changed. test keeper_snapshot_cache_checks_permissions_on_hits. Asserts B2's result. Warm with an authorized request, then verify normal reader access, run-principal denial, expiry, revocation and mutable oversight against existing authorization and audit behavior. No cached entity reaches a denied caller.
 - X5. E4, changed. test keeper_snapshot_cache_retries_failed_generations. Asserts B4's result. Fail committed capture, signing and file replacement independently. Check waiter release, current-head HTTP refusal, write retry from already signed bytes and SSH refusal of a torn pair.
 - X6. E1, changed. test keeper_snapshot_cache_keeps_file_lifecycle. Asserts B1's result. Invoke the startup writer before ready, then hit HTTP at that head and assert one cache owner, capture and signature across startup and requests. Race lazy installation on a fresh server and require one observable owner. Cover zero debounce, background writer, reaper, flush, missing files and restart after a commit without publication.

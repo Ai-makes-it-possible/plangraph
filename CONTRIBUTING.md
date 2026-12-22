@@ -557,6 +557,10 @@ entry point also runs all these rules. Hook, CI and fast checks share
 `scrub_check.scan_content`; committed checks exclude inherited line occurrences.
 The SSH tests' loopback and documentation-range IPv6 values are scoped by file,
 rule, and SHA-256 in `scrub_ci.toml`.
+Record the provenance of each value in an overseer-approved exception. For
+a Git commit ID, identify the recorded commit's role in the fixture. For a
+file path, identify the checked-in input the test reads. Retire an exception
+when the corresponding value leaves the source.
 The worker-core Cargo manifest has a value-scoped high-entropy exception for
 the public Windows SDK process feature.
 

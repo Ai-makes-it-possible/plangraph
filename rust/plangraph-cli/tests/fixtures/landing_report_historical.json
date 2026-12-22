@@ -6,98 +6,49 @@
     "traces": [
       {
         "batch_key": "train-1303",
-        "heads": ["579c65923a1cb2421075d2f8c42677c54b7cdf14"],
-        "receipts": [{"kind":"ci","source":"go-ci-45581988751.json","id":"45581988751"}],
+        "heads": [],
+        "receipts": [
+          {
+            "kind": "ci",
+            "source": "go-ci-45581988751.json",
+            "id": "45581988751"
+          }
+        ],
         "train_pr": 1303
       },
       {
         "batch_key": "train-1304",
-        "heads": ["55ac807e014ee5b332a75939220ad2863abf4796","7010ce1c76c25a6433abfef76488d7401a656809"],
-        "receipts": [{"kind":"ci","source":"go-ci-45588099867.json","id":"45588099867"},{"kind":"ci","source":"go-ci-45591011901.json","id":"45591011901"}],
+        "heads": [],
+        "receipts": [
+          {
+            "kind": "ci",
+            "source": "go-ci-45588099867.json",
+            "id": "45588099867"
+          },
+          {
+            "kind": "ci",
+            "source": "go-ci-45591011901.json",
+            "id": "45591011901"
+          }
+        ],
         "train_pr": 1304
       }
     ]
   },
-  "landing": {"train-1303":{"stages":[],"jobs":[],"accepts":[]},"train-1304":{"stages":[],"jobs":[],"accepts":[]}},
-  "attempts": {"rows":[]},
-  "receipts": [
-    {
-      "kind": "ci",
-      "source": "go-ci-45581988751.json",
-      "id": "45581988751",
-      "repo": "example/repo",
-      "head": "579c65923a1cb2421075d2f8c42677c54b7cdf14",
-      "jobs": [
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094067666,"name":"Public scrub: no private names or secrets","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094067923,"name":"Select suites for this change","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094067936,"name":"New code is Rust","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094068007,"name":"Changelog fragment and docs","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094068008,"name":"File size limit (400 lines)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226170,"name":"Python tests, Postgres keeper: contract and storage (shard 2 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226213,"name":"Rust workspace on Linux: fmt, clippy, tests","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226264,"name":"Rust spawner and worker core tests on Windows","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226280,"name":"UI tests in headless Chromium","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226281,"name":"Python tests, SQLite keeper (shard 3 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226301,"name":"Rust worker crate: fmt, clippy, tests","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226342,"name":"Python tests, Postgres keeper: contract and storage (shard 1 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226374,"name":"Rust replay spike tests","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226400,"name":"Python tests, SQLite keeper (shard 1 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226445,"name":"Python tests, SQLite keeper (shard 2 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139094226494,"name":"Python tests, Postgres keeper: contract and storage (shard 3 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1303","head":"579c65923a1cb2421075d2f8c42677c54b7cdf14","run_id":45581988751,"attempt":1,"job_id":139102516158,"name":"ci-gate","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null}
-      ]
+  "landing": {
+    "train-1303": {
+      "stages": [],
+      "jobs": [],
+      "accepts": []
     },
-    {
-      "kind": "ci",
-      "source": "go-ci-45588099867.json",
-      "id": "45588099867",
-      "repo": "example/repo",
-      "head": "55ac807e014ee5b332a75939220ad2863abf4796",
-      "jobs": [
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114812559,"name":"Select suites for this change","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114813149,"name":"File size limit (400 lines)","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114813156,"name":"Changelog fragment and docs","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114813157,"name":"Public scrub: no private names or secrets","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114813237,"name":"New code is Rust","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902537,"name":"Rust spawner and worker core tests on Windows","conclusion":"failure","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902546,"name":"UI tests in headless Chromium","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902633,"name":"Python tests, Postgres keeper: contract and storage (shard 1 of 3)","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902676,"name":"Python tests, Postgres keeper: contract and storage (shard 2 of 3)","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902679,"name":"Python tests, Postgres keeper: contract and storage (shard 3 of 3)","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902705,"name":"Rust worker crate: fmt, clippy, tests","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902731,"name":"Rust replay spike tests","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902764,"name":"Rust workspace on Linux: fmt, clippy, tests","conclusion":"failure","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902772,"name":"Python tests, SQLite keeper (shard 3 of 3)","conclusion":"failure","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902788,"name":"Python tests, SQLite keeper (shard 1 of 3)","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139114902940,"name":"Python tests, SQLite keeper (shard 2 of 3)","conclusion":"success","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"55ac807e014ee5b332a75939220ad2863abf4796","run_id":45588099867,"attempt":1,"job_id":139122160967,"name":"ci-gate","conclusion":"failure","run_conclusion":"failure","started_at_ms":null,"ended_at_ms":null}
-      ]
-    },
-    {
-      "kind": "ci",
-      "source": "go-ci-45591011901.json",
-      "id": "45591011901",
-      "repo": "example/repo",
-      "head": "7010ce1c76c25a6433abfef76488d7401a656809",
-      "jobs": [
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139124904944,"name":"Changelog fragment and docs","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139124905117,"name":"New code is Rust","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139124905195,"name":"Public scrub: no private names or secrets","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139124905366,"name":"File size limit (400 lines)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139124905528,"name":"Select suites for this change","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125014620,"name":"Rust workspace on Linux: fmt, clippy, tests","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125014728,"name":"Rust worker crate: fmt, clippy, tests","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125014792,"name":"UI tests in headless Chromium","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125014798,"name":"Rust spawner and worker core tests on Windows","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125014856,"name":"Python tests, Postgres keeper: contract and storage (shard 3 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125014877,"name":"Python tests, SQLite keeper (shard 2 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125014912,"name":"Python tests, SQLite keeper (shard 1 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125014921,"name":"Python tests, Postgres keeper: contract and storage (shard 1 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125015012,"name":"Python tests, SQLite keeper (shard 3 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125015044,"name":"Python tests, Postgres keeper: contract and storage (shard 2 of 3)","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139125015045,"name":"Rust replay spike tests","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null},
-        {"repo":"example/repo","batch_key":"train-1304","head":"7010ce1c76c25a6433abfef76488d7401a656809","run_id":45591011901,"attempt":1,"job_id":139133614981,"name":"ci-gate","conclusion":"success","run_conclusion":"success","started_at_ms":null,"ended_at_ms":null}
-      ]
+    "train-1304": {
+      "stages": [],
+      "jobs": [],
+      "accepts": []
     }
-  ]
+  },
+  "attempts": {
+    "rows": []
+  },
+  "receipts": []
 }

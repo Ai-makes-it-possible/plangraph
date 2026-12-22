@@ -17,3 +17,7 @@ docs-map.d/bf87b1dcb3afac5ed463c6164de030ebafb893999170d298912f2e5948d322e3.map	
 docs-map.d/dfa92830473790d0e6b11b8c856608d564fe14d6ef845fc6a3b3ed64c60b0726.map	write	160	landing telemetry evidence, tests or docs mapping	changed
 docs-map.d/feb2af0ea12537a4fb93865dd3141e19d163f30d74e400ac66709a1893f1841a.map	write	160	landing telemetry evidence, tests or docs mapping	changed
 docs-map.d/unmapped.json	write	160	landing telemetry evidence, tests or docs mapping	changed
+rust/plangraph-cli/src/landing_report_telemetry/exports.rs	write	120	resolve collector exports and report missing sources	new
+rust/plangraph-cli/tests/landing_report_telemetry/historical.rs	write	120	replay the checked-in CI exports	new
+tools/split/scrub_ci.toml	write	42	retire copied head entries and clarify remaining entries	changed
+CONTRIBUTING.md	write	4	document exception provenance and retirement	changed

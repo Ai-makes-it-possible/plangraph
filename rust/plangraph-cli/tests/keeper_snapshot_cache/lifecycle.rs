@@ -1,7 +1,7 @@
 //! Verify capture concurrency and file lifecycle through the daemon.
 use super::{
     fixture::{http, publish, run, Fixture},
-    hooks::until,
+    hooks::{http_agent, until},
     priority,
 };
 use pyo3::{prelude::*, IntoPyObjectExt};
@@ -196,6 +196,18 @@ case!(
             f.server(|server| Ok(server.getattr("_native_snapshot_cache")?.as_ptr() as usize));
         assert_eq!(f.get("snapshot", "reader").status, 200);
         assert_eq!((f.probes.captures.count(), f.probes.signs.count()), (1, 1));
+        let files = f.journal.records("snapshot_file_timing", 1).len();
+        let rejected = f.server(|server| {
+            let lock = server.getattr("lock")?;
+            lock.call_method0("acquire")?;
+            let result = publish(&server.clone().unbind());
+            lock.call_method0("release")?;
+            Ok(result.is_err())
+        });
+        assert!(rejected);
+        assert!(
+            f.journal.records("snapshot_file_timing", files + 1)[files].contains("outcome=error")
+        );
         assert_eq!(
             f.server(|server| Ok(server.getattr("_native_snapshot_cache")?.as_ptr() as usize)),
             owner
@@ -204,7 +216,7 @@ case!(
         f.server(|server| server.call_method0("stop_reaper").map(drop));
         f.probes.writes.fail("builtins", "OSError");
         let old_pair = f.pair();
-        let client = ureq::Agent::new_with_defaults();
+        let client = http_agent();
         let committed = client
             .post(format!("{}/v1/set_priority", f.endpoint))
             .header("Authorization", format!("Bearer {}", f.token("router")))
@@ -300,16 +312,23 @@ fn lazy_install(f: &Fixture) {
         })
     };
     let gate = f.probes.captures.pause();
-    let starts = f.probes.heads.count();
+    let closed = f.probes.read_closes.load(Relaxed);
     let captures = f.probes.captures.count();
     let user = f.token("reader");
     let first_url = url.clone();
     let first_user = user.clone();
+    let first_auth = f.probes.auth.pause();
     let first = thread::spawn(move || http(&first_url, "snapshot", &first_user));
+    first_auth.reached();
+    let second_auth = f.probes.auth.pause();
+    let next = thread::spawn(move || http(&url, "snapshot", &user));
+    second_auth.reached();
+    Python::attach(|py| assert!(!server.bind(py).hasattr("_native_snapshot_cache").unwrap()));
+    drop(first_auth);
+    drop(second_auth);
     gate.reached();
     let started = slot();
-    let next = thread::spawn(move || http(&url, "snapshot", &user));
-    until(|| (f.probes.heads.count() >= starts + 2).then_some(()));
+    until(|| (f.probes.read_closes.load(Relaxed) > closed).then_some(()));
     drop(gate);
     let first = first.join().unwrap();
     let next = next.join().unwrap();

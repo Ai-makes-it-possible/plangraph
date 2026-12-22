@@ -419,10 +419,11 @@ reader. The version 1 index has a `traces` array. Each entry identifies a
 are JSON arrays of normalized collector records stored beside the index.
 Optional `actor`, `since` and `until` scope the join to a writer and a
 UTC half-open interval. The default attempt search starts at the earliest
-recorded writer start in the trace, or 30 days before the report if no
+recorded writer start across all traces in the index, or 30 days before the report if no
 writer start was recorded. Supply `since` for older attempts without a
-recorded start. The unscoped attempt response has a 32 MiB limit. Narrow
-the interval if the report refuses an oversized response.
+recorded start. The unscoped attempt response has a 32 MiB limit. Move
+`since` later if the report refuses an oversized response. `until` filters
+the results after fetching them.
 
 Use `--telemetry --fixture` to replay the same facts offline. Supply
 `{version,repo,index,landing,attempts,receipts}` on stdin. The `landing`
@@ -433,7 +434,9 @@ join attempt usage. Their resolved plan supplies work mode. A recorded owner
 without a matched attempt stays visible with null usage and a missing-usage
 reason. Unavailable receipt files and references without a matching row
 appear in `missing_receipts` with their kind, source and id. `sources`
-lists resolved references.
+lists resolved references. `missing_receipt_reasons` distinguishes a missing
+reference from an unavailable, malformed or oversized export. A valid row can
+still resolve when another row in its export is malformed.
 
 The report keeps observed stages, failed attempts, alert actions and missing
 coverage. Overlapping intervals count once. Ready-to-green needs observed

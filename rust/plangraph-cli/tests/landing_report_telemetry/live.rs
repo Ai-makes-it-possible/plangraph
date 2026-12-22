@@ -1,10 +1,11 @@
 //! Use the real authorized Keeper transports against a bounded HTTP fixture.
 use serde_json::{json, Value};
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
     net::{Ipv4Addr, TcpListener},
     process::Command,
-    time::Duration,
+    sync::mpsc,
+    time::{Duration, Instant},
 };
 
 /// Serve the existing landing and attempt HTTP requests through the real transports.
@@ -26,13 +27,22 @@ pub(super) fn replay_live(fixture: &Value, reject_reader: bool) -> std::process:
         write(source, json!(scoped).to_string().as_bytes());
     }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
     let facts = fixture.clone();
+    let (finished, stop) = mpsc::channel();
     let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
         for n in 0..4 {
-            let (mut writer, _) = listener.accept().unwrap();
+            let Some(mut writer) = accept_until(&listener, &stop, deadline) else {
+                return n;
+            };
+            writer.set_nonblocking(false).unwrap();
             writer
                 .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            writer
+                .set_write_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
             let mut reader = BufReader::new(&mut writer);
             let mut line = String::new();
@@ -80,8 +90,10 @@ pub(super) fn replay_live(fixture: &Value, reject_reader: bool) -> std::process:
             };
             write!(writer, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
         }
+        4
     });
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    command
         .args([
             "landing",
             "report",
@@ -96,11 +108,46 @@ pub(super) fn replay_live(fixture: &Value, reject_reader: bool) -> std::process:
         .env(
             "PG_TELEMETRY_TOKEN_FILE",
             write("reader", b"fixture-reader"),
-        )
-        .output()
-        .unwrap();
-    server.join().unwrap();
+        );
+    let output = pg_worker_core::test_process::execute(
+        &command,
+        Instant::now() + Duration::from_secs(15),
+        pg_worker_core::test_process::Streams::Capture,
+    );
+    drop(finished);
+    let served = server.join();
+    let output = output.unwrap();
+    if output.status.success() || reject_reader {
+        assert_eq!(
+            served.ok(),
+            Some(4),
+            "CLI: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
     output
+}
+
+/// Bound a pending accept and let an early CLI exit interrupt it.
+fn accept_until(
+    listener: &TcpListener,
+    stop: &mpsc::Receiver<()>,
+    deadline: Instant,
+) -> Option<std::net::TcpStream> {
+    loop {
+        match listener.accept() {
+            Ok((socket, _)) => return Some(socket),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            Err(error) => panic!("landing fixture accept: {error}"),
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero()
+            || stop.recv_timeout(remaining.min(Duration::from_millis(5)))
+                != Err(mpsc::RecvTimeoutError::Timeout)
+        {
+            return None;
+        }
+    }
 }
 
 /// Refuse a missing telemetry reader before attempting any network request.
