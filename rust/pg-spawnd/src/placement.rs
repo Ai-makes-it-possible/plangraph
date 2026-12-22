@@ -298,7 +298,7 @@ fn route_plan(state: &Path, args: &Args) -> Result<String, ToolError> {
             serde_json::from_str(&prepared).map_err(|_| parameter("invalid route plan"))?;
         let mut projection = request.clone();
         if role == "review" {
-            let families = prepare_review_order(&request, &card, &mut plan)?;
+            let families = prepare_review_order(state, &request, &card, &mut plan)?;
             projection["writer_families"] = serde_json::json!(families);
         }
         let text = if native_muse || crate::muse::pinned(args) {
@@ -374,11 +374,13 @@ fn route_prepared_review(
 
 /// Preserve comparison sensitivity and the admitted writer-family order.
 fn prepare_review_order(
+    state: &Path,
     request: &Value,
     card: &Value,
     plan: &mut Value,
 ) -> Result<Vec<String>, ToolError> {
     use crate::cli_review::policy;
+    use pg_worker_core::writer_families::{python_command, ReviewPython};
     let reference = &card["diff_ref"];
     if !reference.is_null() {
         let comparison = crate::prompt_git::route_paths(reference);
@@ -389,7 +391,11 @@ fn prepare_review_order(
             plan[policy::PROTECTED] = Value::Bool(true);
         }
     }
-    let canonical = policy::canonical_writers(&request["writer_families"], plan)?;
+    let pin = split_review_python(state, card)?;
+    let canonical = policy::canonical_writers(&request["writer_families"], &|| {
+        pin.as_ref()
+            .map_or_else(|| python_command(None), ReviewPython::command)
+    })?;
     let mut guarded = request.as_object().unwrap().clone();
     guarded.insert("writer_families".into(), serde_json::json!(canonical));
     guarded.insert("card".into(), card.clone());

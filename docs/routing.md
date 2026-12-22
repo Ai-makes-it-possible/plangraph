@@ -298,7 +298,9 @@ oldest active uncapped provider reset in `leg_state`, so legs with multi-day
 provider resets remain suppressed past 24 hours until their `reset_at` elapses.
 
 Review writer aliases (`codex`, `cx-gpt-6.2-sol`, `gpt`) share the registered
-writer-family resolver used by spawn admission and review seats. The preferred
+writer-family resolver used by spawn admission and review seats. The native
+order guard uses the full writer set even when a seat's coverage omits writers
+in its own family. The preferred
 Gemini/free review prefix remains first; eligible OpenAI legs outside that order
 stay in the fallback list. Other legs outside the operator order
 stay excluded. Claude writers may use the

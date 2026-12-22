@@ -180,11 +180,56 @@ fn route_keeps_planner_order_for_sensitive_or_unreadable_diff() {
         let plan: Value = serde_json::from_str(&output).unwrap();
         assert_eq!(plan["first_leg"]["id"], expected, "{plan}");
     }
+
+    assert_partial_coverage_preserves_writer_guards(root);
+    assert_review_order_accepts_registered_writer_aliases(root);
 }
 
-/// Reuse the admitted planner's exact registered writer identities.
-#[test]
-fn review_order_uses_planner_coverage_for_registered_writer_aliases() {
+/// Check placement's guard and the native-pair projection when coverage omits a writer.
+#[cfg(unix)]
+fn assert_partial_coverage_preserves_writer_guards(state: &Path) {
+    use serde_json::json;
+    let hydrogen = json!({"id":"agy-gemini-4-hydrogen-high","harness":"agy",
+        "model":"gemini-4-hydrogen-high","family":"gemini"});
+    let sonnet = json!({"id":"claude-sonnet-5-5-high","harness":"claude",
+        "model":"claude-sonnet-5-5-high","family":"claude"});
+    let mut protected = json!({"first_leg":sonnet,"legs":[sonnet,hydrogen],
+        "seat_coverage":[{"leg":"fixture","covers":["meta"]}]});
+    let args = json!({"role":"review","card":{},"writer_families":["gpt","meta"]});
+    let writers = prepare_review_order(state, &args, &args["card"], &mut protected)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert!(writers.iter().any(|writer| writer == "openai"));
+    assert!(crate::cli_review::policy::preserve_order(&protected));
+    let output = crate::cli_review::select(args.as_object().unwrap(), protected.to_string())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let output: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(output["first_leg"], sonnet);
+
+    let mut pair = json!({"first_leg":hydrogen,"legs":[hydrogen,sonnet],
+        "seat_coverage":[{"leg":"fixture","covers":["anthropic"]}]});
+    let mut args = json!({"role":"review","card":{"required_review_pair":true},
+        "writer_families":["omniroute/spark-1.3-contributor","sonnet"]});
+    let writers = prepare_review_order(
+        state,
+        &args,
+        &json!({"required_review_pair":false}),
+        &mut pair,
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    args["writer_families"] = json!(writers);
+    crate::muse::extend_route(&mut pair, args.as_object().unwrap(), true);
+    assert_eq!(pair["first_leg"], hydrogen);
+    assert_eq!(pair["skipped"][0]["reason"], "excluded_family");
+
+    let unknown = json!({"writer_families":["unregistered-fixture"]});
+    let mut plan = json!({"seat_coverage":[{"leg":"fixture","covers":["anthropic"]}]});
+    let error = prepare_review_order(state, &unknown, &json!({}), &mut plan).unwrap_err();
+    assert_eq!(error.into_error_data().message, "unresolved writer family");
+}
+
+/// Resolve the frozen planner's registered aliases independently of seat coverage.
+#[cfg(unix)]
+fn assert_review_order_accepts_registered_writer_aliases(state: &Path) {
     use serde_json::json;
     for writer in [
         "opencode-big-pickle",
@@ -197,8 +242,8 @@ fn review_order_uses_planner_coverage_for_registered_writer_aliases() {
         } else {
             "meta"
         };
-        let mut plan = json!({"seat_coverage":[{"leg":"fixture","covers":["openai",family]}]});
-        let output = prepare_review_order(&request, &json!({}), &mut plan)
+        let mut plan = json!({"seat_coverage":[{"leg":"fixture","covers":["anthropic"]}]});
+        let output = prepare_review_order(state, &request, &json!({}), &mut plan)
             .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
         assert_eq!(
             output
@@ -227,6 +272,6 @@ fn malformed_writer_exclusions_cannot_be_discarded() {
             crate::launch::prepare_writers(state.path(), &request, &Default::default()).is_err()
         );
         let mut plan = json!({"seat_coverage":[{"leg":"fixture","covers":["openai"]}]});
-        assert!(prepare_review_order(&request, &json!({}), &mut plan).is_err());
+        assert!(prepare_review_order(state.path(), &request, &json!({}), &mut plan).is_err());
     }
 }

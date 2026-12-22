@@ -50,15 +50,6 @@ pub(crate) fn extend_route(plan: &mut Value, args: &Args, installed: bool) {
         .into_iter()
         .filter_map(Value::as_array)
         .flatten()
-        .chain(args.get("review_of"))
-        .chain(
-            plan["seat_coverage"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|seat| seat["covers"].as_array())
-                .flatten(),
-        )
         .filter_map(Value::as_str)
         .any(muse_writer_identity);
     let protected_order = crate::cli_review::policy::preserve_order(plan);

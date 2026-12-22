@@ -3,9 +3,9 @@ use crate::{
     errors::ToolError,
     placement::{parameter, Args},
 };
-use pg_worker_core::writer_families::{keeper_family_table, python_command};
+use pg_worker_core::writer_families::keeper_family_table;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::process::Command;
 
 pub(crate) const PROTECTED: &str = "review_order_protected";
 const LARGE_CONTEXT: u64 = 1_048_576;
@@ -30,32 +30,30 @@ pub(crate) fn guarded(args: &Args, plan: &Value) -> bool {
         })
 }
 
-/// Use planner-validated writer identities when its review coverage is available.
-pub(crate) fn canonical_writers(values: &Value, plan: &Value) -> Result<Vec<String>, ToolError> {
+/// Resolve every captured writer and refuse an identity outside the family table.
+pub(crate) fn canonical_writers(
+    values: &Value,
+    python: &dyn Fn() -> Command,
+) -> Result<Vec<String>, ToolError> {
     let entries = crate::launch::writer_family_entries(values)?;
-    let covered: BTreeSet<_> = plan["seat_coverage"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| row["covers"].as_array())
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    if !covered.is_empty() {
-        return Ok(covered.into_iter().map(str::to_owned).collect());
-    }
-    // Coverage-free adapter output still needs canonical family names for the local guard.
     let names: Vec<_> = entries
         .iter()
         .filter_map(Value::as_str)
         .map(str::trim)
         .filter(|name| !name.is_empty())
-        .map(str::to_owned)
+        .map(|name| {
+            // These frozen registered aliases have no family marker in the seat-family table.
+            match name.to_ascii_lowercase().as_str() {
+                "opencode-big-pickle" | "opencode/big-pickle" => "zhipu".into(),
+                "omniroute/spark-1.3-contributor" => "meta".into(),
+                _ => name.to_owned(),
+            }
+        })
         .collect();
     if names.is_empty() {
         return Ok(names);
     }
-    let table = keeper_family_table(&names, &|| python_command(None)).map_err(parameter)?;
+    let table = keeper_family_table(&names, python).map_err(parameter)?;
     names
         .iter()
         .map(|name| {
