@@ -404,9 +404,6 @@ Description=pg-spawnd serve
 
 [Service]
 Restart=always
-Nice=10
-IOSchedulingClass=best-effort
-IOSchedulingPriority=7
 WorkingDirectory=%h/code/plangraph
 Environment=PYTHONPATH=%h/code/plangraph/src
 Environment=PATH=%h/.local/bin:%h/.cargo/bin:%h/.opencode/bin:/usr/local/bin:/usr/bin:/bin
@@ -419,12 +416,12 @@ UNIT
 systemctl --user daemon-reload
 systemctl --user enable --now pg-spawnd-serve.service
 systemctl --user is-active pg-spawnd-serve.service
-systemctl --user show pg-spawnd-serve.service -p Nice -p IOSchedulingClass -p IOSchedulingPriority
 ```
 
-The read-back prints `active`, `Nice=10`, `IOSchedulingClass=best-effort`, `IOSchedulingPriority=7`.
-Agent runs inherit them. Start a build as `nice -n $((15 - $(nice))) ionice -c 2 -n 7 <command>`;
-with `sh -c 'nice; ionice'` as the command it prints `15` and `best-effort: prio 7`.
+The read-back prints `active`. The daemon itself stays at normal priority; the runs it starts must not.
+While a run and a build are active, `ps -eo ni,comm --sort=ni | grep -E 'claude|codex|cargo|rustc'`
+prints 10 or more for every agent and 15 or more for every build. Start a build by hand as
+`nice -n $((15 - $(nice))) ionice -c 2 -n 7 <command>`. Report any run at 0 (item HOST-RESOURCE-LIMITS).
 
 Non-interactive SSH does not read `~/.profile`. Under WSL placement finds tools through
 `env.PATH` in the registry entry; set it (register.md). Native Linux also needs the L7 lines.
