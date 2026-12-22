@@ -1,5 +1,11 @@
 # Host classes
 
+## Choosing the class for a new host
+
+`skills/host-setup/SKILL.md` sets up a new computer and registers it. A computer that is
+switched off at times, or that its owner also uses, gets `restricted`; a computer that is
+always on and serves only the fleet gets `worker`.
+
 ## Migration
 
 The version-1 registry remains external: no live hosts.json is committed or

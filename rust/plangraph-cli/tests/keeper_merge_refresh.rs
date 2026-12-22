@@ -393,3 +393,7 @@ mod deploy_snapshot;
 
 #[path = "keeper_merge_refresh/read_only.rs"]
 mod read_only;
+
+#[cfg(unix)]
+#[path = "keeper_merge_refresh/prerequisites.rs"]
+mod prerequisites;

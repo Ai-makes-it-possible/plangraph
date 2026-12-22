@@ -31,7 +31,7 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
         none,
         no,
     };
-    let view = namespace.call(&[], &[]).unwrap();
+    let view = py.check_spec_prerequisite_install(&namespace).unwrap();
     let mut scope = Selection {
         keys: (0..28).map(|n| format!("demo:{n:02}")).collect(),
         pins: BTreeMap::new(),
