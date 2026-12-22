@@ -31,12 +31,14 @@ export class Stub {
   reads = 0
   /** Writes that did not have the form of the spec; a test expects none. */
   wrong: string[] = []
-  /** What happens to the next writes: refused by the keeper, stored with the reply lost, or nothing stored and the reply lost. */
-  fail: ("refuse" | "lost" | "unsent")[] = []
+  /** The next writes: refused by the keeper, stored with the reply lost, nothing stored and the reply lost, or answered by something else than the service. */
+  fail: ("refuse" | "lost" | "unsent" | "gone")[] = []
   /** Replies to writes wait for this. */
   gate: Promise<void> | null = null
   /** A status that every request gets instead. */
   down: number | null = null
+  /** A status that reading the state gets instead. */
+  unread: number | null = null
   private seq = 100
   private previous: string[] | null = null
   private rows = new Map<string, { text: string; reply: object }>()
@@ -64,6 +66,7 @@ export class Stub {
     if (this.down !== null) return route.fulfill({ status: this.down, body: "" })
     if (path === "state" && request.method() === "GET") {
       this.reads++
+      if (this.unread !== null) return route.fulfill({ status: this.unread, body: "" })
       return reply(200, { can_write: this.canWrite, login: this.login, answers: this.answers, order: this.order, can_undo: this.previous !== null })
     }
     if (request.method() !== "POST" || !FIELDS[path]) return reply(404, {})
@@ -81,16 +84,30 @@ export class Stub {
     return reply(status, result)
   }
 
+  /** The value in effect in the form of a saved answer. */
+  private inEffect(path: string, key: string) {
+    const none = { value: null, login: null, at: null, seq: 0, to: null, delivery: null }
+    if (path === "answer") {
+      const answer = this.answers[key]
+      if (!answer) return none
+      const { options, text, login, at, seq, to, delivery } = answer
+      return { value: { options, text }, login, at, seq, to, delivery }
+    }
+    const { order, login, at, seq } = this.order
+    return seq ? { value: { order }, login, at, seq, to: "owner-log", delivery: "unconfirmed" } : none
+  }
+
   private write(path: string, text: string, body: Record<string, unknown>): [number, object] {
     const id = `${path} ${body.request_id}`
     const stored = this.rows.get(id)
     if (stored) return stored.text === text ? [200, stored.reply] : [409, { saved: false, reason: "request_id was used for something else" }]
     const key = String(body.key)
     const current = path === "answer" ? (this.answers[key] ?? { seq: 0 }) : this.order
-    if (body.replaces !== current.seq) return [409, { saved: false, reason: "replaced meanwhile", value: current }]
+    if (body.replaces !== current.seq) return [409, { saved: false, reason: "replaced meanwhile", ...this.inEffect(path, key) }]
     const failure = this.fail.shift()
     if (failure === "refuse") return [502, { saved: false, reason: "the keeper refused" }]
     if (failure === "unsent") return [504, { saved: false, unknown: true }]
+    if (failure === "gone") return [404, {}]
     let value: object
     let to = "owner-log"
     if (path === "answer") {

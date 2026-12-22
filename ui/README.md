@@ -39,7 +39,9 @@ The order of the projects and the answers come from the service below `/next/api
 the start, every 60 seconds and when the window gets the focus. Until an order is saved the list
 shows the order of `groups.json`. With `can_write` the list has "Change order" and "Undo"; "Saved"
 stands there only for what the service has confirmed. Without the service, or without the right to
-write, the page shows one line that says why and no control. The browser keeps no order of its own.
+write, the page shows one line that says why and no control, and keeps the last order it has read;
+in an open edit "Save" is off until saving is possible again. After a reply that was lost, only the
+service's own answer ends "Not confirmed yet". The browser keeps no order of its own.
 
 ## Questions
 
