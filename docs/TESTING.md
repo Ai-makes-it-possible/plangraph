@@ -508,3 +508,5 @@ tests still qualify. The compatibility selector calls
 Rust fixtures in relocated test archives resolve checkout files using the
 runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
 fixture uses it before searching the Cargo build directory.
+Fast-check fixtures copy the production commit gate from the test build's
+source so synthetic checkouts use the same `GATE_PATHS` table.
