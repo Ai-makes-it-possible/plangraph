@@ -2,8 +2,8 @@ import type { Point, Rect } from "./geometry"
 
 /** Distance of a route from a box, how far the two directions lie apart, and pairs from each other. */
 const MARGIN = 14
-const APART = 5
-const LANE = 4
+const APART = 4
+const LANE = 3
 const TURN = 40
 const CORNER = 8
 

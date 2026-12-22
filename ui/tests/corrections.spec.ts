@@ -259,3 +259,38 @@ test("point 7: after each click the opened group is readable and others show", a
   })
   expect(outside).toBe(0)
 })
+
+test("point 7: opening a phase keeps the group's name and the phase in view", async ({ app, page }) => {
+  test.skip(phone(page), "on the phone the phase is a page of its own")
+  await graph(app, page)
+  await group(page, "g0").click()
+  await painted(page)
+  // The phase furthest to the right of the opened group.
+  const phases = page.getByTestId("phase-node")
+  const lefts = await phases.evaluateAll((all) => all.map((p) => p.getBoundingClientRect().left))
+  await phases.nth(lefts.indexOf(Math.max(...lefts))).click()
+  await expect(page.getByTestId("panel")).toBeVisible()
+  await painted(page)
+  await page.waitForTimeout(400)
+  const hidden = await page.evaluate(() => {
+    const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
+    return [
+      document.querySelector('[data-testid="group-area"] [data-testid="group-name"]')!,
+      document.querySelector('[data-testid="phase-node"][aria-pressed="true"]')!,
+    ].filter((el) => {
+      const r = el.getBoundingClientRect()
+      return r.left < view.left - 1 || r.right > view.right + 1 || r.top < view.top - 1 || r.bottom > view.bottom + 1
+    }).length
+  })
+  expect(hidden).toBe(0)
+})
+
+test("point 2: nothing but the list itself scrolls, so the toolbar stays", async ({ app, page }) => {
+  await app.open(`${PROJECT}?open=g0,g1,g2`)
+  await expect(page.getByTestId("legend")).toBeVisible()
+  const over = await page.evaluate(() => {
+    const main = document.querySelector("main")!
+    return [main, ...main.querySelectorAll(":scope > div > div")].map((el) => el.scrollHeight - el.clientHeight)
+  })
+  expect(over.every((n) => n <= 1)).toBe(true)
+})

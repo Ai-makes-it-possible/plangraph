@@ -163,6 +163,14 @@ describe("point 7: what a step shows", () => {
     expect(cards.every((c) => onScreen(c, all))).toBe(true)
   })
 
+  test("the selected part of a box larger than the view stays on screen", () => {
+    const keep = { x: 1500, y: 2000, width: 232, height: 132 }
+    const v = focusView([{ x: 0, y: 0, width: 2000, height: 3000 }, { x: 2064, y: 0, width: 296, height: 168 }], 0, view, 0.86, keep)
+    expect(keep.x * v.zoom + v.x).toBeGreaterThanOrEqual(0)
+    expect((keep.x + keep.width) * v.zoom + v.x).toBeLessThanOrEqual(view.width)
+    expect((keep.y + keep.height) * v.zoom + v.y).toBeLessThanOrEqual(view.height)
+  })
+
   test("a box that fits is not pushed off to show a neighbour", () => {
     const narrow = { width: 390, height: 576 }
     const rects = [{ x: 0, y: 0, width: 320, height: 548 }, { x: 384, y: 0, width: 296, height: 168 }]

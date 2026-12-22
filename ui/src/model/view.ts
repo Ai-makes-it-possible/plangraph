@@ -31,7 +31,14 @@ function shift(at: number, window: number, start: number, length: number, peek: 
  * All boxes while their text stays readable; else the box of the last step at a readable size,
  * with a part of a neighbour, so that the reader sees that there is more.
  */
-export function focusView(rects: Rect[], focus: number, size: { width: number; height: number }, readable: number): View {
+export function focusView(
+  rects: Rect[],
+  focus: number,
+  size: { width: number; height: number },
+  readable: number,
+  /** A part of the opened box that must be on screen. */
+  keep?: Rect,
+): View {
   const all = fitView(boundsOf(rects), size)
   const box = rects[focus]
   if (!box || all.zoom >= readable) return all
@@ -49,5 +56,9 @@ export function focusView(rects: Rect[], focus: number, size: { width: number; h
     .sort((a, b) => Math.abs(a.x) + Math.abs(a.y) - (Math.abs(b.x) + Math.abs(b.y)))
   x += moves[0]?.x ?? 0
   y += moves[0]?.y ?? 0
+  if (keep) {
+    x = Math.max(Math.min(x, keep.x - edge), keep.x + keep.width + edge - window.width)
+    y = Math.max(Math.min(y, keep.y - edge), keep.y + keep.height + edge - window.height)
+  }
   return { zoom, x: -x * zoom, y: -y * zoom }
 }

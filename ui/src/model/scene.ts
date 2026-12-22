@@ -87,10 +87,12 @@ export async function composeScene(
   open: Set<string>,
   view: { width: number; height: number },
   layout: (input: LayoutInput) => Promise<Layout> = (input) => layoutGraph(() => Promise.reject(new Error("no engine")), input),
+  /** Width the side panel takes from the view once a phase is opened. */
+  beside = 0,
 ): Promise<Scene> {
   const links = restLinks(tree, open)
   // An open group leaves room beside it for a part of the next one, at a readable size.
-  const maxWidth = (view.width - PEEK - 40) / READABLE_ZOOM - GROUP_GAP - 2 * AREA.pad
+  const maxWidth = (view.width - beside - PEEK - 40) / READABLE_ZOOM - GROUP_GAP - 2 * AREA.pad
   const inner = new Map<string, Layout>()
   await Promise.all(
     tree.groups

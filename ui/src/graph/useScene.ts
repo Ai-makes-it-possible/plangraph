@@ -16,10 +16,10 @@ export interface Shown {
 const kept = new WeakMap<Tree, Map<string, Scene>>()
 
 /** The scene for the open groups; the last one stays on screen while the next is laid out. */
-export function useScene(tree: Tree, openGroups: string[], view: { width: number; height: number } | undefined): Shown | null {
+export function useScene(tree: Tree, openGroups: string[], view: { width: number; height: number } | undefined, beside: number): Shown | null {
   const [shown, setShown] = useState<Shown | null>(null)
   const open = [...openGroups].sort()
-  const key = view ? JSON.stringify([tree.project, open, view.width, view.height]) : null
+  const key = view ? JSON.stringify([tree.project, open, view.width, view.height, beside]) : null
 
   useEffect(() => {
     if (!view || !key) return
@@ -32,7 +32,7 @@ export function useScene(tree: Tree, openGroups: string[], view: { width: number
       setShown({ tree, key, open: set, scene: hit })
       return
     }
-    composeScene(tree, set, view, (input) => layoutGraph(workerEngine, input)).then(
+    composeScene(tree, set, view, (input) => layoutGraph(workerEngine, input), beside).then(
       (scene) => {
         known.set(key, scene)
         if (live) setShown({ tree, key, open: set, scene })

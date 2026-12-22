@@ -88,6 +88,8 @@ const inside = (box: Rect, outer: Rect) =>
   box.x >= outer.x && box.y >= outer.y && box.x + box.width <= outer.x + outer.width && box.y + box.height <= outer.y + outer.height
 
 function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, selected, focusBox, wanted, readable, onArrows }: CanvasProps) {
+  const chosen = useRef(selected)
+  chosen.current = selected
   const [hover, setHover] = useState<string | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
   const [ready, setReady] = useState<string | null>(null)
@@ -181,7 +183,9 @@ function Flow({ sceneKey, label, nodes, nodeTypes, links, path, arrowsOf, select
       const opened = nodes.find((n) => n.id === focus)
       // Boxes inside the opened one, or around it, are no neighbours of it.
       const seen = nodes.filter((n) => n === opened || !opened || (!inside(n.rect, opened.rect) && !inside(opened.rect, n.rect)))
-      const next = focusView(seen.map((n) => n.rect), opened ? seen.indexOf(opened) : -1, { width, height }, readable)
+      // The selected box inside the opened one stays in view.
+      const keep = nodes.find((n) => n.id === chosen.current && opened && inside(n.rect, opened.rect))?.rect
+      const next = focusView(seen.map((n) => n.rect), opened ? seen.indexOf(opened) : -1, { width, height }, readable, keep)
       const still = matchMedia("(prefers-reduced-motion: reduce)").matches
       void setViewport(next, { duration: moved.current && !still ? MOVE_MS : 0 })
       moved.current = true

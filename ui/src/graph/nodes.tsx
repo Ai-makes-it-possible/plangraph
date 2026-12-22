@@ -15,7 +15,7 @@ export function Needs({ count, short = false }: { count: number; short?: boolean
     <span
       data-testid="needs"
       title={`${count} ${count === 1 ? "item waits" : "items wait"} for the owner`}
-      className="flex shrink-0 items-center gap-1 rounded-full bg-destructive/12 px-2 py-0.5 text-sm font-semibold whitespace-nowrap text-destructive"
+      className="relative flex shrink-0 items-center gap-1 rounded-full bg-destructive/12 px-2 py-0.5 text-sm font-semibold whitespace-nowrap text-destructive"
     >
       <Hand className="size-3" aria-hidden />
       {count}

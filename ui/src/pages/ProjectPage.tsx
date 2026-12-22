@@ -49,7 +49,9 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
   const drawn = !phone || graphOnPhone
   const [stage, setStage] = useState<HTMLDivElement | null>(null)
   const size = useSize(stage)
-  const shown = useScene(tree, openList, drawn ? size : undefined)
+  // The width of the phase panel (sm:w-80, xl:w-[26rem]); an opened group leaves room for it.
+  const beside = phone || !size ? 0 : size.width >= 1280 ? 416 : 320
+  const shown = useScene(tree, openList, drawn ? size : undefined, beside)
   const [allLinks, setAllLinks] = useStoredFlag("plangraph-ui.all-links")
   const [arrows, setArrows] = useState(false)
   const name = projectName(groups, route.project)
@@ -170,7 +172,7 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
         </div>
       </div>
       <div ref={setStage} className="relative flex min-h-0 flex-1">
-        <div className="min-w-0 flex-1 overflow-auto">
+        <div className="relative min-w-0 flex-1 overflow-auto">
           {!drawn ? (
             list
           ) : shown?.error ? (
@@ -191,7 +193,7 @@ export function ProjectPage({ items, groups, route, pulls }: Props) {
               path={path}
               arrowsOf={arrowsOf}
               selected={route.phase === null ? null : phaseBox(route.phase)}
-              focusBox={fitTo === null ? null : phase?.group === fitTo ? phaseBox(phase.name) : groupBox(fitTo)}
+              focusBox={fitTo === null ? null : groupBox(fitTo)}
               wanted={wanted}
             />
           ) : (
