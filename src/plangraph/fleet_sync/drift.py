@@ -59,7 +59,7 @@ def alert_sender(command=None, runner=None):
     if not argv or not shutil.which(argv[0]):
         raise ValueError('PLANGRAPH_ALERT_CMD must name an available keeper alert handler')
     def send(line):
-        rc = runner.run([*argv, line])[0] if runner else subprocess.run([os.environ.get('PLANGRAPH_BIN') or shutil.which('plangraph') or str(Path.home() / '.local/bin/plangraph'), 'live-page', 'alert', *argv, line], capture_output=True, timeout=60).returncode
+        rc = runner.run([*argv, line])[0] if runner else subprocess.run([os.getenv('PLANGRAPH_BIN') or shutil.which('plangraph') or Path.home() / '.local/bin/plangraph', 'live-page', 'alert', *argv, line], capture_output=True, timeout=60).returncode
         if rc:
             raise RuntimeError('keeper alert handler failed')
     return send

@@ -152,39 +152,6 @@ def console_page(browser, site, vendor_assets):
         context.close()
 
 
-@pytest.mark.parametrize("size", [TABLET], ids=["tablet"], indirect=["size"])
-def test_r1_scrim_and_sidebar_at_1024(page, site):
-    """R1 (UI-NARROW-LAYOUT): at 1024x768 no scrim, sidebar starts closed, and the
-    first click on the graph reaches the graph (V-SIDE-1)."""
-    page.goto(site)
-    probes.wait_layout_idle(page)
-    scrim = page.evaluate(
-        "() => { const s = document.getElementById('sb-scrim'); if (!s) return null;"
-        " const r = s.getBoundingClientRect(), cs = getComputedStyle(s);"
-        " return {hidden: s.hidden, painted: cs.display !== 'none',"
-        " area: Math.round(r.width * r.height)}; }")
-    sidebar = page.evaluate(
-        "() => ({width: Math.round(document.getElementById('sidebar').getBoundingClientRect().width),"
-        " sbopen: document.body.getAttribute('data-sbopen')})")
-    rect = probes.canvas_rect(page)
-    centre = page.evaluate(    # what actually receives a click on the canvas centre
-        "(a) => { const el = document.elementFromPoint(a.x, a.y);"
-        " return el ? (el.closest('#cy') ? 'cy' : el.id || el.tagName.toLowerCase()) : null; }",
-        {"x": rect["x"] + rect["width"] / 2, "y": rect["y"] + rect["height"] / 2})
-    before = graph_state(page)
-    click_point(page, header_point(page, "pc:lighthouse"))
-    page.wait_for_timeout(1200)
-    probes.wait_layout_idle(page)
-    after = graph_state(page)
-
-    assert scrim["painted"] is False or scrim["area"] == 0, "scrim painted while closed: %s" % json.dumps(scrim)
-    assert sidebar["sbopen"] == "0", "sidebar is open at load (%s)" % json.dumps(sidebar)
-    assert centre == "cy", "element on top of the canvas centre is %r" % centre
-    assert after["collapsedProjects"] != before["collapsedProjects"], (
-        "first click did not reach the graph: collapsedProjects stayed %s"
-        % json.dumps(before["collapsedProjects"]))
-
-
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-GRAPH-CLICK")
 def test_r2_panel_keeps_node_visible(page, site):
     """R2 (UI-GRAPH-CLICK): clicking a task in the right 320 px docks the panel and

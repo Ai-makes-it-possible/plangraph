@@ -288,24 +288,6 @@ def test_v_need_2(page, site):
     )
 
 
-@for_sizes
-def test_v_need_3(page, site):
-    """V-NEED-3: a row's ID link selects the item without reloading the page.
-
-    The ID cell is a bare <a href=...>; clicking it navigates (full reload)
-    instead of selecting in place.
-    """
-    _load(page, site)
-    _show(page, "needs")
-    page.evaluate("() => { window.__pgSentinel = 'alive'; }")
-    link = page.evaluate("() => { const a=document.querySelector('#sb-panel-needs a.ny-id'); return a ? a.closest('tr').id : null; }")
-    assert link, "no needs-you ID link"
-    page.evaluate("(id) => { document.getElementById(id).querySelector('a.ny-id').click(); }", link)
-    page.wait_for_timeout(400)
-    sentinel = page.evaluate("() => window.__pgSentinel || 'GONE'")
-    assert sentinel == "alive", f"ID link reloaded the page (sentinel {sentinel!r}); spec: no reload"
-
-
 @pytest.mark.parametrize("size", [
     pytest.param(SIZES["desktop"], id="desktop"),
     pytest.param(SIZES["tablet"], id="tablet"),

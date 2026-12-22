@@ -52,7 +52,7 @@ def _boot(page, site, project=None, phase=None):
     """Cold load (drawer closed) and allow the R9 edge warning — owner
     plangraph:UI-FLAKE-FIXES — so this lane stays about the graph viewport.
     Then expand ``project`` and, if given, one phase inside it."""
-    page.goto(site + "#so=0&gc=2&cpr=harbor,lighthouse,orchard")
+    page.goto(site + '#so=0&gc=2&cpr=harbor,lighthouse,orchard')
     page.pg_allow_console("warning", "invalid endpoints")
     _settle(page)
     if project:

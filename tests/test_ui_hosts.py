@@ -39,7 +39,7 @@ require(process.argv[2] + '/page_pages.js');
 PlanUI.Pages.mount(null);
 PlanUI.Pages.show('graph');
 nodes['tab-hosts'].listeners.click();
-process.stdout.write(JSON.stringify({rows, text: box.textContent,
+process.stdout.write(JSON.stringify({text: box.textContent, rows,
   page: PlanUI.Pages.current(), selected: nodes['tab-hosts'].attrs['aria-selected'],
   hidden: nodes['panel-hosts'].hidden}));
 """
