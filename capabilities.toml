@@ -313,6 +313,9 @@ documentation = "docs/ci-gate.md#merge-candidate-checks-before-queueing"
 ["plangraph feed --once --dry-run --record-shadow"]
 documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
 
+["plangraph feed --once --live-facts"]
+documentation = "docs/site-config.md#feeder-live-grant"
+
 ["plangraph feed windows-ram-sample"]
 documentation = "docs/writer-feeder.md#windows-task-samples"
 

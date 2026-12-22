@@ -46,6 +46,8 @@ On each attended pass, read `plangraph oversight run --check feeder.shadow`
 and `plangraph oversight inbox --hosts all`. The comparison reports recent
 failed evaluations, missing hosts, idle places, and attributable live feeder
 runs during the dry-only hold.
+Live writers on the host of the [feeder live grant](../site-config.md#feeder-live-grant)
+are expected there and raise no finding.
 The all-host view reads latest comparison evidence for local and remote
 scheduled hosts even when the inbox has no findings. Missing or stale
 comparisons are shown for each scheduled host. A live feeder-origin writer

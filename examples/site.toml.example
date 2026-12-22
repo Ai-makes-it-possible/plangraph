@@ -2,6 +2,11 @@
 checkout = "~/code/plangraph"
 hosts = "~/.config/plangraph/hosts.json"
 
+# Feeder live grant (docs/site-config.md): leave commented out to stay dry only.
+# [feeder]
+# live_host = "build-host"
+# live_decision = "D-NNNN"
+
 [host_run]
 host = "build-host"
 repo = "plangraph"

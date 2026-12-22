@@ -19,6 +19,17 @@ pub struct SiteConfig {
     pub resume: Resume,
     pub site_check: SiteCheck,
     pub lab: pg_worker_core::lab_profile::Lab,
+    pub feeder: Feeder,
+}
+
+/// The owner's live grant for `plangraph feed`; unset keys keep every tick dry.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Feeder {
+    /// Registry id or alias of the one host that may launch.
+    pub live_host: Option<String>,
+    /// The decision that allows it, `D-NNNN`.
+    pub live_decision: Option<String>,
 }
 
 /// Local paths; `~/` expands to the home directory.

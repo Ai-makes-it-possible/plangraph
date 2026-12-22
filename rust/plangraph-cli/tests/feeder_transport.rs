@@ -102,7 +102,8 @@ fn scheduled_shadow_has_a_documented_live_cutover() {
     assert!(guide.contains("## Feeder dry-only hold"));
     assert!(guide.contains("plangraph feed --once --dry-run --record-shadow --live-facts"));
     assert!(guide.contains("production_dry_only"));
-    assert!(guide.contains("Enabling live launch requires a separate approved release."));
+    assert!(guide.contains("Supervised start on one host, under its decision:"));
+    assert!(guide.contains("live_decision = \"D-NNNN\""));
     assert!(!guide.contains("ExecStart=%h/.local/bin/plangraph feed --once --live-facts"));
 }
 

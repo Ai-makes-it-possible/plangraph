@@ -1,6 +1,7 @@
+use super::super::live_switch;
 use super::*;
 
-/// Run the public feeder command under the production dry-only hold.
+/// Run the public feeder command: dry only unless this host holds the owner's live grant.
 pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
     command(home, env, args, true)
 }
@@ -35,13 +36,19 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
             return 2;
         }
     };
+    let mut live_decision = None;
     if dry_only && !o.dry {
-        println!(
-            "{}",
-            json!({"decision":"refused","reason":"production_dry_only",
-            "refusals":["production_dry_only"],"error":true})
-        );
-        return 2;
+        match live_switch::permit(home, env) {
+            Ok(decision) => live_decision = Some(decision),
+            Err(failed) => {
+                println!(
+                    "{}",
+                    json!({"decision":"refused","reason":"production_dry_only",
+                    "refusals":["production_dry_only"],"failed_conditions":failed,"error":true})
+                );
+                return 2;
+            }
+        }
     }
     o.started = Some(start);
     let state = home.join(".local/state/plangraph/feeder");
@@ -92,6 +99,9 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
     row["dry_run"] = json!(o.dry);
     if o.dry && held_on_error {
         row["kill_switch_ignored"] = json!(true);
+    }
+    if let Some(decision) = live_decision {
+        row["live_decision"] = json!(decision);
     }
     if o.record_shadow {
         let result = fs::create_dir_all(&state)

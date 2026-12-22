@@ -66,7 +66,23 @@ dirs = [
   { path = "~/.local/share/plangraph/handoffs", depth = 3 },
 ]
 allow = ["uv", "uvx", "gitleaks", "shellcheck", "protoc"]   # third-party tools by file name
+
+# [feeder]                                            # live grant, off unless both keys are set
+# live_host = "build-host"                            # one host id or alias of hosts.json
+# live_decision = "D-NNNN"                            # the decision that allows it
 ```
+
+## Feeder live grant
+
+`plangraph feed --once` without `--dry-run` launches writers only when `[feeder]`
+names this host and a decision, and `~/.config/plangraph/feeder.off` is absent.
+This host is the `self` entry of `hosts.json`; a `PLANGRAPH_HOST_NAME` override must
+name it too. `live_host` is one name (letters, digits, `.`, `_`, `-`) and
+`live_decision` is `D-` with four digits. Anything else keeps the refusal
+`production_dry_only`, with `failed_conditions` listing `no_setting`,
+`not_named_host` or `switch_present`. A tick that passes records `live_decision`
+in its row. Dry ticks do not read the grant. The `feeder.shadow` oversight check
+accepts live feeder writers only on the named host.
 
 ## Commands that read it
 

@@ -643,6 +643,8 @@ available to the friction check.
 The feeder's `codex-pool-underuse` oversight finding reports a Codex window
 below 70% of its observed usage pace when implementation or review work is
 ready. Its evidence includes the window and the tick's admission count.
+The `feeder.shadow` check accepts live feeder writers only on the host of the
+[feeder live grant](site-config.md#feeder-live-grant).
 
 ### Overdue retirement and operator work
 

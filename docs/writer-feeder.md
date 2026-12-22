@@ -367,7 +367,7 @@ slots. Run the check on each feeder host. The report covers the local spawner's
 recorded placements and names a coverage gap when recent shadow samples are absent
 or some native run records are unreadable.
 
-The public CLI enforces the production dry-only hold. Live rollout requires a separate operator-approved release.
+The public CLI is dry only, except on the one host of the [live grant](site-config.md#feeder-live-grant); see the [supervised start](../deploy/systemd/README.md#feeder-dry-only-hold).
 
 ## Windows task samples
 

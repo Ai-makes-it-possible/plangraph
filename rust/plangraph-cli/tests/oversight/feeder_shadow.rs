@@ -80,6 +80,51 @@ fn feeder_shadow_exports_failed_ticks_and_missing_host_coverage() {
     );
 }
 
+/// A live writer is expected only on the one host the owner's site setting names.
+#[test]
+fn a_live_writer_is_accepted_only_on_the_named_host_with_the_setting() {
+    let grant =
+        |host: &str| format!("[feeder]\nlive_host = \"{host}\"\nlive_decision = \"D-1234\"");
+    let alarmed = |site: Option<String>, writer_host: &str| {
+        let home = tempfile::tempdir().unwrap();
+        let state = home.path().join(".local/state/plangraph");
+        let run_dir = state.join("runs/run-fixture");
+        let config = home.path().join(".config/plangraph");
+        for dir in [&state.join("feeder"), &run_dir, &config] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(
+            config.join("hosts.json"),
+            include_str!("../../../../docs/schemas/examples/hosts.example.json"),
+        )
+        .unwrap();
+        if let Some(site) = site {
+            fs::write(config.join("site.toml"), site).unwrap();
+        }
+        let record = json!({"run_id":"run-fixture","role":"implement","host":writer_host,
+            "started":chrono::Utc::now().timestamp(),"status":"running","item_key":"demo:A",
+            "push_ref":"refs/heads/lane/feeder-a","writer_status_path":"/fixture/status-a/status.txt"});
+        fs::write(run_dir.join("record.json"), record.to_string()).unwrap();
+        let output = oversight_command(home.path())
+            .env("PLANGRAPH_HOST_NAME", "code")
+            .args(["run", "--check", "feeder.shadow"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        oversight(home.path(), &["inbox", "--json"])
+            .contains("live feeder placement during the dry-only hold")
+    };
+    assert!(!alarmed(Some(grant("code")), "code"));
+    assert!(!alarmed(Some(grant("devbox")), "devbox"));
+    assert!(alarmed(None, "code"));
+    assert!(alarmed(Some(grant("compact")), "code"));
+    assert!(alarmed(Some(grant("code")), "compact"));
+    assert!(alarmed(
+        Some("[feeder]\nlive_host = \"code\"".into()),
+        "code"
+    ));
+}
+
 /// A healthy pass clears the old alert and an older active writer starts a new urgent episode.
 #[test]
 fn feeder_shadow_alarm_clears_and_notifies_again() {

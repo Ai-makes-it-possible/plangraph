@@ -11,6 +11,7 @@ mod deadline;
 mod form;
 mod kill_switch;
 mod lanes;
+pub(crate) mod live_switch;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod receipts;

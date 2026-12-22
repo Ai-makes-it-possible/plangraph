@@ -505,8 +505,20 @@ Scheduled ticks run `plangraph feed --once --dry-run --record-shadow --live-fact
 Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`.
 Remove any override that replaces it with a launching invocation and reload the
 user manager with `systemctl --user daemon-reload`. The public command rejects
-launching invocations with `production_dry_only` before it records a tick.
-Enabling live launch requires a separate approved release.
+launching invocations with `production_dry_only` before it records a tick,
+except under the owner's [one-host grant](../../docs/site-config.md#feeder-live-grant).
+
+Supervised start on one host, under its decision:
+
+1. In `~/.config/plangraph/site.toml`, add `[feeder]` with `live_host = "ID"` (this
+   host's id in `hosts.json`) and `live_decision = "D-NNNN"`.
+2. Remove `~/.config/plangraph/feeder.off`.
+3. In the checkout, run `plangraph feed --once --live-facts`; its row carries `live_decision`.
+
+Way back:
+
+1. Create `~/.config/plangraph/feeder.off`; later launching ticks refuse.
+2. When its writers ended, remove `[feeder]`; older releases refuse a site file with it.
 
 While `feeder.off` is present, host sync installs the dry-run feeder files and
 keeps the timer stopped and disabled. The release receipt and deployment scan

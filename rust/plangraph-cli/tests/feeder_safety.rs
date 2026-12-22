@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 
 mod feeder_safety_support;
+#[path = "feeder_safety/live_switch.rs"]
+mod live_switch;
 #[path = "feeder_safety/placement.rs"]
 mod placement;
 
