@@ -129,6 +129,11 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
                 </span>
               </label>
             ))}
+            {!multiple && filled.options.length > 0 && (
+              <Button variant="ghost" className="h-10 self-start" onClick={() => answers.change(key, [], filled.text)}>
+                Clear choice
+              </Button>
+            )}
           </fieldset>
           {!item.choices?.default && parts.noDefault && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">No recommendation: {parts.noDefault}</p>}
           {!offered.length && <p className="text-sm">No options were given. Answer in your own words.</p>}

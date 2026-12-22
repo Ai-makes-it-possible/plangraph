@@ -44,6 +44,12 @@ const edit = async (page: Page) => button(page, "Change order").click()
 const up = (page: Page, name: string) => button(page, `Move ${name} up`).click()
 const status = (page: Page) => page.getByTestId("order-status")
 const bodies = () => service.posts.map((p) => p.body)
+/** The window gets the focus and the page has its answer to the read. */
+const focus = async (page: Page) => {
+  const read = page.waitForResponse(/next\/api\/state/)
+  await page.evaluate(() => dispatchEvent(new Event("focus")))
+  await read
+}
 
 test("until an order is saved the groups file orders the list, and nothing moves outside the edit mode", async ({ app, page }) => {
   await app.open()
@@ -273,9 +279,10 @@ test("reads by time and by focus leave an open edit as it is", async ({ app, pag
   const reads = service.reads
   service.saveElsewhere(["harbour", "alpha", "field-notes"])
   await page.clock.fastForward(61_000)
-  await page.evaluate(() => dispatchEvent(new Event("focus")))
-  expect(await names(page)).toEqual(["field-notes", "alpha", "harbour"])
   expect(service.reads).toBe(reads)
+  await focus(page)
+  await expect.poll(() => service.reads).toBe(reads + 1)
+  expect(await names(page)).toEqual(["field-notes", "alpha", "harbour"])
   await button(page, "Cancel").click()
   await expect.poll(() => names(page)).toEqual(["harbour", "alpha", "field-notes"])
   // Outside the edit mode the page reads by itself again.
@@ -313,3 +320,118 @@ for (const [state, status, reason] of [
     await touchTargets(page)
   })
 }
+
+test("after an unknown outcome a reply without the form of the service leaves it Not confirmed yet", async ({ app, page }) => {
+  service.fail = ["unsent", "unsent", "unsent", "unsent"]
+  await app.open()
+  await edit(page)
+  await up(page, "alpha")
+  await button(page, "Save").click()
+  await expect(button(page, "Save")).toBeEnabled({ timeout: 15_000 })
+  service.down = 404
+  await button(page, "Save").click()
+  await expect(button(page, "Save")).toBeDisabled()
+  await expect(button(page, "Save")).toBeEnabled({ timeout: 15_000 })
+  await expect(status(page)).toHaveText("Not confirmed yet")
+  service.down = null
+  await button(page, "Save").click()
+  await expect(status(page)).toHaveText(SAVED)
+  expect(new Set(service.posts.map((p) => p.text)).size).toBe(1)
+})
+
+test("the newer order of a 409 is shown without another read", async ({ app, page }) => {
+  await app.open()
+  await edit(page)
+  await up(page, "alpha")
+  service.saveElsewhere(["harbour", "alpha", "field-notes"])
+  service.unread = 500
+  const reads = service.reads
+  await button(page, "Save").click()
+  await expect(status(page)).toContainText("A newer order is in force.")
+  expect(await names(page)).toEqual(["harbour", "alpha", "field-notes"])
+  expect(service.reads).toBe(reads)
+})
+
+test("an Undo without a confirmed outcome stays the same request after a read of another order", async ({ app, page }) => {
+  service.saveElsewhere(["harbour", "alpha", "field-notes"])
+  service.saveElsewhere(["alpha", "harbour", "field-notes"])
+  service.fail = ["unsent", "unsent", "unsent", "unsent"]
+  await app.open()
+  await button(page, "Undo").click()
+  await expect(button(page, "Undo")).toBeEnabled({ timeout: 15_000 })
+  service.saveElsewhere(["field-notes", "harbour", "alpha"])
+  await focus(page)
+  await expect.poll(() => names(page)).toEqual(["field-notes", "harbour", "alpha"])
+  await button(page, "Undo").click()
+  await expect(status(page)).toContainText("Nothing was undone.")
+  expect(service.posts).toHaveLength(5)
+  expect(service.posts[4]!.text).toBe(service.posts[0]!.text)
+})
+
+test("a late confirmation does not replace a newer order", async ({ app, page }) => {
+  service.fail = ["lost"]
+  await app.open()
+  await edit(page)
+  await up(page, "alpha")
+  await button(page, "Save").click()
+  await expect.poll(() => service.posts.length).toBe(1)
+  let release!: () => void
+  service.gate = new Promise((done) => (release = done))
+  service.saveElsewhere(["harbour", "alpha", "field-notes"])
+  await focus(page)
+  await expect.poll(() => service.posts.length).toBe(2)
+  service.unread = 500
+  release()
+  await expect(page.getByTestId("move-up")).toHaveCount(0)
+  await expect.poll(() => names(page)).toEqual(["harbour", "alpha", "field-notes"])
+})
+
+test("while saving is not possible Save is off with the reason, and the draft stays", async ({ app, page }) => {
+  await page.clock.install()
+  await app.open()
+  await edit(page)
+  await up(page, "alpha")
+  service.canWrite = false
+  await focus(page)
+  await expect(button(page, "Save")).toBeDisabled()
+  await expect(page.getByTestId("order-reason")).toHaveText("Only the owner can change the order.")
+  await expect(button(page, "Cancel")).toBeEnabled()
+  expect(await names(page)).toEqual(["field-notes", "alpha", "harbour"])
+  await noSidewaysOverflow(page)
+  await touchTargets(page)
+  service.canWrite = true
+  service.unread = 500
+  await focus(page)
+  await expect(page.getByTestId("order-reason")).toHaveText("The saved order could not be read, so it cannot be changed.")
+  await expect(button(page, "Save")).toBeDisabled()
+  // The page finds by itself that saving works again.
+  service.unread = null
+  await page.clock.fastForward(61_000)
+  await expect(button(page, "Save")).toBeEnabled()
+  await expect(page.getByTestId("order-reason")).toHaveCount(0)
+  await button(page, "Save").click()
+  await expect(status(page)).toHaveText(SAVED)
+})
+
+test("Cancel works while saving is not possible", async ({ app, page }) => {
+  await app.open()
+  await edit(page)
+  await up(page, "alpha")
+  service.canWrite = false
+  await focus(page)
+  await expect(button(page, "Save")).toBeDisabled()
+  await button(page, "Cancel").click()
+  expect(await names(page)).toEqual(START)
+  await expect(page.getByTestId("move-up")).toHaveCount(0)
+})
+
+test("the last order that was read stays after a failed read", async ({ app, page }) => {
+  service.saveElsewhere(["harbour", "alpha", "field-notes"])
+  await app.open()
+  await expect.poll(() => names(page)).toEqual(["harbour", "alpha", "field-notes"])
+  service.unread = 500
+  await focus(page)
+  await expect(page.getByTestId("order-reason")).toHaveText("The saved order could not be read, so it cannot be changed.")
+  expect(await names(page)).toEqual(["harbour", "alpha", "field-notes"])
+  await expect(button(page, "Change order")).toHaveCount(0)
+})

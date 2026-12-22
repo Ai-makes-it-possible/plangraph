@@ -87,6 +87,11 @@ export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
   return { ...read, answers, order: older ? held.order : read.order, canUndo: older ? held.canUndo : read.canUndo }
 }
 
+/** A confirmed save replaces what is held only when its number is higher. */
+export const noteOrder = (state: OwnerState, order: Order): OwnerState => (order.seq > state.order.seq ? { ...state, order } : state)
+export const noteAnswer = (state: OwnerState, key: string, answer: Answer): OwnerState =>
+  answer.seq > (state.answers.get(key)?.seq ?? 0) ? { ...state, answers: new Map(state.answers).set(key, answer) } : state
+
 export interface AnswerRequest {
   request_id: string
   key: string
@@ -104,11 +109,21 @@ export interface UndoRequest {
   replaces: number
 }
 
+/** What a 409 says is saved now: the form of a saved answer, with `seq` 0 and no value when nothing is. */
+export interface InEffect {
+  value: Record<string, unknown>
+  login: string | null
+  at: string | null
+  seq: number
+  to: string | null
+  delivery: Delivery
+}
+
 export type Outcome =
   | { kind: "saved"; login: string; at: string; seq: number; to: string | null; delivery: Delivery }
   | { kind: "refused"; reason: string }
   /** Something else is in effect by now; the state says what. */
-  | { kind: "conflict"; reason: string }
+  | { kind: "conflict"; reason: string; inEffect?: InEffect }
   /** It may be saved or not; only the identical request can tell. */
   | { kind: "unknown" }
 
@@ -117,12 +132,20 @@ export interface Sending {
   /** Called after every attempt whose outcome is not known. */
   onUnknown?: () => void
   pauseMs?: number
+  /** The request was sent before and its outcome is not known. */
+  unsure?: boolean
 }
 
 const REPEATS = 3
 const UNKNOWN: Outcome = { kind: "unknown" }
 
-async function once(path: string, body: string, get: Get): Promise<Outcome> {
+function inEffect(reply: Record<string, unknown>): InEffect | undefined {
+  const seq = num(reply.seq)
+  if (seq === null) return undefined
+  return { value: raw(reply.value), login: str(reply.login), at: str(reply.at), seq, to: str(reply.to), delivery: delivery(reply.delivery) }
+}
+
+async function once(path: string, body: string, get: Get, unsure: boolean): Promise<Outcome> {
   let response: Response
   try {
     const headers = { "Content-Type": "application/json" }
@@ -136,19 +159,20 @@ async function once(path: string, body: string, get: Get): Promise<Outcome> {
     const [login, at, seq] = [str(reply.login), str(reply.at), num(reply.seq)]
     return login && at && seq !== null ? { kind: "saved", login, at, seq, to: str(reply.to), delivery: delivery(reply.delivery) } : UNKNOWN
   }
-  if (reply.unknown === true) return UNKNOWN
+  // After an unknown outcome only the service, which says `saved`, can tell that nothing was saved.
+  if (reply.unknown === true || (unsure && reply.saved !== false)) return UNKNOWN
   const reason = str(reply.reason)
-  if (response.status === 409) return { kind: "conflict", reason: reason ?? "something else was saved meanwhile" }
+  if (response.status === 409) return { kind: "conflict", reason: reason ?? "something else was saved meanwhile", inEffect: inEffect(reply) }
   if (reply.saved === false) return { kind: "refused", reason: reason ?? "the service gave no reason" }
   if (response.status >= 400 && response.status < 500) return { kind: "refused", reason: reason ?? "not allowed" }
   return UNKNOWN
 }
 
 /** Sends a request and repeats it unchanged, with its `request_id`, while the outcome is not known. */
-async function send(path: string, request: object, { get = fetch, onUnknown, pauseMs = 1000 }: Sending): Promise<Outcome> {
+async function send(path: string, request: object, { get = fetch, onUnknown, pauseMs = 1000, unsure = false }: Sending): Promise<Outcome> {
   const body = JSON.stringify(request)
   for (let attempt = 0; ; attempt++) {
-    const outcome = await once(path, body, get)
+    const outcome = await once(path, body, get, unsure || attempt > 0)
     if (outcome.kind !== "unknown") return outcome
     onUnknown?.()
     if (attempt === REPEATS) return outcome

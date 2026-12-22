@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { loadOwnerState, merge, readState, saveAnswer, saveOrder, undoOrder, type OwnerState } from "./owner"
+import { loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveOrder, undoOrder, type OwnerState } from "./owner"
 
 const wire = {
   can_write: true,
@@ -115,5 +115,45 @@ describe("writing", () => {
     const { sent, get } = service("lost", json(saved))
     expect((await saveAnswer(request, { get, pauseMs: 0 })).kind).toBe("saved")
     expect(sent).toHaveLength(2)
+  })
+})
+
+describe("what ends an uncertainty, and what is held after a save", () => {
+  const request = { request_id: "0b9d3c52-1111-4222-8333-944455556666", key: "alpha:Q-1", options: ["a"], text: "yes", replaces: 7 }
+  const page = (status: number) => new Response("<html>", { status, headers: { "content-type": "text/html" } })
+
+  test("after an unknown outcome only a reply in the form of the service ends it", async () => {
+    for (const reply of [page(404), page(502), json({}, 502), json({ reason: "bad gateway" }, 403), json({ reason: "x" }, 409)]) {
+      const { sent, get } = service("lost", reply)
+      expect(await saveAnswer(request, { get, pauseMs: 0 })).toEqual({ kind: "unknown" })
+      expect(sent).toHaveLength(4)
+      // The same holds for a request that is sent again later.
+      expect(await saveAnswer(request, { get: service(reply).get, pauseMs: 0, unsure: true })).toEqual({ kind: "unknown" })
+    }
+    const refused = service(json({ saved: false, reason: "the keeper refused" }, 502))
+    expect((await saveAnswer(request, { get: refused.get, unsure: true })).kind).toBe("refused")
+    expect((await saveAnswer(request, { get: service(page(404)).get })).kind).toBe("refused")
+  })
+
+  test("a 409 carries the value in effect", async () => {
+    const body = { saved: false, reason: "replaced", value: { options: ["b"], text: "t" }, login: "alex", at: "x", seq: 9, to: "desk", delivery: "confirmed" }
+    expect(await saveAnswer(request, { get: service(json(body, 409)).get })).toEqual({
+      kind: "conflict",
+      reason: "replaced",
+      inEffect: { value: body.value, login: "alex", at: "x", seq: 9, to: "desk", delivery: "confirmed" },
+    })
+    const none = { saved: false, reason: "replaced", value: null, login: null, at: null, seq: 0, to: null, delivery: null }
+    expect(await saveAnswer(request, { get: service(json(none, 409)).get })).toMatchObject({ inEffect: { value: {}, seq: 0 } })
+  })
+
+  test("a confirmed save replaces what is held only when its number is higher", () => {
+    const held = readState(wire)
+    const order = { order: ["alpha"], login: "alex", at: "x", seq: 5 }
+    expect(noteOrder(held, order)).toBe(held)
+    expect(noteOrder(held, { ...order, seq: 6 }).order).toEqual({ ...order, seq: 6 })
+    const answer = { ...held.answers.get("alpha:Q-1")!, text: "other" }
+    expect(noteAnswer(held, "alpha:Q-1", answer)).toBe(held)
+    expect(noteAnswer(held, "alpha:Q-1", { ...answer, seq: 8 }).answers.get("alpha:Q-1")!.text).toBe("other")
+    expect(noteAnswer(held, "alpha:Q-2", answer).answers.size).toBe(2)
   })
 })

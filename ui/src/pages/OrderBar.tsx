@@ -37,13 +37,19 @@ export function OrderBar({ owner, edit, start }: { owner: Owner; edit: ReturnTyp
   const order = state?.order
   const saved = !draft && order && order.seq > 0 && order.login && order.at ? savedUnder(order.login, order.at, state.login) : null
   const reason = failure ? NO_EDIT[failure] : known && !canWrite ? "Only the owner can change the order." : null
+  const unsendable = busy || !canWrite
+  const why = reason && (
+    <p data-testid="order-reason" className="text-sm text-muted-foreground">
+      {reason}
+    </p>
+  )
   return (
     <div className="mb-4 flex flex-col gap-2 empty:hidden">
       {(draft || canWrite) && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {status?.kind === "conflict" ? (
             <>
-              <Button className="h-10" disabled={busy} onClick={edit.saveAnyway}>
+              <Button className="h-10" disabled={unsendable} onClick={edit.saveAnyway}>
                 Save my order anyway
               </Button>
               <Button variant="outline" className="h-10" disabled={busy} onClick={edit.keepNewer}>
@@ -52,7 +58,7 @@ export function OrderBar({ owner, edit, start }: { owner: Owner; edit: ReturnTyp
             </>
           ) : draft ? (
             <>
-              <Button className="h-10 min-w-24" disabled={busy} onClick={edit.save}>
+              <Button className="h-10 min-w-24" disabled={unsendable} onClick={edit.save}>
                 Save
               </Button>
               <Button variant="outline" className="h-10 min-w-24" disabled={busy} onClick={edit.cancel}>
@@ -64,23 +70,20 @@ export function OrderBar({ owner, edit, start }: { owner: Owner; edit: ReturnTyp
               <Button variant="outline" className="h-10" disabled={busy} onClick={start}>
                 Change order
               </Button>
-              {state?.canUndo && (
+              {(state?.canUndo || owner.pendingUndo) && (
                 <Button variant="ghost" className="h-10" disabled={busy} onClick={edit.undo}>
                   <Undo2 /> Undo
                 </Button>
               )}
             </>
           )}
+          {draft && why}
         </div>
       )}
       <p role="status" data-testid="order-status" className="text-sm [overflow-wrap:anywhere] empty:hidden">
         {status ? words(status, state?.login ?? null) : saved}
       </p>
-      {reason && (
-        <p data-testid="order-reason" className="text-sm text-muted-foreground">
-          {reason}
-        </p>
-      )}
+      {!draft && why}
     </div>
   )
 }

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { saveOrder, undoOrder, type Order, type OrderRequest, type UndoRequest } from "@/data/owner"
+import { useCallback, useEffect, useState } from "react"
+import { strings } from "@/data/check"
+import { noteOrder, saveOrder, undoOrder, type InEffect, type Order, type OrderRequest } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
 
 export type OrderStatus =
@@ -17,6 +18,14 @@ export interface Draft {
   base: number
   /** Kept while the draft stays as it was sent, so that it is repeated and not sent twice. */
   request: OrderRequest | null
+  /** The request went out and whether it was saved is not known. */
+  unsure: boolean
+}
+
+/** The order a 409 names; null when it names none. */
+function orderOf(held: InEffect | undefined): Order | null {
+  if (!held?.login || !held.at) return null
+  return { order: strings(held.value.order), login: held.login, at: held.at, seq: held.seq }
 }
 
 /** The edit mode of the project order, its save and the undo of the saved one. */
@@ -24,8 +33,7 @@ export function useOrderEdit(owner: Owner) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [status, setStatus] = useState<OrderStatus | null>(null)
   const [busy, setBusy] = useState(false)
-  const undoing = useRef<UndoRequest | null>(null)
-  const { hold, read, note } = owner
+  const { hold, read, note, pendingUndo, setPendingUndo } = owner
   const editing = draft !== null
 
   useEffect(() => {
@@ -40,40 +48,48 @@ export function useOrderEdit(owner: Owner) {
 
   const save = async (from: Draft) => {
     const request = from.request ?? { request_id: crypto.randomUUID(), order: from.order, replaces: from.base }
-    setDraft({ ...from, request })
+    const sent: Draft = { ...from, request, unsure: true }
+    setDraft(sent)
     setStatus({ kind: "saving" })
     setBusy(true)
-    const outcome = await saveOrder(request, { onUnknown: () => setStatus({ kind: "unconfirmed" }) })
+    const outcome = await saveOrder(request, { unsure: from.unsure, onUnknown: () => setStatus({ kind: "unconfirmed" }) })
     if (outcome.kind === "saved") {
       const { login, at, seq } = outcome
-      note((state) => ({ ...state, order: { order: request.order, login, at, seq } }))
+      note((state) => noteOrder(state, { order: request.order, login, at, seq }))
       leave()
       void read()
     } else if (outcome.kind === "conflict") {
-      const now = await read()
-      if (now && now.order.seq !== request.replaces) {
-        setStatus({ kind: "conflict", order: now.order })
+      const newer = orderOf(outcome.inEffect)
+      if (newer && newer.seq !== request.replaces) {
+        note((state) => noteOrder(state, newer))
+        setDraft({ ...sent, unsure: false })
+        setStatus({ kind: "conflict", order: newer })
       } else {
-        setDraft({ ...from, request: null })
+        setDraft({ ...from, base: outcome.inEffect?.seq ?? from.base, request: null, unsure: false })
         setStatus({ kind: "refused", reason: outcome.reason })
       }
+    } else if (outcome.kind === "refused") {
+      setDraft({ ...sent, unsure: false })
+      setStatus({ kind: "refused", reason: outcome.reason })
     } else {
-      setStatus(outcome.kind === "refused" ? { kind: "refused", reason: outcome.reason } : { kind: "unconfirmed" })
+      setStatus({ kind: "unconfirmed" })
     }
     setBusy(false)
   }
 
   const undo = async () => {
-    const replaces = owner.state!.order.seq
-    if (undoing.current?.replaces !== replaces) undoing.current = { request_id: crypto.randomUUID(), replaces }
+    const request = pendingUndo ?? { request_id: crypto.randomUUID(), replaces: owner.state!.order.seq }
+    setPendingUndo(request)
     setStatus({ kind: "saving" })
     setBusy(true)
-    const outcome = await undoOrder(undoing.current, { onUnknown: () => setStatus({ kind: "unconfirmed" }) })
+    const outcome = await undoOrder(request, { unsure: pendingUndo !== null, onUnknown: () => setStatus({ kind: "unconfirmed" }) })
+    if (outcome.kind !== "unknown") setPendingUndo(null)
     if (outcome.kind === "saved") {
       // The former order is what the service reads back, not something the page remembers.
       setStatus((await read()) ? null : { kind: "undoneUnread" })
     } else if (outcome.kind === "conflict") {
-      await read()
+      const newer = orderOf(outcome.inEffect)
+      if (newer) note((state) => noteOrder(state, newer))
       setStatus({ kind: "notUndone" })
     } else {
       setStatus(outcome.kind === "refused" ? { kind: "refused", reason: outcome.reason } : { kind: "unconfirmed" })
@@ -87,7 +103,7 @@ export function useOrderEdit(owner: Owner) {
     busy,
     start: (order: string[]) => {
       setStatus(null)
-      setDraft({ order, base: owner.state!.order.seq, request: null })
+      setDraft({ order, base: owner.state!.order.seq, request: null, unsure: false })
     },
     cancel: () => {
       leave()
@@ -98,12 +114,12 @@ export function useOrderEdit(owner: Owner) {
       setDraft((old) => {
         if (!old) return old
         const order = move(old.order)
-        return order === old.order ? old : { ...old, order, request: null }
+        return order === old.order ? old : { ...old, order, request: null, unsure: false }
       })
       setStatus(null)
     }, []),
     save: () => save(draft!),
-    saveAnyway: () => status?.kind === "conflict" && save({ order: draft!.order, base: status.order.seq, request: null }),
+    saveAnyway: () => status?.kind === "conflict" && save({ order: draft!.order, base: status.order.seq, request: null, unsure: false }),
     undo,
   }
 }
