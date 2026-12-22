@@ -4,7 +4,7 @@ rust/plangraph-cli/src/host_sync_release/rollout_config.rs	write	yes	E1 E2 E3	ch
 rust/plangraph-cli/src/host_sync.rs	write	yes	E1 E2 E3	changed file, Document the added Keeper admission on the existing verbs
 rust/plangraph-cli/src/host_sync_release.rs	write	yes	E1 E2 E3	changed file, Register the Keeper rollout module alongside the shared planner
 rust/plangraph-cli/src/host_sync_release/restart_plan.rs	write	yes	E1 E2 E3	changed file, Share typed planning and apply with the manual command and block unsafe Keeper input
-rust/plangraph-cli/src/host_sync_release/keeper_activation.rs	write	yes	E1 E2 E3	new file, Resolve role, live schema, candidate change, service identity and live readback
+rust/plangraph-cli/src/host_sync_release/keeper_activation.rs	write	yes	E1 E2 E3 X6	new file, Resolve role, live schema, artifact and package tree changes, service identity and live readback
 rust/plangraph-cli/src/host_sync_release/rollout.rs	write	yes	E1 E2 E3	changed file, Call Keeper plan and apply within journaled activation before final readback
 rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	yes	E1 E2 E3	changed file, Gate held releases and handle quiet deferrals before success publication
 rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	write	yes	E1 E2 E3	changed file, Journal mirror, attempt and previous Keeper release recovery
@@ -18,7 +18,7 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	
 rust/plangraph-cli/src/keeper_quiet.rs	write	yes	E1 E2 E3	new file, Share host-local quiescence guard and live capability fencing
 rust/plangraph-cli/src/lib.rs	write	yes	E1 E2 E3	changed file, Declare shared Keeper quiescence module
 rust/plangraph-cli/tests/host_sync_rollout.rs	write	yes	E1 E2 E3	changed file, Register Keeper rollout fixture
-rust/plangraph-cli/tests/host_sync_rollout/keeper_restart.rs	write	yes	X1 X2 X3	new file, new keeper_release_restarts_once_and_reads_live_artifact, new keeper_restart_holds_schema_busy_and_unchanged_cases, new keeper_readback_failure_restores_release_and_records_one_incident
+rust/plangraph-cli/tests/host_sync_rollout/keeper_restart.rs	write	yes	X1 X2 X3 X6	new file, new keeper_release_restarts_once_and_reads_live_artifact, new keeper_restart_holds_schema_busy_and_unchanged_cases, new keeper_readback_failure_restores_release_and_records_one_incident, new keeper_release_restarts_for_imported_python_change
 rust/plangraph-cli/tests/host_sync_release/restart_plan.rs	write	yes	X4	changed file, new keeper_inventory_cannot_bypass_rollout_restart_guards
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	yes	X5	changed file, new keeper_quiet_guard_fences_active_and_new_mutations
 docs/keeper-operations.md	write	yes	E1 E2 E3	changed file, Describe restart, quiet holds, schema equality, rollback and receipt
@@ -33,6 +33,7 @@ rust/plangraph-cli/tests/host_sync_release.rs	write	yes	E1 E2 E3	changed file, E
 rust/plangraph-cli/src/ci_watch/keeper.rs	read	yes	E1 E2 E3	Base reference
 rust/plangraph-cli/src/ci_watch/keeper/incident.rs	read	yes	E1 E2 E3	Base reference
 src/plangraph/keeper/store_cards.py	read	yes	E1 E2 E3	Base reference
+src/plangraph/planner/routing.py	read	yes	X6	Imported module used for the package-only release fixture
 rust/plangraph-cli/src/host_sync_release/build.rs	read	yes	E1 E2 E3	Base reference
 deploy/systemd/plangraph-host-sync.service	read	yes	E1 E2 E3	Base reference
 deploy/systemd/plangraph-keeper.service	read	yes	E1 E2 E3	Base reference

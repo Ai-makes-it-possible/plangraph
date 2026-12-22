@@ -53,7 +53,8 @@
         "leg_events",
         "reprobe",
         "leg_state_reason",
-        "probe_age_seconds"
+        "probe_age_seconds",
+        "previously_reported"
       ],
       "forbid_paths": [
         ".github/",

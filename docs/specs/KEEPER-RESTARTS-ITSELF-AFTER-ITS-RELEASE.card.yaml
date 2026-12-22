@@ -7,6 +7,7 @@
         "rust/plangraph-cli/src/ci_watch/keeper.rs",
         "rust/plangraph-cli/src/ci_watch/keeper/incident.rs",
         "src/plangraph/keeper/store_cards.py",
+        "src/plangraph/planner/routing.py",
         "rust/plangraph-cli/src/host_sync_release/build.rs",
         "deploy/systemd/plangraph-host-sync.service",
         "deploy/systemd/plangraph-keeper.service",
@@ -73,7 +74,7 @@
         ".github/",
         "deploy/systemd/plangraph-keeper.service",
         "deploy/systemd/pg-merge-close.service",
-        "src/plangraph/keeper/",
+        "src/plangraph/",
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
@@ -84,6 +85,7 @@
       # X3 new keeper_readback_failure_restores_release_and_records_one_incident in rust/plangraph-cli/tests/host_sync_rollout/keeper_restart.rs
       # X4 new keeper_inventory_cannot_bypass_rollout_restart_guards in rust/plangraph-cli/tests/host_sync_release/restart_plan.rs
       # X5 new keeper_quiet_guard_fences_active_and_new_mutations in rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs
+      # X6 new keeper_release_restarts_for_imported_python_change in rust/plangraph-cli/tests/host_sync_rollout/keeper_restart.rs
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout keeper_restart:: && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_release && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::daemon::tests::keeper_quiet_guard_fences_active_and_new_mutations -- --exact",
       "heldout_check": null,
       "window_class": "128k",

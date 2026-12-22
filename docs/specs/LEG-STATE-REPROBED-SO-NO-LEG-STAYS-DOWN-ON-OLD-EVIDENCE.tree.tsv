@@ -4,12 +4,12 @@ rust/plangraph-cli/src/routing_policy.rs	write	yes	E1 E2	changed file, Dispatch 
 rust/plangraph-cli/src/routing_policy/leg_liveness.rs	write	yes	E1 E2	new file, Fold evidence and choose scoped gateway, schedule and admission outcomes
 rust/plangraph-cli/src/routing_policy/leg_liveness_attempt.rs	write	yes	E1 E2	new file, Own the bounded exact-profile attempt lease
 rust/plangraph-cli/src/routing_policy/leg_liveness_acp.rs	write	yes	E1 E2	new file, Bound AGY ACP probe and validate served selection
-src/plangraph/routing_support/leg_state.py	write	yes	E1 E2	changed file, Replace status fold and final healthy-gateway composition with direct native calls
+src/plangraph/routing_support/leg_state.py	write	yes	E1 E2 X2	changed file, Replace status fold and final healthy-gateway composition with direct native calls, Read scoped AGY pool bookings through the existing store
 src/plangraph/routing_support/leg_state_flag.py	write	yes	E1 E2	changed file, Carry structured reason and age through service_plan via native annotation
-src/plangraph/spawner/leg_probe.py	write	yes	E1 E2	changed file, Replace scheduling, candidate passthrough, profile and prelaunch dispositions with native calls
+src/plangraph/spawner/leg_probe.py	write	yes	E1 E2 X2	changed file, Replace scheduling and launch dispositions with native calls while preserving scheduled AGY recovery and repeat-outage reporting
 src/plangraph/spawner/runner.py	write	yes	E1 E2	changed file, Use forced probe at the service runner boundary, preserving MiMo payload admission
 src/plangraph/spawner/launch_spec.py	write	yes	E1 E2	changed file, Honor the same forced disposition after pinned native launch host admission
-deploy/systemd/plangraph-review-probe.service	write	yes	E1 E2	changed file, Select both sweep roles on the existing service
+deploy/systemd/plangraph-review-probe.service	write	yes	E1 E2 X2	changed file, Select both sweep roles on the existing scheduled service
 rust/pg-spawnd/tests/review_probe_path.rs	write	yes	E1 E2	changed file, Register the liveness fixtures and adapt existing shipped-argv harness fixture
 rust/pg-spawnd/tests/review_probe_path/liveness.rs	write	yes	X1 X2 X3 X4	new file, new expired_gateway_leg_forces_fresh_review_probe, new scheduled_service_probes_registered_profiles, new route_retains_fresh_provider_booking, new parallel_routes_share_due_probe
 docs/routing.md	write	yes	E1 E2	changed file, Document disposition, age and route readback
