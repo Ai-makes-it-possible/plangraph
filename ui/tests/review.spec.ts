@@ -397,25 +397,6 @@ test("35, 36: with 6000 items every step is done within 1.5 s, also without grou
   expect(Object.entries(times).filter(([, ms]) => ms >= 1500)).toEqual([])
 })
 
-test("38: an order that storage does not take lasts while the page does", async ({ app, page }) => {
-  await page.addInitScript(() => {
-    Storage.prototype.setItem = () => {
-      throw new Error("full")
-    }
-  })
-  app.files = harbour()
-  await app.open()
-  const names = () => page.getByTestId("project-row").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-project")))
-  await expect(page.getByTestId("project-row")).toHaveCount(2)
-  const before = await names()
-  await page.getByRole("button", { name: `Move ${before[1]} up` }).click()
-  await page.getByRole("link", { name: "Now" }).filter({ visible: true }).click()
-  await expect(page.getByTestId("project-row")).toHaveCount(0)
-  await page.goBack()
-  await expect(page.getByTestId("project-row")).toHaveCount(2)
-  expect(await names()).toEqual([...before].reverse())
-})
-
 test("40: text that looks like markup stays text, also in the dark", async ({ app, page }) => {
   await page.emulateMedia({ colorScheme: "dark" })
   const items = harbourItems()

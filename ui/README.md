@@ -32,6 +32,15 @@ redirect or a wrong form make it "could not be read"; so does a table given as `
 missing one is empty (`agents: null` of one host is said of that host alone). A broken entry is
 skipped and counted.
 
+## Saving under the owner's login
+
+The order of the projects comes from the service below `/next/api`
+(`../docs/specs/PG-ANSWER-UI.md`); only `src/data/owner.ts` talks to it. The page reads the state at
+the start, every 60 seconds and when the window gets the focus. Until an order is saved the list
+shows the order of `groups.json`. With `can_write` the list has "Change order" and "Undo"; "Saved"
+stands there only for what the service has confirmed. Without the service, or without the right to
+write, the page shows one line that says why and no control. The browser keeps no order of its own.
+
 Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`,
 `#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`. The
 groups stand in the order they were opened; an empty `phase=` is the box of the unsorted items.

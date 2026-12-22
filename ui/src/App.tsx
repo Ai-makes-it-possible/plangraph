@@ -3,6 +3,7 @@ import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
 import { useData, type Data } from "@/data/useData"
+import { useOwner, type Owner } from "@/data/useOwner"
 import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
 import { jumpTo } from "@/model/jump"
 import { OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
@@ -59,6 +60,7 @@ export const unavailable = (file: Loaded<unknown> & { ok: false }, what: string,
 export function App() {
   const hash = useHash()
   const data = useData()
+  const owner = useOwner()
   const plan = data.plan?.ok ? data.plan.data : null
   const groups = useMemo(() => (data.groups?.ok ? data.groups.data : noGroups()), [data.groups])
   const { route, moved } = useMemo(() => {
@@ -100,14 +102,14 @@ export function App() {
       }
     >
       <div className="flex h-full flex-col">
-        <Page route={route} data={data} plan={plan} groups={groups} />
+        <Page route={route} data={data} plan={plan} groups={groups} owner={owner} />
       </div>
     </Shell>
   )
 }
 
 /** Every page shows what it can without the files it does not need. */
-function Page({ route, data, plan, groups }: { route: Route; data: Data; plan: PlanFile | null; groups: GroupsFile }) {
+function Page({ route, data, plan, groups, owner }: { route: Route; data: Data; plan: PlanFile | null; groups: GroupsFile; owner: Owner }) {
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
@@ -139,7 +141,7 @@ function Page({ route, data, plan, groups }: { route: Route; data: Data; plan: P
         ) : route.page === "item" ? (
           !plan.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
         ) : (
-          <ProjectList items={plan.items} groups={groups} />
+          <ProjectList items={plan.items} groups={groups} owner={owner} />
         )}
       </div>
     </>
