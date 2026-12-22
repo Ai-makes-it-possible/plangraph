@@ -11,6 +11,10 @@
         "src/plangraph/spawner/mcp.py",
         "src/plangraph/planner/legs.py",
         "src/plangraph/planner/route_policy.py",
+        "tests/test_spawner_probe_host_not_ready.py",
+        "tests/test_review_probe_codex_limit.py",
+        "tests/test_review_probe_own_harness.py",
+        "rust/pg-spawnd/tests/review_probe_path.rs",
         "rust/test_support/python.rs",
         "rust/worker-core/src/executable_test_support.rs",
         "rust/worker-core/src/writer_docs_map_snapshot.rs",
@@ -42,7 +46,7 @@
       ],
       "exports": [
         "plangraph codex-booking status | scheduled-recovery",
-        "The review-only sweep calls scheduled-recovery for every selected Codex reviewer before any local status or 429 filter. JSON null selects ordinary probe policy. A probe row completes the leg.",
+        "Review-only sweep handoff and scheduled-recovery ownership and response contract in CODEX-BOOKING-RECOVERY Call paths.",
         "leg_events booking status and attempt provenance"
       ],
       "forbid_paths": [
