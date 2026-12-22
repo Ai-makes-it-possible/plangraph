@@ -9,6 +9,6 @@ Environment=PG_URL=http://127.0.0.1:8787
 ExecStartPre=-%h/.local/bin/plangraph live-page follow
 # Render the verified archive, stamp it with the exact short SHA and preserve the served inode.
 # The ':' prefix leaves the shell to expand the variables after systemd supplies the binary path.
-ExecStart=:/bin/bash -o pipefail -c 'S=$("$1" live-page export) && [ -n "$S" ] && R="$(dirname "${PLANGRAPH_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/plangraph/live-follow.json}")/render-tree" && export PYTHONPATH="$R/src" PLANGRAPH_BUILD_SHA="$S" && T=$(mktemp "$PLANGRAPH_OUT"/.plan-render.XXXXXX) && python3 -P -m plangraph.keeper.cli render --cdn --out "$T" >/dev/null && "$1" live-page publish --page "$T"; rc=$?; rm -f "$T"; exit $rc' render %h/.local/bin/plangraph
+ExecStart=:/bin/bash -o pipefail -c 'T=; S=$("$1" live-page export) && [ -n "$S" ] && R="$(dirname "${PLANGRAPH_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/plangraph/live-follow.json}")/render-tree" && export PYTHONPATH="$R/src" PLANGRAPH_BUILD_SHA="$S" && T=$(mktemp "$PLANGRAPH_OUT"/.plan-render.XXXXXX) && python3 -P -m plangraph.keeper.cli render --cdn --out "$T" >/dev/null && "$1" live-page publish --page "$T"; rc=$?; rm -f "$T"; exit $rc' render %h/.local/bin/plangraph
 # ExecStopPost also runs after an unsuccessful render.
 ExecStopPost=-%h/.local/bin/plangraph live-page check

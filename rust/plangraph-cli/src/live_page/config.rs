@@ -54,8 +54,8 @@ impl Config {
         if real_state.starts_with(&out_real) || entry.starts_with(&out_real) {
             return Err("PLANGRAPH_STATE must be outside PLANGRAPH_OUT".into());
         }
-        let export =
-            resolved(&state_parent.join("render-tree")).map_err(|_| "invalid render-tree path")?;
+        let export = export_location(&entry.with_file_name("render-tree"))
+            .map_err(|_| "invalid render-tree path")?;
         if overlaps(&out_real, &export) || overlaps(&out_real, &entry.with_file_name("render-tree"))
         {
             return Err("PLANGRAPH_OUT must not overlap render-tree beside PLANGRAPH_STATE".into());
@@ -130,6 +130,19 @@ pub(super) fn resolved(path: &Path) -> io::Result<PathBuf> {
     Ok(result)
 }
 
+/// Resolve an existing export, or use its entry when a dangling link will be replaced.
+pub(super) fn export_location(entry: &Path) -> io::Result<PathBuf> {
+    match resolved(entry) {
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                && fs::symlink_metadata(entry).is_ok_and(|meta| meta.is_symlink()) =>
+        {
+            Ok(entry.to_owned())
+        }
+        result => result,
+    }
+}
+
 /// Compare already-resolved directory paths at component boundaries.
 pub(super) fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
@@ -157,7 +170,7 @@ pub(super) fn read_token(path: &Path) -> Option<String> {
     }
     ["GH_TOKEN", "GITHUB_TOKEN"].iter().find_map(|key| {
         keys.get(key)
-            .filter(|value| !value.is_empty())
-            .map(|value| value.to_string())
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| value.trim().to_string())
     })
 }

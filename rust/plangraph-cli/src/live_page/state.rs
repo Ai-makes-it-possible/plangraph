@@ -12,6 +12,10 @@ pub(super) struct State {
     pub green_since: Option<f64>,
     pub alerted: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub followed_head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub behind_since: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stuck_incident: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stuck_command: Option<String>,
@@ -34,6 +38,8 @@ impl State {
             green_sha: field("green_sha"),
             green_since: value["green_since"].as_f64(),
             alerted: field("alerted"),
+            followed_head: field("followed_head"),
+            behind_since: value["behind_since"].as_f64(),
             stuck_incident: field("stuck_incident"),
             stuck_command: field("stuck_command"),
         }
@@ -48,13 +54,28 @@ impl State {
     /// Start new alert windows only upon a change of green commit.
     pub(super) fn record(&mut self, commit: &str, now: f64) {
         if self.green_sha.as_deref() != Some(commit) {
-            *self = Self {
-                green_sha: Some(commit.to_owned()),
-                green_since: Some(now),
-                ..Self::default()
-            };
+            self.green_sha = Some(commit.to_owned());
+            self.green_since = Some(now);
+            self.alerted = None;
         } else if self.green_since.is_none_or(|since| since > now) {
             self.green_since = Some(now);
+        }
+    }
+
+    /// Observe actual checkout progress independently of the verified green commit.
+    fn observe_progress(&mut self, head: &str, ahead: Option<bool>, now: f64) {
+        if self.followed_head.as_deref() != Some(head) {
+            self.followed_head = Some(head.to_owned());
+            self.behind_since = None;
+            self.stuck_incident = None;
+            self.stuck_command = None;
+        }
+        match ahead {
+            Some(false) => self.behind_since = None,
+            Some(true) if self.behind_since.is_none_or(|since| since > now) => {
+                self.behind_since = Some(now);
+            }
+            _ => {}
         }
     }
 }
@@ -91,30 +112,68 @@ pub(super) fn outcome(action: &str, reason: &str, commit: Option<&str>) -> Value
 
 /// Follow the newest successful first-parent candidate using its exact SHA.
 pub(super) fn follow(cfg: &Config, runner: &impl Effects, now: f64) -> io::Result<Value> {
-    let Some(token) = super::read_token(&cfg.token_file) else {
-        return Ok(outcome("kept", "no_token", None));
-    };
     fs::create_dir_all(cfg.state.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     let _lock = crate::atomic::lock(&cfg.state)?;
-    if runner.git(&["fetch", "origin", BRANCH]).is_none() {
-        return Ok(outcome("kept", "fetch_failed", None));
-    }
+    let mut state = State::load(&cfg.state);
+    let fetched = runner.git(&["fetch", "origin", BRANCH]).is_some();
     let tip = runner.git(&["rev-parse", &format!("origin/{BRANCH}")]);
     let current = runner.git(&["rev-parse", "HEAD"]);
-    let (Some(tip), Some(current)) = (
-        tip.as_deref().and_then(sha),
-        current.as_deref().and_then(sha),
-    ) else {
-        return Ok(outcome("kept", "git_failed", None));
+    let tip = tip.as_deref().and_then(sha);
+    let current = current.as_deref().and_then(sha);
+    if let Some(head) = current {
+        // A cached ref can establish lag during an outage, but only a fresh ref can clear it.
+        let ahead = tip.and_then(|tip| {
+            if tip == head {
+                return fetched.then_some(false);
+            }
+            // A checkout ahead of the remote has no upstream commits waiting.
+            let remote_is_ancestor = runner
+                .git(&["merge-base", "--is-ancestor", tip, head])
+                .is_some();
+            if remote_is_ancestor {
+                fetched.then_some(false)
+            } else {
+                Some(true)
+            }
+        });
+        state.observe_progress(head, ahead, now);
+    }
+    let result = match (super::read_token(&cfg.token_file), fetched, current, tip) {
+        (None, _, _, _) => outcome("kept", "no_token", None),
+        (_, false, _, _) => outcome("kept", "fetch_failed", None),
+        (Some(token), true, Some(current), Some(tip)) => {
+            advance(cfg, runner, &mut state, current, tip, &token, now)?
+        }
+        _ => outcome("kept", "git_failed", None),
     };
-    let mut state = State::load(&cfg.state);
+    if result["action"] == "moved" {
+        let head = result["sha"]
+            .as_str()
+            .expect("move reports its verified SHA");
+        state.observe_progress(head, tip.map(|tip| head != tip), now);
+    } else if let Some(head) = state.followed_head.clone() {
+        alarm(cfg, runner, &mut state, &head, now)?;
+    }
+    state.save(&cfg.state)?;
+    Ok(result)
+}
+
+/// Verify the candidate chain and attempt to move the checkout once.
+fn advance(
+    cfg: &Config,
+    runner: &impl Effects,
+    state: &mut State,
+    current: &str,
+    tip: &str,
+    token: &str,
+    now: f64,
+) -> io::Result<Value> {
     if tip == current {
         if runner
-            .runs(current, &token)
+            .runs(current, token)
             .is_some_and(|runs| green(cfg, current, &runs))
         {
             state.record(current, now);
-            state.save(&cfg.state)?;
             return Ok(outcome("kept", "up_to_date", Some(current)));
         }
         return Ok(outcome("kept", "up_to_date_not_green", Some(current)));
@@ -136,7 +195,7 @@ pub(super) fn follow(cfg: &Config, runner: &impl Effects, now: f64) -> io::Resul
             break;
         }
         if !runner
-            .runs(commit, &token)
+            .runs(commit, token)
             .is_some_and(|runs| green(cfg, commit, &runs))
         {
             if commit == current {
@@ -146,7 +205,6 @@ pub(super) fn follow(cfg: &Config, runner: &impl Effects, now: f64) -> io::Resul
         }
         if commit == current {
             state.record(current, now);
-            state.save(&cfg.state)?;
             break;
         }
         if runner
@@ -162,9 +220,6 @@ pub(super) fn follow(cfg: &Config, runner: &impl Effects, now: f64) -> io::Resul
         }
         return Ok(outcome("moved", "ok", Some(commit)));
     }
-    if state.green_sha.as_deref() == Some(current) {
-        alarm(cfg, runner, &mut state, current, now)?;
-    }
     Ok(outcome("kept", "not_green", Some(tip)))
 }
 
@@ -176,7 +231,10 @@ fn alarm(
     current: &str,
     now: f64,
 ) -> io::Result<()> {
-    if !state.green_since.is_some_and(|since| now - since > 86_400.) {
+    if !state
+        .behind_since
+        .is_some_and(|since| now - since > 86_400.)
+    {
         return Ok(());
     }
     let message = format!("plangraph live page follow is stuck on {current} for more than 24 hours while origin/{BRANCH} is ahead");

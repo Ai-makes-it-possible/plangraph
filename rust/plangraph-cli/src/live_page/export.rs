@@ -1,13 +1,13 @@
 //! Stage the verified revision outside the served and mutable trees.
 
 use super::{
-    config::{overlaps, resolved},
+    config::{export_location, overlaps, resolved},
     sha, Config, Effects, State,
 };
 use std::{
     fs, io,
     path::{Component, Path},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 /// Export the commit recorded by follow only when it still matches the live checkout.
@@ -36,7 +36,7 @@ fn stage(cfg: &Config, git: &impl Effects, commit: &str) -> io::Result<()> {
     let tree = resolved(&cfg.tree)?;
     let out = resolved(&cfg.out)?;
     let target = resolved(parent)?.join("render-tree");
-    let physical = resolved(&destination)?;
+    let physical = export_location(&target)?;
     if [&target, &physical]
         .into_iter()
         .any(|path| overlaps(path, &out) || overlaps(path, &tree))
@@ -57,21 +57,16 @@ fn stage(cfg: &Config, git: &impl Effects, commit: &str) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("git archive failed"))?;
     let content = scratch.path().join("content");
     fs::create_dir(&content)?;
-    let status = Command::new("tar")
-        .arg("--extract")
+    let mut tar = Command::new("tar");
+    tar.arg("--extract")
         .arg("--no-same-owner")
         .arg("--no-same-permissions")
         .arg("--file")
         .arg(&archive)
         .arg("--directory")
         .arg(&content)
-        .env_remove("TAR_OPTIONS")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    if !status.success() {
-        return Err(io::Error::other("invalid git archive"));
-    }
+        .env_remove("TAR_OPTIONS");
+    super::output(&mut tar).ok_or_else(|| io::Error::other("invalid git archive"))?;
 
     let old = scratch.path().join("previous");
     let moved = match fs::rename(&destination, &old) {
@@ -82,7 +77,10 @@ fn stage(cfg: &Config, git: &impl Effects, commit: &str) -> io::Result<()> {
     if let Err(error) = fs::rename(content, &destination) {
         if moved && fs::rename(&old, &destination).is_err() {
             // Keep the previous export available for recovery even if the directory disappeared.
-            let _ = scratch.keep();
+            eprintln!(
+                "live-page: export rollback failed, previous export kept at {}",
+                scratch.keep().display()
+            );
         }
         return Err(error);
     }

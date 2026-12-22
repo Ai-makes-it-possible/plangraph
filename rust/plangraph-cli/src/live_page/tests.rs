@@ -5,8 +5,8 @@ const CURRENT: &str = "1111111111111111111111111111111111111111";
 const PARENT: &str = "2222222222222222222222222222222222222222";
 const TIP: &str = "3333333333333333333333333333333333333333";
 
-fn config(dir: &Path) -> Config {
-    Config::read(&BTreeMap::from([
+fn environment(dir: &Path) -> BTreeMap<String, String> {
+    BTreeMap::from([
         (
             "PLANGRAPH_LIVE_TREE".into(),
             dir.join("live").display().to_string(),
@@ -25,9 +25,15 @@ fn config(dir: &Path) -> Config {
         ),
         ("PLANGRAPH_REPO".into(), "owner/repo".into()),
         ("PLANGRAPH_TRUSTED_SRC".into(), "ignored".into()),
-    ]))
-    .unwrap()
+    ])
 }
+
+fn config(dir: &Path) -> Config {
+    Config::read(&environment(dir)).unwrap()
+}
+
+#[path = "coverage_tests.rs"]
+mod coverage;
 
 fn run_row(sha: &str, event: &str, branch: &str, status: &str, conclusion: Value) -> Value {
     json!({
@@ -56,7 +62,14 @@ fn merge_queue_success_is_enough_with_empty_pull_requests_and_pending_push() {
         &json!({"workflow_runs":[pending, pr.clone(), merged.clone()]})
     ));
     assert!(!green(&cfg, TIP, &json!({"workflow_runs":[pr]})));
+    let mut from_ref = merged.clone();
+    from_ref["path"] = json!(".github/workflows/tests.yml@refs/pull/42/merge");
+    assert!(green(&cfg, TIP, &json!({"workflow_runs":[from_ref]})));
     for (key, value) in [
+        ("path", Value::Null),
+        ("head_sha", Value::Null),
+        ("head_repository", Value::Null),
+        ("status", json!("in_progress")),
         ("head_repository", json!({"full_name":"fork/repo"})),
         ("path", json!(".github/workflows/other.yml")),
         ("head_sha", json!(PARENT)),
@@ -70,6 +83,10 @@ fn merge_queue_success_is_enough_with_empty_pull_requests_and_pending_push() {
 }
 
 struct Fake {
+    tip: &'static str,
+    head: &'static str,
+    broken_head: bool,
+    git_failure: Option<&'static str>,
     counts: RefCell<Vec<String>>,
     rows: BTreeMap<String, Value>,
     incident_results: RefCell<Vec<bool>>,
@@ -81,6 +98,10 @@ struct Fake {
 impl Fake {
     fn new(rows: BTreeMap<String, Value>) -> Self {
         Self {
+            tip: TIP,
+            head: CURRENT,
+            broken_head: false,
+            git_failure: None,
             counts: RefCell::new(Vec::new()),
             rows,
             incident_results: RefCell::new(Vec::new()),
@@ -94,9 +115,17 @@ impl Fake {
 impl Effects for Fake {
     fn git(&self, args: &[&str]) -> Option<String> {
         self.counts.borrow_mut().push(args.join(" "));
+        if Some(args[0]) == self.git_failure {
+            return None;
+        }
         match args {
-            ["rev-parse", "HEAD"] => Some(CURRENT.into()),
-            ["rev-parse", _] => Some(TIP.into()),
+            ["merge-base", "--is-ancestor", tip, head]
+                if *tip == self.tip && *head == self.head && tip != head =>
+            {
+                None
+            }
+            ["rev-parse", "HEAD"] => (!self.broken_head).then(|| self.head.into()),
+            ["rev-parse", _] => Some(self.tip.into()),
             ["rev-list", ..] => Some(format!("{TIP}\n{PARENT}\n{CURRENT}")),
             ["fetch", ..] | ["merge-base", ..] | ["merge", ..] => Some(String::new()),
             _ => panic!("unexpected Git call: {args:?}"),
@@ -156,7 +185,7 @@ fn legacy_state_stuck_alarm_retries_only_failed_delivery() {
     let fake = Fake::new(BTreeMap::new());
     fake.incident_results.replace(vec![true, false]);
     fake.alert_results.replace(vec![true, false]);
-    for now in [86_500., 86_501., 86_802., 87_103.] {
+    for now in [86_500., 172_901., 173_202., 173_503.] {
         follow(&cfg, &fake, now).unwrap();
     }
     assert_eq!(*fake.incident_tries.borrow(), 2);
@@ -240,12 +269,17 @@ fn export_requires_exact_head_and_rejects_link_without_replacing_previous_export
     let mut state = State::default();
     state.record(&head, 100.);
     state.save(&cfg.state).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("absent"), cfg.export()).unwrap();
+    assert!(Config::read(&environment(dir.path())).is_ok());
     fs::write(&file, "local edit").unwrap();
     assert_eq!(export::tree(&cfg, &runner).unwrap(), head);
     assert_eq!(
         fs::read_to_string(cfg.export().join("page")).unwrap(),
         "committed"
     );
+    fs::write(cfg.export().join("stale"), "obsolete").unwrap();
+    assert_eq!(export::tree(&cfg, &runner).unwrap(), head);
+    assert!(!cfg.export().join("stale").exists());
     std::os::unix::fs::symlink("page", cfg.tree.join("link")).unwrap();
     commit(&["add", "link"]);
     commit(&["commit", "-m", "link"]);
@@ -282,4 +316,44 @@ fn service_uses_installed_gate_and_preserves_page_inode() {
     assert!(script.contains(r#"PYTHONPATH="$R/src" PLANGRAPH_BUILD_SHA="$S""#));
     assert!(script.contains(r#"dirname "${PLANGRAPH_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/plangraph/live-follow.json}""#));
     assert!(script.contains(r#""$1" live-page publish --page "$T""#));
+}
+
+/// A quiet upstream never starts the alarm clock, and a stuck merge keeps it running.
+#[test]
+fn quiet_main_then_blocked_merge_starts_a_fresh_alarm_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(dir.path());
+    fs::write(&cfg.token_file, "GH_TOKEN=fixture").unwrap();
+    let row =
+        json!({"workflow_runs":[run_row(TIP, "push", "main", "completed", json!("success"))]});
+    let mut fake = Fake::new(BTreeMap::from([(TIP.into(), row)]));
+    fake.tip = CURRENT;
+    follow(&cfg, &fake, 1.).unwrap();
+    fake.tip = TIP;
+    fake.git_failure = Some("merge");
+    assert_eq!(
+        follow(&cfg, &fake, 100_000.).unwrap()["reason"],
+        "ff_failed"
+    );
+    assert_eq!(*fake.incident_tries.borrow(), 0);
+    assert_eq!(
+        follow(&cfg, &fake, 186_401.).unwrap()["reason"],
+        "ff_failed"
+    );
+    assert_eq!(*fake.incident_tries.borrow(), 1);
+    fake.git_failure = Some("fetch");
+    assert_eq!(
+        follow(&cfg, &fake, 186_402.).unwrap()["reason"],
+        "fetch_failed"
+    );
+    assert_eq!(*fake.incident_tries.borrow(), 1);
+    fake.git_failure = None;
+    fake.tip = CURRENT;
+    follow(&cfg, &fake, 186_403.).unwrap();
+    assert!(
+        fs::read_to_string(&cfg.state)
+            .unwrap()
+            .contains("behind_since")
+            == false
+    );
 }

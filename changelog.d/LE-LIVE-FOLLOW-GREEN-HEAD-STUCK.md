@@ -1,1 +1,1 @@
-The installed live-page gate follows the latest verified first-parent commit, including merged queue heads. The render service can be installed with setup and reports when the followed head has been stuck for more than a day.
+Follow verified merge-queue heads, time lag from the first upstream advance, and retry incidents and alert commands without blocking the renderer.

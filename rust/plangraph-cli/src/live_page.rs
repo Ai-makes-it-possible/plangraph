@@ -15,9 +15,14 @@ use serde_json::{json, Value};
 #[cfg(test)]
 use state::green;
 use state::{check, follow, outcome, State};
-use std::{collections::BTreeMap, process::Command, time::SystemTime};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    process::Command,
+    time::{Duration, SystemTime},
+};
 
-const STUCK_ITEM: &str = "plangraph:LE-LIVE-FOLLOW-GREEN-HEAD-STUCK";
+const STUCK_ITEM: &str = "plangraph:PH-UI-STABLE";
 const BRANCH: &str = "main";
 
 /// External effects for one live-page invocation.
@@ -43,29 +48,23 @@ impl Effects for Process<'_> {
 
     /// Fetch one page of runs and suppress all subprocess diagnostics.
     fn runs(&self, sha: &str, token: &str) -> Option<Value> {
-        let endpoint = format!(
-            "repos/{}/actions/runs?head_sha={sha}&per_page=100",
-            self.cfg.repo
-        );
-        let mut cmd = Command::new("gh");
-        cmd.args(["api", &endpoint]).env("GH_TOKEN", token);
-        serde_json::from_str(&output(&mut cmd)?).ok()
+        serde_json::from_str(&output(&mut runs_command(&self.cfg.repo, sha, token))?).ok()
     }
 
     /// Use the existing Keeper incident client, with the SHA as a stable deduplication marker.
     fn incident(&self, message: &str) -> bool {
-        use crate::ci_watch::keeper::{http, SliceKeeper};
-
-        let Ok(mut keeper) = http(self.env) else {
-            return false;
-        };
-        let Ok(Some(item)) = keeper.show(STUCK_ITEM) else {
-            return false;
-        };
-        let delivered = item["incidents"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["text"].as_str() == Some(message)));
-        delivered || keeper.incident(STUCK_ITEM, message).is_ok()
+        let item = self
+            .env
+            .get("PLANGRAPH_ALARM_ITEM")
+            .filter(|key| !key.is_empty())
+            .map_or(STUCK_ITEM, String::as_str);
+        match deliver_incident(self.env, item, message) {
+            Ok(()) => true,
+            Err(reason) => {
+                eprintln!("live-page: {reason}; {message}");
+                false
+            }
+        }
     }
 
     /// Call the configured alert handler with the message as its last argument.
@@ -77,11 +76,53 @@ impl Effects for Process<'_> {
         if invoke_alert(program, args, message) {
             true
         } else {
-            eprintln!("{message}");
+            eprintln!("live-page: alert command failed; {message}");
             false
         }
     }
 }
+
+/// Build the pinned API request without adding credentials to its argument list.
+fn runs_command(repo: &str, sha: &str, token: &str) -> Command {
+    let mut command = Command::new("gh");
+    command
+        .args([
+            "api",
+            &format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"),
+        ])
+        .env_remove("GITHUB_TOKEN")
+        .env("GH_TOKEN", token);
+    command
+}
+
+/// Deliver an incident through the shared client and discard untrusted response text.
+fn deliver_incident(
+    env: &BTreeMap<String, String>,
+    key: &str,
+    message: &str,
+) -> Result<(), String> {
+    use crate::ci_watch::keeper::{http, SliceKeeper};
+    let mut keeper = http(env)?;
+    let item = keeper.show(key)?.ok_or("keeper alarm item was not found")?;
+    let delivered = item["incidents"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["text"].as_str() == Some(message)));
+    if delivered {
+        return Ok(());
+    }
+    if item["state"]
+        .as_str()
+        .is_some_and(|status| matches!(status, "done" | "cancelled"))
+    {
+        return Err("keeper alarm item is closed".into());
+    }
+    keeper
+        .incident(key, message)
+        .map_err(|_| "keeper rejected or could not confirm the incident".into())
+}
+
+/// Deadline inherited from the live-page deployment contract.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Deliver one alert without forwarding handler output.
 fn invoke_alert(program: &str, args: &[String], message: &str) -> bool {
@@ -90,11 +131,17 @@ fn invoke_alert(program: &str, args: &[String], message: &str) -> bool {
 
 /// Return only stdout from a successful command. Child errors may contain credentials.
 fn output(cmd: &mut Command) -> Option<String> {
-    let result = cmd.output().ok()?;
-    if !result.status.success() {
-        return None;
-    }
-    String::from_utf8(result.stdout).ok()
+    bounded_output(cmd, COMMAND_TIMEOUT)
+}
+
+/// Capture output in a private file so inherited child handles cannot keep the parent waiting.
+fn bounded_output(cmd: &mut Command, timeout: Duration) -> Option<String> {
+    let mut text = String::new();
+    pg_worker_core::host_command::output_file(cmd, timeout, |mut file| {
+        file.read_to_string(&mut text).map(|_| ())
+    })
+    .ok()?;
+    Some(text)
 }
 
 /// Check the shape of the Git object ID before passing it to another command.
@@ -168,10 +215,21 @@ pub fn run(args: &[String]) -> i32 {
         };
     }
     let result = if command == "follow" {
-        follow(&cfg, &runner, now).unwrap_or_else(|_| outcome("kept", "error", None))
+        follow(&cfg, &runner, now)
     } else {
-        check(&cfg, &runner, now).unwrap_or_else(|_| json!({"status": "error"}))
+        check(&cfg, &runner, now)
     };
+    let result = result.unwrap_or_else(|error| {
+        eprintln!(
+            "live-page: {command} state operation failed ({:?})",
+            error.kind()
+        );
+        if command == "follow" {
+            outcome("kept", "error", None)
+        } else {
+            json!({"status": "error"})
+        }
+    });
     println!("{result}");
     0
 }
