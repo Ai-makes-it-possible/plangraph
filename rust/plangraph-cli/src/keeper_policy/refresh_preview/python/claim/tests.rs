@@ -1,6 +1,7 @@
 //! Exercise the native callbacks with the real Git adapter and Keeper store.
 #[path = "../../../../../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+mod merge;
 mod note;
 mod paths;
 
@@ -97,7 +98,7 @@ fn keeper_allows_spec_only_claims_and_surfaces_the_landing_sha() {
         .method("exec", &[&py.text(BRIDGE).unwrap(), &namespace])
         .unwrap();
     assert_projected_hints(&py, &namespace, &spec, &code);
-    assert_single_pinned_merge_lookup(&py, &namespace, repo);
+    merge::exercise(&py, &namespace, repo);
     if std::env::var_os(DB).is_some() {
         builtins
             .method("exec", &[&py.text(STORE).unwrap(), &namespace])
@@ -172,72 +173,6 @@ fn assert_projected_hints(py: &Python, namespace: &Object<'_>, spec: &str, code:
         by_repo[spec]["paths"],
         json!(["docs-map.d/claim.map", "docs/specs/claim.md"])
     );
-}
-
-/// Compare the direct and indexed witnesses and count the display's exact merge lookup.
-fn assert_single_pinned_merge_lookup(py: &Python, namespace: &Object<'_>, repo: &Path) {
-    let get = |key| {
-        namespace
-            .method("__getitem__", &[&py.text(key).unwrap()])
-            .unwrap()
-    };
-    let sources = get("context_sources");
-    let merge = sources.attr("_merge_of").unwrap();
-    let mocks = py.module("unittest.mock").unwrap();
-    let recorded = mocks
-        .attr("Mock")
-        .unwrap()
-        .call(&[], &[("wraps", &merge)])
-        .unwrap();
-    let patch = mocks
-        .attr("patch")
-        .unwrap()
-        .method(
-            "object",
-            &[&sources, &py.text("_merge_of").unwrap(), &recorded],
-        )
-        .unwrap();
-    let no = py.module("builtins").unwrap().attr("False").unwrap();
-    let context = get("context");
-    let head = git(repo, &["rev-parse", "main"]);
-    py.with(&patch, |_| {
-        for (id, name, field) in [
-            ("SPEC", "spec", "trailer_only"),
-            ("MIXED", "mixed", "commits"),
-            ("CODE", "code", "commits"),
-            ("EARLIER", "earlier", "commits"),
-        ] {
-            let key = py.text(&format!("demo:{id}"))?;
-            let project = py.text("demo")?;
-            let item =
-                py.json(&json!({"key":format!("demo:{id}"), "project":"demo", "state":"open"}))?;
-            recorded.method("reset_mock", &[])?;
-            let direct: Value = context.method("_work", &[&item, &no])?.decode_json()?;
-            let indexed: Value = context
-                .method(
-                    "_indexed_delivery",
-                    &[&get("indexes"), &key, &project, &get("book")],
-                )?
-                .decode_json()?;
-            let expected = py.decode(&get(name))?;
-            for work in [&direct, &indexed] {
-                let witness = if field == "commits" {
-                    &work[field][0]
-                } else {
-                    &work[field]
-                };
-                assert_eq!(witness["sha"], expected);
-                assert_eq!(witness["subject"], "land work");
-            }
-            assert_eq!(direct[field], indexed[field]);
-            recorded.method("assert_called_once", &[])?;
-            let args = recorded.attr("call_args")?.attr("args")?;
-            assert_eq!(py.decode(&args.tuple_at(2)?)?, head);
-            assert_eq!(py.decode(&args.tuple_at(3)?)?, expected);
-        }
-        Ok(())
-    })
-    .unwrap();
 }
 
 const BRIDGE: &str = r#"

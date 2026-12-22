@@ -258,13 +258,17 @@ unsafe extern "C" fn go(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         snapshot.method("__enter__", &[])?;
         let finish = || exit.call(&[&none, &none, &none], &[]).map(|_| ());
         let prepared = (|| {
-            if let Some(proof) = named_pr(py, &store, &item, &home, &decision, &now)? {
+            let Some(proof) = named_pr(py, &store, &item, &home, &decision, &now)? else {
+                return Ok(None);
+            };
+            if proof.truth()? {
                 view.set("_named_merge_proof", &py.select_page(&proof)?)?;
             }
-            call(&view)
+            call(&view).map(Some)
         })();
         match prepared {
-            Ok(proof) => proof.call_preserving_error(&[], finish),
+            Ok(Some(proof)) => proof.call_preserving_error(&[], finish),
+            Ok(None) => py.preserve_error(finish),
             Err(error) => {
                 finish()?;
                 Err(error)
@@ -274,6 +278,7 @@ unsafe extern "C" fn go(original: Raw, args: Raw, kwargs: Raw) -> Raw {
 }
 
 /// Bind the exact reviewed head and matching merged PR using Keeper's existing resolver.
+/// A missing proof is Python None. A pending Python exception is Rust None.
 fn named_pr<'py>(
     py: &'py Python,
     store: &Object<'py>,
@@ -282,33 +287,33 @@ fn named_pr<'py>(
     decision: &Object<'py>,
     now: &Object<'py>,
 ) -> Result<Option<Object<'py>>> {
+    let none = || py.module("builtins")?.attr("None").map(Some);
     let adapter = store.method("_ctx", &[item, now])?.attr("decisions")?;
     if !adapter.truth()? {
-        return Ok(None);
+        return none();
     }
     let Some(text) = adapter
         .attr("text")?
         .call_preserving_error(&[decision], || Ok(()))?
     else {
         py.clear_exception();
-        return Ok(None);
+        return none();
     };
     let proofs = py.module("plangraph.keeper.store_waiver")?;
     let statement = proofs.method("_go_statement", &[&text])?;
     let binding = proofs.method("_go_binding", &[&statement, home])?;
     let pr = binding.tuple_at(0)?;
     if !pr.truth()? {
-        return Ok(None);
+        return none();
     }
     let Some(matched) = store
         .attr("_merged_pr_bound_head")?
         .call_preserving_error(&[item, &statement], || Ok(()))?
     else {
-        py.clear_exception();
         return Ok(None);
     };
     if !matched.truth()? {
-        return Ok(None);
+        return none();
     }
     let proof = py.dict()?;
     proof.method("__setitem__", &[&py.text("head")?, &binding.tuple_at(1)?])?;

@@ -134,8 +134,8 @@ fn annotate_merge<'py>(
         let status = sources
             .method("_git", &[git, repo, &args])?
             .tuple_at(0)?
-            .decode_json::<i32>()?;
-        if status != 1 {
+            .decode_json::<Option<i32>>()?;
+        if status != Some(1) {
             return Ok(());
         }
     }

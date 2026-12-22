@@ -122,9 +122,6 @@ pub(in super::super) fn exercise_manual<'py>(
             )
             .unwrap();
         for apply in [false, true] {
-            fresh
-                .set("side_effect", &py.json(&json!([row, row])).unwrap())
-                .unwrap();
             let body = py
                 .json(&json!({
                     "key":key,"decision_id":decision,
@@ -132,6 +129,12 @@ pub(in super::super) fn exercise_manual<'py>(
                     "waive_seats":if waiver {Some("D-6000")} else {None}
                 }))
                 .unwrap();
+            let fresh_rows = py.json(&json!([row, row])).unwrap();
+            if decision == "D-6003" {
+                fresh.set("side_effect", &fresh_rows).unwrap();
+                assert_resolver_refusal(py, handler, &body, &router);
+            }
+            fresh.set("side_effect", &fresh_rows).unwrap();
             let reply = handler
                 .attr("_write")
                 .unwrap()
@@ -174,6 +177,45 @@ pub(in super::super) fn exercise_manual<'py>(
             .unwrap(),
         before + 4
     );
+}
+
+/// Preserve the original Keeper refusal from the independently bound PR resolver.
+fn assert_resolver_refusal<'py>(
+    py: &'py Python,
+    handler: &Object<'py>,
+    body: &Object<'py>,
+    router: &Object<'py>,
+) {
+    py.module("unittest.mock")
+        .and_then(|mocks| {
+            let source = py.module("plangraph.keeper.context_sources")?;
+            let refusal = py.module("plangraph.keeper.errors")?.method(
+                "Refused",
+                &[
+                    &py.text("evidence_unverified")?,
+                    &py.text("fixture_pr_refusal")?,
+                ],
+            )?;
+            let resolver = mocks
+                .attr("Mock")?
+                .call(&[], &[("side_effect", &refusal)])?;
+            let patch = mocks
+                .attr("patch")?
+                .method("object", &[&source, &py.text("pr_merge_of")?, &resolver])?;
+            py.with(&patch, |_| {
+                let reply = handler
+                    .attr("_write")?
+                    .call_preserving_error(&[&py.text("close_merged")?, body, router], || Ok(()))?;
+                assert!(reply.is_none());
+                assert_eq!(
+                    py.exception_summary()?,
+                    "evidence_unverified: fixture_pr_refusal"
+                );
+                resolver.method("assert_called_once", &[])?;
+                Ok(())
+            })
+        })
+        .unwrap();
 }
 
 /// Read an exact object ID in the temporary Git fixture.
