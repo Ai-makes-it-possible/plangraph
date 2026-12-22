@@ -1,20 +1,22 @@
 //! The owner's one-host grant for live feeder launches (docs/site-config.md#feeder-live-grant).
-use super::{canonical_host, sources, Env, Policy};
+use super::{sources, Env};
 use crate::site::config::SiteConfig;
-use pg_worker_core::host_launch::feeder_off;
+use pg_worker_core::{host_launch::feeder_off, hosts::HostRegistry};
 use std::path::Path;
 
 /// The site setting as it applies to this host, without the kill switch.
 pub(crate) struct Grant {
     pub(crate) decision: String,
     host: String,
-    registry: Policy,
+    registry: HostRegistry,
 }
 
 impl Grant {
-    /// Whether a host name is the granted host or one of its registry aliases.
+    /// Whether a host name is the granted host's id or one of its registry aliases.
     pub(crate) fn covers(&self, name: &str) -> bool {
-        canonical_host(name, &self.registry) == self.host
+        self.registry
+            .resolve(name)
+            .is_some_and(|entry| entry.id == self.host)
     }
 }
 
@@ -27,18 +29,16 @@ pub(crate) fn grant(home: &Path, env: &Env) -> Result<Grant, &'static str> {
         return Err("no_setting");
     };
     // Identity comes from the host registry alone, so no feeder policy alias can grant it.
-    let mut registry = Policy::default();
-    let local = sources::registry_policy(home, &mut registry)
-        .ok()
-        .flatten()
-        .ok_or("not_named_host")?;
+    let registry =
+        HostRegistry::load(&sources::registry_path(home)).map_err(|_| "not_named_host")?;
+    let host = registry.resolve(&host).ok_or("not_named_host")?.id.clone();
     let grant = Grant {
-        host: canonical_host(&host, &registry),
+        host,
         decision,
         registry,
     };
-    let named =
-        grant.covers(&local) && sources::host_override(env).is_none_or(|name| grant.covers(name));
+    let named = grant.covers(&grant.registry.self_host)
+        && sources::host_override(env).is_none_or(|name| grant.covers(name));
     named.then_some(grant).ok_or("not_named_host")
 }
 

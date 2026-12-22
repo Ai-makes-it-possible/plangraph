@@ -2,6 +2,7 @@ use super::adapters::{output, spawner_listing, Env, Keeper, Transport};
 use super::deadline::{check_source, source_deadline};
 use super::lanes;
 use super::*;
+use crate::site::config::{expand, SiteConfig};
 use pg_worker_core::work_disks;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -17,8 +18,16 @@ pub(super) fn host_override(env: &Env) -> Option<&str> {
         .filter(|host| !host.trim().is_empty())
 }
 
+/// The host registry the site file names; the default one when that file cannot be read.
+pub(super) fn registry_path(home: &Path) -> PathBuf {
+    let paths = SiteConfig::load(home)
+        .map(|site| site.paths)
+        .unwrap_or_default();
+    expand(home, &paths.hosts)
+}
+
 pub(super) fn registry_policy(home: &Path, p: &mut Policy) -> Result<Option<String>, String> {
-    let path = home.join(".config/plangraph/hosts.json");
+    let path = registry_path(home);
     let r = match read_json(&path) {
         Ok(r) => r,
         Err(_) if !path.exists() => return Ok(None),
@@ -50,7 +59,7 @@ pub(super) fn registry_policy(home: &Path, p: &mut Policy) -> Result<Option<Stri
 
 /// Explicit registry roles exclude a host before any Keeper or capacity reads.
 pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Result<bool, String> {
-    let path = home.join(".config/plangraph/hosts.json");
+    let path = registry_path(home);
     if !path.exists() {
         return Ok(false);
     }

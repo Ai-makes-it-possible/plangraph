@@ -58,7 +58,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         rows.iter().any(|row| {
             !grant
                 .as_ref()
-                .is_some_and(|grant| row["host"].as_str().is_none_or(|host| grant.covers(host)))
+                .is_some_and(|grant| row["host"].as_str().is_some_and(|host| grant.covers(host)))
         })
     });
     let mut signals = Vec::new();

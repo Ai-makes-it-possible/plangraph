@@ -85,7 +85,7 @@ fn feeder_shadow_exports_failed_ticks_and_missing_host_coverage() {
 fn a_live_writer_is_accepted_only_on_the_named_host_with_the_setting() {
     let grant =
         |host: &str| format!("[feeder]\nlive_host = \"{host}\"\nlive_decision = \"D-1234\"");
-    let alarmed = |site: Option<String>, writer_host: &str| {
+    let alarmed = |site: Option<String>, writer_host: Value| {
         let home = tempfile::tempdir().unwrap();
         let state = home.path().join(".local/state/plangraph");
         let run_dir = state.join("runs/run-fixture");
@@ -114,15 +114,17 @@ fn a_live_writer_is_accepted_only_on_the_named_host_with_the_setting() {
         oversight(home.path(), &["inbox", "--json"])
             .contains("live feeder placement during the dry-only hold")
     };
-    assert!(!alarmed(Some(grant("code")), "code"));
-    assert!(!alarmed(Some(grant("devbox")), "devbox"));
-    assert!(alarmed(None, "code"));
-    assert!(alarmed(Some(grant("compact")), "code"));
-    assert!(alarmed(Some(grant("code")), "compact"));
+    assert!(!alarmed(Some(grant("code")), json!("code")));
+    assert!(!alarmed(Some(grant("devbox")), json!("devbox")));
+    assert!(alarmed(None, json!("code")));
+    assert!(alarmed(Some(grant("compact")), json!("code")));
+    assert!(alarmed(Some(grant("code")), json!("compact")));
     assert!(alarmed(
         Some("[feeder]\nlive_host = \"code\"".into()),
-        "code"
+        json!("code")
     ));
+    assert!(alarmed(Some(grant("code")), Value::Null));
+    assert!(alarmed(Some(grant("code")), json!(7)));
 }
 
 /// A healthy pass clears the old alert and an older active writer starts a new urgent episode.

@@ -104,6 +104,19 @@ fn scheduled_shadow_has_a_documented_live_cutover() {
     assert!(guide.contains("production_dry_only"));
     assert!(guide.contains("Supervised start on one host, under its decision:"));
     assert!(guide.contains("live_decision = \"D-NNNN\""));
+    // The hold stays until the lift, the GO, the release and the readback are verified.
+    let steps = guide.split("Supervised start on one host").nth(1).unwrap();
+    let at = |text: &str| steps.find(text).unwrap_or_else(|| panic!("{text}"));
+    let removal = at("remove `~/.config/plangraph/feeder.off`");
+    for check in [
+        "D-7220",
+        "scoped GO",
+        "installed release",
+        "--readback --live-facts",
+        "[\"switch_present\"]",
+    ] {
+        assert!(at(check) < removal, "{check}");
+    }
     assert!(!guide.contains("ExecStart=%h/.local/bin/plangraph feed --once --live-facts"));
 }
 

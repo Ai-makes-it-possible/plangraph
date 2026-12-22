@@ -509,16 +509,17 @@ launching invocations with `production_dry_only` before it records a tick,
 except under the owner's [one-host grant](../../docs/site-config.md#feeder-live-grant).
 
 Supervised start on one host, under its decision:
+(`feeder.off` stays until step 4)
 
-1. In `~/.config/plangraph/site.toml`, add `[feeder]` with `live_host = "ID"` (this
-   host's id in `hosts.json`) and `live_decision = "D-NNNN"`.
-2. Remove `~/.config/plangraph/feeder.off`.
-3. In the checkout, run `plangraph feed --once --live-facts`; its row carries `live_decision`.
+1. Verify the operator's D-7220 freeze lift and a scoped GO naming this host, release and step.
+2. Verify the installed release is that one and reflects the lift.
+3. In `~/.config/plangraph/site.toml` add `[feeder]` `live_host = "ID"` (this host's registry id)
+   and `live_decision = "D-NNNN"`. In the checkout, `plangraph feed --once --readback --live-facts`
+   must be healthy, and without `--readback` it must refuse with only `["switch_present"]`.
+4. Under that GO, remove `~/.config/plangraph/feeder.off` and run `plangraph feed --once --live-facts`.
 
-Way back:
-
-1. Create `~/.config/plangraph/feeder.off`; later launching ticks refuse.
-2. When its writers ended, remove `[feeder]`; older releases refuse a site file with it.
+Way back: create `~/.config/plangraph/feeder.off`. When its writers ended, remove `[feeder]`;
+older releases refuse a site file with it.
 
 While `feeder.off` is present, host sync installs the dry-run feeder files and
 keeps the timer stopped and disabled. The release receipt and deployment scan

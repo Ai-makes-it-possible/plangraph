@@ -3,10 +3,11 @@
 The public `plangraph feed --once` command requires dry-run or readback mode,
 except on the host of the [live grant](site-config.md#feeder-live-grant). There
 each live tick record carries the decision id as `live_decision`; elsewhere the
-refusal lists `failed_conditions`, and the `feeder.shadow` check reports live
-feeder writers. With `--record-shadow` a dry tick publishes an atomic 30-minute
-observation, including a reason code for a failed evaluation. Readback makes no
-Keeper writes and publishes no scheduled observation.
+refusal lists `failed_conditions`. The `feeder.shadow` check reports every live
+feeder writer whose run record does not name the granted host. With
+`--record-shadow` a dry tick publishes an atomic 30-minute observation,
+including a reason code for a failed evaluation. Readback makes no Keeper writes
+and publishes no scheduled observation.
 
 ## Placement report
 

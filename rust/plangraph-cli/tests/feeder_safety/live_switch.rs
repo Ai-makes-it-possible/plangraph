@@ -8,10 +8,26 @@ const SITE: &str = ".config/plangraph/site.toml";
 const GRANT: &str = "[feeder]\nlive_host = \"fixture-writer\"\nlive_decision = \"D-1234\"\n";
 const QUEUED: &str = r#"{"status":"queued","run_id":"run-next"}"#;
 
+/// A valid registry of the two fixture hosts, plus aliases for one of them.
+fn registry(me: &str, aliased: &str, aliases: &[&str]) -> String {
+    let hosts: Vec<_> = ["fixture-writer", "fixture-second"]
+        .iter()
+        .map(|id| {
+            json!({"id":id,"aliases":if *id == aliased { aliases } else { &[] },
+                "transport":"local","os":"linux","state_dir":"/fixture/state",
+                "caps":{"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,
+                    "mem_floor_mb":1},
+                "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,
+                "roles":["implement"],"repos":{}})
+        })
+        .collect();
+    json!({"version":1,"self":me,"hosts":hosts}).to_string()
+}
+
 /// A host whose registry entry names itself and which holds the given site file.
 fn host(name: &'static str, site: &str) -> Feeder {
     let feeder = Feeder::new(name);
-    feeder.write(HOSTS, json!({"self":name,"hosts":[]}).to_string());
+    feeder.write(HOSTS, registry(name, name, &[]));
     feeder.write(SITE, site);
     feeder
 }
@@ -56,10 +72,40 @@ fn a_registry_alias_names_the_host() {
     let feeder = host("fixture-writer", &GRANT.replace("-writer\"", "-alias\""));
     feeder.write(
         HOSTS,
-        r#"{"self":"fixture-writer","hosts":[{"id":"fixture-writer","aliases":["fixture-alias"]}]}"#,
+        registry("fixture-writer", "fixture-writer", &["fixture-alias"]),
     );
     let (_, row) = tick(&feeder, &[]);
     assert_eq!(row["decision"], "pending", "{row}");
+}
+
+#[test]
+fn a_dotted_alias_of_another_host_does_not_name_this_one() {
+    let feeder = host("fixture-writer", &GRANT.replace("-writer\"", "-writer.\""));
+    feeder.write(
+        HOSTS,
+        registry("fixture-writer", "fixture-second", &["fixture-writer."]),
+    );
+    assert_held(&feeder, &["not_named_host"], "dotted alias");
+}
+
+#[test]
+fn the_registry_is_the_one_the_site_file_names() {
+    let site = format!("{GRANT}[paths]\nhosts = \"~/fleet.json\"\n");
+    let feeder = host("fixture-writer", &site);
+    fs::remove_file(feeder.at(HOSTS)).unwrap();
+    feeder.write(
+        "fleet.json",
+        registry("fixture-writer", "fixture-writer", &[]),
+    );
+    let (_, row) = tick(&feeder, &[]);
+    assert_eq!(row["decision"], "pending", "{row}");
+
+    let feeder = host("fixture-writer", &site);
+    feeder.write(
+        "fleet.json",
+        registry("fixture-second", "fixture-second", &[]),
+    );
+    assert_held(&feeder, &["not_named_host"], "stale default registry");
 }
 
 #[test]
@@ -74,14 +120,14 @@ fn a_second_host_with_the_same_site_file_does_not_launch() {
 #[test]
 fn identity_comes_from_the_host_registry() {
     let feeder = host("fixture-writer", GRANT);
-    feeder.write(HOSTS, r#"{"self":"fixture-second","hosts":[]}"#);
+    feeder.write(HOSTS, registry("fixture-second", "fixture-second", &[]));
     assert_held(&feeder, &["not_named_host"], "environment names the host");
     fs::remove_file(feeder.at(HOSTS)).unwrap();
     assert_held(&feeder, &["not_named_host"], "no registry");
     feeder.write(HOSTS, "invalid JSON");
     assert_held(&feeder, &["not_named_host"], "unreadable registry");
     let feeder = host("fixture-second", GRANT);
-    feeder.write(HOSTS, r#"{"self":"fixture-writer","hosts":[]}"#);
+    feeder.write(HOSTS, registry("fixture-writer", "fixture-writer", &[]));
     assert_held(&feeder, &["not_named_host"], "environment names another");
 }
 

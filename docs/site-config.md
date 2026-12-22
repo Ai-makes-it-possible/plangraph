@@ -76,13 +76,15 @@ allow = ["uv", "uvx", "gitleaks", "shellcheck", "protoc"]   # third-party tools 
 
 `plangraph feed --once` without `--dry-run` launches writers only when `[feeder]`
 names this host and a decision, and `~/.config/plangraph/feeder.off` is absent.
-This host is the `self` entry of `hosts.json`; a `PLANGRAPH_HOST_NAME` override must
-name it too. `live_host` is one name (letters, digits, `.`, `_`, `-`) and
+This host is the `self` entry of the host registry at `paths.hosts`, which the feeder
+reads for its identity and roles; a `PLANGRAPH_HOST_NAME` override must name it too.
+Names resolve by the registry's ids and aliases, and an invalid registry counts as
+`not_named_host`. `live_host` is one name (letters, digits, `.`, `_`, `-`) and
 `live_decision` is `D-` with four digits. Anything else keeps the refusal
 `production_dry_only`, with `failed_conditions` listing `no_setting`,
 `not_named_host` or `switch_present`. A tick that passes records `live_decision`
 in its row. Dry ticks do not read the grant. The `feeder.shadow` oversight check
-accepts live feeder writers only on the named host.
+accepts a live feeder writer only when its run record names that host.
 
 ## Commands that read it
 
