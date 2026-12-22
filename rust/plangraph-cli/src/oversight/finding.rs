@@ -36,6 +36,8 @@ pub(super) struct Signal {
     pub severity: Severity,
     pub summary: String,
     pub evidence: serde_json::Value,
+    /// Push an urgent line again although the finding is already open.
+    pub remind: bool,
 }
 
 impl Signal {
@@ -47,6 +49,7 @@ impl Signal {
             severity,
             summary: one_line(summary, 200),
             evidence: serde_json::json!({}),
+            remind: false,
         }
     }
 }
@@ -145,6 +148,12 @@ impl Finding {
             revision: 1,
             probe: None,
         }
+    }
+
+    /// Whether this pass sends an urgent line: new urgency, a reopening, or a due reminder.
+    pub(super) fn pushes(&self, previous: Severity, reopened: bool, remind: bool) -> bool {
+        let again = reopened || previous != Severity::Urgent || remind && self.ack.is_none();
+        self.severity == Severity::Urgent && again
     }
 
     pub(super) fn is_open(&self) -> bool {

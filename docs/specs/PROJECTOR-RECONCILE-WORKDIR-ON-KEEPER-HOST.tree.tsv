@@ -1,13 +1,6 @@
-path	disposition	budget	entry_points	label
-deploy/manifest.toml	write	8	projector reconcile directory and parked reason	changed
-rust/plangraph-cli/src/deploy_manifest/mod.rs	write	6	UnitEntry directory input	changed
-rust/plangraph-cli/src/deploy_manifest/validate.rs	write	22	directory input validation	changed
-rust/plangraph-cli/src/host_sync_release/unit_preconditions.rs	write	32	resolve directory and classify parked reason	changed
-rust/plangraph-cli/src/host_sync_release/unit_plan.rs	write	65	prepare_with_receipt plans skip and disarm	changed
-rust/plangraph-cli/src/host_sync_release/units.rs	write	55	install and verify disarm and service failure cleanup	changed
-rust/plangraph-cli/src/host_sync_release/rollout_preview.rs	write	18	preview_units renders the skip and systemd actions	changed
-rust/plangraph-cli/tests/host_sync_rollout/unit_regressions.rs	write	145	E1 projector_reconcile_reports_missing_workdir [new]; E2 projector_reconcile_disarms_an_installed_timer [new]	changed
-rust/plangraph-cli/tests/host_sync_rollout/manifest_units.rs	write	18	fixture systemd observations and named failure cleanup	changed
-deploy/systemd/README.md	write	28	family disposition and operator verification	changed
-docs/projector.md	write	10	nightly scheduling disposition	changed
-changelog.d/PROJECTOR-RECONCILE-WORKDIR-ON-KEEPER-HOST.md	write	3	release note	new
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/deploy_manifest/retired.rs	write	25	E1	new
+deploy/manifest.toml	write	8	E1	changed
+deploy/systemd/plangraph-projector-reconcile.service	write	delete	E1	changed
+deploy/systemd/plangraph-projector-reconcile.timer	write	delete	E1	changed
+docs/projector.md	write	8	E1	changed

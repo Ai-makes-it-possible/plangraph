@@ -464,6 +464,16 @@ for current-item, pinned-ref and review checks and writes. It reuses the merge
 proof and cited Git parts for that pinned item. The watched
 `reconcile-merged --dry-run` computes the report outside the writer lock and
 takes the lock briefly to record the alert observation.
+
+`pg-merge-close` and `pg-reconcile-merged` treat a running merge-index refresh
+or a timed-out Keeper request as a skipped pass, not a failed unit. A running
+refresh is retried once after 30 seconds (`PG_MERGE_CLOSE_BUSY_WAIT_SECS`); a
+timed-out request has already waited its limit and is not retried. The pass
+then exits 0 with a `skip:` line and counts in `skipped-passes` in the unit's
+state directory. The third skip in a row exits 1; a completed pass starts the
+count over. Every other error fails at once. A first scoped pass without a
+cursor state file bootstraps from Keeper evidence, in a dry run too.
+
 Native Keeper `request_timing` records include signed `rss_delta_kib` when both
 process RSS samples are available. Concurrent requests and background refreshes
 can affect this process-wide number.

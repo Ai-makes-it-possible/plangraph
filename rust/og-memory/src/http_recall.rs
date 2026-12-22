@@ -59,7 +59,25 @@ pub(super) fn rows(response: &Value) -> Result<(&str, &[Value]), Error> {
     Ok((commit, rows))
 }
 
+/// Name a failed request by status or error kind, never by URL, path or payload.
+pub(super) fn cause(error: &ureq::Error) -> String {
+    match error {
+        ureq::Error::StatusCode(code) => format!("http={code}"),
+        ureq::Error::Timeout(_) => "timeout".into(),
+        ureq::Error::ConnectionFailed => "connection failed".into(),
+        ureq::Error::HostNotFound => "host not found".into(),
+        ureq::Error::Io(error) => format!("io={:?}", error.kind()),
+        ureq::Error::BodyExceedsLimit(_) => "answer over the size limit".into(),
+        ureq::Error::Json(_) => "answer is not the expected JSON".into(),
+        _ => "request failed".into(),
+    }
+}
+
 impl Transport for Http {
+    /// The status or error kind behind the latest failed request.
+    fn failure_detail(&self) -> Option<String> {
+        self.failure.borrow().clone()
+    }
     fn preflight_write(&self, fact: &Envelope) -> Result<(), Error> {
         self.writer
             .as_ref()

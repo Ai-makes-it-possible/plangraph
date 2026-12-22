@@ -136,7 +136,7 @@ fn oversight_unit_faults_reach_routing_and_attended_session() {
         ),
     ] {
         probe.commands.insert(
-            format!("systemctl --user show plangraph-oversight-check.{suffix} --property=Result,ExecMainStatus,ActiveState,LastTriggerUSec,UnitFileState,LoadState"),
+            format!("systemctl --user show pg-oversight.{suffix} --property=Result,ExecMainStatus,ActiveState,LastTriggerUSec,UnitFileState,LoadState"),
             (0, properties.into()),
         );
     }
@@ -174,12 +174,10 @@ fn oversight_unit_faults_reach_routing_and_attended_session() {
             .map(|(_, line)| line.as_str())
             .collect();
         assert_eq!(lines.len(), 2);
+        assert!(lines.iter().any(|line| line.contains("pg-oversight.timer")));
         assert!(lines
             .iter()
-            .any(|line| line.contains("plangraph-oversight-check.timer")));
-        assert!(lines
-            .iter()
-            .any(|line| line.contains("plangraph-oversight-check.service")));
+            .any(|line| line.contains("pg-oversight.service")));
     }
     assert!(run(10_360).urgent.is_empty());
 }

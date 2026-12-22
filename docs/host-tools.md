@@ -539,13 +539,17 @@ The versioned `pg-worker-liveness` service and timer use a coordinator
 both updated binaries on the service PATH. The liveness command delivers
 through the host-link watchdog outbox and retries pending events. Events
 with a permanent payload refusal move to `watchdog/rejected`. Use one
-coordinator timer for the fleet to avoid redundant SSH monitors.
+coordinator timer for the fleet to avoid redundant SSH monitors. A failed pass
+names each undelivered alert with the exit code and last error line of
+`plangraph host-link-deliver`.
 
 ### Oversight handoff
 
 The keeper host's oversight timer runs the regular checks every minute.
 See the [oversight inbox guide](operations/oversight-inbox.md) for the
 check schedule, fleet collection, acknowledgements and failed-unit baseline.
+The same guide describes `units.service-failed` (one line per failed manifest
+unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,

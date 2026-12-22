@@ -1,0 +1,6 @@
+path	disposition	budget	entry points	new or changed
+rust/plangraph-cli/src/merge_close/busy.rs	write	80	E1 E2	new
+rust/plangraph-cli/src/merge_close/daemon.rs	write	30	E1	changed
+rust/plangraph-cli/src/merge_close.rs	write	20	E2	changed
+rust/plangraph-cli/tests/merge_close_busy.rs	write	90	E1 E2	new
+docs/keeper-operations.md	write	10	E1 E2	changed

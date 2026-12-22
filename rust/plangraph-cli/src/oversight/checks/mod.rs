@@ -43,6 +43,7 @@ mod sessions_tests;
 pub(super) mod units;
 #[cfg(test)]
 mod units_tests;
+mod waiting;
 pub(super) use alpha::ID as ALPHA_ID;
 
 pub(super) const CHECK_IDS: &[&str] = &[
@@ -56,6 +57,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "timer.late",
     "timer.noisy",
     "units.failed",
+    units::service_failed::ID,
     "disk.free",
     "disk.growth",
     "session.silent",
@@ -84,6 +86,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     ci_variables::ID,
     alpha::ID,
     retirement::ID,
+    waiting::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -126,6 +129,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
+        waiting::ID => waiting::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {
             feeder::evaluate(ctx)
@@ -144,6 +148,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         | operational::CI_PRESSURE
         | operational::CLOSE_AGE => operational::evaluate(ctx),
         "oversight.unit" => units::oversight_health(ctx),
+        units::service_failed::ID => units::service_failed::evaluate(ctx),
         "oversight.stale" => Ok(stale(ctx.heartbeat_age)),
         id => Err(format!("{id} has no evaluator")),
     }

@@ -211,7 +211,7 @@ fn deliver(state: &Path, out: &mut dyn Write) -> Result<(), String> {
         .collect();
     paths.sort();
     let rejected = state.join("watchdog/rejected");
-    let mut failed = false;
+    let mut failed = Vec::new();
     for path in paths {
         let name = path.file_name().expect("outbox entry has a name");
         if !path.exists() {
@@ -223,6 +223,7 @@ fn deliver(state: &Path, out: &mut dyn Write) -> Result<(), String> {
                 .arg(&path),
             Duration::from_secs(12),
         );
+        let cause = delivery_cause(&result);
         let (reason, permanent, action) = match result.ok().and_then(|reply| reply.status.code()) {
             Some(0) => (
                 "could not acknowledge delivered worker alert locally",
@@ -244,7 +245,7 @@ fn deliver(state: &Path, out: &mut dyn Write) -> Result<(), String> {
             Err(error) if error.kind() == io::ErrorKind::NotFound && !path.exists() => continue,
             Ok(()) if !permanent => continue,
             action => {
-                failed = true;
+                failed.push(format!("{} {reason} ({cause})", name.to_string_lossy()));
                 writeln!(
                     out,
                     "{}",
@@ -255,11 +256,32 @@ fn deliver(state: &Path, out: &mut dyn Write) -> Result<(), String> {
             }
         }
     }
-    if failed {
-        Err("one or more worker alerts failed delivery".into())
-    } else {
+    if failed.is_empty() {
         Ok(())
+    } else {
+        Err(format!(
+            "one or more worker alerts failed delivery: {}",
+            failed.join("; ")
+        ))
     }
+}
+
+/// How the delivery command ended: its exit code and last error line.
+fn delivery_cause(result: &io::Result<std::process::Output>) -> String {
+    let reply = match result {
+        Ok(reply) => reply,
+        Err(error) => return format!("host-link-deliver did not run: {error}"),
+    };
+    let exit = reply
+        .status
+        .code()
+        .map_or_else(|| "signal".into(), |code| code.to_string());
+    let stderr = String::from_utf8_lossy(&reply.stderr);
+    let line = stderr.lines().rev().find(|line| !line.trim().is_empty());
+    format!(
+        "host-link-deliver exit {exit}: {}",
+        pg_worker_core::redact::redact(line.unwrap_or("no message"))
+    )
 }
 
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {

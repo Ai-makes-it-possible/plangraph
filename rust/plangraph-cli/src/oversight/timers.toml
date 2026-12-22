@@ -124,18 +124,8 @@ period = 1800
 checks = ["timer.failed", "timer.late"]
 
 [[timer]]
-unit = "plangraph-oversight-check.timer"
-period = 1800
-checks = ["timer.failed", "timer.late"]
-
-[[timer]]
 unit = "plangraph-prod-checkout.timer"
 period = 300
-checks = ["timer.failed", "timer.late"]
-
-[[timer]]
-unit = "plangraph-projector-reconcile.timer"
-period = 86400
 checks = ["timer.failed", "timer.late"]
 
 [[timer]]

@@ -3,23 +3,19 @@ use super::{apply, Entry, Mode};
 use crate::deploy_manifest::{Manifest, Scope};
 use std::{path::Path, process::Command};
 
-pub(super) const COMPONENT: &str = "plangraph-oversight-check";
-const SOURCES: [(&str, &str); 3] = [
+pub(super) const COMPONENT: &str = "pg-oversight";
+const SOURCES: [(&str, &str); 2] = [
     (
         "pg-oversight.service",
         include_str!("../../../deploy/systemd/pg-oversight.service"),
     ),
     (
-        "plangraph-oversight-check.service",
-        include_str!("../../../deploy/systemd/plangraph-oversight-check.service"),
-    ),
-    (
-        "plangraph-oversight-check.timer",
-        include_str!("../../../deploy/systemd/plangraph-oversight-check.timer"),
+        "pg-oversight.timer",
+        include_str!("../../../deploy/systemd/pg-oversight.timer"),
     ),
 ];
 
-/// Install or inspect the Keeper timer, its service, and the host oversight dependency.
+/// Install or inspect the minutely host oversight timer and its service.
 pub(super) fn run(home: &Path, mode: Mode) -> (i32, Vec<String>) {
     let mut rows = Vec::new();
     match configure(home, mode, &mut rows) {
@@ -34,7 +30,7 @@ pub(super) fn run(home: &Path, mode: Mode) -> (i32, Vec<String>) {
     }
 }
 
-/// Stage the units before asking systemd to load them and enable the Keeper timer.
+/// Stage the units before asking systemd to load them and enable the timer.
 fn configure(home: &Path, mode: Mode, rows: &mut Vec<String>) -> Result<(), String> {
     let manifest = Manifest::parse(include_str!("../../../deploy/manifest.toml"))?;
     let family = manifest
@@ -42,13 +38,7 @@ fn configure(home: &Path, mode: Mode, rows: &mut Vec<String>) -> Result<(), Stri
         .iter()
         .find(|unit| unit.name == COMPONENT && unit.scope == Scope::User)
         .ok_or("user unit family missing from deployment manifest")?;
-    let oversight_service = manifest
-        .unit
-        .iter()
-        .find(|unit| unit.name == "pg-oversight" && unit.scope == Scope::User)
-        .and_then(|unit| unit.installed_service_unit())
-        .ok_or("pg-oversight service missing from deployment manifest")?;
-    for file in std::iter::once(&oversight_service).chain(&family.files) {
+    for file in &family.files {
         let (_, source) = SOURCES
             .iter()
             .find(|(name, _)| name == file)

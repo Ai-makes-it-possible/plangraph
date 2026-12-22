@@ -62,9 +62,6 @@ unverified host.
 | plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (newest 14 verified kept, ledger, restore test); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
-| plangraph-projector-reconcile.service | one nightly run: reconcile open Temporal workflows vs keeper state | keeper host |
-| plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
-| plangraph-oversight-check.service + .timer | Keeper digest and `projector_alarms` every 30 min, after host oversight | keeper host |
 | pg-oversight.service + .timer | Host findings and inbox heartbeat every minute | hosts with the timer installed |
 | plangraph-quota-alarms.service + .timer | quota 50/75/90 % alarms from the gateway quota_snapshots to routing every 15 min (read-only; require `QUOTA_SNAPSHOT_DB` in `~/.config/plangraph/quota-alarms.env` to a read-only mount or copy of the gateway sqlite so no docker group is needed; the service fails if this setting is missing; `systemctl --user enable --now plangraph-quota-alarms.timer` on the gateway host after copying both files) | gateway host |
 | plangraph-review-probe.service + .timer | probe every routed review leg in catalog rank order with a tiny OK prompt every 15 min (31 min maximum per run), booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
@@ -75,44 +72,35 @@ unverified host.
 | plangraph-render.service.d/kg.conf.example | drop-in example: knowledge-graph sidecar endpoints | render host |
 | plangraph-render.service.d/live-tree.conf.example | drop-in example: override the live tree location | render host |
 
-## 2. Install (keeper host)
+## 2. Retired units
 
-```sh
-mkdir -p ~/.config/systemd/user
-cp plangraph-projector-reconcile.service plangraph-projector-reconcile.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now plangraph-projector-reconcile.timer
-loginctl enable-linger "$USER"
-```
+`plangraph host-sync` removes these unit files and clears their failed state:
+`pg-land-train-tick` (D-7331); `plangraph-oversight-check`, whose checks run in
+`pg-oversight` (see [oversight](../../docs/setup.md#keeper-oversight-timer)); and
+`plangraph-projector-reconcile`, which needed a checkout directory no host has and
+ran Python (D-7207).
 
-Linger makes the timer fire with no login session. A user timer cannot wake a suspended host; `Persistent=true` runs a missed
-nightly pass at the next start.
+Host-sync runs `systemctl --user reset-failed` for every failed `pg-*` or
+`plangraph-*` unit whose file is gone, so a removed unit leaves no failed state.
 
-## 3. Verify
+Host-sync writes no site inputs. `pg-host-link`, `plangraph-prod-checkout` and
+`pg-snapshot-pull` skip (condition not met) on a host without their environment
+file or checkout instead of failing.
 
-```sh
-systemctl --user list-timers plangraph-projector-reconcile.timer
-systemctl --user start plangraph-projector-reconcile.service
-journalctl --user -u plangraph-projector-reconcile.service -n 20
-```
+## 3. Paths
 
-The last stdout line is one JSON object with `raised`, `cleared`, `open_alarms`, `counts`.
-
-## 4. Paths
-
-- Edit `WorkingDirectory`/`PYTHONPATH` if the checkout lives elsewhere.
 - `keeper.json` is the same file the keeper daemon reads.
 - Optional `projector.env` (`%h/.config/plangraph/projector.env`) for `TEMPORAL_ADDRESS`/`TEMPORAL_NAMESPACE`.
 
-## 5. Alarms
+## 4. Alarms
 
 A mismatch becomes an open row in `projector_alarms` (`cleared_at IS NULL`); the next pass clears it when the condition is gone. See `docs/projector.md` "Operations".
 
-## 6. Deploy note
+## 5. Deploy note
 
 This lane ships files only; install on the keeper host is a separate, gated deploy step.
 
-## 7. Projector run loop
+## 6. Projector run loop
 
 Install:
 
@@ -123,7 +111,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now plangraph-projector.service
 ```
 
-Linger is covered in section 2.
+Run `loginctl enable-linger "$USER"` so the service runs with no login session.
 
 Verify:
 
@@ -142,8 +130,8 @@ After `RestartSec` (5 s) status shows active again; `Restart=on-failure` restart
 
 Notes:
 
-- Reads the same `projector.env` (`%h/.config/plangraph/projector.env`) as the reconcile service.
-- Does not replace the nightly reconcile timer.
+- Reads the same `projector.env` (`%h/.config/plangraph/projector.env`) as the projector.
+- Does not replace the hand-run reconcile (see `docs/projector.md`).
 - Production placement stays with the release/deploy item.
 
 ### Worker SSH link

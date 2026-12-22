@@ -4,7 +4,6 @@ use crate::{
     io::{Error, Snapshot},
 };
 use pg_worker_core::{
-    disk_hygiene::Thresholds,
     disk_runtime::disk_space,
     lockfile,
     run::record_io::{atomic_write_private, ensure_private_dir},
@@ -23,15 +22,23 @@ use std::{
 const FILE: &str = "graph-copy.jsonl";
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_HEADER: u64 = 1024;
+/// Free bytes left on the disk by default; the copy itself is at most `MAX_BYTES`.
+const DEFAULT_FLOOR: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum CopyError {
     Transport(Error),
     Storage,
     InProgress,
-    DiskFloor,
+    /// The disk has `free_bytes`; reserve plus copy need `needed_bytes`.
+    DiskFloor {
+        free_bytes: u64,
+        needed_bytes: u64,
+    },
     InvalidDiskFloor,
-    SizeLimit { limit_bytes: u64 },
+    SizeLimit {
+        limit_bytes: u64,
+    },
     Incomplete,
     Invalid,
 }
@@ -61,7 +68,7 @@ impl CopyInfo {
     }
 }
 
-/// Fetch one complete snapshot, reserving the configured or host default disk floor.
+/// Fetch one complete snapshot, reserving the configured or default disk floor.
 pub fn refresh(
     client: &Http,
     directory: &Path,
@@ -75,41 +82,38 @@ pub fn refresh(
     pull(
         directory,
         now,
-        |directory| available(directory, floor),
+        |directory, need| available(directory, floor, need),
         || client.graph_baseline().map_err(CopyError::Transport),
     )
 }
 
-/// Measure room for the copy after reserving the disk floor and metadata space.
-fn available(directory: &Path, floor: Option<NonZeroU64>) -> Result<u64, CopyError> {
+/// Return the room above the disk floor, or both figures when `need` bytes do not fit.
+fn available(directory: &Path, floor: Option<NonZeroU64>, need: u64) -> Result<u64, CopyError> {
     let space = disk_space(directory).map_err(|_| CopyError::Storage)?;
-    let floor = floor.map_or_else(
-        || {
-            Thresholds::default()
-                .for_filesystem(space.total)
-                .alarm_free_bytes
-        },
-        NonZeroU64::get,
-    );
+    let floor = floor.map_or(DEFAULT_FLOOR, NonZeroU64::get);
     space
         .free
         .checked_sub(floor)
-        .filter(|bytes| *bytes > MAX_HEADER)
-        .ok_or(CopyError::DiskFloor)
+        .filter(|bytes| *bytes >= need)
+        .ok_or(CopyError::DiskFloor {
+            free_bytes: space.free,
+            needed_bytes: floor.saturating_add(need),
+        })
 }
 
 /// Serialize pulls on this host and publish only a complete, bounded response.
 fn pull<R: Read>(
     directory: &Path,
     now: impl Fn() -> u64,
-    capacity: impl Fn(&Path) -> Result<u64, CopyError>,
+    capacity: impl Fn(&Path, u64) -> Result<u64, CopyError>,
     download: impl FnOnce() -> Result<R, CopyError>,
 ) -> Result<CopyInfo, CopyError> {
     ensure_private_dir(directory).map_err(|_| CopyError::Storage)?;
     let _lock = lockfile::try_lock(&directory.join("graph-copy.lock"))
         .map_err(|_| CopyError::Storage)?
         .ok_or(CopyError::InProgress)?;
-    let limit = MAX_BYTES.min(capacity(directory)?.saturating_sub(MAX_HEADER));
+    let room = capacity(directory, MAX_HEADER + 1)?;
+    let limit = MAX_BYTES.min(room.saturating_sub(MAX_HEADER));
     let mut bytes = Vec::new();
     download()?
         .take(limit + 1)
@@ -127,9 +131,7 @@ fn pull<R: Read>(
     let mut output = serde_json::to_vec(&info).map_err(|_| CopyError::Invalid)?;
     output.push(b'\n');
     output.append(&mut bytes);
-    if capacity(directory)? < output.len() as u64 {
-        return Err(CopyError::DiskFloor);
-    }
+    capacity(directory, output.len() as u64)?;
     atomic_write_private(&directory.join(FILE), &output).map_err(|_| CopyError::Storage)?;
     Ok(info)
 }

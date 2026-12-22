@@ -392,3 +392,22 @@ hosts = ["worker"]
 dedup = "feeder.shadow:<host>"
 to = ["overseer"]
 limit = 1
+
+[[check]]
+id = "keeper.waiting"
+signal = "keeper alarms, overdue questions and unproven or stale operator steps"
+algorithm = "threshold"
+period = 1800
+hosts = ["keeper"]
+dedup = "keeper.waiting:<host>:<subject>"
+to = ["attended-impl", "routing"]
+clear_after = 1
+
+[[check]]
+id = "units.service-failed"
+signal = "a unit of deploy/manifest.toml is failed; one line with its last error, daily while it lasts"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "units.service-failed:<host>:<subject>"
+to = ["attended-impl"]

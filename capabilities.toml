@@ -355,7 +355,7 @@ documentation = "docs/stall-watchdog.md#orphaned-shell-keepalives-on-windows"
 ["plangraph windows-watchdog-install"]
 documentation = "docs/stall-watchdog.md#orphaned-shell-keepalives-on-windows"
 
-["plangraph setup apply --component plangraph-oversight-check"]
+["plangraph setup apply --component pg-oversight"]
 documentation = "docs/setup.md#keeper-oversight-timer"
 
 ["plangraph genconfig"]

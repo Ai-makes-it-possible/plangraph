@@ -146,11 +146,7 @@ fn run_pass(
         None
     };
     let ledger = Ledger::read(&settings.cursor_state)?;
-    options.cursors = std::mem::take(&mut request.since);
-    options.bootstrap = !options.full && options.cursors.is_empty();
-    if !options.full && (!options.bootstrap || !ledger.repositories().is_empty()) {
-        options.resume_cursor(&ledger)?;
-    }
+    options.seed(std::mem::take(&mut request.since), &ledger)?;
     let scratch;
     let session = if request.apply {
         Session::with_server(py, server)?

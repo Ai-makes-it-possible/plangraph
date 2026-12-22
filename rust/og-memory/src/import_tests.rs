@@ -170,3 +170,39 @@ fn dry_run_and_offline_write_nothing() {
     let entries = offline(prepare(&c, &p, &input));
     assert_eq!(statuses(&entries), [Status::WouldWrite]);
 }
+
+/// Answers every read with a transport failure and names the status behind it.
+struct Down;
+impl crate::io::Transport for Down {
+    fn failure_detail(&self) -> Option<String> {
+        Some("http=500".into())
+    }
+    fn read(&mut self, _: &str) -> Result<crate::io::Snapshot, crate::io::Error> {
+        Err(crate::io::Error::Outage)
+    }
+    fn commit(
+        &mut self,
+        _: &crate::Validated,
+        _: &str,
+    ) -> Result<crate::io::Receipt, crate::io::Error> {
+        Err(crate::io::Error::Outage)
+    }
+}
+
+/// The sync line carries what the first failed request answered.
+#[test]
+fn a_transport_failure_names_the_status_of_the_first_failed_input() {
+    let c = caps();
+    let p = plan("claude-auto-memory@h");
+    let input = files(&[("a.md", mem("project", "A fact."))]);
+    let candidates = prepare(&c, &p, &input);
+    let entries = apply(&mut Memory::new(Down), &c, &p, candidates, false);
+    let mut manifest = crate::manifest::Manifest::new("sync", "a", 1);
+    manifest.projects.push(crate::manifest::ProjectReport {
+        dir: "d".into(),
+        project: Some("plangraph".into()),
+        entries,
+        excluded: vec![],
+    });
+    assert_eq!(manifest.first_failure(), Some("Outage (http=500)"));
+}

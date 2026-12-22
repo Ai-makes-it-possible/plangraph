@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod manager;
 mod oversight;
+pub(super) mod service_failed;
 pub(in crate::oversight) use manager::{failed_in_scope, failed_units};
 use manager::{installed_units, scope_label, systemctl};
 pub(super) use oversight::oversight_health;

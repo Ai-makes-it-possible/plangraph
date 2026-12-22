@@ -68,6 +68,9 @@ pub(super) fn install(
     if reload {
         systemctl(sys, &["daemon-reload"])?;
     }
+    if reload || !records.is_empty() {
+        reset_missing(sys);
+    }
 
     for (unit, disarm) in disarm {
         if let Some(runtime) = disarm.remember {
@@ -370,4 +373,21 @@ fn remove_retired(sys: &dyn Sys, paths: &[PathBuf]) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Clear the failed state systemd keeps for a plangraph unit whose file is gone (retired or
+/// rolled back). Best effort: a listing that cannot be read changes nothing.
+fn reset_missing(sys: &dyn Sys) {
+    let listing = query(sys, &["list-units", "--failed", "--plain", "--no-legend"]);
+    let Ok((true, listing)) = listing else {
+        return;
+    };
+    for row in listing.lines() {
+        let mut fields = row.split_whitespace();
+        if let (Some(unit), Some("not-found")) = (fields.next(), fields.next()) {
+            if unit.starts_with("pg-") || unit.starts_with("plangraph-") {
+                let _ = query(sys, &["reset-failed", unit]);
+            }
+        }
+    }
 }

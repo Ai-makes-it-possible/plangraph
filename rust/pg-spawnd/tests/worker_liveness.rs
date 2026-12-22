@@ -129,7 +129,7 @@ fn delivery_continues_past_failed_events_and_quarantines_permanent_refusals() {
     let executable = bridge.join("plangraph");
     pg_worker_core::executable_test_support::write_private_executable(
         &executable,
-        "#!/bin/sh\ncase \"$2\" in\n*-retry.json) exit 1;;\n*-refused.json) exit 3;;\nesac\n",
+        "#!/bin/sh\ncase \"$2\" in\n*-retry.json) echo 'keeper unreachable' >&2; exit 1;;\n*-refused.json) exit 3;;\nesac\n",
     );
     let result = Command::new(binary::spawnd())
         .args(["worker-liveness", "--deliver"])
@@ -139,6 +139,13 @@ fn delivery_continues_past_failed_events_and_quarantines_permanent_refusals() {
         .output()
         .unwrap();
     assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let retried = format!(
+        "{} Keeper did not acknowledge worker alert (host-link-deliver exit 1: keeper unreachable)",
+        names[0]
+    );
+    assert!(stderr.contains(&retried), "{stderr}");
+    assert!(stderr.contains(&format!("{} Keeper refused worker alert", names[1])));
     assert!(outbox.join(&names[0]).exists());
     assert!(state.join("watchdog/rejected").join(&names[1]).exists());
     assert!(!outbox.join(&names[1]).exists());

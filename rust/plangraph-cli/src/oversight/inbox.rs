@@ -157,7 +157,7 @@ impl Inbox {
                 finding.severity = finding.severity.raise();
             }
             finding.touch();
-            if finding.severity == Severity::Urgent && (reopened || previous != Severity::Urgent) {
+            if finding.pushes(previous, reopened, signal.remind) {
                 changes.urgent.push(finding.clone());
             }
             return;

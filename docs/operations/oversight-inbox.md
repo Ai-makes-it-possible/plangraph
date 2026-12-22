@@ -51,6 +51,18 @@ system and user units on this host. The command replaces the stored
 baseline after both managers answer successfully. New failures outside
 that baseline produce `units.failed` findings.
 
+`units.service-failed` runs on every host every five minutes. It takes its
+units from `deploy/manifest.toml` and, for each one systemd holds as failed,
+sends `attended-impl` one urgent line with the unit's last error line: when the
+failure starts and once a day while it lasts, until the finding is
+acknowledged. A manifest entry's `owner` names the role that answers for it;
+every owner must be a recipient of this check.
+
+On the keeper host `keeper.waiting` reports the Keeper's stalled, merged-open
+and projector alarms, questions past their deadline, operator items waiting
+over three days, and operator steps without probe evidence, without their
+wrong-host guard or holding a priority 9 item for a day.
+
 The Keeper liveness check reads `GET /v1/health`. The endpoint publishes
 `status` and may supply `claim_preflight_s` for claim clients. A successful
 `status: ok` clears the reachability streak. When the response supplies an

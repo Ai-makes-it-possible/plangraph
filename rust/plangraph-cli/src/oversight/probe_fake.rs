@@ -8,6 +8,7 @@ pub(super) struct FakeProbe {
     pub commands: BTreeMap<String, (i32, String)>,
     pub reads_fail: bool,
     pub disk: Option<Disk>,
+    pub http: BTreeMap<String, Vec<u8>>,
 }
 
 impl FakeProbe {
@@ -73,7 +74,8 @@ impl Probe for FakeProbe {
         self.disk.ok_or_else(|| "disk has no fixture".into())
     }
 
-    fn http_get(&self, _: &str, _: bool) -> Result<Vec<u8>, String> {
-        Err("HTTP request has no fixture".into())
+    fn http_get(&self, path: &str, _: bool) -> Result<Vec<u8>, String> {
+        let body = self.http.get(path).cloned();
+        body.ok_or_else(|| "HTTP request has no fixture".into())
     }
 }

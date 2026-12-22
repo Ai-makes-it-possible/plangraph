@@ -1,25 +1,6 @@
 path	disposition	budget	entry points	new or changed
-capabilities.toml	write	required	E1 B1 X1 X2	changed
-changelog.d/LE-CODING-VM-TIMERS-FAIL-UNOWNED.md	write	required	E1 B1 X1 X2	new
-deploy/host-ready/host-ready.service	write	required	X2	changed
-deploy/manifest.toml	write	required	E1 B1 X1 X2	changed
-deploy/systemd/README.md	write	required	E1 B1 X1 X2	changed
-deploy/systemd/pg-reconcile-merged.service	write	required	E1	changed
-deploy/systemd/pg-worker-liveness.service	write	required	E1 B1	changed
-docs-map.d/<fragment>.map	write	required	E1 B1 X1 X2	new
-docs/host-tools.md	write	required	E1 B1 X1 X2	changed
-docs/keeper-operations.md	write	required	E1 B1 X1 X2	changed
-docs/spawner-operations.md	write	required	E1 B1 X1 X2	changed
-rust/pg-spawnd/src/cli.rs	write	required	E1 B1 X1 X2	changed
-rust/pg-spawnd/src/install_check.rs	write	required	X1	changed
-rust/pg-spawnd/src/worker_liveness.rs	write	required	B1	changed
-rust/pg-spawnd/tests/install_check_ownership.rs	write	required	X1	new
-rust/pg-spawnd/tests/worker_liveness_ownership.rs	write	required	B1	new
-rust/plangraph-cli/src/deploy_manifest/mod.rs	write	required	E1 X2	changed
-rust/plangraph-cli/src/deploy_manifest/report.rs	write	required	E1 B1 X1 X2	changed
-rust/plangraph-cli/src/deploy_manifest/validate.rs	write	required	E1	changed
-rust/plangraph-cli/src/host_link_bridge.rs	write	required	B1	changed
-rust/plangraph-cli/src/main.rs	write	required	E1 B1 X1 X2	changed
-rust/plangraph-cli/src/merge_close_unit.rs	write	required	E1	changed
-rust/plangraph-cli/tests/host_readiness_unit_ownership.rs	write	required	X2	new
-rust/plangraph-cli/tests/reconcile_unit_ownership.rs	write	required	E1	new
+rust/pg-spawnd/src/worker_liveness.rs	write	35	B1	changed
+rust/pg-spawnd/tests/worker_liveness.rs	write	15	B1	changed
+rust/plangraph-cli/src/deploy_manifest/mod.rs	write	8	E1 B1 X1	changed
+deploy/manifest.toml	write	5	E1 B1 X1	changed
+docs/host-tools.md	write	6	B1	changed

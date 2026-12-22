@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+mod busy;
 mod daemon;
 pub(crate) mod deploy_scan;
 pub(crate) mod named;
@@ -701,13 +702,21 @@ pub fn reconcile(env: &Env, args: &[String]) -> i32 {
     };
     let result = require_seats(env).and_then(|seats| {
         let wait = refresh_wait(env, REFRESH_TIMEOUT)?;
-        reconcile_with(&keeper, &control, seats, state.as_ref(), wait)
+        busy::retry(env, || {
+            reconcile_with(&keeper, &control, seats, state.as_ref(), wait)
+        })
     });
+    let counter = std::path::Path::new(state).with_file_name("skipped-passes");
     match result {
         Ok(line) => {
             println!("{line}");
+            if line.starts_with("refresh_pending") {
+                return busy::skip("reconcile-merged", Some(&counter), REFRESH_STILL_RUNNING);
+            }
+            busy::ran(Some(&counter));
             0
         }
+        Err(error) if busy::busy(&error) => busy::skip("reconcile-merged", Some(&counter), &error),
         Err(error) => {
             eprintln!("reconcile-merged: {error}");
             1

@@ -3,7 +3,12 @@
 use crate::{credentials::read_token, io::Error, writer_privacy::WriterPrivacy};
 use serde::Serialize;
 use serde_json::Value;
-use std::{cell::Cell, io::Read, path::Path, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    io::Read,
+    path::Path,
+    time::Duration,
+};
 
 #[path = "http_publish.rs"]
 mod publish;
@@ -21,6 +26,8 @@ pub struct Http {
     token: String,
     writer: Option<WriterPrivacy>,
     contract_mismatch: Cell<bool>,
+    /// HTTP status or transport error of the latest failed graph request.
+    failure: RefCell<Option<String>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -78,6 +85,7 @@ impl Http {
             token: read_token(token_file)?,
             writer: None,
             contract_mismatch: Cell::new(false),
+            failure: RefCell::new(None),
         })
     }
 
@@ -250,10 +258,14 @@ impl Http {
         };
         // Serialize before dispatch: serialization failure cannot have committed.
         let body = serde_json::to_vec(body).map_err(|_| Error::Outage)?;
-        let mut response = self.send(route, &body, expected).map_err(|e| match e {
-            ureq::Error::StatusCode(412) => Error::Conflict,
-            _ if expected.is_some() => failure(),
-            error => read_error(error),
+        self.failure.replace(None);
+        let mut response = self.send(route, &body, expected).map_err(|e| {
+            self.failure.replace(Some(recall::cause(&e)));
+            match e {
+                ureq::Error::StatusCode(412) => Error::Conflict,
+                _ if expected.is_some() => failure(),
+                error => read_error(error),
+            }
         })?;
         if !response.status().is_success() {
             return Err(if expected.is_some() {
@@ -263,6 +275,7 @@ impl Http {
             });
         }
         Self::response_json(&mut response).map_err(|error| {
+            self.failure.replace(Some(recall::cause(&error)));
             if expected.is_some() {
                 return failure();
             }
@@ -311,13 +324,14 @@ impl Http {
         }
     }
 
+    /// Parse a bounded answer; a whole-project read is as large as the outage copy allows.
     fn response_json(
         response: &mut ureq::http::Response<ureq::Body>,
     ) -> Result<Value, ureq::Error> {
         response
             .body_mut()
             .with_config()
-            .limit(1024 * 1024)
+            .limit(64 * 1024 * 1024)
             .read_json()
     }
 }

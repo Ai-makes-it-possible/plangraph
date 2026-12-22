@@ -1,0 +1,35 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-MERGE-CLOSE-REFRESH-RUNNING-FAILS-UNIT": {
+      "outcome": "A running refresh or a busy keeper skips a scheduled pass with exit 0.",
+      "read_set": [
+        "rust/plangraph-cli/src/merge_close/refresh.rs",
+        "rust/plangraph-cli/src/merge_close_unit.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/merge_close/busy.rs",
+        "rust/plangraph-cli/src/merge_close/daemon.rs",
+        "rust/plangraph-cli/src/merge_close.rs",
+        "rust/plangraph-cli/tests/merge_close_busy.rs",
+        "docs/keeper-operations.md"
+      ],
+      "exports": [
+        "skipped-passes"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close_busy",
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 7000
+    }
+  }
+}

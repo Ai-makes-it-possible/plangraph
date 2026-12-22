@@ -1,0 +1,1 @@
+The outage copy now leaves 1 GiB free by default instead of the host's disk alarm floor, and `DiskFloor` names the free and needed bytes. `og-memory sync` ends a failed run with `first_failure=` and the HTTP status or error, and graph answers up to 64 MiB are read whole.

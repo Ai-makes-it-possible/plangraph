@@ -1,0 +1,11 @@
+path	disposition	budget	entry points	new or changed
+rust/og-memory/src/local_copy.rs	write	40	E1	changed
+rust/og-memory/src/local_copy_tests.rs	write	30	E1	changed
+rust/og-memory/src/http.rs	write	25	E2	changed
+rust/og-memory/src/http_recall.rs	write	25	E2	changed
+rust/og-memory/src/io.rs	write	4	E2	changed
+rust/og-memory/src/import.rs	write	20	E2	changed
+rust/og-memory/src/import_tests.rs	write	35	E2	changed
+rust/og-memory/src/manifest.rs	write	8	E2	changed
+rust/og-memory/src/commands.rs	write	10	E2	changed
+docs/og-memory-contract.md	write	10	E1 E2	changed

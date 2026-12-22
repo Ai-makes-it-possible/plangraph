@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "OG-MEMORY-SYNC-AND-COPY-RUN-ON-THE-CONTROLLER": {
+      "outcome": "Let the outage copy pull fit an ordinary disk and make a failed sync say what failed.",
+      "read_set": [
+        "rust/og-memory/src/local_copy.rs",
+        "rust/og-memory/src/sync.rs",
+        "rust/og-memory/src/http.rs"
+      ],
+      "write_set": [
+        "rust/og-memory/src/local_copy.rs",
+        "rust/og-memory/src/local_copy_tests.rs",
+        "rust/og-memory/src/http.rs",
+        "rust/og-memory/src/http_recall.rs",
+        "rust/og-memory/src/io.rs",
+        "rust/og-memory/src/import.rs",
+        "rust/og-memory/src/import_tests.rs",
+        "rust/og-memory/src/manifest.rs",
+        "rust/og-memory/src/commands.rs",
+        "docs/og-memory-contract.md"
+      ],
+      "exports": [
+        "og-memory sync first_failure"
+      ],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p og-memory",
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 9000
+    }
+  }
+}

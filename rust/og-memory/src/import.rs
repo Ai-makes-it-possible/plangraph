@@ -2,7 +2,7 @@
 //! writer (`Memory::remember`). Every input ends verified, duplicate or
 //! retained-blocked with a reason; originals are only read, never changed.
 use crate::{
-    io::{Memory, Transport},
+    io::{Error, Memory, Transport},
     memory_file, validate, Capabilities, Envelope, Refusal, Source,
 };
 use serde::Serialize;
@@ -197,6 +197,7 @@ pub fn apply<T: Transport>(
     dry_run: bool,
 ) -> Vec<Entry> {
     let current = m.recall(plan.project).map(|r| r.saved);
+    let current = current.map_err(|err| reason(&err, m.transport.failure_detail()));
     candidates
         .into_iter()
         .map(|c| {
@@ -206,9 +207,7 @@ pub fn apply<T: Transport>(
             };
             let current = match &current {
                 Ok(facts) => facts,
-                Err(err) => {
-                    return Entry::of(&file, &e, Status::Blocked).with_reason(format!("{err:?}"))
-                }
+                Err(why) => return Entry::of(&file, &e, Status::Blocked).with_reason(why.clone()),
             };
             let existing = current.iter().find(|f| f.slug == e.slug);
             match existing {
@@ -233,10 +232,19 @@ pub fn apply<T: Transport>(
                     supersedes,
                     ..Entry::of(&file, &e, Status::Verified)
                 },
-                Err(err) => Entry::of(&file, &e, Status::Blocked).with_reason(format!("{err:?}")),
+                Err(err) => Entry::of(&file, &e, Status::Blocked)
+                    .with_reason(reason(&err, m.transport.failure_detail())),
             }
         })
         .collect()
+}
+
+/// The recorded reason: the error, then the status or error kind behind it.
+fn reason(error: &Error, detail: Option<String>) -> String {
+    detail.map_or_else(
+        || format!("{error:?}"),
+        |detail| format!("{error:?} ({detail})"),
+    )
 }
 
 /// Import the given files of one memory directory; offline accounting when `m`

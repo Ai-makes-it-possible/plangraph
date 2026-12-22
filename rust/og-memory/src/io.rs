@@ -57,6 +57,10 @@ pub trait Transport {
     fn supports_local_copy(&self) -> bool {
         false
     }
+    /// What the latest failed request answered, when the transport knows.
+    fn failure_detail(&self) -> Option<String> {
+        None
+    }
     fn read(&mut self, project: &str) -> Result<Snapshot, Error>;
     fn commit(&mut self, fact: &Validated, if_graph_commit: &str) -> Result<Receipt, Error>;
     /// Flag one saved fact superseded, keeping its record and receipt. Same

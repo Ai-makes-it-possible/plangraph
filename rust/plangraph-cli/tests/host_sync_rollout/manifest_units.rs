@@ -72,6 +72,9 @@ pub(super) fn write_systemctl(fixture: &Fixture) {
         r#"#!/bin/sh
 printf '%s\n' "$*" >> "$HOME/commands"
 case "$*" in
+  *"list-units --failed"*)
+    if [ -e "$HOME/failed-units" ]; then /usr/bin/cat "$HOME/failed-units"; fi
+    exit 0 ;;
   *pg-merge-close*.timer*)
     case "$2" in
       is-enabled) printf 'disabled\n'; exit 1 ;;
@@ -374,6 +377,13 @@ fn release_disarms_installed_retired_landing_timer() {
     for marker in ["retired-enabled", "retired-active"] {
         fs::write(fixture.home.join(marker), "").unwrap();
     }
+    fs::write(
+        fixture.home.join("failed-units"),
+        "pg-gone.service not-found failed failed pg-gone.service\n\
+         pg-kept.service loaded failed failed Kept\n\
+         other.service not-found failed failed other.service\n",
+    )
+    .unwrap();
     let output = fixture.run();
     assert!(output.status.success(), "{output:?}");
     let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
@@ -383,4 +393,11 @@ fn release_disarms_installed_retired_landing_timer() {
     );
     assert!(!fixture.home.join("retired-enabled").exists());
     assert!(!fixture.home.join("retired-active").exists());
+    // A removed unit keeps no failed state; a unit that still has its file does.
+    assert!(
+        commands.contains("reset-failed pg-gone.service\n"),
+        "{commands}"
+    );
+    assert!(!commands.contains("reset-failed pg-kept"), "{commands}");
+    assert!(!commands.contains("reset-failed other"), "{commands}");
 }
