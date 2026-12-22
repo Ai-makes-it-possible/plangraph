@@ -45,7 +45,8 @@ resolution.
 
 ## Tick deadline
 
-The tick budget is read at the start of each batch attempt. A source read is
-bounded by the service safety window. A begun batch proceeds through the
-independent request and launch caps. Losing a batch member causes a fresh
+The tick budget bounds pre-admission Keeper requests, starting with the ready
+request, and gates each new batch attempt. Other source reads use the service
+safety window. A begun batch proceeds through the independent request and
+launch caps. Losing a batch member causes a fresh
 pick after the feeder releases its remaining claims.

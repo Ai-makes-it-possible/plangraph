@@ -1,6 +1,6 @@
 //! Thin I/O adapter. No selection logic belongs here; these calls can become activities.
 use super::adapters::{Adapters, Env, Keeper, Transport};
-use super::deadline::{check_source, Deadlines};
+use super::deadline::{check_source, source_deadline, Deadlines};
 use super::{capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
 use state::{append_event, exit_code, lock, raise_no_progress};
@@ -292,7 +292,11 @@ fn decide(
             let ready = || {
                 let implementations = ready["items"].as_array().map_or(0, Vec::len);
                 let reviews = keeper
-                    .and_then(|keeper| keeper.call("snapshot?fmt=json", None).ok())
+                    .and_then(|keeper| {
+                        keeper
+                            .call_before("snapshot?fmt=json", None, source_deadline())
+                            .ok()
+                    })
                     .map_or(0, |snapshot| super::pool::ready_reviews(&snapshot, running));
                 implementations + reviews
             };

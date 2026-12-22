@@ -2,21 +2,21 @@
 
 - plan_source. Supplied Keeper digest and order F2.
 - base commit. b1c4eeed2d161168bef9beb39fb09daee0485c49
-- card SHA-256. 585e9b346463231def60b74628e924178ab19289291d9a61c1d226c5f5a2ffee
-- tree SHA-256. 42c6c62beb4a3c06eadc7db8f1f4c01f4838b2b10a9bc63c32c5109b0e532cef
+- card SHA-256. 8e7a150b08e7d2800d3b604e2bb66c8cff33ae6199ea6704a95caabe554e0991
+- tree SHA-256. 3f9c60a1e01768b80a9c442eb965c8b20c41beceb2ceb1fcb5ef4f3b4d5dd7c6
 - evidence_after_deploy. Record an installed dry pass and the bounded tick result.
 
 ## Objective
 
-Read the admission deadline only before beginning a batch attempt.
+Use one work deadline for pre-admission Keeper reads and for the start of each batch attempt.
 
 ## Decision sources
 
-D-6826 and f23e983a7. The policy budget is measured from service entry in feeder/runtime.rs::decision. The service starts with a 110-second outer limit in deploy/systemd/pg-feeder.service. The reader paths currently use the shorter attempt cutoff too.
+D-6826 and f23e983a7. `runtime/command.rs::command` records the tick start and `runtime.rs::decision` installs the policy deadline from that instant. The service starts with a 110-second outer limit in deploy/systemd/pg-feeder.service. The first Keeper request is `form.rs::ready`. `adapters.rs::Keeper::call` passes the applicable deadline through `call_before` to `rust/worker-core/src/host_command.rs::capture_until`.
 
 ## State and ownership
 
-Keep the launch and cleanup safety caps, the 20-second Keeper call cap, and the claim epoch lease. Use the outer Rust safety cap for startup reads. Expiration of the shorter budget reports `tick_budget` at the next attempt gate. An uncertain launch keeps its claims.
+Keep the launch and cleanup safety caps, the 20-second Keeper call cap, and the claim epoch lease. Pre-admission Keeper reads use the work cutoff and report `tick_deadline` when it expires. Non-Keeper discovery and the post-batch pacing snapshot use the outer Rust safety cap. Expiration of the work cutoff reports `tick_budget` at the next attempt gate. An uncertain launch keeps its claims.
 
 ## Call paths
 
@@ -28,7 +28,7 @@ Keep the existing re-selection and release paths and adapter-side timeout captur
 
 ## Tests
 
-Retain the four related `feeder_slots` behaviors and the production-adapter deadline test. Add a case where the attempt cutoff has passed during a source read but the outer safety cap still allows the read to finish.
+Retain the four related `feeder_slots` behaviors and the production-adapter deadline test. `configured_work_budget_bounds_ready_and_validates_the_range` forces the first readiness request to stay pending past the one-second work cutoff, verifies the curl limit and request order, and keeps the original elapsed-time assertion. `source_reads_can_finish_after_the_batch_cutoff` covers non-Keeper discovery using the outer cap.
 
 ## Non-goals
 

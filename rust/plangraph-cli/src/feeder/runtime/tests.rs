@@ -76,11 +76,26 @@ fn configured_work_budget_bounds_ready_and_validates_the_range() {
     options.policy = dir.path().join("policy.toml");
     let token = dir.path().join("token");
     fs::write(&token, "fixture-token").unwrap();
-    write_private_executable(dir.path().join("curl"), "#!/bin/sh\n/bin/sleep 8\nexit 1\n");
+    // A cold tick's first request stays pending longer than its work deadline.
+    // The child ignores curl's own limit so this also checks the parent process bound.
+    write_private_executable(
+        dir.path().join("curl"),
+        r#"#!/bin/sh
+previous=
+for arg do
+    if [ "$previous" = --max-time ]; then printf 'max-time=%s\n' "$arg" >> "$FIXTURE/requests"; fi
+    case "$arg" in http://fixture.invalid/v1/*) printf '%s\n' "${arg##*/}" >> "$FIXTURE/requests" ;; esac
+    previous=$arg
+done
+/bin/sleep 8
+exit 1
+"#,
+    );
     let env = Env::from([
         ("PG_URL".into(), "http://fixture.invalid".into()),
         ("PG_TOKEN_FILE".into(), token.to_string_lossy().into_owned()),
         ("PATH".into(), dir.path().to_string_lossy().into_owned()),
+        ("FIXTURE".into(), dir.path().to_string_lossy().into_owned()),
     ]);
     let decide = |budget| {
         fs::write(&options.policy, format!("tick_budget_seconds = {budget}\n")).unwrap();
@@ -89,14 +104,21 @@ fn configured_work_budget_bounds_ready_and_validates_the_range() {
     for invalid in [0, TICK_LAUNCH_SECS, TICK_LAUNCH_SECS + 1] {
         assert_eq!(decide(invalid), "invalid tick_budget_seconds");
     }
+    fs::write(&options.policy, "tick_budget_seconds = 1\n").unwrap();
     let start = Instant::now();
     options.started = Some(start);
-    fs::write(&options.policy, "tick_budget_seconds = 1\n").unwrap();
+    let result = decision(dir.path(), &env, &options, dir.path()).unwrap_err();
+    let elapsed = start.elapsed();
+    let requests = fs::read_to_string(dir.path().join("requests")).unwrap();
     assert_eq!(
-        decision(dir.path(), &env, &options, dir.path()).unwrap_err(),
-        DEADLINE
+        result, DEADLINE,
+        "after {elapsed:?}, requests: {requests:?}"
     );
-    assert!(start.elapsed() >= Duration::from_secs(1) && start.elapsed() < Duration::from_secs(7));
+    assert!(elapsed >= Duration::from_secs(1) && elapsed < Duration::from_secs(7));
+    assert_eq!(
+        requests,
+        "max-time=1\nready?fmt=json&all=1&agent=1&project=plangraph\n"
+    );
 }
 #[test]
 fn error_flag_always_raises_no_progress_finding_even_for_routine_reasons() {

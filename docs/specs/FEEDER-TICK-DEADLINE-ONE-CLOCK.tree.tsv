@@ -16,3 +16,5 @@ docs-map.d/0802a027106665b3d8181f0af5e36582ff92e8a544c57da6e6634eecb8ad9639.map	
 rust/plangraph-cli/src/feeder/sources/tests.rs	write	-	Preserve the feeder tests by module	new
 docs-map.d/7135d79789770f68cfa77d8b9f2e196efb3df90f0d343d01486b25a93b00b18c.map	write	-	Map the source to feeder decision evidence	new
 docs/writer-feeder.md	write	-	Document the discovery and attempt clocks	changed
+rust/plangraph-cli/src/feeder/runtime/tests.rs	write	-	Drive the first timed Keeper readiness request	changed
+docs/feeder-decision-evidence.md	write	-	Explain when the feeder uses each deadline	changed

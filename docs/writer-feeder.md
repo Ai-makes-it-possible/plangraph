@@ -367,6 +367,8 @@ slots. Run the check on each feeder host. The report covers the local spawner's
 recorded placements and names a coverage gap when recent shadow samples are absent
 or some native run records are unreadable.
 
+The initial Keeper ready request uses the configured [tick work budget](feeder-decision-evidence.md#tick-deadline).
+
 The public CLI enforces the production dry-only hold. Live rollout requires a separate operator-approved release.
 
 ## Windows task samples

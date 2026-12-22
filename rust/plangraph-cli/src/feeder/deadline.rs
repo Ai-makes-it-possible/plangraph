@@ -23,7 +23,11 @@ impl Deadlines {
 pub(super) fn deadlines() -> Option<Deadlines> {
     DEADLINES.get()
 }
-/// Bound source discovery by the service safety window independently of batch admission.
+/// Bound pre-admission Keeper reads and the start of each batch by the same policy instant.
+pub(super) fn work_deadline() -> Option<Instant> {
+    deadlines().map(|d| d.work)
+}
+/// Bound other discovery and bookkeeping by the service safety window.
 pub(super) fn source_deadline() -> Option<Instant> {
     deadlines().map(|d| d.hard)
 }
