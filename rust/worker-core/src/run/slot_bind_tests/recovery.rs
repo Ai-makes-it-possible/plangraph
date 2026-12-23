@@ -417,11 +417,30 @@ fn the_row_follows_the_launched_process_without_a_ticket_write() {
     assert!(table(d.path()).active.is_empty());
 }
 
+/// Make every save of the table fail, without waiting for its lock.
+#[cfg(target_os = "linux")]
+fn block_saves(dir: &Path) -> std::path::PathBuf {
+    let temp = dir.join("slots.json.tmp");
+    std::fs::create_dir(&temp).unwrap();
+    std::fs::write(temp.join("block"), "").unwrap();
+    temp
+}
+
+/// Whether the ticket file of `id` says that its holder let it go.
+#[cfg(target_os = "linux")]
+fn released(dir: &Path, id: &str) -> bool {
+    let file = dir.join(format!("runs/{id}/holder.json"));
+    std::fs::read_to_string(file)
+        .unwrap()
+        .contains(r#""locked":false"#)
+}
+
 /// A ticket is released only once its row is off the saved table: a daemon killed before that
-/// leaves a locked record with a free lock, which reads as dead from any namespace.
+/// leaves a locked record with a free lock, which reads as dead from any namespace. The next
+/// saved write takes off the rows that could not be, a finished reservation included.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_ticket_stays_held_while_its_row_cannot_be_taken_off_the_table() {
+fn a_ticket_stays_held_until_a_later_write_takes_its_row_off() {
     let d = tempfile::tempdir().unwrap();
     let bind = SlotBind::new(bind_cfg(d.path()));
     for id in ["run-q", "run-b"] {
@@ -430,52 +449,50 @@ fn a_ticket_stays_held_while_its_row_cannot_be_taken_off_the_table() {
         bind.pending(id, None).unwrap();
     }
     let reservation = bind.reserve("run-b").unwrap();
-    let released = |id: &str| {
-        let file = d.path().join(format!("runs/{id}/holder.json"));
-        std::fs::read_to_string(file)
-            .unwrap()
-            .contains(r#""locked":false"#)
-    };
-    // The table stays locked past the wait of both writes, so neither saves.
-    slots::with_table(d.path(), Duration::from_secs(5), |_| {
-        thread::scope(|scope| {
-            scope.spawn(|| bind.withdraw("run-q"));
-            scope.spawn(|| drop(reservation));
-        });
-    })
-    .unwrap();
-    assert!(!released("run-q") && !released("run-b"));
+    let blocked = block_saves(d.path());
+    bind.withdraw("run-q");
+    drop(reservation);
+    assert!(!released(d.path(), "run-q") && !released(d.path(), "run-b"));
     assert!(d.path().join("runs/run-q/claim").exists());
-
-    // The next saved write takes the withdrawn row off and then lets its ticket go.
-    bind.pending("run-other", None).unwrap();
-    assert!(released("run-q"));
-    assert!(!d.path().join("runs/run-q/claim").exists());
-    // The row of the dropped reservation is still there, so is its ticket.
     assert_eq!(table(d.path()).active.len(), 1);
-    assert!(!released("run-b"));
+
+    std::fs::remove_dir_all(blocked).unwrap();
+    bind.pending("run-other", None).unwrap();
+    assert!(table(d.path()).active.is_empty());
+    let queued: Vec<_> = table(d.path()).queued;
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].run_id, "run-other");
+    assert!(released(d.path(), "run-q") && released(d.path(), "run-b"));
+    assert!(!d.path().join("runs/run-q/claim").exists());
 }
 
-/// A start of an id whose withdrawal is not saved yet keeps the ticket of the new start.
+/// A retry of an id whose withdrawal is not saved yet finishes it before it claims: no later
+/// write of another run can take the retry's claim and let a second daemon claim the id.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_new_start_supersedes_an_unsaved_withdrawal_of_its_id() {
+fn a_retry_of_a_withdrawn_id_keeps_its_claim_against_later_writes() {
     let d = tempfile::tempdir().unwrap();
     let bind = SlotBind::new(bind_cfg(d.path()));
     bind.claim_run("run-r").unwrap();
     bind.hold("run-r").unwrap();
-    slots::with_table(d.path(), Duration::from_secs(5), |_| {
-        thread::scope(|scope| {
-            scope.spawn(|| bind.withdraw("run-r"));
-        });
-    })
-    .unwrap();
+    bind.pending("run-r", None).unwrap();
+    let blocked = block_saves(d.path());
+    bind.withdraw("run-r");
+    // While the withdrawal cannot be saved, the id is not claimed again.
+    assert!(bind.claim_run("run-r").is_err());
+    std::fs::remove_dir_all(blocked).unwrap();
+
     bind.claim_run("run-r").unwrap();
+    bind.pending("run-other", None).unwrap();
+    let other = SlotBind::new(SlotBindCfg {
+        daemon_pid: DAEMON.0 + 1,
+        ..bind_cfg(d.path())
+    });
+    assert!(matches!(other.claim_run("run-r"), Err(BindError::Exists)));
     bind.hold("run-r").unwrap();
     bind.pending("run-r", None).unwrap();
-    let ticket = std::fs::read_to_string(d.path().join("runs/run-r/holder.json")).unwrap();
-    assert!(ticket.contains(r#""locked":true"#), "{ticket}");
-    assert_eq!(table(d.path()).queued.len(), 1);
+    assert!(!released(d.path(), "run-r"));
+    assert_eq!(table(d.path()).queued.len(), 2);
 }
 
 /// The queued runs of one daemon link to one locked file, so a full queue holds one
@@ -507,6 +524,15 @@ fn the_queued_runs_of_a_daemon_share_one_ticket_lock() {
         .filter(|meta| meta.ino() == shared)
         .count();
     assert_eq!(descriptors, 1);
+
+    // Linking a ticket that already is this file leaves no second name behind.
+    let holder = slots::hold_ticket(d.path(), "run-d", DAEMON.0, DAEMON.1).unwrap();
+    drop(holder.share(d.path(), "run-d").unwrap());
+    let names: Vec<_> = fs::read_dir(d.path().join("runs/run-d"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["holder.json"]);
 
     bind.withdraw("run-a");
     assert_ne!(inode("run-a"), shared);

@@ -13,8 +13,9 @@ use prod_audit_support::*;
 use serde_json::json;
 use std::{
     fs, io,
-    io::{BufRead, Read, Seek},
+    io::{BufRead, Read, Seek, Write},
     os::unix::process::CommandExt,
+    path::Path,
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -30,7 +31,7 @@ fn an_unresponsive_audit_holds_neither_a_hook_nor_git() {
         let checkout = Checkout::new(1);
         let sha = checkout.run(&["rev-parse", "HEAD"]);
         let pidfile = checkout.file("audit-pid");
-        let _reap = Reap(pidfile.clone());
+        let _reap = checkout.reap(pidfile.clone());
         // A supervisor no catchable signal stops, as one waiting on an unkillable child.
         let path = checkout.path_with(
             "timeout",
@@ -78,7 +79,7 @@ fn an_unresponsive_audit_holds_neither_a_hook_nor_git() {
         );
         assert!(kill("-TERM", &pid.to_string()));
         assert!(
-            running(pid),
+            running(pid) && checkout.holds(pid),
             "{invocation}: the audit outlives the hook and Git"
         );
         assert_eq!(checkout.run(&["rev-parse", "HEAD"]), sha);
@@ -86,15 +87,36 @@ fn an_unresponsive_audit_holds_neither_a_hook_nor_git() {
 }
 
 #[test]
+fn the_teardown_spares_a_recorded_id_that_is_not_a_process_of_the_checkout() {
+    let checkout = Checkout::new(1);
+    let pidfile = checkout.file("reused-pid");
+    // Somebody else's process under an id the fixture recorded.
+    let mut other = Command::new("cat")
+        .current_dir("/")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    fs::write(&pidfile, other.id().to_string()).unwrap();
+    assert!(!checkout.holds(other.id()));
+    drop(checkout.reap(pidfile));
+    // A killed process answers nothing.
+    let mut input = other.stdin.take().unwrap();
+    input.write_all(b"alive\n").ok();
+    drop(input);
+    assert_eq!(other.wait_with_output().unwrap().stdout, b"alive\n");
+}
+
+#[test]
 fn a_detached_runtime_still_has_an_external_deadline() {
     let checkout = Checkout::new(1);
     let pidfile = checkout.file("runtime-pid");
-    let _reap = Reap(pidfile.clone());
+    let _reap = checkout.reap(pidfile.clone());
     // Ignores what it can; descriptor 9 keeps the audit slot through `timeout`.
     checkout.replace_interpreter(|_| {
         format!(
             "#!/bin/sh\n[ $# -gt 0 ] || exit 0\ntrap '' TERM ALRM\n: <&9\n\
-             echo $$ > {0}.tmp && mv {0}.tmp {0}\nexec sleep 60\n",
+             pwd -P > {0}.cwd\necho $$ > {0}.tmp && mv {0}.tmp {0}\nexec sleep 60\n",
             pidfile.display()
         )
     });
@@ -106,11 +128,12 @@ fn a_detached_runtime_still_has_an_external_deadline() {
     assert!(out.status.success(), "{out:?}");
     assert!(start.elapsed() < GIT_LIMIT);
     let pid = until("the runtime to start", || pids(&pidfile).first().copied());
+    // Only a process of the checkout can be told from a later one under its id.
+    let cwd = fs::read_to_string(checkout.file("runtime-pid.cwd")).unwrap();
+    assert!(Path::new(cwd.trim()).starts_with(&checkout.repo), "{cwd}");
     until("the external one-second deadline", || {
-        (!running(pid)).then_some(())
+        (!checkout.holds(pid)).then_some(())
     });
-    // Ended processes leave nothing to kill: their ids may be somebody else's by now.
-    fs::remove_file(&pidfile).unwrap();
 }
 
 #[test]
@@ -195,7 +218,7 @@ fn the_count_of_runtimes_stalled_on_log_io_is_capped() {
     fs::remove_file(&log).unwrap();
     assert!(Command::new("mkfifo").arg(&log).status().unwrap().success());
     let starts = checkout.file("starts");
-    let _reap = Reap(starts.clone());
+    let _reap = checkout.reap(starts.clone());
     // A stuck supervisor: no external deadline, and the alarm of the writer stays pending.
     let path = checkout.path_with(
         "timeout",
@@ -230,7 +253,10 @@ fn the_count_of_runtimes_stalled_on_log_io_is_capped() {
     let mut slots: Vec<_> = stalled
         .iter()
         .map(|pid| {
-            assert!(running(*pid), "a stalled writer ended");
+            assert!(
+                running(*pid) && checkout.holds(*pid),
+                "a stalled writer ended"
+            );
             let slot = fs::read_link(format!("/proc/{pid}/fd/9")).expect("the slot is closed");
             slot.file_name().unwrap().to_string_lossy().into_owned()
         })
@@ -263,11 +289,6 @@ fn the_count_of_runtimes_stalled_on_log_io_is_capped() {
     let mut expected = [&shas[..], &shas[..]].concat();
     expected.sort();
     assert_eq!(moved, expected);
-    until("the writers to end", || {
-        (!stalled.iter().any(|pid| running(*pid))).then_some(())
-    });
-    // Ended processes leave nothing to kill: their ids may be somebody else's by now.
-    fs::remove_file(&starts).unwrap();
 }
 
 #[test]

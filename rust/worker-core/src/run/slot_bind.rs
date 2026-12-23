@@ -29,7 +29,7 @@ use crate::{
 };
 pub use restart::{release_pre_exec, StartProof, Started};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -73,7 +73,9 @@ pub(super) struct SlotBind {
     cfg: SlotBindCfg,
     /// The `(pid, start_time)` each bound run's row is currently keyed by.
     keys: Mutex<HashMap<String, (u32, u64)>>,
-    stale: Mutex<HashSet<String>>,
+    /// Ids whose rows the next saved write takes off the table: the queued ticket of a withdrawn
+    /// run, and the bound row under the given key where freeing a reservation failed.
+    stale: Mutex<HashMap<String, Option<(u32, u64)>>>,
     /// The ticket file this daemon keeps locked for each run it has claimed to start.
     holders: Mutex<HashMap<String, HolderLock>>,
 }
@@ -89,7 +91,7 @@ impl SlotBind {
         Arc::new(Self {
             cfg,
             keys: Mutex::new(HashMap::new()),
-            stale: Mutex::new(HashSet::new()),
+            stale: Mutex::new(HashMap::new()),
             holders: Mutex::new(HashMap::new()),
         })
     }
@@ -114,6 +116,14 @@ impl SlotBind {
             .map_err(|e| BindError::Dir(e.to_string()))?;
         let dir_error = |e: std::io::Error| BindError::Dir(e.to_string());
         std::fs::create_dir_all(&dir).map_err(dir_error)?;
+        // A withdrawal of this id that is not saved yet is finished first: saved later, it
+        // would take the claim of this start away and let another owner claim the id.
+        {
+            let mut stale = self.stale.lock().unwrap();
+            if stale.contains_key(run_id) {
+                self.write_table(&mut stale, |_| ())?;
+            }
+        }
         if dir.join("record.json").exists() {
             return Err(BindError::Exists);
         }
@@ -160,8 +170,6 @@ impl SlotBind {
     /// Keep the ticket file of `run_id` locked from before its first row until the table that no
     /// longer has its row is saved. [`SlotBind::launched`] leaves the file as it is.
     pub(super) fn hold(&self, run_id: &str) -> Result<(), BindError> {
-        // A new start of the id supersedes a withdrawal of it that is not saved yet.
-        self.stale.lock().unwrap().remove(run_id);
         let mut holders = self.holders.lock().unwrap();
         if !holders.contains_key(run_id) {
             let dir = &self.cfg.slots_dir;
@@ -212,26 +220,34 @@ impl SlotBind {
     /// Drop the pending entry of a run that left the queue without a bind.
     pub(super) fn withdraw(&self, run_id: &str) {
         let mut stale = self.stale.lock().unwrap();
-        stale.insert(run_id.into());
+        stale.entry(run_id.into()).or_insert(None);
         if let Err(error) = self.write_table(&mut stale, |_| ()) {
             eprintln!("slot ticket cleanup deferred for {run_id}: {error}");
         }
     }
     fn write_table<R>(
         &self,
-        stale: &mut HashSet<String>,
+        stale: &mut HashMap<String, Option<(u32, u64)>>,
         change: impl FnOnce(&mut SlotTable) -> R,
     ) -> Result<R, SlotError> {
         let (pid, start) = self.owner();
         let result = slots::with_table(&self.cfg.slots_dir, LOCK_WAIT, |table| {
             table.queued.retain(|ticket| {
-                (ticket.pid, ticket.start_time) != (pid, start) || !stale.contains(&ticket.run_id)
+                (ticket.pid, ticket.start_time) != (pid, start)
+                    || !stale.contains_key(&ticket.run_id)
             });
+            for (run_id, row) in stale.iter() {
+                if let Some((pid, start)) = *row {
+                    slots::release(table, run_id, pid, start);
+                }
+            }
             change(table)
         })?;
         // The table only becomes durable after the closure returns.
         let owner = self.owner_value().to_string();
-        for run_id in stale.drain() {
+        let mut freed = false;
+        for (run_id, row) in stale.drain() {
+            freed |= row.is_some();
             // The row is off the saved table. Release its ticket while the claim still keeps
             // other owners off this id and its ticket file.
             self.let_go(&run_id);
@@ -242,6 +258,9 @@ impl SlotBind {
                     let _ = std::fs::remove_file(claim);
                 }
             }
+        }
+        if freed {
+            let _ = slots::touch_wake(&self.cfg.slots_dir);
         }
         Ok(result)
     }
@@ -320,8 +339,13 @@ impl Drop for Reservation {
         let freed = slots::with_table(&self.bind.cfg.slots_dir, LOCK_WAIT, |table| {
             slots::release(table, &self.run_id, pid, start)
         });
-        // A row that could not be taken off the table keeps its ticket held.
-        let Ok(freed) = freed else { return };
+        // A row that could not be taken off the table keeps its ticket held until a later write
+        // takes it off.
+        let Ok(freed) = freed else {
+            let mut stale = self.bind.stale.lock().unwrap();
+            stale.insert(self.run_id.clone(), Some((pid, start)));
+            return;
+        };
         if freed {
             let _ = slots::touch_wake(&self.bind.cfg.slots_dir);
         }

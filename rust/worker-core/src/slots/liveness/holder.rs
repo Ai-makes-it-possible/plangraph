@@ -176,10 +176,9 @@ mod linux {
         pub(super) fn share(&self, state_dir: &Path, run_id: &str) -> io::Result<Held> {
             let (path, temp) = staging(state_dir, run_id)?;
             let published = fs::hard_link(&self.path, &temp).and_then(|()| publish(&temp, &path));
-            if let Err(error) = published {
-                let _ = fs::remove_file(&temp);
-                return Err(error);
-            }
+            // A rename onto another link of the same file moves nothing and keeps both names.
+            let _ = fs::remove_file(&temp);
+            published?;
             Ok(Held {
                 path,
                 record: self.record,

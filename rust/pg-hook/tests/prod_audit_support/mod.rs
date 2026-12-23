@@ -87,16 +87,28 @@ pub(crate) fn kill(signal: &str, target: &str) -> bool {
         .success()
 }
 
-/// Kills the process group of every pid a fixture recorded, also when an assertion fails.
-pub(crate) struct Reap(pub(crate) PathBuf);
+/// Kills the process group of every recorded pid that is still a process of the checkout, also
+/// when an assertion fails.
+pub(crate) struct Reap {
+    pids: PathBuf,
+    checkout: PathBuf,
+}
 
 impl Drop for Reap {
     fn drop(&mut self) {
-        for pid in pids(&self.0) {
-            kill("-KILL", &format!("-{pid}"));
-            kill("-KILL", &pid.to_string());
+        for pid in pids(&self.pids) {
+            if runs_in(pid, &self.checkout) {
+                kill("-KILL", &format!("-{pid}"));
+                kill("-KILL", &pid.to_string());
+            }
         }
     }
+}
+
+/// Whether process `pid` runs in a directory under `dir`. An ended process does not, nor does
+/// somebody else's process under a reused pid.
+fn runs_in(pid: u32, dir: &Path) -> bool {
+    fs::read_link(format!("/proc/{pid}/cwd")).is_ok_and(|cwd| cwd.starts_with(dir))
 }
 
 pub(crate) struct Checkout {
@@ -130,6 +142,19 @@ impl Checkout {
 
     pub(crate) fn file(&self, name: &str) -> PathBuf {
         self.dir.path().canonicalize().unwrap().join(name)
+    }
+
+    /// Whether `pid` still is a process of this checkout.
+    pub(crate) fn holds(&self, pid: u32) -> bool {
+        runs_in(pid, &self.repo)
+    }
+
+    /// Kill what `pidfile` records of this checkout, on drop.
+    pub(crate) fn reap(&self, pidfile: PathBuf) -> Reap {
+        Reap {
+            pids: pidfile,
+            checkout: self.repo.clone(),
+        }
     }
 
     pub(crate) fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
