@@ -1,0 +1,28 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "LE-BUSY-EXECUTABLE-FIXTURE-SECOND-RETRY": {
+      "outcome": "The busy-executable fixture asks for the writer release once, and later retries only wait.",
+      "read_set": [
+        "rust/worker-core/src/executable_test_support.rs",
+        "rust/worker-core/src/stall.rs",
+        "rust/plangraph-cli/src/land/deploy_host.rs",
+        "rust/plangraph-cli/tests/deploy_host_check.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/executable_test_support.rs",
+        "rust/plangraph-cli/tests/deploy_host_check.rs",
+        "changelog.d/LE-BUSY-EXECUTABLE-FIXTURE-SECOND-RETRY.md"
+      ],
+      "exports": ["executable_test_support::busy::run_with_writer_then"],
+      "forbid_paths": ["src/", "rust/plangraph-cli/src/"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "sh -ec 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --features test-support --lib executable_test_support; i=0; while [ $i -lt 200 ]; do cargo test -q --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_host_check; i=$((i+1)); done'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 15000
+    }
+  }
+}

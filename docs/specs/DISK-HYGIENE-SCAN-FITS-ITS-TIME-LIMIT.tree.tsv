@@ -1,0 +1,27 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/disk_hygiene_plan.rs	write	yes	E1 X1 X2 X3	S1 S3: reclaim_with_final_protection, rank_candidates (changed)
+rust/worker-core/src/disk_hygiene_plan_discovery.rs	write	yes	E1 X1 X2 X3	S1 S2: discovery and run folders (changed)
+rust/worker-core/src/disk_hygiene.rs	write	yes	E1 X1 X2 X3	S1 S2: report fields and cache sweep (changed)
+rust/worker-core/src/disk_watermark.rs	write	yes	E1 X1 X2 X3	S1: persist (changed)
+rust/worker-core/src/sweep_runs.rs	write	yes	E1 X1 X2 X3	S1: one run index per pass (changed)
+rust/worker-core/src/disk_fast_worktrees.rs	write	yes	E1 X4 X5 X6	S2: ignored_caches (changed)
+rust/worker-core/src/disk_hygiene_scan_state.rs	write	yes	E1 X7 X8 X9	S3: sizes and cursor (new)
+rust/worker-core/src/lib.rs	write	yes	E1 X7 X8 X9	S3: module registration (changed)
+rust/worker-core/src/work_copies/reap.rs	write	yes	E1 X4 X5 X6	S2: largest ended clone first (changed)
+rust/worker-core/src/bin/pg-disk-hygiene.rs	write	yes	E1 X1 X2 X3	S1: test module and exit (changed)
+rust/worker-core/src/bin/pg_disk_hygiene/linux_pass.rs	write	yes	E1 X1 X2 X3	S1 S2 S3: stage order (changed)
+rust/worker-core/src/bin/pg_disk_hygiene/scan_budget_tests.rs	write	yes	E1 X1 X2 X3	S1 S2 S3: execute_with (new)
+docs/disk-hygiene-scan.md	write	yes	E1 X1 X2 X3	S1: operator description (new)
+docs-map.d/6e341685e1611aebf41f5bb9e4c151b6d28c9319f764acb25025b2dc9d13daf7.map	write	yes	E1 X7 X8 X9	S3: docs-map entry of worker-core/src/disk_hygiene_scan_state.rs (new)
+docs-map.d/b624ff68517549ed407f01b2f9991af5234e9c694918a5b2e6d22552bef9684b.map	write	yes	E1 X1 X2 X3	S1 S2 S3: docs-map entry of worker-core/src/bin/pg_disk_hygiene/scan_budget_tests.rs (new)
+changelog.d/DISK-HYGIENE-SCAN-FITS-ITS-TIME-LIMIT.md	write	yes	E1 X1 X2 X3	S1: entry line (new)
+rust/worker-core/src/bin/pg-disk-hygiene.rs	read	yes	E1	read
+rust/worker-core/src/bin/pg_disk_hygiene/linux_pass.rs	read	yes	E1	read
+rust/worker-core/src/disk_hygiene_plan.rs	read	yes	E1	read
+rust/worker-core/src/disk_hygiene_plan_discovery.rs	read	yes	E1	read
+rust/worker-core/src/disk_hygiene.rs	read	yes	E1	read
+rust/worker-core/src/disk_fast_worktrees.rs	read	yes	E1	read
+rust/worker-core/src/disk_finished_runs.rs	read	yes	E1	read
+rust/worker-core/src/sweep_runs.rs	read	yes	E1	read
+rust/worker-core/src/work_copies.rs	read	yes	E1	read
+rust/worker-core/src/work_copies/reap.rs	read	yes	E1	read

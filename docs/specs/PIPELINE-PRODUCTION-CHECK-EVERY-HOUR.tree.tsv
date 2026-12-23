@@ -1,0 +1,44 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/pipeline_smoke.rs	write	yes	E1 X1 X2 X3	S1: pg-spawnd pipeline-smoke (new)
+rust/pg-spawnd/src/cli.rs	write	yes	E1 X1 X2 X3	S1: verb dispatch (changed)
+rust/pg-spawnd/src/main.rs	write	yes	E1 X1 X2 X3	S1: module registration (changed)
+rust/pg-spawnd/tests/pipeline_smoke.rs	write	yes	E1 X1 X2 X3	S1: CLI fixture (new)
+rust/plangraph-cli/src/oversight/mod.rs	write	yes	E2 E3	S2: oversight pipeline verb (changed)
+rust/plangraph-cli/src/oversight/pipeline.rs	write	yes	E2 E3	S2: probe and show (new)
+rust/plangraph-cli/src/oversight/checks/pipeline.rs	write	yes	E2 E3	S2: five judges and incident age (new)
+rust/plangraph-cli/src/oversight/checks/incident.rs	write	yes	E2 E3	S2: shared Keeper incident delivery (new)
+rust/plangraph-cli/src/oversight/checks/run_failures.rs	write	yes	E2 E3	S2: use shared delivery (changed)
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E2 E3	S2: check registration (changed)
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E2 E3	S2: pipeline.production row (changed)
+rust/plangraph-cli/tests/oversight_pipeline.rs	write	yes	E2 E3 X4 X5 X6 X7 X8 X9 X10 X11	S2: oversight run --check (new)
+deploy/systemd/pg-pipeline-check.service	write	yes	E2 E3	S2: hourly probe (new)
+deploy/systemd/pg-pipeline-check.timer	write	yes	E2 E3	S2: hourly probe (new)
+deploy/manifest.toml	write	yes	E2 E3	S2: unit activation (changed)
+docs/pipeline-check.md	write	yes	E2 E3	S2: operator description (new)
+rust/plangraph-cli/src/host_sync_release.rs	write	yes	E4	S3: module registration (changed)
+rust/plangraph-cli/src/host_sync_release/sync_streak.rs	write	yes	E4	S3: failure streak file (new)
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	yes	E4	S3: probe after activation (changed)
+rust/plangraph-cli/src/host_sync_release/rollout_cli.rs	write	yes	E4	S3: record cycle result (changed)
+rust/plangraph-cli/tests/host_sync_streak.rs	write	yes	E4 X12 X13 X14	S3: plangraph host-sync run (new)
+docs-map.d/b8c25bcb1db3145232bfb999f4ac521bfa363d8762605b67838ffc9ef741a417.map	write	yes	E1 X1 X2 X3	S1: docs-map entry of pg-spawnd/src/pipeline_smoke.rs (new)
+docs-map.d/a001bfb41a3af7a82a902bd08e4d5ae4ce911ad1f5f15766da1bf2a7a159101f.map	write	yes	E1 X1 X2 X3	S1: docs-map entry of pg-spawnd/tests/pipeline_smoke.rs (new)
+docs-map.d/fc70a60185b5e04470f1ca6b48182bd2d884323dc67def2fa5fc0edbae2b3497.map	write	yes	E2 E3	S2: docs-map entry of plangraph-cli/src/oversight/pipeline.rs (new)
+docs-map.d/630f744af35a1d3aed6b7b3dd65c114724a79f92dbfc5efa6d386b11e432efbe.map	write	yes	E2 E3	S2: docs-map entry of plangraph-cli/src/oversight/checks/pipeline.rs (new)
+docs-map.d/0a538943756aeded342ee0948daa2a042d6e6b124837af69a88df91ad874d687.map	write	yes	E2 E3	S2: docs-map entry of plangraph-cli/src/oversight/checks/incident.rs (new)
+docs-map.d/7a4fadb498b40ce9dc4a33caa6dbda824bd8bfdd7aebd1a83b8827cf17039c1b.map	write	yes	E2 E3	S2: docs-map entry of plangraph-cli/tests/oversight_pipeline.rs (new)
+docs-map.d/efbaa67df662e339ac6e72ffb5fab3cf0a06d79f8403f249f0cd8cf628ac189c.map	write	yes	E4	S3: docs-map entry of plangraph-cli/src/host_sync_release/sync_streak.rs (new)
+docs-map.d/2c7671253d56c355dc79fe11fd8f2e6bb9a9f436d347b363089a5d14f08acf5a.map	write	yes	E4	S3: docs-map entry of plangraph-cli/tests/host_sync_streak.rs (new)
+changelog.d/PIPELINE-PRODUCTION-CHECK-EVERY-HOUR.md	write	yes	E1 X1 X2 X3	S1: entry line (new)
+rust/plangraph-cli/src/oversight/mod.rs	read	yes	E1 E2 E3 E4	read
+rust/plangraph-cli/src/oversight/collect.rs	read	yes	E1 E2 E3 E4	read
+rust/plangraph-cli/src/oversight/finding.rs	read	yes	E1 E2 E3 E4	read
+rust/plangraph-cli/src/oversight/checks/memory.rs	read	yes	E1 E2 E3 E4	read
+rust/plangraph-cli/src/feeder/runtime/command.rs	read	yes	E1 E2 E3 E4	read
+rust/plangraph-cli/src/feeder/runtime/placement_record.rs	read	yes	E1 E2 E3 E4	read
+rust/plangraph-cli/src/feeder/shadow.rs	read	yes	E1 E2 E3 E4	read
+rust/pg-spawnd/src/spawn.rs	read	yes	E1 E2 E3 E4	read
+rust/pg-spawnd/src/placement.rs	read	yes	E1 E2 E3 E4	read
+rust/pg-spawnd/src/adapter.rs	read	yes	E1 E2 E3 E4	read
+rust/pg-spawnd/src/records_inventory.rs	read	yes	E1 E2 E3 E4	read
+rust/plangraph-cli/src/host_sync_release/rollout.rs	read	yes	E1 E2 E3 E4	read
+rust/plangraph-cli/src/host_sync_release/readback.rs	read	yes	E1 E2 E3 E4	read

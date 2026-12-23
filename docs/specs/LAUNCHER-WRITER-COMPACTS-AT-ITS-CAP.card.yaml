@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "LAUNCHER-WRITER-COMPACTS-AT-ITS-CAP": {
+      "outcome": "A launcher session of a worker role compacts at its handoff cap from the policy file and receives no handover order from the context guard.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/settings.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/policy.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/session/request.rs",
+        "rust/pg-spawnd/src/session/restart.rs",
+        "tools/hooks/ctx_guard_session.py",
+        "tools/hooks/context_compaction.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/settings.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/policy.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/session/request.rs",
+        "rust/pg-spawnd/src/session/restart.rs",
+        "rust/pg-spawnd/src/session/arguments.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "rust/pg-spawnd/tests/fleet_launch/compaction.rs",
+        "docs/spawner-sessions.md",
+        "docs-map.d/f79ef1d89aea5b3e7b3fe6ed9a984cb21e60c7e66d235f53b103ecca688cfe06.map",
+        "changelog.d/LAUNCHER-WRITER-COMPACTS-AT-ITS-CAP.md"
+      ],
+      "exports": ["per-session guard override off for worker roles"],
+      "forbid_paths": ["tools/hooks/", "src/", "tools/new_code_allowlist.txt"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": ["live-step"],
+      "estimate_tokens": 60000
+    }
+  }
+}

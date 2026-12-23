@@ -1,0 +1,57 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "SESSIONS-MODEL-LIST-FROM-ROUTE-TABLE": {
+      "outcome": "The session launcher admits every model of the route table catalog/ai-registry.json, and no hand-kept list in a local file decides.",
+      "read_set": [
+        "src/plangraph/spawner/session_tools.py",
+        "src/plangraph/spawner/sessions.py",
+        "src/plangraph/spawner/sessions_config.py",
+        "src/plangraph/retired_models.py",
+        "rust/pg-spawnd/src/session/request.rs",
+        "rust/pg-spawnd/src/session/arguments.rs",
+        "rust/pg-policy/src/line_policy.rs",
+        "rust/pg-policy/src/line_policy/port_invocation.rs",
+        "rust/plangraph-cli/src/setup.rs",
+        "rust/plangraph-cli/src/atomic.rs",
+        "catalog/ai-registry.json",
+        "catalog/ai-registry.schema.json",
+        "tests/sessions_support.py"
+      ],
+      "write_set": [
+        "catalog/ai-registry.json",
+        "rust/worker-core/src/session_models.rs",
+        "rust/worker-core/src/session_models_tests.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/pg-spawnd/src/session/request.rs",
+        "rust/pg-spawnd/tests/fleet_launch/refusals.rs",
+        "rust/plangraph-cli/src/session_config.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/tests/session_config.rs",
+        "src/plangraph/spawner/sessions_config.py",
+        "docs/spawner-sessions.md",
+        "setup/manifest.toml",
+        "rust/plangraph-cli/src/setup.rs",
+        "rust/plangraph-cli/src/setup_sessions.rs",
+        "rust/plangraph-cli/tests/setup_sessions.rs",
+        "docs-map.d/e1585b1c5b7f2b362d58e4210ef4e0cf3bf0ddb710a580bfe16d73426738e019.map",
+        "docs-map.d/8fe0ac6b8f525eb583edd4421962186305ab054a9865fb24fa5509773b2f2682.map",
+        "docs-map.d/6127d5bf264d282c236e9a70be3216632c0ceb8c0b5f4b7c2e833e0cf1d1d3c0.map",
+        "docs-map.d/13cb6f8bd647f1cf79ac4a16046870a6a3b017187f3a2b8ef83244b569e21b8d.map",
+        "docs-map.d/c94bf0bda485c36da905cd5f1c311a9a2e8b8d7b6e27088ca9d5b3b939dd2a56.map",
+        "docs-map.d/58ab8233aae7d7fb321d4be0ad8f25483dae12094c9678dd55dd00ff7065885f.map",
+        "changelog.d/SESSIONS-MODEL-LIST-FROM-ROUTE-TABLE.md"
+      ],
+      "exports": ["plangraph session-config", "setup component session-models", "worker-core session_models"],
+      "forbid_paths": ["src/plangraph/planner/", "tests/", "tools/new_code_allowlist.txt"],
+      "smoke_checks": ["git diff --check", "python tools/registry.py check", "python tools/registry.py validate"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core session_models && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test session_config --test setup_sessions --test setup_contract && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": ["public-contract", "live-step"],
+      "estimate_tokens": 90000
+    }
+  }
+}
