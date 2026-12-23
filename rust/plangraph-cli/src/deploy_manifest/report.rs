@@ -127,6 +127,8 @@ fn sample(repo: &Path, home: &Path, config: &Path) -> Result<(Pins, Vec<Row>), S
         git(
             repo,
             &[
+                // `status` would otherwise refresh the index, and a preview writes nothing.
+                "--no-optional-locks",
                 "status",
                 "--porcelain",
                 "--untracked-files=no",

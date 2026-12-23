@@ -52,11 +52,12 @@ fn regex(cell: &'static OnceLock<Regex>, form: &str) -> &'static Regex {
 struct Row<'a> {
     id: u64,
     cell: &'a str,
-    /// Whether a decision table header with this many columns stands above the row.
+    /// Whether the row's own table has a decision header with this many columns.
     tabled: bool,
 }
 
-/// Decision rows outside fenced and indented code, read as the Keeper's decision book reads them.
+/// Decision rows outside fenced and indented code. A table ends at the first line that is not a
+/// row of it, and its header ends with it.
 fn rows(text: &str) -> Vec<Row<'_>> {
     let mut fenced = false;
     let mut columns = None;
@@ -66,9 +67,11 @@ fn rows(text: &str) -> Vec<Row<'_>> {
         let indent = line.len() - body.len();
         if indent <= 3 && (body.starts_with("```") || body.starts_with("~~~")) {
             fenced = !fenced;
+            columns = None;
             continue;
         }
-        if fenced || indent >= 4 || line.starts_with('\t') {
+        if fenced || indent >= 4 || line.starts_with('\t') || !body.starts_with('|') {
+            columns = None;
             continue;
         }
         let cells: Vec<_> = line.trim().trim_matches('|').split('|').collect();
@@ -152,9 +155,14 @@ fn fields(cell: &str) -> Vec<Field> {
     static NAME: OnceLock<Regex> = OnceLock::new();
     static END: OnceLock<Regex> = OnceLock::new();
     let mut quoted = code_spans(cell);
+    // A quote mark inside a code span is code: it opens and closes nothing outside.
+    let mut prose = cell.to_owned();
+    for span in &quoted {
+        prose.replace_range(span.clone(), &" ".repeat(span.len()));
+    }
     quoted.extend(
         regex(&QUOTED, r#""[^"]*"|(?:\A|\W)('[^']*')"#)
-            .captures_iter(cell)
+            .captures_iter(&prose)
             .filter_map(|found| found.get(1).or_else(|| found.get(0)))
             .map(|found| found.range()),
     );

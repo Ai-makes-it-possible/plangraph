@@ -12,7 +12,8 @@ use std::path::Path;
 pub struct Stage {
     pub subject: String,
     pub head: String,
-    /// `fast_checks`, `push_gate:<stage>`, `ci:<job>`, `review`, `go_request`, `merge`, `host_sync`.
+    /// `fast_checks`, `push_gate:<stage>`, `ci:<job>`, `review`, `go_request`, `queue_admit`, `merge`,
+    /// `host_sync`.
     pub stage: String,
     pub host: String,
     pub start: i64,
@@ -127,6 +128,13 @@ pub fn report(stages: &[Stage], last_n: usize) -> Report {
     for s in stages {
         by.entry(s.subject.as_str()).or_default().push(s.clone());
     }
+    // A queued pull request is a finished one only once a later stage shows that it landed.
+    by.retain(|_, rows| {
+        !rows.iter().any(|s| s.stage == "queue_admit")
+            || rows
+                .iter()
+                .any(|s| matches!(s.stage.as_str(), "merge" | "host_sync"))
+    });
     let mut order: Vec<(&str, i64)> = by
         .iter()
         .map(|(k, v)| (*k, v.iter().map(|s| s.end).max().unwrap_or(0)))

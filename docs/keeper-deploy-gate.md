@@ -87,10 +87,11 @@ nothing reads the field yet. The reader (`keeper_policy/deploy_hold.rs`) is for 
 settlement of deployments after the merge. It takes a copy of the decisions file that
 the caller has pinned to one revision, and it fetches and writes nothing.
 
-`until` is optional and is the last day, in UTC, the hold applies. The field ends at `;`
-or at the end of the cell and holds nothing else. Write one field per `host` and `unit`
-pair. The row counts only under a table header whose third column is `decision` and that
-has as many columns as the row. Prose, a quoted field, a field with any other word and a
-row inside a code block give no hold. A hold ends when its day passes or when a later row
+`until` is optional and is the last day, in UTC, the hold applies. The field ends at `;`,
+at `·`, at the next named field (such as `Waives:`) or at the end of the cell, and holds
+nothing else. Write one field per `host` and `unit` pair. The row counts only when the
+header of its own table has `decision` as its third column and as many columns as the row;
+the table ends at the first line that does not start with `|`. Prose, a quoted field, a
+field with any other word and a row inside a code block give no hold. A hold ends when its day passes or when a later row
 supersedes, corrects, withdraws or replaces its decision, written with the number directly
 after the verb (`Supersedes D-12`). Other wording, such as "lifts the hold", ends nothing.

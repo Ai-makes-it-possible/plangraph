@@ -75,8 +75,7 @@ impl Fixture {
     /// Commit `rows` as the decisions file of the author checkout.
     fn decide_without_fetch(&self, rows: &str) {
         let author = self.path("author");
-        let text = format!("| id | project | decision | by | why |\n|---|---|---|---|---|\n{rows}");
-        std::fs::write(author.join("DECISIONS.md"), text).unwrap();
+        std::fs::write(author.join("DECISIONS.md"), book(rows)).unwrap();
         git(&author, &["add", "-A"]);
         git(
             &author,
@@ -194,6 +193,8 @@ fn decision_hold_binds_exact_pair_and_never_proves_live() {
         format!("Write it as ``a ` b Deploy-Hold: host={KEEPER} unit={UNIT};``."),
         format!("An open span `Deploy-Hold: host={KEEPER} unit={UNIT};"),
         format!("The form is \"Deploy-Hold: host={KEEPER} unit={UNIT}\""),
+        format!("A `\"` mark, then \"Deploy-Hold: host={KEEPER} unit={UNIT};\" as the form."),
+        format!("A `'` mark, then 'Deploy-Hold: host={KEEPER} unit={UNIT};' as the form."),
         format!("X-Deploy-Hold: host={KEEPER} unit={UNIT}"),
         format!("Deploy-Hold: host={KEEPER} unit={UNIT} until 2026-01-01"),
         format!("Deploy-Hold: host={KEEPER} unit={UNIT} until=soon"),
@@ -225,6 +226,15 @@ fn decision_hold_binds_exact_pair_and_never_proves_live() {
     assert!(!text(
         "| id | project | decision | decision | why |\n".to_owned() + &active
     ));
+    // The header ends with its table: a later table of the same width inherits nothing.
+    let other = "| id | name | example | by | why |\n|---|---|---|---|---|\n";
+    for gap in ["\n", "Prose.\n", "```\n```\n"] {
+        assert!(
+            !text(book(&format!("{gap}{other}{active}"))),
+            "{gap:?} then another table"
+        );
+        assert!(!text(book(&format!("{gap}{active}"))), "{gap:?} then a row");
+    }
     // A field outside the decision cell carries no authority.
     assert!(!held(&format!(
         "| D-10 | plangraph | off | operator | {field} |\n"

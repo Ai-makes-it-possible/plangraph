@@ -107,20 +107,45 @@ impl Candidate {
         )
     }
 
+    fn subject(&self) -> String {
+        format!("pr-{}", self.pr)
+    }
+
     /// Append the queue status to the landing stage ledger.
-    fn record(&self, home: &Path, started: i64) -> Result<(), String> {
+    fn record(&self, home: &Path, started: i64, result: &str) -> Result<(), String> {
         timeline::append(
             &timeline::ledger(home),
             &timeline::Stage {
-                subject: format!("pr-{}", self.pr),
+                subject: self.subject(),
                 head: self.head.clone(),
                 stage: "queue_admit".into(),
                 host: "github".into(),
                 start: started,
                 end: chrono::Utc::now().timestamp(),
-                result: "queued".into(),
+                result: result.into(),
             },
         )
+    }
+
+    /// Report an entry already in the queue. An applying run records it when this head has no row
+    /// yet, as after a run that stopped or could not write once GitHub had accepted.
+    fn found(&self, home: &Path, position: u64, apply: bool) -> Vec<String> {
+        let mut lines = vec![self.queued(position)];
+        if apply {
+            let recorded = timeline::load(&timeline::ledger(home)).and_then(|rows| {
+                let known = rows.iter().any(|row| {
+                    row.stage == "queue_admit"
+                        && row.head == self.head
+                        && row.subject == self.subject()
+                });
+                if known {
+                    return Ok(());
+                }
+                self.record(home, chrono::Utc::now().timestamp(), "found_queued")
+            });
+            lines.extend(recorded.err().map(not_recorded));
+        }
+        lines
     }
 
     /// Queue exactly the reviewed head; GitHub refuses when the head moved.
@@ -148,6 +173,11 @@ impl Candidate {
             self.pr, self.head
         ))
     }
+}
+
+/// The pull request is queued by now, so a failed record is reported, not refused.
+fn not_recorded(error: String) -> String {
+    format!("queue status not recorded: {error}")
 }
 
 fn parse(args: &[String]) -> Result<(BTreeMap<String, String>, bool), String> {
@@ -199,7 +229,7 @@ pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, Strin
         base: commit("base")?,
     };
     if let Pull::Queued(position) = candidate.read()? {
-        return Ok(vec![candidate.queued(position)]);
+        return Ok(candidate.found(home, position, apply));
     }
     let started = chrono::Utc::now().timestamp();
     // A preview records nothing; an applied admission keeps the ledgers it was judged by.
@@ -214,13 +244,15 @@ pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, Strin
     }
     // Asking the hosts takes time: the pull request and main are read again before the write.
     match candidate.read()? {
-        Pull::Queued(position) => lines.push(candidate.queued(position)),
+        Pull::Queued(position) => lines.extend(candidate.found(home, position, apply)),
         Pull::Ready(node) => {
             lines.push(candidate.enqueue(&node)?);
-            // The pull request is queued by now, so a failed record is reported, not refused.
-            if let Err(error) = candidate.record(home, started) {
-                lines.push(format!("queue status not recorded: {error}"));
-            }
+            lines.extend(
+                candidate
+                    .record(home, started, "queued")
+                    .err()
+                    .map(not_recorded),
+            );
         }
     }
     Ok(lines)

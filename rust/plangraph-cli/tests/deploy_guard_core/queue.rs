@@ -27,8 +27,8 @@ struct Fleet {
 
 impl Fleet {
     /// One host that runs the release of `repo`, and a pull request on its head of main.
-    fn new(exception_until: Option<&str>) -> Self {
-        Self::with(exception_until.map(|until| ("fixture", until)), false)
+    fn new() -> Self {
+        Self::with(None, false)
     }
 
     /// `exception` names its host and last day; `unit` adds a manifest unit that stays inactive.
@@ -181,10 +181,15 @@ impl Fleet {
     }
 
     fn pull(&self, file: &str, head: &str, base: &str) {
+        self.pull_of("PR_1", file, head, base);
+    }
+
+    /// What the forge answers to a read of the pull request with the node id `node`.
+    fn pull_of(&self, node: &str, file: &str, head: &str, base: &str) {
         self.answer(
             file,
             json!({"data": {"repository": {"pullRequest": {
-                "id": "PR_1", "state": "OPEN", "isDraft": false, "headRefOid": head,
+                "id": node, "state": "OPEN", "isDraft": false, "headRefOid": head,
                 "baseRefName": "main", "baseRef": {"target": {"oid": base}},
                 "mergeQueueEntry": null}}}}),
         );
@@ -211,10 +216,10 @@ impl Fleet {
     }
 
     fn admit(&self, extra: &[&str]) -> (Option<i32>, String) {
-        self.admit_pr(7, extra)
+        self.admit_pr(7, HEAD, extra)
     }
 
-    fn admit_pr(&self, number: u64, extra: &[&str]) -> (Option<i32>, String) {
+    fn admit_pr(&self, number: u64, head: &str, extra: &[&str]) -> (Option<i32>, String) {
         let number = number.to_string();
         let repo = self.repo();
         let ledgers = self.root.path().join("center-ledgers");
@@ -226,7 +231,7 @@ impl Fleet {
             "--pr",
             &number,
             "--head",
-            HEAD,
+            head,
             "--base",
             &self.base,
             "--deploy-ledgers",
@@ -284,7 +289,7 @@ impl Fleet {
 
 #[test]
 fn queue_admission_binds_head_and_overdue_deployment() {
-    let fleet = Fleet::new(None);
+    let fleet = Fleet::new();
     let (code, said) = fleet.admit(&[]);
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("QUEUE-PREVIEW PR #7"), "{said}");
@@ -321,19 +326,25 @@ fn queue_admission_binds_head_and_overdue_deployment() {
 
 #[test]
 fn an_independent_and_a_train_pull_request_pass_the_same_admission() {
-    let fleet = Fleet::new(None);
-    // The second number stands for an aggregate train: admission binds both alike.
-    for number in [7, 8] {
-        fleet.entry(number, HEAD);
-        let (code, said) = fleet.admit_pr(number, &["--apply"]);
+    let fleet = Fleet::new();
+    // The second stands for an aggregate train, with its own node and head.
+    let train = "4".repeat(40);
+    for (number, node, head) in [(7, "PR_1", HEAD), (8, "PR_train", train.as_str())] {
+        fleet.pull_of(node, "pull.json", head, &fleet.base);
+        fleet.entry(number, head);
+        let (code, said) = fleet.admit_pr(number, head, &["--apply"]);
         assert_eq!(code, Some(0), "{said}");
         assert!(said.contains(&format!("QUEUED PR #{number} ")), "{said}");
+        let sent = fleet.enqueued();
+        let last = sent.lines().last().unwrap();
+        assert!(last.contains(&format!("id={node} ")), "{last}");
+        assert!(last.ends_with(&format!("head={head}")), "{last}");
     }
 }
 
 #[test]
 fn a_queue_readback_without_the_entry_of_this_head_is_refused() {
-    let fleet = Fleet::new(None);
+    let fleet = Fleet::new();
     let refused = || {
         let (code, said) = fleet.admit(&["--apply"]);
         assert_eq!(code, Some(3), "{said}");
@@ -356,7 +367,7 @@ fn a_queue_readback_without_the_entry_of_this_head_is_refused() {
 
 #[test]
 fn a_queued_pull_request_is_reported_only_for_main() {
-    let fleet = Fleet::new(None);
+    let fleet = Fleet::new();
     for (branch, code) in [("main", 0), ("release", 3)] {
         fleet.answer(
             "pull.json",
@@ -374,7 +385,7 @@ fn a_queued_pull_request_is_reported_only_for_main() {
 
 #[test]
 fn a_moved_head_or_base_is_refused_before_any_write() {
-    let fleet = Fleet::new(None);
+    let fleet = Fleet::new();
     let other = "2".repeat(40);
     fleet.pull("pull.json", &other, &fleet.base);
     let (code, said) = fleet.admit(&["--apply"]);
@@ -409,6 +420,16 @@ fn an_overdue_entry_refuses_admission_unless_a_dated_exception_covers_it() {
     ] {
         let fleet = Fleet::with(exception, false);
         fleet.overdue();
+        let ledger = || fs::read(fleet.state("deploy-ledgers/fixture.json")).unwrap();
+        let recorded = ledger();
+        // A preview judges by the recorded debt and leaves it as it is.
+        let (code, said) = fleet.admit(&[]);
+        assert_eq!(
+            code,
+            Some(if admitted { 0 } else { 3 }),
+            "preview {exception:?}: {said}"
+        );
+        assert_eq!(ledger(), recorded, "a preview wrote a ledger");
         let (code, said) = fleet.admit(&["--apply"]);
         assert_eq!(
             code,
@@ -427,7 +448,7 @@ fn an_overdue_entry_refuses_admission_unless_a_dated_exception_covers_it() {
 
 #[test]
 fn a_host_that_does_not_answer_or_runs_another_release_is_named_with_its_cause() {
-    let fleet = Fleet::new(None);
+    let fleet = Fleet::new();
     fleet.registry(&["away"]);
     let (code, said) = fleet.admit(&["--apply"]);
     assert_eq!(code, Some(3), "{said}");
@@ -457,10 +478,11 @@ fn an_inactive_unit_older_than_a_day_refuses_admission() {
     fleet.age("unit:probe");
     let status = fleet.run(&["deploy-status"]);
     let text = String::from_utf8_lossy(&status.stdout);
-    assert!(
-        text.contains("unit:probe Inactive probe.service is inactive (not live for 8640"),
-        "{text}"
-    );
+    let age = text
+        .split_once("unit:probe Inactive probe.service is inactive (not live for ")
+        .and_then(|(_, rest)| rest.split_once("s)"))
+        .and_then(|(age, _)| age.parse::<i64>().ok());
+    assert!(age.is_some_and(|age| age > 86_400), "{text}");
     let (code, said) = fleet.admit(&["--apply"]);
     assert_eq!(code, Some(3), "{said}");
     assert!(
@@ -487,4 +509,72 @@ fn a_host_behind_a_unit_only_change_is_refused() {
         "{said}"
     );
     assert_eq!(fleet.enqueued(), "");
+}
+
+#[test]
+fn a_preview_leaves_the_index_of_the_host_checkout_as_it_is() {
+    let fleet = Fleet::new();
+    // A changed time on an unchanged file is what makes `git status` write the index again.
+    let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    fs::File::options()
+        .write(true)
+        .open(fleet.repo().join("deploy/manifest.toml"))
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+    let index = || fs::read(fleet.repo().join(".git/index")).unwrap();
+    let before = index();
+    let (code, said) = fleet.admit(&[]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(index() == before, "a preview wrote the Git index");
+}
+
+#[test]
+fn an_applying_run_records_a_queue_entry_that_has_no_row_without_queueing_again() {
+    let fleet = Fleet::new();
+    let timeline = fleet.state("land-timeline.jsonl");
+    let rows = || {
+        fs::read_to_string(&timeline)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    fs::create_dir_all(&timeline).unwrap();
+    let (code, said) = fleet.admit(&["--apply"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("queue status not recorded"), "{said}");
+    fs::remove_dir(&timeline).unwrap();
+
+    let queued = json!({"data": {"repository": {"pullRequest": {
+        "id": "PR_1", "state": "OPEN", "isDraft": false, "headRefOid": HEAD,
+        "baseRefName": "main", "baseRef": {"target": {"oid": fleet.base}},
+        "mergeQueueEntry": {"id": "MQE_1", "position": 1}}}}});
+    fleet.answer("pull.json", queued.clone());
+    let (code, said) = fleet.admit(&[]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(!timeline.exists(), "a preview recorded a row");
+    for _ in 0..2 {
+        let (code, said) = fleet.admit(&["--apply"]);
+        assert_eq!(code, Some(0), "{said}");
+        assert!(said.contains("ALREADY-QUEUED PR #7"), "{said}");
+        assert!(!said.contains("not recorded"), "{said}");
+        let rows = rows();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(
+            [&rows[0]["subject"], &rows[0]["head"], &rows[0]["result"]],
+            ["pr-7", HEAD, "found_queued"]
+        );
+    }
+    assert_eq!(fleet.enqueued().lines().count(), 1);
+
+    // The entry may also appear while the hosts are asked.
+    fs::remove_file(&timeline).unwrap();
+    fleet.pull("pull.json", HEAD, &fleet.base);
+    fleet.answer("next.json", queued);
+    let (code, said) = fleet.admit(&["--apply"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("ALREADY-QUEUED PR #7"), "{said}");
+    assert_eq!(rows().len(), 1);
+    assert_eq!(fleet.enqueued().lines().count(), 1);
 }
