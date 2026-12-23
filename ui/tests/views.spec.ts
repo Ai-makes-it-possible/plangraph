@@ -192,6 +192,34 @@ test("closing the panel with the keyboard brings the phase into view, no further
   if (!phone(page)) expect(Math.min(...gaps)).toBeLessThan(48)
 })
 
+test("a drag takes over from a move that has not ended", async ({ app, page }) => {
+  test.skip(phone(page), "one pointer is enough to tell")
+  app.files = chained(["g0", "g1"], 4)
+  await graph(app, page, `${PROJECT}?open=g0`)
+  await still(page)
+  const view = (await page.getByTestId("graph").first().boundingBox())!
+  /** Where a box lies from the middle of the graph. */
+  const offset = () =>
+    page.locator('[data-testid="phase-node"][data-phase="G0P0"]').evaluate((el) => {
+      const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
+      const r = el.getBoundingClientRect()
+      return { x: r.x - view.x - view.width / 2, y: r.y - view.y - view.height / 2 }
+    })
+  // The button starts a move, and the drag follows before its time is up.
+  await page.getByRole("button", { name: "Fit the graph" }).click()
+  await page.mouse.move(view.x + 6, view.y + view.height - 6)
+  await page.mouse.down()
+  await page.mouse.move(view.x + 206, view.y + view.height - 106)
+  await page.mouse.up()
+  const dragged = await offset()
+  const size = page.viewportSize()!
+  await page.setViewportSize({ width: size.width - 120, height: size.height - 80 })
+  await still(page)
+  const after = await offset()
+  expect(Math.abs(after.x - dragged.x)).toBeLessThan(2)
+  expect(Math.abs(after.y - dragged.y)).toBeLessThan(2)
+})
+
 test("the box of the unsorted opens itself, also where a phase of its old name stands for another", async ({ app, page }) => {
   app.files = {
     "plan.json": plan([item("harbour", "STORE-1", "open", "STORE"), item("harbour", "UNSURE-1", "open", "STORE")]),
