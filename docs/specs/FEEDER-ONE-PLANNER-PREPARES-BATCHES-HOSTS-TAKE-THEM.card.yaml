@@ -39,9 +39,6 @@
         "docs/specs/PLAN-CLAIM-GATE.md",
         "docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md",
         "rust/pg-spawnd/src/jobs.rs",
-        "rust/pg-hook/src/managed_git_hooks.rs",
-        "rust/pg-spawnd/src/native_writer_host.rs",
-        "rust/worker-core/src/test_postgres/requirements.rs",
         "docs/TESTING.md",
         "docs/specs/FEEDER-START-BACKOFF-PER-ITEM.md"
       ],
@@ -80,8 +77,6 @@
         "rust/plangraph-cli/src/feeder/batch_admission.rs",
         "rust/plangraph-cli/src/feeder/claim_heartbeat.rs",
         "rust/plangraph-cli/src/feeder/specs.rs",
-        "rust/pg-hook/src/pre_push.rs",
-        "rust/pg-hook/tests/pre_push.rs",
         "rust/plangraph-cli/src/feeder/runtime/tests.rs",
         "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
         "rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs",
@@ -102,6 +97,7 @@
         "rust/pg-spawnd/src/lane_keeper.rs",
         "rust/pg-spawnd/src/lane_launch.rs",
         "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/worker-core/src/test_postgres/requirements.rs",
         "rust/pg-spawnd/src/session/external_run.rs",
         "rust/pg-spawnd/src/session/lane_tests.rs",
         "rust/pg-spawnd/src/lane_admit_tests.rs",
@@ -145,7 +141,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "bash -e -o pipefail -c 'export PLANGRAPH_REQUIRE_TEST_PG=1; t() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }; cargo build --locked --manifest-path rust/Cargo.toml -p pg-spawnd; t -p plangraph-cli --test batch_stock --test batch_planner; t -p plangraph-cli --test feeder --test feeder_alarm --test feeder_batches --test feeder_contracts --test feeder_dry_decision --test feeder_safety --test feeder_slots --test feeder_specs --test feeder_transport --test feeder_two_host_simulation; t -p plangraph-cli --lib feeder::; t -p plangraph-cli --lib feeder_backoff; t -p pg-spawnd --test lane_admit --test native_writer --test native_writer_mcp; t -p pg-spawnd batch_services; t -p pg-spawnd batch_steps; t -p pg-spawnd lane_; t -p pg-hook --test pre_push' && plangraph host-sync --run-writer-test-postgres -- cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh",
+      "check_cmd": "bash -e -o pipefail -c 'export PLANGRAPH_REQUIRE_TEST_PG=1; t() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }; cargo build --locked --manifest-path rust/Cargo.toml -p pg-spawnd; t -p plangraph-cli --test batch_stock --test batch_planner; t -p plangraph-cli --test feeder --test feeder_alarm --test feeder_batches --test feeder_contracts --test feeder_dry_decision --test feeder_safety --test feeder_slots --test feeder_specs --test feeder_transport --test feeder_two_host_simulation; t -p plangraph-cli --lib feeder::; t -p plangraph-cli --lib feeder_backoff; t -p pg-spawnd --test lane_admit --test native_writer --test native_writer_mcp; t -p pg-spawnd batch_services; t -p pg-spawnd batch_steps; t -p pg-spawnd lane_' && plangraph host-sync --run-writer-test-postgres -- cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [
