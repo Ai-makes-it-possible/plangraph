@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import type { Answer } from "@/data/owner"
 import { readPlan } from "@/data/plan"
-import { historyOf, narrow } from "./history"
+import { historyOf, narrow, sameAnswer } from "./history"
 
 const NOW = Date.parse("2030-03-01T00:00:00Z")
 const day = (n: number) => `2030-02-${String(n).padStart(2, "0")}T10:00:00Z`
@@ -87,5 +87,33 @@ describe("T1: the history of what was the owner's", () => {
     const past = historyOf(many, new Map(), new Map())
     expect(past).toHaveLength(600)
     expect(narrow(past, { project: "harbour", days: null, query: "n-599" }, NOW)).toHaveLength(1)
+  })
+})
+
+describe("T3: whether the plan's answer says the same as the saved one", () => {
+  test.each([
+    ["Green", "“Green”"],
+    ["Green.", "green"],
+    ["„green“.", "«Green»"],
+    ["\"Green.\"", "green"],
+    ["Green,  the dark one!", "green, the dark one"],
+  ])("is the same: %s and %s", (one, other) => {
+    expect(sameAnswer(one, other)).toBe(true)
+  })
+
+  test.each([
+    ["echo \"ready", "echo \"ready\""],
+    ["\"a\" and \"b\"", "a\" and \"b"],
+    ["green, dark", "green dark"],
+    ["ls -l", "ls -L"],
+    ["cd ..", "cd ."],
+    ["cd Harbour", "cd harbour"],
+    ["echo Ready", "echo ready"],
+    ["grep \"Ready\" log", "grep \"ready\" log"],
+    ["open C:\\Boats", "open C:\\boats"],
+    ["Run `Gate`", "run `gate`"],
+    ["tree ..", "tree ."],
+  ])("is another: %s and %s", (one, other) => {
+    expect(sameAnswer(one, other)).toBe(false)
   })
 })

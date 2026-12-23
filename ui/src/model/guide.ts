@@ -20,7 +20,7 @@ const DOLLAR = /^\s*\$\s+(\S.*)$/
 /** A line after which the next ones are typed as they stand. */
 const ASKS_TO_PASTE = /\b(?:paste|type|enter|run)\b.*:\s*$/i
 const PROGRAMS = new Set(
-  "apt brew cargo cat cd chmod chown cp curl docker dotnet fleet-msg gh git journalctl kubectl ls make mkdir mount mv net npm npx og-memory omnigraph pip pip3 plangraph podman python python3 rm rsync sc scp ssh sudo systemctl tailscale tar uv wget winget wsl".split(" "),
+  "apt brew cargo cat cd chmod chown cp curl docker dotnet echo fleet-msg gh git journalctl kubectl ls make mkdir mount mv net npm npx og-memory omnigraph pip pip3 plangraph podman python python3 rm rsync sc scp ssh sudo systemctl tailscale tar uv wget winget wsl".split(" "),
 )
 const TAKES = /\b(?:it takes|this takes|takes|together)\s+((?:(?:about|around|roughly|under|up to|less than)\s+)?\d+(?:\s*(?:to|-|–)\s*\d+)?\s*(?:seconds?|minutes?|min|hours?))\b/i
 const WORKED = /\bit worked (?:when|if)\b/i
@@ -30,7 +30,7 @@ const BETWEEN = /(\n\s*\n|(?<=[.!?])\s+(?=["'(]?[A-Z0-9]))/
 const SENTENCE = /^["'(]?[A-Z].*[.!?]["')]?$/
 
 /** A program with something after it, a PowerShell verb, or a word with an option. */
-function isCommand(span: string) {
+export function isCommand(span: string) {
   const [first = "", ...rest] = span.trim().split(/\s+/)
   if (!rest.length) return false
   return PROGRAMS.has(first) || /^[A-Z][a-z]+-[A-Z]\w+$/.test(first) || first.startsWith("./") || (/^[a-z][\w.-]*$/.test(first) && rest.some((word) => /^--?[a-z]/.test(word)))

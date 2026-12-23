@@ -2,6 +2,7 @@ import { chosenWords, type Answer } from "@/data/owner"
 import type { Item, ItemState } from "@/data/plan"
 import { instant } from "@/lib/format"
 import { isClosed, isOwners, isRule, isTask } from "./counts"
+import { isCommand } from "./guide"
 
 /** A question or task of the owner that was answered, done or cancelled. */
 export interface Past {
@@ -85,4 +86,26 @@ export function narrow(past: Past[], { project, days, query }: Narrowing, now: n
     (each) =>
       (project === null || each.project === project) && (since === null || instant(each.when?.at ?? null) >= since) && (!sought || each.words.includes(sought)),
   )
+}
+
+/** A sentence's last sign; a dot behind a space or a dot belongs to a path. */
+const LAST_SIGN = /(?<=[\p{L}\p{N}\p{Quotation_Mark})])[.,;:!]+$/u
+const PAIRS = ['""', "''", "“”", "„“", "„”", "””", "‘’", "‚‘", "‚’", "«»", "»«", "‹›", "›‹"]
+
+/** Without the one pair of quotation marks that stands around the whole of it. */
+function unquoted(text: string) {
+  const [open = "", close = ""] = [text[0], text.at(-1)]
+  const inner = text.slice(1, -1)
+  return text.length > 1 && PAIRS.includes(open + close) && !inner.includes(open) && !inner.includes(close) ? inner : text
+}
+
+const words = (text: string) => unquoted(text.trim().replace(LAST_SIGN, "")).replace(LAST_SIGN, "").replace(/\s+/g, " ").trim()
+
+/** What a shell or a program may read, where any change of a sign is another answer. */
+const isTyped = (text: string) => isCommand(text) || /[`"$\\/|=<>]|(^|\s)-/.test(text)
+
+/** Whether two answers say the same: words without regard to case and the last sign, commands sign for sign. */
+export function sameAnswer(one: string, other: string): boolean {
+  const [a, b] = [words(one), words(other)]
+  return isTyped(a) || isTyped(b) ? one.trim() === other.trim() : a.toLowerCase() === b.toLowerCase()
 }

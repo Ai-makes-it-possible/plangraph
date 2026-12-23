@@ -1,6 +1,6 @@
 import { chosenWords } from "@/data/owner"
 import { UNREADABLE } from "@/lib/format"
-import type { Past } from "@/model/history"
+import { sameAnswer, type Past } from "@/model/history"
 
 interface Props {
   past: Past
@@ -10,14 +10,11 @@ interface Props {
   planOnly?: boolean
 }
 
-/** The words alone: without case, punctuation, spaces and the quotation marks around them. */
-const bare = (text: string) => text.toLowerCase().replace(/[\s.,;:!]+/g, " ").replace(/^[ \p{Quotation_Mark}]+|[ \p{Quotation_Mark}]+$/gu, "")
-
 /** What was answered: what was saved on the page, and of what the plan holds only what says something else. */
 export function PastAnswer({ past, short = false, planOnly = false }: Props) {
   const { saved, unreadable, answer, decision, note } = past
   const mine = saved ? chosenWords(saved) : null
-  const other = (text: string | null) => (text && (mine === null || bare(text) !== bare(mine)) ? text : null)
+  const other = (text: string | null) => (text && (mine === null || !sameAnswer(text, mine)) ? text : null)
   const [held, noted] = [other(answer), other(note)]
   return (
     <span className="flex flex-col gap-1 text-sm [overflow-wrap:anywhere]">
