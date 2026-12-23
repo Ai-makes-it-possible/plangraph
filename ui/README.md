@@ -66,6 +66,13 @@ item link to its page as "your answer". A saved choice is shown in the words the
 the answer, never by the present label; an answer without stored words is shown by its option ids.
 "If you do not answer: …" stands whole in the list.
 
+The page Questions lists what can be answered or done now: questions with options and tasks that wait
+for nothing, filtered as "All", "Questions" or "Tasks" and by project. A task's text reads as a guide:
+numbered steps, a copy button at every command, how long it takes and how one sees that it worked,
+where the text says so (`src/model/guide.ts`). "History" (`#/questions/history`) lists what was
+answered, done or cancelled, and says where the plan does not hold the answer. Every project has one
+colour on every page, given by the age of its oldest item (`src/model/colours.ts`), always with its name.
+
 An answer the service cannot read is said to be saved and unreadable, never replaced by an older one; so
 is a saved order. Where the service leaves out whether an item changed, the page says it could not check
 and takes the care of a changed one. A failed read of the state does not push aside what a read under

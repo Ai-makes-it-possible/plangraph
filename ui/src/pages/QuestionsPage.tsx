@@ -8,6 +8,7 @@ import { changeNote, cut, plural, UNREADABLE } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import { isClosed, isTask } from "@/model/counts"
 import { checked, projectOf, sections, unanswered, type Question } from "@/model/questions"
+import { Parts } from "./Parts"
 import { ProjectFilter } from "./ProjectFilter"
 import { ProjectMark, useColour } from "./ProjectMark"
 import { age, Checked, Deadline } from "./questionWords"
@@ -80,6 +81,9 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 py-4 sm:px-6 sm:py-8">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Questions</h1>
+        <div className="mt-2 flex">
+          <Parts history={false} />
+        </div>
         {!all.waiting.length ? (
           <p className="mt-1 text-sm text-muted-foreground">Nothing waits for your answer.</p>
         ) : owner.state?.canWrite ? (

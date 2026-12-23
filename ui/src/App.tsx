@@ -17,6 +17,7 @@ import { projectOrder } from "@/model/order"
 import { describeQuestion, questionsOf, sections, type Question } from "@/model/questions"
 import { OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
+import { ALL_PAST, HistoryPage, type PastView } from "@/pages/HistoryPage"
 import { ProjectList } from "@/pages/ProjectList"
 import { Colours } from "@/pages/ProjectMark"
 import { ProjectPage } from "@/pages/ProjectPage"
@@ -32,6 +33,7 @@ function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
   if (route.page === "now") return [{ label: "Now" }]
   if (route.page === "pulls") return [{ label: "Pull requests" }]
   if (route.page === "questions") {
+    if (route.key === null && route.history) return [{ label: "Questions", route: { page: "questions", key: null } }, { label: "History" }]
     if (route.key === null) return [{ label: "Questions" }]
     return [{ label: "Questions", route: { page: "questions", key: null } }, { label: route.key.slice(route.key.indexOf(":") + 1) }]
   }
@@ -100,6 +102,7 @@ export function App() {
   const now = useNow(60_000, plan)
   const colours = useMemo(() => projectColours(plan?.items ?? NO_ITEMS), [plan])
   const view = useState<QuestionsView>({ project: null, show: "all" })
+  const pastView = useState<PastView>(ALL_PAST)
   const order = owner.state?.order ?? null
   const saved = useMemo(() => (owner.state ? savedKeys(owner.state) : undefined), [owner.state])
   const questions = useMemo(
@@ -141,7 +144,7 @@ export function App() {
       }
     >
       <div className="flex h-full flex-col">
-        <Page {...{ route, data, plan, groups, owner, answers, questions, now, cameFrom, view }} />
+        <Page {...{ route, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }} />
       </div>
     </Shell>
     </Colours>
@@ -161,9 +164,10 @@ interface PageProps {
   cameFrom: RefObject<string | null>
   /** What the list of questions is narrowed to; it lasts while one of them is open. */
   view: [QuestionsView, Dispatch<SetStateAction<QuestionsView>>]
+  pastView: [PastView, Dispatch<SetStateAction<PastView>>]
 }
 
-function Page({ route, data, plan, groups, owner, answers, questions, now, cameFrom, view }: PageProps) {
+function Page({ route, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }: PageProps) {
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
@@ -193,7 +197,9 @@ function Page({ route, data, plan, groups, owner, answers, questions, now, cameF
         {route.page === "project" ? (
           <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
         ) : route.page === "questions" ? (
-          route.key === null ? (
+          route.key === null && route.history ? (
+            <HistoryPage items={plan.items} groups={groups} owner={owner} now={now} view={pastView} cameFrom={cameFrom} />
+          ) : route.key === null ? (
             <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} cameFrom={cameFrom} view={view} />
           ) : (
             <OneQuestion itemKey={route.key} questions={questions!} {...{ plan, groups, owner, answers, now }} />

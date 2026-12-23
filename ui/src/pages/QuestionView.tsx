@@ -10,10 +10,12 @@ import type { ItemIndex } from "@/model/details"
 import { isClosed, waitsForOwner } from "@/model/counts"
 import { jumpTo } from "@/model/jump"
 import { answerable, checked, projectOf, type Question } from "@/model/questions"
+import { historyOf } from "@/model/history"
 import { textParts, type TextPart } from "@/model/steps"
 import { AnswerForm } from "./AnswerForm"
 import { ProjectMark } from "./ProjectMark"
 import { age, Checked, Deadline } from "./questionWords"
+import { PastAnswer } from "./PastAnswer"
 import { References } from "./References"
 import { GuideSummary, GuideText, NO_GUIDE } from "./TaskGuide"
 
@@ -48,7 +50,10 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   const text = guide ? <GuideText guide={guide} /> : <Text parts={textParts(parts.body)} />
   const answer = owner.state?.answers.get(item.key)
   // It is read before a choice; folded once it needs no answer, and where a change of it is to be shown.
-  const upfront = !!parts.body && waitsForOwner(item) && answer?.itemChanged !== false && !changed?.differed
+  // What is over is read as it was asked: its text, its options and what was answered.
+  const over = isClosed(item)
+  const past = over || !item.waitsOnOperator ? historyOf([item], owner.state?.answers, owner.state?.unreadable ?? new Map()).find((each) => each.key === item.key) : undefined
+  const upfront = !!parts.body && (over || waitsForOwner(item)) && answer?.itemChanged !== false && !changed?.differed
   // Nothing is saved against a text that was not open since it changed: until a save, it cannot be folded.
   const unread = !!changed?.differed || (answerable(item) && !!answer && answer.itemChanged !== false)
   return (
@@ -111,6 +116,22 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
       {upfront && (
         <section data-testid="question-text" className="flex flex-col gap-2">
           {text}
+        </section>
+      )}
+
+      {past && (
+        <section className="flex flex-col gap-2">
+          {!!item.choices?.options.length && (
+            <ul aria-label="Options as they were" data-testid="past-options" className="flex flex-col gap-1">
+              {item.choices.options.map((option) => (
+                <li key={option.id} className="rounded-lg border px-3 py-2 text-sm [overflow-wrap:anywhere]">
+                  <span className="font-medium">{option.label}</span>
+                  {option.consequence && <span className="block text-muted-foreground">{option.consequence}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <PastAnswer past={past} planOnly />
         </section>
       )}
 
