@@ -1,5 +1,6 @@
 //! The owner's write path of the web interface: the service behind `/next/api/`.
 //! Every write is a keeper message of the principal `owner-web`; reference: `docs/owner-web.md`.
+mod requests;
 mod serve;
 mod store;
 

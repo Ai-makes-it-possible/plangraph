@@ -1,6 +1,7 @@
 path	write	budget	entry points	new or changed
 rust/plangraph-cli/src/owner_web/mod.rs	write	+220 lines	E1 E9	new
 rust/plangraph-cli/src/owner_web/serve.rs	write	+380 lines	E1 E2 E3 E4	new
+rust/plangraph-cli/src/owner_web/requests.rs	write	+490 lines	E5 E6 E7 E8 E9	new
 rust/plangraph-cli/src/owner_web/store.rs	write	+340 lines	E5 E6 E7 E8 E9	new
 rust/plangraph-cli/src/fleet_msg/endpoint.rs	write	+40 lines	E8	changed
 rust/plangraph-cli/src/fleet_msg/mod.rs	write	+6 lines	E8	changed
