@@ -1,5 +1,7 @@
 //! The release install plan: the host binaries every workspace crate marks in its Cargo metadata.
-use crate::deploy_manifest::stamp::git;
+#[path = "host_sync_plan_members.rs"]
+mod members;
+
 use crate::land::deploy_derive::Crates;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -99,8 +101,8 @@ pub(super) fn plan(metadata: &Value, with_optional: bool) -> Result<Vec<Binary>,
     Ok(plan)
 }
 
-/// The programs that the crate manifests committed at `head` mark for this profile. It reads Git
-/// alone, so a consumer of a build host needs no cargo.
+/// The programs that the release workspace members committed at `head` mark for this profile. It
+/// reads Git alone, so a consumer of a build host needs no cargo.
 pub(super) fn marked_at(repo: &Path, head: &str, with_optional: bool) -> io::Result<Vec<Binary>> {
     let keys: &[&str] = if with_optional {
         &[ALWAYS, OPTIONAL]
@@ -108,19 +110,13 @@ pub(super) fn marked_at(repo: &Path, head: &str, with_optional: bool) -> io::Res
         &[ALWAYS]
     };
     let mut marked = Vec::new();
-    for path in git(repo, &["ls-tree", "-r", "--name-only", head, "--", "rust"])?.lines() {
-        let Some(dir) = path
-            .strip_prefix("rust/")
-            .and_then(|rest| rest.strip_suffix("/Cargo.toml"))
-            .filter(|dir| !dir.contains('/'))
-        else {
-            continue;
-        };
-        let text = git(repo, &["show", &format!("{head}:{path}")])?;
-        let manifest = BTreeMap::from([(dir.to_owned(), text)]);
-        let Some(package) = Crates::parse(&manifest).dirs.into_values().next() else {
-            continue;
-        };
+    for (dir, text) in members::manifests(repo, head)? {
+        let manifest = BTreeMap::from([(dir.clone(), text)]);
+        let package = Crates::parse(&manifest).dirs.remove(&dir).ok_or_else(|| {
+            io::Error::other(format!(
+                "release workspace member {dir} names no package at {head}"
+            ))
+        })?;
         for key in keys {
             let names = Crates::marks(&manifest, key).into_iter();
             marked.extend(names.map(|name| (package.clone(), name)));

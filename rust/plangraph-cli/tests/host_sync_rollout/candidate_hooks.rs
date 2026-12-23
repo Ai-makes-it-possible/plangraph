@@ -24,6 +24,9 @@ case " $* " in
     chmod 755 "$CARGO_TARGET_DIR/release/fixture-hook"
     ;;
 esac
+if [ "$1" = metadata ] && [ -e "$HOME/metadata.json" ] && [ ! -e "$HOME/mark-hidden" ]; then
+  exec cat "$HOME/metadata.json"
+fi
 exec "$HOME/../tools/base-cargo" "$@"
 "#,
     );
@@ -68,31 +71,42 @@ fn shim_git(fixture: &Fixture, script: &str) {
     );
 }
 
-/// A controller that cannot read a newer candidate's hooks stages none of them.
-fn unreadable_hooks(fixture: &Fixture) {
-    fs::write(fixture.home.join("unreadable-hooks"), "").unwrap();
-    shim_git(
-        fixture,
-        r#"case "$*" in
+const UNREADABLE_HOOKS: &str = r#"case "$*" in
   'show '*':.claude/settings.json')
     if [ -e "$HOME/unreadable-hooks" ]; then
       mv "$HOME/unreadable-hooks" "$HOME/hooks-were-unreadable"
       exit 1
     fi
     ;;
-esac"#,
-    );
+esac"#;
+
+/// A controller that cannot read a newer candidate's hooks stages none of them.
+fn unreadable_hooks(fixture: &Fixture) {
+    fs::write(fixture.home.join("unreadable-hooks"), "").unwrap();
+    shim_git(fixture, UNREADABLE_HOOKS);
 }
 
-/// Give the candidate a second crate whose release mark takes the hook's binary name.
-fn mark_the_hook_name_elsewhere(fixture: &mut Fixture) {
+/// Commit a crate at `rust/<dir>` that marks the hook's binary name, in a release whose workspace
+/// lists `members` and whose CLI crate marks `cli_marks`.
+fn mark_the_hook_name_in(fixture: &mut Fixture, dir: &str, members: &str, cli_marks: &str) {
     Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.tip]);
-    fs::create_dir_all(fixture.repo.join("rust/other")).unwrap();
-    fs::write(
-        fixture.repo.join("rust/other/Cargo.toml"),
-        "[package]\nname = \"other\"\n[package.metadata.plangraph]\nhost-binaries = [\"fixture-hook\"]\n",
-    )
-    .unwrap();
+    fs::create_dir_all(fixture.repo.join("rust").join(dir)).unwrap();
+    for (path, text) in [
+        (
+            "Cargo.toml".to_owned(),
+            format!("[workspace]\nmembers = [{members}]\n"),
+        ),
+        (
+            "plangraph-cli/Cargo.toml".to_owned(),
+            format!("[package]\nname = \"plangraph-cli\"\n[package.metadata.plangraph]\nhost-binaries = [{cli_marks}]\n"),
+        ),
+        (
+            format!("{dir}/Cargo.toml"),
+            "[package]\nname = \"other\"\n[package.metadata.plangraph]\nhost-binaries = [\"fixture-hook\"]\n".to_owned(),
+        ),
+    ] {
+        fs::write(fixture.repo.join("rust").join(path), text).unwrap();
+    }
     Fixture::git_at(&fixture.repo, &["add", "rust"]);
     Fixture::git_at(
         &fixture.repo,
@@ -110,6 +124,40 @@ fn mark_the_hook_name_elsewhere(fixture: &mut Fixture) {
     Fixture::git_at(&fixture.repo, &["push", "-q", "origin", "main"]);
     Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.base]);
     fixture.checks(Some("success"));
+}
+
+/// Two release members that mark and build the hook's binary, the second at `rust/<dir>`, on a
+/// consumer of a build host whose producer saw only the first.
+fn shared_hook_name(dir: &str, members: &str) -> Fixture {
+    let mut fixture = candidate();
+    mark_the_hook_name_in(&mut fixture, dir, members, r#""plangraph", "fixture-hook""#);
+    let package = |name: &str, bins: &[&str]| {
+        let targets: Vec<_> = bins
+            .iter()
+            .map(|bin| json!({"name": bin, "kind": ["bin"]}))
+            .collect();
+        json!({"name": name, "targets": targets, "metadata": {"plangraph": {"host-binaries": bins}}})
+    };
+    fs::write(
+        fixture.home.join("metadata.json"),
+        json!({"packages": [
+            package("plangraph-cli", &["plangraph", "fixture-hook"]),
+            package("other", &["fixture-hook"]),
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let hidden = format!(
+        r#"case "$*" in
+  'show '*':rust/{dir}/Cargo.toml')
+    [ ! -e "$HOME/mark-hidden" ] || {{ printf '[package]\nname = "other"\n'; exit 0; }} ;;
+esac"#
+    );
+    shim_git(&fixture, &format!("{UNREADABLE_HOOKS}\n{hidden}"));
+    fs::write(fixture.home.join("mark-hidden"), "").unwrap();
+    super::use_build_host(&fixture);
+    fs::remove_file(fixture.home.join("mark-hidden")).unwrap();
+    fixture
 }
 
 /// Require a failed cycle that left the checkout and the host files alone, and return its errors.
@@ -132,36 +180,55 @@ fn refused_before_any_change(fixture: &Fixture, output: &Output) -> String {
 
 const SHARED_NAME: &str = "binary fixture-hook is built by package other and package plangraph-cli";
 
-#[test]
-fn producer_binary_of_another_package_is_refused_by_the_stage() {
-    let mut fixture = candidate();
-    mark_the_hook_name_elsewhere(&mut fixture);
-    // The producer's receipt names the hook's binary; the consumer sees whose it can be.
-    shim_git(
-        &fixture,
-        r#"case "$*" in
-  'show '*':rust/other/Cargo.toml') [ ! -e "$HOME/mark-hidden" ] || exit 0 ;;
-esac"#,
-    );
-    fs::write(fixture.home.join("mark-hidden"), "").unwrap();
-    super::use_build_host(&fixture);
-    fs::remove_file(fixture.home.join("mark-hidden")).unwrap();
-
+/// The build host's receipt names the hook's binary; the stage sees that two members build it.
+fn refused_by_the_stage(fixture: &Fixture) {
     let output = fixture.run();
-    let error = refused_before_any_change(&fixture, &output);
+    let error = refused_before_any_change(fixture, &output);
     assert!(error.contains(SHARED_NAME), "{error}");
     assert!(!error.contains("candidate release v1 refused"), "{error}");
 }
 
 #[test]
-fn candidate_refuses_a_shared_hook_name_the_controller_did_not_see() {
+fn producer_binary_of_another_package_is_refused_by_the_stage() {
+    refused_by_the_stage(&shared_hook_name("other", r#""plangraph-cli", "other""#));
+}
+
+#[test]
+fn a_nested_release_member_mark_counts() {
+    refused_by_the_stage(&shared_hook_name(
+        "tools/other",
+        r#""plangraph-cli", "tools/*""#,
+    ));
+}
+
+#[test]
+fn a_crate_outside_the_release_workspace_does_not_block() {
     let mut fixture = candidate();
-    mark_the_hook_name_elsewhere(&mut fixture);
-    unreadable_hooks(&fixture);
+    mark_the_hook_name_in(
+        &mut fixture,
+        "other",
+        r#""plangraph-cli""#,
+        r#""plangraph""#,
+    );
+    let output = fixture.run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(fixture.home.join(super::PATH)).unwrap(),
+        HOOK
+    );
+}
+
+#[test]
+fn candidate_refuses_a_shared_hook_name_the_controller_did_not_see() {
+    let fixture = shared_hook_name("other", r#""plangraph-cli", "other""#);
+    fs::write(fixture.home.join("unreadable-hooks"), "").unwrap();
     let output = fixture.run();
     let error = refused_before_any_change(&fixture, &output);
     assert!(error.contains(SHARED_NAME), "{error}");
-    assert!(error.contains("prepare candidate release: "), "{error}");
+    assert!(
+        error.contains("prepare candidate release: candidate release v1 refused"),
+        "{error}"
+    );
 }
 
 #[test]

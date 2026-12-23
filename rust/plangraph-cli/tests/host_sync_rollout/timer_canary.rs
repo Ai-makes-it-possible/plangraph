@@ -200,10 +200,15 @@ first_run = "fixture starts"
     let manifest = fixture.repo.join("deploy/manifest.toml");
     let contents = fs::read_to_string(&manifest).unwrap();
     fs::write(&manifest, format!("{contents}\n[[binary]]\npackage = \"plangraph-cli\"\nbin = \"{hook_bin}\"\nhosts = [\"all\"]\nfirst_run = \"fixture starts\"\ninstall_paths = [{{ path = \"~/{}\", hosts = [\"all\"] }}]\n", super::hooks::PATH)).unwrap();
+    fs::write(
+        fixture.repo.join("rust/Cargo.toml"),
+        "[workspace]\nmembers = [\"plangraph-cli\"]\n",
+    )
+    .unwrap();
     fs::create_dir(fixture.repo.join("rust/plangraph-cli")).unwrap();
     fs::write(
         fixture.repo.join("rust/plangraph-cli/Cargo.toml"),
-        "# candidate schema fixture\n",
+        "[package]\nname = \"plangraph-cli\"\n[package.metadata.plangraph]\nhost-binaries = [\"plangraph\"]\n",
     )
     .unwrap();
     Fixture::git_at(&fixture.repo, &["add", "rust", "deploy", ".claude"]);

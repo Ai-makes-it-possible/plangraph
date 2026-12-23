@@ -750,7 +750,9 @@ build-host receipt without a hook program gets it built in the same stage. The
 candidate CLI refuses a staged set that lacks a registered hook program, names
 it and changes no file. A hook whose binary name a release mark gives to another
 package is refused the same way, naming both packages: a receipt records names
-only. Each registered hook program also carries a
+only. These marks are those of the workspace members that `rust/Cargo.toml` lists
+at the release commit; a member without a manifest is refused by name, and a
+folder that is no member is not read. Each registered hook program also carries a
 `host-binaries` mark, so a controller installed earlier stages it too. A
 controller that cannot read a newer candidate's hook settings prints `WARN` and
 leaves that check to the candidate CLI.
