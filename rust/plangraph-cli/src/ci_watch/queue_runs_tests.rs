@@ -1,8 +1,8 @@
 //! Recorded GitHub answers for merge runs whose queue branch is gone.
-use super::cancel_gone;
-use crate::ci_watch::github::Github;
+use super::{cancel_gone, AGAIN};
+use crate::ci_watch::github::{deadline, Github};
 use serde_json::{json, Value};
-use std::{collections::VecDeque, path::Path, time::Duration};
+use std::{collections::VecDeque, fs, path::Path, time::Duration};
 
 const BRANCH: &str = "gh-readonly-queue/main/pr-1656-head";
 const NOW: i64 = 1_798_016_400; // 2026-12-23T09:00:00Z
@@ -21,7 +21,12 @@ struct Forge {
     readings: VecDeque<Reading>,
     now: Reading,
     cancelled: Vec<u64>,
-    refuse: bool,
+    /// The error every cancel returns.
+    fails: Option<&'static str>,
+    /// GitHub takes the cancel although its reply does not arrive.
+    lost: bool,
+    /// Where the receipts must already name a run when its cancel is sent.
+    ledger: Option<std::path::PathBuf>,
 }
 
 impl Forge {
@@ -43,6 +48,7 @@ impl Forge {
 
 impl Github for Forge {
     fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
+        assert!(deadline().is_some(), "a request without a time limit");
         if let Some(query) = endpoint.strip_prefix("actions/runs?event=merge_group&status=") {
             let status = query.split('&').next().unwrap();
             if status == "queued" {
@@ -67,7 +73,9 @@ impl Github for Forge {
             .map(|branch| json!({"ref": format!("refs/heads/{branch}")}))
             .collect())
     }
-    fn graphql(&mut self, _query: &str, _variables: &[(&str, &str)]) -> Result<Value, String> {
+    fn graphql(&mut self, query: &str, _variables: &[(&str, &str)]) -> Result<Value, String> {
+        assert!(deadline().is_some(), "a request without a time limit");
+        assert!(query.contains("headCommit{oid}"), "{query}");
         self.check("queue")?;
         let nodes: Vec<_> = self
             .now
@@ -90,10 +98,18 @@ impl Github for Forge {
     }
     fn run_verb(&mut self, run: u64, verb: &str) -> Result<(), String> {
         assert_eq!(verb, "cancel");
-        if self.refuse {
-            return Err("unknown outcome: gh failed without a definitive answer".into());
+        assert!(deadline().is_some(), "a request without a time limit");
+        if let Some(path) = &self.ledger {
+            let receipts = fs::read_to_string(path).unwrap();
+            assert!(receipts.contains(&run.to_string()), "{receipts}");
+        }
+        if let Some(error) = self.fails {
+            return Err(error.into());
         }
         self.cancelled.push(run);
+        if self.lost {
+            return Err("unknown outcome: gh time limit reached".into());
+        }
         Ok(())
     }
 }
@@ -116,8 +132,20 @@ fn gone() -> Reading {
 
 /// One pass, returning its lines and the waits between its readings.
 fn pass(forge: &mut Forge, dir: &Path, dry: bool) -> (Vec<String>, Vec<Duration>) {
+    pass_at(forge, "o/r", dir, dry, NOW)
+}
+
+/// One pass of one repository at one time.
+fn pass_at(
+    forge: &mut Forge,
+    repo: &str,
+    dir: &Path,
+    dry: bool,
+    now: i64,
+) -> (Vec<String>, Vec<Duration>) {
     let mut waits = Vec::new();
-    let rows = cancel_gone(forge, "o/r", dir, dry, NOW, |time| waits.push(time));
+    let rows = cancel_gone(forge, repo, dir, dry, now, |time| waits.push(time));
+    assert_eq!(deadline(), None, "the time limit outlived the pass");
     (rows, waits)
 }
 
@@ -212,13 +240,44 @@ fn queue_run_dry_run_only_names_the_run() {
 }
 
 #[test]
-fn queue_run_failed_cancel_is_tried_again() {
+fn queue_run_refused_cancel_is_tried_again() {
     let root = tempfile::tempdir().unwrap();
     let mut forge = Forge::new(&[gone(), gone(), gone(), gone()]);
-    forge.refuse = true;
+    forge.fails = Some("refused: GitHub answered with a client error");
     let (rows, _) = pass(&mut forge, root.path(), false);
     assert!(rows[0].starts_with("cancel of merge run 51273419333 failed"));
-    forge.refuse = false;
+    forge.fails = None;
     pass(&mut forge, root.path(), false);
     assert_eq!(forge.cancelled, [51273419333]);
+}
+
+#[test]
+fn queue_run_unanswered_cancel_waits_before_it_is_sent_again() {
+    let root = tempfile::tempdir().unwrap();
+    let mut forge = Forge::new(&[gone(), gone(), gone(), gone(), gone()]);
+    forge.lost = true;
+    forge.ledger = Some(root.path().join("cancelled-queue-runs.json"));
+    let (rows, _) = pass(&mut forge, root.path(), false);
+    assert!(rows[0].starts_with("cancel of merge run 51273419333 failed"));
+    let soon = pass_at(&mut forge, "o/r", root.path(), false, NOW + AGAIN - 1);
+    assert_eq!(soon, (Vec::new(), Vec::new()));
+    assert_eq!(forge.cancelled, [51273419333]);
+    forge.lost = false;
+    pass_at(&mut forge, "o/r", root.path(), false, NOW + AGAIN);
+    assert_eq!(forge.cancelled, [51273419333; 2]);
+}
+
+#[test]
+fn queue_run_receipts_of_another_repository_are_kept() {
+    let root = tempfile::tempdir().unwrap();
+    let mut forge = Forge::new(&[gone(), gone()]);
+    pass_at(&mut forge, "o/r", root.path(), false, NOW);
+    let mut other = gone();
+    other.runs[0]["id"] = json!(7);
+    let mut second = Forge::new(&[other.clone(), other]);
+    pass_at(&mut second, "o/other", root.path(), false, NOW);
+    assert_eq!(second.cancelled, [7]);
+    let mut third = Forge::new(&[gone()]);
+    let again = pass_at(&mut third, "o/r", root.path(), false, NOW);
+    assert_eq!(again, (Vec::new(), Vec::new()));
 }

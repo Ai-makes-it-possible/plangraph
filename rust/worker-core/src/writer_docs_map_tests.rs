@@ -316,7 +316,7 @@ fn module_list_check(
     let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
     let result = docs_map::check_on(&f.tree, &base, "HEAD", today);
     let report = crate::changelog_docs::check(&f.tree, &base, "HEAD", Some("2026-12-01")).unwrap();
-    let asked = |text: &str| text.contains("src/lib.rs");
+    let asked = |text: &str| text.contains("src/lib.rs") || text.contains("src/part.rs");
     assert_eq!(
         result.as_ref().is_err_and(|error| asked(error)),
         report.docs_errors.iter().any(|error| asked(error)),
@@ -339,6 +339,7 @@ fn writer_docs_map_module_declarations_ask_for_no_document() {
         "\nmod new;\n",
         "#[cfg(test)]\nmod new;",
         "#[cfg(all(unix, not(test)))]\n#[cfg(debug_assertions)]\npub mod new;",
+        "mod café;",
     ] {
         let head = format!("//! Parts.\n{added}\npub mod old;\n");
         let result = module_list_check(
@@ -364,6 +365,78 @@ fn writer_docs_map_module_declarations_ask_for_no_document() {
         &[],
     );
     assert_eq!(result, Ok(()));
+    // Brackets and quotes inside literals and comments hide nothing from a later declaration.
+    let base = concat!(
+        "const Q: char = '\"';\nconst R: &str = r#\"{\"#; // {\n/* ( /* [ */ */\n",
+        "fn a<'a>(x: &'a str) -> &'a str { x }\n",
+    );
+    for (base, head) in [
+        (base.to_owned(), format!("{base}mod new;\n")),
+        ("#[cfg(test)]\nmod old;\n".into(), "mod old;\n".into()),
+    ] {
+        let result = module_list_check(
+            &[("src/lib.rs", &base)],
+            &[("src/lib.rs", &head), ("docs/b.md", "new part")],
+            &[],
+        );
+        assert_eq!(result, Ok(()), "{head:?}");
+    }
+}
+
+#[test]
+fn writer_docs_map_declaration_that_is_no_top_level_code_is_content() {
+    for (base, head, removed) in [
+        (
+            "const T: &str = \"\n\";\n",
+            "const T: &str = \"\nmod new;\n\";\n",
+            &[][..],
+        ),
+        (
+            "const T: &str = r#\"\"\n\"#;\n",
+            "const T: &str = r#\"\"\nmod new;\n\"#;\n",
+            &[],
+        ),
+        (
+            "const T: &str = \"a\nb\";\n",
+            "const T: &str = \"a\n\nb\";\n",
+            &[],
+        ),
+        ("/*!\n*/\n", "/*!\nmod new;\n*/\n", &[]),
+        ("/* /* */\n*/\n", "/* /* */\nmod new;\n*/\n", &[]),
+        ("mod outer {\n}\n", "mod outer {\nmod new;\n}\n", &[]),
+        (
+            "#[path = \"other.rs\"]\nmod old;\n",
+            "#[path = \"other.rs\"]\nmod new;\n",
+            &["src/old.rs"],
+        ),
+        (
+            "#[path = \"other.rs\"]\n#[cfg(unix)]\nmod old;\n",
+            "#[path = \"other.rs\"]\nmod old;\n",
+            &[],
+        ),
+    ] {
+        let error = module_list_check(
+            &[("src/lib.rs", base), ("src/old.rs", "old part\n")],
+            &[("src/lib.rs", head), ("docs/b.md", "new part")],
+            removed,
+        );
+        assert!(error.unwrap_err().contains("src/lib.rs"), "{head:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn writer_docs_map_mode_change_beside_a_declaration_is_content() {
+    let f = Fixture::new();
+    record(&f, &[(".docs-map", "src/lib.rs -> docs/a.md\n")]);
+    record(&f, &[("docs/a.md", "a"), ("src/lib.rs", LIST)]);
+    let base = git(&f.tree, &["rev-parse", "HEAD"]).unwrap();
+    let listed = "//! Parts.\nmod new;\npub mod old;\n";
+    crate::executable_test_support::write_executable(f.tree.join("src/lib.rs"), listed);
+    record(&f, &[]);
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    let error = docs_map::check_on(&f.tree, &base, "HEAD", today).unwrap_err();
+    assert!(error.contains("src/lib.rs -> docs/a.md"), "{error}");
 }
 
 #[test]

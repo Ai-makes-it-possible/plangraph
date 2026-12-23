@@ -51,8 +51,8 @@ impl<'a> CloneProof<'a> {
         })
     }
 
-    /// Only a fresh origin HEAD advertisement can bypass the feature-branch pull gate.
-    fn origin_default(&self) -> io::Result<bool> {
+    /// A clone whose origin is a local path is left alone: nothing of it can be fetched again.
+    pub(super) fn hosted(&self) -> io::Result<()> {
         if !self.pass.allow_local_origins {
             let destination =
                 crate::lane_repo::parse_at(self.clone, &String::from_utf8_lossy(&self.origin))
@@ -61,6 +61,12 @@ impl<'a> CloneProof<'a> {
                 return Err(io::Error::other(sweep_facts::NoHostedOrigin));
             }
         }
+        Ok(())
+    }
+
+    /// Only a fresh origin HEAD advertisement can bypass the feature-branch pull gate.
+    fn origin_default(&self) -> io::Result<bool> {
+        self.hosted()?;
         let rows = crate::main_target::git_until(
             self.clone,
             &["ls-remote", "--symref", "origin", "HEAD"],
@@ -389,7 +395,9 @@ impl<'a> CloneProof<'a> {
                         std::iter::once(self.clone).chain(refreshed.iter().map(PathBuf::as_path)),
                     )?
                 };
-                Ok(())
+                // A build that wrote since the first look keeps what it wrote.
+                let newest = newest_change(cleanup, path)?;
+                require_age(cleanup, self.clone, target.is_some(), newest, self.pass.now)
             },
             report,
         );

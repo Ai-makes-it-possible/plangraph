@@ -82,18 +82,6 @@ impl Cleanup<'_> {
         pulls: &PullReader<'_>,
         report: &mut Report,
     ) {
-        self.hand_writers_at(SystemTime::now(), roots, mode, pulls, report);
-    }
-
-    /// The same pass with its age limits measured from `now`.
-    pub(super) fn hand_writers_at(
-        &self,
-        now: SystemTime,
-        roots: &[PathBuf],
-        mode: Mode,
-        pulls: &PullReader<'_>,
-        report: &mut Report,
-    ) {
         let apply = hand_writer_apply();
         report.dry_run = !apply;
         let config = crate::cargo_pool::cap_config_file()
@@ -104,7 +92,7 @@ impl Cleanup<'_> {
             config: config.as_deref(),
             apply,
             allow_local_origins: false,
-            now,
+            now: SystemTime::now(),
         }
         .inspect(roots, mode, report);
     }
@@ -174,6 +162,7 @@ impl Pass<'_> {
         let proof = CloneProof::new(self, root, clone)?;
         let idle = mode == Mode::ClonesAndTargets;
         let outputs = if idle {
+            proof.hosted()?;
             idle::build_outputs(self.cleanup, clone)?
         } else {
             proof.finished()?;

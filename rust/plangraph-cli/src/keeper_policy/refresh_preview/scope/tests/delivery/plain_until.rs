@@ -79,10 +79,17 @@ fn exercise(py: &Python) {
     let repo = root.path();
     git(repo, &["init", "-qb", "main"]);
     git(repo, &["commit", "--allow-empty", "-qm", "base"]);
+    land(
+        repo,
+        "Merge pull request #53 from fixture/side",
+        &[("src/order_pr.rs", "ORDER")],
+    );
     let (old, commits) = land(
         repo,
         "Merge beta into main",
         &[
+            ("src/order_plain.rs", "ORDER"),
+            ("fixtures/data.json", "DATAONLY"),
             ("src/old.rs", "OLD"),
             ("docs/specs/spec.md", "SPECONLY"),
             ("docs/plan/step.md", "PLANONLY"),
@@ -99,7 +106,13 @@ fn exercise(py: &Python) {
         "Merge pull request #54 from fixture/side",
         &[("src/split_late.rs", "SPLIT")],
     );
-    git(repo, &["revert", "--no-edit", &commits[5]]);
+    // A later plain merge with its own trailer: the switch alone lands it, with or without a cutoff.
+    let (own, _) = land(
+        repo,
+        "Merge beta into main\n\nPlan-Item: demo:OWN",
+        &[("src/own.rs", "OWN")],
+    );
+    git(repo, &["revert", "--no-edit", &commits[7]]);
 
     let repos = |settings: Value| {
         let mut demo = json!({"path":repo});
@@ -124,9 +137,22 @@ fn exercise(py: &Python) {
     assert_eq!(proofs[0]["pr"], 54, "{report}");
     assert_eq!(proofs[1]["merge_sha"], old, "{report}");
 
+    // The newest work comes first and names the recorded head, plain or not.
+    let report = pass("ORDER");
+    let proofs = report["would_close"][0]["prs"].as_array().unwrap();
+    assert_eq!(proofs.len(), 2, "{report}");
+    assert_eq!(proofs[0]["merge_sha"], old, "{report}");
+    assert_eq!(proofs[1]["pr"], 53, "{report}");
+
+    let report = pass("OWN");
+    assert_eq!(
+        report["would_close"][0]["prs"][0]["merge_sha"], own,
+        "{report}"
+    );
+
     refused(&pass("LATE"), "LATE", "merged_pr_missing");
     refused(&pass("SPECONLY"), "SPECONLY", "spec_only_landing");
-    for key in ["PLANONLY", "LOGONLY", "TESTONLY", "REVERTED"] {
+    for key in ["PLANONLY", "LOGONLY", "TESTONLY", "DATAONLY", "REVERTED"] {
         refused(&pass(key), key, "merged_pr_missing");
     }
 

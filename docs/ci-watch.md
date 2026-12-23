@@ -111,14 +111,16 @@ holds places for jobs. Each pass therefore reads the queued and running
 `merge_group` runs first. A run counts as gone when its branch no longer exists
 and no entry of the queue of `main` names its commit. Runs seen gone are read a
 second time 61 seconds later; a run gone both times is cancelled, and the pass
-prints one line with run, pull request and age. Accepted cancels are kept in
-`cancelled-queue-runs.json`, so a run is cancelled once; a refused or lost cancel
-is tried again by the next pass. A reading that fails, including a rate limit,
-changes nothing and prints `merge runs left alone: ...`. A red run whose branch
-still exists runs to its end. `--dry-run` only names the runs.
+prints one line with run, pull request and age. Each cancel is written to
+`cancelled-queue-runs.json`, per repository, before it is sent, so an accepted
+cancel is not sent twice. A refused cancel is tried again by the next pass; one
+without an answer is sent again after ten minutes. Each reading and each cancel
+has a 60-second limit. A reading that fails, including a rate limit, changes
+nothing and prints `merge runs left alone: ...`. A red run whose branch still
+exists runs to its end. `--dry-run` only names the runs.
 
-With the five-minute timer a gone run is cancelled at most one interval and one
-minute after its branch was deleted.
+With the five-minute timer a gone run is cancelled about six minutes after both
+its branch and its queue entry are gone, plus GitHub's answer time.
 
 ## Main-freeze handler and batch failures
 

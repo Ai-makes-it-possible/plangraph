@@ -419,7 +419,8 @@ fn without_module_lists<'a>(
     Ok(kept)
 }
 
-/// Whether every changed line of an edited Rust file is blank, a module declaration or its `cfg`.
+/// Whether every changed line of an edited Rust file is blank, a top-level module declaration or
+/// its `cfg`, outside comments and literals and not redirected by a `path` attribute.
 /// A declaration may be removed only together with the module's file.
 fn only_edits_module_list(root: &Path, base: &str, head: &str, path: &str) -> Result<bool, String> {
     if !path.ends_with(".rs") {
@@ -443,12 +444,13 @@ fn only_edits_module_list(root: &Path, base: &str, head: &str, path: &str) -> Re
     )?;
     let hunk = Regex::new(r"^@@ -([0-9]+)(?:,[0-9]+)? \+([0-9]+)").expect("valid hunk pattern");
     let declaration = Regex::new(
-        r"^(?:pub(?:\((?:crate|super)\))?\s+)?mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;$",
+        r"^(?:pub(?:\((?:crate|super)\))?\s+)?mod\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)\s*;$",
     )
     .expect("valid declaration pattern");
     // The next line of each side of the current hunk; `None` before the first hunk.
     let mut at: Option<(usize, usize)> = None;
-    let mut files: [Option<String>; 2] = [None, None];
+    // Each side's source and code lines, read on its first changed line.
+    let mut files = [None, None];
     let mut removed_files = None;
     for line in patch.lines() {
         if let Some(found) = hunk.captures(line) {
@@ -457,8 +459,11 @@ fn only_edits_module_list(root: &Path, base: &str, head: &str, path: &str) -> Re
             continue;
         }
         let Some((old, new)) = at.as_mut() else {
-            // A created or deleted file is not an edit of a module list.
-            if line.starts_with("new file ") || line.starts_with("deleted file ") {
+            // A created or deleted file, or a mode change, is not an edit of a module list.
+            if ["new file ", "deleted file ", "old mode "]
+                .iter()
+                .any(|header| line.starts_with(header))
+            {
                 return Ok(false);
             }
             continue;
@@ -472,8 +477,24 @@ fn only_edits_module_list(root: &Path, base: &str, head: &str, path: &str) -> Re
         } else {
             continue;
         };
+        let (source, code) = match &mut files[side] {
+            Some(file) => file,
+            slot => {
+                let blob = format!("{}:{path}", [base, head][side]);
+                let source = git(root, &["cat-file", "blob", &blob])?;
+                let code = code_lines(&source);
+                slot.insert((source, code))
+            }
+        };
+        // A changed line inside a comment or literal is content, whatever it reads like.
+        if !matches!(code.get(number - 1), Some((true, _))) {
+            return Ok(false);
+        }
         if text.is_empty() {
             continue;
+        }
+        if !plain_position(code, number - 1) {
+            return Ok(false);
         }
         if let Some(found) = declaration.captures(text) {
             if side == 0 {
@@ -497,16 +518,7 @@ fn only_edits_module_list(root: &Path, base: &str, head: &str, path: &str) -> Re
                 }
             }
         } else if is_cfg(text) {
-            if files[side].is_none() {
-                let revision = [base, head][side];
-                files[side] = Some(git(
-                    root,
-                    &["cat-file", "blob", &format!("{revision}:{path}")],
-                )?);
-            }
-            let below = files[side]
-                .as_deref()
-                .unwrap_or_default()
+            let below = source
                 .lines()
                 .skip(number)
                 .map(str::trim)
@@ -520,6 +532,67 @@ fn only_edits_module_list(root: &Path, base: &str, head: &str, path: &str) -> Re
     }
     // No hunk at all is a mode or binary change, which stays content.
     Ok(at.is_some())
+}
+
+/// Each line of a Rust source: whether it begins as code, and its text without comments and literals.
+fn code_lines(source: &str) -> Vec<(bool, String)> {
+    let token =
+        Regex::new(r##"//.*|/\*|\b[bc]?r#*"|"(?:[^"\\]|\\(?s:.))*"|'(?:[^'\\\n]|\\.[^'\n]*)'"##)
+            .expect("valid token pattern");
+    let comment = Regex::new(r"/\*|\*/").expect("valid comment pattern");
+    let mut code = String::new();
+    let mut at = 0;
+    while let Some(found) = token.find_at(source, at) {
+        let opener = found.as_str();
+        let end = if opener == "/*" {
+            let mut depth = 1;
+            comment
+                .find_iter(&source[found.end()..])
+                .find(|mark| {
+                    depth += if mark.as_str() == "/*" { 1 } else { -1 };
+                    depth == 0
+                })
+                .map_or(source.len(), |mark| found.end() + mark.end())
+        } else if opener.ends_with('"') && !opener.starts_with('"') {
+            let close = format!("\"{}", "#".repeat(opener.matches('#').count()));
+            source[found.end()..]
+                .find(&close)
+                .map_or(source.len(), |start| found.end() + start + close.len())
+        } else {
+            found.end()
+        };
+        code.push_str(&source[at..found.start()]);
+        code.push(' ');
+        // A NUL marks a line which begins inside a comment or literal.
+        code.extend(source[found.start()..end].matches('\n').map(|_| "\n\0"));
+        at = end;
+    }
+    code.push_str(&source[at..]);
+    code.lines()
+        .map(|line| match line.strip_prefix('\0') {
+            Some(rest) => (false, rest.to_owned()),
+            None => (true, line.to_owned()),
+        })
+        .collect()
+}
+
+/// Whether the line at `index` stands outside every bracket and follows no `path` attribute.
+fn plain_position(code: &[(bool, String)], index: usize) -> bool {
+    let before: String = code
+        .iter()
+        .take(index)
+        .flat_map(|(_, line)| [line.as_str(), "\n"])
+        .collect();
+    let depth = before.chars().fold(0_i64, |depth, c| match c {
+        '(' | '[' | '{' => depth + 1,
+        ')' | ']' | '}' => depth - 1,
+        _ => depth,
+    });
+    let item = before.rsplit([';', '{', '}']).next().unwrap_or_default();
+    depth == 0
+        && !item
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|word| word == "path")
 }
 
 /// Whether the line is exactly one `#[cfg(...)]` attribute.

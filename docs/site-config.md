@@ -148,9 +148,11 @@ For a project that merged without pull requests until a known point, add
 plain two-parent merge at or before that commit then also counts as the landing
 of an item when a commit below it names the item in its own `Plan-Item` trailer,
 is not reverted later on main and changes a file that is no specification, plan,
-changelog or test. The merge itself needs no trailer. A merge after the fixed
-commit needs a pull request as before. Only the missing pull request is replaced:
-reviews, live proof and every other requirement stay.
+changelog or test. The merge itself needs no trailer. After the fixed commit
+nothing changes: a plain merge there counts only under the rule above, with the
+trailer on the merge itself; otherwise the item needs a pull request. Only the
+missing pull request is replaced: reviews, live proof and every other
+requirement stay.
 
 These paths never make such a commit a proof:
 
@@ -158,8 +160,10 @@ These paths never make such a commit a proof:
 - plan: `plan/`, `docs/plan/`, any `plans/` folder, and documents named `plan` or
   ending in `-plan`, `_plan` or `.plan`
 - changelog: `changelog.d/`, documents named `changelog`, and `docs-map.d/*.map`
-- test: any `test/` or `tests/` folder, `test_*`, names ending in `_test`,
-  `_tests`, `.test` or `.spec`, `tests.rs` and `conftest.py`
+- test: any `test/`, `tests/`, `__tests__/` or `__snapshots__/` folder, test data
+  in `fixtures/`, `__fixtures__/`, `testdata/`, `test_data/`, `test-data/`,
+  `test_fixtures/` or `test-fixtures/`, `test_*`, names ending in `_test`,
+  `_tests`, `_test_support`, `.test` or `.spec`, `tests.rs` and `conftest.py`
 
 A value that is not the full ID of a commit on main leaves this part off. The
 refusal of an affected item then says

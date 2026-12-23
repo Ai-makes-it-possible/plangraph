@@ -164,6 +164,22 @@ fn is_spec_path(path: &str) -> bool {
             .is_some_and(|name| name.ends_with(".map") && !name.contains('/'))
 }
 
+/// Folders whose files are plans, tests or the data of tests.
+const TEST_FOLDERS: [&str; 12] = [
+    "plans",
+    "test",
+    "tests",
+    "__tests__",
+    "__snapshots__",
+    "fixtures",
+    "__fixtures__",
+    "testdata",
+    "test_data",
+    "test-data",
+    "test_fixtures",
+    "test-fixtures",
+];
+
 /// Recognize the specifications, plans, changelogs and tests that prove no plain-merge landing.
 fn is_plan_changelog_or_test(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
@@ -175,7 +191,7 @@ fn is_plan_changelog_or_test(path: &str) -> bool {
         .any(|folder| path.starts_with(folder))
         || folders
             .split('/')
-            .any(|folder| matches!(folder, "plans" | "test" | "tests"))
+            .any(|folder| TEST_FOLDERS.contains(&folder))
         || document
             && (stem == "changelog"
                 || stem == "plan"
@@ -183,7 +199,7 @@ fn is_plan_changelog_or_test(path: &str) -> bool {
                     .iter()
                     .any(|end| stem.ends_with(end)))
         || name.starts_with("test_")
-        || ["_test", "_tests", ".test", ".spec"]
+        || ["_test", "_tests", "_test_support", ".test", ".spec"]
             .iter()
             .any(|end| stem.ends_with(end))
         || matches!(name, "tests.rs" | "conftest.py")
@@ -208,6 +224,10 @@ mod tests {
             "src/a/tests.rs",
             "web/a.spec.ts",
             "conftest.py",
+            "rust/model/fixtures/transitions.json",
+            "pkg/testdata/a.json",
+            "web/__snapshots__/a.snap",
+            "rust/src/git_test_support.rs",
         ] {
             assert!(is_plan_changelog_or_test(path), "{path}");
         }

@@ -157,18 +157,22 @@ pub(super) fn proofs<'py>(
         return Ok(None);
     };
     let commits: Vec<Value> = work.decode_json()?;
-    // Newest first, as the work commits are: the first proof is the item's head.
     let mut plain = Vec::<Value>::new();
-    let mut landed = BTreeMap::new();
     let mut remaining = Vec::new();
-    for commit in commits {
+    // Where each landing stands among the work commits, newest first.
+    let mut order = BTreeMap::new();
+    let mut landed = BTreeSet::new();
+    for (place, commit) in commits.into_iter().enumerate() {
         let sha = commit["merge"]["sha"]
             .as_str()
             .or_else(|| commit["sha"].as_str());
+        if let Some(sha) = sha {
+            order.entry(sha.to_owned()).or_insert(place);
+        }
         if let Some((sha, landing)) =
             qualifying_landing(py, store, item, project, classes, &commit, sha, key, local)?
         {
-            if landed.insert(sha.to_owned(), ()).is_none() {
+            if landed.insert(sha.to_owned()) {
                 plain.push(json!({
                     "pr": null, "decision_id": null, "merge_sha": sha,
                     "head": landing.head, "merged_at": landing.date, "plain_merge": true
@@ -195,6 +199,13 @@ pub(super) fn proofs<'py>(
         normal = proofs.decode_json()?;
     }
     normal.extend(plain);
+    // The first proof is recorded as the item's head, whichever way the newest work landed.
+    normal.sort_by_key(|proof| {
+        proof["merge_sha"]
+            .as_str()
+            .and_then(|sha| order.get(sha))
+            .copied()
+    });
     py.json(&normal).map(Some)
 }
 

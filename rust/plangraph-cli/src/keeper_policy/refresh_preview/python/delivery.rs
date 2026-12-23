@@ -186,6 +186,8 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
             &py.select_page(&py.json(&accepted)?)?,
         )?;
         if !key.starts_with("plangraph:") && plain::enabled(py, &view, &project)?.is_some() {
+            // Read before the builder runs: its refusal stays pending, and nothing may be called then.
+            let unusable = index.method("get", &[&py.text(UNUSABLE_FIXED)?])?.truth()?;
             let proofs = plain::proofs(
                 py,
                 &original,
@@ -195,7 +197,7 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
                 &classes,
                 (&key, local),
             )?;
-            if proofs.is_none() && index.method("get", &[&py.text(UNUSABLE_FIXED)?])?.truth()? {
+            if proofs.is_none() && unusable {
                 plain::name_unusable_setting(py)?;
             }
             Ok(proofs)

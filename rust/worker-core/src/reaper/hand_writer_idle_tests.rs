@@ -10,6 +10,16 @@ fn pass_after(
     later: u64,
     in_use: &dyn Fn(&Path, Instant) -> io::Result<bool>,
 ) -> Report {
+    pass_with(fixture, later, in_use, true)
+}
+
+/// As `pass_after`, saying whether an origin that is a local path is accepted.
+fn pass_with(
+    fixture: &Fixture,
+    later: u64,
+    in_use: &dyn Fn(&Path, Instant) -> io::Result<bool>,
+    allow_local_origins: bool,
+) -> Report {
     let cleanup = fixture.cleanup(in_use);
     let mut report = Report::default();
     hand_writer::Pass {
@@ -25,7 +35,7 @@ fn pass_after(
         },
         config: Some(&fixture.config),
         apply: true,
-        allow_local_origins: true,
+        allow_local_origins,
         now: SystemTime::now() + Duration::from_secs(later),
     }
     .inspect(&fixture.roots, Mode::ClonesAndTargets, &mut report);
@@ -91,6 +101,34 @@ fn hand_writer_idle_output_stays_with_a_named_reason() {
             kept(&report, output, reason);
         }
         drop(lease);
+    }
+}
+
+#[test]
+fn hand_writer_idle_output_of_a_local_origin_clone_stays() {
+    let fixture = Fixture::new();
+    let (clone, outputs) = built(&fixture, "open");
+    let report = pass_with(&fixture, 3 * HOUR, &|_, _| Ok(false), false);
+    assert!(outputs.iter().all(|output| output.exists()), "{report:?}");
+    kept(&report, &clone, "origin has no hosted pull requests");
+}
+
+#[test]
+fn hand_writer_idle_output_written_after_its_age_was_read_stays() {
+    let fixture = Fixture::new();
+    let (_, outputs) = built(&fixture, "open");
+    // The process scan follows the age scan, so this write is one the first look missed.
+    let build = |_: &Path, _| {
+        for output in &outputs {
+            let file = fs::File::create(output.join("late"))?;
+            file.set_modified(SystemTime::now() + Duration::from_secs(3 * HOUR))?;
+        }
+        Ok(false)
+    };
+    let report = pass_after(&fixture, 3 * HOUR, &build);
+    for output in &outputs {
+        assert!(output.exists(), "{report:?}");
+        kept(&report, output, "changed too recently");
     }
 }
 

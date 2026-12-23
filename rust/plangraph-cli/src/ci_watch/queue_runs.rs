@@ -3,7 +3,10 @@
 #[path = "queue_runs_tests.rs"]
 mod tests;
 
-use super::{github::Github, read, save, Result};
+use super::{
+    github::{self, Github},
+    read, save, Result,
+};
 use crate::atomic;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,6 +19,21 @@ use std::{
 const BRANCHES: &str = "gh-readonly-queue/main/";
 /// The two readings of a run lie at least a minute apart.
 const APART: Duration = Duration::from_secs(61);
+/// The most that one reading, or one cancel, may take.
+const REQUESTS: Duration = Duration::from_secs(60);
+/// Seconds before a cancel that got no answer is sent again.
+const AGAIN: i64 = 600;
+
+/// Cancels sent for one repository: `None` once GitHub accepted it, else when it went unanswered.
+type Sent = BTreeMap<u64, Option<i64>>;
+/// The cancels of every repository that shares the state folder.
+type Receipts = BTreeMap<String, Sent>;
+
+/// Whether this run needs no request now: its cancel was accepted, or sent too recently to repeat.
+fn settled(sent: &Sent, id: u64, now: i64) -> bool {
+    sent.get(&id)
+        .is_some_and(|sent| sent.is_none_or(|at| now - at < AGAIN))
+}
 
 /// A running merge run with neither its queue branch nor a queue entry for its commit.
 struct Orphan {
@@ -104,7 +122,7 @@ pub(super) fn cancel_gone(
     rows
 }
 
-/// Read twice, then cancel each run once, remembering the accepted cancels in `dir`.
+/// Read twice, then cancel each run once, writing each cancel to `dir` before it is sent.
 fn pass(
     gh: &mut impl Github,
     repo: &str,
@@ -115,13 +133,13 @@ fn pass(
     rows: &mut Vec<String>,
 ) -> Result<()> {
     let ledger = dir.join("cancelled-queue-runs.json");
-    let first = reading(gh, repo)?;
-    let done: BTreeSet<u64> = read(&ledger)?;
-    if first.orphans.keys().all(|id| done.contains(id)) {
+    let first = github::bounded(REQUESTS, || reading(gh, repo))?;
+    let sent = read::<Receipts>(&ledger)?.remove(repo).unwrap_or_default();
+    if first.orphans.keys().all(|id| settled(&sent, *id, now)) {
         return Ok(());
     }
     wait(APART);
-    let second = reading(gh, repo)?;
+    let second = github::bounded(REQUESTS, || reading(gh, repo))?;
     // Dry runs do not create even a lock file or directory.
     let _lock = if dry {
         None
@@ -129,10 +147,15 @@ fn pass(
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         Some(atomic::lock(&ledger).map_err(|e| e.to_string())?)
     };
-    let mut done: BTreeSet<u64> = read(&ledger)?;
-    done.retain(|id| second.listed.contains(id));
+    let mut receipts: Receipts = read(&ledger)?;
+    let mut sent = receipts.remove(repo).unwrap_or_default();
+    sent.retain(|id, _| second.listed.contains(id));
+    let mut keep = |sent: &Sent| {
+        receipts.insert(repo.to_owned(), sent.clone());
+        save(&ledger, &receipts)
+    };
     for (id, run) in &second.orphans {
-        if done.contains(id) || !first.orphans.contains_key(id) {
+        if settled(&sent, *id, now) || !first.orphans.contains_key(id) {
             continue;
         }
         let age = run.created.map_or_else(
@@ -146,13 +169,24 @@ fn pass(
         );
         if dry {
             rows.push(format!("would cancel {line}"));
-        } else if let Err(error) = gh.run_verb(*id, "cancel") {
-            rows.push(format!("cancel of merge run {id} failed: {error}"));
-        } else {
-            rows.push(format!("cancelled {line}"));
-            done.insert(*id);
-            save(&ledger, &done)?;
+            continue;
         }
+        // Written first, so a lost reply or a killed pass is not sent again at once.
+        sent.insert(*id, Some(now));
+        keep(&sent)?;
+        match github::bounded(REQUESTS, || gh.run_verb(*id, "cancel")) {
+            Ok(()) => {
+                rows.push(format!("cancelled {line}"));
+                sent.insert(*id, None);
+            }
+            Err(error) => {
+                rows.push(format!("cancel of merge run {id} failed: {error}"));
+                if error.starts_with("refused:") {
+                    sent.remove(id);
+                }
+            }
+        }
+        keep(&sent)?;
     }
     Ok(())
 }
