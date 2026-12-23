@@ -157,6 +157,7 @@ impl Candidate {
             eprintln!("WARN cannot read the candidate's Claude hooks: {error}");
             BTreeMap::new()
         });
+        claude_hooks::refuse_shared_names(repo, head, keeper, &hooks)?;
         let receipt = if let Some(producer) = producer {
             producer.receipt.verify(&release)?;
             if producer.receipt.activated_head() != head {

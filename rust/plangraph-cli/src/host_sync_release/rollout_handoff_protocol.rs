@@ -342,7 +342,8 @@ fn plan_candidate(
     explicit: &[String],
     receipt: &ReleaseReceipt,
 ) -> io::Result<()> {
-    claude_hooks::require_covered(&request.repo, &request.head, &request.home, receipt)?;
+    let (repo, head, home) = (&request.repo, &request.head, &request.home);
+    claude_hooks::require_covered(repo, head, home, request.keeper, receipt)?;
     unit_plan::preflight(&request.repo, &request.head, &request.home, explicit)
 }
 

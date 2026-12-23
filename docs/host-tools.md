@@ -748,7 +748,9 @@ holds the marked host binaries and the Claude hook programs that the candidate's
 settings register; the receipt lists both, and activation only publishes. A
 build-host receipt without a hook program gets it built in the same stage. The
 candidate CLI refuses a staged set that lacks a registered hook program, names
-it and changes no file. Each registered hook program also carries a
+it and changes no file. A hook whose binary name a release mark gives to another
+package is refused the same way, naming both packages: a receipt records names
+only. Each registered hook program also carries a
 `host-binaries` mark, so a controller installed earlier stages it too. A
 controller that cannot read a newer candidate's hook settings prints `WARN` and
 leaves that check to the candidate CLI.

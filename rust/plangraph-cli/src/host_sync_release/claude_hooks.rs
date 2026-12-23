@@ -74,9 +74,11 @@ pub(super) fn require_covered(
     repo: &Path,
     head: &str,
     home: &Path,
+    keeper: bool,
     receipt: &ReleaseReceipt,
 ) -> io::Result<()> {
     let hooks = required(repo, head, home)?;
+    refuse_shared_names(repo, head, keeper, &hooks)?;
     if covers_hooks(&hooks, receipt) {
         return Ok(());
     }
@@ -95,14 +97,34 @@ pub(super) fn require_covered(
 pub(super) fn distinct(
     programs: impl IntoIterator<Item = plan::Binary>,
 ) -> io::Result<Vec<plan::Binary>> {
-    let programs = Vec::from_iter(BTreeSet::from_iter(programs));
-    let names: BTreeSet<_> = programs.iter().map(|(_, name)| name).collect();
-    if names.len() != programs.len() {
-        return Err(io::Error::other(
-            "release build has conflicting binary names",
-        ));
+    let programs = BTreeSet::from_iter(programs);
+    let mut owners = BTreeMap::new();
+    for (package, name) in &programs {
+        if let Some(other) = owners.insert(name, package) {
+            return Err(io::Error::other(format!(
+                "binary {name} is built by package {other} and package {package}; \
+                 one release directory cannot hold both"
+            )));
+        }
     }
-    Ok(programs)
+    Ok(programs.into_iter().collect())
+}
+
+/// Refuse a hook whose binary name another package writes too, be it a hook or a release mark.
+/// A receipt records names only, so it cannot tell the two programs apart.
+pub(super) fn refuse_shared_names(
+    repo: &Path,
+    head: &str,
+    keeper: bool,
+    hooks: &BTreeMap<PathBuf, plan::Binary>,
+) -> io::Result<()> {
+    if hooks.is_empty() {
+        return Ok(());
+    }
+    let shared = plan::marked_at(repo, head, keeper)?
+        .into_iter()
+        .filter(|(_, name)| hooks.values().any(|(_, hook)| hook == name));
+    distinct(hooks.values().cloned().chain(shared)).map(drop)
 }
 
 /// Install pinned hooks from a complete producer receipt or build them before activation.

@@ -1,5 +1,8 @@
 //! The release install plan: the host binaries every workspace crate marks in its Cargo metadata.
+use crate::deploy_manifest::stamp::git;
+use crate::land::deploy_derive::Crates;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -94,6 +97,36 @@ pub(super) fn plan(metadata: &Value, with_optional: bool) -> Result<Vec<Binary>,
     plan.sort();
     plan.dedup();
     Ok(plan)
+}
+
+/// The programs that the crate manifests committed at `head` mark for this profile. It reads Git
+/// alone, so a consumer of a build host needs no cargo.
+pub(super) fn marked_at(repo: &Path, head: &str, with_optional: bool) -> io::Result<Vec<Binary>> {
+    let keys: &[&str] = if with_optional {
+        &[ALWAYS, OPTIONAL]
+    } else {
+        &[ALWAYS]
+    };
+    let mut marked = Vec::new();
+    for path in git(repo, &["ls-tree", "-r", "--name-only", head, "--", "rust"])?.lines() {
+        let Some(dir) = path
+            .strip_prefix("rust/")
+            .and_then(|rest| rest.strip_suffix("/Cargo.toml"))
+            .filter(|dir| !dir.contains('/'))
+        else {
+            continue;
+        };
+        let text = git(repo, &["show", &format!("{head}:{path}")])?;
+        let manifest = BTreeMap::from([(dir.to_owned(), text)]);
+        let Some(package) = Crates::parse(&manifest).dirs.into_values().next() else {
+            continue;
+        };
+        for key in keys {
+            let names = Crates::marks(&manifest, key).into_iter();
+            marked.extend(names.map(|name| (package.clone(), name)));
+        }
+    }
+    Ok(marked)
 }
 
 /// The cargo arguments that build `binaries`: every package and every binary by name.

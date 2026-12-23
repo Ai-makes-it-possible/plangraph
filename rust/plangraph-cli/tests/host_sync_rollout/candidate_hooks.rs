@@ -59,34 +59,62 @@ fn candidate_install_compiles_once_and_only_before_the_snapshot() {
     );
 }
 
-#[test]
-fn candidate_without_a_needed_hook_is_refused_before_any_change() {
-    let fixture = candidate();
-    // A controller that cannot read a newer candidate's hooks stages none of them.
-    fs::write(fixture.home.join("unreadable-hooks"), "").unwrap();
+/// Replace the fixture's git link with a shim that runs `script` before the real git.
+fn shim_git(fixture: &Fixture, script: &str) {
     fs::remove_file(fixture.tools.join("git")).unwrap();
     write_executable(
         fixture.tools.join("git"),
-        r#"#!/bin/sh
-case "$*" in
+        format!("#!/bin/sh\n{script}\nexec /usr/bin/git \"$@\"\n"),
+    );
+}
+
+/// A controller that cannot read a newer candidate's hooks stages none of them.
+fn unreadable_hooks(fixture: &Fixture) {
+    fs::write(fixture.home.join("unreadable-hooks"), "").unwrap();
+    shim_git(
+        fixture,
+        r#"case "$*" in
   'show '*':.claude/settings.json')
     if [ -e "$HOME/unreadable-hooks" ]; then
       mv "$HOME/unreadable-hooks" "$HOME/hooks-were-unreadable"
       exit 1
     fi
     ;;
-esac
-exec /usr/bin/git "$@"
-"#,
+esac"#,
     );
-    let output = fixture.run();
-    assert!(fixture.home.join("hooks-were-unreadable").exists());
+}
+
+/// Give the candidate a second crate whose release mark takes the hook's binary name.
+fn mark_the_hook_name_elsewhere(fixture: &mut Fixture) {
+    Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.tip]);
+    fs::create_dir_all(fixture.repo.join("rust/other")).unwrap();
+    fs::write(
+        fixture.repo.join("rust/other/Cargo.toml"),
+        "[package]\nname = \"other\"\n[package.metadata.plangraph]\nhost-binaries = [\"fixture-hook\"]\n",
+    )
+    .unwrap();
+    Fixture::git_at(&fixture.repo, &["add", "rust"]);
+    Fixture::git_at(
+        &fixture.repo,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "second mark of the hook name",
+        ],
+    );
+    fixture.tip = Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]);
+    Fixture::git_at(&fixture.repo, &["push", "-q", "origin", "main"]);
+    Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.base]);
+    fixture.checks(Some("success"));
+}
+
+/// Require a failed cycle that left the checkout and the host files alone, and return its errors.
+fn refused_before_any_change(fixture: &Fixture, output: &Output) -> String {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        error.contains("lacks the Claude hook program fixture-hook"),
-        "{error}"
-    );
     assert_eq!(
         Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
         fixture.base
@@ -99,6 +127,59 @@ exec /usr/bin/git "$@"
         assert!(!fixture.home.join(path).exists(), "{path}");
     }
     assert!(!fixture.home.join("requests").exists());
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+const SHARED_NAME: &str = "binary fixture-hook is built by package other and package plangraph-cli";
+
+#[test]
+fn producer_binary_of_another_package_is_refused_by_the_stage() {
+    let mut fixture = candidate();
+    mark_the_hook_name_elsewhere(&mut fixture);
+    // The producer's receipt names the hook's binary; the consumer sees whose it can be.
+    shim_git(
+        &fixture,
+        r#"case "$*" in
+  'show '*':rust/other/Cargo.toml') [ ! -e "$HOME/mark-hidden" ] || exit 0 ;;
+esac"#,
+    );
+    fs::write(fixture.home.join("mark-hidden"), "").unwrap();
+    super::use_build_host(&fixture);
+    fs::remove_file(fixture.home.join("mark-hidden")).unwrap();
+
+    let output = fixture.run();
+    let error = refused_before_any_change(&fixture, &output);
+    assert!(error.contains(SHARED_NAME), "{error}");
+    assert!(!error.contains("candidate release v1 refused"), "{error}");
+}
+
+#[test]
+fn candidate_refuses_a_shared_hook_name_the_controller_did_not_see() {
+    let mut fixture = candidate();
+    mark_the_hook_name_elsewhere(&mut fixture);
+    unreadable_hooks(&fixture);
+    let output = fixture.run();
+    let error = refused_before_any_change(&fixture, &output);
+    assert!(error.contains(SHARED_NAME), "{error}");
+    assert!(error.contains("prepare candidate release: "), "{error}");
+}
+
+#[test]
+fn candidate_without_a_needed_hook_is_refused_before_any_change() {
+    let fixture = candidate();
+    unreadable_hooks(&fixture);
+    let output = fixture.run();
+    assert!(fixture.home.join("hooks-were-unreadable").exists());
+    let error = refused_before_any_change(&fixture, &output);
+    // Only the stage wraps a refusal this way; activation would report its own step.
+    assert!(
+        error.contains("prepare candidate release: candidate release v1 refused"),
+        "{error}"
+    );
+    assert!(
+        error.contains("lacks the Claude hook program fixture-hook"),
+        "{error}"
+    );
     builds_before_snapshot(&fixture);
 }
 

@@ -361,7 +361,7 @@ without a registered hook program is refused. A release without a candidate CLI
 copies the hooks when the verified build-host receipt covers them all and builds
 them locally from the pinned candidate otherwise. Hooks are installed at their
 manifest paths before the checkout advances. The programs also land in
-`~/.local/bin` with the other release binaries.
+`~/.local/bin` with the other release binaries for a release with a candidate.
 `--install-release` installs the hooks for the supplied checkout and applies
 `configuration/hosts/<self>.toml` when the registered local profile exists.
 `--check-release` checks that the hooks are executable.
