@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PG-PROJECT-PRIORITY": {
+      "outcome": "The owner sorts the projects in the new interface and every agent reads the saved order with one command.",
+      "read_set": [
+        "docs/specs/PG-ANSWER-UI.md",
+        "ui/src/data/load.ts",
+        "ui/src/shell/Note.tsx",
+        "ui/src/model/projects.ts"
+      ],
+      "write_set": [
+        "ui/src/data/owner.ts",
+        "ui/src/data/owner.test.ts",
+        "ui/src/model/order.ts",
+        "ui/src/model/order.test.ts",
+        "ui/src/pages/ProjectList.tsx",
+        "ui/tests/order.spec.ts",
+        "ui/tests/support/owner.ts",
+        "skills/router-core/SKILL.md",
+        "skills/plangraph-spawn/SKILL.md"
+      ],
+      "exports": [
+        "loadOwnerState",
+        "saveOrder",
+        "undoOrder",
+        "saveAnswer"
+      ],
+      "forbid_paths": [
+        "src/plangraph/",
+        "rust/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "npm --prefix ui test && npm --prefix ui run test:browser -- order.spec.ts",
+      "heldout_check": "npm --prefix ui run test:browser -- order.spec.ts shell.spec.ts projects.spec.ts",
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 70000
+    }
+  }
+}

@@ -1,0 +1,2 @@
+- Disk hygiene uses observable Linux process references, shares them with reaping and cache cleanup, and routes mount-pressure alerts while deletion awaits host release.
+- Hand-writer cleanup requires at least one observed working directory, and synchronous cache trims defer for readable build tool names even when the tool's paths are unreadable.

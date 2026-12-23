@@ -28,6 +28,13 @@ pub(crate) fn tools() -> Vec<Tool> {
                         "type":"string", "enum":["agy-cli", "claude-cli"],
                         "description":"Native review kind (role=review): agy-cli or claude-cli"
                     });
+                } else if tool["name"] == "plangraph_agent_result" {
+                    tool["inputSchema"]["properties"]["checked_item"] = serde_json::json!({
+                        "type":"string", "description":"Item key covered by the trusted shim's grant"
+                    });
+                    tool["inputSchema"]["properties"]["checked_head"] = serde_json::json!({
+                        "type":"string", "description":"Exact review head covered by that grant"
+                    });
                 }
             }
             serde_json::from_value(catalogue).expect("valid native tool catalogue")
@@ -164,6 +171,14 @@ pub(crate) fn dispatch(
             | "plangraph_agent_steer"
     ) {
         let args = request.arguments.clone().unwrap_or_default();
+        if name == "plangraph_agent_result"
+            && (args.contains_key("checked_item") || args.contains_key("checked_head"))
+        {
+            return Err(
+                crate::errors::ToolError::Value("checked result grant unavailable".into())
+                    .into_error_data(),
+            );
+        }
         let required = |key: &str| {
             args.get(key)
                 .ok_or_else(|| crate::errors::ToolError::Key(key.into()))
@@ -411,6 +426,11 @@ mod tests {
                 assert_eq!(leg["type"], "string");
                 assert_eq!(leg["enum"], serde_json::json!(["agy-cli", "claude-cli"]));
                 assert!(leg["description"].as_str().unwrap().contains("agy-cli"));
+            } else if tool["name"] == "plangraph_agent_result" {
+                let properties = tool["inputSchema"]["properties"].as_object_mut().unwrap();
+                for field in ["checked_item", "checked_head"] {
+                    assert_eq!(properties.remove(field).unwrap()["type"], "string");
+                }
             }
         }
         for tool in fixture.as_array_mut().unwrap() {

@@ -3,6 +3,8 @@
 
 #[path = "../../test_support/build_host.rs"]
 mod build_host;
+#[path = "support/fast_check_gate_fixture.rs"]
+mod gate_fixture;
 #[path = "support/fast_check_paths.rs"]
 mod runtime_paths;
 
@@ -263,6 +265,7 @@ fn setup(repo: &Path) -> String {
     let selector = repo.join(pg_worker_core::check_role::CI_POLICY_SOURCE);
     fs::create_dir_all(selector.parent().unwrap()).unwrap();
     fs::write(selector, []).unwrap();
+    gate_fixture::install(repo);
     fs::write(
         rust.join("Cargo.toml"),
         "[workspace]\nresolver = '2'\nmembers = ['changed', 'consumer', 'independent', 'pg-policy', 'pg-jail']\n",

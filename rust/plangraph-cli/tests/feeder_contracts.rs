@@ -49,13 +49,14 @@ impl Launch for Fake {
     }
 }
 fn drive(v: &Value, f: &mut Fake, dry: bool) -> Value {
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     tick(
         v,
         &[],
         &facts(),
         &Policy::default(),
         "rules",
-        "/repo",
+        checkout.path().to_str().unwrap(),
         "/reviews",
         dry,
         f,

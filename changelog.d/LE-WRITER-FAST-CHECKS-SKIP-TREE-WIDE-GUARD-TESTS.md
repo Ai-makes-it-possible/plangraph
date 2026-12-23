@@ -1,0 +1,1 @@
+- Require observed, head-bound execution of impacted tree-wide guards, and run workflow admission and inventory checks on gate edits in PRs and local fast checks.

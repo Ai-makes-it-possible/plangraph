@@ -1,0 +1,14 @@
+path	write	budget	entry points	new or changed
+ui/src/data/owner.ts	write	+160 lines	E1 E4 E6 E7	new
+ui/src/data/owner.test.ts	write	+120 lines	E1 E4	new
+ui/src/model/order.ts	write	+60 lines	E2	new
+ui/src/model/order.test.ts	write	+80 lines	T1	new
+ui/src/pages/ProjectList.tsx	write	+160 lines	E2 E3 E5 E6	changed
+ui/tests/order.spec.ts	write	+220 lines	T2	new
+ui/tests/support/owner.ts	write	+90 lines	T2	new
+skills/router-core/SKILL.md	write	+2 lines	E8	changed
+skills/plangraph-spawn/SKILL.md	write	+2 lines	E8	changed
+docs/specs/PG-ANSWER-UI.md	read	-	context	-
+ui/src/data/load.ts	read	-	context	-
+ui/src/shell/Note.tsx	read	-	context	-
+ui/src/model/projects.ts	read	-	context	-

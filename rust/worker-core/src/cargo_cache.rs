@@ -1,4 +1,5 @@
 //! Shared cache paths and the host_ready.py cargo_lease contract.
+use crate::user_database::user_home;
 #[cfg(unix)]
 use std::fs::OpenOptions;
 use std::{
@@ -212,48 +213,6 @@ pub(crate) fn expand_path_home(
         }
     }
     Ok(path.to_owned())
-}
-
-#[cfg(unix)]
-fn user_home(user: &str) -> io::Result<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    let name = std::ffi::CString::new(user)?;
-    let mut buffer = vec![0u8; 16384];
-    loop {
-        let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
-        let mut found = std::ptr::null_mut();
-        // SAFETY: all pointers reference writable storage for the supplied sizes;
-        // the returned fields remain valid while buffer is alive.
-        let result = unsafe {
-            libc::getpwnam_r(
-                name.as_ptr(),
-                pwd.as_mut_ptr(),
-                buffer.as_mut_ptr().cast(),
-                buffer.len(),
-                &mut found,
-            )
-        };
-        if result == libc::ERANGE {
-            buffer.resize(buffer.len() * 2, 0);
-            continue;
-        }
-        if result != 0 {
-            return Err(io::Error::from_raw_os_error(result));
-        }
-        if found.is_null() {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "named user has no home directory",
-            ));
-        }
-        // SAFETY: a successful lookup initialized pwd and its NUL-terminated directory.
-        let directory = unsafe { std::ffi::CStr::from_ptr(pwd.assume_init().pw_dir) };
-        return Ok(PathBuf::from(OsStr::from_bytes(directory.to_bytes())));
-    }
-}
-#[cfg(not(unix))]
-fn user_home(_: &str) -> io::Result<PathBuf> {
-    Err(io::Error::other("named home expansion requires Unix"))
 }
 
 #[cfg(unix)]

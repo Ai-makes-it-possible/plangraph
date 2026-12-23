@@ -85,6 +85,36 @@ fn committed_legacy_rule_still_applies_at_fragment_cutover() {
 }
 
 #[test]
+fn a_mapping_that_came_to_the_base_after_the_branch_point_applies() {
+    let repo = Repo::new();
+    repo.write("lib/c.rs", "// original\n");
+    let branch_point = repo.commit("Add unmapped source");
+    repo.write("lib/c.rs", "// changed\n");
+    repo.write("changelog.d/ITEM.md", "- Changed the fixture.\n");
+    let head = repo.commit("Change source");
+    repo.git(&["switch", "-qc", "moved", &branch_point]);
+    repo.write(
+        ".docs-map",
+        "src/** -> docs/guide.md\nlib/** -> docs/guide.md\n",
+    );
+    repo.commit("Map the library");
+    let result = repo.check("moved", &["--head", &head]);
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert_eq!(result.status.code(), Some(1), "{text}");
+    assert!(text.contains("lib/c.rs matches 'lib/**'"), "{text}");
+
+    repo.write("lib/c.rs", "// moved\n");
+    repo.commit("Change the same line");
+    let result = repo.check("moved", &["--head", &head]);
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert_eq!(result.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("merge conflict between base and head in: lib/c.rs"),
+        "{text}"
+    );
+}
+
+#[test]
 fn fragmented_policy_cannot_be_removed_or_replaced_by_legacy() {
     let repo = Repo::new();
     repo.git(&["rm", ".docs-map"]);

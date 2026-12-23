@@ -16,7 +16,7 @@ Builds on docs/SPEC.md (item shape, views) and docs/PROPOSAL.md §3. The keeper 
 | `store.py` | the verbs (below) as methods of `Store(conn, clock=time.time, verifiers=…, ctx=…, batch_roots=…)`, mixed in from `store_create`/`store_verbs`/`store_review`/`store_waiver`/`store_close`/`store_read`/`store_reap`/`store_support`; every verb takes `(principal, …)`; Postgres-only host samples (`store_host_samples`, `host_samples_rollup`): [KEEPER-HOST-SAMPLES.md](KEEPER-HOST-SAMPLES.md) |
 | `store_close.py` | `CloseMixin`: the router-only `close_on_decision` verb for tier-`none` items and the automatic merge-close scan and paging |
 | `evidence.py` | pluggable verifiers (below) |
-| `importer.py` | YAML dir → router-attributed batch; `export_yaml(conn, dir)` for round trip |
+| `importer.py` | YAML dir → router-attributed batch. The [native client](keeper-operations.md#named-merge-close-and-deployment-duties) preserves deployed dependencies in YAML. |
 | `api.py` | HTTP JSON server around `Store` |
 | `cli.py` (`python -m plangraph.keeper.cli` / entry `pg`) | thin client of the API; `cli_admin` and oversight's `db` import are lazy, so remote `whoami` works without POSIX `fcntl` on Windows; local DB commands still require the keeper host; `oversight-check` and `oversight-audit --out-dir DIR --cursor FILE --router-log FILE` live in `cli_oversight.py` |
 | `mcp.py` | stdio MCP server (hand-written JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`; no SDK), same verbs, calls the API; on Linux startup filters drvfs and 9p entries from subprocess PATH; unchanged by the [Rust schema-only slice](keeper/mcp-rust.md) |
@@ -182,6 +182,8 @@ A store inside its own open write transaction reads uncommitted rows without the
 view. The clock is now shared by the store and its read views (keyed by its own event stamp).
 The decisions book is cached per document content in origin mode as well (keyed by a hash of the text read once from the origin).
 Each `request_timing` log line ends with `principal=<name>` (whitespace in the name becomes `_`).
+
+Completed rows retain legacy state `done` and expose `effective_state` and versioned `deployment` metadata. Setting `depends_on_deployed` at define or edit requires those keys to occur in the final ordinary dependency list. The explicit edge is satisfied only by effective state `deployed`.
 
 ## Verbs (Store) — role rules, state machine, errors
 Every verb: authenticate → authorise → validate → one transaction (event + cache + edges) → audit_log row (ok or refused).
@@ -671,8 +673,8 @@ commands use the guarded Rust request. Standalone previews require an executable
 and forwards the preview options and its exit status. Set
 `PLANGRAPH_KEEPER_PARSER` to select a specific build. Use
 `--file -` to read the definition from standard input.
-Keeper reports row errors and validates the candidate graph in preview mode.
-The Rust client interprets
+Keeper validates the candidate graph and reports row errors and packet notices.
+The Rust client reports notices under `spec_notices` in JSON and interprets
 file-level parents, item attachments, and an
 optional `--tier` before sending the batch. An item-level `parent: null`
 explicitly clears the attachment and overrides the envelope parent. When
@@ -964,12 +966,9 @@ with `project` and optional `since`. The Keeper and native CLI versions must
 both support the view. See [the post-land review queue](spawner-seats.md#post-land-review-queue)
 for the dispatcher contract.
 
-`GET /v1/review_receipts` reads admitted seat outcomes and exact head acceptances
-for a bounded UTC interval (`since` and `until` in Unix seconds). All-project
-`router`, `spawner`, and `system` credentials may read it. The first passing
-seat of a two-seat round appears as a seat outcome. The head appears when its
-round closes or a prepared train verifies a passing seat for every item on the
-part head. A response that reaches its receipt limit reports incomplete coverage.
+See the [review receipt route](contract/keeper-contract-v1-routes.md#get-v1review_receipts)
+for admitted seat outcomes and exact head acceptances.
+
 `schema_pg.registry_version` parses `MIGRATIONS` via AST (rejecting mutable lists and rebinds including `match` captures), and `pg go-row check` refuses a schema-raising train without `; MIGRATION <version>`.
 
 The PostgreSQL event contract test recalculates the chain from an independent database export, checks the claim actor and payload, and runs admin verification before and after payload tampering.
@@ -995,3 +994,5 @@ schema selected by PG_SCHEMA and PG_DSN. The read uses a read-only transaction
 and returns an identity mapping when the schema has no alias table. A removed
 commit or a conflicting or cyclic alias cannot prove a candidate's identity.
 The live closure and approval paths still require the literal candidate head.
+
+Part-credit delivery preserves each item's independent receipt across retries.

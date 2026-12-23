@@ -11,7 +11,7 @@ cards:
       - tests/_split_ci_environment.py
       - tests/test_ci_job_names.py
       - rust/pg-policy/src/lib.rs
-      - rust/plangraph-cli/src/ci_select/inputs.rs
+      - tests/test_skill_mcpsetup_split.py
       - rust/plangraph-cli/src/ci_select/policy_key.rs
       - rust/plangraph-cli/src/ci_select/rust-inputs.txt
       - rust/plangraph-cli/src/ci_watch/keeper.rs
@@ -64,6 +64,14 @@ cards:
       - docs/TESTING.md
       - docs/operations/ci-runners.md
       - changelog.d/CI-MERGE-GROUP-WITHIN-25-MIN.md
+      - rust/worker-core/src/ci_docs_only.rs
+      - rust/plangraph-cli/src/ci_select/inputs.rs
+      - rust/plangraph-cli/src/fast_check_packages.rs
+      - rust/plangraph-cli/src/fast_check_gate.rs
+      - rust/plangraph-cli/tests/ci_workflow_rules/spec_only.rs
+      - rust/pg-hook/tests/status_files.rs
+      - docs/rust-hooks.md
+      - docs/landing-train.md
     exports:
       - rust/plangraph-cli/src/ci_select/command.rs:run
       - rust/plangraph-cli/src/ci_select/command.rs:select

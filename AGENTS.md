@@ -51,16 +51,19 @@ run in parallel and merge automatically when the queue's required checks are gre
   pull requests, using the ledger of keys and paths per tranche. Keep PR #1449 open as
   the reference until the last tranche lands.
 - Review each pull request, including the integration of its changes. Require one reviewer
-  family outside the writer families (owner, D-7449). Claude Sonnet high seats come from the
-  review route; Sonnet high alone is enough when Muse or Helium is out. Writers stay GPT
-  (Sol/Codex); no Claude writer. Require a delta vote for a strict fix tail.
-- Keep at most 2 code pull requests in the merge queue at once, 3 once #1622 is on main
-  (D-7449). Never cancel or partly rerun a merge-group run.
+  family outside the writer families (owner, D-7461). Claude Sonnet 5.6 at high effort writes;
+  GPT (gpt-6.2-sol, high) reviews it. A pull request started by a GPT writer keeps that writer
+  to its end and gets a Sonnet 5.6 high seat (owner, D-7465). Require a delta vote for a
+  strict fix tail.
+- Keep at most 3 code pull requests in the merge queue at once (D-7449). Never cancel or partly rerun a merge-group run.
 - Re-review only the diff from the last reviewed head to the new head. A stored pass still
   counts for unchanged reviewed blobs. A merge of `main` alone or a `.docs-map` union
   requires no re-review of unchanged code.
 - Drop a red pull request from the queue and fix it on its own branch before requeueing.
   Keep fixes off shared branches.
+- A change declares a new capability in its own file `capabilities.d/<ITEM>.toml`
+  (`capabilities.d/README.md`). Add nothing to `capabilities.toml`: two pull requests
+  that both append to it always conflict.
 - When merging `main`, the writer resolves a `.docs-map` conflict by taking the union of
   both sides. Each line is an independent mapping. GitHub's hosted merge ignores the union
   attribute (PR #1456 reported `CONFLICTING` when a local merge was clean). Resolve the
@@ -101,6 +104,7 @@ See [General skills and project fits](docs/general-skills.md) when setting up th
 - `skills/plangraph-spawn/SKILL.md`: before you dispatch an agent to a host with a card.
 - `skills/structured-memory/SKILL.md`: at session start, before a decision and when a durable
   fact appears or changes: recall, remember and supersede in the shared memory graph via `og-memory`.
+- `skills/host-setup/SKILL.md`: when a new or reinstalled computer should join the fleet as a placement host, or a host leaves it.
 - `skills/mcp-servers-setup/SKILL.md`: when an MCP server is missing or misbehaves.
 - `skills/skill-writer/SKILL.md`: before you write a new skill or change an existing one.
 - `skills/evidence-acquisition/SKILL.md`: before and after a change that is meant to raise

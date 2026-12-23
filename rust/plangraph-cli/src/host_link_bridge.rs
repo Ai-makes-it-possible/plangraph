@@ -66,13 +66,20 @@ fn display_disk_path(path: &str) -> String {
     format!("{}...{}", &encoded[..left], &encoded[right..])
 }
 
+/// Format a bounded alert, including the mount when the outbox receipt has one.
 fn disk_pressure_text(event: &Value, rule: &str, host: &str) -> Option<String> {
     let device = event["device"].as_u64()?;
     let free = event["end_free_bytes"].as_u64()?;
     let floor = event["floor_bytes"].as_u64()?;
     let freed = event["freed_bytes"].as_u64()?;
     let host = display_disk_path(host);
-    let mut summary = format!("{rule} on {host} (device {device}, free {free} bytes, floor {floor} bytes, reclaimed {freed} bytes)");
+    let mount = event["mount"]
+        .as_str()
+        .filter(|mount| !mount.is_empty())
+        .map_or_else(String::new, |mount| {
+            format!("mount {}, ", display_disk_path(mount))
+        });
+    let mut summary = format!("{rule} on {host} ({mount}device {device}, free {free} bytes, floor {floor} bytes, reclaimed {freed} bytes)");
     let rows = event["kept"].as_array()?;
     for row in rows.iter().take(5) {
         let path = display_disk_path(row["path"].as_str()?);

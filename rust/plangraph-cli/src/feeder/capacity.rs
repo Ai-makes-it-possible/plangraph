@@ -1,11 +1,11 @@
-use super::deadline::check_work;
+use super::deadline::check_source;
 use super::runtime::Options;
 use super::{canonical_host, same_host, windows_ram, writer_limit, Env, HostFacts, Policy, Run};
 use pg_worker_core::{cargo_pool, fleet_series::valid_host, host_probe, host_profile::HostProfile};
 use std::io::Read;
 use std::path::Path;
 
-/// What a live sample says about CPU, beside the host facts: the effective cpu count, the
+/// What a live sample says about CPU, beside the host facts: the host CPU count, the
 /// one-minute load when the host reports one, and whether the kernel keeps a CPU pressure
 /// (PSI) file, which then owns CPU saturation instead of load1.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +45,28 @@ fn parse_cpu_pressure(text: &str) -> Option<f64> {
         .filter(|pressure| (0.0..=100.0).contains(pressure))
 }
 
+/// Count the kernel's logical CPUs before service affinity and cgroup quota are applied.
+#[cfg(target_os = "linux")]
+fn host_cpus(proc_root: &Path) -> std::io::Result<usize> {
+    let stat = std::fs::read_to_string(proc_root.join("stat"))?;
+    let count = stat
+        .lines()
+        .filter_map(|line| line.split_whitespace().next()?.strip_prefix("cpu"))
+        .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+        .count();
+    if count == 0 {
+        return Err(std::io::Error::other("no per-CPU rows in proc stat"));
+    }
+    Ok(count)
+}
+
+/// Supply the platform count for non-Linux builds.
+#[cfg(not(target_os = "linux"))]
+fn host_cpus(_: &Path) -> std::io::Result<usize> {
+    std::thread::available_parallelism().map(std::num::NonZeroUsize::get)
+}
+
+/// Measure host capacity and retain any Windows probe issue alongside usable Linux facts.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sample(
     host: &str,
@@ -56,7 +78,7 @@ pub(super) fn sample(
     now: i64,
 ) -> Result<(HostFacts, Measured, Option<String>), String> {
     let proc_root = &options.proc;
-    let cpus = (options.cpu_count)().map_err(|e| format!("capacity probe: {e}"))?;
+    let cpus = host_cpus(proc_root).map_err(|e| format!("capacity probe: {e}"))?;
     let ts_ms = u64::try_from(now)
         .map_err(|_| "capacity probe: invalid tick time")?
         .saturating_mul(1000);
@@ -77,13 +99,13 @@ pub(super) fn sample(
     let version = std::fs::read_to_string(proc_root.join("version")).unwrap_or_default();
     let mut windows_error = None;
     let windows = if windows_ram::is_wsl(&version, env.get("WSL_INTEROP").map(String::as_str)) {
-        check_work()?;
+        check_source()?;
         let cached = if let Some(path) = env.get("PLANGRAPH_WINDOWS_RAM_SAMPLE").map(Path::new) {
             windows_ram::read_task_sample(path, observed_at, policy.facts_max_age_seconds)
         } else {
             let live = windows_ram::read_powershell(env)
                 .inspect_err(|why| windows_error = Some(why.clone()));
-            check_work()?;
+            check_source()?;
             windows_ram::read_with_cache(
                 || live,
                 state,
@@ -92,15 +114,11 @@ pub(super) fn sample(
                 options.dry,
             )
         };
-        if options.dry {
-            cached
-                .inspect_err(|why| {
-                    windows_error.get_or_insert_with(|| why.clone());
-                })
-                .ok()
-        } else {
-            Some(cached?)
-        }
+        cached
+            .inspect_err(|why| {
+                windows_error.get_or_insert_with(|| why.clone());
+            })
+            .ok()
     } else {
         None
     };
@@ -114,12 +132,8 @@ pub(super) fn sample(
     let facts = HostFacts {
         host: host.to_owned(),
         free_ram_bytes: windows_ram::effective_free(
-            if windows_error.is_some() && windows.is_none() {
-                0
-            } else {
-                wsl_free_ram_bytes
-            },
-            windows,
+            wsl_free_ram_bytes,
+            windows.filter(|_| windows_error.is_none()),
             policy.windows_ram_floor_bytes,
         ),
         free_disk_bytes,

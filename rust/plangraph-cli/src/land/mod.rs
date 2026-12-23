@@ -54,8 +54,6 @@ mod deploy_post_cleanup_tests;
 #[cfg(test)]
 mod deploy_post_tests;
 mod deploy_probe;
-#[cfg(target_os = "linux")]
-pub(crate) mod deploy_process_reader;
 pub mod deploy_run;
 pub(crate) mod deploy_telemetry;
 #[cfg(test)]
@@ -84,6 +82,8 @@ mod go_publish;
 mod go_statement;
 mod new_ci_jobs;
 mod prior_ci;
+#[cfg(unix)]
+pub(crate) use go_statement::migration_declaration;
 pub use go_statement::run_cli as go_statement_cli;
 #[cfg(test)]
 mod go_statement_tests;
@@ -106,6 +106,7 @@ mod lane_proof;
 pub mod main_gh;
 #[cfg(test)]
 mod main_gh_tests;
+mod main_skipped;
 pub mod main_state;
 #[cfg(test)]
 mod main_state_tests;

@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NEXT-QUESTIONS": {
+      "outcome": "A page lists what waits for the owner by what it blocks, and he answers with one press or in his own words and sees that it is stored.",
+      "read_set": [
+        "docs/specs/PG-ANSWER-UI.md",
+        "docs/specs/PG-PROJECT-PRIORITY.md",
+        "ui/src/data/owner.ts",
+        "ui/src/model/details.ts",
+        "ui/src/pages/ItemDetails.tsx",
+        "src/plangraph/web/page_qa.js"
+      ],
+      "write_set": [
+        "ui/src/data/plan.ts",
+        "ui/src/model/questions.ts",
+        "ui/src/model/questions.test.ts",
+        "ui/src/pages/QuestionsPage.tsx",
+        "ui/src/lib/route.ts",
+        "ui/src/lib/route.test.ts",
+        "ui/src/App.tsx",
+        "ui/src/shell/Shell.tsx",
+        "ui/tests/questions.spec.ts",
+        "ui/tests/support/fixtures.ts"
+      ],
+      "exports": [
+        "#/questions",
+        "#/questions/<key>"
+      ],
+      "forbid_paths": [
+        "src/plangraph/",
+        "rust/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "npm --prefix ui test && npm --prefix ui run test:browser -- questions.spec.ts",
+      "heldout_check": "npm --prefix ui run test:browser -- questions.spec.ts details.spec.ts shell.spec.ts",
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 110000
+    }
+  }
+}

@@ -170,13 +170,7 @@ fn preview_with_fixture(config: &std::path::Path) -> Command {
         .arg(config)
         .env("PG_KEEPER_PYTHON", python.get_program())
         .env_remove("PG_DSN");
-    for (key, value) in python.get_envs() {
-        if let Some(value) = value {
-            result.env(key, value);
-        } else {
-            result.env_remove(key);
-        }
-    }
+    super::test_python::copy_command_env(&python, &mut result);
     result
 }
 

@@ -1,0 +1,1 @@
+- The feeder starts one item at most twice per rolling hour across all hosts, delays a failed item by 10, 30 and 90 minutes, and stops it with one incident after the third failed start in a row; the count is kept in the Keeper, and capacity refusals use no start.

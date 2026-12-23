@@ -109,7 +109,8 @@ impl DeployPlan {
         };
         match self.keeper_migration {
             Some(version) => format!(
-                "{units}; MIGRATION {version}; keeper deploy: plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE, never a plain restart"
+                "{units}; MIGRATION {version}; keeper deploy: {}, never a plain restart",
+                super::keeper_schema::restart_command(version)
             ),
             None => units,
         }

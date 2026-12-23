@@ -27,6 +27,38 @@ fn check(id: &str, probe: &FakeProbe, now: i64, prior: Value) -> Observation {
     .unwrap()
 }
 
+/// Oversight raises and clears a notice alarm from persistent counters and timing.
+#[test]
+fn feeder_notice_alarms_at_twenty_four_hours_only_for_current_streaks() {
+    let mut probe = FakeProbe::default();
+    let path = format!("{HOME}/.local/state/plangraph/feeder/notices.json");
+    let now = 100_000;
+    let sample = |since, last_seen| {
+        serde_json::json!({
+            "fixture": {"quota_stale": {"count":721,"since":since,"last_seen":last_seen}},
+            "other-worker": {"windows_ram_live_probe": {"count":4,"since":now-120,"last_seen":now}}
+        })
+        .to_string()
+    };
+    probe.file(&path, 7, now, sample(Some(now - 86_399), now));
+    assert!(check("feeder.notice", &probe, now, Value::Null)
+        .signals
+        .is_empty());
+    probe.file(&path, 7, now, sample(Some(now - 86_400), now));
+    let observed = check("feeder.notice", &probe, now, Value::Null);
+    assert_eq!(observed.signals.len(), 1);
+    assert_eq!(observed.signals[0].subject, "fixture:quota_stale");
+    assert_eq!(observed.signals[0].evidence["count"], 721);
+    probe.file(&path, 7, now, sample(None, now));
+    assert!(check("feeder.notice", &probe, now, Value::Null)
+        .signals
+        .is_empty());
+    probe.file(&path, 7, now, sample(Some(now - 90_000), now - 1801));
+    assert!(check("feeder.notice", &probe, now, Value::Null)
+        .signals
+        .is_empty());
+}
+
 #[test]
 fn feeder_error_requires_the_error_flag_even_for_a_routine_reason() {
     let mut probe = FakeProbe::default();
@@ -294,4 +326,33 @@ fn beta_regression_feeder_expired_owner() {
             .len(),
         1
     );
+}
+
+/// A recorded tick with a noticed source gap is a coverage gap, not an evaluation.
+#[test]
+fn feeder_shadow_reports_a_noticed_source_gap_as_a_failed_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shadow.json");
+    let now = 100_000;
+    for (host, kind) in [
+        ("fixture-a", "quota_stale"),
+        ("fixture-b", "windows_ram_live_probe"),
+    ] {
+        let row = serde_json::json!({"host":host,"decision":"would_spawn","notice_kinds":[kind]});
+        crate::feeder::shadow::record(&path, now, &row).unwrap();
+    }
+    let mut probe = FakeProbe::default();
+    probe.file(
+        format!("{HOME}/.local/state/plangraph/feeder/shadow.json"),
+        7,
+        now,
+        std::fs::read_to_string(path).unwrap(),
+    );
+    let observed = check("feeder.shadow", &probe, now, Value::Null);
+    assert_eq!(observed.data["evaluated"], 0);
+    assert_eq!(
+        observed.data["failed_ticks"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert!(!observed.complete);
 }

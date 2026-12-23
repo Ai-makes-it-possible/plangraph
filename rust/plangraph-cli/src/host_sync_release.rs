@@ -22,7 +22,7 @@ pub(crate) mod fleet;
 mod live_services;
 #[cfg(target_os = "linux")]
 #[path = "host_sync_release/process_reader.rs"]
-pub(super) mod process_reader;
+mod process_reader;
 #[path = "host_sync_release/projections.rs"]
 mod projections;
 #[path = "host_sync_release/publication.rs"]
@@ -32,8 +32,6 @@ use publication::{publish_release, InstallHost};
 mod readback;
 use build::publish;
 pub(super) use readback::check;
-#[cfg(target_os = "linux")]
-use readback::current_readback;
 use readback::{readback, Readback};
 #[path = "host_sync_release/rollout_artifacts.rs"]
 mod rollout_artifacts;
@@ -111,16 +109,16 @@ fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
     let env = Env::from_process();
     let repo = repo.canonicalize()?;
     let head = git(&repo, &["rev-parse", "HEAD"])?;
+    let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
     if rollout_handoff::has_candidate(&repo, &head)? {
         return rollout_handoff::install_current(
             &repo,
             home,
             env.xdg_config_home.as_deref(),
             keeper,
-            env.host_name.as_deref().unwrap_or("local"),
+            host.name,
         );
     }
-    let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
     install_with(
         &repo,
         &host,
@@ -225,7 +223,6 @@ fn install_with<T>(
         }
         receipt.activated_head = Some(release.head.clone());
         receipt.save(&stamp)?;
-        host.refresh_reader(&repo, &receipt)?;
         println!("SAME release {tree}");
         return Ok((names, observation));
     }

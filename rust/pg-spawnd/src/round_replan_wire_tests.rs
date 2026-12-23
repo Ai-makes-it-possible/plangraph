@@ -190,6 +190,7 @@ fn legacy_sending_attaches_only_the_original_run_receipts() {
 #[test]
 fn a_terminal_status_with_survivors_holds_admission_and_defers_return() {
     let dir = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
     let state = dir.path();
     crate::runs::create(
         state,
@@ -202,7 +203,8 @@ fn a_terminal_status_with_survivors_holds_admission_and_defers_return() {
     .ok()
     .unwrap();
     let args = json!({"prompt":"### p:I | fixture\n", "card":{
-        "item_key":"p:I", "batch_key":"p:BATCH", "round_cause":"fast_check", "failing_checks":1}});
+        "repo":repo.path(), "item_key":"p:I", "batch_key":"p:BATCH",
+        "round_cause":"fast_check", "failing_checks":1}});
     let args = args.as_object().unwrap();
     assert!(crate::lane_admit::admit_fixture(state, args)
         .err()

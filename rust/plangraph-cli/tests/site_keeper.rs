@@ -154,8 +154,27 @@ fn a_profile_sets_url_token_file_pythonpath_and_timeout() {
         Path::new("/x"),
     )
     .unwrap();
-    assert_eq!(inv.program, "python3");
-    assert_eq!(inv.args, ["-m", "plangraph.keeper.cli", "show", "K"]);
+    if cfg!(unix) {
+        assert_eq!(
+            inv.program,
+            std::env::current_exe().unwrap().to_string_lossy()
+        );
+        assert_eq!(
+            inv.args,
+            [
+                "keeper-policy",
+                "client",
+                "--python",
+                "python3",
+                "--",
+                "show",
+                "K"
+            ]
+        );
+    } else {
+        assert_eq!(inv.program, "python3");
+        assert_eq!(inv.args, ["-m", "plangraph.keeper.cli", "show", "K"]);
+    }
     assert_eq!(inv.cwd, home.join("checkout"));
     assert_eq!(inv.timeout.as_secs(), 120);
     let env: std::collections::BTreeMap<_, _> = inv.env.iter().cloned().collect();

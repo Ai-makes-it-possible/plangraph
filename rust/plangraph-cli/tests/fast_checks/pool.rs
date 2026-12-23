@@ -1,6 +1,8 @@
 #[cfg(unix)]
 use super::write_fixture_selector;
-use super::{fast_checks_with_fixture_target, fixture_pytest, fs, git, replay};
+use super::{
+    commit_fixture, fast_checks_with_fixture_target, fixture_pytest, fs, gate_fixture, git, replay,
+};
 
 #[test]
 fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
@@ -11,6 +13,7 @@ fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
     git(root, &["init", "-q"]);
     fs::write(root.join(".gitignore"), "/generated\n").unwrap();
     replay::install_policy_fixture(root);
+    gate_fixture::install(root);
     let tools = root.join("tools");
     fs::create_dir_all(tools.join("split")).unwrap();
     for name in [
@@ -18,7 +21,6 @@ fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
         "check_file_size.py",
         "check_new_code_lang.py",
         "check_changelog_docs.py",
-        "ci_commit_gate.py",
     ] {
         fs::write(tools.join(name), "pass\n").unwrap();
     }
@@ -43,7 +45,7 @@ fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
     };
     let before = git(root, &["worktree", "list", "--porcelain"]);
     for fail in ["0", "1"] {
-        git(root, &["commit", "--allow-empty", "-qm", fail]);
+        commit_fixture(root, &["--allow-empty", "-qm", fail]);
         let commit = git(root, &["rev-parse", "HEAD"]);
         let output = run(fail);
         assert_eq!(output.status.success(), fail == "0", "{output:?}");

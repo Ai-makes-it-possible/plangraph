@@ -1,10 +1,9 @@
 //! High-water admission on host-profile work drives.
 
 use super::{
-    mounted_space, ordered_rule, prepare_project_root, resolve_worktree, worktree_disk_with_policy,
-    CheckoutKind, DiskSpace, WORKTREE_MOUNTS, WORKTREE_SELECTION,
+    mounted_space, prepare_project_root, resolve_worktree, worktree_disk_with_policy, CheckoutKind,
+    DiskSpace, Selection, DRIVE_VARIABLES,
 };
-use crate::host_profile::WORKTREE_POLICY;
 use std::{
     env,
     ffi::OsStr,
@@ -74,11 +73,12 @@ pub(super) fn runtime_disk(
     for_spawn: bool,
     probe: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    let [mounts, policy, selection, percent] = DRIVE_VARIABLES.map(env::var_os);
     let selected = resolve_worktree(
-        env::var_os(WORKTREE_MOUNTS).as_deref(),
-        env::var_os("PLANGRAPH_DISK_MIN_FREE_PERCENT").as_deref(),
-        env::var_os(WORKTREE_POLICY).as_deref(),
-        ordered_rule(WORKTREE_SELECTION),
+        mounts.as_deref(),
+        percent.as_deref(),
+        policy.as_deref(),
+        Selection::of_order(selection.and_then(|value| value.into_string().ok())),
         |mount| {
             let space = probe(mount)?;
             if for_spawn {

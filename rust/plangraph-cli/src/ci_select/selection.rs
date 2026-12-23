@@ -2,75 +2,63 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use pg_worker_core::git::git_bytes;
+pub(super) use pg_worker_core::ci_docs_only::{committed_paths, KEYS, SUITES};
 use regex::Regex;
 
 use super::inputs::{contains as rust_input, worker_input};
-use super::is_full_sha;
 use crate::deploy_manifest::scan::UNIT_EXTENSIONS;
-
-pub(super) const SUITES: [&str; 6] = [
-    "pytest",
-    "pytest-postgres",
-    "rust",
-    "rust-worker",
-    "rust-spike",
-    "browser",
-];
-
-pub(super) const KEYS: [&str; 7] = [
-    "pytest",
-    "pytest-postgres",
-    "rust",
-    "rust-worker",
-    "rust-spike",
-    "browser",
-    "full",
-];
 
 const PYTHON: [&str; 4] = ["src/", "tests/", "tools/", "vendor/"];
 static SKILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^skills/(?:.+\.md|[^/]+/evals/evals\.json)\z").unwrap());
-static DOCS_ONLY: LazyLock<(Regex, Regex)> = LazyLock::new(|| {
-    let (allowed, denied) = include_str!("docs-only.patterns")
-        .trim_end()
-        .split_once('\n')
-        .unwrap();
-    (Regex::new(allowed).unwrap(), Regex::new(denied).unwrap())
-});
+/// Whether the path is a source of the planner page, a browser test or pytest's configuration.
+fn page_source(path: &str) -> bool {
+    [
+        "src/plangraph/web/",
+        "tests/browser/",
+        "vendor/",
+        "rust/plangraph-cli/src/live_page",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
+        || matches!(
+            path,
+            "src/plangraph/render.py" | "tests/conftest.py" | "pyproject.toml"
+        )
+}
 
-/// Check the event's committed range against the workflow's file rules and Rust inputs.
-pub(super) fn docs_only(root: &Path, event: &str, base: &str, head: &str) -> bool {
-    if ![base, head].into_iter().all(is_full_sha) {
-        return false;
-    }
-    let range = match event {
-        "pull_request" => format!("{base}...{head}"),
-        "merge_group" => format!("{base}..{head}"),
-        _ => return false,
-    };
-    let diff = [
-        "diff",
-        "--name-only",
-        "-z",
-        "--no-ext-diff",
-        "--ignore-submodules=none",
-        "--no-renames",
-        &range,
-        "--",
-    ];
-    let (allowed, denied) = &*DOCS_ONLY;
-    git_bytes(root, &diff).is_ok_and(|diff| {
-        !diff.is_empty()
-            && std::str::from_utf8(&diff).is_ok_and(|paths| {
-                paths.split_terminator('\0').all(|path| {
-                    !path.bytes().any(|byte| byte.is_ascii_control())
-                        && allowed.is_match(path)
-                        && !denied.is_match(path)
-                        && !rust_input(path)
-                })
-            })
-    })
+/// Whether the browser tests read the path, their fixtures and the renderer's imports included.
+/// The `tests/` entries are what `tests/conftest.py` imports, and its quarantine ledger.
+pub(super) fn page_input(path: &str) -> bool {
+    page_source(path)
+        || path.starts_with("src/plangraph/views")
+        || matches!(
+            path,
+            "src/plangraph/__init__.py"
+                | "src/plangraph/_loaded_identity.py"
+                | "src/plangraph/keeper/__init__.py"
+                | "src/plangraph/keeper/credential_guard.py"
+                | "src/plangraph/keeper/errors.py"
+                | "tests/_keeper_threads.py"
+                | "tests/_split_ci_environment.py"
+                | "tests/_stray_git_guard.py"
+                | "tests/keeper_util.py"
+                | "tests/pgtest_shm.py"
+                | "tests/win_skips.py"
+                | "tests/quarantine.json"
+                | "tests/fixtures/ui_snapshot.json"
+        )
+}
+
+/// Whether `tools/split/build_examples.py` can read the path while it writes `examples/`.
+pub(super) fn example_input(path: &str) -> bool {
+    ["examples/", "src/plangraph/"]
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+        || matches!(
+            path,
+            "tools/split/build_examples.py" | "configuration/opencode/providers.json"
+        )
 }
 
 /// Normalize path separators and redundant leading relative markers.
@@ -133,13 +121,7 @@ pub(super) fn select(paths: &[String]) -> [bool; 7] {
 
     let mut chosen = [false; 7];
     for p in paths {
-        chosen[5] |= ["src/plangraph/web/", "tests/browser/", "vendor/"]
-            .iter()
-            .any(|prefix| p.starts_with(prefix))
-            || matches!(
-                p.as_str(),
-                "tests/conftest.py" | "pyproject.toml" | "src/plangraph/render.py"
-            );
+        chosen[5] |= page_source(&p);
         chosen[2] |= rust_input(&p);
         chosen[3] |= worker_input(&p);
         if SKILL.is_match(&p) {

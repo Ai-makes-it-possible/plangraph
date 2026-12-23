@@ -78,6 +78,16 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
             "[redacted]".to_owned()
         }
     };
+    // An item key is withheld whole when the word list or the redactor changes it or its
+    // project part, and when it already holds a mask: no part of such a key is kept.
+    let mask_item = |key: &str| {
+        let project = key.split_once(':').map_or(key, |parts| parts.0);
+        if mask(key) != key || mask(project) != project || holds_mask(key) {
+            "[redacted]".to_owned()
+        } else {
+            key.to_owned()
+        }
+    };
     for host in data["hosts"].as_array_mut().into_iter().flatten() {
         if patterns.is_none() {
             *host = unavailable("[redacted]", "scrub_words_unavailable");
@@ -87,25 +97,137 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
             host["host"] = json!(mask(name));
         }
         for row in host["agents"].as_array_mut().into_iter().flatten() {
-            for value in row
+            for (key, value) in row
                 .as_object_mut()
                 .into_iter()
-                .flat_map(|row| row.values_mut())
+                .flat_map(|row| row.iter_mut())
             {
                 if let Some(text) = value.as_str() {
-                    *value = json!(mask(text));
+                    *value = json!(if key == "item" {
+                        mask_item(text)
+                    } else {
+                        mask(text)
+                    });
                 }
             }
         }
     }
 }
+pub(super) fn schema() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../src/plangraph/web/agents_schema.json"
+    ))
+    .expect("schema")
+}
+fn listed(schema: &Value, key: &str, text: &str) -> bool {
+    schema[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|v| v.as_str() == Some(text))
+}
+/// Rows whose data is older than this are marked stale.
+pub(super) const STALE_S: i64 = 900;
+
 pub(super) fn unavailable(host: &str, reason: &str) -> Value {
-    json!({"host":host,"readable":false,"reason":reason,"agents":[]})
+    json!({"host":host,"readable":false,"reason":reason,"agents":[],
+        "failed_sources":[],"collected_at":null,"stale":false})
 }
-#[rustfmt::skip]
-pub(super) fn project( source: &Value, host: &str, runtime: Option<&str>, now: Option<f64>,
-) -> Value { let schema: Value = serde_json::from_str(include_str!("../../../src/plangraph/web/agents_schema.json")).expect("schema"); let mut row = json!({}); for key in schema["fields"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()) { let value = &source[key]; row[key] = if value.is_string() || value.is_number() {     value.clone() } else {     Value::Null }; } row["host"] = json!(host); row["runtime"] = json!(runtime.or_else(|| source["runtime"].as_str().filter(|s| schema["runtimes"].as_array().unwrap().iter().any(|v| v.as_str() == Some(*s))))); if let Some(now) = now { for (key, alias) in [("name", "run_id"), ("item", "item_key")] {     if row[key].is_null() && source[alias].is_string() {         row[key] = source[alias].clone();     } } row["state"] = json!(source.get("state").unwrap_or(&source["status"]).as_str()); let stamp = source     .get("started")     .or_else(|| source.get("launched_ts"))     .unwrap_or(&source["createdAt"]); let stamp = stamp.as_f64().or_else(|| {     stamp.as_str().and_then(|s| {         s.parse::<f64>()             .ok()             .or_else(|| crate::health_cli::timestamp(s).ok().map(|n| n as f64))     }) }); row["age_s"] = json!(stamp.filter(|s| s.is_finite() && *s <= now).map(|s| now - s)); } row
+/// Keep only the schema's source names and reasons: nothing else about a source is published.
+pub(super) fn failed_sources(entry: &Value) -> Value {
+    let schema = schema();
+    entry["failed_sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|failed| {
+            let source = failed["source"].as_str()?;
+            let reason = failed["reason"].as_str()?;
+            (listed(&schema, "sources", source) && listed(&schema, "source_reasons", reason))
+                .then(|| json!({"source":source,"reason":reason}))
+        })
+        .collect()
 }
+fn flag<'a>(flags: &'a Value, name: &str) -> Option<&'a str> {
+    let flags = flags.as_array()?;
+    let at = flags.iter().position(|v| v == name)?;
+    flags.get(at + 1)?.as_str()
+}
+fn epoch(stamp: &Value) -> Option<f64> {
+    stamp.as_f64().or_else(|| {
+        let text = stamp.as_str()?;
+        text.parse::<f64>().ok().or_else(|| {
+            chrono::DateTime::parse_from_rfc3339(text)
+                .ok()
+                .map(|time| time.timestamp_millis() as f64 / 1000.0)
+        })
+    })
+}
+/// `now` marks a source record, whose aliases are resolved; `None` re-projects a row.
+pub(super) fn project(
+    source: &Value,
+    host: &str,
+    runtime: Option<&str>,
+    now: Option<f64>,
+) -> Value {
+    let schema = schema();
+    let mut row = json!({});
+    for key in ["fields", "data_fields"]
+        .into_iter()
+        .flat_map(|list| schema[list].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+    {
+        let value = &source[key];
+        row[key] = if value.is_string() || value.is_number() || value.is_boolean() {
+            value.clone()
+        } else {
+            Value::Null
+        };
+    }
+    row["host"] = json!(host);
+    row["runtime"] = json!(runtime.or_else(|| source["runtime"]
+        .as_str()
+        .filter(|s| listed(&schema, "runtimes", s))));
+    if let Some(now) = now {
+        let first = |keys: &[&str]| {
+            keys.iter()
+                .filter_map(|key| source[*key].as_str())
+                .find(|text| !text.is_empty())
+        };
+        row["name"] = json!(first(&[
+            "name",
+            "fleet_session_name",
+            "run_id",
+            "daemonShort"
+        ]));
+        row["item"] =
+            json!(first(&["item", "item_key"]).or_else(|| source["item_keys"][0].as_str()));
+        row["model"] = json!(first(&["served_model"])
+            .filter(|model| *model != "unwitnessed")
+            .or_else(|| first(&["requested_model", "model"]))
+            .or_else(|| flag(&source["respawnFlags"], "--model")));
+        row["state"] = json!(source.get("state").unwrap_or(&source["status"]).as_str());
+        let started = source
+            .get("started")
+            .or_else(|| source.get("launched_ts"))
+            .unwrap_or(&source["createdAt"]);
+        row["age_s"] = json!(epoch(started)
+            .filter(|s| s.is_finite() && *s <= now)
+            .map(|s| now - s));
+    }
+    // A masked item says nothing about its project: what the row already says of it stays.
+    let item = row["item"].as_str();
+    if !item.is_some_and(holds_mask) {
+        let project = item.and_then(|item| item.split_once(':'));
+        row["project"] = json!(project.map(|parts| parts.0.to_owned()));
+    }
+    row
+}
+/// Whether a text already holds the mask of the word list or of the redactor.
+fn holds_mask(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("[redacted]")
+}
+/// The stored and published form of an inventory: known fields only, in their own shapes.
 pub(super) fn project_view(data: &Value) -> Value {
     let hosts: Vec<_> = data["hosts"]
         .as_array()
@@ -113,17 +235,92 @@ pub(super) fn project_view(data: &Value) -> Value {
         .flatten()
         .map(|entry| {
             let host = entry["host"].as_str().unwrap_or("unknown");
-            match entry["agents"]
+            let readable = entry["readable"] == true && entry["agents"].is_array();
+            let collected = entry["collected_at"].as_str().filter(|s| valid_stamp(s));
+            let mut view = if readable {
+                json!({"host":host,"readable":true,"reason":null})
+            } else {
+                unavailable(host, &kept_reason(entry))
+            };
+            // An unavailable host keeps rows only as dated last good data.
+            view["agents"] = entry["agents"]
                 .as_array()
-                .filter(|_| entry["readable"] == true)
-            {
-                Some(rows) => json!({"host":host,"readable":true,"reason":null,
-                "agents":rows.iter().map(|r| project(r,host,None,None)).collect::<Vec<_>>()}),
-                None => unavailable(host, &kept_reason(entry)),
-            }
+                .filter(|_| readable || collected.is_some())
+                .into_iter()
+                .flatten()
+                .map(|r| project(r, host, None, None))
+                .collect();
+            view["failed_sources"] = failed_sources(entry);
+            view["collected_at"] = json!(collected);
+            view["stale"] = json!(entry["stale"] == true);
+            view["last_contact_at"] =
+                json!(entry["last_contact_at"].as_str().filter(|s| valid_stamp(s)));
+            view["resources"] = entry["resources"].clone();
+            view
         })
         .collect();
-    json!({"generated_at":data["generated_at"].as_str().filter(|s| valid_stamp(s)),"hosts":hosts})
+    let mut view = json!({"generated_at":data["generated_at"].as_str().filter(|s| valid_stamp(s)),
+        "hosts":hosts});
+    complete(&mut view);
+    view
+}
+/// The numbers of the schema's resources; a missing, negative or non-numeric one is null.
+pub(super) fn resources(found: &Value) -> Value {
+    let schema = schema();
+    let shape = schema["resource_fields"].as_object().into_iter().flatten();
+    Value::Object(
+        shape
+            .map(|(name, fields)| {
+                let numbers = fields
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|field| {
+                        let number = &found[name.as_str()][field];
+                        let known = number.as_f64().is_some_and(|n| n >= 0.0);
+                        (field.to_owned(), known.then(|| number.clone()).into())
+                    })
+                    .collect();
+                (name.clone(), Value::Object(numbers))
+            })
+            .collect(),
+    )
+}
+/// Give every entry the whole per-host form that the web interface reads.
+pub(super) fn complete(data: &mut Value) {
+    for entry in data["hosts"].as_array_mut().into_iter().flatten() {
+        entry["host_id"] = entry["host"].clone();
+        entry["last_contact_at"] = entry["last_contact_at"].clone();
+        entry["resources"] = resources(&entry["resources"]);
+    }
+}
+/// The failed source that names a broken host configuration.
+pub(super) const HOST_CONFIG: &str = "host-config";
+
+/// Whether this entry was listed without a usable host configuration.
+pub(super) fn config_broken(entry: &Value) -> bool {
+    entry["failed_sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|failed| failed["source"] == HOST_CONFIG)
+}
+
+/// Mark each host and its rows by the age of their data at `now`; data that no configuration
+/// covers is stale at any age.
+pub(super) fn mark_stale(data: &mut Value, now: f64) {
+    for entry in data["hosts"].as_array_mut().into_iter().flatten() {
+        let collected = entry["collected_at"].clone();
+        let old =
+            !collected.is_null() && epoch(&collected).is_none_or(|at| now - at > STALE_S as f64);
+        let stale = old || config_broken(entry);
+        entry["stale"] = json!(stale);
+        for row in entry["agents"].as_array_mut().into_iter().flatten() {
+            row["collected_at"] = collected.clone();
+            row["stale"] = json!(stale);
+        }
+    }
 }
 /// The collector's own timestamp shape; anything else is dropped, never published.
 fn valid_stamp(text: &str) -> bool {
@@ -139,13 +336,8 @@ fn valid_stamp(text: &str) -> bool {
 }
 /// An unavailable host keeps its reason only when the shared schema allowlists it.
 fn kept_reason(entry: &Value) -> String {
-    let schema: Value = serde_json::from_str(include_str!(
-        "../../../src/plangraph/web/agents_schema.json"
-    ))
-    .expect("schema");
     let reason = entry["reason"].as_str().unwrap_or("");
-    let allowed = schema["reasons"].as_array().into_iter().flatten();
-    if allowed.into_iter().any(|r| r.as_str() == Some(reason)) {
+    if listed(&schema(), "reasons", reason) {
         reason.to_owned()
     } else {
         "unreadable".to_owned()

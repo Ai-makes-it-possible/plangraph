@@ -7,10 +7,12 @@ use std::{env, fs};
 use pg_worker_core::git::{git, git_bytes};
 use serde_json::Value;
 
-use super::{affected, args::Args, dispatch, entry, evidence, facts, gate, selection};
+use super::{
+    affected, args::Args, dispatch, entry, evidence, facts, gate, guards, merge_only, selection,
+};
 
 /// Append a GitHub Actions output or environment record.
-fn append(variable: &str, data: &str) -> Result<(), String> {
+pub(super) fn append(variable: &str, data: &str) -> Result<(), String> {
     let path = env::var_os(variable)
         .filter(|path| !path.is_empty())
         .ok_or_else(|| format!("{variable} is required"))?;
@@ -106,6 +108,9 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             "runs",
             "tree",
             "land-creator-id",
+            "repo-id",
+            "caches",
+            "cache-keys",
         ],
     )?;
     let resolved = dispatch::comparison_base(root, &args);
@@ -126,7 +131,11 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
     if !output.is_empty() && env::var_os("GITHUB_OUTPUT").is_some_and(|path| !path.is_empty()) {
         append("GITHUB_OUTPUT", output)?;
     }
-    print!("{}", report?);
+    let report = report?;
+    if args.get("event") == "pull_request" && !args.has("json") {
+        merge_only::summarize(&report)?;
+    }
+    print!("{report}");
     Ok(())
 }
 
@@ -158,14 +167,32 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     let mut selected = changed.as_deref().map_or([true; 7], selection::select);
     if affected {
         selected = selection::budget(changed.as_deref(), selected);
+        if args.get("event") == "pull_request" {
+            let changed = changed.as_deref().unwrap_or_default();
+            selected[1] = changed.iter().any(|path| selection::example_input(path));
+            selected[5] = changed.iter().any(|path| selection::page_input(path));
+        }
     }
     let statuses: Vec<Value> = fs::read(args.get("statuses"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    let recorded_runs = || {
+        fs::read(args.get("runs"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Value::Null)
+    };
     let mut proof = None;
     if args.get("event") == "push" {
-        proof = evidence::landing(&statuses, args.get("tree"), args.id("land-creator-id")?)
+        let queued = (args.get("head-ref") == "main")
+            .then(|| args.id("repo-id"))
+            .transpose()?
+            .and_then(|repository| evidence::merge_group(&recorded_runs(), head, repository));
+        let landed = evidence::landing(&statuses, args.get("tree"), args.id("land-creator-id")?);
+        proof = queued
+            .or(landed)
+            .filter(|_| main_is_cached(args))
             .or_else(|| {
                 (!args.map.contains_key("full")
                     && env::var("GITHUB_SHA").is_ok_and(|sha| text_merge(root, &sha)))
@@ -173,13 +200,9 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
             });
     }
     let duplicate = if candidate && args.get("event") == "pull_request" {
-        let runs = fs::read(args.get("runs"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or(Value::Null);
         evidence::duplicate(
             &statuses,
-            &runs,
+            &recorded_runs(),
             head,
             args.get("merge"),
             args.id("pr-number")?,
@@ -190,6 +213,10 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     };
     if proof.is_some() || duplicate.is_some() {
         selected = [false; 7];
+    }
+    let guard_mode = guards::mode(root, args.get("event"), base, head, affected);
+    if guard_mode == "required" {
+        selected[0] = true;
     }
     if args.map.contains_key("json") {
         let record = selection::KEYS
@@ -203,13 +230,23 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     } else {
         selection::packages(root, changed.as_deref().unwrap_or_default(), &selected)
     };
-    Ok(write_selection(
-        selected,
-        affected,
-        &packages,
-        proof.as_deref(),
-        duplicate,
-    ))
+    let mut report = write_selection(selected, affected, &packages, proof.as_deref(), duplicate);
+    if args.has("event") {
+        report.push_str(&format!("tree-guard-mode={guard_mode}\n"));
+    }
+    Ok(report)
+}
+
+/// Whether main holds every current cache key; the log names what is missing.
+fn main_is_cached(args: &Args<'_>) -> bool {
+    let listing = fs::read(args.get("caches")).unwrap_or_default();
+    match evidence::uncached(&listing, args.get("cache-keys")) {
+        None => true,
+        Some(why) => {
+            eprintln!("::notice::The passed run skips no suite: {why}");
+            false
+        }
+    }
 }
 
 /// Derive the coverage mode from the event and the caller's options.
@@ -217,46 +254,6 @@ pub(super) fn selection_mode(args: &Args<'_>, candidate: bool) -> (bool, bool) {
     let force_full = args.has("full");
     let affected = !force_full && (args.has("affected") || (args.has("event") && !candidate));
     (candidate || force_full, affected)
-}
-
-/// Judge the workflow's needs object and record dispatch reuse in the environment.
-fn gate(root: &Path, argv: &[String]) -> Result<(), String> {
-    let args = Args::parse(
-        argv,
-        &[],
-        &[
-            "needs", "event", "base-ref", "head-ref", "labels", "base", "head",
-        ],
-    )?;
-    let needs: Value =
-        serde_json::from_str(args.required("needs")?).map_err(|_| "bad needs json")?;
-    if needs["select"]["outputs"]["docs-only-head"]
-        .as_str()
-        .is_some_and(|head| !head.is_empty())
-    {
-        gate::docs_only_verdict(
-            root,
-            &needs,
-            args.get("event"),
-            args.get("base"),
-            args.get("head"),
-        )?;
-        println!("ci-gate: docs-only checks passed for {}", args.get("head"));
-        return Ok(());
-    }
-    let candidate = args.candidate()?;
-    let problems = gate::problems(&needs, candidate);
-    if !problems.is_empty() {
-        return Err(problems.join("\n"));
-    }
-    if gate::reused(&needs["select"]["outputs"]) {
-        if env::var_os("GITHUB_ENV").is_none_or(|path| path.is_empty()) {
-            return Err("GITHUB_ENV is required to record full-run reuse".into());
-        }
-        append("GITHUB_ENV", "CI_REUSED_FULL=true\n")?;
-    }
-    println!("ci-gate: ok");
-    Ok(())
 }
 
 /// Print evidence for a matching tree when suites ran in this workflow.
@@ -355,8 +352,11 @@ pub(super) fn run(argv: &[String]) -> i32 {
         "preflight-process" => return super::preflight_cargo::process(args),
         "preflight-policy-check" => return super::preflight_cargo::policy_check(args),
         "select" => select(root, args),
-        "gate" => gate(root, args),
-        "repository-guards" if args.is_empty() => gate::repository_guards(),
+        "gate" => gate::run(root, args),
+        "run-tree-guards" | "tree-guard-ids" | "verify-tree-guard-receipt" => {
+            guards::command(root, command, args)
+        }
+        "repository-guards" => super::repository_guards::run(root, args),
         "ci-full" => ci_full(args),
         "reuse-full" => reuse_full(root, args),
         "part-cost" => facts::record_cost(args),

@@ -1,0 +1,1 @@
+- Specs: one `plangraph host-setup` command with a PowerShell and a shell entry file for new computers, and the rejoin gate that uses it.
