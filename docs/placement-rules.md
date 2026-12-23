@@ -41,6 +41,9 @@ See docs/SPAWNER.md for registry defaults, host policy installation and receipt
 boundaries. This Python
 integration does not change the Rust placement-rule rollout gates below.
 
+Placement does not call the worker-core `routing_policy` module, which judges
+launch transports ([candidate projection](routing.md#rust-candidate-projection)).
+
 ### Native writer places
 
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
