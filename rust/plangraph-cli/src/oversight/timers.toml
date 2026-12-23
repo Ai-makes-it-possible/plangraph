@@ -139,6 +139,11 @@ period = 86400
 checks = ["timer.failed", "timer.late"]
 
 [[timer]]
+unit = "plangraph-pull-requests.timer"
+period = 120
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
 unit = "plangraph-quota-alarms.timer"
 period = 900
 checks = ["timer.failed", "timer.late"]

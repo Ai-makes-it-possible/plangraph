@@ -149,7 +149,6 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
         "pg-spawnd/tests/common/mod.rs" => {
             line.contains(".permissions(std::fs::Permissions::from_mode(")
                 || line.contains("set_permissions(dir.path(),")
-                || line.contains("DirBuilder::new().mode(0o700).create(")
         }
         "pg-spawnd/src/transport_unix.rs" => {
             line.contains(".permissions(std::fs::Permissions::from_mode(")

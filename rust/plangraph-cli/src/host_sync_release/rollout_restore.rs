@@ -41,8 +41,6 @@ pub(in crate::host_sync::release) struct Snapshot {
     #[serde(default)]
     activation: Vec<UndoActivation>,
     #[serde(default)]
-    restore_process_reader: bool,
-    #[serde(default)]
     restore_profile: bool,
     #[serde(default)]
     completion: Completion,
@@ -143,12 +141,6 @@ impl Snapshot {
         let completion = rollout.map_or(Completion::Manual, |receipt| {
             Completion::Rollout(receipt.into())
         });
-        #[cfg(target_os = "linux")]
-        let restore_process_reader =
-            super::super::readback(repo, base, home, keeper, super::super::Readback::Reader)
-                .is_ok_and(|receipt| receipt["process_reader_current"] == true);
-        #[cfg(not(target_os = "linux"))]
-        let restore_process_reader = false;
         let mut snapshot = Self {
             path: path.into(),
             repo: repo.canonicalize().map_err(|e| e.to_string())?,
@@ -159,7 +151,6 @@ impl Snapshot {
             activation: Vec::new(),
             restore_profile: false,
             completion,
-            restore_process_reader,
             progress_unknown: false,
         };
         let dir = snapshot.directory();
@@ -345,11 +336,6 @@ impl Snapshot {
             } else {
                 remove(&backup.target)?;
             }
-        }
-        #[cfg(target_os = "linux")]
-        if self.restore_process_reader {
-            super::super::process_reader::promote(&self.repo, home)
-                .map_err(|error| error.to_string())?;
         }
         if self.restore_profile {
             restore_profile().map_err(|error| error.to_string())?;

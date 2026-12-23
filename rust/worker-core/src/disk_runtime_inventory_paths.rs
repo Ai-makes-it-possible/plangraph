@@ -35,7 +35,6 @@ pub(super) fn insert_link(
     link: &Path,
     paths: &mut BTreeSet<Vec<u8>>,
     foreign: Option<&Foreign>,
-    partial_foreign: bool,
 ) -> io::Result<()> {
     let name = match fs::read_link(link) {
         Ok(name) if name.is_absolute() => name,
@@ -44,23 +43,21 @@ pub(super) fn insert_link(
         Err(error) => return Err(error),
     };
     let meta = match fs::metadata(link) {
-        Err(error) if partial_foreign && error.kind() == io::ErrorKind::PermissionDenied => {
+        Ok(meta) => meta,
+        Err(error) => {
             retain_visible_name(paths, &name);
-            return Ok(());
+            return if vanished(&error) { Ok(()) } else { Err(error) };
         }
-        Err(error) if !vanished(&error) => return Err(error),
-        result => result.ok(),
     };
-    match place(&name, meta.as_ref(), foreign) {
+    match place(&name, Some(&meta), foreign) {
         Ok(placed) => paths.extend(placed),
-        Err(_) if partial_foreign => retain_visible_name(paths, &name),
-        Err(error) => return Err(error),
+        Err(_) => retain_visible_name(paths, &name),
     }
     Ok(())
 }
 
 /// Keep the visible foreign spelling and any locally reachable alias as positive evidence.
-fn retain_visible_name(paths: &mut BTreeSet<Vec<u8>>, name: &Path) {
+pub(super) fn retain_visible_name(paths: &mut BTreeSet<Vec<u8>>, name: &Path) {
     let bytes = name.as_os_str().as_bytes();
     let name = Path::new(OsStr::from_bytes(
         bytes.strip_suffix(b" (deleted)").unwrap_or(bytes),
@@ -176,7 +173,7 @@ mod tests {
                 fs::metadata(&link).unwrap_err().kind(),
                 io::ErrorKind::PermissionDenied
             );
-            insert_link(&link, &mut paths, None, true).unwrap();
+            assert!(insert_link(&link, &mut paths, None).is_err());
             assert!(paths.contains(alias.join("artifact").as_os_str().as_bytes()));
             assert!(paths.contains(physical.join("artifact").as_os_str().as_bytes()));
         }
@@ -202,7 +199,7 @@ mod tests {
         )
         .is_err());
         paths.clear();
-        insert_link(&link, &mut paths, Some(&mounts), true).unwrap();
+        insert_link(&link, &mut paths, Some(&mounts)).unwrap();
         assert!(paths.contains(alias.join("artifact").as_os_str().as_bytes()));
         assert!(paths.contains(physical.join("artifact").as_os_str().as_bytes()));
     }

@@ -10,3 +10,31 @@ rust/plangraph-cli/src/feeder/runtime.rs	write	yes	E1 E2	observed
 rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	yes	E1 E2	observed
 rust/plangraph-cli/src/feeder/sources.rs	write	yes	E1 E2	observed
 src/plangraph/routing_support/quota_snapshots.py	read	yes	E1 E2	observed
+capabilities.toml	write	yes	E1 E2	D-7462 follow-up
+changelog.d/FEEDER-LIVE-ALL-HOSTS-4.md	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/feeder/notices.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/feeder/runtime/command.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/oversight/checks/feeder_notice.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/oversight/checks/feeder_schedule_tests.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/tests/feeder_dry_decision.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/feeder/quota/booked.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/feeder/quota/center.rs	write	yes	E1 E2	D-7462 follow-up
+docs-map.d/62f23770b4b2447ccde9ee28e84b31b134702244b13a770b4c565ae6f3c27b6f.map	write	yes	E1 E2	D-7462 follow-up
+docs-map.d/bf3185396133e3443771ea4236f1f7156fc017d5fc9a1b8a47ed553ad272755e.map	write	yes	E1 E2	D-7462 follow-up
+docs-map.d/e5c8189b54767c8646aa1ea33f5286f9905f3228f6b7ff7722bd708dee15855e.map	write	yes	E1 E2	D-7462 follow-up
+docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.md	write	yes	E1 E2	D-7462 follow-up
+docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.card.yaml	write	yes	E1 E2	D-7462 follow-up
+docs/specs/FEEDER-QUOTA-CENTER-SNAPSHOT-READ.tree.tsv	write	yes	E1 E2	D-7462 follow-up
+rust/pg-spawnd/src/cli_review.rs	read	yes	E1 E2	D-7462 follow-up
+rust/pg-spawnd/src/native_writer_host.rs	read	yes	E1 E2	D-7462 follow-up
+rust/test_support/python.rs	read	yes	E1 E2	D-7462 follow-up
+src/plangraph/planner/legs.py	read	yes	E1 E2	D-7462 follow-up
+src/plangraph/routing_support/leg_state.py	read	yes	E1 E2	D-7462 follow-up
+src/plangraph/spawner/cli.py	read	yes	E1 E2	D-7462 follow-up
+src/plangraph/spawner/exit_outcome.py	read	yes	E1 E2	D-7462 follow-up
+src/plangraph/spawner/runner.py	read	yes	E1 E2	D-7462 follow-up
+docs/host-tools.md	write	yes	E1 E2	D-7462 follow-up
+changelog.d/FEEDER-LIVE-ALL-HOSTS-5.md	write	yes	E1 E2	D-7462 follow-up
+src/plangraph/spawner/leg_probe.py	read	yes	E1 E2	D-7462 follow-up

@@ -66,6 +66,8 @@ unverified host.
 | plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
 | plangraph-oversight-check.service + .timer | Keeper digest and `projector_alarms` every 30 min, after host oversight | keeper host |
 | pg-oversight.service + .timer | Host findings and inbox heartbeat every minute | hosts with the timer installed |
+| plangraph-agents-view.service + .timer | every 5 min the running agents of this host and, over SSH (`overflow-hosts.json`), of the other hosts, into `~/.local/state/plangraph/agents-view.json`; a silent host keeps its last rows marked with `collected_at` and `stale`. The unit restricts socket families, not addresses | keeper host |
+| plangraph-pull-requests.service + .timer | every 2 min `plangraph pull-requests` writes `$PLANGRAPH_OUT/pull-requests.json`: every open pull request with the one reason it waits for; reads `render.env`, whose read-only token needs pull request, commit status, check and merge queue read access | keeper host |
 | plangraph-quota-alarms.service + .timer | quota 50/75/90 % alarms from the gateway quota_snapshots to routing every 15 min (read-only; require `QUOTA_SNAPSHOT_DB` in `~/.config/plangraph/quota-alarms.env` to a read-only mount or copy of the gateway sqlite so no docker group is needed; the service fails if this setting is missing; `systemctl --user enable --now plangraph-quota-alarms.timer` on the gateway host after copying both files) | gateway host |
 | plangraph-review-probe.service + .timer | probe every routed review leg in catalog rank order with a tiny OK prompt every 15 min (31 min maximum per run), booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
 | plangraph-render.service | one tick: follow the gated head, render the static page, check the stamp | render host |
@@ -386,15 +388,19 @@ Keep `~/.local/bin` on the landing and pre-push workers' PATH.
 The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
+When the installed candidate differs from the CLI checking the release, the
+handoff sends the requested readback scope to the digest-verified candidate.
+Full and receipted checks verify installed units. Artifact-only checks verify
+the release receipt, binaries and hooks.
 
-On Linux, initial privileged process reader promotion is an operator step.
-From the installed checkout on the landed release, run
-`host-sync --promote-process-reader "$PWD"` with the host's authorized sudo
-commands available. Later landed installs refresh the privileged reader from
-the release receipt. If a privileged staging step fails, the release can
-activate with the existing root reader and an oversight finding for the owner.
-`host-sync --check-release` includes the privileged reader's protocol readback
-in `process_reader_current`.
+On Linux, host-sync publishes the process reader in `~/.local/bin` with
+disk hygiene. `host-sync --check-release` verifies its user artifact digest and
+reports the live protocol result in `process_reader_current`. After verifying
+the user release, an operator of a previously enrolled host should remove the
+old capability-bearing executable at `/usr/local/libexec/pg-process-cwds`.
+Inspect the first
+hygiene preview and authorize deletion through the host configuration before
+expecting the timer to reclaim files.
 The controller's `host-sync --release-receipts` verifies artifacts concurrently
 within the fleet deadline using each host's installed Plangraph client.
 
@@ -534,3 +540,17 @@ report `owner_hold` after the timer is inactive and disabled. To restore
 scheduled shadow decisions, remove the drop-in and reload the user manager.
 If the hold is present, scheduled ticks resume after the owner lifts it and
 host sync enables and starts the timer.
+
+## Writer PostgreSQL test fixture
+
+The worker-only `plangraph-writer-test-postgres.service` owns the scratch
+cluster under the writer's Plangraph state directory. The site package
+provisioner supplies PostgreSQL 16. Run
+`plangraph host-sync --install-env writer-test-postgres` from the Plangraph
+checkout as the writer account before installing the release. The installer
+preserves a healthy cluster and writes its assignment mode 0600 after a
+successful bootstrap probe. Its Unix socket is private to the writer.
+
+Release activation enables the unit and starts the foreground postmaster.
+After restart, publish fresh writer readiness and execute the scoped Keeper
+selector. See [writer fixture readiness](../../docs/host-tools.md#writer-postgresql-test-readiness).

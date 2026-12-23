@@ -341,26 +341,42 @@ fn hand_writer_gate_protection_refuses_error_and_empty() {
     }
 }
 
-/// The production process reader must provide a usable inventory before a cache is measured.
+/// An empty or failed inventory protects the target. A partial reply with a cwd permits cleanup.
 #[test]
-fn hand_writer_gate_process_refuses_error_and_empty() {
+fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
     const CHILD: &str = "PG_TEST_HAND_WRITER_PROCESS_ERRORS";
     if env::var_os(CHILD).is_none() {
         let temp = tempfile::tempdir().unwrap();
         let reader = temp.path().join("reader");
-        for evidence in [
-            "#!/bin/sh\nexit 1\n",
-            "#!/bin/sh\nprintf '%s' '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
-        ] {
-            crate::executable_test_support::write_executable(&reader, evidence);
+        let mut reply = serde_json::json!({
+            "version": 1,
+            "cwds": [],
+            "open_paths": [],
+            "cargo_targets": [],
+        });
+        for case in ["error", "empty", "partial"] {
+            if case == "partial" {
+                reply["cwds"] = serde_json::json!([temp.path().as_os_str().as_encoded_bytes()]);
+                reply["unreadable_processes"] = serde_json::json!({ "17": "fixture" });
+            }
+            let script = if case == "error" {
+                "#!/bin/sh\nexit 1\n".to_owned()
+            } else {
+                format!("#!/bin/sh\nprintf '%s' '{reply}'\n")
+            };
+            crate::executable_test_support::write_executable(&reader, &script);
             let output = Command::new(env::current_exe().unwrap())
-                .args(["--exact", "automatic_reap::tests::authority_cases::hand_writer_gate_process_refuses_error_and_empty", "--nocapture"])
-                .env(CHILD, "1")
-                .env("PLANGRAPH_HAND_WRITER_APPLY", "1")
+                .args([
+                    "--exact",
+                    "automatic_reap::tests::authority_cases::hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies",
+                    "--nocapture",
+                ])
+                .env(CHILD, case)
                 .env("PG_PROCESS_INVENTORY", "reader")
                 .env("PG_PROCESS_CWD_READER", &reader)
                 .env("PLANGRAPH_SPAWN_STATE", temp.path())
                 .env("PG_PINS", temp.path().join("pins.json"))
+                .env("HOME", temp.path())
                 .env("XDG_CONFIG_HOME", temp.path())
                 .output().unwrap();
             assert_child(output);
@@ -368,23 +384,26 @@ fn hand_writer_gate_process_refuses_error_and_empty() {
         return;
     }
     fs::write(env::var_os("PG_PINS").unwrap(), "[]").unwrap();
-    let config = crate::cargo_pool::cap_config_file()
-        .unwrap()
-        .with_file_name("protected-projects.json");
-    fs::create_dir_all(config.parent().unwrap()).unwrap();
-    fs::write(config, "[]").unwrap();
     let fixture = Fixture::new();
     let clone = fixture.clone("one");
     let target = cache(&clone);
     let report = with_cleanup(Duration::from_secs(30), |cleanup, report| {
-        cleanup.hand_writers(
-            &fixture.roots,
-            Mode::TargetsOnly,
-            &|_, _, _| Ok(closed()),
-            report,
-        );
+        fixture.inspect(cleanup, Mode::TargetsOnly, &|_, _, _| Ok(closed()), report);
     })
     .unwrap();
-    assert!(target.exists(), "{report:?}");
-    kept(&report, &target, "process inventory unavailable");
+    let reason = match env::var(CHILD).unwrap().as_str() {
+        "error" => "process inventory unavailable",
+        "empty" => {
+            "process inventory unavailable: empty process inventory (no working directories)"
+        }
+        "partial" => {
+            assert!(!target.exists(), "{report:?}");
+            assert!(clone.is_dir(), "{report:?}");
+            assert!(report.freed_bytes > 0, "{report:?}");
+            return;
+        }
+        case => panic!("unknown process inventory fixture: {case}"),
+    };
+    assert!(target.is_dir(), "{report:?}");
+    kept(&report, &target, reason);
 }
