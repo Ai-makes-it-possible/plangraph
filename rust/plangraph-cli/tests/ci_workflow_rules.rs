@@ -13,9 +13,6 @@ mod base_policy;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/bindings.rs"]
 mod bindings;
-#[cfg(unix)]
-#[path = "ci_workflow_rules/condition.rs"]
-mod condition;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;

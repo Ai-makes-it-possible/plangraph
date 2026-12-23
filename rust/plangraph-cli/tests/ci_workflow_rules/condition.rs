@@ -1,11 +1,11 @@
 //! The reader of a job's `if`, shared by the tests that judge which jobs a run starts.
-use super::Regex;
+use regex::Regex;
 use std::collections::BTreeMap;
 
 /// Evaluate a job `if` of a run in progress: comparisons of select outputs and of job results,
 /// `!cancelled()`, `&&`, `||` and parentheses. `values` holds outputs by name and results as
 /// `<job>.result`; an output that is missing there is empty, a missing result is refused.
-pub(super) fn holds(expression: &str, values: &BTreeMap<String, String>) -> bool {
+pub(crate) fn holds(expression: &str, values: &BTreeMap<String, String>) -> bool {
     let comparison =
         Regex::new(r"needs\.(?:select\.outputs\.([a-z-]+)|([a-z-]+\.result)) (==|!=) '([a-z]*)'")
             .unwrap();

@@ -1,7 +1,7 @@
 //! What a pull request selects for the planner page and the generated examples, and which jobs
 //! its run summary leaves to the merge queue.
 use super::bindings::{commit, git};
-use super::condition::holds;
+use super::shared_helper::condition::holds;
 use super::{jobs, root, workflow, Regex, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

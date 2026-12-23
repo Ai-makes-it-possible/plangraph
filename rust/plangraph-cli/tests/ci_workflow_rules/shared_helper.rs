@@ -1,7 +1,10 @@
 //! The Python shards wait for the job that builds their shared helper, and ci-gate judges what they did.
-use super::condition::holds;
 use super::{jobs, json, step_named, workflow, Command, Value};
+use condition::holds;
 use std::collections::BTreeMap;
+
+#[path = "condition.rs"]
+pub(super) mod condition;
 
 const RESULTS: [&str; 4] = ["success", "skipped", "failure", "cancelled"];
 
@@ -37,8 +40,12 @@ fn python_shards_wait_for_the_helper_and_run_when_it_is_skipped() {
                 ("helper.result", helper),
                 ("postgres-fixtures.result", fixtures),
             ];
-            let values = values.map(|(name, value)| (name.to_owned(), value.to_owned()));
-            let runs = holds(condition, &BTreeMap::from(values));
+            // GitHub gives a job the results of its own needs only.
+            let given = values
+                .into_iter()
+                .filter(|(name, _)| waits_for_fixtures || !name.starts_with("postgres-fixtures"));
+            let given = given.map(|(name, value)| (name.to_owned(), value.to_owned()));
+            let runs = holds(condition, &given.collect());
             assert_eq!(
                 runs, wanted,
                 "{job}: select {select}, selected {selected:?}, helper {helper}, fixtures {fixtures}"
