@@ -8,18 +8,20 @@ const read = (...pull_requests: unknown[]) => readPulls({ schema: 1, pull_reques
 describe("pull requests", () => {
   test("the reason is the file's, in plain words with its detail", () => {
     const words = (waits: string, extra = {}) => reasonText(read(pull(1, waits, extra))[0]!)
-    expect(words("in_queue", { queue_position: 2 })).toBe("Waits in the queue at place 2")
+    // The producer's detail of a queued one is its place again.
+    expect(words("in_queue", { detail: "2", queue_position: 2 })).toBe("Waits in the queue at place 2")
     expect(words("in_queue")).toBe("Waits in the queue")
     expect(words("draft")).toBe("Draft")
     expect(words("conflict")).toBe("Conflict with main")
     expect(words("check_failed", { detail: "lint" })).toBe("A check failed: lint")
     expect(words("check_failed")).toBe("A check failed")
-    expect(words("finding_open", { detail: 1 })).toBe("1 finding is open")
+    expect(words("finding_open", { detail: "1" })).toBe("1 finding is open")
     expect(words("finding_open", { detail: "3" })).toBe("3 findings are open")
     expect(words("finding_open")).toBe("A finding is open")
     expect(words("review_missing")).toBe("A review is missing")
     expect(words("checks_running", { detail: "3 of 7" })).toBe("Checks are running (3 of 7)")
-    expect(words("decision_missing", { detail: "D-1" })).toBe("Waits for a decision: D-1")
+    expect(words("decision_missing")).toBe("Waits for a decision")
+    expect(words("unknown", { detail: "check runs" })).toBe("Reason unknown: check runs")
     expect(words("something new")).toBe("Reason unknown")
   })
 

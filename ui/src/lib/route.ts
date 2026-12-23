@@ -16,6 +16,8 @@ export type Route =
   | { page: "projects" }
   | { page: "now" }
   | { page: "pulls" }
+  /** The list of what waits for the owner, or one of them by its key. */
+  | { page: "questions"; key: string | null }
   /** The old page's `#sel=<key>` address. */
   | { page: "item"; key: string }
   | ProjectRoute
@@ -82,6 +84,7 @@ export function parseHash(hash: string): Route {
   if (head === "now") return { page: "now" }
   if (head === "pulls") return { page: "pulls" }
   const project = rest.join("/")
+  if (head === "questions") return { page: "questions", key: project ? decode(project) : null }
   if (head !== "project" || !project) return { page: "projects" }
   // Split before decoding, so that an encoded separator stays part of its value.
   const params = new Map(
@@ -114,6 +117,8 @@ export function hrefOf(route: Route): string {
   if (route.page === "pulls") return "#/pulls"
   if (route.page === "item") return `#sel=${encodeURIComponent(route.key)}`
   const e = encodeURIComponent
+  // A colon is part of every key and needs no escape here.
+  if (route.page === "questions") return route.key === null ? "#/questions" : `#/questions/${e(route.key).replace(/%3A/g, ":")}`
   const query = [
     route.open.length ? `open=${route.open.map(e).join(",")}` : "",
     route.phase !== null ? `phase=${e(route.phase)}` : "",

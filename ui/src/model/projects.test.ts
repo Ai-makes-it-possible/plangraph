@@ -37,7 +37,7 @@ describe("project rows", () => {
   })
 
   test("the start order comes from groups.json, then most open items", () => {
-    expect(orderRows([...rows.values()], [], groups).map((r) => r.name)).toEqual([
+    expect(orderRows([...rows.values()], null, groups).map((r) => r.name)).toEqual([
       "field-notes",
       "review-only",
       "big",
@@ -46,13 +46,13 @@ describe("project rows", () => {
     ])
   })
 
-  test("a stored order wins and new projects follow in the start order", () => {
-    expect(orderRows([...rows.values()], ["alpha", "gone", "big"], groups).map((r) => r.name)).toEqual([
-      "alpha",
+  test("a saved order wins and the other projects follow by name", () => {
+    expect(orderRows([...rows.values()], ["finished", "gone", "big"], groups).map((r) => r.name)).toEqual([
+      "finished",
       "big",
+      "alpha",
       "field-notes",
       "review-only",
-      "finished",
     ])
   })
 

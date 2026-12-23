@@ -1,4 +1,3 @@
-import { Hand } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
@@ -9,6 +8,7 @@ import { hrefOf, type ProjectRoute } from "@/lib/route"
 import { dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { phaseLabel, phaseTitle, placeOf } from "@/model/tree"
+import { OwnerMark } from "./OwnerMark"
 
 const SHOWN = 30
 const TEXT = "text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
@@ -130,11 +130,7 @@ export function ItemDetails({
             <span className={`size-2 rounded-full ${state.dot}`} />
             {state.label}
           </span>
-          {wait.owner && (
-            <span className="flex items-center gap-1 font-medium text-destructive">
-              <Hand className="size-3.5" aria-hidden /> waits for the owner
-            </span>
-          )}
+          {wait.owner && <OwnerMark itemKey={item.key} />}
         </p>
       </header>
 

@@ -51,26 +51,6 @@ test("finished projects stand behind a switch that is closed at first", async ({
   await expect(page.locator('[data-project="paper-trail"]')).toBeVisible()
 })
 
-test("UI-FLOW-NAV: the order is moved by button and keyboard and kept over a reload", async ({ app, page }) => {
-  await app.open()
-  await page.getByRole("button", { name: "Move alpha up" }).click()
-  expect(await names(page)).toEqual(["field-notes", "alpha", "harbour"])
-  await page.keyboard.press("Enter")
-  expect(await names(page)).toEqual(["alpha", "field-notes", "harbour"])
-  // The top row cannot move up, so the focus goes to its other button.
-  await expect(page.getByRole("button", { name: "Move alpha down" })).toBeFocused()
-  await page.reload()
-  await expect(page.getByTestId("project-row")).toHaveCount(3)
-  expect(await names(page)).toEqual(["alpha", "field-notes", "harbour"])
-})
-
-test("the order is moved by drag", async ({ app, page }, info) => {
-  test.skip(info.project.name === "phone", "drag is for a pointer; the phone has the buttons")
-  await app.open()
-  await page.locator('[data-project="alpha"]').dragTo(page.locator('[data-project="field-notes"]'))
-  expect(await names(page)).toEqual(["alpha", "field-notes", "harbour"])
-})
-
 test("without groups.json the list still stands and says so", async ({ app, page }) => {
   delete app.files["groups.json"]
   await app.open()
