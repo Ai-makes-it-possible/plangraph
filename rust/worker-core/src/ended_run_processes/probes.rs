@@ -9,6 +9,7 @@ use super::{
 use crate::disk_hygiene;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     ffi::OsStr,
     fs, io,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -21,14 +22,18 @@ const PREFIX: &str = "plangraph-leg-probe-";
 /// Kernel process start times and file times are rounded differently.
 const CLOCK_SLACK: f64 = 1.0;
 
+/// Each entry of a tree by path: device, inode, size and change time. A copy can keep the
+/// modification time of what it overwrites; it cannot set the change time back.
+type Entries = BTreeMap<PathBuf, (u64, u64, u64, i64, i64)>;
+
 #[derive(Debug)]
 pub(super) struct ProbeFolder {
     pub path: PathBuf,
     pub born: f64,
     /// The latest change anywhere in the folder; `None` when the tree could not be read.
     pub changed: Option<f64>,
-    /// The device and inode listed under `path`.
-    pub identity: (u64, u64),
+    /// The folder and everything in it as listed; removal compares them again.
+    pub entries: Entries,
     /// The folder is gone and a process still works in it.
     pub removed: bool,
 }
@@ -40,34 +45,43 @@ impl ProbeFolder {
         let uid = unsafe { libc::geteuid() };
         (meta.is_dir() && meta.uid() == uid).then_some(())?;
         // A removed folder is empty, so its own time is the latest.
-        let changed = if removed {
-            seconds(meta.modified())
+        let (changed, entries) = if removed {
+            (seconds(meta.modified()), Entries::new())
         } else {
-            newest(&path, end)
+            let (newest, entries) = contents(&path, end).unzip();
+            (newest.flatten(), entries.unwrap_or_default())
         };
         Some(Self {
             born: seconds(meta.created())?,
             changed,
             path,
-            identity: (meta.dev(), meta.ino()),
+            entries,
             removed,
         })
     }
 
-    /// Whether the name still holds the listed folder, with nothing in it touched since.
+    /// Whether the name still holds the listed folder, with every entry as it was listed.
     pub(super) fn unchanged(&self, end: Instant) -> bool {
-        self.path
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.is_dir() && (meta.dev(), meta.ino()) == self.identity)
-            && self.changed.is_some()
-            && newest(&self.path, end) == self.changed
+        contents(&self.path, end).is_some_and(|(_, entries)| entries == self.entries)
     }
 }
 
-/// The latest modification of the folder or of anything below it; links are not followed.
-fn newest(path: &Path, end: Instant) -> Option<f64> {
-    let tree = disk_hygiene::scan_until(path, &mut |_| Instant::now() < end);
-    seconds(tree.map(|(_, newest)| newest))
+/// The latest modification in the tree and what each entry is; links are not followed.
+fn contents(path: &Path, end: Instant) -> Option<(Option<f64>, Entries)> {
+    let mut entries = Entries::new();
+    let (_, newest) = disk_hygiene::scan_with(
+        path,
+        &mut |_| Instant::now() < end,
+        &mut |entry| {
+            let meta = entry.symlink_metadata()?;
+            let (size, at) = (meta.size(), (meta.ctime(), meta.ctime_nsec()));
+            entries.insert(entry.into(), (meta.dev(), meta.ino(), size, at.0, at.1));
+            Ok(())
+        },
+        &|_| Ok(true),
+    )
+    .ok()?;
+    Some((seconds(Ok(newest)), entries))
 }
 
 fn seconds(time: io::Result<SystemTime>) -> Option<f64> {
@@ -270,5 +284,6 @@ pub(super) fn retire(
         output(json!({"outcome": outcome, "reason": reason,
             "probe_folder": name.to_string_lossy()}));
     }
-    Ok(())
+    // A check that ran out of time gave no verdict, also on the last folder.
+    check_time(end)
 }

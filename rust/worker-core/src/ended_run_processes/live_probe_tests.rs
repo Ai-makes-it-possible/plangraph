@@ -79,15 +79,17 @@ fn a_real_orphan_of_a_removed_probe_folder_is_stopped() {
         .tempdir()
         .unwrap();
     let path: PathBuf = folder.path().canonicalize().unwrap();
-    let mut child = Guard(
-        Command::new("sleep")
-            .arg("60")
-            .current_dir(&path)
-            .env_clear()
-            .process_group(0)
-            .spawn()
-            .unwrap(),
-    );
+    let mut command = Command::new("sleep");
+    command.arg("60").current_dir(&path).env_clear();
+    // Its own session, so that the runner's terminal is not the fixture's.
+    // SAFETY: setsid is async-signal-safe and takes no pointer.
+    unsafe {
+        command.pre_exec(|| match libc::setsid() {
+            -1 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        })
+    };
+    let mut child = Guard(command.spawn().unwrap());
     std::fs::remove_dir(&path).unwrap();
     thread::sleep(Duration::from_millis(2500));
 

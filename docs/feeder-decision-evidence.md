@@ -26,8 +26,8 @@ limits proposals to the ranked winner and refuses when no candidate qualifies.
 A missing request remains visible as unavailable placement evidence, with the
 ordinary local gates still determining the dry decision.
 
-A tick reads the configured work disks, in their configured order, before it reads quota.
-It ends without a quota lookup when disks are configured and none is readable and eligible.
+A tick reads work disks before quota: an ordered drive policy stops at the first eligible
+disk, a pinned one reads only the first, else all are read. With none eligible, it ends there.
 
 ## Parked work
 

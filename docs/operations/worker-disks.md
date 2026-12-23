@@ -221,7 +221,7 @@ A probe folder is removed once it is older than the minimum age, no live process
 works in it or names it, and no run that still owns it points there. The removal
 is refused when a process holds a file under it, when it holds a mount, a
 protected project or a repository of one, or when anything in the folder changed
-since the pass listed it. A report names the same refusal instead of
+since the pass listed it (inode, size or change time, so a kept old time counts). A report names the same refusal instead of
 `would-remove`. The rows
 carry `probe_folder` with `would-remove`, `removed`, `protected` and its reason,
 or `removal-error`. Probe cleanup runs under the same two settings as the rest of

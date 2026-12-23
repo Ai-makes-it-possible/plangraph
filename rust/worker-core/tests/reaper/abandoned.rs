@@ -341,13 +341,12 @@ fn a_head_that_does_not_come_is_asked_for_once_in_a_run() {
     // Origin's serving side writes one line each time it is asked.
     let log = f.repo.with_file_name("asked");
     let server = f.repo.with_file_name("upload-pack");
-    let script = format!(
-        "#!/bin/sh\necho asked >> '{}'\nexec git-upload-pack \"$@\"\n",
-        log.display()
-    );
+    let script =
+        "#!/bin/sh\necho asked >> \"$(dirname \"$0\")/asked\"\nexec git-upload-pack \"$@\"\n";
     pg_worker_core::executable_test_support::write_private_executable(&server, script);
-    let server = server.to_str().unwrap();
-    git(&f.repo, &["config", "remote.origin.uploadpack", server]);
+    // Git hands the value to a shell.
+    let server = format!("'{}'", server.to_str().unwrap().replace('\'', r"'\''"));
+    git(&f.repo, &["config", "remote.origin.uploadpack", &server]);
 
     let unknown = "1234567890".repeat(4);
     let pulls = [

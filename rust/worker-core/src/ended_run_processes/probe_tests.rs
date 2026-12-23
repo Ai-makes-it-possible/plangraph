@@ -19,7 +19,7 @@ fn policy(apply: bool) -> Policy {
         path: FOLDER.into(),
         born: 1015.0,
         changed: Some(1500.0),
-        identity: (1, 2),
+        entries: Default::default(),
         removed: false,
     }];
     policy
@@ -64,6 +64,8 @@ struct Probes {
     removed: RefCell<Vec<PathBuf>>,
     runs: Vec<bool>,
     refused: bool,
+    /// The folder check uses up what is left of the pass.
+    stalls: bool,
 }
 
 impl Backend for Probes {
@@ -100,7 +102,10 @@ impl Backend for Probes {
         Ok(self.departed.borrow().contains(&pin.pid))
     }
     fn pause(&self, _: Duration) {}
-    fn check_folder(&self, _: &ProbeFolder, _: Instant) -> io::Result<()> {
+    fn check_folder(&self, _: &ProbeFolder, end: Instant) -> io::Result<()> {
+        if self.stalls {
+            std::thread::sleep(end.saturating_duration_since(Instant::now()));
+        }
         match self.refused {
             true => Err(io::Error::other("a process uses the folder")),
             false => Ok(()),
@@ -425,6 +430,73 @@ fn the_real_removal_refuses_another_or_a_changed_folder_under_the_listed_name() 
     assert!(folder.path.join("output/late").is_file());
     // A new listing counts that write as the latest change of the folder.
     assert!(list(&base).changed > folder.changed);
+}
+
+fn set_time(path: &Path, time: std::time::SystemTime) {
+    std::fs::File::open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+fn modified(path: &Path) -> std::time::SystemTime {
+    path.metadata().unwrap().modified().unwrap()
+}
+
+/// A rewrite in place that puts the old time back, as a copy that keeps times does.
+#[test]
+fn the_real_removal_refuses_an_overwrite_that_keeps_the_old_time() {
+    let (_root, folder, backend) = real_folder();
+    let base = folder.path.parent().unwrap().to_owned();
+    let output = folder.path.join("output");
+    std::fs::write(&output, "listed").unwrap();
+    let folder = list(&base);
+    let old = modified(&output);
+    // The change time comes from a clock of a few milliseconds' grain.
+    std::thread::sleep(Duration::from_millis(50));
+    std::fs::write(&output, "edited").unwrap();
+    set_time(&output, old);
+    // The newest time in the tree is still the listed one.
+    assert_eq!(list(&base).changed, folder.changed);
+    let refused = remove(&backend, &folder).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "the folder changed since it was listed"
+    );
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "edited");
+}
+
+/// Another file of the same size under the name, with the old times on it and on its folder.
+#[test]
+fn a_replaced_file_that_kept_the_old_times_changes_the_listed_folder() {
+    let (_root, folder, _backend) = real_folder();
+    let base = folder.path.parent().unwrap().to_owned();
+    let output = folder.path.join("output");
+    std::fs::write(&output, "listed").unwrap();
+    let folder = list(&base);
+    let (old, own) = (modified(&output), modified(&folder.path));
+    let fresh = folder.path.join("fresh");
+    std::fs::write(&fresh, "edited").unwrap();
+    set_time(&fresh, old);
+    std::fs::rename(&fresh, &output).unwrap();
+    set_time(&folder.path, own);
+    assert_eq!(list(&base).changed, folder.changed);
+    assert!(!folder.unchanged(Instant::now() + Duration::from_secs(20)));
+}
+
+/// A check that ran out of time is no verdict on the folder, and the pass says so.
+#[test]
+fn a_budget_spent_on_the_last_folder_leaves_the_pass_incomplete() {
+    let backend = Probes {
+        stalls: true,
+        refused: true,
+        ..Probes::default()
+    };
+    let mut policy = policy(false);
+    policy.probes[0].path = "/fixture/tmp/plangraph-leg-probe-empty".into();
+    let end = Instant::now() + Duration::from_secs(1);
+    let spent = pass(&policy, &backend, end, &mut |_| {}).unwrap_err();
+    assert_eq!(spent.kind(), io::ErrorKind::TimedOut);
 }
 
 /// A report does not offer what the removal would refuse.
