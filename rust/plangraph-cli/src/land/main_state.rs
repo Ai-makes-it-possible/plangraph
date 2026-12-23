@@ -5,6 +5,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::main_skipped::{answering, job_ok, skip_allowed};
+
 /// A run with no attempt counts as pending for this long after the tip was first seen (seconds).
 pub const NO_PUSH_RUN_SECS: i64 = 15 * 60;
 /// Lower bound of the stall bound T (seconds).
@@ -70,7 +72,7 @@ pub struct Matrix {
 }
 
 impl Matrix {
-    fn suite<'a>(&'a self, tier: &str, job: &'a str) -> Option<&'a str> {
+    pub(super) fn suite<'a>(&'a self, tier: &str, job: &'a str) -> Option<&'a str> {
         self.tiers.get(tier)?.get(job).map(String::as_str)
     }
 }
@@ -154,27 +156,6 @@ pub fn stall_bound(green_push_durations: &[i64]) -> i64 {
     (2 * median).max(MIN_STALL_SECS)
 }
 
-/// A job counts as satisfied when it succeeded, or was skipped by the suite selection of a push: the
-/// attempt's select job and its ci-gate job both succeeded (ci-gate validates every selected suite).
-fn job_ok(job: &Job, skip_allowed: bool) -> bool {
-    match job.conclusion.as_deref() {
-        Some("success") => true,
-        Some("skipped") => skip_allowed,
-        _ => false,
-    }
-}
-
-/// Skips are allowed for a suite other than select and ci-gate, which must themselves succeed.
-fn skip_allowed(matrix: &Matrix, attempt: &Attempt, suite: &str) -> bool {
-    !matches!(suite, "select" | "ci-gate")
-        && ["select", "ci-gate"].iter().all(|gate| {
-            attempt.jobs.iter().any(|j| {
-                matrix.suite(&attempt.tier, &j.name) == Some(*gate)
-                    && j.conclusion.as_deref() == Some("success")
-            })
-        })
-}
-
 /// Report every required job's satisfaction and conclusion, including absent jobs.
 pub(crate) fn expected_jobs<'a>(
     matrix: &'a Matrix,
@@ -187,7 +168,7 @@ pub(crate) fn expected_jobs<'a>(
             .iter()
             .map(|(name, suite)| {
                 let skips = skip_allowed(matrix, attempt, suite);
-                let mut jobs = attempt.jobs.iter().filter(|job| &job.name == name);
+                let mut jobs = answering(attempt, name, skips);
                 let first = jobs.next();
                 let ok = first.is_some_and(|job| job_ok(job, skips))
                     || jobs.any(|job| job_ok(job, skips));

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 #[path = "../../../test_support/ci_workflow_selection.rs"]
-mod selector_replay;
+pub(super) mod selector_replay;
 use selector_replay::SUITES;
 const TIER_OUTPUTS: [(&str, &str); 5] = [
     ("full", "SELECT_FULL"),

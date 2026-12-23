@@ -2,6 +2,8 @@
 
 #[path = "../src/keeper_policy/refresh_preview/python/feeder_backoff/attempt_filter.rs"]
 mod attempt_filter;
+#[path = "keeper_storage_schema/examples_inputs.rs"]
+mod examples_inputs;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
 #[path = "../../test_support/python.rs"]
