@@ -2,6 +2,7 @@
 mod disk;
 pub mod host;
 mod image;
+mod mounts;
 pub mod site;
 mod system;
 
@@ -22,6 +23,8 @@ const USAGE: &str = "usage: plangraph host-setup plan|check|apply|card --host ID
 pub enum State {
     Done,
     Missing,
+    /// Missing, with what was found and what to run.
+    Stale(String),
     Wait(String),
     Skip(String),
     Refused(String),
@@ -267,6 +270,7 @@ fn observe(ctx: &mut Ctx, entry: &Entry) -> Line {
     match (entry.check)(ctx) {
         Ok(State::Done) => line("done", ""),
         Ok(State::Missing) => line("missing", ""),
+        Ok(State::Stale(reason)) => line("missing", reason),
         Ok(State::Wait(reason)) => line("wait", reason),
         Ok(State::Skip(reason)) => line("skip", reason),
         Ok(State::Refused(reason)) => line("fail", reason),
@@ -287,7 +291,7 @@ fn bring(ctx: &mut Ctx, table: &[Entry], entry: &Entry) -> Line {
     }
     match (entry.check)(ctx) {
         Ok(State::Done) => line("ok", ""),
-        Ok(State::Missing) => match (entry.apply)(ctx) {
+        Ok(State::Missing | State::Stale(_)) => match (entry.apply)(ctx) {
             Ok(Applied::Changed(detail)) => match (entry.check)(ctx) {
                 Ok(State::Done) => line("changed", detail),
                 Ok(_) => line("fail", "still not done after apply"),

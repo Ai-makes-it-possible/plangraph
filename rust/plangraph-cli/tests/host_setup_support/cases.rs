@@ -66,7 +66,7 @@ fn the_mounted_source_is_the_source_of_the_row() {
 fn a_mounted_image_without_a_record_is_used_only_when_named() {
     let mut fake = Fake::new();
     image(&mut fake);
-    let row = format!("{IMAGE} {WORK} ext4 loop,nofail 0 2\n");
+    let row = format!("{IMAGE} {WORK} ext4 loop,nofail,discard 0 2\n");
     fake.write("/etc/fstab", &row);
     std::fs::create_dir_all(fake.path(WORK)).unwrap();
     assert!(fake.attach(IMAGE, WORK));
@@ -201,4 +201,186 @@ fn a_second_apply_is_refused_while_one_runs() {
     assert!(fake.changes.is_empty() && !fake.path(SAVED).exists());
     drop(held);
     assert_eq!(fake.run("apply", &["--only", "linger"]).0, 0);
+}
+
+/// The installer's image, made once and mounted by the given row.
+fn mounted_by(options: &str) -> (Fake, String) {
+    let mut fake = Fake::new();
+    assert_eq!(disk(&mut fake, "apply", &[]).0, 0);
+    let row = format!("{IMAGE} {WORK} ext4 {options} 0 2\n");
+    fake.write("/etc/fstab", &format!("# t\n{row}"));
+    assert!(fake.attach(IMAGE, WORK));
+    fake.changes.clear();
+    (fake, row)
+}
+
+#[test]
+fn the_images_own_row_gets_discard_and_no_other_row_does() {
+    for (old, new) in [
+        ("loop,nofail", "loop,nofail,discard"),
+        ("nofail,loop", "nofail,loop,discard"),
+        ("loop,nodiscard,nofail", "loop,nofail,discard"),
+    ] {
+        let (mut fake, row) = mounted_by(old);
+        let (code, out) = disk(&mut fake, "check", &[]);
+        assert_eq!(code, 1, "{old} {out}");
+        assert!(out.contains(&format!("ext4 {old}\"")), "{out}");
+        let command = "host-setup apply --host h1 --user fleet --work-root";
+        assert!(
+            out.contains(&format!("{command} {WORK} --only workdisk --yes")),
+            "{out}"
+        );
+        let (code, out) = disk(&mut fake, "apply", &[]);
+        assert_eq!(code, 0, "{out}");
+        let wanted = row.replace(old, new);
+        assert_eq!(fake.read("/etc/fstab"), format!("# t\n{wanted}"));
+        assert_eq!(fake.changes, [format!("mount -o remount,discard {WORK}")]);
+        assert_eq!(disk(&mut fake, "apply", &[]).0, 0);
+        assert_eq!(fake.changes.len(), 1);
+    }
+    // An unmounted image with the old row is mounted with the option.
+    let (mut fake, _) = mounted_by("loop,nofail");
+    fake.mounts.clear();
+    std::fs::remove_dir_all(fake.path(WORK)).unwrap();
+    std::fs::create_dir(fake.path(WORK)).unwrap();
+    let (code, out) = disk(&mut fake, "check", &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("lacks discard"), "{out}");
+    assert_eq!(disk(&mut fake, "apply", &[]).0, 0);
+    assert!(fake.mount_options[WORK].ends_with("loop,nofail,discard"));
+
+    // A computer set up by hand: no record, no saved values. The printed command works.
+    let (mut fake, _) = mounted_by("loop,nofail");
+    std::fs::remove_file(fake.path(&format!("{IMAGE}.uuid"))).unwrap();
+    std::fs::remove_file(fake.path(SAVED)).unwrap();
+    fake.write(
+        "/users/fleet/.config/plangraph/plangraph.env",
+        "PG_URL=http://k:1\n",
+    );
+    let named = ["--work-root", WORK];
+    assert_eq!(disk(&mut fake, "check", &named).0, 1);
+    let (code, out) = disk(&mut fake, "apply", &named);
+    assert_eq!(code, 0, "{out}");
+    assert!(fake.read("/etc/fstab").contains("loop,nofail,discard"));
+    assert!(!fake.path(&format!("{IMAGE}.uuid")).exists());
+
+    // A row that already has it, whatever the order, is left as it is.
+    let (mut fake, row) = mounted_by("discard,loop,nofail");
+    assert_eq!(disk(&mut fake, "apply", &[]).0, 0);
+    assert!(fake.changes.is_empty() && fake.read("/etc/fstab").ends_with(&row));
+
+    // A row of somebody else is never touched.
+    let mut fake = Fake::new();
+    let foreign = format!("/dev/sdd {WORK} ext4 nofail 0 2\n");
+    fake.write("/etc/fstab", &foreign);
+    mounted(&mut fake, "/dev/sdd");
+    assert_eq!(disk(&mut fake, "apply", &[]).0, 0);
+    assert_eq!(fake.read("/etc/fstab"), foreign);
+}
+
+#[test]
+fn a_source_that_may_carry_a_login_is_not_shown() {
+    let secret = "http://me:zanzibar@host/share";
+    let mut fake = Fake::new();
+    fake.write("/etc/fstab", &format!("{secret} {WORK} davfs nofail 0 0\n"));
+    mounted(&mut fake, "//me@zanzibar/x");
+    for verb in ["check", "apply"] {
+        let (code, out) = disk(&mut fake, verb, &[]);
+        assert_eq!(code, 2, "{out}");
+        assert!(out.contains("a source that is not shown"), "{out}");
+        assert!(!out.contains("zanzibar"), "{out}");
+    }
+    assert!(!fake.read(LOG).contains("zanzibar"));
+}
+
+#[test]
+fn a_loop_image_and_a_btrfs_subvolume_are_their_row() {
+    let other = "/var/lib/other.img";
+    let row = |source: &str| format!("{source} {WORK} auto nofail 0 0\n");
+    let mut fake = Fake::new();
+    fake.write("/etc/fstab", &row(other));
+    mounted(&mut fake, "/dev/loop3");
+    fake.set_backing("/dev/loop3", other);
+    let (code, out) = disk(&mut fake, "apply", &[]);
+    assert_eq!(code, 0, "{out}");
+
+    let mut fake = Fake::new();
+    fake.write("/etc/fstab", &row("/dev/sda2"));
+    mounted(&mut fake, "/dev/sda2[/@work]");
+    // Without Btrfs the brackets name a folder of the device, which is not the row.
+    assert_eq!(disk(&mut fake, "check", &[]).0, 2);
+    fake.fstype = "btrfs".into();
+    let (code, out) = disk(&mut fake, "apply", &[]);
+    assert_eq!(code, 0, "{out}");
+    fake.mounts.get_mut(WORK).unwrap().0 = "/dev/sda3[/@work]".into();
+    assert_eq!(disk(&mut fake, "check", &[]).0, 2);
+}
+
+#[test]
+fn a_build_folder_the_fleet_user_cannot_write_is_refused() {
+    let mut fake = Fake::new();
+    mounted(&mut fake, "/dev/sdd");
+    assert_eq!(disk(&mut fake, "apply", &[]).0, 0);
+    let target = format!("{WORK}/plangraph/cargo-target");
+    fake.change_mode("555", &target);
+    let (code, out) = disk(&mut fake, "check", &[]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("cargo-target"), "{out}");
+}
+
+#[test]
+fn an_unreadable_mount_list_is_missing_in_check_and_fails_apply() {
+    let mut fake = Fake::new();
+    mounted(&mut fake, "/dev/sdd");
+    fake.mounts_unreadable = true;
+    let (code, out) = disk(&mut fake, "check", &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("missing the mount list"), "{out}");
+    assert_eq!(disk(&mut fake, "apply", &[]).0, 2);
+    assert!(fake.changes.is_empty());
+}
+
+#[test]
+fn files_that_appear_while_the_image_is_made_are_not_mounted_over() {
+    let mut fake = Fake::new();
+    fake.mkfs_writes = Some(format!("{WORK}/late"));
+    let (code, out) = disk(&mut fake, "apply", &[]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("holds files"), "{out}");
+    assert!(fake.mounts.is_empty() && fake.count("mount /") == 0);
+}
+
+#[test]
+fn an_address_path_may_hold_what_a_url_allows() {
+    let mut fake = Fake::new();
+    for url in [
+        "https://h/team+ops",
+        "https://h:1/a@b;c=d,(e)!$&'*",
+        "https://h/%20",
+    ] {
+        let (code, out) = fake.run("plan", &["--repo", url]);
+        assert_eq!(code, 0, "{url} {out}");
+    }
+    for url in [
+        "https://h/a b",
+        "https://h/a\tb",
+        "https://h/a?b",
+        "https://h/a#b",
+        "https://u@h/a",
+    ] {
+        assert_eq!(fake.run("plan", &["--repo", url]).0, 2, "{url}");
+    }
+}
+
+#[test]
+fn a_saved_file_without_a_host_takes_the_given_one() {
+    let mut fake = Fake::new();
+    fake.write(SAVED, "shared = true\n");
+    let (code, out) = fake.run("apply", &["--only", "linger"]);
+    assert_eq!(code, 0, "{out}");
+    let saved = fake.read(SAVED);
+    assert!(
+        saved.contains("host = \"h1\"") && saved.contains("shared = true"),
+        "{saved}"
+    );
 }

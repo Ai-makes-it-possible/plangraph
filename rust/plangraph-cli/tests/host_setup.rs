@@ -319,7 +319,7 @@ fn disk_image_is_made_once_and_survives_interruption() {
     assert_eq!(mode(&fake, IMAGE), 0o600);
     let size = std::fs::metadata(fake.path(IMAGE)).unwrap().len();
     assert_eq!(size, (400 - 100 - 1) << 30);
-    let row = format!("{IMAGE} {WORK} ext4 loop,nofail 0 2\n");
+    let row = format!("{IMAGE} {WORK} ext4 loop,nofail,discard 0 2\n");
     assert_eq!(fake.read("/etc/fstab"), format!("# table\n{row}"));
     assert_eq!(mode(&fake, "/etc/fstab"), 0o600);
     assert_eq!(fake.owners[&format!("{WORK}/plangraph/sccache")], FLEET);

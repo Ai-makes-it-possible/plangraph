@@ -196,8 +196,7 @@ probe wrapper without the `spawn` subcommand still receives its configured `--dr
 arguments.
 Host sync installs the release's eligible manifest files as regular files,
 replacing checkout symlinks atomically. Each replacement is written and synced under a
-temporary name before the rename; [host setup](../../docs/host-setup.md) compares
-`/etc/fstab` once more between the two. It enables and starts eligible user
+temporary name before the rename. It enables and starts eligible user
 timers and services. The release receipt's `units` map
 records each file's installation, enablement and skip reason. Root-owned units,
 rendered output and template instances keep their documented setup steps. The

@@ -25,12 +25,69 @@ impl Fake {
         Some((uuid, owner))
     }
 
+    /// The real `chmod` below the fake root.
+    pub fn change_mode(&self, change: &str, logical: &str) {
+        let status = std::process::Command::new("chmod")
+            .arg(change)
+            .arg(self.path(logical))
+            .status()
+            .unwrap();
+        assert!(status.success(), "chmod {change} {logical}");
+    }
+
+    pub fn count(&self, needle: &str) -> usize {
+        self.calls.iter().filter(|c| c.contains(needle)).count()
+    }
+
+    /// The log lines that report a step's result, without the undo lines.
+    pub fn results(&self) -> Vec<String> {
+        let log = self.read(LOG);
+        let lines = log.lines().filter(|l| l.split(' ').nth(2) != Some("undo"));
+        lines.map(String::from).collect()
+    }
+
+    /// `test -w` and `test -x` by the folder's owner and its real mode.
+    pub(super) fn may(&self, flag: &str, path: &str, caller: u32) -> bool {
+        let bit = match flag {
+            "-w" => 0o200,
+            "-x" => 0o100,
+            other => panic!("test {other}"),
+        };
+        let owner = self.owners.get(path).copied().unwrap_or(0);
+        let meta = std::fs::metadata(self.path(path));
+        meta.is_ok_and(|m| caller == 0 || owner == caller && m.permissions().mode() & bit != 0)
+    }
+
+    /// What the kernel shows for an attached loop device.
+    pub fn set_backing(&self, device: &str, image: &str) {
+        let name = device.trim_start_matches("/dev/");
+        let file = format!("/sys/block/{name}/loop/backing_file");
+        self.write(&file, &format!("{image}\n"));
+    }
+
+    /// The `fstab` row of a mount point: its source and options.
+    fn row_for(&self, target: &str) -> Option<(String, String)> {
+        let table = self.read("/etc/fstab");
+        let mut rows = table
+            .lines()
+            .map(|l| l.split([' ', '\t']).filter(|f| !f.is_empty()));
+        rows.find_map(|mut fields| {
+            let source = fields.next()?.to_string();
+            let at = Path::new(fields.next()?) == Path::new(target);
+            let options = fields.nth(1).unwrap_or("defaults").to_string();
+            at.then_some((source, options))
+        })
+    }
+
     /// Mount an image on a folder, as the kernel would after `mount TARGET`.
     pub fn attach(&mut self, image: &str, target: &str) -> bool {
         let Some((uuid, owner)) = self.superblock(image) else {
             return false;
         };
-        self.loops.insert("/dev/loop0".into(), image.into());
+        self.set_backing("/dev/loop0", image);
+        let options = self.row_for(target).map_or("defaults".into(), |row| row.1);
+        self.mount_options
+            .insert(target.into(), format!("rw,{options}"));
         self.mounts
             .insert(target.into(), ("/dev/loop0".into(), uuid));
         self.owners.insert(target.into(), owner);
@@ -42,25 +99,26 @@ impl Fake {
         let last = args.last().copied().unwrap_or("");
         match argv[0] {
             "findmnt" if args.contains(&"--fstab") => {
-                let table = self.read("/etc/fstab");
-                let row = table
-                    .lines()
-                    .map(|l| l.split_whitespace().collect::<Vec<_>>())
-                    .find(|f| f.get(1).is_some_and(|t| Path::new(t) == Path::new(last)));
-                let Some(source) = row.map(|f| f[0].to_string()) else {
+                let Some((source, _)) = self.row_for(last) else {
                     return (1, String::new());
                 };
+                // Tags are resolved only when asked for.
                 let uuid = source.strip_prefix("UUID=");
+                let uuid = uuid.filter(|_| args.contains(&"--evaluate"));
                 let device = uuid.and_then(|u| self.devices.get(u));
                 (0, device.cloned().unwrap_or(source))
             }
             "findmnt" => match self.mounts.get(last) {
                 Some((source, _)) if args.contains(&"SOURCE") => (0, source.clone()),
                 Some((_, uuid)) if args.contains(&"UUID") => (0, uuid.clone()),
+                Some(_) if args.contains(&"FSTYPE") => (0, self.fstype.clone()),
+                Some(_) if args.contains(&"OPTIONS") => {
+                    let options = self.mount_options.get(last).cloned();
+                    (0, options.unwrap_or_else(|| "rw".into()))
+                }
                 Some(_) => panic!("findmnt column {args:?}"),
                 None => (1, String::new()),
             },
-            "losetup" => (0, self.loops.get(last).cloned().unwrap_or_default()),
             "blkid" if args.contains(&"TYPE") => (0, self.image_type.clone()),
             "blkid" => match self.superblock(last) {
                 Some((uuid, _)) if self.uuid_reads > 0 => {
@@ -72,8 +130,12 @@ impl Fake {
             "df" => {
                 let image = ["/var/lib", "/mnt/c"].contains(&last);
                 let free = if image { 400 << 30 } else { self.free_bytes };
-                // `df` rounds up to the unit it is asked for.
-                let unit: u64 = if args.contains(&"-B1G") { 1 << 30 } else { 1 };
+                // `df` rounds up to the unit it is asked for, and counts KiB unasked.
+                let unit: u64 = match args {
+                    _ if args.contains(&"-B1") => 1,
+                    _ if args.contains(&"-B1G") => 1 << 30,
+                    _ => 1024,
+                };
                 let size = (500_u64 << 30).div_ceil(unit);
                 (
                     0,
@@ -91,15 +153,19 @@ impl Fake {
                     .open(self.path(last))
                     .unwrap();
                 write!(file, "uuid={}\nowner={owner}\n", self.uuid).unwrap();
+                if let Some(path) = &self.mkfs_writes {
+                    self.write(path, "late");
+                }
+                (0, String::new())
+            }
+            "mount" if args[0] == "-o" => {
+                let options = args[1].strip_prefix("remount,").unwrap();
+                let live = self.mount_options.get_mut(last).unwrap();
+                live.push_str(&format!(",{options}"));
                 (0, String::new())
             }
             "mount" => {
-                let table = self.read("/etc/fstab");
-                let row = table
-                    .lines()
-                    .map(|l| l.split_whitespace().collect::<Vec<_>>())
-                    .find(|f| f.get(1).is_some_and(|t| Path::new(t) == Path::new(last)));
-                let source = row.map(|f| f[0].to_string()).unwrap_or_default();
+                let source = self.row_for(last).map(|row| row.0).unwrap_or_default();
                 let mounted = self.attach(&source, last);
                 (if mounted { 0 } else { 32 }, String::new())
             }
@@ -113,7 +179,7 @@ fn record() -> String {
 }
 
 fn row() -> String {
-    format!("{IMAGE} {WORK} ext4 loop,nofail 0 2\n")
+    format!("{IMAGE} {WORK} ext4 loop,nofail,discard 0 2\n")
 }
 
 /// A fake with the installer's image already made and unmounted again.
@@ -122,8 +188,10 @@ fn with_image() -> Fake {
     let (code, out) = disk(&mut fake, "apply", &[]);
     assert_eq!(code, 0, "{out}");
     fake.mounts.clear();
-    fake.loops.clear();
     fake.changes.clear();
+    // What the image holds is gone from its mount point once it is unmounted.
+    std::fs::remove_dir_all(fake.path(WORK)).unwrap();
+    std::fs::create_dir(fake.path(WORK)).unwrap();
     fake
 }
 
@@ -136,8 +204,9 @@ fn folder(fake: &mut Fake, path: &str, owner: u32) {
 #[test]
 fn the_recorded_uuid_is_checked_before_every_use() {
     // Mounted already: another file system under the image's name is refused.
-    let mut fake = with_image();
-    assert!(fake.attach(IMAGE, WORK));
+    let mut fake = Fake::new();
+    assert_eq!(disk(&mut fake, "apply", &[]).0, 0);
+    fake.changes.clear();
     assert_eq!(disk(&mut fake, "check", &[]).0, 0);
     fake.mounts.get_mut(WORK).unwrap().1 = "9999-ffff".into();
     let (code, out) = disk(&mut fake, "check", &[]);
@@ -257,8 +326,7 @@ fn another_mount_and_another_row_are_left_alone() {
     let mut fake = Fake::new();
     let row_text = format!("{IMAGE} {WORK} ext4 loop,nofail,discard 0 2\n");
     fake.write("/etc/fstab", &row_text);
-    fake.loops
-        .insert("/dev/loop7".into(), "/var/lib/other.img".into());
+    fake.set_backing("/dev/loop7", "/var/lib/other.img");
     fake.mounts
         .insert(WORK.into(), ("/dev/loop7".into(), "other".into()));
     let (code, out) = disk(&mut fake, "check", &[]);
@@ -276,9 +344,6 @@ fn another_mount_and_another_row_are_left_alone() {
 
     // A spelling of the same mount point is the same row.
     let mut fake = with_image();
-    // The folders the image held are not below its empty mount point.
-    std::fs::remove_dir_all(fake.path(WORK)).unwrap();
-    std::fs::create_dir(fake.path(WORK)).unwrap();
     let spelled = row().replace(WORK, "/mnt//plangraph-work/");
     fake.write("/etc/fstab", &spelled);
     let (code, out) = disk(&mut fake, "apply", &[]);

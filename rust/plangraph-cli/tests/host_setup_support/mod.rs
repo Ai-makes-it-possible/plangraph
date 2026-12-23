@@ -41,7 +41,12 @@ pub struct Fake {
     pub cpu_weight: Option<String>,
     pub calendar: Option<String>,
     pub mounts: BTreeMap<String, (String, String)>,
-    pub loops: BTreeMap<String, String>,
+    /// The options each mount was made with, and the type of its file system.
+    pub mount_options: BTreeMap<String, String>,
+    pub fstype: String,
+    pub mounts_unreadable: bool,
+    /// A file somebody else writes while `mkfs` runs.
+    pub mkfs_writes: Option<String>,
     pub owners: BTreeMap<String, u32>,
     /// The UUID the next `mkfs` gives, and how often it can still be read.
     pub uuid: String,
@@ -78,7 +83,10 @@ impl Fake {
             cpu_weight: None,
             calendar: None,
             mounts: BTreeMap::new(),
-            loops: BTreeMap::new(),
+            mount_options: BTreeMap::new(),
+            fstype: "ext4".into(),
+            mounts_unreadable: false,
+            mkfs_writes: None,
             owners: BTreeMap::new(),
             uuid: "1111-aaaa".into(),
             uuid_reads: usize::MAX,
@@ -118,16 +126,6 @@ impl Fake {
         std::fs::read_to_string(self.path(logical)).unwrap_or_default()
     }
 
-    /// The real `chmod` below the fake root.
-    pub fn change_mode(&self, change: &str, logical: &str) {
-        let status = std::process::Command::new("chmod")
-            .arg(change)
-            .arg(self.path(logical))
-            .status()
-            .unwrap();
-        assert!(status.success(), "chmod {change} {logical}");
-    }
-
     /// Every file below the root with its text. Not for a root that holds the sparse image.
     pub fn snapshot(&self) -> BTreeMap<PathBuf, String> {
         let mut found = BTreeMap::new();
@@ -144,17 +142,6 @@ impl Fake {
             }
         }
         found
-    }
-
-    pub fn count(&self, needle: &str) -> usize {
-        self.calls.iter().filter(|c| c.contains(needle)).count()
-    }
-
-    /// The log lines that report a step's result, without the undo lines.
-    pub fn results(&self) -> Vec<String> {
-        let log = self.read(LOG);
-        let lines = log.lines().filter(|l| l.split(' ').nth(2) != Some("undo"));
-        lines.map(String::from).collect()
     }
 
     /// `host-setup VERB --host h1 --user fleet REST`, with `--yes` for apply.
@@ -286,11 +273,7 @@ impl Fake {
                 }
                 (0, String::new())
             }
-            "test" => {
-                assert_eq!(args[0], "-w");
-                let owner = self.owners.get(last).copied().unwrap_or(0);
-                (i32::from(caller != 0 && owner != caller), String::new())
-            }
+            "test" => (i32::from(!self.may(args[0], last, caller)), String::new()),
             "stat" if args[1] == "%u" => {
                 let owner = self.owners.get(last).copied().unwrap_or(0);
                 (i32::from(!self.path(last).exists()), owner.to_string())
@@ -312,7 +295,7 @@ impl Fake {
             "loginctl" if self.linger => (0, "Linger=yes\n".into()),
             "loginctl" => (1, String::new()),
             "systemctl" => self.systemctl(args),
-            "findmnt" | "losetup" | "blkid" | "df" | "mkfs.ext4" | "mount" => self.disk(argv),
+            "findmnt" | "blkid" | "df" | "mkfs.ext4" | "mount" => self.disk(argv),
             other => panic!("unexpected program {other}"),
         }
     }
@@ -372,6 +355,9 @@ impl Host for Fake {
         self.dir.path()
     }
     fn mount_points(&self) -> std::io::Result<Vec<PathBuf>> {
+        if self.mounts_unreadable {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
         Ok(self.mounts.keys().map(|target| self.path(target)).collect())
     }
     fn identity(&self, path: &Path) -> std::io::Result<(u64, u64)> {

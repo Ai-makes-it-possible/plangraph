@@ -67,13 +67,17 @@ The site sheet is TOML without secrets and unknown keys are refused: `keeper_url
 ## Work disk
 
 No device is ever formatted and no device is named to this command. A usable work root is what
-the release build target accepts: a mount point on its own device. Two cases lead there:
+the check of the release build target accepts, write checks included and asked for the fleet
+user: a mount point on its own device, writable, with a safe `plangraph/cargo-target` layout.
+A mount list that cannot be read is `missing` in `check` and refused by `apply`. Two cases
+lead to a usable work root:
 
-- A file system is mounted on the work root. It is used as it is: the fleet user must be able
-  to write to it and it needs 20 GiB free, counted in bytes. The step makes only the missing
-  folders `plangraph/{worktrees,cache,cargo-target,sccache}`, as that user. A folder that
-  belongs to somebody else is named and refused. When `fstab` has a row for the work root,
-  what is mounted must be that row's source, both resolved to a device.
+- A file system is mounted on the work root. It is used as it is. The step makes only the
+  missing folders `plangraph/{worktrees,cache,cargo-target,sccache}`, as the fleet user. A
+  folder that belongs to somebody else is named and refused. A file system that is not this
+  installer's image needs 20 GiB free, counted in bytes. When `fstab` has a row for the work
+  root, what is mounted must be its source: for a loop device the file behind it counts too,
+  and for Btrfs the subvolume in brackets is not part of the device.
 - Nothing is there: then the step makes the sparse ext4 image `/var/lib/plangraph-work.img` of
   `--image-gb`, or of the free space less 20 percent of the disk (under WSL the Windows drive
   `C:`), stops below 40 GiB, adds its `fstab` row and mounts it. The image is formatted under
@@ -86,9 +90,19 @@ folder it is used as it is, without the name it is refused. An unmounted file at
 path is mounted only when it is a root-owned 0600 ext4 image with the recorded UUID, and is
 never written to otherwise.
 
+The `fstab` row of the image carries `discard`, so that freed space returns to the disk. An
+older row without it reads `missing` with the row and the command; `apply` adds only that
+option to the row for the image's path on the work root and remounts with it. That holds for an
+image without a record too, when `--work-root` names its folder; the file is not written. No
+other row is touched.
+
 Everything else waits or is refused and nothing is mounted or changed: a folder that is no
 mount point, a work root with files in it where something would be mounted over them, an
-`fstab` row that names another source, and any row whose mount point contains `..`.
+`fstab` row that names another source, and any row whose mount point contains `..`. A source
+is repeated in a report only when it cannot carry a login.
+
+The folder is checked for files again right before the mount; a file written in the moment
+between that check and the mount is hidden by it.
 
 `/etc/fstab` is changed under the lock that `plangraph runner install` takes too, keeping its
 owner and mode, and is compared with what was read right before the rename; observations read

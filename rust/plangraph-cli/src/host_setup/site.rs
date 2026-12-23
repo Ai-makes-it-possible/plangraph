@@ -149,7 +149,11 @@ fn address(rest: &str) -> bool {
     let numbered = port.strip_prefix(':').is_some_and(|port| {
         port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|n| n > 0)
     });
-    named && (port.is_empty() || numbered) && (path.is_empty() || word(path, "._~/:-"))
+    // A path may hold whatever a URL path allows; a query, a fragment or a blank may not.
+    let plain = !path
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#'));
+    named && (port.is_empty() || numbered) && plain
 }
 
 /// The one rule for an `http` or `https` address that may reach a command line.
@@ -164,7 +168,7 @@ fn https_url(url: &str) -> bool {
 }
 
 /// An absolute path that fits one `fstab` field and names no other folder.
-fn plain_path(path: &str) -> bool {
+pub(super) fn plain_path(path: &str) -> bool {
     path.strip_prefix('/').is_some_and(|rest| {
         word(rest, "._/-") && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
     })

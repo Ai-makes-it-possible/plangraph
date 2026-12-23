@@ -53,7 +53,8 @@ pub(super) fn verify(ctx: &mut Ctx) -> Result<(), String> {
     if kind.as_deref() != Some("ext4") {
         return Err("foreign image: not ext4, nothing written".into());
     }
-    if read_uuid(ctx, IMAGE)? != recorded {
+    let uuid = read_uuid(ctx, IMAGE)?;
+    if uuid.is_empty() || uuid != recorded {
         return Err(format!("the image is not the file system in {RECORD}"));
     }
     Ok(())
