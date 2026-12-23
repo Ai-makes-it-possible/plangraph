@@ -67,44 +67,62 @@ impl Http {
         };
         let (commit, saved_receipt) = if publication.get("commit") == Some(&Value::Null) {
             // A no-op: finish only what the read-back proves is already there.
-            if let Err(cause) = self.verify_record(e, &params, expected) {
-                if cause != Error::Unverified {
-                    return Err(cause);
-                }
+            if !self.record_is(e, &params, expected)? {
                 self.note("write-record", "commit-null");
                 return Err(Error::Unknown);
             }
-            (expected, unchanged_receipt(expected))
+            let kept = self.stored_receipt(e, expected)?;
+            (
+                expected,
+                kept.unwrap_or_else(|| unchanged_receipt(expected)),
+            )
         } else {
             let (commit, saved_receipt) = receipt(&publication)
                 .inspect_err(|_| self.note_receipt("write-record", &publication))?;
-            self.verify_record(e, &params, commit)
-                .map_err(|cause| partial(commit, cause))?;
+            if !self
+                .record_is(e, &params, commit)
+                .map_err(|cause| partial(commit, cause))?
+            {
+                self.note("verify-record", "record differs");
+                return Err(partial(commit, Error::Unverified));
+            }
             (commit, saved_receipt)
         };
         self.save_state(e, commit, &saved_receipt)
             .map_err(|cause| partial(commit, cause))
     }
 
-    /// Verify the authoritative record without requiring its not-yet-written state.
-    fn verify_record(&self, e: &Envelope, params: &Value, commit: &str) -> Result<(), Error> {
+    /// Whether the record at `commit` is the one written, without requiring its
+    /// not-yet-written state. An error is a check that could not be made.
+    fn record_is(&self, e: &Envelope, params: &Value, commit: &str) -> Result<bool, Error> {
         let records = self.post_snapshot("verify-record", recall::RECORDS, &e.project, commit)?;
         let matches: Vec<_> = self
             .pinned_rows("verify-record", &records, commit)?
             .iter()
             .filter(|r| r["project"] == e.project && r["kind"] == e.kind && r["slug"] == e.slug)
             .collect();
-        if matches.len() != 1
-            || !params
-                .as_object()
-                .ok_or(Error::Unverified)?
+        let written = params.as_object().ok_or(Error::Unverified)?;
+        Ok(matches.len() == 1
+            && written
                 .iter()
-                .all(|(key, value)| matches[0].get(key) == Some(value))
-        {
-            self.note("verify-record", "record differs");
-            return Err(Error::Unverified);
-        }
-        Ok(())
+                .all(|(key, value)| matches[0].get(key) == Some(value)))
+    }
+
+    /// The publication receipt this record's state already holds; it is kept.
+    fn stored_receipt(&self, e: &Envelope, commit: &str) -> Result<Option<String>, Error> {
+        let states = self.post_snapshot("verify-record", recall::STATES, &e.project, commit)?;
+        self.pinned_rows("verify-record", &states, commit)?
+            .iter()
+            .find(|s| s["project"] == e.project && s["kind"] == e.kind && s["slug"] == e.slug)
+            .map(|state| {
+                recall::stored_state(state)
+                    .map(|(receipt, _)| receipt)
+                    .map_err(|why| {
+                        self.note("verify-record", why);
+                        Error::Unverified
+                    })
+            })
+            .transpose()
     }
 
     /// Write the record's saved state at the commit it was verified at, and read it back.

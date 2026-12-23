@@ -80,8 +80,8 @@ the index. The project is the launch directory recorded in the directory's trans
 (home directory: `global`); a directory without transcripts stays `UnresolvedProject`
 until `--project-map <dir>=<slug>` (import) or `project-map.json` in the scan state names
 it. Same slug and hash is a duplicate; a changed file from the same host supersedes;
-different content from another host is `ConflictingSource`, retained-blocked until
-someone remembers the merged fact.
+another host's content is `ConflictingSource` until someone remembers the merged fact,
+or `AwaitingUnfinishedRecord` while its record lacks a saved state (looked at every scan).
 
 - Import: `og-memory import --root <projects dir> --actor claude-auto-memory@<host>
   --mode offline|dry-run|write --manifest <path>`; the manifest names every input.

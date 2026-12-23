@@ -5,7 +5,7 @@ D-4743 approves option (a) in [the contract](og-memory-contract.md), O1–O4; D-
 OG-MEM-IO-WIRING implemented this against mock/fixture transports; OG-MEM-SCHEMA-APPLY then applied the schema and lifted D-3895's freeze, so the live path writes these companions. No caller interpolates identifiers or literals.
 ## Remember/update publication
 Read the complete project snapshot of both companions, pinned as in O5. Validate all fields and decode canonical `relationsJson` as the ordered array
-of `{edge, target_slug}` pairs, preserving duplicates. Missing nullable V1 metadata is an error, not synthetic provenance. Validate kind against the four allowed kinds. Bind caller values, never interpolate identifiers or literals.
+of `{edge, target_slug}` pairs, preserving duplicates. Missing nullable V1 metadata is an error, not synthetic provenance, except on a row without saved state ("Unfinished writes" below). Validate kind against the four allowed kinds. Bind caller values, never interpolate identifiers or literals.
 Compare complete envelopes, including source, actor and relations: equality with verified saved state skips both writes. Changed envelopes use the same composite key; `insert` is the keyed upsert, with no separate update keyword.
 Dispatch this named GQ block through mutate, not query:
 ```gq
@@ -65,11 +65,15 @@ incomplete/unreconciled pairs rather than returning legacy projections as V1.
 A record without its `MemorySavedState` is an unfinished write (the state write
 got a 412 or its answer was lost). Recall and the outage copy do not show it and
 return every other fact. Every write still sees it with its owner and content:
-an import by another actor is `ConflictingSource`, and other content at its key
-first keeps it as history, as for a saved fact. An identical remember finishes
+an import by another actor is `AwaitingUnfinishedRecord`, looked at again on
+every scan without using a retry, and other content at its key first keeps it
+as history, as for a saved fact. A row without state that also lacks a nullable
+V1 column is unfinished too; it has no version any write accepts, so a write at
+its kind and slug is refused and the row is never replaced. An identical remember finishes
 it. If that insert answers `commit: null` and the record reads back unchanged,
 the state is written with the commit it was read at as `graph_commit_id`,
-`created_at` and `graph_manifest_version` 0 and `record_unchanged: true`.
+`created_at` and `graph_manifest_version` 0 and `record_unchanged: true`. A state
+that already holds a receipt for the unchanged record keeps it (a restore).
 A state without a record, a duplicate row or an unreadable saved record still
 fails the whole project read. One HTTP answer is bounded at 64 MiB, the bound of
 the outage copy.
@@ -90,7 +94,11 @@ two blocks above, then a third conditional `saveMemoryState` sets
 `superseded: true` on the copy with its own saved receipt, then the original
 identity is upserted. Changed kind: the earlier record keeps its identity and its
 state is flagged superseded. Every step reads back; an interrupted run repeats
-without duplicates. Recall returns current facts; `--history true` adds the
+without duplicates. Each of these writes carries the graph commit of the reading
+it was decided on, the owner check of an import included; after a write or a
+412 the decision starts again from a fresh reading, at most three times on 412,
+then `Conflict`. The state half of one publication is not replayed. Recall
+returns current facts; `--history true` adds the
 superseded ones. Code: `rust/og-memory/src/supersede.rs`.
 ## Claude auto-memory import and scan
 `og-memory import` and the scheduled `og-memory sync` map one memory file to one
@@ -102,6 +110,7 @@ of the bytes as 64 letters a-p (hex digits would be refused as a secret); actor
 `claude-auto-memory@<host>`. Project = the launch directory recorded in the
 directory's transcripts (`global` for the home directory). Same slug and hash is a
 duplicate; changed content from the same actor supersedes; from another actor it
-is retained-blocked `ConflictingSource`. The scan checkpoints a file only after a
+is retained-blocked `ConflictingSource`, or `AwaitingUnfinishedRecord` while
+that actor's record has no saved state. The scan checkpoints a file only after a
 verified or duplicate outcome and is off until `og-memory sync-enable`.
 Code: `rust/og-memory/src/{memory_file,claude_dir,import,sync}.rs`.

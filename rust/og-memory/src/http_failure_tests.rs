@@ -15,14 +15,23 @@ use std::{
     time::Duration,
 };
 
-/// A minimal companion graph; `answer` overrides one query's next reply, and
-/// `no_op` answers an identical insert with `commit: null`.
+#[path = "http_decision_tests.rs"]
+mod decisions;
+
+/// What another writer does to the graph between two requests of the client.
+type Change = Box<dyn FnOnce(&mut Graph) + Send>;
+
+/// A minimal companion graph. `answer` overrides one reply to a query, after
+/// `skip` of them; `other` runs before a query, after its count; `no_op`
+/// answers an identical insert with `commit: null`.
 #[derive(Default)]
 struct Graph {
     records: Vec<Value>,
     states: Vec<Value>,
     commit: u32,
     answer: Option<(&'static str, u16, &'static str)>,
+    skip: usize,
+    other: Option<(&'static str, usize, Change)>,
     no_op: bool,
 }
 
@@ -30,12 +39,35 @@ impl Graph {
     fn head(&self) -> String {
         format!("c{}", self.commit)
     }
+    /// Upsert one row by its key and publish it as the next commit.
+    fn put(&mut self, record: bool, row: Value) {
+        let table = if record {
+            &mut self.records
+        } else {
+            &mut self.states
+        };
+        table.retain(|r| (&r["slug"], &r["kind"]) != (&row["slug"], &row["kind"]));
+        table.push(row);
+        self.commit += 1;
+    }
     fn reply(&mut self, headers: &str, request: &Value) -> (u16, String) {
         let query = request["query"].as_str().unwrap();
         if let Some((name, status, body)) = self.answer {
             if query.contains(name) {
-                self.answer = None;
-                return (status, body.into());
+                if self.skip == 0 {
+                    self.answer = None;
+                    return (status, body.into());
+                }
+                self.skip -= 1;
+            }
+        }
+        if let Some((name, count, change)) = self.other.take() {
+            if !query.contains(name) {
+                self.other = Some((name, count, change));
+            } else if count > 0 {
+                self.other = Some((name, count - 1, change));
+            } else {
+                change(self);
             }
         }
         let head = self.head();
@@ -59,17 +91,12 @@ impl Graph {
             return (412, "{}".into());
         }
         let row = request["params"].clone();
-        let table = if query.contains("insert MemoryRecord") {
-            &mut self.records
-        } else {
-            &mut self.states
-        };
+        let record = query.contains("insert MemoryRecord");
+        let table = if record { &self.records } else { &self.states };
         if self.no_op && table.contains(&row) {
             return (200, json!({ "commit": null }).to_string());
         }
-        table.retain(|r| (&r["slug"], &r["kind"]) != (&row["slug"], &row["kind"]));
-        table.push(row);
-        self.commit += 1;
+        self.put(record, row);
         let commit = json!({"graph_commit_id": self.head(), "created_at": 1,
             "graph_manifest_version": 1});
         (200, json!({ "commit": commit }).to_string())
@@ -192,7 +219,7 @@ fn another_actor_never_replaces_an_unfinished_record() {
     };
     for body in ["Another rule.", "First rule."] {
         let entries = import_as(&mut memory, "scanner@b", &[file("a.md", body)]);
-        assert_eq!(reasons(&entries), [Some("ConflictingSource")]);
+        assert_eq!(reasons(&entries), [Some("AwaitingUnfinishedRecord")]);
     }
     let graph = graph.lock().unwrap();
     assert_eq!((&graph.records, graph.commit), (&records, commit));

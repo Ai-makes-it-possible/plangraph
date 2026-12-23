@@ -1,5 +1,6 @@
 //! Shared memory safety boundary. Publication uses the central transport.
 use crate::{validate, Capabilities, Envelope, Refusal, Validated};
+use std::convert::Infallible;
 #[path = "ledger.rs"]
 mod ledger;
 #[cfg(any(test, feature = "mock"))]
@@ -14,7 +15,9 @@ use ledger::{BLOCKED_LIMIT, INVALID_SCOPE};
 #[cfg(any(test, feature = "mock"))]
 pub use mock_transport::MockTransport;
 use readback::matching;
+pub(crate) use supersede::replaced;
 pub use supersede::revision_slug;
+use supersede::Kept;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Refused(Refusal),
@@ -134,21 +137,26 @@ impl<T: Transport> Memory<T> {
         self.local_copy = Some((directory, now));
     }
 
-    /// Read verified facts and use the central copy only on a central transport outage.
-    pub fn recall(&mut self, project: &str) -> Result<Recall<'_>, Error> {
+    /// One reading of `project`, with its age when it comes from the central copy.
+    pub(crate) fn reading(&mut self, project: &str) -> Result<(Snapshot, Option<u64>), Error> {
         if !crate::slug_ok(project) || project.starts_with("routing-") {
             return Err(Error::InvalidScope);
         }
         self.forget_failure();
-        let (snapshot, age) = match (self.transport.read(project), &self.local_copy) {
+        match (self.transport.read(project), &self.local_copy) {
             (Err(Error::Outage), Some((directory, now)))
                 if self.transport.supports_local_copy() =>
             {
                 let (copy, age) = crate::local_copy::load(directory, project, *now)?;
-                (copy, Some(age))
+                Ok((copy, Some(age)))
             }
-            (result, _) => (result?, None),
-        };
+            (result, _) => Ok((result?, None)),
+        }
+    }
+
+    /// Read verified facts and use the central copy only on a central transport outage.
+    pub fn recall(&mut self, project: &str) -> Result<Recall<'_>, Error> {
+        let (snapshot, age) = self.reading(project)?;
         let (unfinished, facts): (Vec<_>, Vec<_>) = snapshot
             .facts
             .into_iter()
@@ -176,8 +184,23 @@ impl<T: Transport> Memory<T> {
         e: &Envelope,
         caps: &Capabilities,
     ) -> Result<Receipt, Error> {
+        match self.remember_unless(project, e, caps, |_, _| None::<Infallible>)? {
+            Ok((receipt, _)) => Ok(receipt),
+            Err(never) => match never {},
+        }
+    }
+
+    /// `remember`, stopped by `held` on whichever reading a write would be decided
+    /// on. A written fact comes with whether an earlier one became history.
+    pub(crate) fn remember_unless<H>(
+        &mut self,
+        project: &str,
+        e: &Envelope,
+        caps: &Capabilities,
+        held: fn(&Snapshot, &Envelope) -> Option<H>,
+    ) -> Result<Result<(Receipt, bool), H>, Error> {
         self.forget_failure();
-        let result = self.save(project, e, caps);
+        let result = self.save(project, e, caps, held);
         if let Err(ref reason) = result {
             // Retain only sanitized reasons, never caller payloads or receipts.
             if self.blocked.len() == BLOCKED_LIMIT {
@@ -195,7 +218,13 @@ impl<T: Transport> Memory<T> {
         result
     }
 
-    fn save(&mut self, project: &str, e: &Envelope, caps: &Capabilities) -> Result<Receipt, Error> {
+    fn save<H>(
+        &mut self,
+        project: &str,
+        e: &Envelope,
+        caps: &Capabilities,
+        held: fn(&Snapshot, &Envelope) -> Option<H>,
+    ) -> Result<Result<(Receipt, bool), H>, Error> {
         if !crate::slug_ok(project) || project.starts_with("routing-") || e.project != project {
             return Err(Error::InvalidScope);
         }
@@ -204,54 +233,74 @@ impl<T: Transport> Memory<T> {
         }
         let validated = validate(e, caps).map_err(Error::Refused)?;
         self.transport.preflight_write(e)?;
-        self.publish(e, &validated, caps, true)
+        self.publish(&validated, caps, held)
     }
 
-    /// Conditional write with read-back. With `supersede`, a current fact with the
-    /// same project and slug but other content is archived first (supersede.rs).
-    fn publish(
+    /// Each write is decided on one reading and carries its graph commit; after a
+    /// write or a refused precondition the decision starts again from a fresh
+    /// reading. Other content at the same slug is kept as history first.
+    fn publish<H>(
         &mut self,
-        e: &Envelope,
         validated: &Validated,
         caps: &Capabilities,
-        supersede: bool,
-    ) -> Result<Receipt, Error> {
-        let mut archived = !supersede;
-        let mut attempts = 0;
-        while attempts < 3 {
+        held: fn(&Snapshot, &Envelope) -> Option<H>,
+    ) -> Result<Result<(Receipt, bool), H>, Error> {
+        let e = validated.envelope();
+        let (mut conflicts, mut superseded) = (0, false);
+        while conflicts < 3 {
             let before = self.transport.read(&e.project)?;
+            if let Some(why) = held(&before, e) {
+                return Ok(Err(why));
+            }
             // Enforce idempotence here, not in the transport: an equal fact (including
             // its edges) skips the entire commit, including after unknown outcomes.
             if let Some(r) = matching(&before, e) {
-                return Ok(r);
+                return Ok(Ok((r, superseded)));
             }
-            if !archived {
-                archived = true;
-                if let Some(current) = supersede::replaced(&before, e) {
-                    self.archive(&current, e, caps)?;
-                    continue; // re-read: the archive moved the graph commit
+            let current = replaced(&before, e);
+            if let Some(current) = &current {
+                match self.keep(&before, current, e, caps) {
+                    Ok(Kept::Done) => {}
+                    Ok(Kept::Record) => continue,
+                    Ok(Kept::Flag) => {
+                        superseded = true;
+                        continue;
+                    }
+                    Err(Error::Conflict) => {
+                        conflicts += 1;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
                 }
             }
-            attempts += 1;
-            self.forget_failure();
-            let receipt = match self.transport.commit(validated, &before.graph_commit) {
-                Ok(r) => Some(r),
-                Err(Error::Conflict) => continue, // next attempt MUST re-read
-                Err(Error::Unknown) => None,
-                Err(e) => return Err(e),
-            };
-            let after = self.transport.read(&e.project)?;
-            let Some(verified) = matching(&after, e) else {
-                self.read_back = Some("read-back: fact absent");
-                return Err(Error::Unverified);
-            };
-            if receipt.as_ref().is_some_and(|r| r != &verified) {
-                self.read_back = Some("read-back: other receipt");
-                return Err(Error::Unverified);
+            match self.write(validated, &before.graph_commit) {
+                Ok(r) => return Ok(Ok((r, superseded || current.is_some()))),
+                Err(Error::Conflict) => conflicts += 1,
+                Err(error) => return Err(error),
             }
-            return Ok(verified);
         }
         Err(Error::Conflict)
+    }
+
+    /// One record write on the reading at `commit`, proven by read-back.
+    fn write(&mut self, validated: &Validated, commit: &str) -> Result<Receipt, Error> {
+        let e = validated.envelope();
+        self.forget_failure();
+        let receipt = match self.transport.commit(validated, commit) {
+            Ok(r) => Some(r),
+            Err(Error::Unknown) => None,
+            Err(error) => return Err(error),
+        };
+        let after = self.transport.read(&e.project)?;
+        let Some(verified) = matching(&after, e) else {
+            self.read_back = Some("read-back: fact absent");
+            return Err(Error::Unverified);
+        };
+        if receipt.as_ref().is_some_and(|r| r != &verified) {
+            self.read_back = Some("read-back: other receipt");
+            return Err(Error::Unverified);
+        }
+        Ok(verified)
     }
 }
 

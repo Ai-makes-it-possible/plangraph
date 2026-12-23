@@ -108,6 +108,24 @@ fn concurrent_scan_is_refused_while_the_lock_is_held() {
     ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
 }
 #[test]
+fn waiting_for_another_writers_unfinished_record_uses_no_retry_budget() {
+    let f = fixture(true);
+    let mut m = Memory::new(MockTransport::default());
+    ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
+    fs::remove_file(f.cfg.state.join("checkpoint.json")).unwrap();
+    m.transport.facts[0].envelope.actor = "scanner@b".into();
+    let receipt = std::mem::take(&mut m.transport.facts[0].receipt.0);
+    for _ in 0..MAX_ATTEMPTS + 1 {
+        let waiting = ran(run(&mut m, &caps(), &f.cfg, clock()).unwrap());
+        let reason = waiting.projects[0].entries[0].reason.as_deref();
+        assert_eq!(reason, Some("AwaitingUnfinishedRecord"));
+        assert_eq!(waiting.exit_code(), 2);
+    }
+    m.transport.facts[0].receipt.0 = receipt;
+    run(&mut m, &caps(), &f.cfg, clock()).unwrap();
+    assert!(State::load(&f.cfg.state).unwrap().pending.is_empty());
+}
+#[test]
 fn outage_keeps_the_checkpoint_shows_lag_and_recovers() {
     let f = fixture(true);
     let mut m = Memory::new(MockTransport::default());

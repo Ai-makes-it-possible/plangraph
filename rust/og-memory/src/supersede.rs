@@ -16,8 +16,9 @@ const MAX_SLUG: usize = 39;
 const SUFFIX_LETTERS: usize = 8;
 
 /// The current fact `e` replaces: same project and slug, any kind, other content
-/// or provenance.
-pub(super) fn replaced(snapshot: &Snapshot, e: &Envelope) -> Option<Saved> {
+/// or provenance. An old row without the later columns (version 0) can only be
+/// replaced at its own kind, where keeping it refuses the write.
+pub(crate) fn replaced(snapshot: &Snapshot, e: &Envelope) -> Option<Saved> {
     snapshot
         .facts
         .iter()
@@ -26,6 +27,7 @@ pub(super) fn replaced(snapshot: &Snapshot, e: &Envelope) -> Option<Saved> {
                 && f.envelope.project == e.project
                 && f.envelope.slug == e.slug
                 && !same(&f.envelope, e)
+                && (f.envelope.version != 0 || f.envelope.kind == e.kind)
         })
         .cloned()
 }
@@ -49,59 +51,52 @@ fn find(snapshot: &Snapshot, e: &Envelope) -> Option<Saved> {
         .cloned()
 }
 
+/// What one step towards keeping a fact as history did.
+pub(super) enum Kept {
+    /// A record was written; the flag is still to come.
+    Record,
+    /// The fact or its revision copy was flagged.
+    Flag,
+    /// The revision copy was flagged before; the new fact may be written.
+    Done,
+}
+
 impl<T: Transport> Memory<T> {
-    /// Keep `current` as history before `next` replaces it.
-    pub(super) fn archive(
+    /// At most one write towards keeping `current` as history before `next`
+    /// replaces it, decided on `before` and conditional on its commit.
+    pub(super) fn keep(
         &mut self,
+        before: &Snapshot,
         current: &Saved,
         next: &Envelope,
         caps: &Capabilities,
-    ) -> Result<(), Error> {
-        let target = if current.envelope.kind == next.kind {
-            let mut revision = current.envelope.clone();
-            revision.slug = revision_slug(&current.envelope);
-            let validated = validate(&revision, caps).map_err(Error::Refused)?;
-            let snapshot = self.transport.read(&revision.project)?;
-            if find(&snapshot, &revision).is_some_and(|f| f.superseded) {
-                return Ok(()); // archived by an earlier, interrupted run
-            }
-            self.publish(&revision, &validated, caps, false)?;
-            revision
-        } else {
-            // The flag is a state write with the fact's receipt: finish the record first.
-            if current.unfinished() {
-                let validated = validate(&current.envelope, caps).map_err(Error::Refused)?;
-                self.publish(&current.envelope, &validated, caps, false)?;
-            }
-            current.envelope.clone()
-        };
-        for _ in 0..3 {
-            let snapshot = self.transport.read(&target.project)?;
-            let Some(fact) = find(&snapshot, &target) else {
-                self.read_back = Some("archive: fact absent");
-                return Err(Error::Unverified);
-            };
-            if fact.superseded {
-                return Ok(());
-            }
-            match self
-                .transport
-                .mark_superseded(&fact, &snapshot.graph_commit)
-            {
-                Ok(()) | Err(Error::Unknown) => {}
-                Err(Error::Conflict) => continue, // re-read before the next attempt
-                Err(e) => return Err(e),
-            }
-            let after = self.transport.read(&target.project)?;
-            return match find(&after, &target) {
-                Some(f) if f.superseded => Ok(()),
-                _ => {
-                    self.read_back = Some("archive: not flagged");
-                    Err(Error::Unverified)
-                }
-            };
+    ) -> Result<Kept, Error> {
+        let mut target = current.envelope.clone();
+        if target.kind == next.kind {
+            target.slug = revision_slug(&current.envelope);
         }
-        Err(Error::Conflict)
+        // The flag is a state write with the fact's receipt: the record comes first.
+        let Some(fact) = find(before, &target).filter(|f| !f.unfinished()) else {
+            let validated = validate(&target, caps).map_err(Error::Refused)?;
+            self.write(&validated, &before.graph_commit)?;
+            return Ok(Kept::Record);
+        };
+        if fact.superseded {
+            return Ok(Kept::Done);
+        }
+        self.forget_failure();
+        match self.transport.mark_superseded(&fact, &before.graph_commit) {
+            Ok(()) | Err(Error::Unknown) => {}
+            Err(error) => return Err(error),
+        }
+        let after = self.transport.read(&target.project)?;
+        match find(&after, &target) {
+            Some(f) if f.superseded => Ok(Kept::Flag),
+            _ => {
+                self.read_back = Some("archive: not flagged");
+                Err(Error::Unverified)
+            }
+        }
     }
 }
 

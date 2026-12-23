@@ -127,6 +127,8 @@ impl State {
             return;
         }
         let attempts = match self.blocked.get(&key) {
+            // Waiting for another writer uses up no retry.
+            _ if entry.reason.as_deref() == Some(crate::import::WAITING) => 0,
             Some(b) if b.hash == hash && b.current_policy() => b.attempts.saturating_add(1),
             _ => 1,
         };

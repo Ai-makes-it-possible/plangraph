@@ -2,7 +2,7 @@
 //! writer (`Memory::remember`). Every input ends verified, duplicate or
 //! retained-blocked with a reason; originals are only read, never changed.
 use crate::{
-    io::{Memory, Transport},
+    io::{replaced, Memory, Snapshot, Transport},
     memory_file, validate, Capabilities, Envelope, Refusal, Source,
 };
 use serde::Serialize;
@@ -80,7 +80,9 @@ impl Entry {
 pub const CONFLICT: &str = "ConflictingSource";
 pub const BATCH_DUPLICATE: &str = "DuplicateSlugInBatch";
 pub const UNRESOLVED: &str = "UnresolvedProject";
-const CONTENT_REASONS: [&str; 3] = [CONFLICT, BATCH_DUPLICATE, UNRESOLVED];
+/// Another actor's record at this slug lacks its state: looked at again next scan.
+pub const WAITING: &str = "AwaitingUnfinishedRecord";
+const CONTENT_REASONS: [&str; 4] = [CONFLICT, BATCH_DUPLICATE, UNRESOLVED, WAITING];
 const FILE_REASONS: [&str; 6] = [
     "TooLarge",
     "NotUtf8",
@@ -185,10 +187,47 @@ pub fn offline(candidates: Vec<Candidate>) -> Vec<Entry> {
         .collect()
 }
 
+/// Why an import leaves the graph as one reading shows it.
+enum Held {
+    Duplicate,
+    Conflicting,
+    Waiting,
+}
+
+/// Same slug and hash is a duplicate. Another actor's fact at the slug is never
+/// replaced: a saved one needs review, an unfinished one is its writer's to finish.
+fn held(snapshot: &Snapshot, e: &Envelope) -> Option<Held> {
+    let at_slug = || {
+        snapshot.facts.iter().filter(|f| {
+            !f.superseded && f.envelope.project == e.project && f.envelope.slug == e.slug
+        })
+    };
+    if let Some(f) = at_slug().find(|f| !f.unfinished()) {
+        if f.envelope.source.hash == e.source.hash && f.envelope.kind == e.kind {
+            return Some(Held::Duplicate);
+        }
+        if f.envelope.actor != e.actor {
+            return Some(Held::Conflicting);
+        }
+    }
+    // A row without an actor has no writer to wait for.
+    at_slug()
+        .any(|f| f.unfinished() && !f.envelope.actor.is_empty() && f.envelope.actor != e.actor)
+        .then_some(Held::Waiting)
+}
+
+fn left(file: &str, e: &Envelope, held: Held) -> Entry {
+    let blocked = |reason| Entry::of(file, e, Status::Blocked).with_reason(reason);
+    match held {
+        Held::Duplicate => Entry::of(file, e, Status::Duplicate),
+        Held::Conflicting => blocked(CONFLICT),
+        Held::Waiting => blocked(WAITING),
+    }
+}
+
 /// Classify against the current facts and, unless `dry_run`, write through
-/// `Memory::remember`. Same slug and hash is a duplicate (no write). A changed
-/// fact from the same actor supersedes the current one; from another actor it is
-/// a conflict that needs review and stays retained-blocked.
+/// `Memory::remember_unless`, which repeats the classification on the reading it
+/// writes from. A changed fact from the same actor supersedes the current one.
 pub fn apply<T: Transport>(
     m: &mut Memory<T>,
     caps: &Capabilities,
@@ -196,7 +235,7 @@ pub fn apply<T: Transport>(
     candidates: Vec<Candidate>,
     dry_run: bool,
 ) -> Vec<Entry> {
-    let current = m.recall(plan.project).map(|r| (r.saved, r.unfinished));
+    let current = m.reading(plan.project).map(|(snapshot, _)| snapshot);
     let current = current.map_err(|error| m.reason(&error));
     candidates
         .into_iter()
@@ -205,42 +244,28 @@ pub fn apply<T: Transport>(
                 Candidate::Done(entry) => return entry,
                 Candidate::Ready { file, envelope } => (file, envelope),
             };
-            let (saved, unfinished) = match &current {
-                Ok((saved, unfinished)) => (saved, unfinished),
+            let snapshot = match &current {
+                Ok(snapshot) => snapshot,
                 Err(reason) => {
                     return Entry::of(&file, &e, Status::Blocked).with_reason(reason.clone())
                 }
             };
-            let existing = saved.iter().find(|f| f.slug == e.slug);
-            match existing {
-                Some(f) if f.source.hash == e.source.hash && f.kind == e.kind => {
-                    return Entry::of(&file, &e, Status::Duplicate)
-                }
-                Some(f) if f.actor != e.actor => {
-                    return Entry::of(&file, &e, Status::Blocked).with_reason(CONFLICT)
-                }
-                _ => {}
+            if let Some(why) = held(snapshot, &e) {
+                return left(&file, &e, why);
             }
-            // Not saved yet, but still its owner's: another actor never replaces it.
-            if unfinished
-                .iter()
-                .any(|f| f.slug == e.slug && f.actor != e.actor)
-            {
-                return Entry::of(&file, &e, Status::Blocked).with_reason(CONFLICT);
-            }
-            let supersedes = existing.is_some();
             if dry_run {
                 return Entry {
-                    supersedes,
+                    supersedes: replaced(snapshot, &e).is_some(),
                     ..Entry::of(&file, &e, Status::WouldWrite)
                 };
             }
-            match m.remember(plan.project, &e, caps) {
-                Ok(receipt) => Entry {
+            match m.remember_unless(plan.project, &e, caps, held) {
+                Ok(Ok((receipt, supersedes))) => Entry {
                     receipt: Some(receipt.0),
                     supersedes,
                     ..Entry::of(&file, &e, Status::Verified)
                 },
+                Ok(Err(why)) => left(&file, &e, why),
                 Err(err) => Entry::of(&file, &e, Status::Blocked).with_reason(m.reason(&err)),
             }
         })

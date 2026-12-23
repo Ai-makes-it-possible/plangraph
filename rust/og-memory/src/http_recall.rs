@@ -30,7 +30,7 @@ pub(super) const RECORDS: &str = "query memoryRecallRecords($project: String) {
            $n.sourcePath as sourcePath, $n.sourceHash as sourceHash, $n.actor as actor,
            $n.relationsJson as relationsJson }
 }";
-const STATES: &str = "query memoryRecallStates($project: String) {
+pub(super) const STATES: &str = "query memoryRecallStates($project: String) {
   match { $n: MemorySavedState { project: $project } }
   return { $n.project as project, $n.kind as kind, $n.slug as slug,
            $n.receiptJson as receiptJson, $n.superseded as superseded }
@@ -153,7 +153,7 @@ impl Http {
 }
 
 /// The receipt text and superseded flag of one state row.
-fn stored_state(state: &Value) -> Result<(String, bool), String> {
+pub(super) fn stored_state(state: &Value) -> Result<(String, bool), String> {
     let receipt = text(state, "receiptJson")?;
     let parsed: Value = serde_json::from_str(receipt).map_err(|_| "invalid receipt")?;
     if text(&parsed, "graph_commit_id")?.is_empty()
@@ -164,6 +164,42 @@ fn stored_state(state: &Value) -> Result<(String, bool), String> {
     }
     let superseded = state["superseded"].as_bool().ok_or("missing superseded")?;
     Ok((receipt.into(), superseded))
+}
+
+/// The V1 columns that a graph may hold rows without.
+fn lacks_later_columns(row: &Value) -> bool {
+    let texts = [
+        "sourceType",
+        "sourcePath",
+        "sourceHash",
+        "actor",
+        "relationsJson",
+    ];
+    !row["version"].is_u64() || texts.iter().any(|field| !row[*field].is_string())
+}
+
+/// Such a row without a state is unfinished under version 0, which no write
+/// accepts: it stays in sight and is never replaced.
+fn old_row(row: &Value, identity: (&str, &str, &str)) -> Result<Saved, String> {
+    let or_empty = |field: &str| row[field].as_str().unwrap_or_default().to_owned();
+    Ok(Saved {
+        envelope: Envelope {
+            version: 0,
+            project: identity.0.into(),
+            kind: identity.1.into(),
+            slug: identity.2.into(),
+            content: text(row, "content")?.into(),
+            source: Source {
+                r#type: or_empty("sourceType"),
+                path: or_empty("sourcePath"),
+                hash: or_empty("sourceHash"),
+            },
+            actor: or_empty("actor"),
+            relations: vec![],
+        },
+        receipt: Receipt(String::new()),
+        superseded: false,
+    })
 }
 
 /// Reconstruct verified envelopes shared by the HTTP reader and the local copy.
@@ -192,6 +228,10 @@ pub(crate) fn decode(
             return Err("duplicate record".into());
         }
         let state = by_identity.remove(&identity);
+        if state.is_none() && lacks_later_columns(row) {
+            facts.push(old_row(row, identity)?);
+            continue;
+        }
         let relations_text = text(row, "relationsJson")?;
         let envelope = Envelope {
             version: row["version"]
