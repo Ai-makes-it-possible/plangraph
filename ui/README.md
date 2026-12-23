@@ -74,9 +74,12 @@ the file has them. A `pr:` or `doc:` reference becomes a link only when `plan.js
 repository in `repositories` (`{"<name>": "<owner>/<repository>"}`; without a name in the reference,
 the name is the project's); otherwise it stays text.
 
-Each tab keeps only what is not confirmed yet: per item the chosen options, the text and, once
-"Save answer" was pressed, the whole request, which is sent again unchanged after a reload. Without
-a way to save, "Copy answer" takes it along.
+Each tab keeps only what is not confirmed yet: per login and item the chosen options, the text and,
+once "Save answer" was pressed, the whole request, which is sent again unchanged after a reload.
+While the service of a known owner does not answer, "Copy answer" takes it along.
+
+`src/data/viewer.ts` alone knows who is logged in. Everything read, typed, sent or retried belongs
+to the number of one viewer, and a change of login or right to write, or a 401 or 403, ends it.
 
 Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`, `#/questions`,
 `#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`. The

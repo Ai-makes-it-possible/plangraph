@@ -77,12 +77,25 @@ export class Stub {
   down: number | null = null
   /** A status that reading the state gets instead. */
   unread: number | null = null
+  /** 401 or 403: every write gets it, and nothing of it is stored. */
+  shut: number | null = null
+  private others = new Map<string, Pick<Stub, "answers" | "order"> & { previous: string[] | null }>()
   private seq = 100
   private previous: string[] | null = null
   private rows = new Map<string, { text: string; reply: Sent }>()
 
   async attach(page: Page) {
     await page.route("**/next/api/**", (route) => this.handle(route))
+  }
+
+  /** Another login, with data of its own, takes over or comes back. */
+  become(login: string) {
+    this.others.set(this.login, { answers: this.answers, order: this.order, previous: this.previous })
+    const data = this.others.get(login) ?? { answers: {}, order: { order: START_ORDER, login: null, at: null, seq: 0 }, previous: null }
+    this.login = login
+    this.answers = data.answers
+    this.order = data.order
+    this.previous = data.previous
   }
 
   /** Writes of another browser of the owner. */
@@ -123,6 +136,7 @@ export class Stub {
       this.wrong.push(`${path} ${type} ${text}`)
       return reply(say("bad_request"))
     }
+    if (this.shut !== null) return reply([this.shut, REPLIES.not_allowed!.body])
     // The service admits a request by the login it arrives with, however long the reply takes.
     const admitted = this.canWrite ? this.login : null
     await this.gate

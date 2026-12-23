@@ -76,22 +76,6 @@ describe("reading the state", () => {
   })
 })
 
-describe("another login, or the end of the right to write", () => {
-  const nothing = { answers: {}, order: { order: [], login: null, at: null, seq: 0 }, can_undo: false }
-
-  test("nothing read before is held", () => {
-    const held = readState(wire)
-    for (const next of [
-      { ...nothing, can_write: false, login: "visitor" },
-      { ...nothing, can_write: false, login: "alex" },
-      { ...nothing, can_write: true, login: "sam" },
-    ]) {
-      const read = readState(next)
-      expect(merge(held, read)).toBe(read)
-    }
-  })
-})
-
 describe("the replies of the service", () => {
   // A test of the service compares this file with what it sends.
   const table = JSON.parse(

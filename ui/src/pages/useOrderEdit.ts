@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { strings } from "@/data/check"
-import { noteOrder, saveOrder, undoOrder, type InEffect, type Order, type OrderRequest } from "@/data/owner"
+import { noteOrder, type InEffect, type Order, type OrderRequest } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
 
 export type OrderStatus =
@@ -28,100 +28,95 @@ function orderOf(held: InEffect | undefined): Order | null {
   return { order: strings(held.value), login: held.login, at: held.at, seq: held.seq }
 }
 
+/** What one viewer is doing with the order. */
+interface Work {
+  n: number
+  draft: Draft | null
+  status: OrderStatus | null
+  busy: boolean
+}
+const idle = (n: number): Work => ({ n, draft: null, status: null, busy: false })
+
 /** The edit mode of the project order, its save and the undo of the saved one. */
 export function useOrderEdit(owner: Owner) {
-  const [draft, setDraft] = useState<Draft | null>(null)
-  const [status, setStatus] = useState<OrderStatus | null>(null)
-  const [busy, setBusy] = useState(false)
-  const { hold, read, note, viewer, pendingUndo, setPendingUndo } = owner
-  // The viewer whose draft and words these are; they are hidden from any other.
-  const [by, setBy] = useState<string | null>(null)
-  const mine = by === viewer
-  const editing = mine && draft !== null
+  const { hold, read, pendingUndo } = owner
+  const { n } = owner.viewer
+  const [work, setWork] = useState(() => idle(n))
+  // The edit of a viewer who ended is closed, and what its requests still bring goes nowhere.
+  const { draft, status, busy } = work.n === n ? work : idle(n)
+  const editing = draft !== null
 
   useEffect(() => {
     hold(editing)
     return () => hold(false)
   }, [editing, hold])
 
-  const leave = () => {
-    setDraft(null)
-    setStatus(null)
-  }
+  /** Changes the work of viewer `of`, and of no later one. */
+  const update = (of: number, change: Partial<Work>) => setWork((old) => (old.n === of ? { ...old, ...change } : old))
 
   const save = async (from: Draft) => {
+    const service = owner.service()
     const request = from.request ?? { request_id: crypto.randomUUID(), order: from.order, replaces: from.base }
     const sent: Draft = { ...from, request, unsure: true }
-    setDraft(sent)
-    setStatus({ kind: "saving" })
-    setBusy(true)
-    const outcome = await saveOrder(request, { unsure: from.unsure, onUnknown: () => setStatus({ kind: "unconfirmed" }) })
+    update(n, { draft: sent, status: { kind: "saving" }, busy: true })
+    const outcome = await service.order(request, { unsure: from.unsure, onUnknown: () => update(n, { status: { kind: "unconfirmed" } }) })
     if (outcome.kind === "saved") {
       const { login, at, seq } = outcome
-      note(viewer, (state) => noteOrder(state, { order: request.order, login, at, seq }))
-      leave()
+      service.note((state) => noteOrder(state, { order: request.order, login, at, seq }))
+      update(n, idle(n))
       void read()
     } else if (outcome.kind === "conflict") {
       const newer = orderOf(outcome.inEffect)
       if (newer && newer.seq !== request.replaces) {
-        note(viewer, (state) => noteOrder(state, newer))
-        setDraft({ ...sent, unsure: false })
-        setStatus({ kind: "conflict", order: newer })
+        service.note((state) => noteOrder(state, newer))
+        update(n, { draft: { ...sent, unsure: false }, status: { kind: "conflict", order: newer }, busy: false })
       } else {
-        setDraft({ ...from, base: outcome.inEffect?.seq ?? from.base, request: null, unsure: false })
-        setStatus({ kind: "refused", reason: outcome.reason })
+        const draft = { ...from, base: outcome.inEffect?.seq ?? from.base, request: null, unsure: false }
+        update(n, { draft, status: { kind: "refused", reason: outcome.reason }, busy: false })
       }
     } else if (outcome.kind === "refused") {
-      setDraft({ ...sent, unsure: false })
-      setStatus({ kind: "refused", reason: outcome.reason })
+      update(n, { draft: { ...sent, unsure: false }, status: { kind: "refused", reason: outcome.reason }, busy: false })
     } else {
-      setStatus({ kind: "unconfirmed" })
+      update(n, { status: { kind: "unconfirmed" }, busy: false })
     }
-    setBusy(false)
   }
 
   const undo = async () => {
+    const service = owner.service()
     const request = pendingUndo ?? { request_id: crypto.randomUUID(), replaces: owner.state!.order.seq }
-    setBy(viewer)
-    setPendingUndo(request)
-    setStatus({ kind: "saving" })
-    setBusy(true)
-    const outcome = await undoOrder(request, { unsure: pendingUndo !== null, onUnknown: () => setStatus({ kind: "unconfirmed" }) })
-    if (outcome.kind !== "unknown") setPendingUndo(null)
+    service.keepUndo(request)
+    setWork({ n, draft: null, status: { kind: "saving" }, busy: true })
+    const outcome = await service.undo(request, { unsure: pendingUndo !== null, onUnknown: () => update(n, { status: { kind: "unconfirmed" } }) })
+    if (outcome.kind !== "unknown") service.dropUndo(request)
     if (outcome.kind === "saved") {
       // The former order is what the service reads back, not something the page remembers.
-      setStatus((await read()) ? null : { kind: "undoneUnread" })
+      update(n, { status: (await read()) ? null : { kind: "undoneUnread" }, busy: false })
     } else if (outcome.kind === "conflict") {
       const newer = orderOf(outcome.inEffect)
-      if (newer) note(viewer, (state) => noteOrder(state, newer))
-      setStatus({ kind: "notUndone" })
+      if (newer) service.note((state) => noteOrder(state, newer))
+      update(n, { status: { kind: "notUndone" }, busy: false })
     } else {
-      setStatus(outcome.kind === "refused" ? { kind: "refused", reason: outcome.reason } : { kind: "unconfirmed" })
+      update(n, { status: outcome.kind === "refused" ? { kind: "refused", reason: outcome.reason } : { kind: "unconfirmed" }, busy: false })
     }
-    setBusy(false)
   }
 
   return {
-    draft: mine ? draft : null,
-    status: mine ? status : null,
+    draft,
+    status,
     busy,
-    start: (order: string[]) => {
-      setBy(viewer)
-      setStatus(null)
-      setDraft({ order, base: owner.state!.order.seq, request: null, unsure: false })
-    },
+    start: (order: string[]) => setWork({ ...idle(n), draft: { order, base: owner.state!.order.seq, request: null, unsure: false } }),
     cancel: () => {
-      leave()
+      setWork(idle(n))
       void read()
     },
-    keepNewer: leave,
+    keepNewer: () => setWork(idle(n)),
     change: useCallback((move: (order: string[]) => string[]) => {
-      setDraft((old) => {
-        if (!old) return old
-        const order = move(old.order)
-        return order === old.order ? old : { ...old, order, request: null, unsure: false }
+      setWork((old) => {
+        if (!old.draft) return old
+        const order = move(old.draft.order)
+        const draft = order === old.draft.order ? old.draft : { ...old.draft, order, request: null, unsure: false }
+        return { ...old, draft, status: null }
       })
-      setStatus(null)
     }, []),
     save: () => save(draft!),
     saveAnyway: () => status?.kind === "conflict" && save({ order: draft!.order, base: status.order.seq, request: null, unsure: false }),
