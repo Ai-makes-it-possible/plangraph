@@ -22,6 +22,33 @@ pub(crate) const NATIVE_REFRESH_READY: &str = "keeper: native merge refresh inst
 
 type Release = (String, BTreeSet<String>, BTreeSet<String>);
 
+/// Keeper's full commit ID: 40 or 64 lowercase hex digits.
+pub(crate) fn is_commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The newest commit that the evidence of the item's epoch records, read as Keeper verifies it.
+pub(crate) fn evidence_head<'a>(evidence: &'a Value, epoch: &Value) -> Option<&'a str> {
+    evidence
+        .as_array()?
+        .iter()
+        .rev()
+        .filter(|row| &row["epoch"] == epoch)
+        .find_map(|row| {
+            let reference = &row["ref"];
+            let commit = reference["commit"].as_str();
+            match row["kind"].as_str()? {
+                "commit" => reference["sha"].as_str().or(commit),
+                "commit+ci" => commit,
+                _ => None,
+            }
+            .filter(|sha| is_commit_id(sha))
+        })
+}
+
 #[derive(Deserialize)]
 struct HostScope {
     named: BTreeSet<String>,

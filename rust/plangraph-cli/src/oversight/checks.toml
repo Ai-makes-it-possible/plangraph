@@ -410,3 +410,13 @@ period = 300
 hosts = ["all"]
 dedup = "run.priority:<host>:<subject>"
 to = ["overseer"]
+
+[[check]]
+id = "item.review"
+signal = "an item in review for 30 minutes without a review run for its head; it starts one review per head and returns the item to open"
+algorithm = "threshold"
+period = 600
+hosts = ["keeper"]
+dedup = "item.review:<host>:<subject>"
+to = ["attended-impl"]
+clear_after = 1
