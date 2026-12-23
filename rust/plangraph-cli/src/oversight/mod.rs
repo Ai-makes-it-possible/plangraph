@@ -1,6 +1,6 @@
 //! File-backed findings and timed host checks.
 
-mod checks;
+pub(crate) mod checks;
 mod clock;
 mod collect;
 mod config;
@@ -40,11 +40,9 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) use checks::ready::observe as landing_waiting;
 pub(crate) use checks::ready::release_gate;
 pub use release::host_profile_observation;
-#[cfg(target_os = "linux")]
-pub(crate) use release::process_reader_observation;
 pub(crate) use release::{release_failure, release_recovered, release_reprobe, ReprobeObservation};
 
-const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check";
+const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check";
 
 /// Runs the oversight command with the CLI's effective environment.
 pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 {
@@ -148,7 +146,7 @@ fn command(
             let role = options(
                 args,
                 &["--role", "--hosts"],
-                &["--json", "--open", "--actionable"],
+                &["--json", "--open", "--actionable", "--coverage"],
             )?;
             let target = role.get("--role").copied().unwrap_or("overseer");
             // Who answers: a caller on another host takes no reply that names a different one.
@@ -161,20 +159,45 @@ fn command(
                     // The canonical id: `self` may be an alias that no runner line can carry.
                     Some(registry.self_host().id.clone())
                 });
-            println!("{}", runner_line(&store, clock, host, named.as_deref()));
+            let line = runner_line(&store, clock, host, named.as_deref());
+            let all_hosts = role.get("--hosts") == Some(&"all");
+            let show_coverage = all_hosts && !role.contains_key("--json") && target == "overseer";
+            let export_coverage = role.contains_key("--coverage");
+            if export_coverage && (all_hosts || !role.contains_key("--json")) {
+                return Err(USAGE.into());
+            }
+            let local_coverage = (show_coverage || export_coverage)
+                .then(|| runner::feeder_comparison(&store))
+                .flatten()
+                .filter(|_| line.starts_with("RUNNER OK"));
+            println!("{line}");
             let remote = match role.get("--hosts").copied() {
                 Some("all") => collect::collect(
                     &store,
                     target,
                     clock.now(),
                     &collect::targets(&config_dir)?,
-                    collect::remote,
+                    if show_coverage {
+                        collect::remote_with_coverage
+                    } else {
+                        collect::remote
+                    },
                 )?,
                 None => Vec::new(),
                 _ => return Err(USAGE.into()),
             };
             for report in &remote {
                 println!("{}", report.line);
+            }
+            if show_coverage {
+                for line in collect::feeder_coverage(
+                    &config_dir,
+                    &remote,
+                    local_coverage.as_ref(),
+                    clock.now(),
+                ) {
+                    println!("{line}");
+                }
             }
             let inbox = store.read()?;
             let rows = inbox
@@ -194,6 +217,9 @@ fn command(
                     "{}",
                     serde_json::to_string(&rows).map_err(|e| e.to_string())?
                 );
+                if let Some(evidence) = local_coverage.filter(|_| export_coverage) {
+                    println!("FEEDER-SHADOW {evidence}");
+                }
             } else {
                 for row in rows {
                     println!("{}", inbox_line(row, clock.now()));

@@ -2,6 +2,8 @@
 
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+#[path = "hand_run/priority.rs"]
+mod priority;
 mod spawn_attempt_delivery;
 #[path = "../../test_support/python.rs"]
 mod test_python;

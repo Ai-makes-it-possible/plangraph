@@ -278,7 +278,7 @@ impl Probe for Held {
         path: &Path,
         expected: Option<(u64, u64)>,
         offset: u64,
-    ) -> Result<Option<FileRead>, String> {
+    ) -> std::io::Result<Option<FileRead>> {
         self.inner.file_chunk(path, expected, offset)
     }
     fn stat(&self, path: &Path) -> Result<Option<Metadata>, String> {

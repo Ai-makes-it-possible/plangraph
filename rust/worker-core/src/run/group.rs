@@ -22,6 +22,8 @@ impl Default for Confinement {
 }
 #[derive(Debug, Default)]
 pub struct RunLimits {
+    /// The priority the group starts in.
+    pub class: crate::priority::Class,
     pub memory_max: Option<String>,
     pub tasks_max: Option<u32>,
     pub windows_holder_max_s: Option<u64>,

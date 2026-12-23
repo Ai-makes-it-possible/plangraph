@@ -1,0 +1,71 @@
+//! Read what goes into a release, refusing links and anything that is no regular file.
+
+use super::web_release::Files;
+use std::{
+    fs,
+    io::{self, Read},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+};
+
+/// A refusal names the source and never its path, so that one fault keeps one message.
+fn refused(label: &str) -> io::Error {
+    io::Error::other(format!("{label}: source is a link or no regular file"))
+}
+
+/// The bytes of a regular file, or `None` when there is none.
+pub(super) fn file(path: &Path, label: &str) -> io::Result<Option<Vec<u8>>> {
+    let opened = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path);
+    let mut file = match opened {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) if fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_file()) => {
+            return Err(refused(label))
+        }
+        Err(error) => return Err(error),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(refused(label));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+/// Add the files of a folder under `prefix`, except the named top entries. A folder that is
+/// not there adds nothing.
+pub(super) fn tree(
+    root: &Path,
+    prefix: &str,
+    skipped: &[&str],
+    label: &str,
+    files: &mut Files,
+) -> io::Result<()> {
+    match fs::symlink_metadata(root) {
+        Ok(metadata) if metadata.is_dir() => (),
+        Ok(_) => return Err(refused(label)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| refused(label))?;
+        if skipped.contains(&name.as_str()) {
+            continue;
+        }
+        let key = format!("{prefix}{name}");
+        if entry.file_type()?.is_dir() {
+            tree(&entry.path(), &format!("{key}/"), &[], label, files)?;
+        } else {
+            let bytes = file(&entry.path(), label)?.ok_or_else(|| refused(label))?;
+            files.insert(key, bytes);
+        }
+    }
+    Ok(())
+}

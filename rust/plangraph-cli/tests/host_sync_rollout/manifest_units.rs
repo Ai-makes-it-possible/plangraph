@@ -274,32 +274,6 @@ fn non_enableable_manifest_timer_has_consistent_install_and_readback() {
     }
 }
 
-/// The promotion path can inspect an old receipt without user-unit verification.
-#[cfg(target_os = "linux")]
-#[test]
-fn process_reader_promotion_reads_legacy_receipt_with_unit_drift() {
-    let fixture = with_units();
-    assert!(fixture.run().status.success());
-    let path = fixture
-        .home
-        .join(".local/state/plangraph/release-built-tree.json");
-    let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    old.as_object_mut().unwrap().remove("units");
-    fs::write(path, old.to_string()).unwrap();
-    fs::remove_file(fixture.home.join(".config/systemd/user/pg-feeder.timer")).unwrap();
-    let output = fixture.command(&[
-        "host-sync",
-        "--promote-process-reader",
-        fixture.repo.to_str().unwrap(),
-    ]);
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("receipt must include the process reader and disk hygiene"),
-        "{output:?}"
-    );
-}
-
 /// The dry run shows the pinned manifest activation even before the checkout advances.
 #[test]
 fn preview_names_manifest_activation_and_hold_without_mutation() {

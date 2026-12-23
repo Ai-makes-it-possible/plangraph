@@ -1,11 +1,11 @@
 //! Unprivileged process evidence exercises the normal per-tree removal boundary.
-use super::{resolve_hygiene, scan_single_user_processes};
+use super::{hygiene_cleanup_references_from, scan_hygiene_processes};
 use crate::disk_hygiene::{
     reclaim_with_final_protection, Budget, Candidate, Device, HygieneReport, ReclaimChecks,
     Thresholds,
 };
 use std::{
-    fs, io,
+    fs,
     os::unix::fs::{symlink, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -87,13 +87,7 @@ fn single_user_inventory_reclaims_idle_sibling() {
     disk.cleanup_floor_bytes = 10;
     report.devices.insert(device, disk);
     let start = Instant::now();
-    let inventory = |deadline| {
-        resolve_hygiene(
-            Err(io::ErrorKind::PermissionDenied.into()),
-            || Err(io::Error::other("reader unsupported")),
-            || scan_single_user_processes(&proc, deadline, uid),
-        )
-    };
+    let inventory = |deadline| scan_hygiene_processes(&proc, deadline);
     let protection = |_: &Candidate, _: Instant| Ok(None);
     let checks = ReclaimChecks {
         inventory: &inventory,
@@ -101,12 +95,7 @@ fn single_user_inventory_reclaims_idle_sibling() {
         space: &|_| Ok(1),
     };
     let rows = inventory(start + Duration::from_secs(3)).unwrap();
-    assert!(rows.degraded.is_none());
-    assert!(rows
-        .reader_notice
-        .as_deref()
-        .unwrap()
-        .contains("reader unsupported"));
+    assert!(rows.unreadable_processes.contains_key("2") || uid == 0);
     let usable = reclaim_with_final_protection(
         &mut report,
         candidates.into(),
@@ -129,9 +118,9 @@ fn single_user_inventory_reclaims_idle_sibling() {
     }
 }
 
-/// Missing evidence from a live own-UID task remains a refusal.
+/// Missing evidence from a live own-UID task appears in the observable receipt.
 #[test]
-fn single_user_inventory_keeps_denied_own_processes_fail_closed() {
+fn observable_inventory_counts_denied_own_processes() {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     if uid == 0 {
@@ -140,15 +129,17 @@ fn single_user_inventory_keeps_denied_own_processes_fail_closed() {
     let temp = tempfile::tempdir().unwrap();
     let task = fixture_process(temp.path(), "1", uid, temp.path());
     fs::set_permissions(task.join("fd"), fs::Permissions::from_mode(0o000)).unwrap();
-    let error =
-        scan_single_user_processes(temp.path(), Instant::now() + Duration::from_secs(3), uid)
-            .unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    let rows =
+        scan_hygiene_processes(temp.path(), Instant::now() + Duration::from_secs(3)).unwrap();
+    assert_eq!(
+        rows.unreadable_processes.get("1").map(String::as_str),
+        Some("fixture")
+    );
 }
 
-/// Exercise the service environment selection with both strict and unavailable-reader policies.
+/// Exercise the service environment selection without an installed reader.
 #[test]
-fn single_user_inventory_service_setting_controls_fallback() {
+fn observable_inventory_is_the_service_default() {
     const PROC: &str = "PG_TEST_HYGIENE_PROC_FIXTURE";
     // SAFETY: geteuid has no preconditions.
     if unsafe { libc::geteuid() } == 0 {
@@ -156,14 +147,12 @@ fn single_user_inventory_service_setting_controls_fallback() {
     }
     if let Some(proc) = std::env::var_os(PROC) {
         let proc = PathBuf::from(proc);
-        let rows =
-            super::hygiene_cleanup_references_from(&proc, Instant::now() + Duration::from_secs(5));
-        if std::env::var_os("PG_PROCESS_INVENTORY").is_some_and(|mode| mode == "own-user") {
-            let rows = rows.unwrap();
-            assert!(rows.reader_notice.unwrap().contains("own-user"));
-        } else {
-            assert_eq!(rows.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-        }
+        let rows = hygiene_cleanup_references_from(&proc, Instant::now() + Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(
+            rows.unreadable_processes.get("1").map(String::as_str),
+            Some("fixture")
+        );
         return;
     }
     let temp = tempfile::tempdir().unwrap();
@@ -171,11 +160,15 @@ fn single_user_inventory_service_setting_controls_fallback() {
     fs::set_permissions(task.join("fd"), fs::Permissions::from_mode(0o000)).unwrap();
     for mode in ["", "own-user"] {
         let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "disk_runtime::hygiene::uid_tests::single_user_inventory_service_setting_controls_fallback"])
+            .args([
+                "--exact",
+                "disk_runtime::hygiene::uid_tests::observable_inventory_is_the_service_default",
+            ])
             .env(PROC, temp.path())
             .env("PG_PROCESS_INVENTORY", mode)
             .env("PG_PROCESS_CWD_READER", temp.path().join("missing-reader"))
-            .output().unwrap();
+            .output()
+            .unwrap();
         assert!(
             output.status.success()
                 && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
@@ -197,13 +190,10 @@ fn scoped_inventory_ignores_kernel_threads_without_ignoring_userspace() {
         .unwrap();
     };
     fs::remove_file(pid.join("environ")).unwrap();
+    let scan =
+        || scan_hygiene_processes(root.path(), Instant::now() + Duration::from_secs(1)).unwrap();
     stat(0x0020_0000);
-    assert!(
-        super::scan_hygiene_processes(root.path(), Instant::now() + Duration::from_secs(1)).is_ok()
-    );
+    assert!(scan().unreadable_processes.is_empty());
     stat(0);
-    assert!(
-        super::scan_hygiene_processes(root.path(), Instant::now() + Duration::from_secs(1))
-            .is_err()
-    );
+    assert_eq!(scan().unreadable_processes["1"], "kernel");
 }

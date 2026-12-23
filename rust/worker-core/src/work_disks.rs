@@ -1,10 +1,7 @@
 //! Admission for a configured pool of mounted worktree filesystems.
 use crate::{
     disk_runtime::DiskSpace,
-    host_profile::{
-        drive_policy::{minimum_percent, DrivePolicy},
-        Selection,
-    },
+    host_profile::{drive_policy::DrivePolicy, Selection},
 };
 use std::{
     env,
@@ -15,11 +12,14 @@ use std::{
 
 mod inventory;
 mod placement;
+mod reading;
 use placement::runtime_disk;
 pub use placement::{
     below_high_water, checkout_tempdir, placement_disk_with_policy, repository_directory,
     repository_directory_with_probe,
 };
+use reading::drive_rules;
+pub use reading::{manager_drive_variables, next_writer_drive, DriveReading, DRIVE_VARIABLES};
 #[cfg(windows)]
 mod windows;
 pub use inventory::{outside_work_root, outside_work_roots};
@@ -30,10 +30,17 @@ pub const MIN_FREE_BYTES: u64 = 5 << 30;
 
 /// Read the order preference used by pre-profile mount lists.
 pub(crate) fn ordered_rule(key: &str) -> Selection {
-    match env::var(key).as_deref() {
-        Ok("ordered") => Selection::Ordered,
-        Ok("pinned") => Selection::Pinned,
-        _ => Selection::MostFree,
+    Selection::of_order(env::var(key).ok())
+}
+
+impl Selection {
+    /// The rule an order preference names; without one the drive with most free space wins.
+    fn of_order(value: Option<String>) -> Self {
+        match value.as_deref() {
+            Some("ordered") => Self::Ordered,
+            Some("pinned") => Self::Pinned,
+            _ => Self::MostFree,
+        }
     }
 }
 
@@ -311,11 +318,7 @@ fn resolve_worktree(
         return Ok(None);
     };
     let candidates: Vec<_> = mounts.iter().map(PathBuf::as_path).collect();
-    let policy = policy
-        .map(|value| DrivePolicy::parse(value, mounts.len()))
-        .transpose()?;
-    let percent = minimum_percent(percent, policy.is_some())?;
-    let policy = policy.or_else(|| DrivePolicy::legacy(rule));
+    let (percent, policy) = drive_rules(mounts.len(), percent, policy, rule)?;
     let (mount, space) =
         select_with_policy(&candidates, percent, policy.as_ref(), "worktree", sample)?;
     Ok(Some((worktree_root(mount), space)))

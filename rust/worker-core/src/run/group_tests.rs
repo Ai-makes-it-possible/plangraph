@@ -74,6 +74,7 @@ fn command_contract() {
             windows_holder_max_s: None,
             memory_max: Some("1G".into()),
             tasks_max: Some(12),
+            ..Default::default()
         },
         &spec,
         &[

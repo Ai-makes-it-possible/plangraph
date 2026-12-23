@@ -71,6 +71,7 @@ fn round2_protections_published_after_ranking_are_seen_before_removal() {
         };
         let report = execute_with(
             &args,
+            crate::release::ReleasePolicy::Unrestricted,
             &state,
             tmp.path(),
             &units,

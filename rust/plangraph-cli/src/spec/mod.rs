@@ -1,5 +1,10 @@
 //! Build and render the spec set for a Keeper key.
 
+mod batch;
+mod packet;
+pub(crate) mod prerequisite_git;
+mod prerequisite_report;
+pub(crate) mod prerequisites;
 mod render;
 mod rows;
 mod start;
@@ -29,9 +34,19 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
             })
         }
         [verb, key, options @ ..] if verb == "render" => render::render(key, options),
+        [verb, check, keys @ ..] if verb == "batch" && check == "check" && !keys.is_empty() => {
+            batch::check(keys)
+        }
+        [verb, flag, rev, file_flag, file]
+            if verb == "prerequisites-report" && flag == "--rev" && file_flag == "--snapshot" =>
+        {
+            prerequisite_report::report(Path::new("."), rev, Path::new(file))
+        }
         _ => Err(concat!(
             "usage: plangraph spec start PROJECT:KEY PLAN_REPO PLAN_PATH [--link]\n",
-            "       plangraph spec render KEY [--head SHA] [--round N] [--findings FILE]"
+            "       plangraph spec render KEY [--strict] [--head SHA] [--round N] [--findings FILE]\n",
+            "       plangraph spec prerequisites-report --rev REV --snapshot FILE\n",
+            "       plangraph spec batch check KEY..."
         )
         .into()),
     };
@@ -102,11 +117,11 @@ fn key_parts(key: &str) -> Result<(&str, &str), String> {
 
 /// Accept a simple item ID that names exactly one spec set.
 fn safe_stem(id: &str) -> bool {
-    !id.is_empty()
+    !matches!(id, "" | "." | "..")
         && id.len() <= 180
         && id
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
 /// Check for a normal slash-separated repository path suitable for a TSV field.

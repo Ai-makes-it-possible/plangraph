@@ -17,3 +17,9 @@ Review and judge freshness admission requires both the worker checkout HEAD and 
 Review admission fetches the worker’s default branch once per admission boundary; the following diff-head ancestry check reuses tracking refs with `fetch=False`.
 
 Freshness admission and refused-worktree cleanup use the shared checkout Git environment, stripping inherited object-store redirects and config injection as well as repository, index, and worktree overrides.
+
+## Writer batch admission
+
+Native lane admission and package placement share versioned batch decoding and
+card membership validation. Malformed assigned keys refuse the launch before
+the fixture requirement is evaluated.

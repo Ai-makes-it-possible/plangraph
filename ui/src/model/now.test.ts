@@ -1,0 +1,97 @@
+import { readFileSync } from "node:fs"
+import { describe, expect, test } from "vitest"
+import { readAgents } from "@/data/agents"
+import { readPlan } from "@/data/plan"
+import { indexItems } from "./details"
+import { hostCards, reasonWords, stateWords } from "./now"
+
+const index = indexItems(readPlan({ items: [{ project: "alpha", id: "A", key: "alpha:A", title: "First", state: "open" }] }).items)
+
+const file = readAgents({
+  hosts: [
+    { host: "zed", readable: false, reason: "not_collected", agents: [] },
+    {
+      host: "amber",
+      readable: true,
+      collected_at: "2030-01-01T00:00:00Z",
+      failed_sources: [{ source: "sessions", reason: "unreadable" }],
+      agents: [
+        { name: "old", runtime: "claude", model: "m1", item: "alpha:A", state: "working", age_s: 900 },
+        { name: "new", runtime: "spawner-run", role: "review", item: "A", project: "alpha", state: "odd_state", age_s: 5 },
+        { name: "none", item: "elsewhere:Z" },
+      ],
+    },
+  ],
+})
+
+// "amber-old" is what an older registry called the same computer.
+const sample = (host: string) => ({ host, cpuPercent: null, ramAvailableBytes: null, diskFreeBytes: null })
+const fleet = [{ ...sample("amber"), cpuPercent: 12.4, ramAvailableBytes: 8e9 }, sample("amber-old"), sample("quiet")]
+
+describe("host cards", () => {
+  const cards = hostCards(file, fleet, index)
+
+  test("only the hosts that the agent file names, read hosts first", () => {
+    expect(cards.map((c) => [c.host, c.readable])).toEqual([["amber", true], ["zed", false]])
+  })
+
+  test("the fleet part gives the load of a named host by its id, whatever it is called", () => {
+    const named = readAgents({ hosts: [{ host: "amber", host_id: "h-1", readable: true, agents: [] }] })
+    const cards = hostCards(named, [{ ...sample("h-1"), cpuPercent: 40 }, sample("amber-old")], index)
+    expect(cards.map((c) => [c.host, c.load.cpu])).toEqual([["amber", "40 %"]])
+  })
+
+  test("without a file of agents, or with one that names no host, the fleet part stands", () => {
+    for (const [agents, reason] of [[null, "No list of agents."], [readAgents({ hosts: [] }), "No data about its agents."]] as const) {
+      expect(hostCards(agents, fleet, index).map((c) => [c.host, c.reason])).toEqual([["amber", reason], ["amber-old", reason], ["quiet", reason]])
+    }
+  })
+
+  test("runs carry role or runtime, the item and the state in words, newest first", () => {
+    const runs = cards[0]!.runs
+    expect(runs.map((r) => [r.name, r.kind, r.state])).toEqual([
+      ["new", "review", "Odd state"],
+      ["old", "Claude session", "Working"],
+      ["none", "Agent", null],
+    ])
+    expect(runs[0]!.item?.key).toBe("alpha:A")
+    expect(runs[1]!.item?.key).toBe("alpha:A")
+    expect(runs[2]).toMatchObject({ item: undefined, itemText: "elsewhere:Z", ageS: null })
+  })
+
+  test("load, memory and disk only where the plan holds them", () => {
+    expect(cards[0]!.load).toEqual({ cpu: "12 %", ram: "8.0 GB", disk: null })
+    expect(cards[1]!.load).toEqual({ cpu: null, ram: null, disk: null })
+  })
+
+  test("every reason that pg-spawnd may publish for a computer or a source is a sentence", () => {
+    // The publisher keeps only the reasons of this schema and writes "unreadable" for any other of a host.
+    const schema = JSON.parse(readFileSync(new URL("../../../src/plangraph/web/agents_schema.json", import.meta.url), "utf8"))
+    const written: string[] = [...schema.reasons, ...schema.source_reasons, "unreadable"]
+    // Each says only what holds at every place that writes the word.
+    const sentences = {
+      not_collected: "Its agents have not been collected.",
+      source_unreadable: "No list of its agents was read.",
+      unreadable: "Its agents are not known in full; the exact reason is not given.",
+      invalid_response: "No usable answer from this computer was read.",
+      no_route: "No way to reach this computer is set up.",
+      ssh_failed: "Asking this computer for its agents failed.",
+      timeout: "Asking this computer for its agents gave no result in time.",
+      config_unreadable: "The configuration holds no usable list of computers.",
+      scrub_words_unavailable: "The list of words to hold back could not be used, so nothing of it is published.",
+      missing: "A file or folder of it was not found.",
+      denied: "Reading a file or folder of it is not allowed.",
+      invalid: "Something in it is not valid.",
+    }
+    expect(Object.keys(sentences).sort()).toEqual([...new Set(written)].sort())
+    for (const [code, sentence] of Object.entries(sentences)) expect(reasonWords(code), code).toBe(sentence)
+  })
+
+  test("reasons and states are words, unknown ones stay readable", () => {
+    expect(reasonWords("not_collected")).toBe("Its agents have not been collected.")
+    expect(reasonWords("scrub_words_unavailable")).toContain("published")
+    expect(reasonWords("disk_full")).toBe("Reason: disk_full")
+    expect(reasonWords(null)).toBe("No reason is given.")
+    expect(stateWords("blocked")).toBe("Blocked")
+  })
+})

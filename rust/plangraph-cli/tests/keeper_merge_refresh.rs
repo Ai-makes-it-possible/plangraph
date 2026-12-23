@@ -9,6 +9,9 @@ use std::{
 };
 
 #[cfg(unix)]
+#[path = "../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
+#[cfg(unix)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -393,3 +396,11 @@ mod deploy_snapshot;
 
 #[path = "keeper_merge_refresh/read_only.rs"]
 mod read_only;
+
+#[cfg(unix)]
+#[path = "keeper_merge_refresh/deployment.rs"]
+mod deployment;
+
+#[cfg(unix)]
+#[path = "keeper_merge_refresh/prerequisites.rs"]
+mod prerequisites;

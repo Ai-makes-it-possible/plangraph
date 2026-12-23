@@ -208,8 +208,7 @@ impl Finding {
             && self.told.is_none_or(|told| {
                 now.saturating_sub(told.at) >= REMIND_SECONDS || told.partial && !partial
             });
-        let owed = self.owed && self.ack.is_none();
-        let again = opened || previous != Severity::Urgent || due || owed;
+        let again = opened || previous != Severity::Urgent || due || self.still_due();
         let push = self.severity == Severity::Urgent && again;
         self.unsent = (push && remind.is_some()).then(|| Told {
             at: now,
@@ -218,10 +217,15 @@ impl Finding {
         push
     }
 
+    /// Whether a line of this finding still waits for its receipt.
+    pub(super) fn still_due(&self) -> bool {
+        self.owed && self.ack.is_none()
+    }
+
     /// Whether the end of the condition may not close the finding yet: its line is still due.
     pub(super) fn awaits_receipt(&self, now: i64) -> bool {
         let gone = now.saturating_sub(self.last_seen.timestamp());
-        self.owed && self.ack.is_none() && gone < HELD_SECONDS
+        self.still_due() && gone < HELD_SECONDS
     }
 
     /// Say in the line still to be sent that the condition is gone.

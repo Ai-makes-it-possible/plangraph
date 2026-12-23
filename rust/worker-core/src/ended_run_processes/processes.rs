@@ -121,9 +121,10 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    /// Compute a duration against the same monotonic kernel timescale as /proc stat.
-    pub(super) fn age(&self, process: &Process) -> Option<u64> {
-        Some(self.uptime_ticks.checked_sub(process.stat.start)? / self.ticks_per_second)
+    /// Compute a duration against the same monotonic kernel timescale as /proc stat. The uptime is
+    /// rounded down, so a process that has just started can lie one tick after it: its age is 0.
+    pub(super) fn age(&self, process: &Process) -> u64 {
+        self.uptime_ticks.saturating_sub(process.stat.start) / self.ticks_per_second
     }
 
     /// Resolve a process start on the current boot to compare with recorded activation.

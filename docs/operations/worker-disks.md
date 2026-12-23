@@ -73,16 +73,21 @@ claims, run state and root paths. Inspect the dry run and record a real cleanup
 with freed bytes. Give the heartbeat collector the newest `disk-hygiene.json`
 report for that host and surface its `alarm` or failure.
 
-The hygiene report's `free_bytes` is the lowest final free-space sample. The
-`devices` rows name the sampled path as `root` and show start and end samples and reclaimed or projected bytes for
-each filesystem. The `kept` rows give the paths and reasons for retained caches.
-In apply mode, zero bytes reclaimed below a device's cleanup floor queues a
-Keeper routing alert and makes the run fail. Positive reclamation that leaves
-a device below its alarm floor queues an alert and allows the run to succeed
-if no other failure occurred. Each alert lists up to five kept paths with their
+The hygiene report's `free_bytes` is the lowest final free-space sample, with
+its mount in `free_bytes_mount`. Each device names the sampled `root` and the
+mount point, and reports start and end samples and reclaimed or projected bytes.
+A pseudo filesystem participates only when hygiene discovers an owned cleanup
+tree there. A tmpfs that holds the account's test scratch can therefore contribute
+a pressure reading. The first Linux invocation writes the deletion preview even
+when the service requests apply. Deletion also requires the per-host setting
+`PG_DISK_HYGIENE_DELETE=1`. The `kept` rows give the paths and reasons for retained caches.
+Zero bytes reclaimed below a device's cleanup floor queues a Keeper routing
+alert in both preview and apply. Pressure alone makes apply fail and lets a
+preview succeed. Positive reclamation that leaves a device below its alarm
+floor queues an alert and allows the run to succeed if no other failure occurred.
+Each alert names the affected mount and lists up to five kept paths with their
 reasons. The stall watchdog retries delivery from the private outbox until
-Keeper acknowledges the event ID. Dry runs publish the report without queuing
-pressure alerts.
+Keeper acknowledges the event ID.
 
 The timer records `started_at`, `time_to_first_removal`, and
 `first_removal_deadline_missed` alongside the device report. The first-removal
@@ -192,6 +197,7 @@ The process gate is independent of filesystem apply. An incomplete process pass
 is logged and the service continues with filesystem hygiene. A process that ends
 while its `/proc` files are read is left out; a living process that cannot be
 read stays an error.
+The age is 0 when the start tick lies after the sampled uptime, which is rounded down to a tick.
 
 An ended local run requires a terminal record, departed writer identities and
 a verified process group. Live or resumable records, checkout ownership
@@ -212,3 +218,7 @@ verified as unattended. Remove the enrollment after the tick. Record the
 installed release, effective unit, pre-tick PID identities, journal outcomes
 and post-tick readback in private rollout evidence. Record verified prior
 exits separately.
+
+The same pidfd signalling ends a session that the caller itself started: the
+agent inventory's measurement sends KILL to every process of its own session,
+in whatever process group of it, before the inventory is printed.

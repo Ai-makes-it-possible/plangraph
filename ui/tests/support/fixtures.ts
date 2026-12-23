@@ -1,0 +1,130 @@
+/** Invented data for the browser tests. */
+type State = "open" | "claimed" | "in_review" | "done" | "cancelled"
+
+export interface FixtureItem {
+  project: string
+  id: string
+  key: string
+  title: string
+  state: State
+  track: string | null
+  priority: number
+  depends_on: string[]
+  [extra: string]: unknown
+}
+
+export function item(
+  project: string,
+  id: string,
+  state: State,
+  track: string | null,
+  deps: string[] = [],
+  extra: Record<string, unknown> = {},
+): FixtureItem {
+  return {
+    project,
+    id,
+    key: `${project}:${id}`,
+    title: `${id.toLowerCase().replaceAll("-", " ")} task`,
+    state,
+    track,
+    priority: 3,
+    depends_on: deps.map((d) => (d.includes(":") ? d : `${project}:${d}`)),
+    updated_at: "2030-01-02T10:00:00Z",
+    created_at: "2030-01-01T10:00:00Z",
+    ...extra,
+  }
+}
+
+export function plan(items: FixtureItem[] = defaultItems(), extra: Record<string, unknown> = {}) {
+  return { generated: new Date().toISOString(), head_seq: 41, items, fleet: { hosts: [] }, ...extra }
+}
+
+/** What makes an item of the owner one that waits for him. */
+export const asked = {
+  waits_on_operator: true,
+  choices: { options: [{ id: "yes", label: "Yes", consequence: "It is done." }, { id: "no", label: "No", consequence: "It stays." }] },
+}
+
+export function defaultItems(): FixtureItem[] {
+  return [
+    item("alpha", "SCREEN-1", "done", "SCREENS"),
+    item("alpha", "SCREEN-2", "open", "SCREENS", ["SCREEN-1", "LOCK-1"], { priority: 8 }),
+    item("alpha", "LOCK-1", "in_review", "LOCKS", ["STORE-1"]),
+    item("alpha", "STORE-1", "done", "STORE"),
+    item("alpha", "STORE-2", "open", null, ["STORE-1"], asked),
+    item("field-notes", "NOTE-1", "open", "NOTES", ["alpha:STORE-1"]),
+    item("paper-trail", "PAPER-1", "done", "PAPER"),
+  ]
+}
+
+/** A project of four groups: phases with inner and outer dependencies. */
+export function harbourItems(): FixtureItem[] {
+  const p = "harbour"
+  return [
+    item(p, "STORE-1", "done", "STORE"),
+    item(p, "STORE-2", "open", "STORE", ["STORE-1"]),
+    item(p, "INDEX-1", "open", "INDEX", ["STORE-1"]),
+    item(p, "INDEX-2", "claimed", "INDEX", ["INDEX-1"]),
+    item(p, "CACHE-1", "open", "CACHE"),
+    item(p, "SCREEN-1", "open", "SCREENS", ["STORE-1", "INDEX-1"], { priority: 8, ...asked }),
+    item(p, "SCREEN-2", "open", "SCREENS", ["SCREEN-1"]),
+    item(p, "THEME-1", "done", "THEME"),
+    item(p, "PHONE-1", "in_review", "PHONE", ["SCREEN-1", "THEME-1"]),
+    item(p, "LOCK-1", "open", "LOCKS", ["STORE-2"]),
+    item(p, "AUDIT-1", "done", "AUDIT"),
+    item(p, "LOOSE-1", "done", null),
+    item("field-notes", "NOTE-1", "open", "NOTES", ["harbour:STORE-1"]),
+  ]
+}
+
+export const harbourGroups = {
+  schema: 1,
+  groups: [
+    { id: "data", name: "Data", order: 1 },
+    { id: "interface", name: "Interface", order: 2 },
+    { id: "safety", name: "Safety", order: 3 },
+  ],
+  phases: [
+    ...["STORE", "INDEX", "CACHE"].map((phase) => ({ project: "harbour", phase, group: "data" })),
+    ...["SCREENS", "THEME", "PHONE"].map((phase) => ({ project: "harbour", phase, group: "interface" })),
+    ...["LOCKS", "AUDIT"].map((phase) => ({ project: "harbour", phase, group: "safety" })),
+  ],
+  items: [],
+  projects: [],
+}
+
+/** The time `s` seconds ago as the publishers of the page's files write it: in whole seconds. */
+export const stamp = (s: number) => new Date(Date.now() - s * 1000).toISOString().replace(/\.\d{3}Z$/, "Z")
+
+/** A row as `plangraph pull-requests` writes it: every field, null where there is nothing. */
+export const pullRow = (number: number, over: Record<string, unknown> = {}) => ({
+  number,
+  title: "Add the frame",
+  url: `https://github.com/owner/plan/pull/${number}`,
+  author: "example-author",
+  items: [] as string[],
+  head: "0123456789abcdef0123456789abcdef01234567",
+  base: "main",
+  opened_at: stamp(3600),
+  updated_at: stamp(600),
+  mergeable: true,
+  labels: [] as string[],
+  review_decision: null,
+  waits_for: "draft",
+  detail: null,
+  queue_position: null,
+  ...over,
+})
+
+/** The whole file of that command. */
+export const pullsFile = (pull_requests: unknown[], over: Record<string, unknown> = {}) => ({
+  schema: 1,
+  generated_at: stamp(90),
+  repository: "owner/plan",
+  last_good_at: stamp(90),
+  error: null,
+  warnings: [] as unknown[],
+  pull_requests,
+  ...over,
+})

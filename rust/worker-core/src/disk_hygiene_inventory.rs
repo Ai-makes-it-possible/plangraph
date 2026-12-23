@@ -1,0 +1,113 @@
+//! Process references and per-tree protection.
+use super::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt,
+    path::PathBuf,
+};
+
+/// Versioned process paths. Byte arrays preserve paths that are not UTF-8.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HygieneInventory {
+    version: u8,
+    pub(crate) cwds: BTreeSet<Vec<u8>>,
+    pub(crate) open_paths: BTreeSet<Vec<u8>>,
+    pub(crate) cargo_targets: BTreeSet<Vec<u8>>,
+    /// Whether a readable process name identified a live build.
+    #[serde(default)]
+    pub(crate) building: bool,
+    /// Process IDs and names that the observable inventory could only partially inspect.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unreadable_processes: BTreeMap<String, String>,
+}
+
+fn paths(bytes: &BTreeSet<Vec<u8>>) -> impl Iterator<Item = &Path> {
+    bytes
+        .iter()
+        .map(|bytes| Path::new(OsStr::from_bytes(bytes)))
+}
+
+impl Default for HygieneInventory {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            cwds: BTreeSet::new(),
+            open_paths: BTreeSet::new(),
+            cargo_targets: BTreeSet::new(),
+            building: false,
+            unreadable_processes: BTreeMap::new(),
+        }
+    }
+}
+
+impl HygieneInventory {
+    pub(crate) fn merge(&mut self, mut row: Self) {
+        self.cwds.append(&mut row.cwds);
+        self.open_paths.append(&mut row.open_paths);
+        self.cargo_targets.append(&mut row.cargo_targets);
+        self.building |= row.building;
+        self.unreadable_processes
+            .append(&mut row.unreadable_processes);
+    }
+
+    /// Decode and validate the path inventory returned by a process reader.
+    pub fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let rows: Self = serde_json::from_slice(bytes).map_err(|_| invalid_inventory())?;
+        if rows.version != 1
+            || rows.references().any(|path| {
+                !path.is_absolute()
+                    || path.as_os_str().as_bytes().contains(&0)
+                    || path
+                        .components()
+                        .any(|part| part == std::path::Component::ParentDir)
+            })
+        {
+            return Err(invalid_inventory());
+        }
+        Ok(rows)
+    }
+
+    /// Iterate over all known paths held by live processes.
+    pub(crate) fn references(&self) -> impl Iterator<Item = &Path> {
+        paths(&self.cwds)
+            .chain(paths(&self.open_paths))
+            .chain(self.cargo_targets())
+    }
+
+    /// Explicit Cargo allocation roots observed in process environments.
+    pub fn cargo_targets(&self) -> impl Iterator<Item = &Path> {
+        paths(&self.cargo_targets)
+    }
+
+    /// Iterate over the observed working directories for the helper protocol.
+    pub(crate) fn working_directories(&self) -> impl Iterator<Item = &Path> {
+        paths(&self.cwds)
+    }
+
+    /// Summarize unreadable processes for callers that repeatedly probe paths.
+    pub(crate) fn report_unreadable(&self) {
+        let count = self.unreadable_processes.len();
+        if count != 0 {
+            eprintln!("process inventory: {count} unreadable processes");
+        }
+    }
+
+    /// Keep a scope with a known live process reference.
+    pub fn blocks(&self, scope: &Path) -> bool {
+        self.blocking_reason(scope, Path::new(""), &[]).is_some()
+    }
+
+    pub(crate) fn blocking_reason(
+        &self,
+        scope: &Path,
+        lease: &Path,
+        nested: &[PathBuf],
+    ) -> Option<&'static str> {
+        let referenced = paths(&self.cwds)
+            .chain(self.cargo_targets())
+            .chain(paths(&self.open_paths).filter(|path| *path != lease))
+            .any(|path| path.starts_with(scope) && !nested.iter().any(|n| path.starts_with(n)));
+        referenced.then_some("busy")
+    }
+}

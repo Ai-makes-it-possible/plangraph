@@ -88,3 +88,7 @@ from `PLANGRAPH_KEEPER_PARSER` or the local installation, with a 30-second deadl
 The local installation supervises the preview. Set `PLANGRAPH_BIN` to the absolute
 path to the supervising CLI when it is installed elsewhere. A parser launch failure
 or expired deadline returns a single diagnostic and exit 2.
+
+## Live render timer
+
+On Linux, `plangraph setup apply --component plangraph-render` validates the required names in `~/.config/plangraph/render.env`, backs up replaced systemd units, and enables the timer. `plangraph setup check --component plangraph-render` checks the installed unit files and timer. See the [live-page deployment](../deploy/README.md#live-page).

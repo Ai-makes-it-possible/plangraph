@@ -71,24 +71,33 @@ fn patterns() -> &'static [regex::Regex] {
 
 /// Replace secret-shaped text, including credential-name assignments.
 pub fn redact(text: &str) -> String {
-    redact_inner(text, Mode::Full, &BTreeSet::new())
+    redact_inner(text, Mode::Full, &BTreeSet::new(), &BTreeSet::new())
 }
 
 /// Replace secret-shaped text while preserving exact word-boundary 40-hex shas in `allow_shas`.
 /// Entries that are not exactly 40 hex digits are ignored, so no word can be allowlisted.
 pub fn redact_with_allowlist(text: &str, allow_shas: &BTreeSet<String>) -> String {
+    redact_review_answer(text, allow_shas, &BTreeSet::new())
+}
+
+/// Preserve pinned repository paths from the generic blob heuristic in review evidence.
+pub fn redact_review_answer(
+    text: &str,
+    allow_shas: &BTreeSet<String>,
+    paths: &BTreeSet<&str>,
+) -> String {
     let exact: BTreeSet<String> = allow_shas
         .iter()
         .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         .map(|s| s.to_ascii_lowercase())
         .collect();
-    redact_inner(text, Mode::Full, &exact)
+    redact_inner(text, Mode::Full, &exact, paths)
 }
 
 /// Spawner-read source only: leave computed credential-name assignments
 /// readable; literal values are masked like everywhere else.
 pub fn redact_source(text: &str) -> String {
-    redact_inner(text, Mode::Source, &BTreeSet::new())
+    redact_inner(text, Mode::Source, &BTreeSet::new(), &BTreeSet::new())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -97,7 +106,12 @@ enum Mode {
     Source,
 }
 
-fn redact_inner(text: &str, mode: Mode, allow_shas: &BTreeSet<String>) -> String {
+fn redact_inner(
+    text: &str,
+    mode: Mode,
+    allow_shas: &BTreeSet<String>,
+    paths: &BTreeSet<&str>,
+) -> String {
     let rs = patterns();
     let out = rs[0].replace_all(text, REDACTED).into_owned();
     let out = rs[1].replace_all(&out, REDACTED).into_owned();
@@ -133,12 +147,32 @@ fn redact_inner(text: &str, mode: Mode, allow_shas: &BTreeSet<String>) -> String
     // 8. Long blobs must mix digits and letters; plain words and paths survive.
     rs[8]
         .replace_all(&out, |m: &regex::Captures| {
-            super::redact_tokens::redact_blob(
-                m.get(0).unwrap().as_str(),
-                &rs[8],
-                &rs[7],
-                allow_shas,
-            )
+            let token = m.get(0).unwrap();
+            // Preserve a blob only inside a complete literal citation to a pinned path.
+            if paths.iter().any(|path| {
+                path.match_indices(token.as_str()).any(|(offset, _)| {
+                    let Some(start) = token.start().checked_sub(offset) else {
+                        return false;
+                    };
+                    let Some(tail) = out
+                        .get(start..)
+                        .and_then(|suffix| suffix.strip_prefix(path))
+                    else {
+                        return false;
+                    };
+                    out[..start].chars().next_back().is_none_or(|prev| {
+                        prev.is_whitespace() || matches!(prev, '`' | '"' | '\'' | '(' | '[' | ',')
+                    }) && {
+                        tail.chars().next().is_none_or(|next| {
+                            next.is_whitespace()
+                                || matches!(next, ':' | '`' | '"' | '\'' | ',' | ')' | ']')
+                        })
+                    }
+                })
+            }) {
+                return token.as_str().to_owned();
+            }
+            super::redact_tokens::redact_blob(token.as_str(), &rs[8], &rs[7], allow_shas)
         })
         .into_owned()
 }
@@ -268,6 +302,20 @@ AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 -----END TEST PRIVATE KEY-----"#;
+
+    /// A blob inside a pinned path is preserved only at the literal citation.
+    #[test]
+    fn review_redaction_preserves_blob_inside_a_pinned_path() {
+        let blob = "abcde29fgh".repeat(5);
+        let path = format!("docs-map.d/{blob}/sample.rs");
+        let text = format!("FILES READ: `{path}`\nstandalone {blob}");
+        let redacted =
+            redact_review_answer(&text, &BTreeSet::new(), &BTreeSet::from([path.as_str()]));
+        assert_eq!(
+            redacted,
+            format!("FILES READ: `{path}`\nstandalone {REDACTED}")
+        );
+    }
 
     fn pem_block(body_lines: usize) -> Vec<String> {
         let mut lines: Vec<String> = FAKE_PEM.lines().map(str::to_string).collect();

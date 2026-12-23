@@ -271,6 +271,29 @@ fn a_recovered_alert_is_held_for_a_day_at_most() {
     assert!(closed(&store));
 }
 
+/// The first healthy sample may come a day late: the line still says that the unit recovered.
+#[test]
+fn a_late_healthy_sample_still_says_recovered() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    checked(&store, probe(), 1000).unwrap();
+    let late = format!("recovered: {READ}");
+    assert_eq!(sent(&store, recovered(), 1000 + 86_400), [late]);
+}
+
+/// The receipt of a partial line that arrives after a fuller one was read leaves that one due.
+#[test]
+fn an_older_partial_receipt_leaves_the_full_line_due() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    let older = checked(&store, unread(), 1000).unwrap();
+    // This run is killed before its send.
+    checked(&store, probe(), 1300).unwrap();
+    assert!(deliver(&store, &older.urgent, |_, _| Ok(())).is_empty());
+    let late = format!("recovered: {READ}");
+    assert_eq!(sent(&store, recovered(), 1600), [late]);
+}
+
 /// The journal read gets what the invocation lookup left of the unit's 8 seconds.
 #[test]
 fn the_journal_read_gets_what_the_invocation_lookup_left() {

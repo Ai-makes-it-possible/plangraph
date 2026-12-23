@@ -104,6 +104,9 @@ fn push(
     end: Instant,
 ) -> Result<(), String> {
     let staging = spool.join(STAGING);
+    if std::fs::symlink_metadata(&staging).is_ok_and(|found| !found.is_dir()) {
+        return Err("the staging folder is not a directory".into());
+    }
     private_dirs(&staging)?;
     let reply = client(home, &staging, &["send", role, message], limit, end);
     clear(&staging);
@@ -120,6 +123,10 @@ fn push(
 /// Delete what stands in the staging folder: the client's copies of lines that are still due.
 /// Nothing of it reaches the shared spool.
 fn clear(staging: &Path) {
+    // A link would lead the delete into another folder.
+    if !std::fs::symlink_metadata(staging).is_ok_and(|found| found.is_dir()) {
+        return;
+    }
     let Ok(rows) = std::fs::read_dir(staging) else {
         return;
     };

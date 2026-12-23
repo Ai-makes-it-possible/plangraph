@@ -105,7 +105,7 @@ def test_detached_runtime_still_has_external_deadline(audit_checkout):
             try:
                 if '\nState:\tZ' in status.read_text():
                     break
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 break
             time.sleep(0.01)
         else:

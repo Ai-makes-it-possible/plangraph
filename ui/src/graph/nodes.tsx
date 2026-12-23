@@ -1,0 +1,173 @@
+import { ChevronDown, Hand, X } from "lucide-react"
+import { useId } from "react"
+import { Progress } from "@/components/Progress"
+import type { Counts } from "@/model/counts"
+import { OTHER, type GroupNode, type PhaseNode } from "@/model/tree"
+import type { BoxView } from "./Canvas"
+
+export const countsText = (c: Counts) => `${c.open} open · ${c.running} running · ${c.done} done`
+export const quiet = (c: Counts) => c.open + c.running === 0
+
+/** How many items wait for the owner; apart from their states. */
+export function Needs({ count, short = false }: { count: number; short?: boolean }) {
+  if (!count) return null
+  return (
+    <span
+      data-testid="needs"
+      title={`${count} ${count === 1 ? "item waits" : "items wait"} for the owner`}
+      className="relative flex shrink-0 items-center gap-1 rounded-full bg-destructive/12 px-2 py-0.5 text-sm font-semibold whitespace-nowrap text-destructive"
+    >
+      <Hand className="size-3" aria-hidden />
+      {count}
+      <span className={short ? "sr-only" : undefined}> {count === 1 ? "waits" : "wait"} for the owner</span>
+    </span>
+  )
+}
+
+function Stat({ value, label, dot }: { value: number; label: string; dot: string }) {
+  return (
+    <span className="flex flex-col">
+      <b className="text-xl leading-6 font-bold tabular-nums">{value}</b>
+      <span className="flex items-center gap-1 text-sm text-muted-foreground">
+        <span className={`size-1.5 rounded-full ${dot}`} />
+        {label}
+      </span>
+    </span>
+  )
+}
+
+export interface GroupData {
+  group: GroupNode
+  toggle: (group: string) => void
+}
+
+const GroupCard: BoxView = ({ id, data }) => {
+  const { group, toggle } = data as unknown as GroupData
+  const { counts } = group
+  const about = useId()
+  const unsorted = group.id === OTHER
+  return (
+    <button
+      type="button"
+      data-box={id}
+      data-testid="group-node"
+      data-group={group.id}
+      data-hue={group.hue}
+      data-quiet={quiet(counts) || undefined}
+      data-unsorted={unsorted || undefined}
+      title={group.longName ?? undefined}
+      aria-label={`${group.name}: ${countsText(counts)}${counts.needs ? `, ${counts.needs} wait for the owner` : ""}`}
+      aria-describedby={group.longName ? about : undefined}
+      aria-expanded={false}
+      onClick={() => toggle(group.id)}
+      className={`hue-card flex size-full cursor-pointer flex-col justify-between rounded-xl px-4 py-2.5 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring ${quiet(counts) ? "opacity-70" : ""}`}
+    >
+      {group.longName && (
+        <span id={about} className="sr-only">
+          {group.longName}
+        </span>
+      )}
+      {/* Two lines for every name, so that the boxes are of one height. */}
+      <span data-testid="group-name" className={`h-12 text-lg leading-6 [overflow-wrap:anywhere] ${unsorted ? "font-medium text-muted-foreground" : "font-bold"}`}>
+        {group.name}
+      </span>
+      <span className="grid grid-cols-3 gap-2">
+        <Stat value={counts.open} label="open" dot="bg-state-open" />
+        <Stat value={counts.running} label="running" dot="bg-state-claimed" />
+        <Stat value={counts.done} label="done" dot="bg-state-done" />
+      </span>
+      <span className="flex h-6 items-center gap-2">
+        <Progress counts={counts} label={`${group.name}: share done`} number />
+        <Needs count={counts.needs} short />
+      </span>
+    </button>
+  )
+}
+
+const Area: BoxView = ({ id, data }) => {
+  const { group, toggle } = data as unknown as GroupData
+  const about = useId()
+  return (
+    <div data-hue={group.hue} data-testid="group-area" data-group={group.id} data-unsorted={group.id === OTHER || undefined} className="hue-area size-full rounded-2xl">
+      <button
+        type="button"
+        data-box={id}
+        aria-expanded
+        aria-label={`Close group ${group.name}`}
+        title={group.longName ?? undefined}
+        aria-describedby={group.longName ? about : undefined}
+        onClick={() => toggle(group.id)}
+        className="hue-head flex h-[72px] w-full cursor-pointer flex-col justify-center gap-0.5 rounded-t-2xl px-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
+      >
+        <span className="flex w-full items-center gap-2">
+          <ChevronDown className="size-4 shrink-0" aria-hidden />
+          <span data-testid="group-name" className="min-w-0 flex-1 text-base leading-5 font-bold [overflow-wrap:anywhere]">
+            {group.name}
+          </span>
+          <X className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        </span>
+        <span className="flex w-full items-center justify-between gap-2">
+          <span className="text-sm leading-5 whitespace-nowrap text-muted-foreground">{countsText(group.counts)}</span>
+          <Needs count={group.counts.needs} short />
+        </span>
+      </button>
+      {group.longName && (
+        <span id={about} className="sr-only">
+          {group.longName}
+        </span>
+      )}
+    </div>
+  )
+}
+
+export interface PhaseData {
+  phase: PhaseNode
+  hue: number
+  selected: boolean
+  open: (phase: PhaseNode) => void
+}
+
+const PhaseCard: BoxView = ({ id, data }) => {
+  const { phase, hue, selected, open } = data as unknown as PhaseData
+  const { counts } = phase
+  return (
+    <button
+      type="button"
+      data-box={id}
+      data-testid="phase-node"
+      data-phase={phase.name}
+      data-hue={hue}
+      aria-pressed={selected}
+      title={phase.full ?? undefined}
+      onClick={() => open(phase)}
+      className={`hue-phase flex size-full cursor-pointer flex-col justify-between rounded-lg bg-card py-2 pr-2.5 pl-3.5 text-left shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring ${selected ? "ring-[3px] ring-ring" : ""} ${quiet(counts) ? "opacity-70" : ""}`}
+    >
+      <span className="flex items-center justify-between gap-1">
+        <span
+          title={phase.label}
+          className={
+            phase.title
+              ? "min-w-0 truncate font-mono text-sm leading-5 text-muted-foreground"
+              : "line-clamp-2 min-w-0 text-[15px] leading-5 font-semibold break-all"
+          }
+        >
+          {phase.label}
+        </span>
+        <Needs count={counts.needs} short />
+      </span>
+      {phase.title && (
+        <span data-testid="phase-title" title={phase.full ?? phase.title} className="line-clamp-2 text-[15px] leading-5 font-semibold [overflow-wrap:anywhere]">
+          {phase.title}
+        </span>
+      )}
+      <span className="text-sm whitespace-nowrap text-muted-foreground">
+        <b className="text-foreground">{counts.open}</b> open · <b className="text-foreground">{counts.running}</b> run ·{" "}
+        <b className="text-foreground">{counts.done}</b> done
+      </span>
+      <Progress counts={counts} label={`${phase.label}: share done`} />
+    </button>
+  )
+}
+
+/** "group" is a node type of React Flow itself, with its own look, so a closed group is a "card". */
+export const PHASE_VIEWS = { card: GroupCard, area: Area, phase: PhaseCard }

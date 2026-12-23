@@ -1,7 +1,9 @@
 use super::logs::LOG_CAP;
 use serde_json::Value;
+use std::cell::Cell;
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::time::Instant;
 
 pub trait Github {
     fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String>;
@@ -23,6 +25,10 @@ pub trait Github {
     fn run_verb(&mut self, _run: u64, _verb: &str) -> Result<(), String> {
         Err("run verbs are not supported here".into())
     }
+    /// One GraphQL read with string variables.
+    fn graphql(&mut self, _query: &str, _variables: &[(&str, &str)]) -> Result<Value, String> {
+        Err("graphql reads are not supported here".into())
+    }
     /// Decode the JSON response from one REST call.
     fn value(&mut self, _endpoint: &str) -> Result<Value, String> {
         Err("single-object reads are not supported here".into())
@@ -32,15 +38,36 @@ pub struct Gh {
     pub repo: String,
 }
 
+thread_local!(static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) });
+/// Bound every later `command` of this thread by one shared deadline.
+pub(crate) fn set_deadline(deadline: Instant) {
+    DEADLINE.set(Some(deadline));
+}
+
 pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|_| format!("cannot execute {program}"))?;
+    let output = run(program, args)?;
     if !output.status.success() {
         return Err(format!("{program} request failed (details suppressed)"));
     }
     String::from_utf8(output.stdout).map_err(|_| "non-UTF8 response".into())
+}
+
+/// Run within this thread's deadline, whatever the program's exit status.
+fn run(program: &str, args: &[&str]) -> Result<Output, String> {
+    let mut command = Command::new(program);
+    command.args(args);
+    match DEADLINE.get() {
+        None => command.output(),
+        Some(deadline) => {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(format!("{program} time limit reached"));
+            }
+            command.stdin(Stdio::null());
+            pg_worker_core::host_command::capture_with_stdout_limit(&mut command, left, 16 << 20)
+        }
+    }
+    .map_err(|_| format!("cannot execute {program}"))
 }
 
 pub fn repository(remote: &str) -> Result<String, String> {
@@ -75,9 +102,13 @@ pub(super) fn capped_log(reader: impl Read) -> std::io::Result<(Vec<u8>, bool)> 
     Ok((bytes, capped))
 }
 
+/// Decode every page, requiring a response even when the result set is empty.
 pub(super) fn parse_pages(raw: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
     // --paginate emits successive JSON values, including on older gh releases
     // that do not support --slurp.
+    if raw.trim().is_empty() {
+        return Err("missing gh response".into());
+    }
     let pages = serde_json::Deserializer::from_str(raw).into_iter::<Value>();
     let mut result = Vec::new();
     for page in pages {
@@ -225,6 +256,23 @@ impl Github for Gh {
         } else {
             "unknown outcome: gh failed without a definitive answer".into()
         })
+    }
+    fn graphql(&mut self, query: &str, variables: &[(&str, &str)]) -> Result<Value, String> {
+        let query = format!("query={query}");
+        let variables: Vec<_> = variables
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        let mut args = vec!["api", "graphql", "-f", &query];
+        for variable in &variables {
+            args.extend(["-f", variable]);
+        }
+        // `gh` fails on any answer with `errors`; the caller reads what is complete in it.
+        let output = run("gh", &args)?;
+        serde_json::from_slice::<Value>(&output.stdout)
+            .ok()
+            .filter(|reply| output.status.success() || reply["errors"].is_array())
+            .ok_or_else(|| "gh request failed (details suppressed)".into())
     }
     fn value(&mut self, endpoint: &str) -> Result<Value, String> {
         let raw = command("gh", &["api", &format!("repos/{}/{endpoint}", self.repo)])?;

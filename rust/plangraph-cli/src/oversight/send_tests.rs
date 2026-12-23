@@ -159,6 +159,34 @@ fn a_killed_run_leaves_no_copy_and_its_line_is_sent_once_more() {
     assert!(!spool.join("left.json").exists());
 }
 
+/// A link or a file in place of the staging folder is not entered: nothing behind it is deleted
+/// and nothing is sent.
+#[cfg(unix)]
+#[test]
+fn a_staging_folder_that_is_no_directory_is_left_alone() {
+    for link in [true, false] {
+        let home = tempfile::tempdir().unwrap();
+        fake_client(home.path());
+        let spool = home.path().join("spool");
+        queue(&spool, "kept", "away");
+        let staging = spool.join("oversight");
+        if link {
+            std::os::unix::fs::symlink(&spool, &staging).unwrap();
+        } else {
+            std::fs::write(&staging, "x").unwrap();
+        }
+        let store = Store::new(&home.path().join("state"));
+        let urgent = fire(&store, 1, Severity::Urgent);
+        let end = Instant::now() + Duration::from_secs(30);
+        delivery(&store, home.path(), &spool, &urgent, end).unwrap();
+        let mut send = bus(home.path(), &spool, &urgent, end);
+        let refused = send("overseer", "line").unwrap_err();
+        assert_eq!(refused, "the staging folder is not a directory");
+        assert!(spool.join("kept.json").exists() && staging.symlink_metadata().is_ok());
+        assert_eq!(taken(home.path()), "");
+    }
+}
+
 /// A receipt that cannot be written stops no later recipient, is filed as a finding of the run
 /// and leaves its line due.
 #[test]

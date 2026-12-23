@@ -45,6 +45,15 @@ config_files = ["host-sync.json"]
 first_run = "the host-sync timer reports an installed SHA or a finding in the attended inbox"
 
 [[unit]]
+name = "plangraph-writer-test-postgres"
+files = ["plangraph-writer-test-postgres.service"]
+enable = "plangraph-writer-test-postgres.service"
+hosts = ["worker"]
+env_files = ["writer-test-postgres.env"]
+env_family = "writer-test-postgres"
+first_run = "pg-host-readiness reports postgres_test_fixture present and the scoped Keeper selector executes"
+
+[[unit]]
 name = "liveness-watchdog"
 dir = "liveness"
 files = ["liveness-watchdog@.service", "liveness-watchdog@.timer"]
@@ -302,6 +311,13 @@ env_files = ["watchdog.env"]
 first_run = "systemctl --user start plangraph-review-probe.service exits 0 and every review leg has a probe result"
 
 [[unit]]
+name = "plangraph-pull-requests"
+files = ["plangraph-pull-requests.service", "plangraph-pull-requests.timer"]
+hosts = ["keeper"]
+env_files = ["render.env"]
+first_run = "systemctl --user start plangraph-pull-requests.service exits 0 and pull-requests.json in PLANGRAPH_OUT has error null"
+
+[[unit]]
 name = "plangraph-render"
 files = ["plangraph-render.service", "plangraph-render.timer"]
 hosts = ["keeper"]
@@ -352,6 +368,13 @@ not_deployed = "no fleet host is assigned the per-user Claude daemon yet; assign
 name = "pg-fleet-lifecycle"
 files = ["pg-fleet-lifecycle.service"]
 not_deployed = "enable with claude-daemon on the controller after configuring fleet ops as documented in docs/SESSION-LIFECYCLE.md"
+
+# The owner's write path of the web page; example configuration: deploy/systemd/owner-web.toml.example.
+[[unit]]
+name = "pg-owner-web"
+files = ["pg-owner-web.service"]
+config_files = ["owner-web.toml"]
+not_deployed = "a live step (PG-ANSWER-EDGE-LIVE) installs it with its token, the sidecar mount and the login proxy paths; see docs/owner-web.md"
 
 # --- binaries (package = the Cargo package that builds it) -------------------------------------
 
@@ -472,7 +495,7 @@ first_run = "pg-placement-rules prints the rules"
 [[binary]]
 package = "pg-worker-core"
 bin = "pg-process-cwds"
-install_paths = [{ path = "~/.local/bin/pg-process-cwds", hosts = ["all"] }, { path = "/usr/local/libexec/pg-process-cwds", hosts = ["all"] }]
+install_paths = [{ path = "~/.local/bin/pg-process-cwds", hosts = ["all"] }]
 hosts = ["all"]
 first_run = "pg-process-cwds lists process working directories"
 
@@ -524,6 +547,11 @@ package = "pg-mainff"
 bin = "pg-mainff"
 hosts = ["all"]
 first_run = "pg-mainff prints its usage"
+
+[[binary]]
+package = "pg-page-check"
+bin = "pg-page-check"
+not_deployed = "checkout-only check of a rendered page, with no unit or host command invoking it"
 
 [[binary]]
 package = "pg-policy"

@@ -23,6 +23,7 @@ mod oom;
 #[cfg(all(test, unix))]
 mod process_tests;
 pub mod record;
+pub mod record_file;
 pub mod record_io;
 mod resource;
 pub mod review_quota;

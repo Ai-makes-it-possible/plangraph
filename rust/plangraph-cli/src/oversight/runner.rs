@@ -25,6 +25,16 @@ struct CheckState {
     data: Value,
 }
 
+/// Read coverage evidence independently of the presence or severity of an inbox finding.
+pub(super) fn feeder_comparison(store: &Store) -> Option<Value> {
+    let path = store
+        .root
+        .join("state")
+        .join(format!("{}.json", checks::feeder_shadow::ID));
+    let state: CheckState = read_json(&path).ok()??;
+    (!state.data.is_null()).then_some(state.data)
+}
+
 #[derive(Default, Deserialize, Serialize)]
 struct Heartbeat {
     at: Option<DateTime<Utc>>,
@@ -162,10 +172,15 @@ pub(super) fn run_checks(
                     }
                     let mut dropped = 0;
                     if observation.complete || !observation.signals.is_empty() {
-                        let change = inbox.observe_with_coverage(
+                        let change = inbox.observe_with_known_absences(
                             &reading(&runtime.host, check, None, now, check.period),
                             observation.signals.clone(),
                             observation.complete,
+                            if id == checks::feeder_shadow::ID {
+                                checks::feeder_shadow::known_absences(&observation.data)
+                            } else {
+                                &[]
+                            },
                         );
                         report.urgent.extend(change.urgent);
                         report.dropped += change.dropped;
@@ -203,6 +218,9 @@ pub(super) fn run_checks(
             );
             report.urgent.extend(delta.urgent);
             report.dropped += delta.dropped;
+            if id == checks::feeder_shadow::ID && !matches!(result, Some(Ok(_))) {
+                prior.data = Value::Null;
+            }
             if let Some(data) = new_state {
                 prior.data = data;
             }

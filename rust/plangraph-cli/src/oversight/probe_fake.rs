@@ -1,5 +1,8 @@
 use super::probe::{CommandOutput, Disk, FileRead, Metadata, Probe};
 use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::ffi::c_long;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -17,6 +20,8 @@ pub(super) struct FakeProbe {
     pub limits: Mutex<Vec<(String, Duration)>>,
     /// A directory put in place once a command runs, so that no file can be written there.
     pub obstruct: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
+    pub io: BTreeMap<u32, c_long>,
 }
 
 impl FakeProbe {
@@ -42,9 +47,9 @@ impl Probe for FakeProbe {
         path: &Path,
         expected: Option<(u64, u64)>,
         offset: u64,
-    ) -> Result<Option<FileRead>, String> {
+    ) -> io::Result<Option<FileRead>> {
         if self.reads_fail {
-            return Err("signal unreadable".into());
+            return Err(io::Error::other("signal unreadable"));
         }
         Ok(self.files.get(path).map(|(meta, bytes)| {
             let start = if expected == Some(meta.id) && offset <= meta.len {
@@ -104,6 +109,11 @@ impl Probe for FakeProbe {
     fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String> {
         self.limit(path, limit);
         self.http_get(path, true)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn io_priority(&self, pid: u32) -> Option<c_long> {
+        self.io.get(&pid).copied()
     }
 
     fn http_get(&self, path: &str, _: bool) -> Result<Vec<u8>, String> {
