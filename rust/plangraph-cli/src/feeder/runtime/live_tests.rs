@@ -128,6 +128,7 @@ fn no_free_ram_above_the_floor_gives_no_slot_whatever_the_load() {
 #[cfg(target_os = "linux")]
 mod proc_fixture {
     use super::*;
+    mod shadow_gaps;
 
     /// A live decision on a fixture host: 16 000 000 kB available (3 slots above the 3 GB floor
     /// at 4 GB each), one eligible item and a fresh codex quota row.
@@ -320,6 +321,8 @@ mod proc_fixture {
                 r#"for arg do
   case "$arg" in 'http://fixture.invalid/v1/ready?fmt=json&all=1&agent=1&project=plangraph')
     printf started > ready-started; printf '{"items":[]}\n200'; exit 0 ;;
+  'http://fixture.invalid/v1/snapshot?fmt=json')
+    printf '{"items":[]}\n200'; exit 0 ;;
   esac
 done
 printf unexpected > forbidden; exit 1"#,
@@ -381,7 +384,7 @@ esac"
                 let _guard = Deadlines {
                     work: now + Duration::from_secs(5),
                     launch: now,
-                    hard: now,
+                    hard: now + Duration::from_secs(5),
                 }
                 .install();
                 assert_eq!(
@@ -418,9 +421,13 @@ esac"
     fn readback_ignores_the_kill_switch_and_checks_the_principal() {
         struct Principal(&'static str);
         impl Transport for Principal {
-            fn call(&self, verb: &str, _body: Option<Value>) -> Result<Value, String> {
+            fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+                assert!(body.is_none(), "readback writes nothing: {verb}");
                 match verb {
                     "attempts?fmt=json&since=1d" => Ok(json!([])),
+                    "feeder_backoff?fmt=json&project=plangraph" => {
+                        Ok(json!({"limits":{},"items":{}}))
+                    }
                     "whoami?fmt=json" => Ok(json!({"name":"fixture","role":self.0})),
                     _ => panic!("unexpected Keeper verb: {verb}"),
                 }
@@ -442,6 +449,59 @@ esac"
             decide("router")["refusals"],
             json!(["keeper_principal:fixture:router"])
         );
+    }
+
+    /// A pacing snapshot still counts ready reviews after the work cutoff.
+    #[test]
+    fn pacing_snapshot_uses_the_hard_deadline() {
+        use crate::feeder::deadline::{DeadlineGuard, DEADLINE};
+        use std::cell::RefCell;
+
+        struct PacingKeeper {
+            hard: Instant,
+            guard: RefCell<Option<DeadlineGuard>>,
+        }
+        impl Transport for PacingKeeper {
+            fn call(&self, verb: &str, _: Option<Value>) -> Result<Value, String> {
+                if verb == "snapshot?fmt=json" {
+                    return Err(DEADLINE.into());
+                }
+                if verb == "attempts?fmt=json&since=1d" {
+                    return Ok(json!([]));
+                }
+                // The start budget is the last read before admission.
+                assert_eq!(verb, "feeder_backoff?fmt=json&project=plangraph");
+                let work = Instant::now();
+                *self.guard.borrow_mut() = Some(
+                    Deadlines {
+                        work,
+                        launch: self.hard,
+                        hard: self.hard,
+                    }
+                    .install(),
+                );
+                Ok(json!({"limits":{},"items":{}}))
+            }
+            fn call_before(
+                &self,
+                verb: &str,
+                _: Option<Value>,
+                end: Option<Instant>,
+            ) -> Result<Value, String> {
+                assert_eq!(verb, "snapshot?fmt=json");
+                assert_eq!(end, Some(self.hard));
+                Ok(json!({"items":[{"key":"plangraph:REVIEW","state":"in_review"}]}))
+            }
+        }
+        let mut live = Live::new("fixture-worker", "[max_writers]\nfixture-worker = 5\n");
+        live.options.dry = false;
+        let keeper = PacingKeeper {
+            hard: Instant::now() + Duration::from_secs(60),
+            guard: RefCell::new(None),
+        };
+        let row = live.decision_with_keeper(&[], Some(&keeper)).unwrap();
+        assert_eq!(row["reason"], "tick_budget", "{row}");
+        assert_eq!(row["codex_pool"]["ready_items"], 2, "{row}");
     }
 
     /// A stale quota notice is preserved alongside genuine host refusals.

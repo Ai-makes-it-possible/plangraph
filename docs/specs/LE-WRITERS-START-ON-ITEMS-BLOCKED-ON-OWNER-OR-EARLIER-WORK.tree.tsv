@@ -2,12 +2,29 @@ path	disposition	budget	entry_points	label
 rust/plangraph-cli/src/feeder/selection.rs	write	-	prepare_ready and shared structured eligibility check	changed
 rust/plangraph-cli/src/feeder/batch_admission.rs	write	-	validate all explicit roster members before placement	changed
 rust/plangraph-cli/src/feeder/workflow.rs	write	-	recheck prerequisites before claim and launch	changed
-rust/plangraph-cli/src/feeder/receipts.rs	write	-	settle blocked no-diff runs and persist park before releasing epoch	changed
 rust/plangraph-cli/src/feeder/runtime.rs	write	-	publish parked rows and carry across ticks	changed
 rust/pg-spawnd/src/native_writer_flow.rs	write	-	recognize structured blocked reply before no-commit resume	changed
 rust/pg-spawnd/src/native_writer_idle_tests.rs	write	-	finish blocked reply without a fix round	changed
 rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	-	ready and explicit admission state transitions	changed
 rust/plangraph-cli/src/feeder/form.rs	write	-	emit parked rows in batch proposals	changed
 changelog.d/LE-WRITERS-START-ON-ITEMS-BLOCKED-ON-OWNER-OR-EARLIER-WORK.md	write	-	release note	new
-rust/plangraph-cli/src/feeder/adapters/http.rs	write	-	strict no-content response for Keeper park only	changed
 rust/pg-spawnd/src/native_writer.rs	write	-	terminal blocked_no_diff result and durable finish	changed
+rust/plangraph-cli/src/feeder/selection/prerequisites.rs	write	-	Classify authoritative holds in explicit admission and feeder selection	new
+rust/plangraph-cli/src/feeder/adapters.rs	write	-	Apply fresh admission guards before handing a batch to the spawner	changed
+rust/plangraph-cli/src/feeder/sources.rs	write	-	Read the Keeper snapshot used by prerequisite admission	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	-	Reopen resumed writer state	changed
+rust/pg-spawnd/src/native_writer_host.rs	write	-	Verify source through the Host Git runner	changed
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	-	Provide lifecycle test fixtures	changed
+rust/pg-spawnd/src/native_writer_blocked.rs	write	-	Validate the run-bound artifact before idle resume	new
+rust/pg-spawnd/src/native_writer_blocked_tests.rs	write	-	Verify real Git cleanliness and stale or foreign artifacts	new
+rust/plangraph-cli/tests/feeder_batches.rs	write	-	Drive explicit admission for ordinary and fix rosters	changed
+rust/plangraph-cli/tests/feeder_slots.rs	write	-	Exercise re-selection after a member becomes blocked	changed
+rust/plangraph-cli/tests/feeder_support/mod.rs	write	-	Provide the fresh-admission fixture	changed
+docs/feeder-decision-evidence.md	write	-	Describe advisory readiness and owner follow-up	new
+docs/native-codex-writer.md	write	-	Document the native terminal result and reopen rules	changed
+docs-map.d/a66bb93ec526906caed658d8ca6e90cff2f4f7270b37d40eb7adbb435d628f4c.map	write	-	Map the new source to its operator documentation	new
+docs-map.d/363d4814091b3da2537a1cbeac98bf870130da568a6efd6715c717b06954e993.map	write	-	Map the new source to its operator documentation	new
+docs-map.d/fa40b8baff7dace7bb957167dff58f3cd30b446f4efc5388e2047e13339db611.map	write	-	Map the new source to its operator documentation	new
+rust/plangraph-cli/src/feeder/receipts.rs	write	-	Exercise settlement-free terminal receipt cleanup	changed
+rust/plangraph-cli/tests/feeder_safety_support/mod.rs	write	-	Serve a fixture snapshot to the actual batch command	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	-	Define the fresh prerequisite hook used before launch	changed

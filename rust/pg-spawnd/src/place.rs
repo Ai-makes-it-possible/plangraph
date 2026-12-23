@@ -1,9 +1,5 @@
-use pg_spawnd::record_file::{read_json, ReadError};
-use pg_worker_core::{
-    admission::{decide, learn::CompletedRun, Choice, Request, RunClass},
-    hosts::HostRegistry,
-};
-use serde_json::Value;
+use pg_spawnd::record_file::read_json;
+use pg_worker_core::admission::{decide, shadow as placement_shadow, Choice, Request};
 use std::{fs::OpenOptions, io::Write, path::Path, time::SystemTime};
 
 const USAGE: &str = "usage: pg-spawnd place --json --readings FILE [--log FILE]";
@@ -40,79 +36,22 @@ pub(crate) fn observe_route(state: &Path, role: &str) {
     }
 }
 
-fn role_class(role: &str) -> Option<RunClass> {
-    match role {
-        "implement" => Some(RunClass::Writer),
-        "review" => Some(RunClass::Reviewer),
-        "research" => Some(RunClass::Research),
-        "orchestrate" => Some(RunClass::SessionOrchestrate),
-        _ => None,
-    }
-}
-
+/// Use the same frozen fleet request as the feeder for a native route observation.
 fn observe(state: &Path, role: &str) -> Result<(), String> {
-    let Some(class) = role_class(role) else {
-        return Ok(());
-    };
-    let directory = state.join("placement-shadow");
-    let value = match read_json(&directory.join(format!("{role}.json"))) {
-        Ok(value) => value,
-        Err(ReadError::Missing) => return Ok(()),
-        Err(ReadError::Invalid) => return Err("invalid readings file".into()),
-    };
-    let mut request: Request =
-        serde_json::from_value(value).map_err(|_| "invalid readings request")?;
-    if request.class != class {
-        return Err("readings class does not match route".into());
-    }
-    request.now = SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_err(|_| "system clock predates epoch")?
         .as_secs();
-    let registry = crate::worker_liveness::registry()?;
-    request.hosts.retain_mut(|reading| {
-        let Some(host) = registry
-            .resolve(&reading.host)
-            .filter(|host| host.id == reading.host)
-        else {
-            return false;
-        };
-        reading.host_class = host.class;
-        reading.mem_floor_mb = reading.mem_floor_mb.max(host.caps.mem_floor_mb);
-        true
-    });
-    request.completed_runs = crate::records::list_runs(state)
-        .iter()
-        .filter_map(|record| completed_run(record, &registry, class))
-        .collect();
-    let choice = decide(&request)?;
-    log_decision(&directory.join("decisions.jsonl"), &request, &choice)
-}
-
-fn completed_run(record: &Value, registry: &HostRegistry, class: RunClass) -> Option<CompletedRun> {
-    if record["status"] != "completed" {
-        return None;
+    let request = placement_shadow::read(state, role, now, crate::worker_liveness::registry)?;
+    if let Some(request) = request {
+        let choice = decide(&request)?;
+        log_decision(
+            &state.join("placement-shadow/decisions.jsonl"),
+            &request,
+            &choice,
+        )?;
     }
-    let recorded_class = match record.get("run_class") {
-        Some(value) => serde_json::from_value(value.clone()).ok()?,
-        None => role_class(record["role"].as_str()?)?,
-    };
-    if recorded_class != class {
-        return None;
-    }
-    let started = record["started"].as_f64()?;
-    let ended = record["ended"].as_f64()?;
-    if started < 0.0 || ended <= started {
-        return None;
-    }
-    Some(CompletedRun {
-        class,
-        host_class: registry.resolve(record["host"].as_str()?)?.class,
-        ended_at: ended as u64,
-        peak_rss_mb: record["peak_rss_mb"].as_u64()?,
-        cpu_seconds: record["cpu_seconds"].as_f64()?,
-        wall_s: ended - started,
-    })
+    Ok(())
 }
 
 fn log_decision(path: &Path, request: &Request, choice: &Choice) -> Result<(), String> {
