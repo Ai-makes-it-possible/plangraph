@@ -74,7 +74,6 @@ fn the_count_over_thousands_of_ended_records_is_quick_and_equals_the_full_read()
 /// later in order starts again meanwhile.
 #[test]
 fn admission_counts_a_run_that_starts_again_while_it_reads() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     let mut gone = std::process::Command::new("true").spawn().unwrap();
@@ -84,8 +83,7 @@ fn admission_counts_a_run_that_starts_again_while_it_reads() {
     record(state, "run-a", abandoned);
     record(state, "run-z", json!({"status":"queued"}));
     let journal = state.join("run-lifecycle");
-    fs::create_dir(&journal).unwrap();
-    fs::set_permissions(&journal, fs::Permissions::from_mode(0o700)).unwrap();
+    pg_worker_core::run::record_io::ensure_private_dir(&journal).unwrap();
     let held = pg_worker_core::lockfile::try_lock(&journal.join("lock"))
         .unwrap()
         .unwrap();
