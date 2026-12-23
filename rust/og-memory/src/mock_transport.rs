@@ -25,6 +25,7 @@ impl Transport for MockTransport {
         Ok(Snapshot {
             graph_commit: self.revision.to_string(),
             facts: self.facts.clone(),
+            unfinished: vec![],
         })
     }
     fn commit(&mut self, v: &Validated, expected: &str) -> Result<Receipt, Error> {

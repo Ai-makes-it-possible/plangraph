@@ -159,7 +159,6 @@ fn recall_rejects_incomplete_mismatched_and_unpinned_companions() {
     for fault in [
         "metadata",
         "key",
-        "missing",
         "commit",
         "count",
         "unpinned",
@@ -169,6 +168,11 @@ fn recall_rejects_incomplete_mismatched_and_unpinned_companions() {
     ] {
         assert!(matches!(recall(fault), Err(Error::Unverified)));
     }
+}
+
+#[test]
+fn a_record_without_its_state_is_not_returned_as_saved() {
+    assert!(recall("missing").unwrap().facts.is_empty());
 }
 
 #[test]
@@ -190,6 +194,7 @@ fn unavailable_publication_is_terminal_without_readback_or_retry() {
             Ok(crate::io::Snapshot {
                 graph_commit: "before".into(),
                 facts: vec![],
+                unfinished: vec![],
             })
         }
         fn commit(&mut self, _: &crate::Validated, _: &str) -> Result<crate::io::Receipt, Error> {

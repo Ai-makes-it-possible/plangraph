@@ -14,6 +14,7 @@ use ledger::{BLOCKED_LIMIT, INVALID_SCOPE};
 #[cfg(any(test, feature = "mock"))]
 pub use mock_transport::MockTransport;
 use readback::matching;
+pub(crate) use readback::state_only;
 pub use supersede::revision_slug;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -32,6 +33,17 @@ pub enum Error {
     },
     WritesDisabled,
     InvalidScope,
+    /// A record at this key has no finished state; the slug.
+    UnfinishedRecord(String),
+}
+impl Error {
+    /// The payload-free text a caller reads.
+    pub fn label(&self) -> String {
+        match self {
+            Self::UnfinishedRecord(slug) => format!("unfinished record {slug}"),
+            other => format!("{other:?}"),
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt(pub String);
@@ -41,9 +53,18 @@ pub struct Saved {
     pub receipt: Receipt,
     pub superseded: bool,
 }
+/// A committed record whose saved state is missing or unreadable. It is no
+/// fact; its key alone is closed to writes.
+#[derive(Clone, Debug)]
+pub struct Unfinished {
+    pub envelope: Envelope,
+    /// No state at all and a readable record: the identical remember finishes it.
+    pub finishable: bool,
+}
 pub struct Snapshot {
     pub graph_commit: String,
     pub facts: Vec<Saved>,
+    pub unfinished: Vec<Unfinished>,
 }
 /// Implementations must atomically upsert nodes AND edges, preserving provenance,
 /// scoped by (project, kind, slug). A 412 is Conflict and has no effect.
@@ -56,6 +77,15 @@ pub trait Transport {
     /// Whether this reader uses the central graph stored by the CLI baseline pull.
     fn supports_local_copy(&self) -> bool {
         false
+    }
+    /// Write only the saved state of a record that is already there.
+    fn finish(&mut self, fact: &Validated, if_graph_commit: &str) -> Result<Receipt, Error> {
+        let _ = (fact, if_graph_commit);
+        Err(Error::Unavailable)
+    }
+    /// Step and answer class of the latest failed exchange since the last call.
+    fn take_failure(&mut self) -> Option<String> {
+        None
     }
     fn read(&mut self, project: &str) -> Result<Snapshot, Error>;
     fn commit(&mut self, fact: &Validated, if_graph_commit: &str) -> Result<Receipt, Error>;
@@ -70,6 +100,7 @@ pub trait Transport {
 pub struct Recall<'a> {
     pub saved: Vec<Envelope>,
     pub superseded: Vec<Envelope>,
+    pub unfinished: Vec<Unfinished>,
     pub graph_commit: String,
     pub retained_blocked: Vec<&'a Blocked>,
     pub stale: bool,
@@ -80,6 +111,7 @@ pub struct Memory<T> {
     pub writes_enabled: bool,
     blocked: Vec<Blocked>,
     local_copy: Option<(std::path::PathBuf, u64)>,
+    read_back: Option<&'static str>,
 }
 
 impl<T: Transport> Memory<T> {
@@ -90,7 +122,29 @@ impl<T: Transport> Memory<T> {
             writes_enabled: true,
             blocked: vec![],
             local_copy: None,
+            read_back: None,
         }
+    }
+
+    /// `error` with the step and answer class behind it; payload-free.
+    pub fn reason(&mut self, error: &Error) -> String {
+        let steps: Vec<_> = self
+            .transport
+            .take_failure()
+            .into_iter()
+            .chain(self.read_back.take().map(str::to_owned))
+            .collect();
+        if steps.is_empty() {
+            error.label()
+        } else {
+            format!("{} ({})", error.label(), steps.join(", "))
+        }
+    }
+
+    /// Drop what an earlier operation or a retried attempt left behind.
+    fn forget_failure(&mut self) {
+        self.transport.take_failure();
+        self.read_back = None;
     }
 
     /// Enable CLI recall fallback for this instance, with the current Unix time.
@@ -103,6 +157,7 @@ impl<T: Transport> Memory<T> {
         if !crate::slug_ok(project) || project.starts_with("routing-") {
             return Err(Error::InvalidScope);
         }
+        self.forget_failure();
         let (snapshot, age) = match (self.transport.read(project), &self.local_copy) {
             (Err(Error::Outage), Some((directory, now)))
                 if self.transport.supports_local_copy() =>
@@ -120,6 +175,7 @@ impl<T: Transport> Memory<T> {
         Ok(Recall {
             saved: saved.into_iter().map(|f| f.envelope).collect(),
             superseded: superseded.into_iter().map(|f| f.envelope).collect(),
+            unfinished: snapshot.unfinished,
             graph_commit: snapshot.graph_commit,
             retained_blocked: self
                 .blocked
@@ -137,6 +193,7 @@ impl<T: Transport> Memory<T> {
         e: &Envelope,
         caps: &Capabilities,
     ) -> Result<Receipt, Error> {
+        self.forget_failure();
         let result = self.save(project, e, caps);
         if let Err(ref reason) = result {
             // Retain only sanitized reasons, never caller payloads or receipts.
@@ -185,6 +242,8 @@ impl<T: Transport> Memory<T> {
             if let Some(r) = matching(&before, e) {
                 return Ok(r);
             }
+            // Refused here, before anything else becomes history.
+            let finishing = state_only(&before.unfinished, e)?;
             if !archived {
                 archived = true;
                 if let Some(current) = supersede::replaced(&before, e) {
@@ -193,15 +252,25 @@ impl<T: Transport> Memory<T> {
                 }
             }
             attempts += 1;
-            let receipt = match self.transport.commit(validated, &before.graph_commit) {
+            self.forget_failure();
+            let written = if finishing {
+                self.transport.finish(validated, &before.graph_commit)
+            } else {
+                self.transport.commit(validated, &before.graph_commit)
+            };
+            let receipt = match written {
                 Ok(r) => Some(r),
                 Err(Error::Conflict) => continue, // next attempt MUST re-read
                 Err(Error::Unknown) => None,
                 Err(e) => return Err(e),
             };
             let after = self.transport.read(&e.project)?;
-            let verified = matching(&after, e).ok_or(Error::Unverified)?;
+            let Some(verified) = matching(&after, e) else {
+                self.read_back = Some("read-back: fact absent");
+                return Err(Error::Unverified);
+            };
             if receipt.as_ref().is_some_and(|r| r != &verified) {
+                self.read_back = Some("read-back: other receipt");
                 return Err(Error::Unverified);
             }
             return Ok(verified);

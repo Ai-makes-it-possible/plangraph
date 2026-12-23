@@ -42,7 +42,7 @@ pub fn dispatch<T: Transport>(
             }
             m.remember(&project, &e, c)
                 .map(|r| json!({"receipt":r.0}))
-                .map_err(|e| format!("{e:?}"))
+                .map_err(|e| e.label())
         }
         "recall" if input.envelope.is_none() => {
             let r = m.recall(&project).map_err(|e| format!("{e:?}"))?;
@@ -65,6 +65,14 @@ pub fn dispatch<T: Transport>(
                 "graph_commit":r.graph_commit});
             if let Some(age) = r.stale_age_seconds {
                 out["stale_age_seconds"] = json!(age);
+            }
+            if !r.unfinished.is_empty() {
+                let names: Vec<_> = r
+                    .unfinished
+                    .iter()
+                    .map(|u| format!("{}/{}", u.envelope.kind, u.envelope.slug))
+                    .collect();
+                out["unfinished"] = json!(names);
             }
             if input.history == Some(true) {
                 out["superseded"] = json!(r.superseded);

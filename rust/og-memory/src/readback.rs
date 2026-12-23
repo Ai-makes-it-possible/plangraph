@@ -1,5 +1,5 @@
 //! Equality checks used to reconcile committed facts without replaying writes.
-use super::{Envelope, Receipt, Snapshot};
+use super::{Envelope, Error, Receipt, Snapshot, Unfinished};
 
 pub(super) fn matching(snapshot: &Snapshot, e: &Envelope) -> Option<Receipt> {
     snapshot
@@ -24,4 +24,24 @@ pub(super) fn same(a: &Envelope, b: &Envelope) -> bool {
             .iter()
             .zip(&b.relations)
             .all(|(a, b)| a.edge == b.edge && a.target_slug == b.target_slug)
+}
+
+/// Whether writing `e` only has to write the state of the record at its key. Any
+/// other unfinished record there refuses the write; a record without an actor is
+/// written again with the actor of its identical remember.
+pub(crate) fn state_only(unfinished: &[Unfinished], e: &Envelope) -> Result<bool, Error> {
+    let Some(found) = unfinished.iter().find(|u| {
+        u.envelope.project == e.project && u.envelope.kind == e.kind && u.envelope.slug == e.slug
+    }) else {
+        return Ok(false);
+    };
+    let unnamed = found.envelope.actor.is_empty();
+    let mut held = found.envelope.clone();
+    if unnamed {
+        held.actor.clone_from(&e.actor);
+    }
+    if !found.finishable || !same(&held, e) {
+        return Err(Error::UnfinishedRecord(e.slug.clone()));
+    }
+    Ok(!unnamed || e.actor.is_empty())
 }
