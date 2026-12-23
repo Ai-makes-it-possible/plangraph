@@ -11,6 +11,7 @@
       ],
       "write_set": [
         "rust/plangraph-cli/src/owner_web/mod.rs",
+        "rust/plangraph-cli/src/owner_web/requests.rs",
         "rust/plangraph-cli/src/owner_web/serve.rs",
         "rust/plangraph-cli/src/owner_web/store.rs",
         "rust/plangraph-cli/src/fleet_msg/endpoint.rs",

@@ -3,8 +3,8 @@ import type { Order } from "@/data/owner"
 import type { Item } from "@/data/plan"
 import { orderRows, projectRows, reorder } from "./projects"
 
-/** The saved order; null while none is saved, whatever start value the service names. */
-export const savedOrder = (order: Order | null) => (order && order.seq > 0 ? order.order : null)
+/** The saved order; null while none is saved or it cannot be read, whatever start value the service names. */
+export const savedOrder = (order: Order | null) => (order && order.seq > 0 && !order.unreadable ? order.order : null)
 
 /** Every project that has items, in the order the pages show. */
 export const projectOrder = (items: Item[], groups: GroupsFile, order: Order | null): string[] =>

@@ -243,12 +243,11 @@ describe("what happens without an answer", () => {
     )
   })
 
-  test("a long text for no default is cut in the list and whole above the options", () => {
+  test("a long text for no default is whole in the list and above the options", () => {
     const long = `on Friday ${"the old fence is taken down ".repeat(6)}for good`
     const found = says({ default: null }, [`No default: ${long}`])!
     expect(found.sentence).toBe(`Without your answer: ${long}`)
-    expect(found.short).toBe(`If you do not answer: ${cut(long)}`)
-    expect(found.short.endsWith("…")).toBe(true)
+    expect(found.short).toBe(`If you do not answer: ${long}`)
   })
 })
 
@@ -337,5 +336,29 @@ describe("the order of the list", () => {
     ["a saved order", order(["delta", "alpha", "gamma"], 4), ["B-TODAY", "A-FAR", "G-SAME", "D-NONE", "A-NONE", "G-OVER", "G-NONE", "B-NONE", "Q-NONE"]],
   ])("%s", (_, saved, expected) => {
     expect(questionsOf(items, NOW, projectOrder(items, groups, saved)).map((q) => q.item.id)).toEqual(expected)
+  })
+})
+
+describe("what the owner has answered", () => {
+  const items = [
+    item("OPEN", "open", ready),
+    item("OTHERS", "open"),
+    item("DONE", "done", ready),
+    item("DROPPED", "cancelled", ready),
+    item("NEXT", "open", {}, ["DONE"]),
+    item("SILENT", "done", ready),
+  ]
+  const answers = new Map(["OPEN", "OTHERS", "DONE", "DROPPED", "GONE"].map((id) => [`alpha:${id}`, {}]))
+
+  test("is listed whoever it belongs to now and whether it is open, done or cancelled", () => {
+    const found = sections(questionsOf(read(items), NOW, [], answers), answers)
+    expect(found.answered.map((q) => q.item.id).sort()).toEqual(["DONE", "DROPPED", "OPEN", "OTHERS"])
+    expect(found.gone).toEqual(["alpha:GONE"])
+    expect([...found.waiting, ...found.later]).toEqual([])
+  })
+
+  test("a done item is not said to block anything", () => {
+    const done = questionsOf(read(items), NOW, [], answers).find((q) => q.item.id === "DONE")!
+    expect(done.blocked).toEqual([])
   })
 })
