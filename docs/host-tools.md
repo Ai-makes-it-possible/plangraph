@@ -843,3 +843,9 @@ For provisioning from another directory, pass `--project PATH` to
 `host-sync --install-env writer-test-postgres`. Deployment passes the selected
 checkout so provisioning can use its test interpreter. An explicit `PG_BIN`
 must identify a complete PostgreSQL 16 tool directory.
+
+## Branch cleanup credentials
+
+`plangraph lane-cleanup --apply` signs the land App's token itself, so a host needs no separate
+GitHub tool for it: the site config's `land_app.issuer` and the App's private key file (mode 0600,
+`land_app.key_file`). The dry run needs neither. Setup and refusals: [lane lifetime](lane-lifetime.md#the-land-app-token).

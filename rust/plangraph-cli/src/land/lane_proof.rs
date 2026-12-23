@@ -1,7 +1,12 @@
-//! Classification of one lane head against fresh main, by whitespace-exact git proofs only.
-use pg_worker_core::lane_delete::run_git;
+//! Classification of one branch head against fresh main, by whitespace-exact git proofs only,
+//! and the replacement records that prove a lane superseded.
+use super::lane_cleanup::{append, flag, gh_host, pair, state_dir, USAGE};
+use super::lane_remote::refresh;
+use pg_worker_core::lane_delete::{self, run_git};
+use pg_worker_core::lane_repo;
 use serde::Deserialize;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -12,6 +17,13 @@ pub(super) enum Class {
     Superseded(String),
     Stale,
     Live,
+    /// A merged pull request still ends at this head.
+    PrMerged,
+    /// A branch outside `lane/*` that nothing shows as finished.
+    Unmerged,
+    Protected,
+    Evidence,
+    Unproven,
 }
 
 impl Class {
@@ -22,10 +34,19 @@ impl Class {
             Class::Superseded(by) => format!("superseded-by:{by}"),
             Class::Stale => "stale".into(),
             Class::Live => "live".into(),
+            Class::PrMerged => "pr-merged".into(),
+            Class::Unmerged => "unmerged".into(),
+            Class::Protected => "protected".into(),
+            Class::Evidence => "evidence".into(),
+            Class::Unproven => "unproven".into(),
         }
     }
-    pub fn deletable(&self) -> bool {
-        matches!(self, Class::Merged | Class::InMain | Class::Superseded(_))
+    /// The label without its subject, for the per-class count.
+    pub fn kind(&self) -> String {
+        match self {
+            Class::Superseded(_) => "superseded".into(),
+            _ => self.label(),
+        }
     }
 }
 
@@ -38,26 +59,63 @@ pub(super) struct Replacement {
     pub new_sha: String,
 }
 
+/// A proof read in a fixed form: no replace object stands in for a commit, and no log setting of
+/// the checkout adds text to the answer.
+fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    let mut fixed = vec!["--no-replace-objects", "-c", "log.showSignature=false"];
+    fixed.extend_from_slice(args);
+    run_git(repo, &fixed, 300).map_err(|e| e.to_string())
+}
+
 pub(super) fn ok(repo: &Path, args: &[&str]) -> Result<bool, String> {
-    run_git(repo, args, 300)
-        .map(|o| o.status.success())
-        .map_err(|e| e.to_string())
+    Ok(git(repo, args)?.status.success())
 }
 
 pub(super) fn out(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let o = run_git(repo, args, 300).map_err(|e| e.to_string())?;
+    let o = git(repo, args)?;
     if !o.status.success() {
         return Err(format!("git {} failed", args.first().unwrap_or(&"")));
     }
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+/// The commit of `sha` must be held here before anything is proven about it.
+pub(super) fn present(repo: &Path, sha: &str) -> Result<(), String> {
+    if ok(repo, &["cat-file", "-e", &format!("{sha}^{{commit}}")])? {
+        Ok(())
+    } else {
+        Err("commit not fetched".into())
+    }
+}
+
+pub(super) fn inside(repo: &Path, sha: &str, main: &str) -> Result<bool, String> {
+    ok(repo, &["merge-base", "--is-ancestor", sha, main])
+}
+
+/// The committer time in the header of a raw commit object.
+fn committed_at(commit: &str) -> Option<u64> {
+    let header = commit.lines().take_while(|line| !line.is_empty());
+    let line = header
+        .into_iter()
+        .find_map(|line| line.strip_prefix("committer "))?;
+    line.split_whitespace().rev().nth(1)?.parse().ok()
+}
+
+/// Seconds since the commit date of `sha`; a date that does not parse is an error, never "old".
+pub(super) fn age_secs(repo: &Path, sha: &str) -> Result<u64, String> {
+    let commit = out(repo, &["cat-file", "commit", sha])?;
+    let at = committed_at(&commit).ok_or("commit date unreadable")?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    Ok(now.saturating_sub(at))
+}
+
 /// Merging `other` into `base` is clean and yields base's own tree: every change of `other`
 /// (merge commits and whitespace included) is already in `base`. Patch ids are never used:
 /// they ignore whitespace, which can change behaviour.
 pub(super) fn adds_nothing(repo: &Path, base: &str, other: &str) -> Result<bool, String> {
-    let merged = run_git(repo, &["merge-tree", "--write-tree", base, other], 300)
-        .map_err(|e| e.to_string())?;
+    let merged = git(repo, &["merge-tree", "--write-tree", base, other])?;
     if !merged.status.success() {
         return Ok(false);
     }
@@ -66,14 +124,13 @@ pub(super) fn adds_nothing(repo: &Path, base: &str, other: &str) -> Result<bool,
         .next()
         .unwrap_or("")
         .to_string();
-    Ok(!tree.is_empty() && tree == out(repo, &["rev-parse", &format!("{base}^{{tree}}")])?.trim())
+    Ok(lane_delete::valid_sha(&tree)
+        && tree == out(repo, &["rev-parse", &format!("{base}^{{tree}}")])?.trim())
 }
 
 /// The old branch's whole delta is in the new branch or in main.
 pub(super) fn preserved_by(repo: &Path, main: &str, old: &str, new: &str) -> Result<bool, String> {
-    Ok(ok(repo, &["merge-base", "--is-ancestor", old, new])?
-        || adds_nothing(repo, new, old)?
-        || adds_nothing(repo, main, old)?)
+    Ok(inside(repo, old, new)? || adds_nothing(repo, new, old)? || adds_nothing(repo, main, old)?)
 }
 
 pub(super) fn stem(reference: &str) -> (&str, u32) {
@@ -96,10 +153,8 @@ pub(super) fn classify(
     sha: &str,
     records: &[Replacement],
 ) -> Result<Class, String> {
-    if !ok(repo, &["cat-file", "-e", &format!("{sha}^{{commit}}")])? {
-        return Err("commit not fetched".into());
-    }
-    if ok(repo, &["merge-base", "--is-ancestor", sha, main])? {
+    present(repo, sha)?;
+    if inside(repo, sha, main)? {
         return Ok(Class::Merged);
     }
     if adds_nothing(repo, main, sha)? {
@@ -123,16 +178,55 @@ pub(super) fn classify(
             return Ok(Class::Superseded(rec.new_ref.clone()));
         }
     }
-    let age = out(repo, &["log", "-1", "--format=%ct", sha])?
-        .trim()
-        .parse::<u64>()
-        .unwrap_or(0);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    Ok(if now.saturating_sub(age) > stale_days * 86400 {
+    Ok(if age_secs(repo, sha)? > stale_days * 86400 {
         Class::Stale
     } else {
         Class::Live
     })
+}
+
+pub(super) fn record_replacement(args: &[String]) -> Result<(), String> {
+    let state = state_dir(args)?;
+    let repo = PathBuf::from(flag(args, "--repo").ok_or(USAGE)?);
+    let remote = flag(args, "--remote").unwrap_or_else(lane_delete::remote_name);
+    let key = flag(args, "--batch-key")
+        .filter(|k| !k.is_empty())
+        .ok_or(USAGE)?;
+    let (old_ref, old_sha) = pair(&flag(args, "--old").ok_or(USAGE)?)?;
+    let (new_ref, new_sha) = pair(&flag(args, "--new").ok_or(USAGE)?)?;
+    let (old_stem, old_n) = stem(&old_ref);
+    let (new_stem, new_n) = stem(&new_ref);
+    if old_stem != new_stem || new_n <= old_n {
+        return Err("replacement must be a later round of the same lane".into());
+    }
+    let gh_repo = flag(args, "--gh-repo").ok_or(USAGE)?;
+    lane_repo::verify(&repo, &remote, &gh_host(args), &gh_repo)?;
+    refresh(&repo, None, &remote)?;
+    for (reference, sha) in [(&old_ref, &old_sha), (&new_ref, &new_sha)] {
+        let now = lane_delete::remote_sha(&repo, &remote, reference).map_err(|e| e.to_string())?;
+        if now.as_deref() != Some(sha.as_str()) {
+            return Err(format!("{reference} is not at {sha} on {remote}"));
+        }
+    }
+    let main = format!("refs/remotes/{remote}/main");
+    if !preserved_by(&repo, &main, &old_sha, &new_sha)? {
+        return Err("the replacement does not preserve the old branch's work".into());
+    }
+    let row = serde_json::json!({"batch_key": key, "old_ref": old_ref, "old_sha": old_sha,
+        "new_ref": new_ref, "new_sha": new_sha});
+    append(&state.join(RECORDS), &format!("{row}\n")).map_err(|e| e.to_string())
+}
+
+const RECORDS: &str = "lane-replacements.jsonl";
+
+pub(super) fn replacements(state: &Path) -> Result<Vec<Replacement>, String> {
+    match std::fs::read_to_string(state.join(RECORDS)) {
+        Ok(text) => text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).map_err(|e| e.to_string()))
+            .collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e.to_string()),
+    }
 }

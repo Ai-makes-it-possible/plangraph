@@ -1,6 +1,7 @@
 //! The repository the lane deletes read and push in: one canonical host and `OWNER/NAME` for
 //! the fetch URL, the effective push URL (`pushurl` and `insteadOf` applied) and the pull request reads.
 use crate::lane_delete::run_git;
+use crate::remote_auth::TokenAddress;
 use std::path::{Path, PathBuf};
 
 /// `host` is empty for a local path, whose `path` is then the canonical absolute directory (two
@@ -113,24 +114,41 @@ fn parse_url(url: &str, base: Option<&Path>) -> Option<RepoId> {
     local(url, base)
 }
 
+/// The fetch or push URLs of `remote` with `pushurl` and `insteadOf` applied; never empty.
+fn urls(repo: &Path, remote: &str, extra: &[&str]) -> Result<Vec<String>, String> {
+    let mut args = vec!["remote", "get-url", "--all"];
+    args.extend_from_slice(extra);
+    args.push(remote);
+    let out = run_git(repo, &args, 30).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let list: Vec<String> = text.lines().map(|l| l.trim().to_string()).collect();
+    if !out.status.success() || list.is_empty() || list.iter().any(String::is_empty) {
+        return Err(format!("remote {remote} has no URL"));
+    }
+    Ok(list)
+}
+
+/// The one address a token for `remote` may be sent to: every fetch and push URL is this same
+/// https URL without credentials. The refusal never repeats a URL.
+pub fn token_address(repo: &Path, remote: &str) -> Result<TokenAddress, String> {
+    let mut all = urls(repo, remote, &[])?;
+    all.extend(urls(repo, remote, &["--push"])?);
+    all.dedup();
+    match all.as_slice() {
+        [url] => TokenAddress::parse(url),
+        _ => None,
+    }
+    .ok_or_else(|| {
+        format!("remote {remote} must use https URLs without credentials, all the same, so the App token has one address")
+    })
+}
+
 /// Every fetch URL and every push URL of `remote` (`pushurl`, `insteadOf` applied) must reduce to
 /// one repository identity; returns it. A named push can reach several destinations, so all count.
 pub fn destination(repo: &Path, remote: &str) -> Result<RepoId, String> {
-    let urls = |extra: &[&str]| -> Result<Vec<String>, String> {
-        let mut args = vec!["remote", "get-url", "--all"];
-        args.extend_from_slice(extra);
-        args.push(remote);
-        let out = run_git(repo, &args, 30).map_err(|e| e.to_string())?;
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        let list: Vec<String> = text.lines().map(|l| l.trim().to_string()).collect();
-        if !out.status.success() || list.is_empty() || list.iter().any(String::is_empty) {
-            return Err(format!("remote {remote} has no URL"));
-        }
-        Ok(list)
-    };
     let mut ids = Vec::new();
     for (what, extra) in [("fetch", &[][..]), ("push", &["--push"][..])] {
-        for url in urls(extra)? {
+        for url in urls(repo, remote, extra)? {
             ids.push(
                 parse(&url)
                     .ok_or_else(|| format!("{what} URL of {remote} is not a repository URL"))?,
