@@ -10,10 +10,24 @@ const POOL_SOURCES: [&str; 5] = [
     "vars.ci_queue_",
 ];
 const MERGE_GROUP: &str = "github.event_name == 'merge_group'";
+/// The only triggers under which a job may ask for a self-hosted runner. Under any other one, as after
+/// `workflow_run` or `issue_comment`, an outside person can start a run that the fork guard lets through.
+const RUNNER_TRIGGERS: [&str; 5] = [
+    "merge_group",
+    "pull_request",
+    "push",
+    "schedule",
+    "workflow_dispatch",
+];
+
+/// The labels of GitHub's own runners.
+fn hosted_labels() -> Regex {
+    Regex::new(r"^(?:ubuntu|windows|macos)-(?:latest|[0-9.]+)$").unwrap()
+}
 
 /// Check every job of one parsed workflow: what can reach a runner first, then the approved placements.
 pub(super) fn check_jobs(relative: &str, workflow: &Value) -> Result<(), String> {
-    let hosted = Regex::new(r"^(?:ubuntu|windows|macos)-(?:latest|[0-9.]+)$").unwrap();
+    let hosted = hosted_labels();
     for (id, job) in jobs(workflow) {
         if let Some(reason) = violation(workflow, job) {
             return Err(format!("{reason} at {relative}/{id}"));
@@ -34,11 +48,17 @@ pub(super) fn violation(workflow: &Value, job: &Value) -> Option<&'static str> {
         Value::Object(events) => events.keys().map(String::as_str).collect(),
         _ => vec![],
     };
-    // A reusable workflow runs under its caller's event, so it counts as either pull request event.
-    let target = events
-        .iter()
-        .any(|e| ["pull_request_target", "workflow_call"].contains(e));
-    let outside = target || events.is_empty() || events.contains(&"pull_request");
+    let named = !events.is_empty() && events.iter().all(|e| RUNNER_TRIGGERS.contains(e));
+    let hosted = hosted_labels();
+    // A called workflow of this repository is checked as a file of its own.
+    let stays_hosted = match job["runs-on"].as_str() {
+        Some(label) => hosted.is_match(label),
+        None => job["uses"].as_str().is_some_and(|u| u.starts_with("./")),
+    };
+    if !named && !stays_hosted {
+        return Some("self-hosted runner under a trigger that is not allowed");
+    }
+    let outside = events.contains(&"pull_request");
     let condition = expression(job["if"].as_str().unwrap_or_default());
     let merge_only =
         split_top(condition, "||").len() == 1 && split_top(condition, "&&").contains(&MERGE_GROUP);
@@ -48,17 +68,21 @@ pub(super) fn violation(workflow: &Value, job: &Value) -> Option<&'static str> {
     };
     let variable = Regex::new(r"(?i)vars\.\w*(label|pool|runner)").unwrap();
     let variable = |e: &str| variable.is_match(e);
-    for text in strings(&job["runs-on"]) {
-        let text = expression(text);
+    for label in strings(&job["runs-on"]) {
+        let text = expression(label);
         if text.to_ascii_lowercase().contains("self-hosted") {
             return Some("plain self-hosted label");
         }
-        // The fork guard is true under `pull_request_target`, so there it guards nothing.
-        if variable(text) && (target || !only_behind(text, FORK_GUARD, &variable)) {
+        if variable(text) && !only_behind(text, FORK_GUARD, &variable) {
             return Some("self-hosted label variable without the fork guard");
         }
-        if outside && !merge_only && !only_behind(text, MERGE_GROUP, &pool) {
-            return Some("pool label reachable from a pull request");
+        if outside && !merge_only {
+            if !only_behind(text, MERGE_GROUP, &pool) {
+                return Some("pool label reachable from a pull request");
+            }
+            if !label.contains("${{") && !hosted.is_match(label) {
+                return Some("self-hosted label reachable from a pull request");
+            }
         }
     }
     None
@@ -165,10 +189,48 @@ fn pool_runners_are_unreachable_from_outside_pull_requests() {
         );
     }
 
-    // The fork guard is true under `pull_request_target`, so it proves nothing there.
-    let mut target = tests.clone();
-    target["on"]["pull_request_target"] = Value::Null;
-    refused(check_jobs(TESTS, &target), fork, "");
+    // The fork guard is true under every trigger but `pull_request`, whoever caused the run.
+    let untrusted = "self-hosted runner under a trigger that is not allowed";
+    let generic = json!({"runs-on": ["linux", "x64"]});
+    for trigger in [
+        "workflow_run",
+        "pull_request_target",
+        "issue_comment",
+        "issues",
+        "workflow_call",
+    ] {
+        let mut planted = tests.clone();
+        planted["on"][trigger] = Value::Null;
+        refused(check_jobs(TESTS, &planted), untrusted, "");
+        for job in [
+            &tests["jobs"]["rust-lint"],
+            &tests["jobs"]["rust-spike"],
+            &generic,
+            &json!({"uses": "fixture/project/.github/workflows/run.yml@main"}),
+        ] {
+            assert_eq!(violation(&planted, job), Some(untrusted), "{trigger}");
+        }
+        assert_eq!(violation(&planted, &tests["jobs"]["select"]), None);
+    }
+    for on in [
+        json!("workflow_run"),
+        json!(["push", "workflow_run"]),
+        Value::Null,
+    ] {
+        assert_eq!(violation(&json!({ "on": on }), &generic), Some(untrusted));
+    }
+
+    // A generic label reaches a self-hosted runner too.
+    let literal = "self-hosted label reachable from a pull request";
+    refused(
+        plant("rust-lint", json!(["linux", "x64"])),
+        literal,
+        "/rust-lint",
+    );
+    assert_eq!(
+        violation(&tests, &json!({"runs-on": "x64", "if": MERGE_GROUP})),
+        None
+    );
     let mut canary = load(SUPPORT);
     canary["on"]["pull_request"] = Value::Null;
     refused(check_jobs(SUPPORT, &canary), pool, "/runner-canary");

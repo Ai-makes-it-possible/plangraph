@@ -248,7 +248,7 @@ fn queue_runner_label_guard_rejects_planted_violations() {
     fs::create_dir_all(&nested).unwrap();
     let workflow = workflow_dir.join("fixture.yaml");
     let python = nested.join("test_fixture.py");
-    let controls = "jobs:\n  array:\n    runs-on:\n      - 'windows'\n      - linux\n  scalar:\n    runs-on: x64\n  embedded:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo \"['self-hosted', 'x64']\"\n";
+    let controls = "on: push\njobs:\n  array:\n    runs-on:\n      - 'windows'\n      - linux\n  scalar:\n    runs-on: x64\n  embedded:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo \"['self-hosted', 'x64']\"\n";
     let python_control = "RUNNERS = ['self-hosted',\t'linux', ]\n";
     fs::write(&workflow, controls).unwrap();
     fs::write(&python, python_control).unwrap();
