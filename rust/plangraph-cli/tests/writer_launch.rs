@@ -34,6 +34,8 @@ fn spawn_writer_preserves_the_writer_card_and_leg() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         command
             .env("PLANGRAPH_ENV_FILE", dir.path().join("plangraph.env"))
+            .env_remove("PG_URL")
+            .env_remove("PG_TOKEN_FILE")
             .current_dir(dir.path())
             .env("PG_SPAWND_PYTHON", &receiver)
             .env("FIXTURE_ARGV", &log)

@@ -64,6 +64,27 @@ fn spawn_writer_arms_the_worktree_it_launches_from() {
     );
 }
 
+/// A Keeper address without a token file ends the launch before the checkout gets any hooks.
+#[test]
+fn a_launch_refused_for_its_keeper_settings_leaves_the_checkout_unarmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = writer_clone(dir.path());
+    let missing = dir.path().join("missing");
+    let missing = missing.to_str().unwrap();
+    let args = ["spawn-writer", "--card", missing, "--prompt-file", missing];
+    let address = Path::new("http://127.0.0.1:8765");
+    let refused = plangraph(&fixture, &args, &[("PG_URL", address)]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("PG_TOKEN_FILE"), "{stderr}");
+    let configured = command(&fixture.clone)
+        .args(["config", "--worktree", "--get", "core.hooksPath"])
+        .status()
+        .unwrap();
+    assert!(!configured.success());
+    assert!(!fixture.clone.join(".git/pg-managed-hooks-fixture").exists());
+}
+
 /// `land-train push` refuses a clone without the hooks and runs them once the named repair ran.
 #[test]
 fn land_push_refuses_a_clone_without_hooks_and_names_the_repair() {
