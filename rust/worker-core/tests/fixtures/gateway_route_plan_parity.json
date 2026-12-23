@@ -1,0 +1,484 @@
+{
+ "recorded": "plan_spawn (src/plangraph/planner/routing.py) once, leg_reader reporting every model available, no benchmark rows",
+ "cases": [
+  {
+   "role": "review",
+   "writer_families": [
+    "openai"
+   ],
+   "card": {
+    "estimate_tokens": 1000,
+    "diff_ref": {
+     "repo": "/fixture",
+     "base": "base",
+     "head": "head"
+    },
+    "repository_review_required": true
+   },
+   "legs": [
+    {
+     "id": "mimo-v2.6-pro",
+     "tier": "subscription",
+     "harness": "opencode",
+     "model": "mimo/mimo-v2.6-pro",
+     "family": "mimo",
+     "windows": [
+      "128k",
+      "256k",
+      "1m"
+     ],
+     "max_request_tokens": 200000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "",
+     "roles": [
+      "implement",
+      "review",
+      "orchestrate"
+     ],
+     "tool_mode": "inline-only",
+     "disabled": null,
+     "expires": null,
+     "effort": null,
+     "benchmark_optional": false,
+     "harness_fallback": null,
+     "web_access": false,
+     "vision": null,
+     "minimum_client_version": null
+    },
+    {
+     "id": "opencode-go-muse-ember",
+     "tier": "subscription",
+     "harness": "opencode",
+     "model": "opencode-go/muse-ember-1.1-free",
+     "family": "muse",
+     "windows": [
+      "128k",
+      "256k",
+      "1m"
+     ],
+     "max_request_tokens": 900000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "D-7190: Muse Ember 1.1 at default max reasoning effort (no -max id exists; AA index 41, $0.0773 per task, free via opencode-go until 2026-12-15 Pacific)",
+     "roles": [
+      "review",
+      "implement",
+      "research"
+     ],
+     "tool_mode": "tools",
+     "disabled": "operator hold",
+     "expires": 1797638400.0,
+     "effort": null,
+     "benchmark_optional": true,
+     "harness_fallback": null,
+     "web_access": true,
+     "vision": null,
+     "minimum_client_version": null
+    },
+    {
+     "id": "opencode-go-deepseek-v4-flash",
+     "tier": "subscription",
+     "harness": "opencode",
+     "model": "opencode-go/deepseek-v4.1-flash",
+     "family": "deepseek",
+     "windows": [
+      "128k",
+      "256k",
+      "1m"
+     ],
+     "max_request_tokens": 900000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "",
+     "roles": [
+      "review",
+      "implement",
+      "research"
+     ],
+     "tool_mode": "tools",
+     "disabled": null,
+     "expires": null,
+     "effort": null,
+     "benchmark_optional": false,
+     "harness_fallback": null,
+     "web_access": true,
+     "vision": null,
+     "minimum_client_version": null
+    },
+    {
+     "id": "opencode-go-qwen3.8-max",
+     "tier": "subscription",
+     "harness": "opencode",
+     "model": "opencode-go/qwen3.8-max",
+     "family": "qwen",
+     "windows": [
+      "128k"
+     ],
+     "max_request_tokens": 100000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "",
+     "roles": [
+      "review"
+     ],
+     "tool_mode": "tools",
+     "disabled": null,
+     "expires": null,
+     "effort": null,
+     "benchmark_optional": false,
+     "harness_fallback": null,
+     "web_access": false,
+     "vision": null,
+     "minimum_client_version": null
+    },
+    {
+     "id": "opencode-console-muse-spark",
+     "tier": "subscription",
+     "harness": "opencode",
+     "model": "console-meta/muse-spark-1.3-contributor",
+     "family": "muse",
+     "windows": [
+      "128k"
+     ],
+     "max_request_tokens": 100000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "D-4280: explicit audited selection; scrubbed or public material only",
+     "roles": [
+      "review"
+     ],
+     "tool_mode": "tools",
+     "disabled": null,
+     "expires": null,
+     "effort": null,
+     "benchmark_optional": false,
+     "harness_fallback": null,
+     "web_access": false,
+     "vision": null,
+     "minimum_client_version": null
+    },
+    {
+     "id": "opencode-meta-muse-ember",
+     "tier": "subscription",
+     "harness": "opencode",
+     "model": "meta/muse-ember-1.1",
+     "family": "muse",
+     "windows": [
+      "128k",
+      "256k",
+      "1m"
+     ],
+     "max_request_tokens": 900000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "D-7190: Meta API fallback for Muse Ember 1.1 when opencode-go is limited; AA index 41, $0.0773 per task; skipped without META_API_KEY",
+     "roles": [
+      "review",
+      "implement",
+      "research"
+     ],
+     "tool_mode": "tools",
+     "disabled": null,
+     "expires": null,
+     "effort": null,
+     "benchmark_optional": true,
+     "harness_fallback": null,
+     "web_access": false,
+     "vision": null,
+     "minimum_client_version": null
+    },
+    {
+     "id": "opencode-go-glm-5.3-flash",
+     "tier": "subscription",
+     "harness": "opencode",
+     "model": "opencode-go/glm-5.3-flash",
+     "family": "glm",
+     "windows": [
+      "128k",
+      "256k",
+      "1m"
+     ],
+     "max_request_tokens": 900000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "",
+     "roles": [
+      "review",
+      "implement",
+      "research"
+     ],
+     "tool_mode": "tools",
+     "disabled": "D-7190: owner retired glm-5.3-flash 2026-12-10; never remove (D-3828)",
+     "expires": null,
+     "effort": null,
+     "benchmark_optional": false,
+     "harness_fallback": null,
+     "web_access": true,
+     "vision": null,
+     "minimum_client_version": null
+    },
+    {
+     "id": "agy-gpt-oss-120b",
+     "tier": "subscription",
+     "harness": "agy",
+     "model": "gpt-oss-120b-medium",
+     "family": "openai",
+     "windows": [
+      "128k"
+     ],
+     "max_request_tokens": 100000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "",
+     "roles": [
+      "review"
+     ],
+     "tool_mode": "tools",
+     "disabled": null,
+     "expires": null,
+     "effort": null,
+     "benchmark_optional": true,
+     "harness_fallback": null,
+     "web_access": false,
+     "vision": null,
+     "minimum_client_version": null
+    },
+    {
+     "id": "deepseek",
+     "tier": "paid",
+     "harness": "opencode",
+     "model": "omniroute/deepseek-direct-flash",
+     "family": "deepseek",
+     "windows": [
+      "128k",
+      "256k"
+     ],
+     "max_request_tokens": 100000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "pay-as-you-go, only if really needed",
+     "roles": [
+      "implement"
+     ],
+     "tool_mode": "tools",
+     "disabled": "implement hold",
+     "expires": null,
+     "effort": null,
+     "benchmark_optional": false,
+     "harness_fallback": null,
+     "web_access": false,
+     "vision": null,
+     "minimum_client_version": null
+    }
+   ],
+   "runs": [
+    {
+     "now": 1797638399.0,
+     "legs": [
+      "mimo-v2.6-pro",
+      "opencode-go-deepseek-v4-flash"
+     ],
+     "skipped": [
+      {
+       "leg": "opencode-go-qwen3.8-max",
+       "reason": "repository_review_tools_unavailable",
+       "evidence": {}
+      },
+      {
+       "leg": "opencode-console-muse-spark",
+       "reason": "opencode_tools_denied",
+       "evidence": {}
+      },
+      {
+       "leg": "opencode-meta-muse-ember",
+       "reason": "opencode_tools_denied",
+       "evidence": {}
+      },
+      {
+       "leg": "agy-gpt-oss-120b",
+       "reason": "excluded_family",
+       "evidence": {}
+      },
+      {
+       "leg": "opencode-go-muse-ember",
+       "reason": "disabled: operator hold",
+       "evidence": {
+        "kind": "leg_disabled",
+        "reason": "operator hold"
+       }
+      },
+      {
+       "leg": "opencode-go-glm-5.3-flash",
+       "reason": "disabled: D-7190: owner retired glm-5.3-flash 2026-12-10; never remove (D-3828)",
+       "evidence": {
+        "kind": "leg_disabled",
+        "reason": "D-7190: owner retired glm-5.3-flash 2026-12-10; never remove (D-3828)"
+       }
+      }
+     ]
+    },
+    {
+     "now": 1797638400.0,
+     "legs": [
+      "mimo-v2.6-pro",
+      "opencode-go-muse-ember",
+      "opencode-go-deepseek-v4-flash"
+     ],
+     "skipped": [
+      {
+       "leg": "opencode-go-qwen3.8-max",
+       "reason": "repository_review_tools_unavailable",
+       "evidence": {}
+      },
+      {
+       "leg": "opencode-console-muse-spark",
+       "reason": "opencode_tools_denied",
+       "evidence": {}
+      },
+      {
+       "leg": "opencode-meta-muse-ember",
+       "reason": "opencode_tools_denied",
+       "evidence": {}
+      },
+      {
+       "leg": "agy-gpt-oss-120b",
+       "reason": "excluded_family",
+       "evidence": {}
+      },
+      {
+       "leg": "opencode-go-glm-5.3-flash",
+       "reason": "disabled: D-7190: owner retired glm-5.3-flash 2026-12-10; never remove (D-3828)",
+       "evidence": {
+        "kind": "leg_disabled",
+        "reason": "D-7190: owner retired glm-5.3-flash 2026-12-10; never remove (D-3828)"
+       }
+      }
+     ]
+    },
+    {
+     "now": 1797638401.0,
+     "legs": [
+      "mimo-v2.6-pro",
+      "opencode-go-muse-ember",
+      "opencode-go-deepseek-v4-flash"
+     ],
+     "skipped": [
+      {
+       "leg": "opencode-go-qwen3.8-max",
+       "reason": "repository_review_tools_unavailable",
+       "evidence": {}
+      },
+      {
+       "leg": "opencode-console-muse-spark",
+       "reason": "opencode_tools_denied",
+       "evidence": {}
+      },
+      {
+       "leg": "opencode-meta-muse-ember",
+       "reason": "opencode_tools_denied",
+       "evidence": {}
+      },
+      {
+       "leg": "agy-gpt-oss-120b",
+       "reason": "excluded_family",
+       "evidence": {}
+      },
+      {
+       "leg": "opencode-go-glm-5.3-flash",
+       "reason": "disabled: D-7190: owner retired glm-5.3-flash 2026-12-10; never remove (D-3828)",
+       "evidence": {
+        "kind": "leg_disabled",
+        "reason": "D-7190: owner retired glm-5.3-flash 2026-12-10; never remove (D-3828)"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "role": "implement",
+   "writer_families": [],
+   "card": {
+    "estimate_tokens": 1000
+   },
+   "legs": [
+    {
+     "id": "deepseek",
+     "tier": "paid",
+     "harness": "opencode",
+     "model": "omniroute/deepseek-direct-flash",
+     "family": "deepseek",
+     "windows": [
+      "128k",
+      "256k"
+     ],
+     "max_request_tokens": 100000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "pay-as-you-go, only if really needed",
+     "roles": [
+      "implement"
+     ],
+     "tool_mode": "tools",
+     "disabled": "implement hold",
+     "expires": null,
+     "effort": null,
+     "benchmark_optional": false,
+     "harness_fallback": null,
+     "web_access": false,
+     "vision": null,
+     "minimum_client_version": null
+    },
+    {
+     "id": "opencode-go-muse-ember",
+     "tier": "subscription",
+     "harness": "opencode",
+     "model": "opencode-go/muse-ember-1.1-free",
+     "family": "muse",
+     "windows": [
+      "128k",
+      "256k",
+      "1m"
+     ],
+     "max_request_tokens": 900000,
+     "trains_on_data": false,
+     "claude_family": false,
+     "note": "D-7190: Muse Ember 1.1 at default max reasoning effort (no -max id exists; AA index 41, $0.0773 per task, free via opencode-go until 2026-12-15 Pacific)",
+     "roles": [
+      "review",
+      "implement",
+      "research"
+     ],
+     "tool_mode": "tools",
+     "disabled": null,
+     "expires": null,
+     "effort": null,
+     "benchmark_optional": true,
+     "harness_fallback": null,
+     "web_access": true,
+     "vision": null,
+     "minimum_client_version": null
+    }
+   ],
+   "runs": [
+    {
+     "now": 1797638400.0,
+     "legs": [
+      "opencode-go-muse-ember"
+     ],
+     "skipped": [
+      {
+       "leg": "deepseek",
+       "reason": "disabled: implement hold",
+       "evidence": {
+        "kind": "leg_disabled",
+        "reason": "implement hold"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

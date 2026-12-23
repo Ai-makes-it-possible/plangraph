@@ -30,7 +30,7 @@ const asked = (): FixtureItem[] => [
 const later = (): FixtureItem[] => [
   item("harbour", "PAINT", "open", "SIGNS", [], { title: "Paint the signs" }),
   item("harbour", "H-SIGN", "open", "SIGNS", ["PAINT"], { ...owner, kind: "question", title: "Where does the sign go?" }),
-  item("harbour", "H-BELL", "claimed", "OPS", [], { ...owner, kind: "operator_task", wait: "task", title: "Ring the old bell once" }),
+  item("harbour", "H-BELL", "in_review", "OPS", [], { ...owner, kind: "operator_task", wait: "task", title: "Ring the old bell once" }),
   item("harbour", "RULE-1", "open", "OPS", [], {
     ...owner,
     kind: "decision",
@@ -60,7 +60,7 @@ const red = (page: Page) => page.locator("main .text-destructive, main .bg-destr
 
 test("the rest stands folded as yours later, with one reason each and no red mark; a rule stands nowhere", async ({ app, page }) => {
   await open([...asked(), ...later()], app, page)
-  await expect(page.getByTestId("waiting-count")).toHaveText("2 questions wait for your answer")
+  await expect(page.getByTestId("waiting-count")).toHaveText("1 question and 1 task wait for you")
   await expect(count(page)).toHaveText("2")
   await expect(fold(page)).toHaveText("Yours later (2)")
   await expect(fold(page)).toHaveAttribute("aria-expanded", "false")
@@ -69,7 +69,7 @@ test("the rest stands folded as yours later, with one reason each and no red mar
   const rows = page.getByRole("list", { name: "Yours later" }).getByTestId("question")
   await expect(rows).toHaveCount(2)
   await expect(row(page, "H-SIGN").locator("a > span")).toHaveText(["Where does the sign go?", "harbourharbour:H-SIGN", "Waits for Paint the signs"])
-  await expect(row(page, "H-BELL").getByTestId("reason")).toHaveText("Not asked yet")
+  await expect(row(page, "H-BELL").getByTestId("reason")).toHaveText("In review")
   await expect(red(page)).toHaveCount(0)
   await expect(page.getByText("Boats are tied twice")).toHaveCount(0)
   await expect(page.getByText(/Not ready to answer/)).toHaveCount(0)
@@ -80,7 +80,7 @@ test("the rest stands folded as yours later, with one reason each and no red mar
 test("a task without options offers no Done, and what is not asked yet still takes the owner's words", async ({ app, page }) => {
   const record = item("harbour", "D-REC", "open", "OPS", [], { ...owner, kind: "decision", title: "Which harbour first" })
   await open([...asked(), ...later(), record], app, page)
-  for (const [key, reason] of [["H-BELL", "Not asked yet."], ["H-SIGN", "Waits for Paint the signs."]]) {
+  for (const [key, reason] of [["H-BELL", "In review."], ["H-SIGN", "Waits for Paint the signs."]]) {
     await app.open(`#/questions/harbour:${key}`)
     await expect(page.getByTestId("later-reason")).toHaveText(reason!)
     for (const role of ["radio", "checkbox"] as const) await expect(page.getByRole(role)).toHaveCount(0)
