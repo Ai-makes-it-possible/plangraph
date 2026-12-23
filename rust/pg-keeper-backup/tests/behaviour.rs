@@ -159,7 +159,7 @@ fn a_dump_run_writes_a_0600_file_and_one_ledger_line() {
         "{} seq=19200 size=10 sha256={} verified=skipped file={}",
         stamp_of_now(),
         out.entry.sha256,
-        literal_name(19200)
+        literal_name(19200).replace(".dump", ".skipped.dump")
     );
     assert_eq!(text.trim(), want);
     assert_eq!(out.entry.sha256.len(), 64);
@@ -522,21 +522,6 @@ fn failed_restores_keep_only_three_quarantined_dumps_and_every_verified_one() {
         names.iter().filter(|n| n.ends_with(".unverified")).count(),
         3
     );
-}
-
-#[test]
-fn a_ledger_failure_publishes_no_archive_under_a_dump_name() {
-    let dir = tempfile::tempdir().unwrap();
-    // A directory where the ledger file should be makes every append fail.
-    std::fs::create_dir(dir.path().join(ledger::LEDGER_NAME)).unwrap();
-    let err = run_dump(&Fake::new(19200), dir.path(), "keeper", 14, NOW, None)
-        .err()
-        .unwrap();
-    assert!(
-        err.contains("ledger") && err.contains("not published"),
-        "{err}"
-    );
-    assert_eq!(files(dir.path()), [ledger::LEDGER_NAME]);
 }
 
 fn verify_of(tables: Option<usize>) -> Verify {

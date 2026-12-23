@@ -6,4 +6,4 @@ Type=oneshot
 # See keeper-backup.env.example for the keys in this mode-0600 file.
 EnvironmentFile=%h/.config/plangraph/keeper-backup.env
 UMask=0077
-ExecStart=%h/.local/bin/pg-keeper-backup dump --verify --dir %h/.local/share/plangraph/backups
+ExecStart=%h/.local/bin/pg-keeper-backup dump --verify --copy --dir %h/.local/share/plangraph/backups

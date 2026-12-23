@@ -1,7 +1,9 @@
 //! Which dumps stay: 14 daily and 8 weekly, and none go without a passed restore test.
 
 use pg_keeper_backup::{names, retention};
+use std::path::Path;
 use std::process::Command;
+use std::sync::Barrier;
 
 const NOW: u64 = 1_794_000_000; // Friday 2026-11-06T21:20Z
 
@@ -10,6 +12,18 @@ fn daily(days: u64) -> Vec<String> {
     (0..days)
         .map(|back| names::dump_name(19200, NOW - back * 86_400))
         .collect()
+}
+
+/// Run the real command line against the fake `docker` and return its report.
+fn run(tmp: &Path, args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_pg-keeper-backup"))
+        .args(args)
+        .args(["--docker", env!("CARGO_BIN_EXE_fake-docker")])
+        .env("FAKE_DOCKER_LOG", tmp.join("calls.log"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
 }
 
 #[test]
@@ -50,28 +64,54 @@ fn a_run_without_a_passed_restore_test_removes_no_dump() {
     for name in daily(100) {
         std::fs::write(dir.join(name), "old").unwrap();
     }
-    let run = |verify: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_pg-keeper-backup"))
-            .arg("dump")
-            .args(verify)
-            .arg("--dir")
-            .arg(&dir)
-            .args(["--docker", env!("CARGO_BIN_EXE_fake-docker")])
-            .env("FAKE_DOCKER_LOG", tmp.path().join("calls.log"))
-            .env_remove("PG_KEEPER_BACKUP_COPY_HOSTS")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap()
-    };
-    assert!(run(&[]).contains("\npruned 0"));
-    // another minute, so that the second run has a name of its own
-    for name in std::fs::read_dir(&dir).unwrap() {
-        let path = name.unwrap().path();
-        let name = path.file_name().unwrap().to_str().unwrap();
-        if names::parse(name).is_some() && std::fs::read(&path).unwrap() != b"old" {
-            std::fs::remove_file(path).unwrap();
+    let at = dir.to_str().unwrap();
+    assert!(run(tmp.path(), &["dump", "--dir", at]).contains("\npruned 0"));
+    assert!(!run(tmp.path(), &["dump", "--verify", "--dir", at]).contains("\npruned 0"));
+}
+
+#[test]
+fn a_dump_without_the_restore_test_is_never_counted_and_can_be_tested_by_hand() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("backups");
+    let at = dir.to_str().unwrap();
+    run(tmp.path(), &["dump", "--verify", "--dir", at]);
+    run(tmp.path(), &["dump", "--dir", at]);
+    let all: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    let counted = all.iter().filter(|n| names::parse(n).is_some()).count();
+    assert_eq!(counted, 1, "{all:?}");
+    assert!(retention::plan(&all, 14).is_empty(), "{all:?}");
+    let skipped = all
+        .iter()
+        .find(|n| n.ends_with(".skipped.dump"))
+        .expect("the dump without a restore test");
+    let file = dir.join(skipped);
+    run(
+        tmp.path(),
+        &["restore-test", "--file", file.to_str().unwrap()],
+    );
+}
+
+#[test]
+fn two_runs_that_prune_at_once_both_succeed() {
+    for _ in 0..5 {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in daily(600) {
+            std::fs::write(tmp.path().join(name), "old").unwrap();
         }
+        let start = Barrier::new(2);
+        std::thread::scope(|scope| {
+            let runs = [(); 2].map(|()| {
+                scope.spawn(|| {
+                    start.wait();
+                    retention::prune(tmp.path(), 14)
+                })
+            });
+            for run in runs {
+                run.join().unwrap().unwrap();
+            }
+        });
     }
-    assert!(!run(&["--verify"]).contains("\npruned 0"));
 }

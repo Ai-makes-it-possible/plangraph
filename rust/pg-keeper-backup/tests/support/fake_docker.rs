@@ -18,6 +18,18 @@ fn decision_copy(rows: &[&str]) {
     );
 }
 
+/// Add one call to the log the tests read.
+fn log_call(line: &str) {
+    if let Ok(path) = std::env::var("FAKE_DOCKER_LOG") {
+        let mut log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        writeln!(log, "{line}").unwrap();
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let name = std::env::args().next().unwrap_or_default();
@@ -29,14 +41,7 @@ fn main() {
         Some("scp") => fake_remote::scp(&args),
         _ => {}
     }
-    if let Ok(path) = std::env::var("FAKE_DOCKER_LOG") {
-        let mut log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .unwrap();
-        writeln!(log, "{}", args.join(" ")).unwrap();
-    }
+    log_call(&args.join(" "));
     let at = args.iter().position(|a| a == "postgres:17").expect("image") + 1;
     let tool = &args[at..];
     // The archive named by a `pg_restore` call is read through the `-v dir:/backup:ro` mount.

@@ -630,8 +630,8 @@ days and items with a verified operator decision and no recorded start after
 
 ### Keeper dumps on several hosts
 
-The keeper host's `keeper.backup` check reads the dumps of this host and of the hosts named
-in `keeper-backup.env`; see [Keeper schema backup](keeper-backup.md#alarms).
+The keeper host's `keeper.backup` check reads the dumps of this host and of the registry hosts
+that name a Keeper dump folder; see [Keeper schema backup](keeper-backup.md#alarms).
 
 ### Managed worker checkouts
 

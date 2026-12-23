@@ -1,8 +1,8 @@
 //! Scheduled keeper schema dump with retention, a ledger and a restore test.
 //!
-//! `dump` writes `keeper-schema-seq<SEQ>-<stamp>.dump` (mode 0600), appends one ledger
-//! line (seq, size, sha256). A dump that passed its restore test is followed by retention
-//! ([`retention`]) and by copies to the other hosts ([`copy`]). `restore-test` refuses any
+//! `dump` writes `keeper-schema-seq<SEQ>-<stamp>.dump` (mode 0600) and appends one ledger
+//! line (seq, size, sha256). A dump that passed its restore test is followed by copies to the
+//! other hosts ([`copy`], with `--copy`) and by retention ([`retention`]). `restore-test` refuses any
 //! dump below [`names::MIN_SEQ`] (D-5796), lists the dump and loads it into a scratch
 //! database, which is dropped again. The live schema is only ever read.
 
@@ -16,6 +16,7 @@ pub mod retention;
 use pg::{check_ident, count_tables, Pg};
 use pg_worker_core::run::record_io::ensure_private_dir;
 use std::fs::{self, OpenOptions};
+use std::io;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
@@ -34,14 +35,7 @@ pub struct Verify {
     pub min_seq: u64,
 }
 
-/// One dump run. The dump is written to a `.part` file that is verified (with `verify`)
-/// BEFORE it gets any retention-eligible name:
-///
-/// * passed (or no verification asked): published as `<name>.dump` by hard link, which
-///   refuses to overwrite, then a ledger line, then retention;
-/// * failed: published as `<name>.dump.unverified` (also never overwriting), a
-///   `verified=no` line, the oldest `.unverified` beyond the cap pruned, verified dumps
-///   untouched, and the run fails. A bad dump can never evict a verified one.
+/// One dump run without copies: [`publish_dump`], then [`prune_dumps`].
 pub fn run_dump(
     pg: &dyn Pg,
     dir: &Path,
@@ -50,6 +44,36 @@ pub fn run_dump(
     now: u64,
     verify: Option<&Verify>,
 ) -> Result<DumpOutcome, String> {
+    let entry = publish_dump(pg, dir, schema, now, verify)?;
+    let pruned = prune_dumps(dir, &entry, keep).map_err(|e| e.to_string())?;
+    Ok(DumpOutcome { entry, pruned })
+}
+
+/// Retention in the backup folder: only after a passed restore test does a dump go.
+pub fn prune_dumps(dir: &Path, entry: &ledger::Entry, keep: usize) -> io::Result<Vec<String>> {
+    if entry.verified == "yes" {
+        retention::prune(dir, keep)
+    } else {
+        retention::prune_unverified(dir)
+    }
+}
+
+/// Dump, restore test, publish, ledger line. The dump is written to a `.part` file that is
+/// verified (with `verify`) before it gets a name, so the name alone says what it is:
+///
+/// * passed: `<name>.dump`;
+/// * no verification asked: `<name>.skipped.dump`, which nothing counts as a backup;
+/// * failed: `<name>.dump.unverified`, a `verified=no` line, the oldest `.unverified` beyond
+///   the cap pruned, verified dumps untouched, and the run fails.
+///
+/// A name is given by hard link, which refuses to overwrite.
+pub fn publish_dump(
+    pg: &dyn Pg,
+    dir: &Path,
+    schema: &str,
+    now: u64,
+    verify: Option<&Verify>,
+) -> Result<ledger::Entry, String> {
     check_ident(schema)?;
     ensure_private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let live = pg.live_state(schema)?;
@@ -92,13 +116,7 @@ pub fn run_dump(
             entry.file
         ));
     }
-    let pruned = if entry.verified == "yes" {
-        retention::prune(dir, keep)
-    } else {
-        retention::prune_unverified(dir)
-    }
-    .map_err(|e| e.to_string())?;
-    Ok(DumpOutcome { entry, pruned })
+    Ok(entry)
 }
 
 type Published = (ledger::Entry, Option<String>);
@@ -138,10 +156,10 @@ fn publish(
         (Some(_), None) => "yes",
         (Some(_), Some(_)) => "no",
     };
-    let file = if failure.is_some() {
-        format!("{name}{}", names::UNVERIFIED)
-    } else {
-        name.to_owned()
+    let file = match verified {
+        "yes" => name.to_owned(),
+        "skipped" => names::skipped(name),
+        _ => format!("{name}{}", names::UNVERIFIED),
     };
     let target = dir.join(&file);
     if target.exists() {
@@ -158,19 +176,12 @@ fn publish(
         file,
         verified,
     };
-    // Ledger line first: an archive never gets a retention-eligible name without its
-    // record, whatever interrupts the run. (A line without a file is harmless.)
-    ledger::append(dir, &entry).map_err(|e| format!("ledger: {e}; dump not published"))?;
-    fs::hard_link(part, &target).map_err(|e| {
-        format!(
-            "{}: {e} (ledger line for {} has no file)",
-            target.display(),
-            entry.file
-        )
-    })?;
+    fs::hard_link(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
     fs::File::open(dir)
         .and_then(|d| d.sync_all())
         .map_err(|e| format!("{}: {e}", dir.display()))?;
+    ledger::append(dir, &entry)
+        .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
     Ok((entry, failure))
 }
 
@@ -196,7 +207,7 @@ pub fn restore_test(
         .and_then(|n| n.to_str())
         .ok_or("dump name")?;
     let (seq, _) =
-        names::parse(name).ok_or_else(|| format!("{name}: not a keeper schema dump name"))?;
+        names::parse_any(name).ok_or_else(|| format!("{name}: not a keeper schema dump name"))?;
     check_dump(pg, dump, name, seq, schema, expected_tables, min_seq)
 }
 

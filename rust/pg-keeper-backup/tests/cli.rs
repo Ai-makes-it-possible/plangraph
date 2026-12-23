@@ -20,8 +20,7 @@ fn run_env(args: &[&str], log: &Path, collide: bool, env: &[(&str, &str)]) -> Ou
         .args(["--docker", env!("CARGO_BIN_EXE_fake-docker")])
         .env("PGPASSWORD", SECRET)
         .env("PGHOST", "db.example")
-        .env("FAKE_DOCKER_LOG", log)
-        .env_remove("PG_KEEPER_BACKUP_COPY_HOSTS");
+        .env("FAKE_DOCKER_LOG", log);
     if collide {
         cmd.env("FAKE_DOCKER_COLLIDE", "1");
     }

@@ -10,41 +10,42 @@ Install and run on the keeper host only; nothing here touches the live keeper be
 1. reads `max(seq)` of `keeper.events` and the table count of the schema (`information_schema.tables`, `BASE TABLE`) in one `SELECT`; with `--verify` that count is what the archive listing and the restored scratch database must match, so a schema that grows needs no flag (`--tables N` stays an explicit override);
 2. runs `pg_dump -Fc -n keeper` in `docker run postgres:17`, streaming it into `.keeper-schema-seq<SEQ>-<YYYYMMDDTHHMMZ>.dump.part` (created `0600`, never world-readable) and fsyncs it;
 3. with `--verify`, runs the restore test on that `.part` file **before it has any retention-eligible name**;
-4. appends one line `<stamp> seq=<n> size=<bytes> sha256=<hex> verified=<yes|no|skipped> file=<name>` to `keeper-schema-ledger.txt` (mode `0600`; the ledger keeps its history when a dump is pruned). The line comes **before** the archive gets its name, so an interrupted run never leaves an unrecorded `.dump` that could count toward retention (a line without a file is harmless);
-5. publishes the `.part` file by hard link, which refuses to overwrite: as `keeper-schema-seq<SEQ>-<stamp>.dump` when it passed (or verification was not asked), as `<name>.dump.unverified` when it failed. A failed run exits non-zero and prunes **no verified dump**; only the newest 3 `.unverified` files are kept, for diagnosis, and they never count as backups;
-6. after a passed restore test, applies [retention](#retention); a run without `--verify` removes no dump;
-7. after a passed restore test, [copies the dump](#copies-on-other-hosts) to the named hosts.
+4. publishes the `.part` file by hard link, which refuses to overwrite: as `keeper-schema-seq<SEQ>-<stamp>.dump` when it passed, as `keeper-schema-seq<SEQ>-<stamp>.skipped.dump` when no restore test was asked, as `<name>.dump.unverified` when it failed. Only the first name counts as a backup: retention, copies and the alarm ignore the other two. A failed run exits non-zero and prunes **no verified dump**; only the newest 3 `.unverified` files are kept, for diagnosis;
+5. appends one line `<stamp> seq=<n> size=<bytes> sha256=<hex> verified=<yes|no|skipped> file=<name>` to `keeper-schema-ledger.txt` (mode `0600`; the ledger keeps its history when a dump is pruned). It first ends a line that an interrupted run left open, and readers take only whole lines with exactly one record. A line that cannot be written ends the command with an error;
+6. after a passed restore test and with `--copy`, [copies the dump](#copies-on-other-hosts) to the other hosts;
+7. after a passed restore test, applies [retention](#retention), first in the backup folder and then on each host that got this run's copy; a run without `--verify` removes no dump.
 
 A failed or empty dump leaves no file and no ledger line.
 
 ## Retention
 
-One rule serves the backup folder and every copy host: the newest dump of each of the newest `--keep` days (default 14) stays, and the newest dump of each of the newest 8 weeks (Monday to Sunday, UTC) stays. Days and weeks count the dumps that exist, so a gap in the runs removes nothing early. Only names that fully match the dump pattern are ever deleted.
+One rule serves the backup folder and every copy host: the newest dump of each of the newest `--keep` days (default 14) stays, and the newest dump of each of the newest 8 weeks (Monday to Sunday, UTC) stays. Days and weeks count the dumps that exist, so a gap in the runs removes nothing early. Only names that fully match the dump pattern are ever deleted, so `.skipped.dump` files stay until someone removes them. Dumps made before that name existed keep their plain names and count.
 
 ## Copies on other hosts
 
-`PG_KEEPER_BACKUP_COPY_HOSTS` in `keeper-backup.env` names the hosts, by their id or alias in the [hosts registry](schemas/examples/hosts.example.json) (`~/.config/plangraph/hosts.json`, or `--hosts FILE`), separated by spaces or commas. The registry gives each host's SSH route (`ssh_target`) and its folder, `PG_KEEPER_BACKUP_DIR` in the host's `env`: a plain absolute path. There is no second list and no new secret: `ssh` and `scp` use the access this user already has, in batch mode. Copy hosts are Linux hosts reached directly (no WSL hop), and never the host that runs the backup.
+Every host of the [hosts registry](schemas/examples/hosts.example.json) (`~/.config/plangraph/hosts.json`, or `--hosts FILE`) whose `env` names a folder in `PG_KEEPER_BACKUP_DIR` is a copy host, except the host that runs the backup. The folder is a plain absolute path, and the entry gives the SSH route (`ssh_target`). There is no second list and no new secret: `ssh` and `scp` use the access this user already has, in batch mode. Copy hosts are Linux hosts reached directly (no WSL hop).
+
+Only a run with `--copy` touches another host. The systemd unit passes it; a run by hand with `--dir` does not.
 
 For each host, in turn:
 
-1. the folder is created and set to mode `0700`;
+1. the folder is created and set to mode `0700`, and the backup's own `.part` files older than one day are removed from it;
 2. `scp` writes the dump under `.<name>.<pid>.part`, which is set to `0600`;
 3. the sha256 is read back on that host and compared with the ledger's;
-4. only then is the file renamed to its dump name; a failed or different copy is removed;
-5. retention runs on that host, after this run's copy was verified there.
+4. only then is the file renamed to its dump name; a failed or different copy is removed.
 
-A host that is away or refuses does not stop the next one and does not fail the dump. The reason goes to the journal, and after the dump's ledger line a second one records who has it: `<stamp> seq=<n> sha256=<hex> copied=<hosts|-> failed=<hosts|-> file=<name>`. Each `ssh` step is stopped after 2 minutes and each transfer after 10.
+A host that is away or refuses does not stop the next one and does not fail the dump. The reason goes to the journal, and after the dump's ledger line a second one records who has it: `<stamp> seq=<n> sha256=<hex> copied=<hosts|-> failed=<hosts|-> file=<name>`, with `failed=*` when the registry cannot be read. Each `ssh` step is stopped after 2 minutes and each transfer after 10.
 
 ## Alarms
 
 The oversight check `keeper.backup` runs on the keeper host every 30 minutes (`plangraph oversight run --check keeper.backup`) and raises an urgent finding when:
 
-- the newest verified dump of the keeper host or of a copy host is older than 26 hours, or that host holds none;
-- a host could not be read for more than 26 hours (the keeper host: its folder or ledger; a copy host: its folder over `ssh`);
-- no dump passed a restore test in the last 31 days;
-- `keeper-backup.env` names no copy host.
+- the newest verified dump of the keeper host or of a copy host is older than 26 hours, or that host holds none (a missing folder holds none);
+- no dump passed a restore test in the last 31 days, by the ledger of the keeper host;
+- the hosts registry names no copy host;
+- the backup folder, the ledger, the registry or a copy host could not be read for more than 26 hours.
 
-On the keeper host it counts a dump that its ledger records with `verified=yes`; on a copy host it counts dump names, which only verified copies get. From `keeper-backup.env` it takes the one setting and nothing else.
+On every host it counts regular files under a plain dump name. Each of these places is judged by itself: one that is read gets its result and may clear its own alarm, one that is not read keeps what it last said.
 
 ## Restore test
 
@@ -71,9 +72,9 @@ cp deploy/systemd/pg-keeper-backup.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
 ```
 
-For the copies, give each copy host's registry entry an `env` value `PG_KEEPER_BACKUP_DIR` and set `PG_KEEPER_BACKUP_COPY_HOSTS` in `keeper-backup.env`. An existing env file is not rewritten by `host-sync --install-env`: add the line by hand. `ssh <host> true` must work without a prompt from the keeper host's user.
+For the copies, give each copy host's registry entry an `env` value `PG_KEEPER_BACKUP_DIR`. `ssh <host> true` must work without a prompt from the keeper host's user.
 
-Step 2, the first real run. It is the only test against a real server (hermetic tests cannot run SQL) and it comes BEFORE the timer is enabled or the service started. Load the env file and run `pg-keeper-backup dump --verify --dir "$(mktemp -d)"`. Expect exit status 0 and a ledger line with `verified=yes` (`pg-keeper-backup restore-test --file DUMP` alone prints `restore ok: seq <n> tables <count of the live schema>`). It reads the live schema and creates and drops one scratch database, nothing else. Do not go on to step 3 unless it passed.
+Step 2, the first real run. It is the only test against a real server (hermetic tests cannot run SQL) and it comes BEFORE the timer is enabled or the service started. Load the env file and run `pg-keeper-backup dump --verify --dir "$(mktemp -d)"`. Expect exit status 0 and a ledger line with `verified=yes` (`pg-keeper-backup restore-test --file DUMP` alone prints `restore ok: seq <n> tables <count of the live schema>`). It reads the live schema and creates and drops one scratch database, nothing else: without `--copy` it touches no other host. Do not go on to step 3 unless it passed.
 
 Step 3, only after step 2 passed:
 

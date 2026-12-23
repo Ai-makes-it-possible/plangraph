@@ -1,10 +1,11 @@
 //! One ledger line per dump: `<stamp> seq=<n> size=<bytes> sha256=<hex> verified=<yes|no|skipped> file=<name>`,
 //! and after it one line naming the copy hosts (see [`crate::copy`]).
 
+use crate::names;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 
 pub const LEDGER_NAME: &str = "keeper-schema-ledger.txt";
@@ -78,10 +79,34 @@ pub fn append(dir: &Path, entry: &Entry) -> io::Result<()> {
 pub fn append_line(dir: &Path, line: &str) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .mode(0o600)
         .open(dir.join(LEDGER_NAME))?;
-    writeln!(file, "{line}")?;
+    let len = file.metadata()?.len();
+    let mut last = *b"\n";
+    if len > 0 {
+        file.read_exact_at(&mut last, len - 1)?;
+    }
+    // A run that was interrupted may have left its line open.
+    let ended = if last == *b"\n" { "" } else { "\n" };
+    file.write_all(format!("{ended}{line}\n").as_bytes())?;
     file.sync_all()?;
     File::open(dir)?.sync_all()
+}
+
+/// The unix times of the dumps that passed their restore test. Only a whole line that holds
+/// exactly one dump record counts.
+pub fn passed(text: &str) -> impl Iterator<Item = u64> + '_ {
+    text.split_inclusive('\n').filter_map(|line| {
+        let fields: Vec<_> = line.strip_suffix('\n')?.split(' ').collect();
+        let [stamp, seq, size, sha256, "verified=yes", file] = fields[..] else {
+            return None;
+        };
+        let record = seq.starts_with("seq=")
+            && size.starts_with("size=")
+            && sha256.starts_with("sha256=")
+            && file.starts_with("file=");
+        names::unix_secs(stamp).filter(|_| record)
+    })
 }

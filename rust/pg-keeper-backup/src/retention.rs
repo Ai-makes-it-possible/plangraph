@@ -1,6 +1,7 @@
 //! Retention: the newest dump of each of the newest N days and of the newest
 //! [`KEEP_WEEKS`] weeks stays. [`doomed`] is the one rule for the backup folder and for
-//! every copy host. Only names that fully match the dump pattern are ever considered.
+//! every copy host. Only names that fully match the dump pattern are ever considered, so a
+//! dump made without the restore test (`.skipped.dump`) neither counts nor goes.
 //! Dumps that failed their restore test (`<name>.unverified`) never count; the newest
 //! [`KEEP_UNVERIFIED`] stay for diagnosis.
 
@@ -79,7 +80,11 @@ fn files(dir: &Path) -> io::Result<Vec<String>> {
 
 fn remove(dir: &Path, doomed: Vec<String>) -> io::Result<Vec<String>> {
     for name in &doomed {
-        fs::remove_file(dir.join(name))?;
+        match fs::remove_file(dir.join(name)) {
+            // A file that another run removed first is gone, which is what was asked.
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
     }
     Ok(doomed)
 }

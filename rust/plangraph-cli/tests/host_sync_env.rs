@@ -78,7 +78,6 @@ fn keeper_backup_installs_only_empty_connection_keys_with_private_mode() {
         entries,
         expected
             .into_iter()
-            .chain([pg_keeper_backup::copy::HOSTS_SETTING])
             .map(|key| (key, ""))
             .collect::<Vec<_>>()
     );
