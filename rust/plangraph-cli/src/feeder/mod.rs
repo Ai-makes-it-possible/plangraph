@@ -99,6 +99,9 @@ pub struct Policy {
     pub token_budget_per_hour: Option<u64>,
     /// The one computer that may start writers; unset or empty, none does.
     pub live_host: Option<String>,
+    /// Set by a dry tick of a computer that may start: starts of the last hour and their limit.
+    #[serde(skip)]
+    pub dry_starts: Option<(usize, usize)>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -124,6 +127,7 @@ impl Default for Policy {
             open_pr_bound: None,
             token_budget_per_hour: None,
             live_host: None,
+            dry_starts: None,
         }
     }
 }

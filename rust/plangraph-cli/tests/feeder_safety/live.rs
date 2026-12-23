@@ -25,7 +25,7 @@ pub(super) fn live_computer() -> Feeder {
     computer("fixture-writer", Some("\"fixture-writer\""))
 }
 
-/// Run the installed public command the way the shipped unit does.
+/// Run the installed public command the way a unit does that is changed for live starts.
 pub(super) fn scheduled(feeder: &Feeder) -> (i32, Value) {
     let output = feeder
         .command()

@@ -54,7 +54,7 @@ pub trait Launch {
     fn record_start(&mut self, _items: &[Task], _status: &str) -> Result<(), (String, bool)> {
         Ok(())
     }
-    /// Why a claimed start may no longer happen, read again after the spawner was to be asked.
+    /// The hold that stopped the last start before the spawner process ran, if one did.
     fn revoked(&mut self) -> Option<(String, bool)> {
         None
     }

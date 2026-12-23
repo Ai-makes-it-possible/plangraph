@@ -1,6 +1,6 @@
 //! What is read again around a start, and what the start record and the budgets must hold.
 
-use super::feeder_safety_support::MARKER;
+use super::feeder_safety_support::{tick_row, Feeder, MARKER};
 use super::live::{live_computer, scheduled, starts, ON, POLICY, SETTING};
 use serde_json::{json, Value};
 use std::fs;
@@ -18,21 +18,108 @@ fn a_hold_set_during_dispatch_stops_the_spawn() {
     );
     let one_writer = ON.replace("writers = 2", "writers = 1");
     let off = one_writer.replace("live = true", "live = false");
+    // A launcher registers its writer with the spawner before it writes a session record.
+    let registered = concat!(
+        r#"printf '{"runs":[{"run_id":"run-hand","run_kind":"fleet-session","role":"writer","#,
+        r#""status":"running","host":"fixture-writer"}]}' > runs.json"#,
+        "\n",
+    );
     for (during, reason) in [
         (format!(": > {MARKER}\n"), "kill_switch"),
         (format!("printf '{off}' > {SETTING}\n"), "setting_off"),
         (other_writer.to_owned(), "max_writers"),
+        (registered.to_owned(), "max_writers"),
+        (
+            "/bin/cp elsewhere deploy/feeder/policy.toml\n".to_owned(),
+            "not_the_live_host:other",
+        ),
+        (
+            "printf 'broken' > runs.json\n".to_owned(),
+            "writers_unreadable",
+        ),
     ] {
         let feeder = live_computer();
         feeder.write(SETTING, &one_writer);
+        let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
+        feeder.write("elsewhere", format!("live_host = \"other\"\n{policy}"));
         feeder.write("on-dispatch", format!("cd \"$HOME\"\n{during}"));
         let (_, row) = scheduled(&feeder);
-        assert_eq!(row["reason"], reason, "{row}");
-        assert!(!feeder.at("spawns").exists(), "{reason}");
-        assert_eq!(feeder.rows("releases").len(), 2, "{reason}");
-        let writes = fs::read_to_string(feeder.at("backoff-writes")).unwrap();
-        assert!(writes.contains(r#""outcome":"capacity""#), "{writes}");
+        assert_stopped(&feeder, &row, reason);
     }
+}
+
+/// No spawner ran, both claims are gone and the reserved start went back.
+fn assert_stopped(feeder: &Feeder, row: &Value, reason: &str) {
+    assert_eq!(row["reason"], reason, "{row}");
+    assert!(!feeder.at("spawns").exists(), "{reason}");
+    assert!(!feeder.at("held-11").exists() && !feeder.at("held-22").exists());
+    let writes = fs::read_to_string(feeder.at("backoff-writes")).unwrap();
+    assert!(writes.contains(r#""outcome":"capacity""#), "{writes}");
+}
+
+/// The session scan before the spawn can take seconds: a hold set during it still counts.
+#[test]
+fn a_hold_set_during_the_session_scan_stops_the_spawn() {
+    let feeder = live_computer();
+    feeder.write(SETTING, ON);
+    feeder.script("claude", &format!(": > \"$HOME/{MARKER}\"\nprintf '[]'\n"));
+    feeder.write(
+        "on-dispatch",
+        concat!(
+            "/bin/mkdir -p \"$HOME/.local/state/routing/launch/sessions\"\n",
+            r#"printf '{"name":"writer","session_name":"hand","host":"fixture-writer","session_id":"s"}' "#,
+            "> \"$HOME/.local/state/routing/launch/sessions/hand.json\"\n",
+        ),
+    );
+    let (_, row) = scheduled(&feeder);
+    assert_stopped(&feeder, &row, "kill_switch");
+}
+
+/// A hold between two claims is reported with the release that failed, as an error.
+#[test]
+fn a_release_that_fails_under_a_hold_is_an_error() {
+    let feeder = live_computer();
+    feeder.write(SETTING, ON);
+    feeder.write("off-on-claim", "");
+    feeder.write("release-down", "");
+    let (exit, row) = scheduled(&feeder);
+    assert_eq!(exit, 2, "{row}");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("kill_switch; release of plangraph:AAA-1 failed"),
+        "{row}"
+    );
+}
+
+/// A refused start is reported as that, not as a hold that arrived afterwards, and the answer
+/// that could not be written down is named.
+#[cfg(unix)]
+#[test]
+fn a_refused_spawn_is_not_reported_as_a_later_hold() {
+    let feeder = live_computer();
+    feeder.write(SETTING, ON);
+    feeder.write(
+        "on-spawn",
+        format!(": > \"$HOME/{MARKER}\"\n/bin/mv \"$HOME/{RECORD}\" \"$HOME/kept\"\n/bin/ln -s \"$HOME/kept\" \"$HOME/{RECORD}\"\n"),
+    );
+    let output = feeder
+        .command()
+        .args(["feed", "--once", "--house-rules", "rules.md"])
+        .args(["--record-shadow", "--live-facts"])
+        .env(
+            "FIXTURE_RECEIPT",
+            r#"{"run_id":"run-no","status":"refused"}"#,
+        )
+        .output()
+        .unwrap();
+    let row = tick_row(&output);
+    assert_eq!(output.status.code(), Some(2), "{row}");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.starts_with("spawn failed; claim released"), "{row}");
+    assert_eq!(
+        row["start_record_error"], "start_record_unwritable",
+        "{row}"
+    );
 }
 
 /// The start is on record when the spawner runs, not only after the tick ends.
@@ -115,6 +202,35 @@ fn the_token_budget_counts_used_and_outstanding_tokens_once() {
     }
 }
 
+/// A dry tick proposes as many batches as the hour still allows a real one to start.
+#[test]
+fn a_dry_decision_proposes_no_more_than_the_hour_allows() {
+    for (limit, proposed) in [(1, 1), (4, 2)] {
+        let feeder = live_computer();
+        let policy = fs::read_to_string(feeder.at(POLICY)).unwrap();
+        let two = policy.replace("fixture-writer = 1", "fixture-writer = 2");
+        feeder.write(POLICY, two);
+        let setting = ON.replace("starts_per_hour = 4", &format!("starts_per_hour = {limit}"));
+        feeder.write(SETTING, setting);
+        let ended = chrono::Utc::now().to_rfc3339();
+        let ok = json!([{"role":"implement","host":"fixture-writer","exit_class":"ok",
+            "started_at":ended,"ended_at":ended}]);
+        feeder.write("attempts.json", ok.to_string());
+        // Two items of different families: two batches.
+        let ready = json!({"items":[{"key":"plangraph:AAA-1","state":"open","priority":20},
+            {"key":"plangraph:BBB-1","state":"open","priority":10}]});
+        feeder.write("ready.json", ready.to_string());
+        let output = feeder
+            .command()
+            .args(["feed", "--once", "--house-rules", "rules.md"])
+            .args(["--live-facts", "--readback"])
+            .output()
+            .unwrap();
+        let row = tick_row(&output);
+        assert_eq!(row["slots"], proposed, "{row}");
+    }
+}
+
 /// A readback says what the live tick would: the hourly starts are used up.
 #[test]
 fn a_dry_decision_states_the_used_up_start_limit() {
@@ -131,6 +247,6 @@ fn a_dry_decision_states_the_used_up_start_limit() {
         .args(["--live-facts", "--readback"])
         .output()
         .unwrap();
-    let row: Value = super::feeder_safety_support::tick_row(&output);
+    let row = tick_row(&output);
     assert_eq!(row["reason"], "starts_per_hour:1/1", "{row}");
 }

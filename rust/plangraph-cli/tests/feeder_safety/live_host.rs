@@ -93,6 +93,6 @@ fn a_live_host_taken_away_stops_a_claimed_start() {
     assert_eq!(row["reason"], "not_the_live_host:tower-1", "{row}");
     assert!(!feeder.at("spawns").exists());
     assert_eq!(feeder.rows("claims").len(), 1);
-    assert_eq!(feeder.rows("releases").len(), 1);
+    assert!(!feeder.at("held-11").exists(), "the claim is given back");
     assert!(starts(&feeder).is_empty());
 }

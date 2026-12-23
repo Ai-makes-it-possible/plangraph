@@ -68,7 +68,7 @@ pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Resul
     }))
 }
 // Older run producers stored the identity only in the launch card.
-fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
+pub(super) fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
     let rows = data.get("runs").ok_or("ps missing runs")?;
     let mut runs: Vec<Run> =
         serde_json::from_value(rows.clone()).map_err(|_| "invalid runs JSON")?;

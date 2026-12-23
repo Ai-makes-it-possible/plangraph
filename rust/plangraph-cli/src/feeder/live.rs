@@ -3,19 +3,23 @@
 //! `~/.config/plangraph/feeder-live.toml`, and a missing or unusable one is off.
 //! The kill switch `feeder.off` is read before both and wins over them.
 
+use super::adapters::{output_within, spawner_listing};
 use super::capacity::Cpu;
-use super::{canonical_host, lanes, same_host, Env, HostFacts, Policy, Run, Task};
+use super::{canonical_host, lanes, same_host, sources, Env, HostFacts, Policy, Run, Task};
 use pg_worker_core::host_launch::feeder_off;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const SETTING: &str = ".config/plangraph/feeder-live.toml";
 const RECORD: &str = "starts.jsonl";
 const ROW_CAP: usize = 5000;
 const HOUR: i64 = 3600;
+/// The spawner's records of this host are read once more before each start.
+const LISTING_CAP: Duration = Duration::from_secs(20);
 
 /// What a person allows on this computer.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -53,11 +57,14 @@ impl Setting {
         Ok(setting)
     }
 
+    /// The starts of the last hour and how many an hour may hold.
+    pub(super) fn room(&self, rows: &[Value], now: i64) -> (usize, usize) {
+        (starts_last_hour(rows, now), self.starts_per_hour)
+    }
+
     /// Why the starts of the last hour leave no further one.
     pub(super) fn used_up(&self, rows: &[Value], now: i64) -> Option<String> {
-        let used = starts_last_hour(rows, now);
-        let limit = self.starts_per_hour;
-        (used >= limit).then(|| format!("starts_per_hour:{used}/{limit}"))
+        hourly_hold(self.room(rows, now)).map(|(reason, _)| reason)
     }
 
     /// Lower the writer limit of `host` to what the setting still allows. A parked writer keeps
@@ -92,6 +99,11 @@ impl Setting {
         }
         skipped
     }
+}
+
+/// The hold of an hour that already holds `used` of `limit` starts.
+pub(super) fn hourly_hold((used, limit): (usize, usize)) -> Option<(String, bool)> {
+    (used >= limit).then(|| (format!("starts_per_hour:{used}/{limit}"), false))
 }
 
 /// Why this computer is not the one that may start writers. `live_host` of the repository policy
@@ -198,30 +210,47 @@ pub(super) struct Gate {
     /// The free CPU, memory and disk read for this tick.
     pub(super) resources: Value,
     pub(super) env: Env,
+    /// The checkout whose spawner lists this computer's runs.
+    pub(super) repo: PathBuf,
     /// Host aliases, to match the writer sessions of this computer.
     pub(super) names: Policy,
-    /// Run ids of the tick's inventory; a writer session outside it is new since then.
-    pub(super) listed: BTreeSet<String>,
+    /// Run ids of the tick's inventory and of its own starts; any other writer is new.
+    pub(super) listed: RefCell<BTreeSet<String>>,
     /// Writers of this computer in that inventory, parked ones included, and those started since.
     pub(super) writers: Cell<usize>,
+    /// The hold that stopped the last start right before the spawner process.
+    pub(super) stopped: RefCell<Option<(String, bool)>>,
 }
 
 impl Gate {
-    /// Writer sessions of this computer that were started after the tick's inventory.
-    fn new_sessions(&self) -> usize {
+    /// Writers of this computer that were started after the tick's inventory: its launcher
+    /// sessions, then the spawner's records, which hold a launch before its session is published.
+    fn new_writers(&self) -> Result<usize, String> {
+        let listed = self.listed.borrow();
+        let here = |host: &str| same_host(host, &self.computer, &self.names);
         let roster = || lanes::claude_roster(&self.env).ok().flatten();
-        lanes::live_lane_runs(&lanes::Evidence {
+        let mut new: BTreeSet<String> = lanes::live_lane_runs(&lanes::Evidence {
             sessions: &lanes::sessions_dir(&self.home, &self.env),
             jobs: &lanes::jobs_dir(&self.home, &self.env),
             now: std::time::SystemTime::now(),
-            listed: &self.listed,
+            listed: &listed,
             roster: &roster,
             pid_alive: &lanes::pid_alive,
         })
         .iter()
-        .filter_map(|row| row["host"].as_str())
-        .filter(|host| same_host(host, &self.computer, &self.names))
-        .count()
+        .filter(|row| row["host"].as_str().is_some_and(here))
+        .filter_map(|row| row["run_id"].as_str().map(str::to_owned))
+        .collect();
+        let mut listing = spawner_listing(&self.env, &self.repo);
+        listing.arg("--local");
+        let runs = sources::read_runs(&output_within(listing, LISTING_CAP)?)?;
+        new.extend(
+            runs.into_iter()
+                .filter(|run| run.writer() && !listed.contains(&run.run_id))
+                .filter(|run| run.host.is_empty() || here(&run.host))
+                .map(|run| run.run_id),
+        );
+        Ok(new.len())
     }
 
     /// The switch, the live host and the setting, as they are now.
@@ -240,12 +269,18 @@ impl Gate {
     }
 
     /// Why a claimed start may no longer happen, read right before the spawner process runs: a
-    /// hold, or a writer place that a session started since the tick began has taken.
-    pub(super) fn revoked(&self) -> Option<(String, bool)> {
-        self.switched_off().or_else(|| {
-            let taken = self.writers.get().saturating_add(self.new_sessions());
-            (taken >= self.setting.writers).then(|| ("max_writers".into(), false))
-        })
+    /// hold, or a writer place that was taken since the tick began. The cause stays in `stopped`.
+    pub(super) fn stop_before_spawn(&self) -> Option<String> {
+        let new = self.new_writers();
+        // The switches are read last: the listings above can take seconds.
+        let cause = self.switched_off().or_else(|| match new {
+            Ok(new) => (self.writers.get().saturating_add(new) >= self.setting.writers)
+                .then(|| ("max_writers".into(), false)),
+            Err(_) => Some(("writers_unreadable".into(), true)),
+        });
+        let reason = cause.as_ref().map(|(reason, _)| reason.clone());
+        self.stopped.replace(cause);
+        reason
     }
 
     /// Why no further writer may start now, and whether that is a fault of this computer.
@@ -295,6 +330,8 @@ impl Gate {
         match answer {
             Ok(run) => {
                 self.writers.set(self.writers.get().saturating_add(1));
+                let id = run["run_id"].as_str().map(str::to_owned);
+                self.listed.borrow_mut().extend(id);
                 row["run_id"] = run["run_id"].clone();
                 row["status"] = run["status"].clone();
             }

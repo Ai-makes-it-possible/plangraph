@@ -101,6 +101,40 @@ pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, S
 }
 
 /// A card without a text is no specification; an open question holds only a tier high item.
+/// Keep eligible work in order and record fixture refusals before forming a batch.
+pub(super) fn filter_postgres(
+    items: &mut Vec<Value>,
+    skipped: &mut Vec<Value>,
+    repo: &Path,
+    host: &str,
+) {
+    use pg_worker_core::test_postgres::{local_status, Requirements, Status, UNAVAILABLE};
+    if items.is_empty() {
+        return;
+    }
+    let specs = Requirements::new(repo);
+    let mut fixture = None;
+    items.retain(|item| {
+        let key = item["key"].as_str().expect("validated key");
+        let (required, project) = match &specs {
+            Ok(specs) => (specs.required(key), specs.repo()),
+            Err(error) => (Err(*error), repo),
+        };
+        let reason = match required {
+            Ok(true) => {
+                let status = *fixture.get_or_insert_with(|| local_status(project));
+                (status != Status::Present)
+                    .then(|| format!("{UNAVAILABLE}: {host}: {}", status.label()))
+            }
+            Ok(false) => None,
+            Err(error) => Some(format!("invalid fixture requirement: {error}")),
+        };
+        let Some(reason) = reason else { return true };
+        skipped.push(json!({"item_key":key,"reason":reason}));
+        false
+    });
+}
+
 #[cfg(test)]
 #[test]
 fn a_missing_text_and_an_open_tier_high_question_hold_an_item() {

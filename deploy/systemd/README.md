@@ -523,10 +523,16 @@ success message goes to stderr so the train receives the invocation ID on stdout
 
 ## Feeder live starts
 
-Scheduled ticks run `plangraph feed --once --record-shadow --live-facts`. Only the
-one computer that `live_host` of `deploy/feeder/policy.toml` names may start a
-writer; every other one stays dry, and so does every computer while the value is
-missing or empty. A tick given `--policy` never starts. On the named computer,
+The shipped unit is dry: scheduled ticks run
+`plangraph feed --once --dry-run --record-shadow --live-facts`, and such a tick
+starts nothing. Live starts need a separate change of the unit's command, which
+drops `--dry-run`, and `feeder-live.toml` on tower-1; `feeder.off` is stronger
+than both.
+
+With that change, only the one computer that `live_host` of
+`deploy/feeder/policy.toml` names may start a writer; every other one stays dry,
+and so does every computer while the value is missing or empty. A tick given
+`--policy` never starts. On the named computer,
 `~/.config/plangraph/feeder-live.toml`, which a person writes there, decides:
 
 ```toml

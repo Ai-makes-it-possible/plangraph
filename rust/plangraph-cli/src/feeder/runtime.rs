@@ -253,9 +253,12 @@ fn decide(
     if let Some(Err(error)) = &budget {
         reasons.push(format!("feeder_backoff_unavailable: {error}"));
     }
-    // A dry decision states the hourly start limit a real one would meet.
+    // A dry decision states the hourly start limit a real one would meet, and proposes no more.
     let limit = o.setting.as_ref().zip(starts.as_ref());
     reasons.extend(limit.and_then(|(setting, rows)| setting.used_up(rows, now)));
+    policy.dry_starts = limit
+        .filter(|_| o.dry)
+        .map(|(setting, rows)| setting.room(rows, now));
     check_source()?;
     let backlog = (o.landing_backlog)(&o.repo, env, policy.landing_backlog_max);
     if let Some(reason) = &backlog.refusal {
@@ -351,13 +354,15 @@ fn decide(
             estimate_tokens: policy.estimate_tokens,
             resources,
             env: env.clone(),
+            repo: o.repo.clone(),
             names: policy.clone(),
-            listed: running.iter().map(|run| run.run_id.clone()).collect(),
+            listed: std::cell::RefCell::new(running.iter().map(|run| run.run_id.clone()).collect()),
             writers: running
                 .iter()
                 .filter(|run| run.writer() && same_host(&run.host, &facts.host, &policy))
                 .count()
                 .into(),
+            stopped: Default::default(),
         });
     let row = tick(
         ready,

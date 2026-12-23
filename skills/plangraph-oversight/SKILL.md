@@ -65,8 +65,9 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
     `~/.config/plangraph/feeder-live.toml` names a decision row and `feeder.off` is absent;
     every other tick is dry. Check that the row it names is the owner's lift of the D-7220
     hold for that computer and its installed release; a setting whose row is missing or says
-    something else is a finding. Every host runs `plangraph feed --once --record-shadow
-    --live-facts`. Verify each effective `pg-feeder.service` ExecStart, including drop-ins.
+    something else is a finding. The shipped unit runs `plangraph feed --once --dry-run
+    --record-shadow --live-facts`; only a separate change of the command on the named computer
+    drops `--dry-run`. Verify each effective `pg-feeder.service` ExecStart, including drop-ins.
     Read `plangraph oversight run --check feeder.shadow` and `plangraph oversight inbox --hosts all`
     each pass. Compare the last 30 minutes of hosts, items and idle places. Treat missing,
     stale, unavailable or unattributed observations as coverage gaps. A running unit without a

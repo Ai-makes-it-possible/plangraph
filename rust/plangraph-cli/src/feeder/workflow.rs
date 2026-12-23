@@ -30,6 +30,14 @@ impl fmt::Display for SpawnError {
         }
     }
 }
+/// A batch that may not go on, as the tick's row without its item.
+fn stopped(reason: String, error: bool) -> Value {
+    json!({"decision":"refused","reason":reason,"refusals":[reason],"error":error})
+}
+/// A claim step that failed and left nothing to retry in this tick.
+fn failed(reason: String) -> Value {
+    json!({"decision":"refused","reason":reason,"error":true})
+}
 /// Claim every member of `batch` in order, then keep the claims that hold their files against
 /// every other claimed item. Only claims this host holds count as its own batch: a member
 /// another host holds is a rival like any other item. A refused claim or a yielded reservation
@@ -40,13 +48,14 @@ fn claim_batch(
     batch: &[Task],
     launch: &mut impl Launch,
     dropped: &mut Vec<Value>,
-) -> Result<Vec<(Task, u64)>, SpawnError> {
+) -> Result<Vec<(Task, u64)>, Value> {
     let mut claimed: Vec<(Task, u64)> = Vec::new();
     for item in batch {
-        // The switch and the limits are read again before each claim; the tick states the reason.
-        if launch.start_hold().is_some() {
-            release_held(&claimed, launch, dropped);
-            return Ok(Vec::new());
+        // The switch and the limits are read again before each claim.
+        if let Some((reason, fault)) = launch.start_hold() {
+            let failures = release_held(&claimed, launch, dropped);
+            let error = fault || !failures.is_empty();
+            return Err(stopped(with_failures(reason, &failures), error));
         }
         match launch.claim(&item.key) {
             Ok(epoch) => claimed.push((item.clone(), epoch)),
@@ -59,7 +68,7 @@ fn claim_batch(
             }
             Err(e) => {
                 let failures = release_held(&claimed, launch, dropped);
-                return Err(SpawnError::Start(with_failures(e.to_string(), &failures)));
+                return Err(failed(with_failures(e.to_string(), &failures)));
             }
         }
     }
@@ -84,7 +93,7 @@ fn claim_batch(
                 let mut pending = held.clone();
                 pending.extend(claimed[at..].iter().cloned());
                 let failures = release_held(&pending, launch, dropped);
-                return Err(SpawnError::Start(with_failures(
+                return Err(failed(with_failures(
                     format!("reservation check failed: {e}"),
                     &failures,
                 )));
@@ -124,35 +133,6 @@ fn with_failures(reason: String, failures: &[(String, String)]) -> String {
         format!("{reason}; release of {key} failed: {error}")
     })
 }
-/// Keep eligible work in order and record fixture refusals before forming a batch.
-fn filter_postgres(items: &mut Vec<Value>, skipped: &mut Vec<Value>, repo: &Path, host: &str) {
-    use pg_worker_core::test_postgres::{local_status, Requirements, Status, UNAVAILABLE};
-    if items.is_empty() {
-        return;
-    }
-    let specs = Requirements::new(repo);
-    let mut fixture = None;
-    items.retain(|item| {
-        let key = item["key"].as_str().expect("validated key");
-        let (required, project) = match &specs {
-            Ok(specs) => (specs.required(key), specs.repo()),
-            Err(error) => (Err(*error), repo),
-        };
-        let reason = match required {
-            Ok(true) => {
-                let status = *fixture.get_or_insert_with(|| local_status(project));
-                (status != Status::Present)
-                    .then(|| format!("{UNAVAILABLE}: {host}: {}", status.label()))
-            }
-            Ok(false) => None,
-            Err(error) => Some(format!("invalid fixture requirement: {error}")),
-        };
-        let Some(reason) = reason else { return true };
-        skipped.push(json!({"item_key":key,"reason":reason}));
-        false
-    });
-}
-
 /// One bounded tick. Refused claims are decisions about that item, not a reason
 /// to starve the rest of the order. Infrastructure/start failures stop the tick.
 #[allow(clippy::too_many_arguments)]
@@ -171,7 +151,7 @@ pub fn tick(
         Ok(v) => v,
         Err(e) => return json!({"decision":"refused","reason":e,"error":true,"refusals":[]}),
     };
-    filter_postgres(
+    super::specs::filter_postgres(
         ready["items"].as_array_mut().expect("validated items"),
         &mut skipped,
         Path::new(repo),
@@ -200,7 +180,15 @@ pub fn tick(
         if !launch.time_left() {
             break json!({"decision":"idle","reason":"tick_budget"});
         }
-        if let Some((reason, fault)) = (!dry).then(|| launch.start_hold()).flatten() {
+        // A dry tick proposes no more batches than a real one may still start this hour.
+        let hold = if dry {
+            policy.dry_starts.and_then(|(used, limit)| {
+                super::live::hourly_hold((used.saturating_add(rows.len()), limit))
+            })
+        } else {
+            launch.start_hold()
+        };
+        if let Some((reason, fault)) = hold {
             break json!({"decision":"refused","item_key":seed.key,"reason":reason,"refusals":[reason],"error":fault});
         }
         let (items, mut row) = if dry {
@@ -219,8 +207,9 @@ pub fn tick(
             skipped.extend(dropped);
             let held = match claimed {
                 Ok(held) => held,
-                Err(e) => {
-                    break json!({"decision":"refused","item_key":seed.key,"reason":e.to_string(),"error":true});
+                Err(mut row) => {
+                    row["item_key"] = json!(seed.key);
+                    break row;
                 }
             };
             if held.is_empty() {
@@ -296,25 +285,29 @@ pub fn tick(
             let answer = launch.start_with_ownership(&card, &brief, &claims);
             let written = answer.as_ref().map_err(|(error, _)| error.as_str());
             let unwritten = launch.record_result(&status, written);
-            match answer {
-                Ok(run) => {
-                    let mut row = decided(run);
-                    if let Some(error) = unwritten {
-                        row["start_record_error"] = json!(error);
-                    }
-                    (items, row)
+            // A result that could not be written is named whatever the spawner answered.
+            let noted = |mut row: Value| {
+                if let Some(error) = &unwritten {
+                    row["start_record_error"] = json!(error);
                 }
+                row
+            };
+            match answer {
+                Ok(run) => (items, noted(decided(run))),
                 Err((e, true)) => {
                     let reason = format!("spawn outcome uncertain; claims retained: {e}");
-                    break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true});
+                    break noted(
+                        json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true}),
+                    );
                 }
                 Err((e, false)) => {
                     let failures = release_held(&held, launch, &mut skipped);
                     // A hold that stopped the spawn is reported as that hold.
                     if let Some((reason, fault)) = launch.revoked() {
                         let error = fault || !failures.is_empty();
-                        let reason = with_failures(reason, &failures);
-                        break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"refusals":[reason],"error":error});
+                        let mut row = stopped(with_failures(reason, &failures), error);
+                        row["item_key"] = json!(items[0].key);
+                        break noted(row);
                     }
                     let reason = if failures.is_empty() {
                         format!("spawn failed; claim released: {e}")
@@ -326,7 +319,9 @@ pub fn tick(
                             },
                         )
                     };
-                    break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true});
+                    break noted(
+                        json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true}),
+                    );
                 }
             }
         };
@@ -362,6 +357,9 @@ pub fn tick(
         let mut result = first.clone();
         result["slots"] = json!(rows.len());
         result["stopped"] = stop["reason"].clone();
+        if let Some(error) = stop.get("start_record_error") {
+            result["start_record_error"] = error.clone();
+        }
         result[if dry { "would_start" } else { "started" }] = json!(rows);
         if let Some(candidate) = stop.get("first_refused") {
             result["first_refused"] = candidate.clone();

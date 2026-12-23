@@ -25,8 +25,8 @@ pub(in crate::feeder) fn started(item: &Task) -> bool {
         || class(item) == 0
 }
 
-/// Whether an open branch is named for exactly this item. The Keeper lists branches that only
-/// contain its key, so a branch of `X-10` shows on `X-1` too.
+/// Whether an open branch is `lane/<id>` or `lane/feeder-<id>` of exactly this item, locally or
+/// on `origin`. The Keeper lists every branch that only contains its key.
 fn named_lane(item: &Task) -> bool {
     let bare = item.key.rsplit(':').next().unwrap_or_default();
     let bare = bare.to_ascii_lowercase();
@@ -37,9 +37,10 @@ fn named_lane(item: &Task) -> bool {
         .flatten()
         .filter_map(Value::as_str)
         .any(|branch| {
-            let name = branch.rsplit('/').next().unwrap_or_default();
-            let name = name.to_ascii_lowercase();
-            name == bare || name.strip_prefix("feeder-") == Some(bare.as_str())
+            let name = branch.to_ascii_lowercase();
+            let lane = name.strip_prefix("origin/").unwrap_or(&name);
+            lane.strip_prefix("lane/")
+                .is_some_and(|id| id == bare || id.strip_prefix("feeder-") == Some(bare.as_str()))
         })
 }
 
@@ -212,6 +213,9 @@ fn only_a_branch_named_for_the_item_starts_it() {
         "lane/aaa-10",
         "lane/feeder-aaa-10",
         "codex/batch-aaa-1-more",
+        "feature/AAA-1",
+        "feature/lane/aaa-1",
+        "aaa-1",
     ] {
         assert!(!started(&item(branch)), "{branch}");
     }

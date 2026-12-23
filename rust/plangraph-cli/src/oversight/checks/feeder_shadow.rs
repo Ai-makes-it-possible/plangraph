@@ -1,5 +1,6 @@
 //! Compare the local feeder's last 30 minutes of shadow batches with real writer runs.
 use super::{Context, Observation};
+use crate::deploy_manifest::Scope;
 use crate::feeder::shadow::{item_keys, Outcome, Shadow, WINDOW_SECONDS};
 use crate::oversight::finding::{Severity, Signal};
 use serde_json::{json, Value};
@@ -13,26 +14,31 @@ const NO_RECORD: &str = "no-record";
 /// The unit fires every two minutes; this long without a record means it writes none.
 const RECORD_STALE_SECONDS: i64 = 600;
 
-/// Both alarms can clear independently of coverage of dry decisions.
-pub(in crate::oversight) fn known_absences(data: &Value) -> &'static [&'static str] {
-    match (
-        data["live_inventory_complete"] == true,
-        data["unit_records"] == true,
-    ) {
-        (true, true) => &[LIVE_FEEDER, NO_RECORD],
-        (true, false) => &[LIVE_FEEDER],
-        (false, true) => &[NO_RECORD],
-        (false, false) => &[],
-    }
+/// The findings this pass observed well enough to clear, whatever else it could not read.
+pub(in crate::oversight) fn known_absences(data: &Value) -> Vec<&'static str> {
+    let compared = data["comparison_complete"] == true;
+    [
+        (data["live_inventory_complete"] == true, LIVE_FEEDER),
+        (data["unit_records"] == true, NO_RECORD),
+        (compared, "disagreement"),
+        (data.get("coverage_gap") == Some(&Value::Null), "coverage"),
+    ]
+    .into_iter()
+    .filter_map(|(known, subject)| known.then_some(subject))
+    .collect()
 }
 
 /// The status files of the writers this computer was permitted to start.
 fn permitted_starts(ctx: &Context<'_>) -> Result<BTreeSet<String>, String> {
     let path = ctx.home.join(".local/state/plangraph/feeder/starts.jsonl");
     let text = ctx.probe.read_file(&path)?.unwrap_or_default();
-    Ok(String::from_utf8_lossy(&text)
+    let rows: Vec<Value> = String::from_utf8_lossy(&text)
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()
+        .map_err(|_| "invalid feeder start record")?;
+    Ok(rows
+        .iter()
         .filter(|row| row["event"] == "start")
         .filter_map(|row| row["status_path"].as_str().map(str::to_owned))
         .collect())
@@ -46,19 +52,14 @@ fn unit_records(ctx: &Context<'_>, samples: &[Shadow]) -> Option<bool> {
         return Some(true);
     }
     let fields = "--property=ActiveState,ActiveEnterTimestamp";
-    let timer = ctx
-        .probe
-        .run("systemctl", &["--user", "show", "pg-feeder.timer", fields])
-        .ok()?;
-    let value = |name: &str| {
-        let mut lines = timer.stdout.lines();
-        lines.find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
-    };
-    match value("ActiveState")? {
+    let args = ["show", "pg-feeder.timer", fields];
+    let shown = super::units::systemctl(ctx.probe, Scope::User, &args).ok()?;
+    let timer = super::units::properties(&shown).ok()?;
+    match timer.get("ActiveState")?.as_str() {
         "inactive" | "failed" => Some(true),
         // A timer that has only just started has not had the time to write.
         "active" => {
-            let since = super::units::trigger(value("ActiveEnterTimestamp")?).ok()??;
+            let since = super::units::trigger(timer.get("ActiveEnterTimestamp")?).ok()??;
             (ctx.now.saturating_sub(since) >= RECORD_STALE_SECONDS).then_some(false)
         }
         _ => None,
@@ -96,17 +97,23 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let has_rows = |field: &str| data[field].as_array().is_some_and(|rows| !rows.is_empty());
     let live_inventory_complete =
         run_error.is_none() && record_error.is_none() && !has_rows("unattributed_runs");
-    // Without the start record no writer can be told from a permitted one.
     let unpermitted = record_error.is_none() && has_rows("live_feeder_runs");
-    let blind = sample_error
+    // What keeps the placements from being compared; the start record is no part of that.
+    let gap = sample_error
         .or(run_error)
-        .or(record_error)
         .or_else(|| {
             (data["evaluated"] == 0)
                 .then(|| "no evaluated feeder shadow tick in the last 30 minutes".into())
         })
         .or_else(|| has_rows("failed_ticks").then(|| "scheduled feeder shadow failed".into()))
         .or_else(|| has_rows("unattributed_runs").then(|| "writer origin is unattributed".into()));
+    let compared = gap.is_none();
+    let differs = compared && (has_rows("shadow_only") || has_rows("placed_only"));
+    // Without the start record no writer can be told from a permitted one.
+    if record_error.is_some() {
+        data["live_feeder_runs"] = Value::Null;
+    }
+    let blind = gap.or(record_error);
     let mut signals = Vec::new();
     if unpermitted {
         signals.push(Signal::new(
@@ -128,7 +135,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             Severity::Warn,
             "feeder shadow comparison has incomplete coverage",
         ));
-    } else if has_rows("shadow_only") || has_rows("placed_only") {
+    }
+    if differs {
         signals.push(Signal::new(
             "disagreement",
             Severity::Warn,
@@ -136,6 +144,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         ));
     }
     data["coverage_gap"] = json!(blind);
+    data["comparison_complete"] = json!(compared);
     data["live_inventory_complete"] = json!(live_inventory_complete);
     data["unit_records"] = json!(records);
     for signal in &mut signals {

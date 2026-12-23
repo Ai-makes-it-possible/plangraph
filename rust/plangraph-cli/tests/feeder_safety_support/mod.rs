@@ -24,6 +24,7 @@ impl Feeder {
             home: checkout::checkout_with_cards(&[
                 ("AAA-1", "src/one.rs"),
                 ("AAA-2", "src/two.rs"),
+                ("BBB-1", "src/three.rs"),
             ]),
             now: chrono::Utc::now().timestamp(),
             host,
@@ -108,6 +109,7 @@ case "$verb" in
         printf '{"epoch":%s}' "$epoch" ;;
     release\?*)
         printf '%s\n' "$data" >> "$HOME/releases"
+        if [ -f "$HOME/release-down" ]; then exit 1; fi
         case "$data" in
             '{"epoch":11,"key":"plangraph:AAA-1"}'|'{"key":"plangraph:AAA-1","epoch":11}') epoch=11 ;;
             '{"epoch":22,"key":"plangraph:AAA-2"}'|'{"key":"plangraph:AAA-2","epoch":22}') epoch=22 ;;

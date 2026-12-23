@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod manager;
 mod oversight;
+pub(super) use manager::systemctl;
 pub(in crate::oversight) use manager::{failed_in_scope, failed_units};
-use manager::{installed_units, scope_label, systemctl};
+use manager::{installed_units, scope_label};
 pub(super) use oversight::oversight_health;
 
 pub(super) const MANIFEST: &str = include_str!("../../../../../deploy/manifest.toml");

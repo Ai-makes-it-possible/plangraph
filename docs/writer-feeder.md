@@ -1,8 +1,8 @@
 # Writer feeder
 
 The shipped `deploy/systemd/pg-feeder.service` and `.timer` run
-`plangraph feed --once --record-shadow --live-facts` every two minutes after host setup. A tick
-starts writers only on a computer whose setting permits it ([live starts](#live-starts)).
+`plangraph feed --once --dry-run --record-shadow --live-facts` every two minutes after host setup.
+The shipped unit starts no writer; see [live starts](#live-starts) for what a start needs.
 The CLI does not install these example units. For hosts approved for live
 operation, `KillMode=process` lets detached supervisors and writers outlive the
 oneshot tick. Launches disable cross-host overflow so admission and writer caps
@@ -359,8 +359,8 @@ Codex quota probe can clear unscoped 429 bookings captured before that call.
 
 ## Scheduled shadow decisions
 
-Install the shipped feeder service with its timer and clear any earlier command override. The unit
-runs with `--record-shadow`; without a live setting each tick is dry.
+For shadow rollout, install the shipped feeder service with its timer and clear
+any earlier command override. The unit runs with `--dry-run --record-shadow`.
 A dry tick evaluates capacity and work with the kill switch bypassed and marks
 its decision with `kill_switch_ignored` while the hold is present. It never claims
 or launches work. Hosts whose registry entry has explicit roles without
@@ -384,6 +384,9 @@ The initial Keeper ready request uses the configured [tick work budget](feeder-d
 
 ## Live starts
 
+The shipped unit is dry. Live starts need a separate change of the unit's command, which drops
+`--dry-run`, and the setting below; `feeder.off` is stronger than both.
+
 Only one computer may start writers. `live_host` in `deploy/feeder/policy.toml` names it: exactly
 one name, compared with the canonical name of this computer (`PLANGRAPH_HOST_NAME`, else `self` of
 the host registry, aliases resolved). Every other computer stays dry with `live.held_by`
@@ -406,22 +409,24 @@ The file is off by default. A missing, unreadable or invalid file, `live = false
 decision number keep the tick dry, and so does a tick without `--live-facts`; the row says why in
 `live.held_by`. The kill switch `feeder.off` is stronger than the file. The switch, `live_host` and
 the file are read again before every claim, and once more right before the spawner process runs,
-after the Keeper's dispatch grant. That last check also counts the writer sessions of this computer
-that started since the tick began, against `writers`. A start stopped there gives its claims and
-its reserved start back.
+after the Keeper's dispatch grant. That last check also counts, against `writers`, the writers of
+this computer that started since the tick began, from the spawner's records of this computer and
+from the launcher's session records; when the spawner's records cannot be read, the start is
+stopped (`writers_unreadable`). A start stopped there gives its claims and its reserved start back.
 
 Every start is written to `feeder/starts.jsonl` before the spawner is asked: items, computer,
 reason, decision, status file, estimated tokens and the CPU, memory and disk that were read. A
 second row holds the spawner's answer. A record that cannot be read stops all starts. A start that
 cannot be written is not launched and counts as a failed start of its items; an answer that cannot
 be written appears in the tick row as `start_record_error`. A dry or readback decision on a
-computer with a usable setting also refuses once `starts_per_hour` is used up.
+computer with a usable setting refuses once `starts_per_hour` is used up, and proposes no more
+batches than the hour still allows.
 
 ## What is taken first
 
 Among the items of one project a started item goes before a new one. An item is started when it
 has a landed part, a pull request, a branch named for exactly that item (`lane/<id>` or
-`lane/feeder-<id>`), or a note `Missing (...)`. Then pull request
+`lane/feeder-<id>`, locally or on `origin`), or a note `Missing (...)`. Then pull request
 work, CI fixes and other work follow, by priority; among equal priorities `category: speed` goes
 first. With `open_pr_bound` set, more open pull requests than the bound, or a count that cannot be
 read, leave only started items. The count has ten seconds, so a stalled `gh` leaves the tick the

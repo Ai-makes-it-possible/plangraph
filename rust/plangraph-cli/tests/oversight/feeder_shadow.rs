@@ -232,6 +232,14 @@ fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
+        output
+    };
+    let exported = |output: &std::process::Output| -> Value {
+        let text = String::from_utf8_lossy(&output.stdout);
+        let line = text
+            .lines()
+            .find_map(|line| line.strip_prefix("FEEDER-SHADOW "));
+        serde_json::from_str(line.unwrap()).unwrap()
     };
     let open = || oversight(home, &["inbox", "--json", "--open"]);
     let silent = "feeder unit runs but writes no shadow record";
@@ -269,6 +277,26 @@ fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
     run();
     assert!(!open().contains(alarm), "unread record: {}", open());
     fs::remove_dir(feeder.join("starts.jsonl")).unwrap();
+    // A damaged row makes the record unreadable: no alarm, no list of unpermitted writers, and
+    // the placements are still compared.
+    fs::write(feeder.join("starts.jsonl"), format!("{start}\n{{\"at\"\n")).unwrap();
+    let output = run();
+    assert!(!open().contains(alarm), "damaged record: {}", open());
+    assert_eq!(exported(&output)["live_feeder_runs"], Value::Null);
+    assert!(
+        open().contains("differs from actual placements"),
+        "{}",
+        open()
+    );
+    fs::remove_file(feeder.join("starts.jsonl")).unwrap();
     run();
     assert!(open().contains(alarm), "{}", open());
+    // With the timer unreadable and no record, what was still observed clears.
+    fs::remove_file(run_dir.join("record.json")).unwrap();
+    record(now - 601);
+    fs::remove_file(&shown).ok();
+    for _ in 0..3 {
+        run();
+    }
+    assert!(!open().contains(alarm), "ended writer: {}", open());
 }

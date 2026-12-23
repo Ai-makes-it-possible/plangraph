@@ -387,7 +387,7 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         written
     }
     fn revoked(&mut self) -> Option<(String, bool)> {
-        self.gate.as_ref().and_then(live::Gate::revoked)
+        self.gate.as_ref().and_then(|gate| gate.stopped.take())
     }
     fn record_result(&mut self, status: &str, answer: Result<&Value, &str>) -> Option<String> {
         self.gate.as_ref()?.record_result(status, answer)
@@ -608,7 +608,7 @@ impl<T: Transport> Adapters<'_, T> {
         .args(["--wait", "0"]);
         pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::AGENT);
         // The dispatch grant above can take long: a hold set meanwhile still stops the start.
-        if let Some((reason, _)) = self.gate.as_ref().and_then(live::Gate::revoked) {
+        if let Some(reason) = self.gate.as_ref().and_then(live::Gate::stop_before_spawn) {
             return Err(io::Error::other(receipts::NotSent(reason)));
         }
         let window = deadlines().map(|d| (d.launch, d.launch));

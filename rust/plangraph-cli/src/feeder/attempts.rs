@@ -78,20 +78,20 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
             *barren += usize::from(*class != "ok");
         }
     }
-    let tokens_last_hour = rows
-        .iter()
-        .filter(|row| {
-            stamp(&row["ended_at"])
-                .is_some_and(|at| (now.saturating_sub(3599)..=now).contains(&at.timestamp()))
+    // No upper bound: an attempt can end after `now` was read and before the Keeper answered.
+    let counted = || {
+        rows.iter().filter(|row| {
+            stamp(&row["ended_at"]).is_some_and(|at| at.timestamp() >= now.saturating_sub(3599))
         })
+    };
+    let tokens_last_hour = counted()
         .map(|row| {
             let count = |name: &str| row[name].as_u64().unwrap_or(0);
             count("tokens_in").saturating_add(count("tokens_out"))
         })
         .fold(0, u64::saturating_add);
-    let reported_runs = rows
-        .iter()
-        .filter(|row| stamp(&row["ended_at"]).is_some())
+    // Only an attempt whose own usage is counted here replaces the estimate of its start.
+    let reported_runs = counted()
         .filter(|row| row["tokens_in"].is_u64() || row["tokens_out"].is_u64())
         .filter_map(|row| row["attempt_id"].as_str().map(str::to_owned))
         .collect();
@@ -301,4 +301,12 @@ fn the_tokens_of_the_last_hour_are_summed_and_refused_at_the_budget() {
     facts.fleet = reduce(&rows, "fixture", &policy, now);
     assert_eq!(facts.fleet.tokens_last_hour, 1000);
     assert!(super::refusals(&facts, &policy, None).contains(&"token_budget:1000/1000".to_owned()));
+    // An attempt that ended after the tick read its clock counts; an old one keeps its estimate.
+    let rows = json!([
+        {"attempt_id":"late","ended_at":ended(-5),"tokens_in":700,"tokens_out":0},
+        {"attempt_id":"old","ended_at":ended(3600),"tokens_in":900,"tokens_out":0},
+    ]);
+    let fleet = reduce(&rows, "fixture", &policy, now);
+    assert_eq!(fleet.tokens_last_hour, 700);
+    assert_eq!(fleet.reported_runs, ["late".to_owned()].into());
 }
