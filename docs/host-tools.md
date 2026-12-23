@@ -751,7 +751,8 @@ candidate CLI refuses a staged set that lacks a registered hook program, names
 it and changes no file. A hook whose binary name a release mark gives to another
 package is refused the same way, naming both packages: a receipt records names
 only. These marks are those of the workspace members that `rust/Cargo.toml` lists
-at the release commit; a member without a manifest is refused by name, and a
+at the release commit, each written as a folder name: a pattern such as `*` in
+its members or exclude list is refused, as is a member without a manifest, and a
 folder that is no member is not read. Each registered hook program also carries a
 `host-binaries` mark, so a controller installed earlier stages it too. A
 controller that cannot read a newer candidate's hook settings prints `WARN` and

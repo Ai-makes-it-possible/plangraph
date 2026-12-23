@@ -197,8 +197,25 @@ fn producer_binary_of_another_package_is_refused_by_the_stage() {
 fn a_nested_release_member_mark_counts() {
     refused_by_the_stage(&shared_hook_name(
         "tools/other",
-        r#""plangraph-cli", "tools/*""#,
+        r#""plangraph-cli", "tools/other""#,
     ));
+}
+
+#[test]
+fn a_member_pattern_stops_the_release_before_any_change() {
+    let mut fixture = candidate();
+    mark_the_hook_name_in(
+        &mut fixture,
+        "tools/other",
+        r#""plangraph-cli", "tools/*""#,
+        r#""plangraph""#,
+    );
+    let output = fixture.run();
+    let error = refused_before_any_change(&fixture, &output);
+    assert!(
+        error.contains("workspace member pattern tools/* is not supported, write the folder name"),
+        "{error}"
+    );
 }
 
 #[test]
