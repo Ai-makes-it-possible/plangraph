@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs, io,
-    os::unix::{fs::DirBuilderExt, process::CommandExt},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -250,7 +250,7 @@ fn own_folders(bwrap: &Path, cache: &Path) -> Result<(PathBuf, PathBuf), Failure
     Ok((home, packages))
 }
 
-/// One npm step in the jail at low priority. The time limit ends the whole jail.
+/// One npm step in the jail at build priority. The time limit ends the whole jail.
 /// Its output can hold registry credentials, so it goes to a private file and into no message.
 fn run(
     cache: &Path,
@@ -261,13 +261,7 @@ fn run(
 ) -> Result<(), String> {
     let step = format!("npm {}", args.join(" "));
     let mut command = jail.command(network, &jail.tool.program, args);
-    // SAFETY: setpriority is async-signal-safe and touches only the new child.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
-            Ok(())
-        });
-    }
+    pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
     let left = deadline.saturating_duration_since(Instant::now());
     let output = pg_worker_core::host_command::capture_task(&mut command, left).map_err(
         |error| match error.kind() {

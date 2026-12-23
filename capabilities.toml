@@ -510,3 +510,6 @@ documentation = "docs/fleet-sync.md#production-checkout-guard-and-audit"
 
 ["plangraph live-page publish --page"]
 documentation = "deploy/README.md#local-graph-libraries"
+
+["plangraph oversight run --check run.priority"]
+documentation = "docs/operations/run-priority.md"
