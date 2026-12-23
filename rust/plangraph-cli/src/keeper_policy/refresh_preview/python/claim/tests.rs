@@ -118,6 +118,7 @@ fn keeper_allows_spec_only_claims_and_surfaces_the_landing_sha() {
             )
         );
         note::exercise(&py);
+        super::super::review_return::exercise_review_return(&py);
     }
 }
 
