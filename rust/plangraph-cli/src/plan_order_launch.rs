@@ -66,7 +66,8 @@ fn launch(
     if seat {
         place_on_worker_host(&mut card);
     }
-    let source = if seat { &card["diff_ref"] } else { &card };
+    // A copy, so the gate's answer can go on the card below.
+    let source = if seat { &card["diff_ref"] } else { &card }.clone();
     let repo = source["repo"]
         .as_str()
         .map(Path::new)
@@ -90,11 +91,14 @@ fn launch(
         return Err("seat card must name diff_ref.base".into());
     }
 
-    // A native writer is asked by the spawner's `lane-admit`.
-    if !seat && !native {
+    // A writer is asked here, before the spawner can forward the card with the answer.
+    let keeper = crate::env::keeper_settings(env);
+    if !seat {
         // `normalize_part` put the start's own key on the card.
         let keys = pg_worker_core::spec_gate::start_keys(&card, None);
-        pg_worker_core::spec_gate::admit(|name| env.get(name).map(Into::into), &keys, "hand")?;
+        pg_worker_core::spec_gate::forget(&mut card);
+        let settings = |name: &str| keeper.get(name).map(Into::into);
+        pg_worker_core::spec_gate::admit_card(settings, &mut card, &keys, "hand")?;
     }
 
     // The spawner reads the same card that passed validation even if the caller changes its file.
@@ -128,7 +132,9 @@ fn launch(
             cmd.args(["--exclude-family", &family]);
         }
     } else {
-        cmd.envs(crate::env::keeper_settings(env));
+        if keeper.contains_key("PG_TOKEN_FILE") {
+            cmd.envs(&keeper);
+        }
         if !native {
             cmd.arg("--cwd").arg(repo);
         }

@@ -24,7 +24,8 @@ A writer does not start on an item whose spec is not on main without the project
 - A record is one `audit_log` row with action `spec_gate`: item key (which names the project), word as code, `path=`, `mode=`, detail, actor and time. A claim records with its committed lease; a refusal records before it is raised. A row says that a start was asked about and judged, not that the start happened: it may exist although the caller gave up.
 - Asked: an open item of kind `lane`, or a key Keeper does not know yet. Not asked: a live claim (no new claim is prepared), a resume or fix round (per item key: a key an earlier writer round of the batch carried), a claim through `plangraph spec claim`, every other kind, define and plan.
 - The keys asked are the one the start takes (`item_key`, else `item`, else `PLANGRAPH_SPAWN_ITEM`) and the members of a batch, in the recorded form (no repeated project prefix).
-- The checkout of a launch is validated before the gate is asked.
+- The question comes before the spawner checks the checkout; a start that then fails on it can leave a record.
+- It is asked where a launch enters, before placement can forward it. A refused launch is never sent. The card carries the answered keys (`spec_gate_asked`) and the verdict (`spec_gate_notice`), no address and no token.
 - Keeper looks at the time between judging and recording, best effort: past 8 seconds of judging it answers `unknown` and records nothing. A caller that gets no answer in its 10 seconds goes on with `unknown`. A start outside a claim that gets no answer from a configured Keeper is `unknown` on stderr and goes on, in every project: the mode is known to Keeper only. Without `PG_URL` there is no Keeper to ask.
 
 ## Call paths
@@ -32,10 +33,10 @@ A writer does not start on an item whose spec is not on main without the project
 - E1. `rust/plangraph-cli/src/keeper_policy/spec_gate.rs::packet` is the one answer, `refuses` the mode and `report` the grouping. The card loader is `rust/plangraph-cli/src/spec/packet.rs::load_card`.
 - E2. The claim door: `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs::bind_spec_gate` wraps `_prepare_claim` and `_commit_claim` of `src/plangraph/keeper/store_verbs.py:192` and `:211`, bound in `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs`. Claim, batch claim and phase-worker claim pass it; the feeder and the native batch claim before they launch. A refused member of a batch claim gets its own error row.
 - E3. `POST /v1/spec_gate` answers the starts below and takes `claim_for_spec` for `plangraph spec claim KEY` in `rust/plangraph-cli/src/spec/mod.rs`. The caller is `rust/worker-core/src/spec_gate.rs`.
-- E4. Native writer: `pg-spawnd lane-admit`, which `src/plangraph/spawner/overflow.py:884` runs, asks in `rust/pg-spawnd/src/lane_admit.rs::admit_spec` through `lane_keeper.rs::spec_admit` (path `spawner`); the notice goes on the card and into the run record.
-- E5. MCP `plangraph_agent_spawn`: `rust/pg-spawnd/src/spawn.rs` and `placement.rs::checkout_spawn` call `lane_admit.rs::admit_spec` for a writer that is not native, after the request is validated (path `spawner`).
+- E4. Native writer: `pg-spawnd lane-admit`, which `src/plangraph/spawner/overflow.py:884` runs, asks in `rust/pg-spawnd/src/lane_admit.rs::admit_native` through `lane_keeper.rs::spec_admit_card` (path `spawner`), for keys the card has no answer for; the notice goes on the card and into the run record.
+- E5. MCP `plangraph_agent_spawn`: `rust/pg-spawnd/src/spawn.rs` and `placement.rs::checkout_spawn` call `lane_admit.rs::admit_spec` for a writer that is not native, and `placement.rs::native_spawn` calls `admit_native`, after the request is validated (path `spawner`).
 - E6. Typed-batch session: `rust/pg-spawnd/src/session/mod.rs` calls `external_run.rs::ask_spec` right before a new session starts (path `fleet`). A dry run, a resume and a restart are not asked.
-- E7. Hand launch: `rust/plangraph-cli/src/writer_launch.rs` and `plan_order_launch.rs` ask before the spawner runs (path `hand`); a native writer is asked at E4 and a review seat is not asked.
+- E7. Hand launch: `rust/plangraph-cli/src/writer_launch.rs` and `plan_order_launch.rs` ask before the spawner runs, native or not (path `hand`); E4 asks only what the card has no answer for and a review seat is not asked.
 - E8. `plangraph spec starts [--hours N]` reads the records of the caller's projects.
 
 Not asked in this slice: a writer that is not native, for an unclaimed item, started by the Python spawner CLI or the Python MCP server, and a fleet session without a typed batch brief.

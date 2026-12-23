@@ -140,7 +140,11 @@ fn read_packet<'py>(
             return unknown("main of the project's repository is unreadable");
         };
         let (repo, head) = (py.decode(&repo)?, py.decode(&head)?);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // Ten seconds, and for a claim no more than what is left of its preflight budget.
+        let left: f64 = timing
+            .method("io_timeout", &[&py.json(&10.0)?])?
+            .decode_json()?;
+        let deadline = Instant::now() + Duration::from_secs_f64(left);
         Ok(py.native(|| spec_gate::packet(Path::new(&repo), &head, key, deadline)))
     })
 }
@@ -224,6 +228,11 @@ unsafe extern "C" fn prepare(payload: Raw, args: Raw) -> Raw {
         let Some(judged) = judge(py, &store, &key, &payload.tuple_at(1)?, "claim")? else {
             return Ok(None);
         };
+        // A claim past its preflight budget answers as the Store does, before any write.
+        let timing = py.module("plangraph.keeper.timing")?;
+        if keeper(&timing, "check_io_deadline", &[&py.text("spec gate")?])?.is_none() {
+            return Ok(None);
+        }
         let Some(start) = judged else {
             return Ok(Some(found));
         };

@@ -1,5 +1,6 @@
 //! A loopback Keeper for writer starts: no open lanes, and a spec gate that gives its one answer
-//! about the first key asked. A claim for spec work is answered late.
+//! about the first key asked. It serves the fixture's token only, and answers a claim for spec
+//! work late.
 use std::{
     io::{BufRead as _, BufReader, Read as _, Write as _},
     net::TcpListener,
@@ -23,19 +24,23 @@ pub fn gate_keeper(refuses: bool) -> (String, Arc<Mutex<Vec<String>>>) {
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
             let mut length = 0;
+            let mut known = false;
             loop {
                 let mut header = String::new();
                 reader.read_line(&mut header).unwrap();
                 if header.trim().is_empty() {
                     break;
                 }
-                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                let header = header.trim().to_ascii_lowercase();
+                known |= header == "authorization: bearer fixture-token";
+                if let Some(value) = header.strip_prefix("content-length:") {
                     length = value.trim().parse().unwrap();
                 }
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
-            let reply = if line.starts_with("POST /v1/spec_gate?") {
+            let status = if known { "200 OK" } else { "401 Unauthorized" };
+            let reply = if known && line.starts_with("POST /v1/spec_gate?") {
                 let body = String::from_utf8(body).unwrap();
                 if body.contains("claim_for_spec") {
                     std::thread::sleep(Duration::from_millis(1500));
@@ -47,7 +52,7 @@ pub fn gate_keeper(refuses: bool) -> (String, Arc<Mutex<Vec<String>>>) {
             };
             write!(
                 reader.get_mut(),
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
                 reply.len()
             )
             .unwrap();

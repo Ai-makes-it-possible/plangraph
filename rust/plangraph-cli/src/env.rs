@@ -61,13 +61,20 @@ pub fn load(
     values.extend(process);
     Ok(values)
 }
-/// The Keeper settings a child spawner needs to ask what its parent would ask: the address and
-/// the path of the token file, as variables. Without a token file there is no Keeper to pass on.
-pub fn keeper_settings(env: &BTreeMap<String, String>) -> impl Iterator<Item = (&str, &str)> {
-    ["PG_URL", "PG_TOKEN_FILE"]
+/// The Keeper settings of a command, for its own question and for the child spawner: the address
+/// and the token file's path, made absolute here so that a child in another folder reads the same
+/// file. A child inherits them only with a token file; without one there is no Keeper to pass on.
+pub fn keeper_settings(env: &BTreeMap<String, String>) -> BTreeMap<&'static str, String> {
+    let mut settings: BTreeMap<_, _> = ["PG_URL", "PG_TOKEN_FILE"]
         .into_iter()
-        .filter(|_| env.contains_key("PG_TOKEN_FILE"))
-        .filter_map(|name| Some((name, env.get(name)?.as_str())))
+        .filter_map(|name| Some((name, env.get(name)?.clone())))
+        .collect();
+    if let Some(token) = settings.get_mut("PG_TOKEN_FILE") {
+        if let Ok(absolute) = std::path::absolute(&*token) {
+            *token = absolute.to_string_lossy().into_owned();
+        }
+    }
+    settings
 }
 
 pub(crate) fn default_path() -> Result<std::path::PathBuf, String> {

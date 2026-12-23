@@ -153,14 +153,25 @@ fn show(
 /// refusal of the launch.
 pub fn spec_admit(keys: &[String], path: &str) -> Result<Vec<String>, Refusal> {
     let settings = |name: &str| std::env::var_os(name);
-    pg_worker_core::spec_gate::admit(settings, keys, path).map_err(|message| Refusal {
+    pg_worker_core::spec_gate::admit(settings, keys, path).map_err(spec_refusal)
+}
+
+/// `spec_admit` for a launch card, which carries the answer on to where the writer starts.
+pub fn spec_admit_card(card: &mut Value, keys: &[String], path: &str) -> Result<(), Refusal> {
+    let settings = |name: &str| std::env::var_os(name);
+    pg_worker_core::spec_gate::admit_card(settings, card, keys, path).map_err(spec_refusal)
+}
+
+/// The refusal of a launch that opens with the gate's word.
+fn spec_refusal(message: String) -> Refusal {
+    Refusal {
         code: if message.starts_with("unknown:") {
             "unknown"
         } else {
             "needs_spec"
         },
         message,
-    })
+    }
 }
 
 #[cfg(test)]

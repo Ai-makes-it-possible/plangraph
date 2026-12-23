@@ -41,11 +41,15 @@ pub fn start_keys(card: &Value, inherited: Option<String>) -> Vec<String> {
     keys
 }
 
+/// Card field: the keys the Keeper answered where the launch entered, so that a computer it is
+/// forwarded to does not ask about them again. Set, even empty, by every entry with a Keeper.
+const ASKED: &str = "spec_gate_asked";
+/// Card and record field: what the gate said about the start. A refused launch goes nowhere.
+const NOTICE: &str = "spec_gate_notice";
+
 /// Ask for a writer start of `keys` on `path` with the Keeper settings the program runs with;
 /// `Err` is the refusal of the Keeper. A start that goes on returns, and prints, the lines its
-/// launcher has to see. A Keeper that cannot answer (unreachable or without the gate) is
-/// `unknown`: the mode of the project is known to the Keeper alone. Without `PG_URL` there is
-/// no Keeper to ask, which the lane guard reports.
+/// launcher has to see. Without `PG_URL` there is no Keeper to ask, which the lane guard reports.
 pub fn admit(
     settings: impl Fn(&str) -> Option<OsString>,
     keys: &[String],
@@ -54,23 +58,91 @@ pub fn admit(
     if keys.is_empty() || settings("PG_URL").is_none() {
         return Ok(Vec::new());
     }
-    let (lines, refused): (Vec<String>, _) =
-        match call(settings, &json!({"keys": keys, "path": path})) {
-            Ok(reply) => {
-                let notices = reply["notices"].as_array().into_iter().flatten();
-                let lines = notices
-                    .filter_map(Value::as_str)
-                    .map(|notice| format!("spec gate notice: {notice}"))
-                    .collect();
-                (lines, reply["refused"].as_str().map(str::to_owned))
-            }
-            Err(why) => (
-                vec![format!("spec gate: unknown ({why}); the start goes on")],
-                None,
-            ),
-        };
+    ask(settings, keys, path).map(|(lines, _)| lines)
+}
+
+/// Drop what a caller's card claims to have been answered: an entry asks for itself.
+pub fn forget(card: &mut Value) {
+    if let Some(fields) = card.as_object_mut() {
+        fields.remove(ASKED);
+        fields.remove(NOTICE);
+    }
+}
+
+/// `admit` for a launch card: ask about the `keys` it carries no answer for and put the answer on
+/// it. A card from a gated entry on a computer without a Keeper records those keys as `unknown`.
+pub fn admit_card(
+    settings: impl Fn(&str) -> Option<OsString>,
+    card: &mut Value,
+    keys: &[String],
+    path: &str,
+) -> Result<(), String> {
+    let carried = card.get(ASKED).is_some();
+    let mut asked = texts(&card[ASKED]);
+    let open: Vec<String> = keys
+        .iter()
+        .filter(|key| !asked.contains(key))
+        .cloned()
+        .collect();
+    let (lines, answered) = if settings("PG_URL").is_some() {
+        if open.is_empty() {
+            (Vec::new(), true)
+        } else {
+            ask(settings, &open, path)?
+        }
+    } else if carried && !open.is_empty() {
+        let keys = open.join(", ");
+        let line = format!("spec gate: unknown (no Keeper here for {keys}); the start goes on");
+        eprintln!("{line}");
+        (vec![line], false)
+    } else {
+        return Ok(());
+    };
+    if answered {
+        asked.extend(open);
+    }
+    card[ASKED] = json!(asked);
+    if !lines.is_empty() {
+        let mut said = texts(&card[NOTICE]);
+        said.extend(lines);
+        card[NOTICE] = json!(said);
+    }
+    Ok(())
+}
+
+/// The strings of a JSON list.
+fn texts(list: &Value) -> Vec<String> {
+    let entries = list.as_array().into_iter().flatten();
+    entries
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// One question to the Keeper: the lines for the launcher and whether it answered. A Keeper that
+/// cannot (unreachable or without the gate) is `unknown`: the mode of the project is known to the
+/// Keeper alone.
+fn ask(
+    settings: impl Fn(&str) -> Option<OsString>,
+    keys: &[String],
+    path: &str,
+) -> Result<(Vec<String>, bool), String> {
+    let (lines, answered, refused) = match call(settings, &json!({"keys": keys, "path": path})) {
+        Ok(reply) => {
+            let lines: Vec<String> = texts(&reply["notices"])
+                .iter()
+                .map(|notice| format!("spec gate notice: {notice}"))
+                .collect();
+            (lines, true, reply["refused"].as_str().map(str::to_owned))
+        }
+        Err(why) => (
+            vec![format!("spec gate: unknown ({why}); the start goes on")],
+            false,
+            None,
+        ),
+    };
     lines.iter().for_each(|line| eprintln!("{line}"));
-    refused.map_or(Ok(lines), Err)
+    refused.map_or(Ok((lines, answered)), Err)
 }
 
 /// POST `body` to the gate of the Keeper that `PG_URL` of `settings` names. A claim for spec
@@ -189,6 +261,31 @@ mod tests {
         ] {
             assert_eq!(start_keys(&card, inherited()), expected, "{card}");
         }
+    }
+
+    #[test]
+    fn a_forwarded_card_is_not_asked_again_and_says_what_it_cannot_ask() {
+        let nothing = |_: &str| None;
+        let keys = ["demo:A".to_owned(), "demo:B".to_owned()];
+        // No entry asked and no Keeper here: the card stays as it is.
+        let mut card = json!({});
+        admit_card(nothing, &mut card, &keys, "spawner").unwrap();
+        assert_eq!(card, json!({}));
+        let mut card = json!({"spec_gate_asked":["demo:A"], "spec_gate_notice":["earlier"]});
+        admit_card(nothing, &mut card, &keys, "spawner").unwrap();
+        assert_eq!(
+            card,
+            json!({"spec_gate_asked":["demo:A"], "spec_gate_notice":["earlier",
+                "spec gate: unknown (no Keeper here for demo:B); the start goes on"]})
+        );
+        // Every key answered: nothing is asked, even with a Keeper that nothing listens for.
+        let answered = json!({"spec_gate_asked":["demo:A", "demo:B"]});
+        let mut card = answered.clone();
+        let keeper = |name: &str| (name == "PG_URL").then(|| "http://127.0.0.1:1".into());
+        admit_card(keeper, &mut card, &keys, "spawner").unwrap();
+        assert_eq!(card, answered);
+        forget(&mut card);
+        assert_eq!(card, json!({}));
     }
 
     #[test]

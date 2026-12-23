@@ -371,6 +371,8 @@ notices:[string]}`, a refusal included. A record says the start was asked about
 and judged, not that it happened: a caller that waited 10 seconds goes on without
 the answer and the row may still be written. Past 8 seconds of judging, checked
 best effort, the answer is `unknown` notices and nothing is recorded.
+The question comes before the spawner checks the checkout, which alone knows
+those rules, so a start that then fails on it can leave a record.
 `{claim_for_spec: key}` (l1, worker) claims
 an item to write its spec, replies like `claim` and asks for no packet.
 `{report_hours: N}` (l1, worker, spawner, router) returns

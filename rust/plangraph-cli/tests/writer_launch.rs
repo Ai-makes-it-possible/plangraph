@@ -46,6 +46,8 @@ fn spawn_writer_preserves_the_writer_card_and_leg() {
     ] {
         let original = json!({"run_kind":kind, "repo":"/fixture/repo"});
         fs::write(&card, original.to_string()).unwrap();
+        let mut sent = original.clone();
+        sent["spec_gate_asked"] = json!([]);
         let mut command = plangraph(dir.path());
         command
             .env("PG_SPAWND_PYTHON", &receiver)
@@ -71,7 +73,7 @@ fn spawn_writer_preserves_the_writer_card_and_leg() {
         assert_ne!(card_arg, format!("@{}", card.display()));
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(&started_card).unwrap()).unwrap(),
-            original
+            sent
         );
         let mut expected = vec![
             "-m",
@@ -123,6 +125,7 @@ impl Hand {
         fs::write(dir.join("card.json"), card.to_string()).unwrap();
         let mut command = plangraph(dir);
         command
+            .current_dir(dir)
             .env("PG_SPAWND_PYTHON", dir.join("spawner"))
             .env("FIXTURE_STARTED", dir.join("started"))
             .args(verb)
@@ -164,6 +167,17 @@ fn a_hand_launch_without_a_packet_is_refused_before_the_spawner() {
             json!({"repo":repo, "head":head, "item_keys":["demo:BARE"]}),
             None,
         ),
+        (
+            vec!["spawn-writer"],
+            json!({"repo":repo, "run_kind":"native-codex", "item_key":"demo:BARE"}),
+            None,
+        ),
+        (
+            vec!["launch", "writer"],
+            json!({"repo":repo, "head":head, "base_ref":"main", "run_kind":"native-codex",
+                "item_keys":["demo:BARE"]}),
+            None,
+        ),
     ] {
         let (url, asked) = keeper::gate_keeper(true);
         env_file(repo, &url);
@@ -175,23 +189,6 @@ fn a_hand_launch_without_a_packet_is_refused_before_the_spawner() {
         let asked: Value = serde_json::from_str(&asked.lock().unwrap()[0]).unwrap();
         assert_eq!(asked, json!({"keys":["demo:BARE"], "path":"hand"}));
     }
-}
-
-/// A checkout that is gone gives its own error, and nothing is asked about it.
-#[test]
-fn a_hand_launch_into_a_deleted_checkout_asks_nothing() {
-    let hand = Hand::new();
-    let (url, asked) = keeper::gate_keeper(true);
-    env_file(hand.dir.path(), &url);
-    let card = json!({"item_key":"demo:BARE", "cwd":hand.dir.path().join("gone")});
-    let result = hand.launch(&["spawn-writer"], &card, None);
-    let error = String::from_utf8_lossy(&result.stderr);
-    assert!(
-        error.contains("card.cwd must name an existing directory"),
-        "{error}"
-    );
-    assert!(!hand.started());
-    assert!(asked.lock().unwrap().is_empty());
 }
 
 /// A notice and an unanswered question reach the person, and the writer starts.
@@ -216,24 +213,28 @@ fn a_hand_launch_prints_the_notice_and_the_unknown_answer() {
     }
 }
 
-/// Where the spawner's native path asks lane admission, with the settings it inherited.
+/// The spawner's side of a native launch: in another folder, it reads the token file it was
+/// named and asks as lane admission does for a key without an answer.
 const NATIVE_SPAWNER: &str = r#"#!/bin/sh
 printf '%s\n' "$@" > "$FIXTURE_STARTED.argv"
-if [ -n "$PG_URL" ] && [ -n "$PG_TOKEN_FILE" ]; then
-  reply=$(curl --silent --data-raw '{"keys":["demo:BARE"],"path":"spawner"}' \
-    "$PG_URL/v1/spec_gate?fmt=json")
-  case $reply in *'"refused":"'*) echo "$reply" >&2; exit 2;; esac
-fi
+previous=
+for arg in "$@"; do
+  [ "$previous" = --card ] && cp "${arg#@}" "$FIXTURE_STARTED.card"
+  previous=$arg
+done
+cd /
+curl --silent --fail --header "Authorization: Bearer $(cat "$PG_TOKEN_FILE")" \
+  --data-raw '{"keys":["demo:MORE"],"path":"spawner"}' "$PG_URL/v1/spec_gate?fmt=json" || exit 3
 touch "$FIXTURE_STARTED"
 "#;
 
-/// A native writer is asked by the spawner's child, so the child gets the settings of the env
-/// file, by variable name and never in an argument.
+/// A token file named relative to the caller's folder reaches the child as the same file, never in
+/// an argument, and the card carries the answer of the entry.
 #[test]
-fn a_native_hand_launch_asks_with_the_settings_of_the_env_file() {
+fn a_native_launch_hands_on_the_answer_and_the_token_files_path() {
     let head = "0".repeat(40);
     for (verb, extra) in [
-        (vec!["spawn-writer"], json!({})),
+        (vec!["spawn-writer"], json!({"item_key":"demo:BARE"})),
         (
             vec!["launch", "writer"],
             json!({"head":head, "base_ref":"main", "item_keys":["demo:BARE"]}),
@@ -242,20 +243,31 @@ fn a_native_hand_launch_asks_with_the_settings_of_the_env_file() {
         let hand = Hand::new();
         let dir = hand.dir.path();
         write_executable(&dir.join("spawner"), NATIVE_SPAWNER);
-        let mut card = json!({"repo":dir, "run_kind":"native-codex"});
+        let repo = dir.join("repo");
+        fs::create_dir(&repo).unwrap();
+        let mut card = json!({"repo":repo, "run_kind":"native-codex"});
         card.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
-        let (url, asked) = keeper::gate_keeper(true);
+        let (url, asked) = keeper::gate_keeper(false);
         env_file(dir, &url);
+        let settings = format!("PG_URL={url}\nPG_TOKEN_FILE=token\n");
+        fs::write(dir.join("plangraph.env"), settings).unwrap();
         let result = hand.launch(&verb, &card, None);
         let error = String::from_utf8_lossy(&result.stderr);
-        assert_eq!(result.status.code(), Some(2), "{verb:?}: {error}");
-        assert!(error.contains(keeper::REFUSAL), "{verb:?}: {error}");
-        assert!(!hand.started(), "{verb:?} started a writer");
-        assert_eq!(asked.lock().unwrap().len(), 1, "{verb:?}");
+        assert!(result.status.success(), "{verb:?}: {error}");
+        assert!(hand.started(), "{verb:?}: {error}");
+        assert_eq!(asked.lock().unwrap().len(), 2, "{verb:?}");
+        let sent: Value =
+            serde_json::from_slice(&fs::read(dir.join("started.card")).unwrap()).unwrap();
+        assert_eq!(sent["spec_gate_asked"], json!(["demo:BARE"]), "{sent}");
+        assert_eq!(
+            sent["spec_gate_notice"],
+            json!([format!("spec gate notice: {}", keeper::REFUSAL)])
+        );
         let argv = fs::read_to_string(dir.join("started.argv")).unwrap();
         assert!(!argv.contains("fixture-token"), "{argv}");
+        assert!(!sent.to_string().contains(&url), "{sent}");
     }
 }
 

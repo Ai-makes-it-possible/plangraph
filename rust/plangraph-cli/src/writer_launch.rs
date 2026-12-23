@@ -36,9 +36,10 @@ fn launch(env: &BTreeMap<String, String>, args: &[String]) -> Result<i32, String
         return Err(USAGE.into());
     };
     let absolute = |path: &str| std::path::absolute(Path::new(path)).map_err(|e| e.to_string());
-    // Read once: the spawner starts the card the gate was asked about.
+    // Read once: the spawner starts the card the gate was asked about, with the answer on it.
     let text = std::fs::read(card).map_err(|error| format!("read card: {error}"))?;
-    admit(env, &text)?;
+    let keeper = plangraph_cli::env::keeper_settings(env);
+    let text = admit(&keeper, text)?;
     let mut input = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
     input.write_all(&text).map_err(|error| error.to_string())?;
     let mut card_argument = OsString::from("@");
@@ -56,8 +57,10 @@ fn launch(env: &BTreeMap<String, String>, args: &[String]) -> Result<i32, String
         .arg(card_argument)
         .arg("--prompt-file")
         .arg(absolute(prompt)?)
-        .envs(plangraph_cli::env::keeper_settings(env))
         .stdin(Stdio::null());
+    if keeper.contains_key("PG_TOKEN_FILE") {
+        command.envs(&keeper);
+    }
     for flag in ["--wait", "--leg"] {
         if let Some(value) = options.remove(flag) {
             command.args([flag, value]);
@@ -69,21 +72,18 @@ fn launch(env: &BTreeMap<String, String>, args: &[String]) -> Result<i32, String
         .map_err(|error| format!("writer spawner unavailable: {error}"))
 }
 
-/// Ask the spec gate for the card's items. A native writer is asked by the spawner's
-/// `lane-admit`, and a card this cannot parse is left to the spawner, which names the fault.
-fn admit(env: &BTreeMap<String, String>, text: &[u8]) -> Result<(), String> {
-    let card: serde_json::Value = serde_json::from_slice(text).unwrap_or_default();
-    if !card.is_object() || card["run_kind"] == "native-codex" {
-        return Ok(());
+/// Ask the spec gate for the card's items where the launch enters, before the spawner can forward
+/// it, and hand the card on with the answer. A card this cannot parse goes to the spawner as it
+/// is, which names the fault.
+fn admit(keeper: &BTreeMap<&str, String>, text: Vec<u8>) -> Result<Vec<u8>, String> {
+    let mut card: serde_json::Value = serde_json::from_slice(&text).unwrap_or_default();
+    if !card.is_object() {
+        return Ok(text);
     }
     let inherited = std::env::var("PLANGRAPH_SPAWN_ITEM").ok();
     let keys = pg_worker_core::spec_gate::start_keys(&card, inherited);
-    // A checkout that is gone cannot start, so nothing is asked about it.
-    let gone = |path: &str| !Path::new(path).is_dir();
-    for field in ["cwd", "repo"] {
-        if !keys.is_empty() && card[field].as_str().is_some_and(gone) {
-            return Err(format!("card.{field} must name an existing directory"));
-        }
-    }
-    pg_worker_core::spec_gate::admit(|name| env.get(name).map(Into::into), &keys, "hand").map(drop)
+    pg_worker_core::spec_gate::forget(&mut card);
+    let settings = |name: &str| keeper.get(name).map(Into::into);
+    pg_worker_core::spec_gate::admit_card(settings, &mut card, &keys, "hand")?;
+    serde_json::to_vec(&card).map_err(|error| error.to_string())
 }

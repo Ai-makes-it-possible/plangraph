@@ -6,6 +6,7 @@ use super::super::tests::{git, keeper_postgres};
 use serde_json::{json, Value};
 use std::fs;
 
+mod budget;
 mod daemon;
 
 /// A repository whose main holds the packet of `READY` alone, and the namespace of a fixture.

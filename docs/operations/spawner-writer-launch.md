@@ -16,7 +16,8 @@ An ambiguous remote acknowledgement keeps its original host and run receipt.
 
 Before the spawner runs, `spawn-writer` and `launch writer` ask Keeper whether
 each item's spec packet is on main. A project in `refuse` mode stops the launch
-with `needs_spec` or `unknown`. A native writer is asked at lane admission. See
+with `needs_spec` or `unknown`. A native writer is asked here too; lane admission
+asks only about a key the card has no answer for. See
 [the spec gate](../spec-tools.md#require-a-spec-on-main-before-a-writer-starts).
 
 ## Launch a prepared plan-order part

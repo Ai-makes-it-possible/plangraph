@@ -83,14 +83,20 @@ The keys asked are the one the start takes (`item_key`, else `item`, else
 prefix. A live claim, a resume or fix round, an item whose kind is not `lane`,
 and defining or planning an item are never asked, nor is a dry run. The native
 and MCP spawner exempt, key by key, what an earlier writer round of the batch on
-that host carried. A launch whose checkout is gone is refused before anything is
-asked. To write or refresh a spec,
+that host carried. The question comes before the spawner checks the checkout, so
+a start that then fails on it can leave a record. To write or refresh a spec,
 claim the item with `plangraph spec claim PROJECT:KEY`, which waits as long as
 any claim.
 
 A start that does not claim asks over `POST /v1/spec_gate` with the Keeper
 settings of the program, for a writer launch of `plangraph` with its env file,
-whose address and token file path its spawner inherits. When Keeper is
+whose address and token file path its spawner inherits. It is asked where the
+launch enters, before placement can forward it: a refused launch is never sent,
+and no address or token travels. The launch card carries the answered keys in
+`spec_gate_asked` and the verdict in `spec_gate_notice`; the computer that starts
+the writer asks only about a key without an answer, and records it as `unknown`
+when it has no Keeper. A typed-batch session forwarded to a peer has no card: it
+is asked before it is sent, and a peer with a Keeper asks once more. When Keeper is
 unreachable, older than the gate or silent for 10 seconds, such a start prints
 `spec gate: unknown` and goes on, also for a `refuse` project. Without `PG_URL`
 there is no Keeper to ask: the

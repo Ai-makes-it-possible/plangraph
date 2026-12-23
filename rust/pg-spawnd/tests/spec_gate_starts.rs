@@ -85,7 +85,7 @@ fn lane_admission_of_a_native_writer_asks_the_gate() {
 fn a_native_launch_receipt_carries_the_notice() {
     let dir = TempDir::new();
     let (url, _asked) = gate_keeper(false);
-    let output = lane_admit(dir.path(), &url, json!({"spec_gate_notice":["forged"]}));
+    let output = lane_admit(dir.path(), &url, json!({}));
     let line = format!("spec gate notice: {REFUSAL}");
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -94,6 +94,7 @@ fn a_native_launch_receipt_carries_the_notice() {
     );
     let card: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(card["spec_gate_notice"], json!([line]));
+    assert_eq!(card["spec_gate_asked"], json!(["demo:BARE"]));
     let request = json!({"profile":{}, "card":card, "places":1});
     let output = answer(
         dir.path(),
@@ -131,19 +132,94 @@ fn a_fix_round_with_an_added_key_is_asked_about_that_key() {
     );
 }
 
+/// A computer the launch was forwarded to asks only what the card has no answer for.
 #[test]
-fn a_deleted_repository_is_refused_before_the_gate_is_asked() {
+fn a_forwarded_card_is_asked_only_for_what_it_has_no_answer_to() {
     let dir = TempDir::new();
     let (url, asked) = gate_keeper(true);
-    let card = json!({"run_kind":"native-codex", "item_key":"demo:BARE",
-        "repo":dir.path().join("gone")});
-    let output = lane_admit(dir.path(), &url, card);
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        error.contains("card.repo must name an existing directory"),
-        "{error}"
-    );
+    let answered = json!({"item_key":"demo:BARE", "spec_gate_asked":["demo:BARE"]});
+    let output = lane_admit(dir.path(), &url, answered.clone());
+    assert!(output.status.success(), "{output:?}");
     assert!(asked.lock().unwrap().is_empty());
+    // A worker without a Keeper starts an unanswered key and says so in the record.
+    let card = json!({"item_key":"demo:BARE", "item_keys":["demo:BARE", "demo:OPEN"],
+        "spec_gate_asked":["demo:BARE"]});
+    let state = dir.path().join("state");
+    let output = spawner(dir.path(), "")
+        .env_remove("PG_URL")
+        .args(["lane-admit", "--state"])
+        .arg(&state)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            let request = json!({"prompt":"Plan item: demo:BARE\n", "card":card});
+            let input = request.to_string();
+            child.stdin.take().unwrap().write_all(input.as_bytes())?;
+            child.wait_with_output()
+        })
+        .unwrap();
+    let card: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        card["spec_gate_notice"],
+        json!(["spec gate: unknown (no Keeper here for demo:OPEN); the start goes on"]),
+        "{output:?}"
+    );
+}
+
+/// An MCP native writer is asked before the adapter can place it on another computer.
+#[test]
+fn an_mcp_native_spawn_is_asked_where_it_enters() {
+    for refuses in [true, false] {
+        let state = TempDir::new();
+        let (url, asked) = gate_keeper(refuses);
+        let socket = state.path().join("socket");
+        let sent = state.path().join("sent");
+        let route = state.path().join("route");
+        pg_worker_core::executable_test_support::write_executable(
+            &route,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf '%s' \
+                 '{{\"run_id\":\"run-sent\",\"status\":\"running\",\"host\":\"worker\"}}'\n",
+                sent.display()
+            ),
+        );
+        let child = spawner(state.path(), &url)
+            .args(["serve", "--no-scope", "--socket"])
+            .arg(&socket)
+            .arg("--state")
+            .arg(state.path())
+            .env("PG_SPAWND_ADAPTER", &route)
+            .spawn()
+            .unwrap();
+        let _guard = ChildGuard { child };
+        let mut client = McpClient::connect(&socket);
+        client.initialize();
+        // The caller's own claim of an answer counts for nothing where the launch enters.
+        let card = json!({"run_kind":"native-codex", "repo":state.path(),
+            "item_key":"demo:BARE", "spec_gate_asked":["demo:BARE"]});
+        let reply: Value = client.request(
+            "tools/call",
+            json!({"name":"plangraph_agent_spawn", "arguments":{
+                "role":"implement", "prompt":"Plan item: demo:BARE\n", "card":card}}),
+        );
+        assert_eq!(
+            question(&asked),
+            json!({"keys":["demo:BARE"],"path":"spawner"})
+        );
+        if refuses {
+            assert!(reply.to_string().contains(REFUSAL), "{reply}");
+            assert!(!sent.exists(), "a refused writer was sent");
+        } else {
+            let sent = std::fs::read_to_string(&sent).unwrap_or_else(|_| panic!("{reply}"));
+            assert!(
+                sent.contains(r#""spec_gate_asked":["demo:BARE"]"#),
+                "{sent}"
+            );
+            assert!(sent.contains("spec gate notice: needs_spec"), "{sent}");
+        }
+    }
 }
 
 #[test]
@@ -185,28 +261,7 @@ fn an_mcp_writer_spawn_asks_the_gate_before_route_and_launch() {
     spawn(json!({"dry_run":true}));
     assert!(asked.lock().unwrap().is_empty());
     let _ = std::fs::remove_file(&routed);
-    // A checkout that is gone gives its own error, and nothing is asked about it.
-    let reply = spawn(json!({"cwd":state.path().join("gone")}));
-    assert!(
-        reply
-            .to_string()
-            .contains("cwd must name an existing directory"),
-        "{reply}"
-    );
-    assert!(asked.lock().unwrap().is_empty());
-    let checkout = state.path().join("checkout");
-    std::fs::create_dir(&checkout).unwrap();
-    for args in [
-        &["init", "-q"][..],
-        &["commit", "--allow-empty", "-qm", "fixture"],
-    ] {
-        let done = pg_worker_core::git_test_support::command(&checkout)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(done.status.success(), "{done:?}");
-    }
-    for extra in [json!({}), json!({"cwd":checkout})] {
+    for extra in [json!({}), json!({"cwd":state.path()})] {
         asked.lock().unwrap().clear();
         let reply = spawn(extra);
         let message = reply["error"]["message"]

@@ -1,12 +1,38 @@
-//! A typed batch asks the Keeper's spec gate right before its new session starts, and a preview
-//! asks nothing.
-use super::sandbox::{Launcher, Sandbox};
+//! A typed batch asks the Keeper's spec gate right before its new session starts, or before it
+//! is sent to another computer. A preview asks nothing.
+use super::sandbox::{Launcher, Sandbox, REMOTE};
 #[path = "../../../test_support/spec_gate_keeper.rs"]
 mod keeper;
 use serde_json::{json, Value};
 use std::fs;
 
+/// A refused batch never leaves the computer it entered on.
+fn check_forwarding(launcher: &Launcher) {
+    let s = Sandbox::new(launcher);
+    super::remote::placement(&s);
+    let brief = include_str!("../fixtures/batch-writer-input.txt");
+    fs::write(s.path("prompt"), brief).unwrap();
+    fs::write(s.path("token"), "fixture-token").unwrap();
+    let (url, asked) = keeper::gate_keeper(true);
+    let out = s
+        .launch("writer")
+        .args(["--host", REMOTE])
+        .env("PG_URL", &url)
+        .env("PG_TOKEN_FILE", s.path("token"))
+        .output()
+        .unwrap();
+    let error = s.normalize(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{error}");
+    assert!(
+        error.contains(&keeper::REFUSAL.replace("BARE", "FIXTURE")),
+        "{error}"
+    );
+    assert!(!s.path("ssh.json").exists(), "a refused batch was sent");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
 pub fn check(launcher: &Launcher) {
+    check_forwarding(launcher);
     let s = Sandbox::new(launcher);
     let git = |args: &[&str]| {
         let out = pg_worker_core::git_test_support::command(&s.path("work"))
