@@ -110,7 +110,7 @@ documentation and changelog requirements, scratch locations, and telemetry conve
   Split by responsibility before adding more to a larger file.
 - Every new or changed function gets a doc comment (Rust `///`, Python docstring).
   Every new command, subcommand or behaviour gets its docs page section and a
-  `capabilities.toml` row with that page. Map new source files in `.docs-map`
+  declaration in `capabilities.d/<ITEM>.toml` with that page. Map new source files in `docs-map.d/`
   for `tools/check_changelog_docs.py` so later changes update docs. Missing docs are a MED finding.
 - Use LSP or `pg-ctx nav <symbol|path|key>` in Codex and agy. Use Serena or
   Graphify when provided. See the `mcp-servers-setup` skill when tooling fails.
