@@ -314,19 +314,24 @@ Actions attempt and job IDs.
 ## Replay earlier CI failures
 
 Before updating a train or an open PR with a failed Tests job that no later
-successful attempt ran and passed, run
+successful attempt has proved fixed, run
 `plangraph land-train replay-prior-ci --repo . --branch BRANCH --head SHA`.
-Every such job stays open, not only those of the newest red attempt. A later
-successful attempt, such as a failed-job rerun or an affected-only run, closes
-an older failed job only when it lists a job of the same name as successful; a
-skipped or absent job stays open. The proof is the job name: it does not show
-which tests an affected-only job selected.
+Every such job stays open, not only those of the newest red attempt. Attempts
+are ordered by their start time across all runs; an attempt without one blocks.
+A later successful attempt closes an older failed job only when it lists a job
+of the same name as successful and one of these holds: it is a rerun of the
+same run, the job always checks the whole tree (its name starts with neither
+`Rust ` nor `Python tests`), or the attempt ran the full selection, shown by a
+successful `Rust workspace tests` shard. An affected-only run of another push
+narrows the Rust and Python jobs, so their success there proves no earlier
+test; a skipped or absent job stays open. Where the replay cannot run the
+failed check, a passing `ci-full` run that runs the job closes it.
 
 One run of the command replays all open jobs, each distinct check once, in a
 disposable checkout. The Linux checks and the Windows jobs must all pass on the
-same head. The receipt binds the candidate SHA, the branch and every open run,
-attempt and failed job ID, and records each replayed check with its platform
-and result. It is refused when the Tests history changes during the replay, and
+same head; the routed Windows call allows each of its checks the full budget.
+The receipt binds the candidate SHA, the branch and every open run, attempt and
+failed job ID, and records each replayed check with its platform and result. It is refused when the Tests history changes during the replay, and
 receipts in the earlier form no longer count. Reading the history blocks when
 the reported run count differs from the rows read or a run ID repeats. The push
 hook and train publication check the receipt against the latest forge evidence.

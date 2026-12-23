@@ -249,8 +249,13 @@ fn route_windows(
             "plangraph land-train replay-prior-ci-windows --head {head} --checks {encoded}"
         ));
     super::super::join_check::check_output(
-        capture(&mut cmd, BUDGET).map_err(|error| error.to_string())?,
+        capture(&mut cmd, routed_budget(checks.len())).map_err(|error| error.to_string())?,
     )
+}
+
+/// The one routed call runs its checks in sequence, each under its own budget.
+fn routed_budget(checks: usize) -> Duration {
+    BUDGET * u32::try_from(checks).unwrap_or(u32::MAX)
 }
 
 /// Refuse a routed Windows replay if it landed on WSL or on a different checkout.

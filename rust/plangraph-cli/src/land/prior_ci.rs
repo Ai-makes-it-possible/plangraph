@@ -6,15 +6,14 @@ use pg_worker_core::run::record_io::atomic_write_private;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 mod forge;
+mod history;
 mod replay;
 
 pub(super) use forge::{attempt_jobs, query};
+use history::unresolved;
 
 /// Where one replayed check runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,141 +96,6 @@ fn require_receipt(expected: &Receipt, found: Option<&Receipt>) -> Result<(), St
         "prior CI: {} failed jobs {jobs:?} on {}; run plangraph land-train replay-prior-ci --repo . --branch {} --head {} before starting full CI",
         attempts(expected), expected.branch, expected.branch, expected.head
     ))
-}
-
-/// Every failed job of this repository's branch that no later successful attempt ran and passed,
-/// newest first. An attempt that failed before any job did counts only when no job is red and no
-/// later attempt succeeded.
-fn unresolved(gh: &mut impl Github, slug: &str, branch: &str) -> Result<Open, String> {
-    let runs = forge::tests_runs(gh, branch)?;
-    let mut open = Open::new();
-    let mut jobless = None;
-    // Jobs of newer successful attempts are read only once an older red needs them.
-    let mut unread = Vec::new();
-    let mut passed = BTreeSet::new();
-    let mut succeeded = false;
-    for run in runs {
-        if run["head_branch"] != branch
-            || !run["head_repository"]["full_name"]
-                .as_str()
-                .is_some_and(|name| name.eq_ignore_ascii_case(slug))
-        {
-            continue;
-        }
-        let identity = |key| {
-            run[key]
-                .as_u64()
-                .filter(|id| *id > 0)
-                .ok_or("invalid Tests attempt identity")
-        };
-        let id = identity("id")?;
-        let attempt = identity("run_attempt")?;
-        let failed_head = run["head_sha"]
-            .as_str()
-            .filter(|sha| super::chain::full_sha(sha))
-            .ok_or("invalid Tests head identity")?;
-        let mut jobs = None;
-        if crate::wait_ci::verified_non_test_run(
-            id,
-            Some(attempt),
-            &run["event"],
-            &run["display_title"],
-            |_| {
-                let rows = attempt_jobs(gh, id, attempt)?;
-                let result = serde_json::json!({"total_count": rows.len(), "jobs": rows});
-                jobs = Some(rows);
-                Ok(result)
-            },
-        )? {
-            continue;
-        }
-        for number in (1..=attempt).rev() {
-            let prior;
-            let row = if number == attempt {
-                &run
-            } else {
-                prior = gh.value(&format!("actions/runs/{id}/attempts/{number}"))?;
-                if prior["id"] != id
-                    || prior["run_attempt"] != number
-                    || prior["head_sha"] != failed_head
-                    || prior["head_branch"] != branch
-                {
-                    return Err(format!("prior CI: mismatched run {id} attempt {number}"));
-                }
-                &prior
-            };
-            match row["conclusion"].as_str() {
-                Some("success") => {
-                    succeeded = true;
-                    unread.push((id, number, jobs.take().filter(|_| number == attempt)));
-                    continue;
-                }
-                Some("failure" | "timed_out" | "startup_failure" | "action_required") => {}
-                Some("cancelled" | "skipped" | "neutral" | "stale") => continue,
-                None if number == attempt
-                    && matches!(
-                        row["status"].as_str(),
-                        Some("queued" | "in_progress" | "requested" | "waiting" | "pending")
-                    ) =>
-                {
-                    continue
-                }
-                _ => {
-                    return Err(format!(
-                        "prior CI: unexpected conclusion for run {id} attempt {number}"
-                    ))
-                }
-            }
-            let jobs = match jobs.take().filter(|_| number == attempt) {
-                Some(rows) => rows,
-                None => attempt_jobs(gh, id, number)?,
-            };
-            let mut red: Vec<_> = jobs
-                .into_iter()
-                .filter(|job| {
-                    !matches!(
-                        job["conclusion"].as_str(),
-                        Some("success" | "skipped" | "neutral")
-                    )
-                })
-                .collect();
-            red.sort_by_key(|job| job["id"].as_u64());
-            let failed_before_jobs = red.is_empty();
-            if !failed_before_jobs {
-                for (id, number, rows) in unread.drain(..) {
-                    let rows = match rows {
-                        Some(rows) => rows,
-                        None => attempt_jobs(gh, id, number)?,
-                    };
-                    passed.extend(
-                        rows.iter()
-                            .filter(|job| job["conclusion"] == "success")
-                            .filter_map(|job| job["name"].as_str().map(str::to_owned)),
-                    );
-                }
-                red.retain(|job| {
-                    !job["name"]
-                        .as_str()
-                        .is_some_and(|name| passed.contains(name))
-                });
-            }
-            let attempt = Red {
-                failed_head: failed_head.into(),
-                run: id,
-                attempt: number,
-                jobs: red.iter().map(|job| job["id"].as_u64().unwrap()).collect(),
-            };
-            if !red.is_empty() {
-                open.push((attempt, red));
-            } else if failed_before_jobs && !succeeded {
-                jobless.get_or_insert((attempt, red));
-            }
-        }
-    }
-    if open.is_empty() {
-        open.extend(jobless);
-    }
-    Ok(open)
 }
 
 /// Resolve the candidate and derive its private receipt path in the common Git directory.

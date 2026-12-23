@@ -1,17 +1,23 @@
 use super::*;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One page of the run list, as the forge reports it.
 fn run_page(total: usize, rows: &[Value]) -> Value {
     json!({"total_count": total, "workflow_runs": rows})
 }
 
+/// A start time inside the minute of run `id`, so a higher ID starts later.
+fn started(id: u64, second: u64) -> String {
+    format!("2026-12-01T{:02}:{:02}:{second:02}Z", id / 60, id % 60)
+}
+
 /// A first attempt of a `topic` branch run.
 fn tests_run(id: u64, conclusion: &str) -> Value {
     json!({"id":id,"run_attempt":1,"head_sha":"c".repeat(40),
         "head_branch":"topic","head_repository":{"full_name":"fixture/example"},
-        "event":"pull_request","display_title":"Tests: fixture","conclusion":conclusion})
+        "event":"pull_request","display_title":"Tests: fixture","conclusion":conclusion,
+        "run_started_at":started(id, 59)})
 }
 
 /// A job row; `history` adds the run and attempt it is read under.
@@ -62,6 +68,7 @@ impl Github for History {
             .clone();
         row["run_attempt"] = attempt.into();
         row["conclusion"] = "failure".into();
+        row["run_started_at"] = started(run, attempt).into();
         Ok(row)
     }
     fn log(&mut self, job: u64) -> Result<String, String> {
@@ -189,6 +196,7 @@ fn prior_ci_replays_failure_before_interrupted_rerun() {
                 green["id"] = json!(9);
                 green["run_attempt"] = json!(1);
                 green["conclusion"] = json!("success");
+                green["run_started_at"] = json!(started(9, 0));
                 return Ok(run_page(2, &[self.row.clone(), green]));
             }
             match endpoint {
@@ -197,6 +205,7 @@ fn prior_ci_replays_failure_before_interrupted_rerun() {
                     previous["run_attempt"] = json!(1);
                     previous["status"] = json!("completed");
                     previous["conclusion"] = json!("failure");
+                    previous["run_started_at"] = json!(started(10, 0));
                     Ok(previous)
                 }
                 "actions/runs/10/attempts/1/jobs?per_page=100&page=1" => {
@@ -216,7 +225,8 @@ fn prior_ci_replays_failure_before_interrupted_rerun() {
     let mut forge = Forge {
         row: json!({"id":10,"run_attempt":2,"head_sha":"c".repeat(40),
             "head_branch":branch,"head_repository":{"full_name":"fixture/example"},
-            "event":"pull_request","display_title":"Tests: fixture"}),
+            "event":"pull_request","display_title":"Tests: fixture",
+            "run_started_at":started(11, 0)}),
         failed_jobs: json!({"total_count":1,
             "jobs":[{"id":80,"run_id":10,"run_attempt":1,"conclusion":"failure"}]}),
     };
@@ -309,64 +319,5 @@ fn independent_red_attempts_require_the_union() {
     assert!(serde_json::from_value::<Receipt>(old).is_err());
 }
 
-/// A later success closes exactly the older jobs it ran and passed, never a skipped or absent one.
-#[test]
-fn partial_rerun_settles_only_proved_jobs() {
-    let mut rerun = tests_run(8, "success");
-    rerun["run_attempt"] = 2.into();
-    let mut forge = History {
-        runs: vec![tests_run(9, "success"), rerun, tests_run(7, "failure")],
-        ..Default::default()
-    };
-    let gate = |id| job(id, "ci-gate", "success");
-    forge.attempt(
-        9,
-        1,
-        vec![
-            gate(90),
-            job(91, "lint", "success"),
-            job(92, "suite", "skipped"),
-        ],
-    );
-    forge.attempt(8, 2, vec![gate(83), job(84, "shard 1", "success")]);
-    forge.attempt(
-        8,
-        1,
-        vec![
-            job(80, "ci-gate", "failure"),
-            job(81, "shard 1", "failure"),
-            job(82, "shard 2", "failure"),
-        ],
-    );
-    forge.attempt(
-        7,
-        1,
-        vec![job(70, "lint", "failure"), job(71, "suite", "failure")],
-    );
-    assert_eq!(open_jobs(&mut forge), [(8, 1, vec![82]), (7, 1, vec![71])]);
-
-    forge.attempt(
-        9,
-        1,
-        vec![
-            gate(90),
-            job(91, "lint", "success"),
-            job(92, "suite", "success"),
-            job(93, "shard 2", "success"),
-        ],
-    );
-    assert_eq!(open_jobs(&mut forge), []);
-}
-
-/// A run that failed before any job did is closed by a later success, but not by an older one.
-#[test]
-fn jobless_failure_counts_only_without_a_later_success() {
-    let mut forge = History {
-        runs: vec![tests_run(2, "success"), tests_run(1, "startup_failure")],
-        ..Default::default()
-    };
-    forge.attempt(1, 1, Vec::new());
-    assert_eq!(open_jobs(&mut forge), []);
-    forge.runs.reverse();
-    assert_eq!(open_jobs(&mut forge), [(1, 1, vec![])]);
-}
+#[path = "prior_ci/coverage_tests.rs"]
+mod coverage;

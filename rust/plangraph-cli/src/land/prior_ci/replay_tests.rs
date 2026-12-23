@@ -30,3 +30,9 @@ fn nextest_replay_parses_failed_step_log_prefix() {
         BTreeSet::from([Check::Rust("pg-worker::lease worker::holds_lease".into())])
     );
 }
+
+/// Two checks that each fit their budget must not time each other out on the routed host.
+#[test]
+fn routed_windows_replay_budgets_every_check() {
+    assert_eq!(routed_budget(2), BUDGET * 2);
+}
