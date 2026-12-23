@@ -50,9 +50,9 @@ per 6 GiB of total memory. An orchestration-only host defaults to zero and is
 considered after workers when it has places. The target host counts its running
 and waiting native writers that hold a writer place and publishes a run record
 under the admission lock. Waiting native writers retain their own lane keys.
-Only a record with status `running` or `waiting` and no `ended` can hold a place: the
-count of admission and of `agents-view` parses only those records in full, so ended
-runs hardly add to its time.
+Only a record with status `running` or `waiting` and no `ended` can hold a place.
+Admission reads every record in full as it counts. `agents-view` only displays and
+parses just those records in full, so ended runs hardly add to its time.
 Unrelated lanes can start when the host has another place. Checks and fix
 rounds keep the place while active. A writer in build backoff releases it
 until the retry begins.

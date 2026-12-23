@@ -13,9 +13,9 @@ owner needs `pg-spawnd` available to its SSH shell.
 
 The local listing skips unreadable records. Native batch admission requires a
 readable ownership inventory and refuses if a run record or its relevant
-private launch request is malformed. The writer-place count reads every record but
-parses only open ones in full (`running` or `waiting`, no `ended`), several files at
-once.
+private launch request is malformed. The writer-place count of `agents-view` reads
+every record but parses only open ones in full (`running` or `waiting`, no `ended`),
+several files at once. Admission's own count reads each record in full.
 
 The explicit Python compatibility collector needs `python3` and plangraph
 available to the SSH shell on each POSIX host.

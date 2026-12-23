@@ -47,17 +47,10 @@ pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
     .unwrap_or_default()
 }
 
-/// The records that can hold a writer place, for the count of admission: their abandoned
-/// supervisors are settled, as `list_runs` settles them.
-pub(crate) fn list_open_runs(state: &Path) -> Vec<Value> {
-    listed_runs(state, Listing::Open, |path, raw| {
-        Some(supervisors::refresh(state, path, raw))
-    })
-    .unwrap_or_default()
-}
-
-/// The records that can hold a writer place as admission counts them, read without finishing
-/// any: a run whose supervisor has exited is left out and stays on disk as it is.
+/// The records that can hold a writer place by the rule of admission, for a display: read
+/// without finishing any, so a run whose supervisor has exited is left out and stays on disk as
+/// it is. The records are sorted out before they are read in full, so a run that is published as
+/// `running` in between is missed; admission itself counts with `list_runs`.
 pub(crate) fn read_open_runs(state: &Path) -> Vec<Value> {
     listed_runs(state, Listing::Open, |path, raw| {
         (!supervisors::abandoned(path, &raw)).then_some(raw)

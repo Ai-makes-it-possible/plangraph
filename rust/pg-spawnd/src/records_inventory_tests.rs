@@ -68,3 +68,41 @@ fn the_count_over_thousands_of_ended_records_is_quick_and_equals_the_full_read()
     let same: Vec<_> = full.into_iter().filter(may_hold_place).collect();
     assert_eq!(open, same);
 }
+
+/// A resume publishes `running` without the admission lock, so admission judges each record at
+/// the moment it reads it. Here its read stops at an abandoned run that it settles, and a run
+/// later in order starts again meanwhile.
+#[test]
+fn admission_counts_a_run_that_starts_again_while_it_reads() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    let abandoned = json!({"status":"running","role":"review","supervisor_pid":pid});
+    record(state, "run-a", abandoned);
+    record(state, "run-z", json!({"status":"queued"}));
+    let journal = state.join("run-lifecycle");
+    fs::create_dir(&journal).unwrap();
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o700)).unwrap();
+    let held = pg_worker_core::lockfile::try_lock(&journal.join("lock"))
+        .unwrap()
+        .unwrap();
+
+    let request = json!({"profile":{},"card":{},"places":8,"state":state});
+    let counted = std::thread::scope(|scope| {
+        let count = scope.spawn(|| decision(&request, "capacity").unwrap());
+        // With the lock of the run it settles, the reader waits for the journal held here.
+        let settling = state.join("runs/run-a/record.json.lock");
+        let start = Instant::now();
+        while !settling.exists() {
+            assert!(start.elapsed() < Duration::from_secs(2), "nothing settled");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        record(state, "run-z", json!({"status":"running"}));
+        drop(held);
+        count.join().unwrap()
+    });
+    assert_eq!(counted, json!([1, 8]));
+}

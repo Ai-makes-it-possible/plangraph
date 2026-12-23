@@ -7,7 +7,7 @@ use std::{
 };
 
 /// Whether a record can still hold a writer place: it is running or waiting and has not ended.
-/// The count parses only such records in full (`records::read_open_runs`).
+/// The inventory parses only such records in full (`records::read_open_runs`).
 pub(crate) fn may_hold_place(row: &Value) -> bool {
     matches!(row["status"].as_str(), Some("running" | "waiting")) && row["ended"].is_null()
 }
@@ -206,11 +206,13 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
                 "limit" => places,
                 "record" => json!({"writer_places":places,"writer_capacity_scope":project}),
                 _ => {
+                    // One rule, two reads. Admission reads each record in full as it judges it,
+                    // so it is exact at that moment: a resume publishes `running` without the
+                    // admission lock. The inventory's `read_open_runs` sorts the records out
+                    // first, which is fast enough for a display and may miss such a run.
                     let rows = request["state"]
                         .as_str()
-                        .map(|state| {
-                            occupancy(&json!(crate::records::list_open_runs(Path::new(state))))
-                        })
+                        .map(|state| occupancy(&json!(crate::records::list_runs(Path::new(state)))))
                         .or_else(|| request.get("runs").map(occupancy));
                     let observed = rows.as_ref().unwrap_or(&request["occupancy"]);
                     let count = observed
