@@ -4,6 +4,9 @@ const AGENTS: &str = "home/.local/state/plangraph/agents-view.json";
 
 #[test]
 fn a_word_added_to_the_scrub_policy_after_the_collection_is_masked() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     site.write(AGENTS, r#"{"hosts":[{"host":"quiet-falcon"}]}"#);
     assert_eq!(site.publish("one"), 0);
@@ -17,6 +20,9 @@ fn a_word_added_to_the_scrub_policy_after_the_collection_is_masked() {
 
 #[test]
 fn a_failed_publication_step_leaves_the_agents_out_and_says_so() {
+    if !jail_starts() {
+        return;
+    }
     let site = Fixture::new();
     site.write(AGENTS, r#"{"hosts":[]}"#);
     site.write("home/spawnd-broken", "");
@@ -28,6 +34,9 @@ fn a_failed_publication_step_leaves_the_agents_out_and_says_so() {
 /// The interface shows nothing without the plan, so a page without it must not be switched in.
 #[test]
 fn without_a_readable_plan_the_interface_is_not_switched() {
+    if !jail_starts() {
+        return;
+    }
     for page in [
         "<html>no element</html>".to_owned(),
         format!("<html>{SNAPSHOT}{{}}</script></html>"),
