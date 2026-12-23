@@ -75,7 +75,7 @@ unverified host.
 | pg-wsl-cache-guard.service + .timer | sample Windows free physical memory every three minutes and reclaim WSL page cache below the configured floor | WSL worker, system units |
 | render.env.example | environment template for plangraph-render.service (paths, not secrets) | render host |
 | plangraph-render.service.d/kg.conf.example | drop-in example: knowledge-graph sidecar endpoints | render host |
-| plangraph-render.service.d/live-tree.conf.example | drop-in example: override the live tree location | render host |
+| plangraph-render.service.d/live-tree.conf.example | drop-in example with the live tree path set in `render.env` | render host |
 
 ## 2. Install (keeper host)
 

@@ -15,7 +15,7 @@
   var ROLE = { planning: "◇", implementation: "▭", review: "⬡" };
   var ROLE_LABEL = { planning: "Planning", implementation: "Implementation", review: "Review" };
   var MAX_ROWS = 300;                                   // per group, "show more" beyond
-  var view = { group: "project", sort: { col: "task", dir: "asc" }, collapsed: {}, more: {} };
+  var view = { group: "project", sort: { col: "task", dir: "asc" }, collapsed: Object.create(null), more: {} };
   var urlLoaded = false;
 
   function el(tag, cls, text) {
@@ -260,6 +260,12 @@
     return true;
   }
 
+  /** Persist the updated grouping before its controls are rebuilt. */
+  function saveGrouping() {
+    if (PlanUI.TableCtl) PlanUI.TableCtl.save();
+    render();
+  }
+
   function render() {
     var box = document.getElementById("list-content");
     var vm = VM();
@@ -282,7 +288,7 @@
     var none = el("option", null, "No grouping"); none.value = ""; sel.appendChild(none);
     COLS.forEach(function (c) { var o = el("option", null, c.label); o.value = c.id; if (view.group === c.id) o.selected = true; sel.appendChild(o); });
     if (!view.group) none.selected = true;
-    sel.addEventListener("change", function () { view.group = sel.value; render(); });
+    sel.addEventListener("change", function () { view.group = sel.value; saveGrouping(); });
     lab.appendChild(sel); bar.appendChild(lab);
     /* Phone cards hide the header sort buttons, so sorting needs its own control (CSS shows it < 601 px). */
     var slab = el("label", "tt-sortlab", "Sort by "), ssel = el("select", "tt-sel tt-sort");
@@ -304,7 +310,7 @@
     box.appendChild(bar);
     if (global.PlanUI.TableCtl) box.appendChild(global.PlanUI.TableCtl.bar(all, render));
 
-    var groups = [], map = {};
+    var groups = [], map = Object.create(null);
     rows.sort(cmp);
     rows.forEach(function (r) {
       var k = view.group ? groupKey(view.group, r) : "All tasks";
@@ -313,8 +319,8 @@
     });
     var cn = PlanUI.naturalCmp || function (a, b) { return String(a).localeCompare(String(b), undefined, { numeric: true }); };
     if (view.group) groups.sort(function (a, b) { return cn(a.key, b.key); });
-    ca.addEventListener("click", function () { groups.forEach(function (g) { view.collapsed[g.key] = true; }); render(); });
-    ea.addEventListener("click", function () { view.collapsed = {}; render(); });
+    ca.addEventListener("click", function () { groups.forEach(function (g) { view.collapsed[g.key] = true; }); saveGrouping(); });
+    ea.addEventListener("click", function () { view.collapsed = Object.create(null); saveGrouping(); });
     if (view.group) { bar.appendChild(ca); bar.appendChild(ea); }
 
     if (!rows.length) { box.appendChild(el("p", "muted", all.length ? "No tasks match the current filters." : "This snapshot has no items.")); return; }
@@ -326,7 +332,7 @@
       var tgl = el("button", "tg-toggle", view.collapsed[g.key] ? "▸" : "▾"); tgl.type = "button";
       tgl.setAttribute("aria-expanded", String(!view.collapsed[g.key]));
       tgl.setAttribute("aria-label", (view.collapsed[g.key] ? "Expand " : "Collapse ") + g.key);
-      tgl.addEventListener("click", function () { view.collapsed[g.key] = !view.collapsed[g.key]; render(); });
+      tgl.addEventListener("click", function () { view.collapsed[g.key] = !view.collapsed[g.key]; saveGrouping(); });
       hd.appendChild(tgl);
       hd.appendChild(el("span", "tg-name", g.key));
       hd.appendChild(el("span", "tg-count", g.rows.length + " tasks"));

@@ -46,7 +46,7 @@ fn check_time(end: Instant) -> io::Result<()> {
 #[derive(Serialize)]
 struct Event {
     pid: u32,
-    age_secs: Option<u64>,
+    age_secs: u64,
     argv_head: String,
     run_id: Option<String>,
 }

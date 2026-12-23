@@ -1,0 +1,9 @@
+path	disposition	required	row IDs	label
+changelog.d/WEB-NEXT-NOW.md	write	yes	E1	new (1 lines)
+ui/src/App.tsx	write	yes	E1	changed (96 lines)
+ui/src/model/now.test.ts	write	yes	E1	new (60 lines)
+ui/src/model/now.ts	write	yes	E1	new (82 lines)
+ui/src/pages/NowPage.tsx	write	yes	E1	new (116 lines)
+ui/tests/now.spec.ts	write	yes	E1	new (75 lines)
+ui/src/data/agents.ts	read	yes	E1	base reference
+ui/src/data/plan.ts	read	yes	E1	base reference

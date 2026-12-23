@@ -178,13 +178,7 @@
           if (st && typeof st.update === "function") st.update();
         }
         var tasks = c.nodes(".task-node, .exit-node, .ghost-node");
-        var edges = (typeof c.edges === "function") ? c.edges() : null;
-        if (phone && z < 0.7) {
-          tasks.style("display", "none"); if (edges) edges.style("display", "none");
-        } else {
-          tasks.style("display", "element"); if (edges) edges.style("display", "element");
-          tasks.style("text-opacity", z < 0.5 ? 0 : 1);
-        }
+        tasks.style("text-opacity", z < 0.5 ? 0 : 1);
       }
     });
   }
