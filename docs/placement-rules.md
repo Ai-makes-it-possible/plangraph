@@ -441,6 +441,8 @@ before host selection or lane admission.
 A start reads the size of a Cargo target from the stored measurement of the disk
 hygiene pass and never walks the tree; see
 [Cargo target size](operations/spawner-disk-admission.md#cargo-target-size).
+A hard stop (`hygiene_watchdog` in `pg-worker-core`) ends a scheduled hygiene pass that runs past
+its time; the stored report then stays that of the last complete pass.
 
 ## Home folders
 
