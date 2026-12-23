@@ -713,6 +713,11 @@ and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
 48 hours. If either source fails, the other source still contributes its findings.
 
+### Keeper dumps on several hosts
+
+The keeper host's `keeper.backup` check reads the dumps of this host and of the registry hosts
+that name a Keeper dump folder; see [Keeper schema backup](keeper-backup.md#alarms).
+
 ### Managed worker checkouts
 
 Host profiles can order build, worktree and temporary drives separately. Drive

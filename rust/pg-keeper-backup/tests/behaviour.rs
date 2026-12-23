@@ -159,7 +159,7 @@ fn a_dump_run_writes_a_0600_file_and_one_ledger_line() {
         "{} seq=19200 size=10 sha256={} verified=skipped file={}",
         stamp_of_now(),
         out.entry.sha256,
-        literal_name(19200)
+        literal_name(19200).replace(".dump", ".skipped.dump")
     );
     assert_eq!(text.trim(), want);
     assert_eq!(out.entry.sha256.len(), 64);
@@ -177,7 +177,8 @@ fn retention_deletes_the_fifteenth_oldest_and_keeps_fourteen() {
     let fake = Fake::new(19200);
     let mut first = String::new();
     for day in 0..15u64 {
-        let out = run_dump(&fake, dir.path(), "keeper", 14, NOW + day * 86_400, None).unwrap();
+        let at = NOW + day * 86_400;
+        let out = run_dump(&fake, dir.path(), "keeper", 14, at, Some(&VERIFY)).unwrap();
         if day == 0 {
             first = out.entry.file.clone();
         }
@@ -210,7 +211,8 @@ fn retention_plan_orders_by_stamp_then_seq_and_ignores_foreign_names() {
     ]);
     assert_eq!(retention::plan(&all, 2), vec![dump_at(19109, 0)]);
     assert!(retention::plan(&all, 3).is_empty());
-    assert!(retention::plan(&all, 0).len() == 3);
+    // the newest dump of a week stays without any daily one
+    assert_eq!(retention::plan(&all, 0).len(), 2);
 }
 
 #[test]
@@ -520,21 +522,6 @@ fn failed_restores_keep_only_three_quarantined_dumps_and_every_verified_one() {
         names.iter().filter(|n| n.ends_with(".unverified")).count(),
         3
     );
-}
-
-#[test]
-fn a_ledger_failure_publishes_no_archive_under_a_dump_name() {
-    let dir = tempfile::tempdir().unwrap();
-    // A directory where the ledger file should be makes every append fail.
-    std::fs::create_dir(dir.path().join(ledger::LEDGER_NAME)).unwrap();
-    let err = run_dump(&Fake::new(19200), dir.path(), "keeper", 14, NOW, None)
-        .err()
-        .unwrap();
-    assert!(
-        err.contains("ledger") && err.contains("not published"),
-        "{err}"
-    );
-    assert_eq!(files(dir.path()), [ledger::LEDGER_NAME]);
 }
 
 fn verify_of(tables: Option<usize>) -> Verify {

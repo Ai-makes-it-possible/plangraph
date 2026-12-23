@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 mod alpha;
+mod backup;
+#[cfg(all(test, unix))]
+mod backup_tests;
 mod bus;
 #[cfg(test)]
 mod bus_tests;
@@ -91,6 +94,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     ci_variables::ID,
     alpha::ID,
     retirement::ID,
+    backup::ID,
     run_priority::ID,
     item_review::ID,
 ];
@@ -136,6 +140,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
+        backup::ID => backup::evaluate(ctx),
         run_priority::ID => run_priority::evaluate(ctx),
         item_review::ID => item_review::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
