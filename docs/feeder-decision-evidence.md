@@ -1,9 +1,17 @@
 # Feeder decision evidence
 
-The public `plangraph feed --once` command requires dry-run or readback mode
-while the production hold is in force. With `--record-shadow` it publishes an
-atomic 30-minute observation, including a reason code for a failed evaluation.
-Readback makes no Keeper writes and publishes no scheduled observation.
+The public `plangraph feed --once` command starts writers only on the one
+computer that `live_host` of `deploy/feeder/policy.toml` names, and only as that
+computer's [live setting](writer-feeder.md#live-starts) permits. Every other tick
+is dry, and `live.held_by` says why a tick was held. With `--record-shadow` it
+publishes an atomic 30-minute observation, including a reason code for a failed
+evaluation. Readback makes no Keeper writes and publishes no scheduled
+observation.
+
+The [`feeder.shadow` check](operations/oversight-inbox.md#feeder-shadow) compares
+these observations with the writers that run. A feeder writer whose status file is
+on no start row of `feeder/starts.jsonl` raises an urgent finding, and a running
+feeder timer without an observation in the last ten minutes raises its own.
 
 ## Placement report
 
@@ -64,8 +72,11 @@ as `feeder_backoff_unavailable` and records the observation as unavailable.
 When the read reaches the work cutoff of the tick, the decision and the recorded
 observation carry `tick_deadline` instead.
 
-A live tick claims, reserves one start of every batch member, and takes a single
-dispatch grant before the spawner runs. A refused reservation releases the claims
+A live tick reads the kill switch, `live_host`, the live setting and the start
+record again before each claim, writes the start to `feeder/starts.jsonl` before
+the spawner is asked, and reads the switch, the host, the setting and the writer
+places once more after the dispatch grant. It claims, reserves one start
+of every batch member, and takes a single dispatch grant before the spawner runs. A refused reservation releases the claims
 before any spawn or model call. The reservation is saved in the state directory as
 `attempt-<id>.json` until the Keeper confirms its settlement; without that record
 nothing is dispatched. From the dispatch request on, a writer counts as possibly

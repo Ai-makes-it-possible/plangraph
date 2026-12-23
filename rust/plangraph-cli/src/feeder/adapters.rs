@@ -1,7 +1,7 @@
 use super::deadline::{
     deadlines, release_until, request_limit, source_deadline, work_deadline, Deadlines, DEADLINE,
 };
-use super::{backoff, receipts, *};
+use super::{backoff, live, receipts, *};
 use pg_worker_core::host_command::capture_until;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, Write};
@@ -89,7 +89,7 @@ pub(super) fn quota_export_snapshots(env: &Env, repo: &Path) -> Result<Value, St
 }
 const EXPORT_CAP: Duration = Duration::from_secs(20);
 
-/// `output` that ends after `cap` even when the caller set no earlier deadline.
+/// Read an adapter reply under its own cap, inside the caller's deadline.
 pub(super) fn output_within(mut cmd: Command, cap: Duration) -> Result<Value, String> {
     let cap = Instant::now() + cap;
     let deadline = source_deadline().map_or(cap, |end| end.min(cap));
@@ -326,6 +326,8 @@ pub(super) struct Adapters<'a, T> {
     pub repo: PathBuf,
     pub state: PathBuf,
     pub host: String,
+    /// The limits and the record of real starts; `None` for mechanics without a setting.
+    pub gate: Option<live::Gate>,
 }
 
 /// One cleanup share for settlement, so the claim releases that follow keep their time.
@@ -396,6 +398,32 @@ impl<T: Transport> Launch for Adapters<'_, T> {
     fn reserve(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
         let end = Some(batch_call_deadline());
         backoff::reserve(&self.keeper, &self.state, &self.host, claims, end)
+    }
+    fn start_hold(&mut self) -> Option<(String, bool)> {
+        self.gate.as_ref().and_then(live::Gate::hold)
+    }
+    fn record_start(&mut self, items: &[Task], status: &str) -> Result<(), (String, bool)> {
+        let written = self
+            .gate
+            .as_ref()
+            .map_or(Ok(()), |g| g.record_start(items, status));
+        if written.is_err() {
+            // No writer can have the reserved status file yet.
+            let _ = fs::remove_file(status);
+        }
+        written
+    }
+    fn revoked(&mut self) -> Option<(String, bool)> {
+        self.gate.as_ref().and_then(|gate| gate.stopped.take())
+    }
+    fn record_result(&mut self, status: &str, answer: Result<&Value, &str>) -> Option<String> {
+        self.gate.as_ref()?.record_result(status, answer)
+    }
+    fn stand_down(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
+        // A held start is not a failed start of its items.
+        let held = ("capacity", backoff::redacted(reason));
+        let end = Some(settle_deadline(claims.len()));
+        backoff::abandon(&self.keeper, &self.state, claims, held, end);
     }
     fn abandon(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
         let failed = ("failure", backoff::redacted(reason));
@@ -606,6 +634,10 @@ impl<T: Transport> Adapters<'_, T> {
         .arg(prompt_path)
         .args(["--wait", "0"]);
         pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::AGENT);
+        // The dispatch grant above can take long: a hold set meanwhile still stops the start.
+        if let Some(reason) = self.gate.as_ref().and_then(live::Gate::stop_before_spawn) {
+            return Err(io::Error::other(receipts::NotSent(reason)));
+        }
         let window = deadlines().map(|d| (d.launch, d.launch));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())

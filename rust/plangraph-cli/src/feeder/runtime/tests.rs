@@ -35,6 +35,7 @@ printf '{"epoch":1,"items":[]}\n200'
         repo: dir.path().into(),
         state: dir.path().into(),
         host: "fixture".into(),
+        gate: None,
     };
     for claim in [true, false] {
         let start = Instant::now();

@@ -75,6 +75,7 @@ fn status_files_are_reserved_exclusively() {
         repo: dir.path().into(),
         state: dir.path().into(),
         host: "h".into(),
+        gate: None,
     };
     let first = a.allocate_status(wanted).unwrap();
     let second = a.allocate_status(wanted).unwrap();
@@ -124,6 +125,7 @@ fn binary_not_found_releases_claims() {
         repo: dir.path().into(),
         state: dir.path().into(),
         host: "fixture".into(),
+        gate: None,
     };
     let error = spawn(
         &json!({"item_key":"plangraph:ITEM"}),
@@ -253,6 +255,7 @@ fn keeper_payloads_match_cli_and_release_claim_epoch() {
         repo: temp.path().into(),
         state: temp.path().into(),
         host: "dell".into(),
+        gate: None,
     };
     let epoch = a.claim("plangraph:A").unwrap();
     a.release("plangraph:A", epoch).unwrap();
@@ -293,6 +296,7 @@ fn rival_is_a_live_claim_on_an_overlapping_file_outside_the_batch() {
         repo: temp.path().into(),
         state: temp.path().into(),
         host: "dell".into(),
+        gate: None,
     };
     let files = vec!["src/a.rs".to_owned()];
     let batch = vec!["plangraph:ME".to_owned(), "plangraph:MATE".to_owned()];
@@ -326,6 +330,7 @@ fn rival_keeps_the_files_assigned_by_its_spec_even_if_its_note_names_older_files
         repo: temp.path().into(),
         state: temp.path().into(),
         host: "test".into(),
+        gate: None,
     };
     assert_eq!(
         a.rival("plangraph:MINE", &["src/shared.rs".into()], &[])
@@ -357,6 +362,7 @@ fn rival_reserves_a_file_aliased_in_either_spec_or_keeper_note() {
             repo: repo.path().into(),
             state: repo.path().into(),
             host: "test".into(),
+            gate: None,
         };
         assert_eq!(
             adapter
@@ -383,6 +389,7 @@ fn invalid_or_unreadable_spec_claim_is_a_rival_even_with_a_disjoint_note() {
         repo: repo.path().into(),
         state: repo.path().into(),
         host: "test".into(),
+        gate: None,
     };
     for invalid in [b"{".as_slice(), b"\xff"] {
         std::fs::write(&spec, invalid).unwrap();
@@ -409,6 +416,7 @@ fn a_claim_with_unreadable_files_is_a_rival() {
         repo: temp.path().into(),
         state: temp.path().into(),
         host: "dell".into(),
+        gate: None,
     };
     let files = vec!["src/a.rs".to_owned()];
     assert_eq!(
@@ -441,6 +449,7 @@ fn listed_admission_refuses_another_roster_on_the_same_status_path() {
         repo: dir.path().into(),
         state: dir.path().into(),
         host: "fixture".into(),
+        gate: None,
     };
     let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
     for (key, adopted) in [("plangraph:B", false), ("plangraph:A", true)] {
@@ -476,6 +485,7 @@ fn a_dispatch_that_never_left_gives_the_start_back_as_capacity() {
         repo: dir.path().into(),
         state: dir.path().into(),
         host: "fixture".into(),
+        gate: None,
     };
     let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
     let (_, may_own) = adapter
@@ -517,6 +527,7 @@ fn a_local_fault_before_the_dispatch_is_a_failed_start() {
             repo: dir.path().into(),
             state: dir.path().into(),
             host: "fixture".into(),
+            gate: None,
         };
         let card = json!({"item_key":"plangraph:A","writer_status_path":"/fixture/status.txt"});
         let (_, may_own) = adapter
