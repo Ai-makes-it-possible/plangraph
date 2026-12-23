@@ -40,11 +40,10 @@ fn run() -> i32 {
             return plangraph_cli::keeper_define::run_compat(flags);
         }
     }
-    if args.first().is_some_and(|arg| arg == "launch") {
-        return plangraph_cli::plan_order_launch::run(&args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("spawn-writer") {
-        return writer_launch::run(&args[1..]);
+    // Only the hand writers hand Keeper settings on, so only they load the env file below.
+    let launch = args.first().is_some_and(|arg| arg == "launch");
+    if launch && args.get(1).is_none_or(|kind| kind != "writer") {
+        return plangraph_cli::plan_order_launch::run(&Default::default(), &args[1..]);
     }
     if args.first().map(String::as_str) == Some("skill") {
         return skill_fit::run(&args[1..]);
@@ -285,6 +284,17 @@ fn run() -> i32 {
     let env_path = std::env::var_os("PLANGRAPH_ENV_FILE")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/plangraph.env"));
+    // A writer launch hands on only what is configured, so it gets no built-in defaults.
+    if launch || args.first().is_some_and(|arg| arg == "spawn-writer") {
+        return match env::configured(&env_path, std::env::vars()) {
+            Ok(settings) if launch => plangraph_cli::plan_order_launch::run(&settings, &args[1..]),
+            Ok(settings) => writer_launch::run(&settings, &args[1..]),
+            Err(error) => {
+                eprintln!("{error}");
+                2
+            }
+        };
+    }
     let effective = match env::load(&env_path, std::env::vars()) {
         Ok(values) => values,
         Err(error) => {

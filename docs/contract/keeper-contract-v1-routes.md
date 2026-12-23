@@ -379,6 +379,15 @@ Router. `{key, kind:"question"|"operator_task"}` for an `open` `lane`; sets
 `operator` true and the kind's default `wait`. `200 {key, kind, was:"lane"}`
 [SetKind]. `400 validation|bad_state`.
 
+### `POST /v1/spec_gate`
+One of two bodies. `{claim_for_spec: key}` (l1, worker) claims an item to write
+its spec, replies like `claim` and asks for no packet. `{report_hours: N}` (l1,
+worker, spawner, router) returns `200 {project: {needs_spec|unknown: {starts,
+keys}}}`, the recorded claims of the caller's projects (router: all).
+Phase-worker tokens get `403`. A claim that the gate refuses replies
+`409 needs_spec` or `409 unknown`. Served by the native daemon; see
+[the spec gate](../spec-tools.md#require-a-spec-on-main-before-a-claim).
+
 ### Deployment projection
 
 Show, ready and snapshot JSON may include `effective_state` and

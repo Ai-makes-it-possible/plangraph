@@ -53,14 +53,47 @@ pub fn load(
         ("PG_LEASE_S".into(), "7200".into()),
         ("PG_HEARTBEAT_S".into(), "900".into()),
     ]);
-    match std::fs::read_to_string(path) {
-        Ok(text) => values.extend(parse(&text)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+    values.extend(configured(path, process)?);
+    Ok(values)
+}
+
+/// What somebody configured: the env file and the process, without the built-in defaults.
+pub fn configured(
+    path: &Path,
+    process: impl IntoIterator<Item = (String, String)>,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut values = match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
         Err(_) => return Err("env file unreadable".into()),
-    }
+    };
     values.extend(process);
     Ok(values)
 }
+
+/// The Keeper settings a child spawner inherits from a command's `configured` ones: the address and
+/// the token file's path, made absolute so that a child in another folder reads the same file.
+/// Without `PG_URL` there is no Keeper to pass on; with one and no token file nothing may start.
+pub fn keeper_settings(
+    configured: &BTreeMap<String, String>,
+) -> Result<BTreeMap<&'static str, String>, String> {
+    let Some(url) = configured.get("PG_URL") else {
+        return Ok(BTreeMap::new());
+    };
+    let token = configured
+        .get("PG_TOKEN_FILE")
+        .filter(|path| !path.is_empty())
+        .ok_or("PG_TOKEN_FILE is required: PG_URL names a Keeper")?;
+    let token = std::path::absolute(token).map_or_else(
+        |_| token.clone(),
+        |path| path.to_string_lossy().into_owned(),
+    );
+    Ok(BTreeMap::from([
+        ("PG_URL", url.clone()),
+        ("PG_TOKEN_FILE", token),
+    ]))
+}
+
 pub(crate) fn default_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("PLANGRAPH_ENV_FILE") {
         return Ok(path.into());
@@ -113,4 +146,28 @@ pub fn check_cli(args: &[String]) -> i32 {
 fn usage() -> i32 {
     eprintln!("usage: plangraph env check [--repo PATH] [--python PATH] [--require NAME[,NAME]]");
     2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_child_spawner_inherits_the_keeper_the_command_names() {
+        let settings = |pairs: &[(&str, &str)]| {
+            let process = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+            keeper_settings(&configured(Path::new("/no/env/file"), process).unwrap())
+        };
+        // No address configured: the child stays local, whatever else is set.
+        assert!(settings(&[]).unwrap().is_empty());
+        assert!(settings(&[("PG_TOKEN_FILE", "token")]).unwrap().is_empty());
+        // A configured address without a token file starts nothing, the built-in one too.
+        for url in ["http://keeper:1", "http://127.0.0.1:8765"] {
+            let refused = settings(&[("PG_URL", url)]).unwrap_err();
+            assert!(refused.contains("PG_TOKEN_FILE"), "{url}: {refused}");
+        }
+        let both = settings(&[("PG_URL", "http://keeper:1"), ("PG_TOKEN_FILE", "token")]).unwrap();
+        assert_eq!(both["PG_URL"], "http://keeper:1");
+        assert!(Path::new(&both["PG_TOKEN_FILE"]).is_absolute(), "{both:?}");
+    }
 }
