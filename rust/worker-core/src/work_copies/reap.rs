@@ -10,6 +10,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
@@ -66,18 +67,35 @@ pub fn reap_disposable(
     if roots.is_empty() {
         return Ok(empty());
     }
-    let rows = registry.local_copies(&host)?;
+    let mut rows = registry.local_copies(&host)?;
+    // Both steps of the pass write the registry, one after the other.
+    let ledger = RefCell::new(registry);
+    let record_end = |path: &Path| {
+        if apply {
+            ledger.borrow_mut().observe(&host, path, CopyState::Ended)
+        } else {
+            Ok(())
+        }
+    };
     let remove = |row: &WorkCopy| {
-        let bytes = registry.reap_ended(&host, &row.path, |fresh| {
+        let bytes = ledger.borrow_mut().reap_ended(&host, &row.path, |fresh| {
             remove_disposable(fresh, &roots, state, end, &can_remove)?;
             Ok(fresh.size_bytes)
         })?;
         reclaimed(&row.path, bytes);
         Ok(bytes)
     };
-    let mut report = reap_candidates(&rows, &roots, end, &can_remove, apply.then_some(remove));
+    let mut report = pass(
+        &mut rows,
+        &roots,
+        state,
+        end,
+        &can_remove,
+        record_end,
+        apply.then_some(remove),
+    );
     for usage in project_usage(&if apply {
-        registry.local_copies(&host)?
+        ledger.borrow_mut().local_copies(&host)?
     } else {
         rows
     }) {
@@ -87,6 +105,66 @@ pub fn reap_disposable(
         ));
     }
     Ok(report)
+}
+
+/// One pass over this computer's rows: end the reviewed copies, then remove what has ended.
+fn pass(
+    rows: &mut [WorkCopy],
+    roots: &[PathBuf],
+    state: Option<&Path>,
+    end: Instant,
+    can_remove: impl Fn(&Path) -> io::Result<bool>,
+    record_end: impl FnMut(&Path) -> io::Result<()>,
+    remove: Option<impl FnMut(&WorkCopy) -> io::Result<u64>>,
+) -> Report {
+    let unrecorded = end_reviewed(rows, state, record_end);
+    let mut report = reap_candidates(rows, roots, end, can_remove, remove);
+    report.skipped.extend(unrecorded);
+    report
+}
+
+/// A review copy whose owner never closed it has ended once its run is over and its verdict is
+/// stored. Return the copies whose end could not be recorded; those stay live.
+fn end_reviewed(
+    rows: &mut [WorkCopy],
+    state: Option<&Path>,
+    mut record_end: impl FnMut(&Path) -> io::Result<()>,
+) -> Vec<String> {
+    let Some(state) = state else {
+        return Vec::new();
+    };
+    let mut skipped = Vec::new();
+    for row in rows.iter_mut().filter(|row| {
+        row.present && row.state == CopyState::Live && row.kind == CheckoutKind::Review
+    }) {
+        if !verdict_stored(row, state) {
+            continue;
+        }
+        match record_end(&row.path) {
+            Ok(()) => row.state = CopyState::Ended,
+            Err(error) => skipped.push(format!("{}: {error}", row.path.display())),
+        }
+    }
+    skipped
+}
+
+/// Whether the run that names this checkout is over and has stored a pass or a fail for it. A fact
+/// that cannot be read is not a verdict.
+fn verdict_stored(row: &WorkCopy, state: &Path) -> bool {
+    let read = || -> Option<bool> {
+        let id = row.run_id.as_deref();
+        let id = id.filter(|id| crate::run::record::valid_run_id(id))?;
+        let path = state.join("runs").join(id).join("record.json");
+        path.symlink_metadata().ok()?.is_file().then_some(())?;
+        let record: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        let named = Path::new(record["review_checkout"].as_str()?);
+        Some(
+            git_worktree_path(&named.canonicalize().ok()?) == row.path
+                && crate::sweep_runs::finished(&record).ok()?
+                && matches!(record["verdict"].as_str(), Some("pass" | "fail")),
+        )
+    };
+    read() == Some(true)
 }
 
 /// Report planned removals or execute them through the locked registry operation.
@@ -326,6 +404,9 @@ fn check_removal_evidence(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "reap_kinds_tests.rs"]
+mod kinds_tests;
 #[cfg(test)]
 #[path = "reap_tests.rs"]
 mod tests;

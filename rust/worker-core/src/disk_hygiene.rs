@@ -506,7 +506,7 @@ pub(crate) fn scan_children_until(
 }
 
 /// Visit the paths accepted by the caller and apply its guard at every depth.
-fn scan_with(
+pub(crate) fn scan_with(
     path: &Path,
     visit: &mut impl FnMut(u64) -> bool,
     guard: &mut impl FnMut(&Path) -> io::Result<()>,
