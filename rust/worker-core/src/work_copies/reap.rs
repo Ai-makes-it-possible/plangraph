@@ -136,9 +136,7 @@ fn reap_candidates(
                     bytes,
                 ));
             }
-            Err(error) => report
-                .skipped
-                .push(format!("{}: {error}", row.path.display())),
+            Err(error) => report.skip_failed(&row.path, "", &error),
         }
     }
     report
@@ -293,13 +291,8 @@ fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool
 /// Remove a clone owned by this operation; a stage deadline bounds its last read.
 pub(super) fn delete_clone(path: &Path, end: Option<Instant>) -> io::Result<()> {
     #[cfg(windows)]
-    {
-        super::windows_acl::restore_managed_cache_acl_until(path, end)?;
-        cleanup_policy::in_time(end)?;
-    }
-    #[cfg(not(windows))]
-    let _ = end;
-    fs::remove_dir_all(path)
+    super::windows_acl::restore_managed_cache_acl_until(path, end)?;
+    cleanup_policy::last_step(end, || true, || fs::remove_dir_all(path))
 }
 
 /// Recheck the locked registry row, then apply the journaled cleanup.

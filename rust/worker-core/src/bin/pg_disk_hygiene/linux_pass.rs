@@ -232,9 +232,7 @@ pub(super) fn execute_with(
                 apply,
                 Some(state),
                 Some(end),
-                &|| {
-                    budget.before_unlink(end);
-                },
+                &|| budget.before_unlink(end),
                 |tree| {
                     let item = Candidate::new(tree.to_path_buf(), root.clone(), SystemTime::now())?;
                     if !usable.get() || (budget.clock)() >= end {
@@ -251,6 +249,7 @@ pub(super) fn execute_with(
             report.summary.projected.extend(maintenance.projected);
             report.summary.actions.extend(maintenance.actions);
             report.summary.skipped.extend(maintenance.skipped);
+            report.budget_exhausted |= maintenance.budget_exhausted;
             if maintenance.freed_bytes > 0 {
                 report.sample_devices(free);
             }
@@ -287,6 +286,7 @@ pub(super) fn execute_with(
         report.summary.projected.extend(maintenance.projected);
         report.summary.actions.extend(maintenance.actions);
         report.summary.skipped.extend(maintenance.skipped);
+        report.budget_exhausted |= maintenance.budget_exhausted;
     }
     if usable.get() && (budget.clock)() < end {
         use std::os::unix::fs::MetadataExt as _;
@@ -317,6 +317,7 @@ pub(super) fn execute_with(
                 report.summary.projected.extend(copies.projected);
                 report.summary.actions.extend(copies.actions);
                 report.summary.skipped.extend(copies.skipped);
+                report.budget_exhausted |= copies.budget_exhausted;
             }
             Err(error) => report
                 .summary

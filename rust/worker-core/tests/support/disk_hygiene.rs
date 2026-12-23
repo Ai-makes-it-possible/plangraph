@@ -55,6 +55,25 @@ pub fn capture(command: &mut Command) -> std::process::Output {
         .unwrap_or_else(|error| panic!("fixture command {command:?}: {error}"))
 }
 
+/// Put a `git` first on the child's PATH that runs `delay` when "directory arguments" matches
+/// the shell pattern `slow`.
+#[allow(dead_code)]
+pub fn slow_git(child: &mut Command, tools: &Path, slow: &str, delay: &str) {
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let slow = slow.replace(' ', "\\ ");
+    let script = format!(
+        "#!/bin/sh\ncase \"$(pwd -P) $*\" in {slow}) {delay};; esac\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    pg_worker_core::executable_test_support::write_script(tools, "git", &script);
+    let dirs = std::iter::once(tools.to_path_buf()).chain(std::env::split_paths(&path));
+    child.env("PATH", std::env::join_paths(dirs).unwrap());
+}
+
 /// Run in-process cleanup probes with private config and journals, as well as private checkouts.
 #[allow(dead_code)]
 pub fn isolated_test(configure: impl FnOnce(&mut Command)) -> bool {

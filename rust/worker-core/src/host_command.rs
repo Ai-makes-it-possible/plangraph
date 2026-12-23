@@ -112,7 +112,7 @@ pub fn output_file(
 }
 
 /// Apply the deadline before reading the captured output.
-fn output_file_before<T>(
+pub(crate) fn output_file_before<T>(
     command: &mut Command,
     timeout: Duration,
     work: Option<Instant>,
@@ -146,6 +146,18 @@ fn output_file_before<T>(
 pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
     isolate_git(command);
     capture_with_environment_until(command, Instant::now() + timeout)
+}
+
+/// [`capture`] with an absolute cutoff, `work`: what is left of it is worked out directly
+/// before the start, and no call has longer than `timeout`.
+pub fn capture_before(
+    command: &mut Command,
+    timeout: Duration,
+    work: Option<Instant>,
+) -> io::Result<Output> {
+    isolate_git(command);
+    let latest = Instant::now() + timeout;
+    capture_with_environment_until(command, work.map_or(latest, |end| end.min(latest)))
 }
 
 /// Capture an adapter command within its deadline, preserving caller environment and stdin.

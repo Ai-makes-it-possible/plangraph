@@ -173,7 +173,8 @@ stale healthy reports. A row that would take `disk-hygiene.ndjson` past 50 MB
 first renames it to `disk-hygiene.ndjson.1`, replacing the previous one; read
 both files. A row goes out in one write that starts on a line of its own.
 Nothing is cut from the journal: a row that ends short stays as a broken line,
-and whoever reads the journal skips and counts such a line. The command prints, and so the unit
+closed at once by a line break where that byte still fits, and whoever reads the
+journal skips and counts such a line. The command prints, and so the unit
 journals, one JSON line: `started_at`, `dry_run`, the counts `actions`,
 `skipped` and `kept`, `freed_bytes`, `would_free_bytes`, `error` and `report`,
 the path of `disk-hygiene.json`. Read the paths and reasons from that file.
@@ -182,8 +183,9 @@ ends by 900 s. A check that meets its deadline keeps that one candidate as
 `run_budget`; candidates whose turn comes after the ranking deadline are ranked
 last and checked at removal. Each repository identity read has the 30 s Git
 limit of the cleaner and ends by the deadline of its stage, 180 s, 240 s or
-900 s; one that runs out of time keeps the tree as `run_budget`, and the
-deadline is asked again directly before an unlink. `--state DIR` overrides the
+900 s. Every probe before a removal ends by that deadline too. The last step
+asks it again, notes the first removal and removes. A read that runs out of time
+is `run_budget` in every stage, maintenance included. `--state DIR` overrides the
 destination. An unwritable
 state directory is a hard error. `--apply --dry-run` is refused.
 The report lists active remote receipts and local runs with no checkout in

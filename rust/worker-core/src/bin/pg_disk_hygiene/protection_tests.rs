@@ -105,30 +105,28 @@ fn round2_protections_published_after_ranking_are_seen_before_removal() {
     }
 }
 
-/// Run one pass of 3, 5 and 12 s stages in a child where the identity read `read` of the
-/// checkout `checkout` hangs.
-fn pass_with_hanging_git(checkout: &str, read: &str) -> Option<(HygieneReport, PathBuf, PathBuf)> {
+/// One scheduled pass in a child whose `git` runs `delay` for `slow`, after `prepare` added the
+/// tree under test. The stages are 3 s, 5 s and `pass` seconds.
+struct Scheduled {
+    report: HygieneReport,
+    repo: PathBuf,
+    tree: PathBuf,
+    spent: Duration,
+    _tmp: tempfile::TempDir,
+}
+
+fn scheduled(
+    slow: &str,
+    delay: &str,
+    pass: u64,
+    prepare: fn(&Path, &Path) -> PathBuf,
+) -> Option<Scheduled> {
     let tools = tempfile::tempdir().unwrap();
-    let slow = |child: &mut std::process::Command| {
-        let path = std::env::var_os("PATH").unwrap();
-        let real = std::env::split_paths(&path)
-            .map(|dir| dir.join("git"))
-            .find(|git| git.is_file())
-            .unwrap();
-        let script = format!(
-            "#!/bin/sh\ncase \"$(pwd -P) $*\" in */{checkout}\\ *{read}*) sleep 60;; esac\n\
-             exec '{}' \"$@\"\n",
-            real.display()
-        );
-        pg_worker_core::executable_test_support::write_script(tools.path(), "git", &script);
-        let dirs = std::iter::once(tools.path().to_path_buf()).chain(std::env::split_paths(&path));
-        child.env("PATH", std::env::join_paths(dirs).unwrap());
-    };
-    if !support::isolated_test(slow) {
+    if !support::isolated_test(|child| support::slow_git(child, tools.path(), slow, delay)) {
         return None;
     }
     let (tmp, repo, trees) = support::fixture();
-    let target = support::aged_rust_target(&trees.join("clean"), 8192);
+    let tree = prepare(&repo, &trees);
     let pins = tmp.path().join("pins.json");
     fs::write(&pins, "[]").unwrap();
     let args = [
@@ -147,7 +145,7 @@ fn pass_with_hanging_git(checkout: &str, read: &str) -> Option<(HygieneReport, P
     .map(str::to_owned);
     let began = Instant::now();
     let mut budget = Budget::new(began, &Instant::now);
-    [budget.rank_for, budget.first_for, budget.pass_for] = [3, 5, 12].map(Duration::from_secs);
+    [budget.rank_for, budget.first_for, budget.pass_for] = [3, 5, pass].map(Duration::from_secs);
     let report = execute_with(
         &args,
         crate::release::ReleasePolicy::Unrestricted,
@@ -165,10 +163,27 @@ fn pass_with_hanging_git(checkout: &str, read: &str) -> Option<(HygieneReport, P
     )
     .unwrap();
     let spent = began.elapsed();
-    assert!(spent < Duration::from_secs(30), "{spent:?}");
-    assert!(target.exists(), "{report:?}");
-    let tree = trees.join("clean");
-    Some((report, tree, target))
+    Some(Scheduled {
+        report,
+        repo,
+        tree,
+        spent,
+        _tmp: tmp,
+    })
+}
+
+/// An idle rebuildable target, removed by the reclaim stage.
+fn idle_target(_: &Path, trees: &Path) -> PathBuf {
+    support::aged_rust_target(&trees.join("clean"), 8192)
+}
+
+/// An idle detached fast-check worktree, removed by the scheduled maintenance sweep alone.
+fn fast_worktree(repo: &Path, trees: &Path) -> PathBuf {
+    let tree = trees.join("tip-fast");
+    let at = tree.to_str().unwrap();
+    support::git(repo, &["worktree", "add", "-q", "--detach", at]);
+    age_tree(&tree, SystemTime::now() - Duration::from_secs(25 * 3600));
+    tree
 }
 
 fn reason<'a>(report: &'a HygieneReport, path: &Path) -> Option<&'a str> {
@@ -178,19 +193,59 @@ fn reason<'a>(report: &'a HygieneReport, path: &Path) -> Option<&'a str> {
 
 #[test]
 fn a_read_that_reaches_the_first_removal_deadline_keeps_the_tree_and_times_no_removal() {
-    let Some((report, _, target)) = pass_with_hanging_git("trees/clean", "--git-common-dir") else {
+    let slow = "*/trees/clean *--git-common-dir*";
+    let Some(pass) = scheduled(slow, "sleep 60", 12, idle_target) else {
         return;
     };
-    assert_eq!(reason(&report, &target), Some("run_budget"), "{report:?}");
+    let report = &pass.report;
+    assert!(pass.spent < Duration::from_secs(30), "{:?}", pass.spent);
+    assert!(pass.tree.exists(), "{report:?}");
+    assert_eq!(reason(report, &pass.tree), Some("run_budget"), "{report:?}");
     assert_eq!(report.time_to_first_removal, None, "{report:?}");
 }
 
 #[test]
-fn a_ranking_read_stops_at_the_ranking_deadline_and_keeps_the_repository_trees() {
-    let Some((report, tree, _)) = pass_with_hanging_git("main", "remote.origin.url") else {
+fn a_ranking_read_stops_at_the_ranking_deadline_and_discovery_lists_no_further() {
+    let slow = "*/main *remote.origin.url*";
+    let Some(pass) = scheduled(slow, "sleep 60", 12, idle_target) else {
         return;
     };
+    let report = &pass.report;
+    assert!(pass.tree.exists(), "{report:?}");
     assert!(report.stage_durations["discovery"] < 4.5, "{report:?}");
-    assert_eq!(reason(&report, &tree), Some("run_budget"), "{report:?}");
+    assert_eq!(reason(report, &pass.repo), Some("run_budget"), "{report:?}");
+    // The discovery limit is asked first: no later tree of the repository is looked at.
+    let clean = pass.tree.parent().unwrap().parent().unwrap();
+    assert_eq!(reason(report, clean), None, "{report:?}");
     assert!(report.budget_exhausted);
+}
+
+#[test]
+fn the_scheduled_maintenance_removal_is_timed() {
+    let Some(pass) = scheduled("never", "true", 8, fast_worktree) else {
+        return;
+    };
+    let report = &pass.report;
+    assert!(!pass.tree.exists(), "{report:?}");
+    let actions = report.summary.actions.join("\n");
+    assert!(actions.contains("removed fast-check worktree"), "{actions}");
+    assert!(report.time_to_first_removal.is_some(), "{report:?}");
+}
+
+#[test]
+fn a_slow_scheduled_maintenance_read_keeps_the_tree_as_run_budget() {
+    let slow = "*/trees/tip-fast *--git-common-dir*";
+    let Some(pass) = scheduled(slow, "sleep 12", 8, fast_worktree) else {
+        return;
+    };
+    let report = &pass.report;
+    assert!(pass.spent < Duration::from_secs(18), "{:?}", pass.spent);
+    assert!(pass.tree.exists(), "{report:?}");
+    let kept = format!(
+        "{}: run_budget",
+        pass.tree.canonicalize().unwrap().display()
+    );
+    assert!(report.summary.skipped.contains(&kept), "{report:?}");
+    assert!(report.budget_exhausted);
+    assert_eq!(report.time_to_first_removal, None, "{report:?}");
 }

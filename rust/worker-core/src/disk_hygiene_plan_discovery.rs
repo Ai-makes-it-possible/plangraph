@@ -162,10 +162,14 @@ impl Layout<'_> {
         );
         sweep.extend(0..found.len());
         // Listed first: the identity read may use up what is left of the stage.
-        let trees = super::super::fast_worktrees::registered(
-            self.repo,
-            end.saturating_duration_since(clock()),
-        )?;
+        let trees = match super::super::fast_worktrees::registered(self.repo, end) {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                report.keep_boundary(self.repo.to_path_buf(), "run_budget");
+                report.budget_exhausted = true;
+                Vec::new()
+            }
+            listed => listed?,
+        };
         // A read that runs out of time keeps this repository's trees; the pass goes on.
         let repo_kept = match policy.protects_repo_until(self.repo, Some(end)) {
             Ok(protected) => protected.then_some("protected_project"),
@@ -178,9 +182,9 @@ impl Layout<'_> {
         // SAFETY: geteuid has no preconditions.
         let uid = unsafe { libc::geteuid() };
         for (tree, locked, detached) in trees {
-            // A kept repository names every one of its trees, time left or not.
-            if repo_kept.is_none() && !permit() {
-                report.keep_boundary(tree, "discovery_budget");
+            // The limits come first, also for a repository that is kept whole.
+            if !permit() {
+                report.keep_boundary(tree, repo_kept.unwrap_or("discovery_budget"));
                 break;
             }
             let main = tree == self.repo;
@@ -214,10 +218,15 @@ impl Layout<'_> {
                 }
             }
             if !main && !locked && !(detached && tree.to_string_lossy().ends_with("-fast")) {
-                let room = end.saturating_duration_since(clock());
-                let Ok(listing) = super::super::fast_worktrees::ignored_caches(&tree, room) else {
-                    report.keep_boundary(tree, "probe_unavailable");
-                    continue;
+                let listing = match super::super::fast_worktrees::ignored_caches(&tree, end) {
+                    Ok(listing) => listing,
+                    Err(error) => {
+                        let late = error.kind() == io::ErrorKind::TimedOut;
+                        report.budget_exhausted |= late;
+                        let reasons = ["probe_unavailable", "run_budget"];
+                        report.keep_boundary(tree, reasons[usize::from(late)]);
+                        continue;
+                    }
                 };
                 for target in listing {
                     if !permit() {

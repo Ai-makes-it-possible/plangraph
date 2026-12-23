@@ -10,6 +10,7 @@ use pg_worker_core::{
         ReclaimChecks, StatedThresholds, Thresholds,
     },
     disk_runtime::write_hygiene_report,
+    run::record_io::end_next_row_after,
 };
 use serde_json::{json, Value};
 use std::{
@@ -244,45 +245,22 @@ fn a_row_cut_short_stays_the_next_has_its_own_line_and_a_held_lease_only_appends
     assert_eq!(fs::read_to_string(&journal).unwrap(), next);
 }
 
-/// The disk that fills up mid-row is a file size limit here, in a process of its own.
 #[test]
-fn a_row_after_a_short_one_is_read_whole_and_no_row_is_lost() {
-    if !support::isolated_test(|_| ()) {
-        return;
-    }
+fn a_row_appended_right_after_a_short_one_is_read_whole() {
     let tmp = tempfile::tempdir().unwrap();
     let journal = tmp.path().join("disk-hygiene.ndjson");
-    let other = row(100_000);
-    fs::write(&journal, &other).unwrap();
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: both calls take valid arguments; ignoring SIGXFSZ turns it into a short write.
-    unsafe {
-        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
-        assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit), 0);
-    }
-    let short = libc::rlimit {
-        rlim_cur: other.len() as libc::rlim_t + 10,
-        ..limit
-    };
-    // SAFETY: the limit lives through the call.
-    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &short) }, 0);
-    let written = write_hygiene_report(tmp.path(), &json!({"ts": 1, "pad": "x".repeat(100)}));
-    // SAFETY: as above.
-    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &limit) }, 0);
-    assert!(written.is_err());
-    let left = fs::read_to_string(&journal).unwrap();
-    assert!(left.starts_with(&other) && left.len() == other.len() + 10);
-    let next = write_hygiene_report(tmp.path(), &json!({"ts": 2})).unwrap();
-    let next = String::from_utf8(next).unwrap();
+    fs::write(&journal, row(100)).unwrap();
+    end_next_row_after(4);
+    assert!(write_hygiene_report(tmp.path(), &json!({"ts": 1})).is_err());
+    // As host_ready_source.py appends: a plain append with a line break at the end.
     let mut admission = fs::OpenOptions::new().append(true).open(&journal).unwrap();
     admission.write_all(b"{\"alarm\":true}\n").unwrap();
     let rows = fs::read_to_string(&journal).unwrap();
-    assert_eq!(rows, format!("{left}\n{next}\n{{\"alarm\":true}}\n"));
-    let read = rows.lines().map(serde_json::from_str::<Value>);
-    assert!(read.map(|row| row.is_ok()).eq([true, false, true, true]));
+    let rows: Vec<_> = rows.lines().collect();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows[0].len(), 99);
+    assert_eq!(rows[1], "{\"ts");
+    assert_eq!(rows[2], "{\"alarm\":true}");
 }
 
 #[test]

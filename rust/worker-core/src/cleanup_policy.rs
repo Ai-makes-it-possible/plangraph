@@ -178,12 +178,10 @@ impl Policy {
             return Ok(false);
         }
         let run = |args: &[&str]| {
-            in_time(end)?;
-            let shared = crate::disk_hygiene::GIT_LIMIT;
-            let left = end.map_or(shared, |end| end.saturating_duration_since(Instant::now()));
-            crate::host_command::capture(
+            crate::host_command::capture_before(
                 crate::workspace_resolver::git_command(repo).args(args),
-                shared.min(left),
+                crate::disk_hygiene::GIT_LIMIT,
+                end,
             )
         };
         let common = run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
@@ -271,6 +269,20 @@ pub(crate) fn in_time(end: Option<Instant>) -> io::Result<()> {
         return Err(io::ErrorKind::TimedOut.into());
     }
     Ok(())
+}
+
+/// The one last step before a removal, after every probe: the stage's deadline is asked, then
+/// `timed` notes the removal, then `remove` runs with nothing in between.
+pub(crate) fn last_step<T>(
+    end: Option<Instant>,
+    timed: impl FnOnce() -> bool,
+    remove: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    in_time(end)?;
+    if !timed() {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    remove()
 }
 
 /// Use the same refusal text for all project protection checks.

@@ -1,7 +1,7 @@
 //! Scheduled cleanup of terminal native run worktrees, while retaining their run records.
 use crate::{
     cleanup_policy::{self, Policy},
-    disk_hygiene::{git, scan_hygiene_tree, Guards, HygieneInventory, Report, HYGIENE_IDLE},
+    disk_hygiene::{git_by, scan_hygiene_tree, Guards, HygieneInventory, Report, HYGIENE_IDLE},
     merged_sweep, reap_journal, reap_run_dirs, sweep_runs, work_copies, worktree,
 };
 use std::{
@@ -154,14 +154,14 @@ pub fn sweep_finished_runs_with_units(
                         && row["base_sha"]
                             .as_str()
                             .is_some_and(|base| base != registration.head)))
-                && require_merged_main(&repo, &registration.head).is_ok();
+                && require_merged_main(&repo, &registration.head, end).is_ok();
             let bypass_idle = finished || merged_tip;
             if !bypass_idle && !old_enough {
                 return Ok(None);
             }
             reap_journal::check_mounts(&worktree)?;
-            merged_sweep::verify_checkout(&registration)?;
-            verify_published_head(&repo, &registration.head)?;
+            merged_sweep::verify_checkout_by(&registration, Some(end))?;
+            verify_published_head(&repo, &registration.head, end)?;
             let (bytes, newest) = scan_hygiene_tree(&worktree, end)?;
             let idle = if bypass_idle { HYGIENE_IDLE } else { IDLE };
             if now.duration_since(newest).unwrap_or_default() <= idle {
@@ -178,9 +178,9 @@ pub fn sweep_finished_runs_with_units(
                 ));
             }
             if apply {
-                verify_published_head(&repo, &registration.head)?;
+                verify_published_head(&repo, &registration.head, end)?;
                 if merged_tip && !finished {
-                    require_merged_main(&repo, &registration.head)?;
+                    require_merged_main(&repo, &registration.head, end)?;
                 }
                 let remove = || {
                     cleanup_policy::remove_until(
@@ -190,17 +190,21 @@ pub fn sweep_finished_runs_with_units(
                         "finished-run-worktree",
                         Some(end),
                         || {
-                            if git(&worktree, &["rev-parse", "HEAD"])?.trim() != registration.head {
+                            let head = git_by(&worktree, &["rev-parse", "HEAD"], Some(end))?;
+                            if head.trim() != registration.head {
                                 return Err(io::Error::other("run worktree HEAD changed"));
                             }
-                            merged_sweep::verify_checkout(&registration)?;
-                            cleanup_policy::in_time(Some(end))?;
-                            crate::git::git(
-                                &repo,
-                                &["worktree", "remove", "--", &registration.path],
+                            merged_sweep::verify_checkout_by(&registration, Some(end))?;
+                            let remove = ["worktree", "remove", "--", &registration.path];
+                            cleanup_policy::last_step(
+                                Some(end),
+                                || true,
+                                || {
+                                    crate::git::git(&repo, &remove)
+                                        .map(drop)
+                                        .map_err(io::Error::other)
+                                },
                             )
-                            .map(drop)
-                            .map_err(io::Error::other)
                         },
                     )
                 };
@@ -233,9 +237,7 @@ pub fn sweep_finished_runs_with_units(
                 }
             }
             Ok(None) => {}
-            Err(error) => report
-                .skipped
-                .push(format!("{}: {error}", worktree.display())),
+            Err(error) => report.skip_failed(&worktree, "", &error),
         }
         if reader_failed {
             break;
@@ -270,9 +272,9 @@ fn registered_copies() -> io::Result<Option<RegisteredCopies>> {
 }
 
 /// Require local evidence of publication to origin, including a pushed lane awaiting merge.
-fn verify_published_head(repo: &Path, head: &str) -> io::Result<()> {
+fn verify_published_head(repo: &Path, head: &str, end: Instant) -> io::Result<()> {
     // Ignore origin's default-branch alias. Ask for one extra match in case it appears first.
-    let references = git(
+    let references = git_by(
         repo,
         &[
             "--no-replace-objects",
@@ -282,6 +284,7 @@ fn verify_published_head(repo: &Path, head: &str) -> io::Result<()> {
             &format!("--contains={head}"),
             "refs/remotes/origin/",
         ],
+        Some(end),
     )?;
     if !references
         .lines()
@@ -295,8 +298,8 @@ fn verify_published_head(repo: &Path, head: &str) -> io::Result<()> {
 }
 
 /// Require the saved tip to be contained in the repository's local main tracking branch.
-fn require_merged_main(repo: &Path, head: &str) -> io::Result<()> {
-    git(
+fn require_merged_main(repo: &Path, head: &str, end: Instant) -> io::Result<()> {
+    git_by(
         repo,
         &[
             "--no-replace-objects",
@@ -305,9 +308,13 @@ fn require_merged_main(repo: &Path, head: &str) -> io::Result<()> {
             head,
             "refs/remotes/origin/main",
         ],
+        Some(end),
     )
     .map(drop)
-    .map_err(|_| io::Error::other("run worktree HEAD is not contained in origin/main"))
+    .map_err(|error| match error.kind() {
+        io::ErrorKind::TimedOut => error,
+        _ => io::Error::other("run worktree HEAD is not contained in origin/main"),
+    })
 }
 
 /// Read the terminal run and its recorded checkout and repository identity.

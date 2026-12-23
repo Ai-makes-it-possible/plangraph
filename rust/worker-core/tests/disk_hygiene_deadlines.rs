@@ -5,36 +5,22 @@
 mod support;
 use pg_worker_core::{
     cleanup_policy::{remove_until, Policy},
-    disk_hygiene::{sweep_checked_in, Guards, Thresholds},
+    disk_hygiene::{
+        sweep_checked_in, sweep_finished_runs_with_units, Guards, HygieneInventory, Thresholds,
+    },
 };
 use std::{
-    cell::Cell,
     fs, io,
     path::Path,
-    process::Command,
     time::{Duration, Instant, SystemTime},
 };
-
-/// Put a `git` first on the child's PATH whose common-directory read first runs `delay`.
-fn slow_git(child: &mut Command, tools: &Path, delay: &str) {
-    let path = std::env::var_os("PATH").unwrap();
-    let real = std::env::split_paths(&path)
-        .map(|dir| dir.join("git"))
-        .find(|git| git.is_file())
-        .unwrap();
-    let script = format!(
-        "#!/bin/sh\ncase \"$*\" in *--git-common-dir*) {delay};; esac\nexec '{}' \"$@\"\n",
-        real.display()
-    );
-    pg_worker_core::executable_test_support::write_script(tools, "git", &script);
-    let dirs = std::iter::once(tools.to_path_buf()).chain(std::env::split_paths(&path));
-    child.env("PATH", std::env::join_paths(dirs).unwrap());
-}
 
 #[test]
 fn a_repository_read_has_the_shared_limit_and_ends_at_the_deadline_handed_down() {
     let tools = tempfile::tempdir().unwrap();
-    if !support::isolated_test(|child| slow_git(child, tools.path(), "sleep 4")) {
+    if !support::isolated_test(|child| {
+        support::slow_git(child, tools.path(), "*--git-common-dir*", "sleep 4")
+    }) {
         return;
     }
     let (tmp, repo, trees) = support::fixture();
@@ -62,44 +48,82 @@ fn a_repository_read_has_the_shared_limit_and_ends_at_the_deadline_handed_down()
     assert!(bare.exists());
 }
 
-#[test]
-fn a_maintenance_removal_is_timed_after_its_last_read() {
-    let tools = tempfile::tempdir().unwrap();
-    let slow = tools.path().join("slow");
-    let delay = format!("[ -e '{}' ] && sleep 60", slow.display());
-    if !support::isolated_test(|child| {
-        slow_git(child, tools.path(), &delay);
-        child.env("PG_FIXTURE_SLOW", &slow);
-    }) {
-        return;
+/// Age a tree and everything in it past the idle windows.
+fn age(path: &Path) {
+    let old = SystemTime::now() - Duration::from_secs(25 * 3600);
+    if path.is_dir() {
+        for entry in fs::read_dir(path).unwrap() {
+            age(&entry.unwrap().path());
+        }
     }
-    let slow = std::env::var_os("PG_FIXTURE_SLOW").unwrap();
+    fs::File::open(path).unwrap().set_modified(old).unwrap();
+}
+
+#[test]
+fn a_refused_last_step_keeps_the_fast_worktree_as_run_budget() {
     let (tmp, repo, trees) = support::fixture();
-    let cache = trees.join("clean/target");
-    let later = SystemTime::now() + Duration::from_secs(25 * 3600);
-    let timed = Cell::new(0);
-    let began = Instant::now();
-    // The proof is taken, then Git turns slow: the read before the unlink runs out of time.
+    let fast = trees.join("tip-fast");
+    let at = fast.to_str().unwrap();
+    support::git(&repo, &["worktree", "add", "-q", "--detach", at]);
+    age(&fast);
     let report = sweep_checked_in(
         &repo,
         &trees,
         &Guards::default(),
-        later,
-        0,
+        SystemTime::now(),
+        u64::MAX,
         Thresholds::default(),
         true,
         Some(tmp.path()),
-        Some(began + Duration::from_secs(5)),
-        &|| timed.set(timed.get() + 1),
-        |tree| {
-            if tree.ends_with("clean") {
-                fs::write(&slow, "")?;
-            }
-            Ok(tree.ends_with("clean"))
-        },
+        None,
+        &|| false,
+        |_| Ok(true),
     )
     .unwrap();
-    assert!(began.elapsed() < Duration::from_secs(20), "{report:?}");
-    assert!(cache.exists(), "{report:?}");
-    assert_eq!(timed.get(), 0, "{report:?}");
+    assert!(fast.exists(), "{report:?}");
+    let kept = format!("{}: run_budget", fast.canonicalize().unwrap().display());
+    assert!(report.skipped.contains(&kept), "{report:?}");
+    assert!(report.budget_exhausted && report.actions.is_empty());
+}
+
+#[test]
+fn a_finished_run_probe_ends_at_the_pass_deadline() {
+    let tools = tempfile::tempdir().unwrap();
+    if !support::isolated_test(|child| {
+        support::slow_git(child, tools.path(), "*/run-a/worktree *status*", "sleep 60")
+    }) {
+        return;
+    }
+    let (tmp, repo, _) = support::fixture();
+    let root = tmp.path().canonicalize().unwrap();
+    let run = root.join("runs/run-a");
+    let tree = run.join("worktree");
+    fs::create_dir_all(&run).unwrap();
+    let at = tree.to_str().unwrap();
+    support::git(&repo, &["worktree", "add", "-qb", "run-a", at]);
+    let record = serde_json::json!({
+        "repo": repo, "checkout": tree, "status": "completed", "ended": 1,
+        "run_kind": "native-codex"
+    });
+    fs::write(run.join("record.json"), record.to_string()).unwrap();
+    age(&tree);
+    let pins = root.join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let began = Instant::now();
+    let (report, _) = sweep_finished_runs_with_units(
+        &root,
+        &pins,
+        SystemTime::now(),
+        began + Duration::from_secs(5),
+        true,
+        |_| Ok(HygieneInventory::default()),
+        &[],
+        |_| Ok(false),
+    )
+    .unwrap();
+    assert!(began.elapsed() < Duration::from_secs(15), "{report:?}");
+    assert!(tree.exists(), "{report:?}");
+    let kept = format!("{}: run_budget", tree.display());
+    assert!(report.skipped.contains(&kept), "{report:?}");
+    assert!(report.budget_exhausted);
 }

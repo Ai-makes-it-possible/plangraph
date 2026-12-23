@@ -127,15 +127,17 @@ fn atomic_write_private_with_parent(
 
 /// Append `bytes` to an owner-only file and sync it.
 pub fn append_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = open_append(path)?;
+    let mut file = open_append(path, false)?;
     file.write_all(bytes)?;
     file.sync_all()
 }
 
 /// Append `row` in one write that starts on a line of its own. A write that ends short is an
-/// error and leaves what it wrote: other programs append here, so nothing is ever cut off.
+/// error and leaves what it wrote, closed by a line break: other programs append here, so
+/// nothing is cut off. Where even that byte does not fit, the volume is full, the next writer's
+/// row does not fit either, and the piece stays open.
 pub fn append_private_whole(path: &Path, row: &[u8]) -> io::Result<()> {
-    let mut file = open_append(path)?;
+    let mut file = open_append(path, true)?;
     let mut last = *b"\n";
     let length = file.seek(io::SeekFrom::End(0))?;
     if length > 0 {
@@ -144,21 +146,43 @@ pub fn append_private_whole(path: &Path, row: &[u8]) -> io::Result<()> {
     }
     let ends_mid_row = last != *b"\n";
     let line = [if ends_mid_row { &b"\n"[..] } else { b"" }, row].concat();
-    if file.write(&line)? != line.len() {
+    if write_row(&mut file, &line)? != line.len() {
+        // The next writer may add no break of its own; the short row stays the error.
+        let _ = file.write(b"\n");
         return Err(io::Error::new(io::ErrorKind::WriteZero, "row ended short"));
     }
     file.sync_all()
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static SHORT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// End this thread's next row write after `bytes`, as a volume that fills up ends it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn end_next_row_after(bytes: usize) {
+    SHORT.set(Some(bytes));
+}
+
+/// The one write of a row.
+fn write_row(file: &mut fs::File, line: &[u8]) -> io::Result<usize> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(bytes) = SHORT.take() {
+        return file.write(&line[..bytes.min(line.len())]);
+    }
+    file.write(line)
+}
+
 /// Open an owner-only file for appending, creating it and its directory.
-fn open_append(path: &Path) -> io::Result<fs::File> {
+fn open_append(path: &Path, read: bool) -> io::Result<fs::File> {
     ensure_private_dir(
         path.parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new(".")),
     )?;
     let mut options = OpenOptions::new();
-    options.read(true).append(true).create(true);
+    options.read(read).append(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

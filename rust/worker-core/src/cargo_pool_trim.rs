@@ -20,21 +20,30 @@ use {
 #[cfg(target_os = "linux")]
 const PROCESS_INVENTORY_BUDGET: Duration = Duration::from_secs(5);
 
-fn remove_path(path: &Path) -> io::Result<()> {
-    if path.is_symlink() || path.is_file() {
-        fs::remove_file(path)
-    } else if path.is_dir() {
-        fs::remove_dir_all(path).or_else(|error| {
-            if error.kind() != io::ErrorKind::PermissionDenied {
-                return Err(error);
-            }
-            // Read-only directories (a test fixture's) keep their entries: open them, retry.
-            grant_write(path)?;
-            fs::remove_dir_all(path)
-        })
-    } else {
-        Ok(())
-    }
+fn remove_path(
+    path: &Path,
+    end: Option<std::time::Instant>,
+    timed: impl FnOnce() -> bool,
+) -> io::Result<()> {
+    // Every probe of the path is done before the last step.
+    let file = path.is_symlink() || path.is_file();
+    let directory = !file && path.is_dir();
+    cleanup_policy::last_step(end, timed, || {
+        if file {
+            fs::remove_file(path)
+        } else if directory {
+            fs::remove_dir_all(path).or_else(|error| {
+                if error.kind() != io::ErrorKind::PermissionDenied {
+                    return Err(error);
+                }
+                // Read-only directories (a test fixture's) keep their entries: open them, retry.
+                grant_write(path)?;
+                fs::remove_dir_all(path)
+            })
+        } else {
+            Ok(())
+        }
+    })
 }
 
 #[cfg(not(unix))]
@@ -124,10 +133,7 @@ pub(crate) fn remove_guarded_until(
     }
     if apply {
         cleanup_policy::remove_until(&resolved, repo, state, rule, end, || {
-            if !last() {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            remove_path(&resolved)
+            remove_path(&resolved, end, last)
         })?;
     } else {
         Policy::load()?.check_until(&resolved, repo, end)?;

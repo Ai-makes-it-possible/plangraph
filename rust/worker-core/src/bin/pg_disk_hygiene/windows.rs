@@ -66,6 +66,7 @@ pub(super) fn run() -> io::Result<()> {
             report.summary.error = Some(error.to_string());
         }
     }
+    report.budget_exhausted = report.summary.budget_exhausted;
     let bytes = disk_runtime::write_hygiene_report(&state, &report.report_json()?)?;
     println!("{}", disk_runtime::hygiene_summary(&state, &bytes)?);
     report
