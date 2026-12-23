@@ -43,20 +43,20 @@ const figure = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
 /** A source named after a number stands for its measurement, not for runs. */
 const NUMBERS = ["cores", "memory", "disk", "places"]
 
-/** `sample` is what the fleet sample says of this number; it stands in where the use is not measured. `cut` says that the measurement did not end. */
+/** `sample` is what the fleet sample says of this number; it stands in where the use is not measured. `cut` says that the measurement did not end: what is missing then was not read. */
 function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean, sample: string | null = null, cut = false): Meter {
-  const unknown = cut ? "not read" : "not measured"
+  const missing = cut ? "not read" : "not measured"
   const main =
     used !== null && allowed !== null
       ? `${figure(used)} of ${figure(allowed)} ${unit}`
       : used !== null
-        ? `${figure(used)} ${unit} used, allowance not measured`
+        ? `${figure(used)} ${unit} used, allowance ${missing}`
         : sample !== null
           ? sample + (allowed === null ? "" : `, ${figure(allowed)} ${unit} allowed`)
           : allowed !== null
-            ? `use not measured, ${figure(allowed)} ${unit} allowed`
-            : unknown
-  const size = !machine ? "" : total !== null ? `, machine has ${figure(total)}` : main === unknown ? "" : ", machine size not measured"
+            ? `use ${missing}, ${figure(allowed)} ${unit} allowed`
+            : missing
+  const size = !machine ? "" : total !== null ? `, machine has ${figure(total)}` : main === missing ? "" : `, machine size ${missing}`
   return { label, text: main + size, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
 }
 

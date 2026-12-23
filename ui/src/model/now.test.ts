@@ -102,6 +102,13 @@ describe("host cards", () => {
       { source: "memory", reason: "No result came in time." },
       { source: "places", reason: "No result came in time." },
     ])
+    // What was read in time stays; only the missing part is not read.
+    const some = host(late("cores", "places"))
+    const read = { ...some.resources!, cores: { used: 2, allowed: null, total: 8 }, places: { used: null, allowed: 5, total: null } }
+    expect(meters(read, some.load, some.failed).map((m) => m.text).filter((_, i) => i === 0 || i === 3)).toEqual([
+      "2 cores used, allowance not read, machine has 8",
+      "use not read, 5 places allowed",
+    ])
     expect(cut.partial).toBe(false)
     expect(host([...late("disk"), { source: "sessions", reason: "denied" }]).partial).toBe(true)
   })

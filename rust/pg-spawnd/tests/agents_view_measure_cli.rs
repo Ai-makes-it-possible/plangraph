@@ -46,7 +46,10 @@ fn a_hung_file_system_costs_no_agent_rows() {
     assert_eq!(host["agents"].as_array().unwrap().len(), 1, "{data}");
     let unknown = json!({"used":null,"allowed":null,"total":null});
     let resources = &host["resources"];
-    assert_eq!(resources["cores"], unknown, "{data}");
+    // The load and the CPUs were read before the profile that hangs: they stay.
+    assert_eq!(resources["cores"]["allowed"], Value::Null, "{data}");
+    assert!(resources["cores"]["total"].as_u64().unwrap() > 0, "{data}");
+    assert!(resources["cores"]["used"].is_number(), "{data}");
     assert_eq!(resources["disk_gb"], unknown, "{data}");
     assert_eq!(resources["places"], json!({"used":null,"allowed":null}));
     // What was cut off is named, and only that: in the answer, the file and the publication.

@@ -1,6 +1,7 @@
 //! The configured other hosts: their collection over SSH and the rows kept for a silent one.
 use super::agent_view::{clock, read, stamp, why};
 use super::agent_view_journal::report;
+use super::agent_view_measure::about_a_number;
 use super::agent_view_projection::{
     config_broken, failed_sources, project, unavailable, HOST_CONFIG,
 };
@@ -255,7 +256,7 @@ pub(super) fn keep_hosts(data: &mut Value, previous: &Value, missing: bool, me: 
     true
 }
 /// A host that did not answer keeps the rows, the numbers and their times of its last good
-/// answer.
+/// answer, and with the numbers the reasons why some of them are missing.
 pub(super) fn carry(data: &mut Value, previous: &Value) {
     for entry in data["hosts"].as_array_mut().into_iter().flatten() {
         if entry["readable"] != false || entry["reason"] == "scrub_words_unavailable" {
@@ -279,6 +280,10 @@ pub(super) fn carry(data: &mut Value, previous: &Value) {
                 Value::Null => old["collected_at"].clone(),
                 stamp => stamp.clone(),
             };
+            if let Some(failed) = entry["failed_sources"].as_array_mut() {
+                let before = old["failed_sources"].as_array().into_iter().flatten();
+                failed.extend(before.filter(|failed| about_a_number(failed)).cloned());
+            }
         }
         if !old["collected_at"].is_string() {
             continue;

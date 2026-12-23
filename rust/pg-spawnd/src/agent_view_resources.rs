@@ -90,19 +90,25 @@ pub(super) struct Sources {
     pub(super) until: Instant,
 }
 
+/// Takes what a section has read before a step that may hang.
+pub(super) type Early<'a> = dyn Fn(Value) + 'a;
+
 /// The load at which the check dispatcher stops placing builds here, as a number of cores.
-fn cores(from: &Sources) -> Value {
+fn cores(from: &Sources, early: &Early) -> Value {
     let checkout = from.host.checkout.as_deref().unwrap_or(Path::new("."));
     let probe = from.probe.as_ref();
+    let used = probe.and_then(|probe| probe.load1).map(tenth);
+    let total = probe.map(|probe| probe.cpus);
+    early(json!({"used":used,"allowed":null,"total":total}));
+    // The threshold comes from a profile file of the checkout.
     let allowed = from.host.id().zip(probe).map(|(id, probe)| {
         tenth(probe.cpus as f64 * HostProfile::placement_cpu_threshold(checkout, id, None))
     });
-    json!({"used":probe.and_then(|probe| probe.load1).map(tenth),"allowed":allowed,
-        "total":probe.map(|probe| probe.cpus)})
+    json!({"used":used,"allowed":allowed,"total":total})
 }
 
 /// The dispatcher and the spawner keep `mem_floor_mb` of the memory free.
-fn memory(from: &Sources) -> Value {
+fn memory(from: &Sources, _: &Early) -> Value {
     let floor = from
         .host
         .row
@@ -142,7 +148,7 @@ fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64)> {
 }
 
 /// The work drive; a writer also needs its start floor free there.
-fn disk(from: &Sources) -> Value {
+fn disk(from: &Sources, _: &Early) -> Value {
     let drive = work_drive(from).ok();
     let used = drive.map(|(space, _)| gib(space.total.saturating_sub(space.free)));
     let allowed = drive.map(|(space, required)| {
@@ -176,7 +182,7 @@ fn affinity() -> Option<u64> {
 }
 
 /// The fleet writer places: the limit and the count that native writer admission compares.
-fn places(from: &Sources) -> Value {
+fn places(from: &Sources, early: &Early) -> Value {
     let host = &from.host;
     // Without this computer's row and a trusted checkout the limiting profile is unknown.
     let profile = host
@@ -195,6 +201,8 @@ fn places(from: &Sources) -> Value {
     let allowed = profile
         .as_ref()
         .and_then(|profile| policy::writer_places(profile, &cpus, &total_mb));
+    // The count reads every run record, so the limit goes ahead of it.
+    early(json!({"used":null,"allowed":allowed}));
     // Admission counts no writer where the state folder has no runs folder, and so does this.
     // Without the state folder, or with runs that cannot be listed, the count is unknown.
     let listed = match fs::read_dir(from.state.join("runs")) {
@@ -212,7 +220,7 @@ fn places(from: &Sources) -> Value {
     json!({"used":used,"allowed":allowed})
 }
 
-type Section = (&'static str, fn(&Sources) -> Value);
+pub(super) type Section = (&'static str, fn(&Sources, &Early) -> Value);
 /// The numbers of one computer, each under its name in the inventory.
 pub(super) const SECTIONS: [Section; 4] = [
     ("cores", cores),
