@@ -1,13 +1,12 @@
 import { ArrowLeft, Hand, List, Network, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { Progress } from "@/components/Progress"
+import { countsText, Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import type { Item } from "@/data/plan"
 import { waitsForOwner } from "@/model/counts"
 import { listOrder } from "@/model/items"
 import { UNSORTED, type PhaseNode } from "@/model/tree"
 import { ItemGraph } from "./ItemGraph"
-import { countsText } from "./nodes"
 import { STATE } from "./states"
 
 const PAGE = 100

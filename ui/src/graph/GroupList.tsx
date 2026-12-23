@@ -1,9 +1,9 @@
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { useLayoutEffect, useRef } from "react"
-import { Progress } from "@/components/Progress"
+import { countsText, Progress } from "@/components/Progress"
 import type { PhaseNode, Tree } from "@/model/tree"
 import { isFinished } from "@/model/counts"
-import { countsText, finishedText, Needs } from "./nodes"
+import { finishedText, Needs } from "./nodes"
 
 /** The groups as a list: on the phone, and when no graph can be drawn. */
 export function GroupList({

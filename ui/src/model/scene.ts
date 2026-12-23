@@ -197,14 +197,20 @@ export async function composeScene(
     if (!content) return
     const origin = { x: at.x + AREA.pad, y: at.y + AREA.header }
     const shift = (p: Point) => ({ x: p.x + origin.x, y: p.y + origin.y })
+    // Tab follows the order of the list: what is unfinished, the line of the finished ones, what it opens; each by rows.
+    const placed = (finished: boolean) =>
+      group.phases
+        .flatMap((phase): Box[] => {
+          const position = isFinished(phase.counts) === finished && content.positions.get(phaseBox(phase.name))
+          return position ? [{ id: phaseBox(phase.name), kind: "phase", rect: { ...shift(position), ...PHASE_SIZE }, group, phase }] : []
+        })
+        .sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x)
+    boxes.push(...placed(false))
     if (content.fold) {
       const { rect, finished, unfolded } = content.fold
       boxes.push({ id: foldBox(group.id), kind: "fold", rect: { ...rect, ...shift(rect), width: size.width - 2 * AREA.pad }, group, finished, unfolded })
     }
-    for (const phase of group.phases) {
-      const position = content.positions.get(phaseBox(phase.name))
-      if (position) boxes.push({ id: phaseBox(phase.name), kind: "phase", rect: { ...shift(position), ...PHASE_SIZE }, group, phase })
-    }
+    boxes.push(...placed(true))
     for (const [id, points] of content.routes) routes.set(id, points.map(shift))
   })
   return { boxes, links, routes }

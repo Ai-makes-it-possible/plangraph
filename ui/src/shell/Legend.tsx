@@ -1,7 +1,7 @@
 import { Hand } from "lucide-react"
 import type { ReactNode } from "react"
 import type { Counts } from "@/model/counts"
-import { PARTS } from "@/graph/nodes"
+import { PARTS } from "@/components/Progress"
 
 /** What the signs mean, in words, each state with its number in the project; `bar` stands last. */
 export function Legend({ counts, bar }: { counts: Counts; bar: ReactNode }) {

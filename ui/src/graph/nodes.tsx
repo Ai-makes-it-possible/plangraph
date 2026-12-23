@@ -1,19 +1,14 @@
 import { ChevronDown, ChevronRight, Hand, X } from "lucide-react"
 import { useId } from "react"
-import { Progress } from "@/components/Progress"
+import { countsText, PARTS, Progress } from "@/components/Progress"
 import { isFinished, type Counts } from "@/model/counts"
 import type { GroupNode, PhaseNode } from "@/model/tree"
 import type { BoxView } from "./Canvas"
 
-/** The four counts with their words, in one order everywhere. */
-export const PARTS = [
-  ["done", "done", "bg-state-done"],
-  ["running", "in work", "bg-state-claimed"],
-  ["waiting", "waiting", "bg-muted-foreground/45"],
-  ["missing", "missing", "border border-foreground/30 bg-foreground/10"],
-] as const
+const waitText = (n: number) => `${n === 1 ? "waits" : "wait"} for the owner`
 
-export const countsText = (c: Counts) => PARTS.map(([key, word]) => `${c[key]} ${word}`).join(" · ")
+/** A group's counts as its button says them. */
+const said = (c: Counts) => `${countsText(c)}${c.needs ? `, ${c.needs} ${waitText(c.needs)}` : ""}`
 
 export const finishedText = (n: number) => `${n} finished ${n === 1 ? "phase" : "phases"}`
 
@@ -23,12 +18,12 @@ export function Needs({ count, short = false }: { count: number; short?: boolean
   return (
     <span
       data-testid="needs"
-      title={`${count} ${count === 1 ? "item waits" : "items wait"} for the owner`}
+      title={`${count} ${count === 1 ? "item" : "items"} ${waitText(count)}`}
       className="relative flex shrink-0 items-center gap-1 rounded-full bg-destructive/12 px-2 py-0.5 text-sm font-semibold whitespace-nowrap text-destructive"
     >
       <Hand className="size-3" aria-hidden />
       {count}
-      <span className={short ? "sr-only" : undefined}> {count === 1 ? "waits" : "wait"} for the owner</span>
+      <span className={short ? "sr-only" : undefined}> {waitText(count)}</span>
     </span>
   )
 }
@@ -63,7 +58,7 @@ const GroupCard: BoxView = ({ id, data }) => {
       data-hue={group.hue}
       data-quiet={isFinished(counts) || undefined}
       title={group.longName ?? undefined}
-      aria-label={`${group.name}: ${countsText(counts)}${counts.needs ? `, ${counts.needs} wait for the owner` : ""}`}
+      aria-label={`${group.name}: ${said(counts)}`}
       aria-describedby={group.longName ? about : undefined}
       aria-expanded={false}
       onClick={() => toggle(group.id)}
@@ -100,7 +95,7 @@ const Area: BoxView = ({ id, data }) => {
         type="button"
         data-box={id}
         aria-expanded
-        aria-label={`Close group ${group.name}`}
+        aria-label={`Close group ${group.name}: ${said(group.counts)}`}
         title={group.longName ?? undefined}
         aria-describedby={group.longName ? about : undefined}
         onClick={() => toggle(group.id)}

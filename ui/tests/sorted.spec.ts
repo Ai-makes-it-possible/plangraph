@@ -140,6 +140,68 @@ test("G2: readable and in reach in the dark and at the width of the screen", asy
   expect((await line(page).boundingBox())!.height).toBeGreaterThanOrEqual(39.5)
 })
 
+test("G1: an item counted as waiting for the owner says so in its details", async ({ app, page }) => {
+  const record = item("harbour", "CHOOSE", "open", "CACHE", [], { kind: "decision", waits_on_operator: true })
+  app.files["plan.json"] = plan([...harbourItems(), record])
+  await app.open(`${PROJECT}?open=data&phase=CACHE`)
+  const panel = page.getByTestId("panel")
+  await expect(panel).toContainText("1 waiting · 1 missing")
+  await panel.getByTestId("item-row").filter({ hasText: "CHOOSE" }).click()
+  await expect(panel.getByTestId("waits")).toContainText("The owner. Nothing is asked yet.")
+  await expect(panel.getByTestId("waits")).not.toContainText("can start")
+})
+
+test("G6: a project with only cancelled items shows no counts beside its note", async ({ app, page }) => {
+  app.files["plan.json"] = plan([item("harbour", "GONE-1", "cancelled", "STORE")])
+  await app.open(`${PROJECT}?item=GONE-1`)
+  await expect(page.getByTestId("panel").getByTestId("details")).toContainText("harbour:GONE-1")
+  await expect(page.getByText("There is nothing to show for this project in the plan.")).toBeVisible()
+  await expect(page.getByTestId("project-counts")).toHaveCount(0)
+  await expect(page.getByText("0 groups")).toHaveCount(0)
+})
+
+test("G2: the counts of the project, an open group and its phases are said as well as shown", async ({ app, page }) => {
+  await open(app, page, `${PROJECT}?open=data`)
+  const bar = page.getByTestId("project-counts").getByRole("progressbar")
+  await expect(bar).toHaveAttribute("aria-valuetext", "4 done · 2 in work · 3 waiting · 3 missing")
+  const head = phone(page) ? groupBox(page, "data") : page.locator('[data-testid="group-area"][data-group="data"] button')
+  await expect(head).toHaveAccessibleName(/Data.*1 done · 1 in work · 0 waiting · 3 missing/)
+  await expect(phaseBox(page, "STORE")).toHaveAccessibleName(/STORE.*1 done.*0 in work.*0 waiting.*1 missing/)
+})
+
+test("G4: Tab walks an open group in the order one sees", async ({ app, page }) => {
+  await open(app, page, `${PROJECT}?open=interface`)
+  const head = phone(page) ? groupBox(page, "interface") : page.locator('[data-testid="group-area"][data-group="interface"] button')
+  const seen = await phaseBoxes(page).evaluateAll((all) =>
+    all
+      .map((el) => ({ name: el.getAttribute("data-phase")!, at: el.getBoundingClientRect() }))
+      .sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x)
+      .map((b) => b.name),
+  )
+  expect(seen).toHaveLength(2)
+  const at = () =>
+    page.evaluate(() => {
+      const el = document.activeElement as HTMLElement
+      return el.dataset.phase ?? el.dataset.testid ?? el.textContent
+    })
+  const walk = async (key: string, steps: number) => {
+    const met = []
+    for (let i = 0; i < steps; i++) {
+      await page.keyboard.press(key)
+      met.push(await at())
+    }
+    return met
+  }
+  await head.focus()
+  expect(await walk("Tab", 3)).toEqual([...seen, "finished-fold"])
+  await page.keyboard.press("Enter")
+  await expect(phaseBox(page, "THEME")).toBeVisible()
+  expect(await walk("Tab", 1)).toEqual(["THEME"])
+  // Backwards, over the head, to the line of the unsorted above the groups.
+  await head.focus()
+  await expect.poll(async () => (await walk("Shift+Tab", 1))[0], { intervals: [0], timeout: 5000 }).toBe("unsorted")
+})
+
 test("14 groups, 100 phases and 3,000 items stay fast", async ({ app, page }) => {
   const items = Array.from({ length: 3000 }, (_, i) =>
     item("harbour", `I${i}`, i % 100 < 40 ? "done" : "open", `P${i % 100}`, i >= 100 ? [`I${i - 100}`] : []),
@@ -155,10 +217,22 @@ test("14 groups, 100 phases and 3,000 items stay fast", async ({ app, page }) =>
   }
   await app.open()
   await expect(page.getByTestId("project-row")).toHaveCount(1)
+  // From before the click until what it asks for is painted.
   const step = async (click: string, wanted: string) => {
-    await page.locator(click).first().click()
+    const target = page.locator(click).first()
+    await target.waitFor()
     const start = Date.now()
-    await expect(page.locator(wanted).first()).toBeVisible()
+    await target.click()
+    await page.waitForFunction(
+      (selector) => {
+        if (!document.querySelector(selector)?.checkVisibility({ checkVisibilityCSS: true })) return false
+        const graph = document.querySelector<HTMLElement>('[data-testid="graph"]')
+        return !graph || (graph.dataset.address === location.hash && !graph.dataset.pending && graph.dataset.ready === graph.dataset.scene)
+      },
+      wanted,
+      { polling: "raf" },
+    )
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
     return Date.now() - start
   }
   const node = phone(page) ? "group-row" : "group-node"
@@ -168,6 +242,7 @@ test("14 groups, 100 phases and 3,000 items stay fast", async ({ app, page }) =>
     await step(`[data-testid="${node}"][data-group="g13"]`, `[data-testid="${phase}"]`),
     await step('[data-testid="finished-fold"]', `[data-testid="${phase}"][data-phase="P13"]`),
   ]
+  console.log(`3,000 items, ${test.info().project.name}: open the project ${times[0]} ms, a group ${times[1]} ms, its finished phases ${times[2]} ms`)
   await expect(groupBoxes(page)).toHaveCount(phone(page) ? 14 : 13)
   expect(times.filter((ms) => ms >= 1500)).toEqual([])
 })

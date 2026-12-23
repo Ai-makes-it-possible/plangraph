@@ -25,6 +25,7 @@ import { Note } from "@/shell/Note"
 import { ItemDetails } from "./ItemDetails"
 
 const nodeTypes = nodeTypesOf(PHASE_VIEWS)
+const NOTHING = "There is nothing to show for this project in the plan."
 
 interface Props {
   items: Item[]
@@ -219,7 +220,7 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
     if (held?.isConnected && (document.activeElement === document.body || document.activeElement === null)) held.focus({ preventScroll: true })
   }, [covered])
 
-  if (!tree.groups.length && marked === null) return <Note>There is nothing to show for this project in the plan.</Note>
+  if (!tree.groups.length && marked === null) return <Note>{NOTHING}</Note>
 
   const list = (
     <GroupList
@@ -238,10 +239,14 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
       {/* On the phone an opened phase is a page of its own. */}
       <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone) ? "hidden" : ""}`}>
         <h1 className="sr-only">{name}</h1>
-        <p className="text-xs text-muted-foreground">{plural(boxes.groups.length, "group")}</p>
-        <div data-testid="project-counts" className="w-full sm:w-auto">
-          <Legend counts={tree.counts} bar={<Progress counts={tree.counts} label={`${name}: share done`} number />} />
-        </div>
+        {tree.counts.total > 0 && (
+          <>
+            <p className="text-xs text-muted-foreground">{plural(boxes.groups.length, "group")}</p>
+            <div data-testid="project-counts" className="w-full sm:w-auto">
+              <Legend counts={tree.counts} bar={<Progress counts={tree.counts} label={`${name}: share done`} number />} />
+            </div>
+          </>
+        )}
         <div className="ml-auto flex flex-wrap justify-end gap-2">
           {unsorted && (
             <Button ref={line} variant="outline" data-testid="unsorted" className="h-10" aria-expanded={listed} onClick={toggleUnsorted}>
@@ -273,7 +278,7 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
       <div ref={setStage} className="relative flex min-h-0 flex-1">
         <div inert={covered} className="relative min-w-0 flex-1 overflow-auto">
           {!boxes.groups.length ? (
-            <Note>No item of this project is in a group.</Note>
+            <Note>{tree.counts.total ? "No item of this project is in a group." : NOTHING}</Note>
           ) : !drawn ? (
             list
           ) : shown?.error ? (

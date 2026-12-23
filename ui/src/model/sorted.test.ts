@@ -4,6 +4,8 @@ import { readGroups } from "@/data/groups"
 import { readPlan } from "@/data/plan"
 import { hrefOf, parseHash, projectRoute } from "@/lib/route"
 import type { Rect } from "./geometry"
+import { indexItems, waitsFor } from "./details"
+import { jumpTo } from "./jump"
 import { layoutGraph } from "./layout"
 import { composeScene, linksOf, restLinks } from "./scene"
 import { buildTree, OTHER } from "./tree"
@@ -140,4 +142,33 @@ test("G1: 3,000 items in 100 phases of 14 groups are grouped, drawn and opened w
   expect(performance.now() - start).toBeLessThan(1000)
   expect(closed.boxes).toHaveLength(14)
   expect(made.counts.total).toBe(3000)
+})
+
+describe("G1: one rule for the count and the details", () => {
+  test("an open decision of the owner counts as waiting, and its details wait for the owner", () => {
+    const list = read([item("CHOOSE", "open", "STORE", [], { kind: "decision", waits_on_operator: true })])
+    expect(buildTree(list, "alpha", file).counts).toMatchObject({ waiting: 1, missing: 0, needs: 0 })
+    expect(waitsFor(list[0]!, indexItems(list)).owner).toBe(true)
+  })
+
+  test("an item in two rows counts once, in the place its address opens", () => {
+    const plan = readPlan({ items: [item("S", "open", "STORE"), item("T", "open", "STORE"), item("S", "done", "OLD")] })
+    const made = buildTree(plan.items, "alpha", file)
+    expect(plan.unreadable).toBe(0)
+    expect(made.counts).toMatchObject({ total: 2, done: 1 })
+    expect(made.groups.map((g) => [g.id, g.counts.total])).toEqual([["data", 1], ["old", 1]])
+    for (const group of made.groups) expect(group.phases.reduce((n, p) => n + p.counts.total, 0)).toBe(group.counts.total)
+    const shown = indexItems(plan.items).byKey.get("alpha:S")!
+    expect(jumpTo(shown, file, { page: "projects" })).toMatchObject({ phase: "OLD", open: ["old"] })
+    expect(made.place.get("alpha:S")).toEqual({ group: "old", phase: "OLD" })
+  })
+})
+
+test("G4: a link or a search result keeps the finished phases that are open", () => {
+  const from = projectRoute("alpha", { open: ["old", "data"], unfolded: ["old"] })
+  const found = (id: string) => items.find((i) => i.id === id)!
+  expect(jumpTo(found("S2"), file, from)).toMatchObject({ phase: "STORE", unfolded: ["old"] })
+  expect(jumpTo(found("S8"), file, from)).toMatchObject({ item: "S8", unfolded: ["old"] })
+  expect(jumpTo(found("S2"), file, { ...from, project: "beta" })).not.toHaveProperty("unfolded")
+  expect(jumpTo(found("S2"), file, { page: "pulls" })).not.toHaveProperty("unfolded")
 })

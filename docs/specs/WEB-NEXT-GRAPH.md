@@ -20,17 +20,17 @@ The owner's words of 23 December, on the grouping (ITEMS-STAND-IN-LOGICAL-GROUPS
 
 ## Groups and counts
 
-- G1 `ui/src/model/counts.ts::count` puts every item that is not cancelled into one of four: **done**; **in work** (claimed or in review); **waiting** (open, and it depends on an unfinished item or is the owner's); **missing** (every other open item). The four add up to all items, for a phase, a group and the project.
-- G2 every group, every phase and the project show a bar with these four parts, missing as its empty rest, and the four counts with their words. The project's four counts are its legend.
+- G1 `ui/src/model/counts.ts::count` puts every item that is not cancelled into one of four: **done**; **in work** (claimed or in review); **waiting** (open, and it depends on an unfinished item or is the owner's); **missing** (every other open item). The four add up to all items, for a phase, a group and the project. The details of an item that counts as the owner's waiting say that it waits for the owner, also where nothing is asked yet. A key that stands in two rows of the plan is one item, the later row.
+- G2 every group, every phase and the project show a bar with these four parts, missing as its empty rest, and the four counts with their words. The project's four counts are its legend. A screen reader hears the four counts of every bar and of the head of a group. A project without an item that is not cancelled shows none.
 - G3 a project opens with its groups closed. A group opens to its phases, a phase to its items.
-- G4 the finished phases of an open group are one box, or on the phone one row, "N finished phases", that opens. A phase is finished when all its items are done. A phase that the address names opens it.
+- G4 the finished phases of an open group are one box, or on the phone one row, "N finished phases", that opens. A phase is finished when all its items are done. A phase that the address names opens it. Tab goes through an open group as one sees it: the unfinished phases, that box, then what it opens. A search result or a link leaves the opened ones of the project open.
 - G5 a group whose phases are all finished stands after the others and is grey. The order of `groups.json` holds otherwise, and each group keeps its colour.
 - G6 items that no group holds are not drawn as a group. One line, "Not sorted yet: N", among the buttons of the project, opens them as one list; there is no line when N is 0. An address of such an item or phase opens that list.
 - G7 a phase without a title in `groups.json` shows the title of the item of its name. An entry for an item or a phase that the plan does not hold changes nothing.
 
 ## State and ownership
 
-The address owns project, open groups, opened finished phases, phase, item and graph switch (`ui/src/lib/route.ts`). `groups.json` owns groups, phases, names, merged phases (`same_as`) and unsorted items; the page holds no list of them. A phase it does not name is counted and listed under "Not sorted yet". The switch for all links is kept in the browser. Laid out scenes are kept in memory.
+The address owns project, open groups, opened finished phases, phase, item and graph switch (`ui/src/lib/route.ts`). `groups.json` owns groups, phases, names, merged phases (`same_as`) and unsorted items; the page holds no list of them. A phase it does not name is counted and listed under "Not sorted yet". A phase entry with `same_as` and a group gives that group to the phase it names, where that one has none of its own, also when no item stands in the phase of the entry. The switch for all links is kept in the browser. Laid out scenes are kept in memory.
 
 ## Call paths
 

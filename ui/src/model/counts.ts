@@ -38,6 +38,9 @@ const isReady = (item: Item) => isTask(item) && item.waitsOn === null && (item.s
  */
 export const waitsForOwner = (item: Item) => isOwners(item) && item.kind !== "decision" && (hasOptions(item) || isReady(item))
 
+/** Asked, or open and the owner's without anything asked yet: what the count and the details call waiting for the owner. */
+export const waitsOnOwner = (item: Item) => waitsForOwner(item) || (item.state === "open" && isOwners(item))
+
 export const noCounts = (): Counts => ({ open: 0, waiting: 0, missing: 0, running: 0, done: 0, total: 0, needs: 0 })
 
 export function count(into: Counts, item: Item) {
@@ -48,7 +51,7 @@ export function count(into: Counts, item: Item) {
   else if (item.state !== "open") into.running++
   else {
     into.open++
-    if (item.waitsOn !== null || isOwners(item)) into.waiting++
+    if (item.waitsOn !== null || waitsOnOwner(item)) into.waiting++
     else into.missing++
   }
 }
