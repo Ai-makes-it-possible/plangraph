@@ -32,6 +32,9 @@ rust/plangraph-cli/src/feeder/sources.rs	write	yes	E4 B9	changed
 rust/plangraph-cli/src/feeder/take.rs	write	yes	E4 E5 B9 B10	new
 rust/plangraph-cli/src/feeder/batch_admission.rs	write	yes	E5 B10	changed
 rust/plangraph-cli/src/feeder/claim_heartbeat.rs	write	yes	E6 B11 B15	new
+rust/plangraph-cli/src/feeder/specs.rs	write	yes	E3 B8	changed
+rust/pg-hook/src/pre_push.rs	write	yes	E6 B17	changed
+rust/pg-hook/tests/pre_push.rs	write	yes	E6 B17	changed
 rust/plangraph-cli/src/feeder/runtime/tests.rs	write	yes	E4 B9	changed
 rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	yes	E4 B9	changed
 rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs	write	yes	E4 B9	changed
@@ -81,7 +84,6 @@ docs-map.d/6eed48f3a97a23c4dfa5154526566a89033d224fd1cf43d73cb1164c349a1c32.map	
 docs-map.d/824e45e9e1666001bcf6b830517ba35fa40342ee8bdca4da4df19937f46bcb94.map	write	yes	E6 B11	new
 AGENTS.md	read	yes	E7 B12	unchanged
 rust/plangraph-cli/src/feeder/form.rs	read	yes	E3 B8	unchanged
-rust/plangraph-cli/src/feeder/specs.rs	read	yes	E3 B8	unchanged
 rust/plangraph-cli/src/feeder/backoff.rs	read	yes	E3 E4 B8 B9	unchanged
 rust/plangraph-cli/src/feeder/attempts.rs	read	yes	E4 B9	unchanged
 rust/plangraph-cli/src/feeder/capacity.rs	read	yes	E4 B9	unchanged
@@ -105,4 +107,8 @@ src/plangraph/spawner/overflow.py	read	yes	E7 B12	unchanged
 docs/specs/PLAN-CLAIM-GATE.md	read	yes	E7 B12	unchanged
 docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md	read	yes	E6 B11	unchanged
 rust/pg-spawnd/src/jobs.rs	read	yes	E6 B15	unchanged
+rust/pg-hook/src/managed_git_hooks.rs	read	yes	E7 B12	unchanged
+rust/pg-spawnd/src/native_writer_host.rs	read	yes	E7 B12	unchanged
+rust/worker-core/src/test_postgres/requirements.rs	read	yes	E1 B1	unchanged
+docs/TESTING.md	read	yes	E1 B1	unchanged
 docs/specs/FEEDER-START-BACKOFF-PER-ITEM.md	read	yes	E3 B8	unchanged
