@@ -22,13 +22,13 @@ mod dispatch;
 #[path = "review_fallback.rs"]
 mod fallback;
 #[path = "review_gate.rs"]
-mod gate;
+pub(crate) mod gate;
 #[path = "review_no_verdict.rs"]
 mod no_verdict;
 #[path = "review_outcome.rs"]
 mod outcome;
 #[path = "review_part_report.rs"]
-mod part_report;
+pub(crate) mod part_report;
 use dispatch::{all_seats_passed, recover_initial_dispatch, spawn_one_seat};
 use outcome::print_seat;
 
@@ -118,12 +118,12 @@ pub(crate) fn spawner_command(repo_root: &Path) -> Command {
             for arg in parts {
                 cmd.arg(arg);
             }
-            return cmd;
+            return pg_worker_core::priority::agent(cmd);
         }
     }
     let mut cmd = review_python(repo_root);
     cmd.args(["-m", "plangraph.spawner.cli"]);
-    cmd
+    pg_worker_core::priority::agent(cmd)
 }
 
 pub(crate) fn resolve_state_dir(cli_state: Option<&Path>) -> Option<PathBuf> {

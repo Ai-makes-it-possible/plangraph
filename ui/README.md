@@ -1,0 +1,104 @@
+# Web interface
+
+The main page of plangraph: `plangraph live-page publish` builds it into the folder the web server
+serves (see `../deploy/README.md`). TypeScript, React 19, Vite, Tailwind 4 and shadcn/ui components.
+It is a static page with its data files beside `index.html`, served at whatever path the folder is
+served.
+
+## Build
+
+From a clean checkout (Node 22.18 or newer):
+
+```sh
+npm --prefix ui run from-clean
+```
+
+The result is `ui/dist/`. No package install script runs, and the built page asks no other server.
+
+## Data
+
+The page reads files that lie beside its `index.html`:
+
+| File | Content | Without it |
+| --- | --- | --- |
+| `plan.json` | the published plan | the page says that there is no plan data |
+| `groups.json` | groups of phases (short and long names), an optional plain `title` per phase, project names, order, hidden, finished and paused projects, phases shown as one box, items not sorted yet | every phase stands in "Not sorted yet" |
+| `agents.json` | agents per host; optional `host_id`, `last_contact_at` and `resources` (used, allowed and total cores, memory, disk; used and allowed places) | the older `agents_view` of the plan is shown, with its age |
+| `pull-requests.json` | open pull requests of one repository | the page says that there is no data |
+
+Each file is read and checked by one module in `src/data/`; no other code touches raw JSON. A file is
+absent only on 404 or when the start page comes back; a server fault, 20 s without an answer, a
+redirect or a wrong form make it "could not be read"; so does a table given as `null`, while a
+missing one is empty (`agents: null` of one host is said of that host alone). A broken entry is
+skipped and counted.
+
+## Saving under the owner's login
+
+The order of the projects and the answers come from the service below `/next/api`
+(`../docs/specs/PG-ANSWER-UI.md`); only `src/data/owner.ts` talks to it. The page reads the state at
+the start, every 60 seconds and when the window gets the focus. Until an order is saved the list
+shows the order of `groups.json`. With `can_write` the list has "Change order" and "Undo"; "Saved"
+stands there only for what the service has confirmed. Without the service, or without the right to
+write, the page shows one line that says why and no control, and keeps the last order it has read;
+in an open edit "Save" is off until saving is possible again. After a reply that was lost, only the
+service's own answer ends "Not confirmed yet". The browser keeps no order of its own.
+
+## Questions
+
+`#/questions` lists the items that wait for the owner (not done, not cancelled, no decision), the one
+that blocks the most first, those of hidden projects included; `#/questions/<key>` shows one. Once
+the saved answers have been read, the menu counts the questions that are ready and have none. A
+question is ready when it has 2 to 4 options with a consequence each, a default or a reason for none,
+`choices.blocks`, a reference, and says whether it was read from the running system (a reading older
+than 24 hours no longer counts). The others stand folded
+under "Not ready to answer" with what they lack, and can still be answered.
+
+An answer carries a digest of the question it was given to. When the question has changed in the
+keeper meanwhile, nothing is stored and the page shows the present one until `plan.json` has it.
+
+What the plan's `choices` cannot say stands at the end of the description, read only by
+`src/model/decisionParts.ts`. The block ends at the first blank line, and with a second heading
+none of its lines counts:
+
+```
+Decision parts:
+Ref: <item:KEY | decision:D-n | pr:n | pr:NAME#n | doc:PATH | doc:NAME:PATH>
+No default: <reason>
+Several answers: yes
+Live: no
+Live: read <RFC 3339 time> <source>
+```
+
+A doubled, unknown or broken line counts as missing. `choices.refs` and `choices.multiple` win when
+the file has them. A `pr:` or `doc:` reference becomes a link only when `plan.json` names the
+repository in `repositories` (`{"<name>": "<owner>/<repository>"}`; without a name in the reference,
+the name is the project's); otherwise it stays text.
+
+Each tab keeps only what is not confirmed yet: per login and item the chosen options, the text and,
+once "Save answer" was pressed, the whole request, which is sent again unchanged after a reload.
+While the service of a known owner does not answer, "Copy answer" takes it along.
+
+`src/data/viewer.ts` alone knows who is logged in. Everything read, typed, sent or retried belongs
+to the number of one viewer, and a change of login or right to write, or a 401 or 403, ends it.
+
+Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`, `#/questions`,
+`#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`. The
+groups stand in the order they were opened; an empty `phase=` is the box of the unsorted items.
+
+Links of the old page still work: `#sel=<item key>`, `?sel=<item key>` and its other `#` fields open
+the item, else the project they name, else the page of the old tab, and the address takes its new
+form without a history entry.
+
+## Tests
+
+```sh
+npm --prefix ui run typecheck
+npm --prefix ui test              # unit tests (Vitest)
+npm --prefix ui run build
+npm --prefix ui run test:browser  # browser tests (Playwright) against the build
+```
+
+`UI_BROWSER` names the Chromium executable for the browser tests; without it Playwright uses its
+own download (`npx playwright install chromium`). Where a display is set and the headless browser
+then paints no frames (seen under WSL), run them with `DISPLAY` and `WAYLAND_DISPLAY` unset. The tests serve `dist/` below a folder, use
+invented data and fail on any console error or request to another server.

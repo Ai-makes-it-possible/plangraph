@@ -176,3 +176,22 @@ pub fn migration_for(
         None => Err("the GO statement names no single pull request and full GO-HEAD".into()),
     }
 }
+
+/// Require a single exact-head migration authorization fetched from the protected decisions.
+#[cfg(unix)]
+pub(crate) fn migration_declaration(
+    cell: &str,
+    repo: &str,
+    pr: &str,
+    head: &str,
+    version: u32,
+) -> Result<(), String> {
+    let pr = pr
+        .parse::<u64>()
+        .map_err(|_| "invalid migration PR number")?;
+    let go = statement(cell.trim()).ok_or("migration decision has no single GO ruling")?;
+    if migration_for(go, repo, pr, head, &Aliases::default())? != Some(version) {
+        return Err(format!("protected GO requires MIGRATION {version}"));
+    }
+    Ok(())
+}

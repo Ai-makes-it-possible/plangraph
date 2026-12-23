@@ -12,6 +12,7 @@ og-memory = { path = "../og-memory" }
 pg-session-resume = { path = "../pg-session-resume" }
 pg-ctx = { path = "../pg-ctx" }
 pg-hook = { path = "../pg-hook" }
+pg-page-check = { path = "../pg-page-check" }
 pg-worker-core = { path = "../worker-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
@@ -20,6 +21,7 @@ toml = "0.8"
 regex = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 sha2 = "0.10"
+shlex = "1.3"
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 tempfile = "3"
 zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
@@ -32,6 +34,10 @@ gix = { version = "0.90", default-features = false, features = ["revision", "sha
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 postgres = "0.19"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1.53", features = ["rt", "net", "time", "macros", "sync"] }
 
 [[bin]]
 name = "plangraph"

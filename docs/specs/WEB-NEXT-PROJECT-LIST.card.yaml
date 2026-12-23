@@ -1,0 +1,38 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NEXT-PROJECT-LIST": {
+      "outcome": "The start page of `ui/` lists the projects with their counts, in an order the reader can change.",
+      "read_set": [
+        "ui/src/lib/route.ts",
+        "ui/src/data/plan.ts"
+      ],
+      "write_set": [
+        "changelog.d/WEB-NEXT-PROJECT-LIST.md",
+        "ui/src/App.tsx",
+        "ui/src/components/Progress.tsx",
+        "ui/src/data/groups.test.ts",
+        "ui/src/data/groups.ts",
+        "ui/src/data/useData.ts",
+        "ui/src/lib/useStored.ts",
+        "ui/src/model/counts.ts",
+        "ui/src/model/projects.test.ts",
+        "ui/src/model/projects.ts",
+        "ui/src/pages/ProjectList.tsx",
+        "ui/tests/projects.spec.ts"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/web/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 20000
+    }
+  }
+}

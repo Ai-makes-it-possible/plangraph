@@ -258,7 +258,7 @@ def deploy_landed_changes(git, repo, item, tagged, named):
 
 
 def _part_deploy_hosts(git, repo, landed, head, key):
-    from .evidence import deploy_host_names, deploy_targets
+    from .evidence import deploy_host_names
 
     def declarations(commit):
         values = [value for name, value in git.trailers(repo, commit).items() if name.lower() == "deploy"]
@@ -268,13 +268,7 @@ def _part_deploy_hosts(git, repo, landed, head, key):
     for sha in landed:
         for part, merge, paths in git.deploy_part_changes(repo, sha, head, key):
             parts[merge] = (part, paths)
-    per_unit = {}
-    for merge, (part, paths) in parts.items():
-        units = deploy_targets(paths)
-        if units:
-            hosts = declarations(merge) or declarations(part)
-            for unit in units:
-                per_unit.setdefault(unit, set()).update(hosts)
+    per_unit = json.loads(subprocess.run([str(Path(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", Path.home() / ".local/bin/plangraph")).absolute()), "keeper-policy", "deploy-part-hosts"], input=json.dumps([(paths, declarations(merge) or declarations(part)) for merge, (part, paths) in parts.items()]), encoding="utf-8", capture_output=True, check=True, timeout=timing.io_timeout(5), env={}).stdout) if parts else {}
     return per_unit
 
 

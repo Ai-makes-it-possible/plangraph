@@ -169,6 +169,42 @@ fn no_attempt_begins_after_the_deadline() {
     assert!(registry.lock().unwrap().epochs.is_empty());
 }
 
+/// An expired attempt cutoff leaves an in-flight batch intact.
+#[test]
+fn a_begun_batch_is_finished_after_the_deadline_passes_mid_batch() {
+    let items = vec![
+        item("AAA-1", 9, &["src/a.rs"]),
+        item("AAA-2", 8, &["src/b.rs"]),
+        item("BBB-1", 7, &["src/c.rs"]),
+    ];
+    let registry = Arc::default();
+    let mut host = Host::new(&registry, &items);
+    host.expire_after_first_claim = true;
+    let row = drive(&ready(items), &mut host, "coding", 3, false);
+    assert_eq!(row["stopped"], "tick_budget", "{row}");
+    assert_eq!(
+        registry.lock().unwrap().started,
+        [["plangraph:AAA-1", "plangraph:AAA-2"]]
+    );
+}
+
+/// A member blocked after claim cannot be sent to the spawner.
+#[test]
+fn live_admission_reselects_a_roster_parked_between_claim_and_launch() {
+    let items = vec![
+        item("AAA-1", 9, &["src/a.rs"]),
+        item("AAA-2", 8, &["src/b.rs"]),
+    ];
+    let registry = Arc::default();
+    let mut host = Host::new(&registry, &items);
+    host.park_after_claim = Some("plangraph:AAA-1".into());
+    let row = drive(&ready(items), &mut host, "coding", 3, false);
+    assert_eq!(row["parked"][0]["item_key"], "plangraph:AAA-1");
+    let registry = registry.lock().unwrap();
+    assert_eq!(registry.started, [vec!["plangraph:AAA-2"]]);
+    assert!(!registry.claimed.contains_key("plangraph:AAA-1"));
+}
+
 /// A release refusal leaves the original claim attached to its Keeper lease.
 #[test]
 fn a_failed_release_leaves_the_claim_to_its_lease_and_says_so() {

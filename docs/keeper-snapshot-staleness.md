@@ -51,6 +51,10 @@ a commit derives a fresh view. The signed file is published on the normal
 startup and writer schedule. A repeated file attempt repairs incomplete pairs
 from the prepared artifact.
 
+After the deployment migration, a changed deployment row also starts a new
+generation at the same head, so the next HTTP request serves it. The signed
+file follows on the next scheduled write.
+
 The automatic rebuild uses the `system` principal. Configured capture queues its read audits for
 the existing audit writer after it closes the reader.
 

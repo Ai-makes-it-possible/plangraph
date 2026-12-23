@@ -8,7 +8,10 @@ mod merge_scope;
 pub(crate) mod merged_pr_batch;
 mod refresh_observations;
 #[cfg(unix)]
-mod refresh_preview;
+pub(crate) mod refresh_preview;
+#[cfg(unix)]
+#[doc(hidden)]
+pub use refresh_preview::deployment::selected_snapshot;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -90,6 +93,13 @@ impl Deployment {
 /// Read internal Keeper facts on stdin and return the JSON policy result.
 pub fn run(args: &[String]) -> i32 {
     #[cfg(unix)]
+    if args.first().is_some_and(|action| action == "client") {
+        return refresh_preview::client(&args[1..]).unwrap_or_else(|error| {
+            eprintln!("keeper client: {error}");
+            1
+        });
+    }
+    #[cfg(unix)]
     if args
         .first()
         .is_some_and(|action| action == "serve-merge-refresh")
@@ -148,6 +158,8 @@ pub fn run(args: &[String]) -> i32 {
         }
         Some("batch-merged-prs") => serde_json::from_reader::<_, merged_pr_batch::Request>(input)
             .map(merged_pr_batch::Request::read),
+        Some("deploy-part-hosts") => serde_json::from_reader(input)
+            .map(|parts| json!(deploy_snapshot::part_host_scopes(parts))),
         Some("batch-deploy-snapshot") => {
             return match serde_json::from_reader::<_, deploy_snapshot::Request>(input) {
                 Ok(request) => match request.read() {
@@ -167,7 +179,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
             return 2;
         }
     };

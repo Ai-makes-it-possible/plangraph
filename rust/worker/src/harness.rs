@@ -11,7 +11,8 @@
 //! the path it was written to looks confined. Such links are resolved purely
 //! lexically, so a broken link is judged the same as a working one.
 
-use pg_worker_core::scope::{self, Jail, ScopeLimits, system_ro};
+use pg_worker_core::priority::Class;
+use pg_worker_core::scope::ScopeLimits;
 use pg_worker_core::stall::{Opts, Supervised, supervise_with_cancel};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -42,6 +43,10 @@ pub trait Harness: Send + Sync {
     }
     fn private_server(&self) -> bool {
         false
+    }
+    /// The priority its runs start in.
+    fn class(&self) -> Class {
+        Class::AGENT
     }
     /// Refuse a run whose arguments could be parsed as options by the CLI
     /// (option smuggling). The prompt is safe because it follows `--`; a
@@ -382,37 +387,9 @@ pub(crate) fn run_harness(
     supervise_with_cancel(cmd, opts, cancelled)
 }
 
-fn confined_command(
-    mut cmd: Command,
-    h: &dyn Harness,
-    run: &HarnessRun,
-    home: &Path,
-    jail: Option<&JailConfig>,
-) -> std::io::Result<Command> {
-    pg_worker_core::sandbox_env::confine_harness(&mut cmd, home);
-    if let Some(j) = jail {
-        cmd.env("TMPDIR", &j.tmp);
-        let mut ro = system_ro();
-        if let Some(binary) = h.binary() {
-            ro.extend(scope::binary_ro(binary)?);
-        }
-        cmd = scope::wrap(
-            cmd,
-            &j.limits,
-            &Jail {
-                bin: &j.bin,
-                rw: vec![
-                    run.workdir.to_path_buf(),
-                    home.to_path_buf(),
-                    j.tmp.clone(),
-                    PathBuf::from("/dev/null"),
-                ],
-                ro,
-            },
-        );
-    }
-    Ok(cmd)
-}
+#[path = "harness_launch.rs"]
+mod launch;
+use launch::confined_command;
 
 #[path = "harness_server.rs"]
 mod server;

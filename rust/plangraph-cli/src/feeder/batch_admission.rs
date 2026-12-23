@@ -51,18 +51,7 @@ fn check(
     card: &Value,
     related: impl FnOnce(&BTreeSet<String>) -> Result<bool, String>,
 ) -> Result<(), String> {
-    let keys: BTreeSet<_> = card["item_keys"]
-        .as_array()
-        .ok_or("batch card needs item_keys")?
-        .iter()
-        .map(|value| {
-            value
-                .as_str()
-                .filter(|key| valid_item_key(key))
-                .map(normalize_item_key)
-                .ok_or("batch item_keys must contain only qualified item keys")
-        })
-        .collect::<Result<_, _>>()?;
+    let keys = roster(card)?;
     let count = keys.len();
     let reason = card["batch_reason"].as_str().unwrap_or_default().trim();
     if (MIN_ITEMS..=MAX_ITEMS).contains(&count)
@@ -78,6 +67,40 @@ fn check(
     Err(format!(
         "batch_size: {count} items, {MIN_ITEMS} to {MAX_ITEMS} required"
     ))
+}
+
+/// Normalize the roster once at the admission boundary.
+fn roster(card: &Value) -> Result<BTreeSet<String>, String> {
+    card["item_keys"]
+        .as_array()
+        .ok_or("batch card needs item_keys")?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|key| valid_item_key(key))
+                .map(normalize_item_key)
+                .ok_or_else(|| "batch item_keys must contain only qualified item keys".into())
+        })
+        .collect()
+}
+
+/// Ensure every explicit roster member passes the current Keeper prerequisite gate.
+fn check_prerequisites(snapshot: &Value, keys: &BTreeSet<String>) -> Result<(), String> {
+    let prerequisites = selection::Prerequisites::read(snapshot)?;
+    for key in keys {
+        let row = prerequisites
+            .member(key)
+            .ok_or_else(|| format!("Keeper snapshot missing {key}"))?;
+        let parked = prerequisites.parked(row);
+        if !parked.is_empty() {
+            return Err(format!(
+                "parked roster member: {}",
+                serde_json::json!(parked)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Read authoritative roster members, then use feeder scope matching on eligible Keeper rows.
@@ -97,7 +120,7 @@ fn related_ready(
     {
         return Err("batch_size: no-related-ready-item requires one Keeper project".into());
     }
-    let ready = super::form::ready_for_project(keeper, project)?;
+    let mut ready = super::form::ready_for_project(keeper, project)?;
     let snapshot = keeper.call("snapshot?fmt=json", None)?;
     let rows = snapshot["items"]
         .as_array()
@@ -118,7 +141,7 @@ fn related_ready(
             scope(selection::decode_task(row)?)
         })
         .collect::<Result<Vec<_>, String>>()?;
-    selection::validate_ready(&ready)?;
+    selection::prepare_prerequisites(&mut ready, &snapshot, project)?;
     for row in ready["items"].as_array().expect("validated ready items") {
         selection::decode_task(row)?;
     }
@@ -152,6 +175,10 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
             related_ready(&Keeper { env }, repo, keys)
                 .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
         })?;
+        check_prerequisites(
+            &Keeper { env }.call("snapshot?fmt=json", None)?,
+            &roster(&card)?,
+        )?;
         if card["run_kind"] == "native-codex" {
             check_native_duplicate(env, repo, &card)?;
         }
@@ -172,6 +199,21 @@ mod tests {
     use serde_json::json;
 
     struct KeeperFixture(Value);
+
+    /// A fix roster still needs verified prerequisite inputs before placement.
+    #[test]
+    fn roster_classifier_requires_confirmed_owner_input() {
+        let card = json!({"item_keys":["demo:A"],"batch_reason":"fix-round:owner-input"});
+        assert!(check(&card, |_| unreachable!("fix rounds are size-exempt")).is_ok());
+        let keys = roster(&card).unwrap();
+        let mut snapshot = json!({"items":[{"key":"demo:A","state":"claimed",
+            "prerequisites_reviewed":true,"prerequisites":[
+                {"kind":"owner_data","input_id":"measurements","owner":"fixture","resolution":null}]}]});
+        let reason = check_prerequisites(&snapshot, &keys).unwrap_err();
+        assert!(reason.contains("measurements"), "{reason}");
+        snapshot["items"][0]["prerequisites"][0]["resolution"] = json!("confirmed");
+        assert!(check_prerequisites(&snapshot, &keys).is_ok());
+    }
 
     /// Aliases for the same item cannot fill an undersized batch.
     #[test]

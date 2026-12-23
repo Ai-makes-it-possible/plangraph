@@ -372,3 +372,4 @@ fn commit(path: &Path, subject: &str) {
 }
 
 include!("daemon_tests/messages_wait.rs");
+include!("daemon_tests/feeder_backoff.rs");

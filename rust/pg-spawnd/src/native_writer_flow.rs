@@ -187,6 +187,8 @@ pub(super) fn writer_attempt(
         // Older resume receipts can lack the admitted SHA.
         None => driver.head().map_err(|e| (6, e))?,
     };
+    let prompt = super::blocked::prompt(record, &base, prompt);
+    let prompt = prompt.as_ref();
     // A head whose gate could not run still needs to be checked on resume.
     let mut checked_head = match record["fast_checks"]["status"].as_str() {
         Some("busy" | "running" | "unavailable") => None,
@@ -248,6 +250,16 @@ pub(super) fn writer_attempt(
         record["final_head"] = json!(head);
         let committed = last_turn_head != head;
         last_turn_head.clone_from(&head);
+        if !committed {
+            if let Some(inputs) = super::blocked::reply(driver, record, &session, &base, &head)
+                .map_err(|error| (7, format!("verify blocked reply: {error}")))?
+            {
+                record["result"] = json!("BLOCKED");
+                record["terminal_outcome"] = json!("blocked_no_diff");
+                record["blocked_inputs"] = json!(inputs);
+                return Err((7, "blocked_no_diff".into()));
+            }
+        }
         if continue_batch(driver, record, &session, committed)? {
             continue;
         }

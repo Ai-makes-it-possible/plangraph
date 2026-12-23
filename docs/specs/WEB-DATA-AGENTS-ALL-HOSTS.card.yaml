@@ -1,0 +1,18 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-DATA-AGENTS-ALL-HOSTS": {
+      "outcome": "The published agent list names the running agents of all hosts, and one unreadable source does not hide the others.",
+      "read_set": ["src/plangraph/web/page_agents.js", "src/plangraph/render.py", "rust/pg-spawnd/src/session/restart/lifecycle.rs", "rust/worker-core/src/slots/liveness.rs"],
+      "write_set": ["rust/pg-spawnd/src/agent_view.rs", "rust/pg-spawnd/src/agent_view_liveness.rs", "rust/pg-spawnd/src/agent_view_projection.rs", "rust/pg-spawnd/src/agent_view_tests.rs", "rust/pg-spawnd/src/agent_view_projection_tests.rs", "rust/pg-spawnd/src/agent_view_guard_tests.rs", "rust/pg-spawnd/tests/agents_view_cli.rs", "rust/pg-spawnd/src/main.rs", "rust/pg-spawnd/src/session/mod.rs", "src/plangraph/web/agents_schema.json", "deploy/systemd/plangraph-agents-view.service", "deploy/systemd/README.md", "changelog.d/WEB-DATA-AGENTS-ALL-HOSTS.md"],
+      "exports": [],
+      "forbid_paths": [".github/", "tools/new_code_allowlist.txt", "tests/"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "bash -o pipefail -c 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd agent_view && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test agents_view_cli'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": ["public-contract", "live-step"],
+      "estimate_tokens": 40000
+    }
+  }
+}

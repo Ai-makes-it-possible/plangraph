@@ -24,7 +24,7 @@ struct Head {
     shadow_completed: bool,
 }
 
-fn findings(record: &Value) -> Vec<(String, String)> {
+pub(crate) fn findings(record: &Value) -> Vec<(String, String)> {
     let text = pg_worker_core::review_text::record_answer(record).unwrap_or_default();
     pg_worker_core::review_split::unquoted_lines(&text)
         .filter_map(|line| {

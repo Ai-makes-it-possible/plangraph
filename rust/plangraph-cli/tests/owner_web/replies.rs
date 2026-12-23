@@ -1,0 +1,70 @@
+//! `replies.json` holds one reply of each kind; the page's tests play them back.
+use super::support::{answer, uuid, Fault, Request, Web};
+use serde_json::{json, Map, Value};
+
+const TABLE: &str = include_str!("replies.json");
+
+/// The time of a save is the only part of these replies that differs between runs.
+fn timeless(value: &mut Value) {
+    if let Value::Object(fields) = value {
+        for (name, field) in fields {
+            if name == "at" && field.is_string() {
+                *field = json!("<at>");
+            }
+            timeless(field);
+        }
+    }
+}
+
+fn order(id: u64, order: &[&str], replaces: i64) -> Request {
+    let body = json!({"request_id": uuid(id), "order": order, "replaces": replaces});
+    Request::post("/next/api/order", &body)
+}
+
+fn undo(id: u64, replaces: i64) -> Request {
+    let body = json!({"request_id": uuid(id), "replaces": replaces});
+    Request::post("/next/api/undo", &body)
+}
+
+#[test]
+fn the_page_tests_play_back_what_the_service_sends() {
+    let web = Web::new();
+    let mut seen = Map::new();
+    let mut take = |name: &str, request: &Request| {
+        let (status, mut body) = web.send(request);
+        timeless(&mut body);
+        seen.insert(name.into(), json!({"status": status, "body": body}));
+    };
+    let state = Request::get("/next/api/state");
+    let visitor = |request: Request| request.with("Remote-User", "visitor");
+    take("state_empty", &state);
+    take("state_guest", &visitor(state.clone()));
+    take(
+        "not_allowed",
+        &visitor(answer(1, "demo:ASK", &["a"], "", 0)),
+    );
+    take(
+        "bad_request",
+        &order(1, &["demo"], 0).field("more", json!(1)),
+    );
+    take("nothing_to_undo", &undo(2, 0));
+    take("conflict_none", &answer(3, "demo:ASK", &["a"], "", 5));
+    take(
+        "changed",
+        &answer(4, "demo:ASK", &["a"], "", 0).field("shown", json!("0".repeat(64))),
+    );
+    take("refused_item", &answer(5, "demo:ASK", &["c"], "", 0));
+    web.keeper().fault = Some(Fault::Refuse);
+    take("keeper_refused", &answer(6, "demo:ASK", &["a"], "", 0));
+    take("saved_answer", &answer(7, "demo:ASK", &["a"], "", 0));
+    take("used", &answer(7, "demo:ASK", &["b"], "", 0));
+    take("conflict_answer", &answer(8, "demo:ASK", &["b"], "", 0));
+    take("saved_order", &order(9, &["tools", "demo"], 0));
+    take("conflict_order", &order(10, &["demo"], 0));
+    take("state_saved", &state);
+    take("undone", &undo(11, 2));
+    web.keeper().fault = Some(Fault::DropAfterStore);
+    take("unknown", &order(12, &["demo"], 3));
+    let table: Value = serde_json::from_str(TABLE).unwrap();
+    assert_eq!(Value::Object(seen), table);
+}

@@ -1,1 +1,1 @@
-- Serve authorized Keeper snapshots from one committed-head capture and reuse prepared signed file bytes and bounded filtered views.
+- Serve authorized Keeper snapshots from one committed-head capture and reuse prepared signed file bytes and bounded filtered views. A deployment row change invalidates them, and field filters can name the deployment fields.

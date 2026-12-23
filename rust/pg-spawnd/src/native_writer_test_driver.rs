@@ -21,6 +21,7 @@ struct Fake {
     review_head: Option<&'static str>,
     head_after_review: Option<&'static str>,
     dirty_after_review: bool,
+    blocked_root: Option<std::path::PathBuf>,
     /// Fast-check runs that fail before the first green one.
     fast_failures: usize,
     check_fix_lines: usize,
@@ -102,6 +103,14 @@ impl Driver for Fake {
         if !self.statuses.is_empty() {
             let path = self.last_saved["writer_status_path"].as_str().unwrap();
             std::fs::write(path, self.statuses.remove(0)).unwrap();
+            if self.blocked_root.is_some() {
+                std::fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()))
+                    .unwrap();
+            }
         }
         if self.calls.len() <= self.failures {
             return Err("codex killed: SIGKILL".into());
@@ -147,6 +156,15 @@ impl Driver for Fake {
     }
     fn tracked_changes(&mut self) -> Result<bool, String> {
         Ok(self.dirty_after_review && !self.reviews.is_empty())
+    }
+    fn clean_source(&mut self) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn blocked_artifact_root<'a>(
+        &'a self,
+        _record: &'a serde_json::Value,
+    ) -> Option<&'a std::path::Path> {
+        self.blocked_root.as_deref()
     }
     fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
         self.alpha_heads.push(head.into());

@@ -1,6 +1,7 @@
 //! Shape a cached snapshot with the existing S1 selection and timestamp primitives.
-use super::{cache::bytes, Object, Python, Result};
+use super::{super::deployment::put_counts, cache::bytes, Object, Python, Result};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 /// Select from the canonical graph without a Rust JSON conversion of legacy numbers or strings.
 pub(super) fn encode(py: &Python, body: &[u8], filters: &Value) -> Result<Vec<u8>> {
@@ -16,12 +17,15 @@ pub(super) fn encode(py: &Python, body: &[u8], filters: &Value) -> Result<Vec<u8
     let decisions = py.dict()?;
     let decisions_in = get(&graph, "decision_text")?;
     let mut count = 0;
+    let mut states = BTreeMap::new();
     for item in sequence(&get(&graph, "items")?)? {
         if selected
             .call(&[&item, &get(&item, "done_at")?, &settings], &[])?
             .truth()?
         {
             count += 1;
+            let state = py.decode(&get(&item, "effective_state")?)?;
+            *states.entry(state).or_default() += 1;
             for record in sequence(&get(&item, "evidence")?)? {
                 if py.decode(&get(&record, "kind")?)? != "decision" {
                     continue;
@@ -76,7 +80,15 @@ pub(super) fn encode(py: &Python, body: &[u8], filters: &Value) -> Result<Vec<u8
         }
     }
     echo["returned"] = json!(returned);
+    // The fresh reader counts the returned rows only, and appends the counts after the echo.
+    graph.method("__delitem__", &[&py.text("effective_counts")?])?;
     set(&graph, "filter", &py.json(&echo)?)?;
+    if graph
+        .method("__contains__", &[&py.text("items")?])?
+        .truth()?
+    {
+        put_counts(py, &graph, &states)?;
+    }
     py.decode(&json.method("dumps", &[&graph])?)
         .map(String::into_bytes)
 }
@@ -87,12 +99,21 @@ fn fields<'py>(py: &'py Python, item: &Object<'py>, filters: &Value) -> Result<O
         return Ok(item.owned());
     };
     let projected = py.dict()?;
-    set(&projected, "key", &get(item, "key")?)?;
-    for name in fields.iter().filter_map(Value::as_str) {
-        if item.method("__contains__", &[&py.text(name)?])?.truth()? {
-            set(&projected, name, &get(item, name)?)?;
-        } else if name == "merged_on_default" {
-            set(&projected, name, &py.json(&false)?)?;
+    let wanted: Vec<&str> = fields.iter().filter_map(Value::as_str).collect();
+    // Keep the item's own field order, which is the order the fresh reader returns.
+    let names = py.module("builtins")?.method("list", &[item])?;
+    for name in sequence(&names)? {
+        let name = py.decode(&name)?;
+        if name == "answer"
+            && wanted.contains(&"merged_on_default")
+            && !item
+                .method("__contains__", &[&py.text("merged_on_default")?])?
+                .truth()?
+        {
+            set(&projected, "merged_on_default", &py.json(&false)?)?;
+        }
+        if name == "key" || wanted.contains(&name.as_str()) {
+            set(&projected, &name, &get(item, &name)?)?;
         }
     }
     Ok(projected)

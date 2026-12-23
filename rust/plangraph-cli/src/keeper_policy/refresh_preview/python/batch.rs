@@ -409,3 +409,35 @@ where
         }
     }
 }
+
+/// Register a CPython callback that forwards optional keyword arguments.
+pub(super) const fn keywords(
+    name: &'static std::ffi::CStr,
+    call: unsafe extern "C" fn(Raw, Raw, Raw) -> Raw,
+) -> MethodDef {
+    MethodDef {
+        name: name.as_ptr(),
+        call: MethodCall { keywords: call },
+        flags: 0x0003,
+        doc: ptr::null(),
+    }
+}
+
+impl<'py> Object<'py> {
+    /// Forward arguments and preserve a Keeper refusal across native cleanup.
+    pub(super) fn forward_keywords_then(
+        &self,
+        args: &Self,
+        kwargs: Raw,
+        cleanup: impl FnOnce() -> Result<()>,
+    ) -> Result<Option<Self>> {
+        let py = self.python;
+        let value = unsafe { (py.0.call)(self.value, args.value, kwargs) };
+        if value.is_null() {
+            return py.preserve_error(cleanup);
+        }
+        let result = py.object(value, "Keeper callback result")?;
+        cleanup()?;
+        Ok(Some(result))
+    }
+}
