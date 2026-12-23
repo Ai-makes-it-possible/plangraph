@@ -1,0 +1,1 @@
+CI: the Python test shards (`pytest`, `pytest-postgres`) wait for the job that builds their shared helper instead of starting first, missing the artifact and building it themselves until the step limit. Affected runs, which skip the helper, run their shards as before. After a failed helper the shards are skipped and ci-gate is red.

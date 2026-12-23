@@ -3,6 +3,9 @@ use std::fs;
 
 #[path = "queue_jobs.rs"]
 pub(super) mod queue_jobs;
+#[path = "runner_reach.rs"]
+mod reach;
+use reach::check_jobs;
 
 const SUPPORT: &str = ".github/workflows/ci-queue-support.yml";
 const TESTS: &str = ".github/workflows/tests.yml";
@@ -190,7 +193,6 @@ fn check_workflow_runner_labels(repo: &Path) -> Result<(), String> {
             ));
         }
     }
-    let hosted = Regex::new(r"^(?:ubuntu|windows|macos)-(?:latest|[0-9.]+)$").unwrap();
     for path in workflows {
         let relative = path
             .strip_prefix(repo)
@@ -199,11 +201,7 @@ fn check_workflow_runner_labels(repo: &Path) -> Result<(), String> {
             .replace('\\', "/");
         let text = fs::read_to_string(&path).unwrap();
         let docs = Yaml::load_from_str(&text).unwrap_or_else(|e| panic!("{relative}: {e}"));
-        for (id, job) in jobs(&json_of(&docs[0])) {
-            if !allowed_runner(&relative, id, &job["runs-on"], &hosted) {
-                return Err(format!("invalid workflow runner at {relative}/{id}"));
-            }
-        }
+        check_jobs(&relative, &json_of(&docs[0]))?;
     }
     Ok(())
 }
@@ -216,7 +214,7 @@ fn allowed_runner(path: &str, job: &str, runner: &Value, hosted: &Regex) -> bool
     if let Some((want, _)) = queue_jobs::expected(job).filter(|_| path == TESTS) {
         return *runner == json!(want);
     }
-    let generic = ["self-hosted", "linux", "windows", "x64"];
+    let generic = ["linux", "windows", "x64"];
     if let Some(labels) = runner.as_array() {
         return labels
             .iter()
@@ -250,7 +248,7 @@ fn queue_runner_label_guard_rejects_planted_violations() {
     fs::create_dir_all(&nested).unwrap();
     let workflow = workflow_dir.join("fixture.yaml");
     let python = nested.join("test_fixture.py");
-    let controls = "jobs:\n  array:\n    runs-on:\n      - 'self-hosted'\n      - linux\n  scalar:\n    runs-on: self-hosted\n  embedded:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo \"['self-hosted', 'x64']\"\n";
+    let controls = "on: push\njobs:\n  array:\n    runs-on:\n      - 'windows'\n      - linux\n  scalar:\n    runs-on: x64\n  embedded:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo \"['self-hosted', 'x64']\"\n";
     let python_control = "RUNNERS = ['self-hosted',\t'linux', ]\n";
     fs::write(&workflow, controls).unwrap();
     fs::write(&python, python_control).unwrap();
@@ -263,7 +261,7 @@ fn queue_runner_label_guard_rejects_planted_violations() {
             "invalid workflow runner at .github/workflows/fixture.yaml/array",
         ),
         (
-            "runs-on: self-hosted",
+            "runs-on: x64",
             "runs-on: synthetic-private",
             "invalid workflow runner at .github/workflows/fixture.yaml/scalar",
         ),
@@ -273,6 +271,12 @@ fn queue_runner_label_guard_rejects_planted_violations() {
             "invalid embedded runner labels",
         ),
         ("'x64'", "'x64\"", "invalid embedded runner labels"),
+        ("- 'windows'", "- 'self-hosted'", "plain self-hosted label"),
+        (
+            "runs-on: x64",
+            "runs-on: self-hosted",
+            "plain self-hosted label",
+        ),
     ] {
         fs::write(&workflow, controls.replace(from, to)).unwrap();
         let error = check_workflow_runner_labels(repo.path()).unwrap_err();

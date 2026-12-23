@@ -640,8 +640,8 @@ jobs:
         include: ${{ fromJSON(needs.select.outputs.full == 'true' && '[{"shard":3}]' || '[]') }}
     env:
       PYTEST_SHARD: ${{ matrix.shard }}/${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 4 || 3 }}
-    needs: select
-    if: needs.select.outputs.pytest == 'true'
+    needs: [select, helper]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.helper.result == 'success' || needs.helper.result == 'skipped') && needs.select.outputs.pytest == 'true' }}
     runs-on: ${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 35
     steps:
@@ -1027,8 +1027,8 @@ jobs:
       matrix:
         shard: [0, 1, 2]
         include: ${{ fromJSON(needs.select.outputs.full == 'true' && '[{"shard":3}]' || '[]') }}
-    needs: [select, postgres-fixtures]
-    if: needs.select.outputs.pytest-postgres == 'true'
+    needs: [select, postgres-fixtures, helper]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.helper.result == 'success' || needs.helper.result == 'skipped') && needs.postgres-fixtures.result == 'success' && needs.select.outputs.pytest-postgres == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     services:

@@ -22,6 +22,12 @@ pub(super) const ITEM: &str = "plangraph:CI-MERGE-GROUP-WITHIN-25-MIN";
 const POOL_VARIABLE: &str = "CI_QUEUE_LINUX_POOL";
 const HOSTED: &str = "ubuntu-24.04";
 const TTL: i64 = 900;
+/// Per-runner labels approved by policy; the pool holds at most one runner for each.
+const APPROVED_LABELS: [&str; 3] = [
+    "plangraph-linux-dell",
+    "plangraph-linux-ws",
+    "plangraph-linux-tower",
+];
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -85,7 +91,7 @@ impl Pool {
         }
         let mut ids = BTreeSet::new();
         let mut jobs = BTreeSet::new();
-        if self.runners.len() > 2
+        if self.runners.len() > APPROVED_LABELS.len()
             || !self.runners.iter().all(|r| {
                 r.id > 0 && r.canary_job_id > 0 && ids.insert(r.id) && jobs.insert(r.canary_job_id)
             })
@@ -113,7 +119,7 @@ pub(super) fn repository_slug(raw: &str) -> bool {
 
 /// Only these policy-approved labels may be bound to enrollment slots.
 pub(super) fn per_runner_label(label: &str) -> bool {
-    matches!(label, "plangraph-linux-dell" | "plangraph-linux-ws")
+    APPROVED_LABELS.contains(&label)
 }
 
 /// Require an unambiguous scalar custom label from the dedicated pool namespace.
@@ -137,7 +143,7 @@ fn canary_labels(raw: &str) -> Result<BTreeMap<String, String>, String> {
         .map_err(|_| "CI_QUEUE_CANARY_LABELS must map slots to scalar labels")?;
     let distinct: BTreeSet<_> = labels.values().collect();
     if labels.is_empty()
-        || labels.len() > 2
+        || labels.len() > APPROVED_LABELS.len()
         || distinct.len() != labels.len()
         || !labels
             .iter()

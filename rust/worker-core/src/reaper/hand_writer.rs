@@ -6,6 +6,8 @@ use super::{
 use crate::{disk_hygiene::Report, main_target::checked_branch, reap_journal, sweep_facts};
 #[path = "hand_writer_git.rs"]
 mod git;
+#[path = "hand_writer_idle.rs"]
+mod idle;
 #[path = "hand_writer_proof.rs"]
 mod proof;
 use proof::CloneProof;
@@ -13,7 +15,7 @@ pub(super) use proof::StatusUnreadable;
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 /// Read the same site root list for maintenance and disk-pressure passes.
@@ -90,6 +92,7 @@ impl Cleanup<'_> {
             config: config.as_deref(),
             apply,
             allow_local_origins: false,
+            now: SystemTime::now(),
         }
         .inspect(roots, mode, report);
     }
@@ -101,6 +104,8 @@ pub(super) struct Pass<'a> {
     pub(super) config: Option<&'a Path>,
     pub(super) apply: bool,
     pub(super) allow_local_origins: bool,
+    /// The time the age limits are measured from.
+    pub(super) now: SystemTime,
 }
 
 impl Pass<'_> {
@@ -137,7 +142,8 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// Bind terminal PR evidence to this standalone checkout's branch, HEAD and origin.
+    /// Reclaim build output and, when asked, finished clones. The scheduled pass takes the output of
+    /// any idle clone; the cache-only pass takes Cargo targets of finished clones alone.
     fn reap_clone(
         &self,
         root: &Path,
@@ -154,9 +160,18 @@ impl Pass<'_> {
             return Err(io::Error::other("not a standalone clone"));
         }
         let proof = CloneProof::new(self, root, clone)?;
-        proof.finished()?;
-        for (relative, target) in checkout_target_paths(clone) {
-            if let Err(error) = proof.reap(&target, Some(relative), report) {
+        let idle = mode == Mode::ClonesAndTargets;
+        let outputs = if idle {
+            proof.hosted()?;
+            idle::build_outputs(self.cleanup, clone)?
+        } else {
+            proof.finished()?;
+            checkout_target_paths(clone)
+                .map(|(relative, path)| (relative.to_owned(), path))
+                .collect()
+        };
+        for (relative, target) in outputs {
+            if let Err(error) = proof.reap(&target, Some(&relative), idle, report) {
                 if error
                     .get_ref()
                     .is_some_and(|cause| cause.is::<StatusUnreadable>())
@@ -168,7 +183,8 @@ impl Pass<'_> {
             }
         }
         if mode == Mode::ClonesAndTargets {
-            proof.reap(clone, None, report)?;
+            proof.finished()?;
+            proof.reap(clone, None, false, report)?;
         }
         Ok(())
     }

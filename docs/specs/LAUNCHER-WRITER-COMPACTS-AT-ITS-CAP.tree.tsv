@@ -1,0 +1,26 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/session/settings.rs	write	yes	E1	S1: prepare, effective_window, guard override (changed)
+rust/pg-spawnd/src/session/mod.rs	write	yes	E1	S1: local launch (changed)
+rust/pg-spawnd/src/session/policy.rs	write	yes	E1	S1: admission carries the worker flag (changed)
+rust/pg-spawnd/src/session/placement.rs	write	yes	E1	S1: one worker-role test (changed)
+rust/pg-spawnd/src/session/request.rs	write	yes	E1	S1: policy hand-over (changed)
+rust/pg-spawnd/src/session/restart.rs	write	yes	E1	S1: prompt window check (changed)
+rust/pg-spawnd/src/session/arguments.rs	write	yes	E1	S1: usage text (changed)
+rust/pg-spawnd/tests/fleet_launch_parity.rs	write	yes	E1 X1 X2 X3 X4 X5	S1: module registration (changed)
+rust/pg-spawnd/tests/fleet_launch/compaction.rs	write	yes	E1 X1 X2 X3 X4 X5	S1: pg-spawnd session (new)
+rust/pg-spawnd/tests/fleet_launch/dry_run.rs	write	yes	E1	S1: worker expectation per launcher (changed)
+rust/pg-spawnd/tests/fixtures/fleet-launch/dry-run.json	write	yes	E1	S1: worker case (changed)
+docs/spawner-sessions.md	write	yes	E1	S1: writer compaction (changed)
+docs-map.d/f79ef1d89aea5b3e7b3fe6ed9a984cb21e60c7e66d235f53b103ecca688cfe06.map	write	yes	E1	S1: docs-map entry of pg-spawnd/tests/fleet_launch/compaction.rs (new)
+changelog.d/LAUNCHER-WRITER-COMPACTS-AT-ITS-CAP.md	write	yes	E1	S1: entry line (new)
+rust/pg-spawnd/src/session/settings.rs	read	yes	E1	read
+rust/pg-spawnd/src/session/mod.rs	read	yes	E1	read
+rust/pg-spawnd/src/session/policy.rs	read	yes	E1	read
+rust/pg-spawnd/src/session/placement.rs	read	yes	E1	read
+rust/pg-spawnd/src/session/request.rs	read	yes	E1	read
+rust/pg-spawnd/src/session/restart.rs	read	yes	E1	read
+tools/hooks/ctx_guard_session.py	read	yes	E1	read
+tools/hooks/context_compaction.py	read	yes	E1	read
+rust/pg-spawnd/src/session/remote.rs	read	yes	E1	read
+rust/pg-spawnd/tests/fleet_launch/dry_run.rs	read	yes	E1	read
+rust/pg-spawnd/tests/fixtures/fleet-launch/dry-run.json	read	yes	E1	read

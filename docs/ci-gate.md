@@ -53,6 +53,11 @@ The run summary of a pull request names every suite job that a merge run starts
 and this run left out, one line each:
 `runs only in the merge queue: <job>`.
 
+The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A selected
+one runs in a run that is not cancelled when `select` succeeded and the helper
+succeeded or was skipped; `pytest-postgres` also needs its PostgreSQL fixtures built. After a failed helper both are skipped and
+`ci-gate` is red, because a full run needs the helper and every selected suite.
+
 ### PR repository guards
 
 `plangraph ci repository-guards` runs from the repository root. It runs the CI
@@ -269,6 +274,8 @@ They enable the early checks if the list is missing or unreadable.
 ## Changelog and documentation policy
 
 The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate. A base that has moved past the branch point is judged the same way before that: the document map compares the base with its merge with the head, and a merge conflict fails the check. A file that the base renamed is judged under its new name, and a conflict for which Git names no file is reported as one.
+
+An edited `.rs` file owes no document when every added and removed line is blank, a declaration `mod x;` (with or without `pub`, `pub(crate)` or `pub(super)`) or a one-line `#[cfg(...)]` directly above such a declaration (D-7594). Each changed line must be top-level code: not inside a comment, string literal or bracket, and not under a `#[path]` attribute. A removed declaration counts only when the module's file is removed or renamed in the same change. Anything else, such as `#[path]`, `#[macro_use]`, an inline module, a doc comment, `use` or a file-mode change, is content. A new module file still needs its own mapping row.
 
 The [offline merge gate](offline-merge-gate.md) evaluates the release's CI floor
 and protected-path policy in process. Changes to `.docs-map` or `docs-map.d/`
