@@ -117,6 +117,9 @@ impl Checkout {
         };
         fs::create_dir(&checkout.repo).unwrap();
         checkout.run(&["init", "-b", "main"]);
+        // The installer reads the account's Git configuration; the repository's own wins.
+        let hooks = checkout.repo.join(".git/hooks");
+        checkout.run(&["config", "core.hooksPath", hooks.to_str().unwrap()]);
         checkout.run(&["commit", "--allow-empty", "-m", "one"]);
         checkout.install();
         for number in 1..commits {
@@ -186,7 +189,8 @@ impl Checkout {
             let end = start + hook[start..].find(" -I -S ").unwrap();
             real = hook[start..end].to_owned();
             hook.replace_range(start..end, fake.to_str().unwrap());
-            fs::write(self.hook(name), hook).unwrap();
+            // Published by rename: a hook written in place can be busy when Git runs it.
+            write_ready_executable(self.hook(name), hook);
         }
         write_ready_executable(&fake, body(&real));
         real
@@ -208,6 +212,17 @@ impl Checkout {
     }
 }
 
+/// The output of `command`, run under the bound of [`finish`].
+pub(crate) fn bounded(mut command: Command) -> Output {
+    let child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    finish(child, "")
+}
+
 /// The output of `child`, which must end and close its pipes within [`GIT_LIMIT`].
 pub(crate) fn finish(mut child: Child, input: &str) -> Output {
     child
@@ -224,16 +239,92 @@ pub(crate) fn finish(mut child: Child, input: &str) -> Output {
         .unwrap()
 }
 
-/// The released version 2 stub: version 3 without its admission block and with the old marker.
-pub(crate) fn version_two(current: &str) -> String {
-    let start = current.find("# Slots live beside").unwrap();
-    let last = "old=$previous ;;\nesac\n";
-    let end = current.find(last).unwrap() + last.len();
-    let mut stub = current.to_owned();
-    stub.replace_range(start..end, "");
-    stub.replacen("HEAD audit v3:", "HEAD audit v2:", 1)
+/// The version 2 stub as a release installed it, byte for byte. Frozen: a change of the
+/// installer's text must not change what an installed hook looks like.
+const RELEASED_V2: &str = r#"#!/bin/sh
+# plangraph HEAD audit v2: observations must never block Git.
+@GUARD@state=@STATE@
+
+# Git runs non-bare hooks in the worktree root, including linked worktrees.
+gitdir=${GIT_DIR:-.git}
+if [ -f "$gitdir" ]; then
+    IFS= read -r location < "$gitdir" || exit 0
+    gitdir=${location#gitdir: }
+fi
+headref=
+IFS= read -r headref < "$gitdir/HEAD" || exit 0
+case "$headref" in
+    'ref: refs/heads/'*) headref=${headref#ref: }; branch=${headref#refs/heads/} ;;
+    *) branch=detached ;;
+esac
+key=main
+[ ! -f "$gitdir/commondir" ] || key=wt-${gitdir##*/}
+marker="$state/last-$key"
+@SELECTION@command -v timeout >/dev/null 2>&1 || exit 0
+command -v setsid >/dev/null 2>&1 || exit 0
+# Capture ancestors before Git returns and they disappear from /proc.
+# Log writes may finish after Git returns.
+set --
+pid=$$
+count=0
+while [ "$pid" -gt 0 ] && [ "$count" -lt 128 ]; do
+    IFS= read -r stat 2>/dev/null < "/proc/$pid/stat" || break
+    set -- "$@" "$stat"
+    fields=${stat##*) }
+    parent=${fields#* }
+    parent=${parent%% *}
+    case "$parent" in ''|*[!0-9]*) break ;; esac
+    [ "$parent" != "$pid" ] || break
+    pid=$parent
+    count=$((count + 1))
+done
+setsid timeout -s KILL 1 @LAUNCH@ "$PWD" "$old" "$new" "$branch" "$gitdir" "$@" </dev/null >/dev/null 2>&1 &
+exit 0
+"#;
+const RELEASED_POST_CHECKOUT: [&str; 2] = [
+    r#"[ "${3-}" = 1 ] || exit 0
+"#,
+    r#"old=$1; new=$2
+if [ -f "$marker" ]; then
+    read -r before after previous_branch < "$marker" || true
+    [ "$after $previous_branch" != "$new $branch" ] || exit 0
+fi
+printf '%s %s %s\n' "$old" "$new" "$branch" > "$marker" || exit 0
+"#,
+];
+const RELEASED_REFERENCE_TRANSACTION: [&str; 2] = [
+    r#"[ "${1-}" = committed ] || exit 0
+"#,
+    r#"old= new=
+while read -r before after ref; do
+    case "$before$after" in *[!0-9a-f]*) continue ;; esac
+    case "${#before}:${#after}" in 40:40|64:64) ;; *) continue ;; esac
+    case "$ref" in
+        HEAD|"$headref") old=$before; new=$after ;;
+    esac
+done
+[ -n "$new" ] || exit 0
+printf '%s %s %s\n' "$old" "$new" "$branch" > "$marker" || exit 0
+"#,
+];
+
+/// The released stub of hook `name`, with the state directory and launch command of `installed`.
+pub(crate) fn released_v2(name: &str, installed: &str) -> String {
+    let between = |from: &str, to: &str| {
+        let start = installed.find(from).unwrap() + from.len();
+        installed[start..start + installed[start..].find(to).unwrap()].to_owned()
+    };
+    let [guard, selection] = if name == "post-checkout" {
+        RELEASED_POST_CHECKOUT
+    } else {
+        RELEASED_REFERENCE_TRANSACTION
+    };
+    RELEASED_V2
+        .replace("@GUARD@", guard)
+        .replace("@SELECTION@", selection)
+        .replace("@STATE@", &between("\nstate=", "\n"))
         .replace(
-            r#"marker="${0%/*}/head-audit-last-$key""#,
-            r#"marker="$state/last-$key""#,
+            "@LAUNCH@",
+            &between("setsid timeout -s KILL 1 ", " \"$PWD\""),
         )
 }

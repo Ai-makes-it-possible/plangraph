@@ -168,9 +168,10 @@ not say whether the holder of a slot ticket or a Cargo slot lease lives.
   holder lives; a free lock on a record that still says `locked` means it was killed.
 - A row that moved on to the started process leaves the file as it is. That process id is of the
   holder's namespace, so it is judged there and is unknown elsewhere.
-- A record from another process namespace without a held lock is `unknown`. Unknown is never
-  taken away from a bound slot or a slot with a process group. A queued unknown ticket is dropped
-  only after the ticket time limit (30 minutes), so that it cannot block the queue for ever.
+- A record from another process namespace that was released, or whose row moved on, is
+  `unknown`. Unknown is never taken away from a bound slot or a slot with a process group. A
+  queued unknown ticket is dropped only after the ticket time limit (30 minutes), so that it
+  cannot block the queue for ever.
 - A Cargo slot lease records its process namespace. For a lease of another namespace only the
   slot's file lock counts.
 

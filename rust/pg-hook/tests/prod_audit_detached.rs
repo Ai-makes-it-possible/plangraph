@@ -1,4 +1,7 @@
-//! The installed HEAD audit never holds a Git operation, whatever its processes do.
+#![cfg(unix)]
+//! The installed HEAD audit never holds a Git operation, whatever its processes do. The installer
+//! under test is `src/plangraph/fleet_sync/drift.py`, the runtime it installs is
+//! `src/plangraph/fleet_sync/head_audit.py`.
 #![cfg(target_os = "linux")]
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
@@ -10,10 +13,13 @@ use prod_audit_support::*;
 use serde_json::json;
 use std::{
     fs, io,
-    io::{Read, Seek},
+    io::{BufRead, Read, Seek},
     os::unix::process::CommandExt,
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -94,7 +100,10 @@ fn a_detached_runtime_still_has_an_external_deadline() {
     });
     let sha = checkout.run(&["rev-parse", "HEAD"]);
     let start = Instant::now();
-    checkout.run(&["checkout", "--detach", &sha]);
+    let mut git = checkout.command("git");
+    git.args(["checkout", "--detach", &sha]);
+    let out = bounded(git);
+    assert!(out.status.success(), "{out:?}");
     assert!(start.elapsed() < GIT_LIMIT);
     let pid = until("the runtime to start", || pids(&pidfile).first().copied());
     until("the external one-second deadline", || {
@@ -104,10 +113,10 @@ fn a_detached_runtime_still_has_an_external_deadline() {
 
 #[test]
 fn the_installer_upgrades_prior_foreground_stubs() {
-    for form in ["bounded", "unbounded", "detached"] {
+    for form in ["snapshots", "detached", "bounded", "unbounded"] {
         let checkout = Checkout::new(1);
         for name in HOOKS {
-            let stub = version_two(&fs::read_to_string(checkout.hook(name)).unwrap());
+            let stub = released_v2(name, &fs::read_to_string(checkout.hook(name)).unwrap());
             // Installed stubs from before the ancestor snapshots.
             let cut = stub.find("# Capture ancestors").unwrap();
             let launch = stub.find("setsid timeout ").unwrap();
@@ -121,6 +130,7 @@ fn the_installer_upgrades_prior_foreground_stubs() {
                 .replace("command -v timeout >/dev/null 2>&1 || exit 0\n", "")
                 .replacen("timeout -s KILL 1 ", "", 1);
             let old = match form {
+                "snapshots" => stub,
                 "detached" => prior,
                 "bounded" => foreground,
                 _ => unbounded,
@@ -197,12 +207,9 @@ fn the_count_of_runtimes_stalled_on_log_io_is_capped() {
     let move_head = |moves: usize| {
         for sha in shas.iter().cycle().take(moves) {
             let start = Instant::now();
-            let out = checkout
-                .command("git")
-                .args(["checkout", "--detach", sha])
-                .env("PATH", &path)
-                .output()
-                .unwrap();
+            let mut git = checkout.command("git");
+            git.args(["checkout", "--detach", sha]).env("PATH", &path);
+            let out = bounded(git);
             assert!(out.status.success(), "{out:?}");
             assert!(start.elapsed() < GIT_LIMIT);
         }
@@ -231,6 +238,29 @@ fn the_count_of_runtimes_stalled_on_log_io_is_capped() {
         slots,
         [0, 1, 2, 3].map(|slot| format!("head-audit-slot-{slot}"))
     );
+    // Once somebody reads the log, every stalled writer delivers its row.
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&log)
+        .unwrap();
+    let (sent, received) = mpsc::channel();
+    thread::spawn(move || {
+        for line in io::BufReader::new(reader).lines().take(4) {
+            let _ = sent.send(line.unwrap());
+        }
+    });
+    let mut moved: Vec<_> = (0..4)
+        .map(|_| {
+            let line = received.recv_timeout(GIT_LIMIT).expect("a row is missing");
+            let row: serde_json::Value = serde_json::from_str(&line).unwrap();
+            row["new_sha"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    moved.sort();
+    let mut expected = [&shas[..], &shas[..]].concat();
+    expected.sort();
+    assert_eq!(moved, expected);
 }
 
 #[test]

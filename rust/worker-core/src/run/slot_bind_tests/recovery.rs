@@ -416,3 +416,33 @@ fn the_row_follows_the_launched_process_without_a_ticket_write() {
     drop(reservation);
     assert!(table(d.path()).active.is_empty());
 }
+
+/// A withdrawal releases its ticket file before the table write that gives the claim back, so
+/// no other owner's ticket can be in that file by then.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_withdrawal_releases_the_ticket_before_it_gives_the_claim_back() {
+    let d = tempfile::tempdir().unwrap();
+    let bind = SlotBind::new(bind_cfg(d.path()));
+    bind.claim_run("run-w").unwrap();
+    bind.hold("run-w").unwrap();
+    bind.pending("run-w", None).unwrap();
+    let ticket_file = d.path().join("runs/run-w/holder.json");
+    thread::scope(|scope| {
+        // The table stays locked, so the withdrawal cannot give the claim back meanwhile.
+        slots::with_table(d.path(), Duration::from_secs(5), |_| {
+            scope.spawn(|| bind.withdraw("run-w"));
+            // Shorter than the wait of the withdrawal for the table.
+            let end = Instant::now() + Duration::from_secs(1);
+            while !std::fs::read_to_string(&ticket_file)
+                .unwrap()
+                .contains(r#""locked":false"#)
+            {
+                assert!(Instant::now() < end, "the ticket is still held");
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(d.path().join("runs/run-w/claim").exists());
+        })
+        .unwrap();
+    });
+}

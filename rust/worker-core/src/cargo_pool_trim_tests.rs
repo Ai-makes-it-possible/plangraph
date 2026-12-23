@@ -450,6 +450,9 @@ fn a_lease_of_another_process_id_namespace_lives_exactly_as_long_as_its_lock() {
         reap_stale_leases(std::slice::from_ref(&slot), Some(&state)).unwrap(),
         0
     );
+    // A check slot has no run record; the held lock alone keeps it.
+    std::fs::remove_file(state.join("runs/outside/record.json")).unwrap();
+    assert!(hygiene_slot_leased(&slot, &state, false).unwrap());
     drop(lock);
     assert!(!hygiene_slot_leased(&slot, &state, false).unwrap());
     assert_eq!(

@@ -91,6 +91,11 @@ mod linux {
         }
     }
 
+    /// Two namespaces that could not be read are not known to be the same one.
+    fn same_namespace(record: &Record) -> bool {
+        record.pid_ns.is_some() && record.pid_ns == pid_namespace()
+    }
+
     fn path(state_dir: &Path, run_id: &str) -> io::Result<PathBuf> {
         Ok(run_dir(state_dir, run_id)
             .map_err(io::Error::other)?
@@ -122,6 +127,8 @@ mod linux {
             &temp,
             serde_json::to_vec(&record).map_err(io::Error::other)?,
         )
+        // On disk before any row refers to it: an empty file after a power loss reads unknown.
+        .and_then(|()| File::open(&temp)?.sync_all())
         .and_then(|()| fs::rename(&temp, &path));
         if let Err(error) = published {
             let _ = fs::remove_file(&temp);
@@ -187,9 +194,7 @@ mod linux {
                     Err(_) => ProcessState::Unknown,
                 })
             }
-            Ok(Some((_, record))) => {
-                (record.pid_ns != pid_namespace()).then_some(ProcessState::Unknown)
-            }
+            Ok(Some((_, record))) => (!same_namespace(&record)).then_some(ProcessState::Unknown),
             Ok(None) => None,
             Err(_) => Some(ProcessState::Unknown),
         }
@@ -198,7 +203,7 @@ mod linux {
     /// Whether the row was written in another process id namespace than the caller's.
     pub(in super::super) fn foreign(state_dir: &Path, run_id: &str) -> bool {
         match lookup(state_dir, run_id) {
-            Ok(found) => found.is_some_and(|(_, record)| record.pid_ns != pid_namespace()),
+            Ok(found) => found.is_some_and(|(_, record)| !same_namespace(&record)),
             Err(_) => true,
         }
     }

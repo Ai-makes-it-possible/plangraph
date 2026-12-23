@@ -312,6 +312,34 @@ fn ticket_with_reused_waiter_dropped() {
     assert!(table.queued.is_empty());
 }
 
+/// A holder that nothing can be said about.
+struct Unseen;
+
+impl GroupLiveness for Unseen {
+    fn group_state(&self, _: &str) -> GroupState {
+        GroupState::Unknown
+    }
+
+    fn process_alive(&self, _: u32, _: u64) -> bool {
+        false
+    }
+}
+
+/// A queued ticket of an unknown holder stays until the ticket time limit; the boundary drops it.
+#[test]
+fn unknown_ticket_is_dropped_at_its_time_limit() {
+    let policy = ReclaimPolicy {
+        unknown_ticket_ttl_ms: 5_000,
+        ..ReclaimPolicy::default()
+    };
+    let due = ticket("run-due", 10, 1_100, NOW - 5_000);
+    let young = ticket("run-young", 20, 2_100, NOW - 4_999);
+    let mut table = table(Vec::new(), vec![due, young.clone()]);
+    let report = reclaim(&mut table, &Unseen, &FakeSeats::default(), NOW, &policy);
+    assert_eq!(report.tickets_dropped, 1);
+    assert_eq!(table.queued, vec![young]);
+}
+
 /// The injected `pending_ttl_ms` is the TTL that frees -- 5 s here, not the
 /// hardcoded 60 s default. The boundary itself frees.
 #[test]

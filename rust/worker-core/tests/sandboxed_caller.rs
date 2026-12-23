@@ -30,7 +30,15 @@ const UNSHARE: [&str; 6] = [
 const READY: &str = "@holding";
 const GONE_SCOPE: &str = "/no-such-cgroup/pg-run.scope";
 
-/// What `unshare` reports when the host forbids the namespace.
+/// How `unshare` starts a report of a namespace it could not set up.
+const SETUP: [&str; 5] = [
+    "unshare: unshare failed: ",
+    "unshare: write failed /proc/self/",
+    "unshare: cannot open /proc/self/",
+    "unshare: cannot change root filesystem propagation: ",
+    "unshare: mount /proc failed: ",
+];
+/// What such a report ends with when the host forbids the namespace.
 const REFUSALS: [&str; 3] = [
     "Operation not permitted",
     "Permission denied",
@@ -46,7 +54,7 @@ fn host_refusal(probe: std::io::Result<Output>) -> Option<String> {
     }
     let error = String::from_utf8_lossy(&out.stderr).trim().to_owned();
     let refused = out.status.code().is_some()
-        && error.starts_with("unshare: ")
+        && SETUP.iter().any(|setup| error.starts_with(setup))
         && REFUSALS.iter().any(|refusal| error.ends_with(refusal));
     assert!(
         refused,
@@ -75,7 +83,8 @@ fn only_a_refusal_of_the_host_skips_the_namespace_tests() {
     assert_eq!(host_refusal(refused).as_deref(), Some(refusal));
     for probe in [
         Command::new("/no-such-unshare").output(),
-        shell("kill -KILL 81648"),
+        shell("kill -KILL $$"),
+        shell("echo 'unshare: failed to execute true: Permission denied' >&2; exit 126"),
         shell("echo 'unshare: unrecognized option' >&2; exit 1"),
     ] {
         assert!(std::panic::catch_unwind(AssertUnwindSafe(|| host_refusal(probe))).is_err());

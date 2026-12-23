@@ -202,10 +202,11 @@ impl SlotBind {
     pub(super) fn withdraw(&self, run_id: &str) {
         let mut stale = self.stale.lock().unwrap();
         stale.insert(run_id.into());
+        // Released while the claim still keeps other owners off this id and its ticket file.
+        self.let_go(run_id);
         if let Err(error) = self.write_table(&mut stale, |_| ()) {
             eprintln!("slot ticket cleanup deferred for {run_id}: {error}");
         }
-        self.let_go(run_id);
     }
     fn write_table<R>(
         &self,
