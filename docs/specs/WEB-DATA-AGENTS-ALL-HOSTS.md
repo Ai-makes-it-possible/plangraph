@@ -18,7 +18,9 @@ The batch brief. Decisions taken by the writer:
 - `readable` is true when at least one source was listed or parsed in this collection. A host that does not answer is `readable: false` with its reason; its kept rows stay in `agents`. The present page therefore shows such a host as unknown, not as current.
 - An absent source directory is a failed source with reason `missing`; it no longer hides the host.
 - A record is judged by every identity it holds (cgroup, child, supervisor, external owner and child). One live identity proves life; death needs every probe to prove it; anything else is `unknown`.
-- A Claude job or a launcher session record is alive only when the daemon roster has a running worker for it (`row_is_live`). An unreadable roster gives `unknown`; a roster that is there but cannot be read or has not the form of one is also the failed source `claude-roster`.
+- A launcher session record with a session id is alive only when the daemon roster has a running worker for it (`row_is_live`).
+- A Claude job is listed by its process, not by its state word: a session that waits between two passes says `done` and lives on. With a running worker in the roster it is listed; `working` and `blocked` stay as they are, a job that says it is over (`done`, `stopped`) is `waiting`. Without a running worker it is not listed. With an unreadable or absent roster nothing proves a process: a job that does not say it is over is listed as `unknown`, one that does is not listed. A roster that is there but cannot be read or has not the form of one is also the failed source `claude-roster`.
+- The sources read here (job folders, session records, run records, lane files, the roster for liveness) name no interactive session that has neither a job nor a session record; `claude agents --json` would, and the collector does not call it.
 - This computer is listed under the name the registry `hosts.json` beside the hosts file gives it (`self`), else under its host name, and a hosts-file entry or earlier row that means it is not listed a second time.
 - A process that has exited and is not reaped (state `Z` in `/proc`) is dead.
 - A host configured with `state_dir` is read there with `pg-spawnd agents-view --state`.
@@ -54,7 +56,7 @@ E1. `rust/pg-spawnd/src/agent_view.rs::local` collects one host. E2. `rust/pg-sp
 
 ## Non-goals
 
-The new web interface; serving the files; interactive sessions that have no job or session record; any Python or page change.
+Serving the files; interactive sessions that have no job or session record; any Python change.
 
 ## Acceptance
 
@@ -85,3 +87,14 @@ Each host measures itself, so the numbers of another host are what that host's o
 - `stale` and `collected_at` belong to the agent rows. The age of `resources` is that of `last_contact_at`; old rows mark or drop nothing of them.
 - The inventory applies the place rule and the host-profile lookup in Rust, also offered as `native-writer-policy places` and `host-profile`. Writer admission still runs its own two bodies in `overflow.py`: `writer_places` and `native_writer_profile`. The two Python bodies are replaced by the calls in a small later change, when the new binary is on every host. A checkout moves a few minutes before its binary is built, and an older binary refuses both verbs. Until then `writer_places_parity` holds both sides to the same answers.
 - Tests: `agents_view_resources_cli` (limits below the machine, equality with admission, unknown numbers, silent and answering hosts, publication), `agents_view_disk_cli` (the admission drive, its variables, refused and missing drives), `agents_view_measure_cli` (time limits, surviving processes, arrival time, unknown places, untouched records, stale rows), `writer_places_parity` (the Python bodies and the verbs on the same inputs) and the `native_writer_policy` unit tests.
+
+## Complete numbers and rows
+
+What production showed after the first install, and what holds since:
+
+- Only a run record with status `running` or `waiting` and no `ended` can hold a writer place or be settled by admission (`native_writer_policy::may_hold_place`, the first half of `live_writer`). The count reads each record for these two words, parses only such records in full and reads several files at once, so its time hardly grows with the ended runs. `agents-view` and the `capacity` count of admission use this one read (`records::read_open_runs`, `records::list_open_runs`).
+- A section of the measurement that does not answer in its time, or whose programs were ended at their limit before it had a number, is the failed source `cores`, `memory`, `disk` or `places` of its host with the reason `timeout` (`unreadable` when the measurement could not be started). The numbers of the other sections stand. A number that only cannot be measured stays `null` and names no source.
+- The page "Now" says "not read" where it would say "not measured" for such a section, and still counts the runs as complete: only a failed source of the agent rows makes them "read" in part.
+- When ssh ends with 255, or does not start, within 3 seconds, the host is asked once more within what is left of its time limit, if that is at least a second. A computer that lets the connection time out (`ConnectTimeout=5`) is asked once, as before. The journal gets one line per host: the last failure, or the first one when the second try answered.
+- `agents-view --write` without `--json` prints one line: hosts read, rows and the failed sources by host. With `--json` it prints the inventory.
+- Tests: `records` unit test (the count over thousands of ended records), `agents_view_measure_cli` (cut-off sections), `agents_view_tests` (waiting sessions), `agents_view_route_cli` (the second try, the one line), `ui/src/model/now.test.ts`.
