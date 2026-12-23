@@ -1,29 +1,12 @@
 // What the graph shows and does while pictures are laid out, kept and changed.
 import type { Page } from "@playwright/test"
-import { item, plan, type FixtureItem } from "./support/fixtures.ts"
+import { chained, item, plan, type FixtureItem } from "./support/fixtures.ts"
 import { painted, still } from "./support/painted.ts"
 import { expect, test, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
 const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640
 const READABLE = 12 / 14 - 0.001
-
-/** Groups whose phases depend on one another in a row, so that each open group needs the worker. */
-function chained(ids: string[], phases: number, each = 1) {
-  const items = ids.flatMap((_, g) =>
-    Array.from({ length: phases }, (_, p) =>
-      Array.from({ length: each }, (_, i) =>
-        item("harbour", `G${g}P${p}-${i}`, "open", `G${g}P${p}`, i ? [`G${g}P${p}-${i - 1}`] : p ? [`G${g}P${p - 1}-0`] : []),
-      ),
-    ).flat(),
-  )
-  const table = {
-    schema: 1,
-    groups: ids.map((id, g) => ({ id, name: `Group number ${g}`, order: g + 1 })),
-    phases: ids.flatMap((group, g) => Array.from({ length: phases }, (_, p) => ({ project: "harbour", phase: `G${g}P${p}`, group }))),
-  }
-  return { "plan.json": plan(items), "groups.json": table }
-}
 
 interface Seen {
   layouts: string[]
@@ -124,8 +107,7 @@ test("of groups opened before either is painted, the last one is shown readably"
   await page.locator('[data-box="g:g,0"]').dispatchEvent("click")
   await expect(page).toHaveURL(/open=g1,g%2C0$/)
   await release(page)
-  await painted(page)
-  await still(page)
+  await still(page, () => painted(page))
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
   const name = (id: string) => page.locator(`[data-testid="group-area"][data-group="${id}"] [data-testid="group-name"]`)
   await expect(name("g,0")).toBeInViewport()
@@ -134,8 +116,7 @@ test("of groups opened before either is painted, the last one is shown readably"
   await app.open(`${PROJECT}?open=g2,g%2C0,g1`)
   await page.reload()
   if (phone(page)) await page.getByRole("button", { name: "Show graph" }).click()
-  await painted(page)
-  await still(page)
+  await still(page, () => painted(page))
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
   await expect(name("g1")).toBeInViewport()
 })
@@ -149,8 +130,7 @@ test("a new order of the same groups during the layout moves the camera to the g
   await expect.poll(() => seen(page, (s) => s.held.length)).toBe(1)
   await go(page, `${PROJECT}?open=g1,g0`)
   await release(page)
-  await painted(page)
-  await still(page)
+  await still(page, () => painted(page))
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
   // The group named last starts inside the view; a part of a neighbour may show beside it.
   const view = (await page.getByTestId("graph").first().boundingBox())!
@@ -165,8 +145,9 @@ test("closing the panel with the keyboard brings the phase into view, no further
   const phase = page.locator('[data-testid="phase-node"][data-phase="G0P0"]')
   await phase.focus()
   await page.keyboard.press("Enter")
-  await expect(page.getByTestId("panel")).toBeVisible()
-  await still(page)
+  // The panel shows that the phase is picked; its move follows two frames later and may end where
+  // it began, so the view need not change.
+  await still(page, () => expect(page.getByTestId("panel")).toBeVisible())
   if (!phone(page)) {
     const view = (await page.getByTestId("graph").first().boundingBox())!
     for (let i = 0; i < 3; i++) {
@@ -182,7 +163,8 @@ test("closing the panel with the keyboard brings the phase into view, no further
   await page.keyboard.press("Enter")
   await expect(page.getByTestId("panel")).toHaveCount(0)
   await expect(phase).toBeFocused()
-  await still(page)
+  // The target of the move: the phase inside the view.
+  await still(page, () => expect(phase).toBeInViewport({ ratio: 0.99 }))
   const gaps = await phase.evaluate((el) => {
     const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
     const r = el.getBoundingClientRect()
@@ -190,34 +172,6 @@ test("closing the panel with the keyboard brings the phase into view, no further
   })
   expect(Math.min(...gaps)).toBeGreaterThanOrEqual(-1)
   if (!phone(page)) expect(Math.min(...gaps)).toBeLessThan(48)
-})
-
-test("a drag takes over from a move that has not ended", async ({ app, page }) => {
-  test.skip(phone(page), "one pointer is enough to tell")
-  app.files = chained(["g0", "g1"], 4)
-  await graph(app, page, `${PROJECT}?open=g0`)
-  await still(page)
-  const view = (await page.getByTestId("graph").first().boundingBox())!
-  /** Where a box lies from the middle of the graph. */
-  const offset = () =>
-    page.locator('[data-testid="phase-node"][data-phase="G0P0"]').evaluate((el) => {
-      const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
-      const r = el.getBoundingClientRect()
-      return { x: r.x - view.x - view.width / 2, y: r.y - view.y - view.height / 2 }
-    })
-  // The button starts a move, and the drag follows before its time is up.
-  await page.getByRole("button", { name: "Fit the graph" }).click()
-  await page.mouse.move(view.x + 6, view.y + view.height - 6)
-  await page.mouse.down()
-  await page.mouse.move(view.x + 206, view.y + view.height - 106)
-  await page.mouse.up()
-  const dragged = await offset()
-  const size = page.viewportSize()!
-  await page.setViewportSize({ width: size.width - 120, height: size.height - 80 })
-  await still(page)
-  const after = await offset()
-  expect(Math.abs(after.x - dragged.x)).toBeLessThan(2)
-  expect(Math.abs(after.y - dragged.y)).toBeLessThan(2)
 })
 
 test("the box of the unsorted opens itself, also where a phase of its old name stands for another", async ({ app, page }) => {

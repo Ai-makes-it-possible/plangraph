@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test"
 import { asked, item, plan } from "./support/fixtures.ts"
-import { painted, still } from "./support/painted.ts"
+import { moving, painted, still } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, touchTargets, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
@@ -216,8 +216,7 @@ test("point 6: a phase box shows the title of its own item under the id", async 
 test("point 7: after each click the opened group is readable and others show", async ({ app, page }) => {
   await graph(app, page)
   const check = async (id: string) => {
-    await painted(page)
-    await still(page)
+    await still(page, () => painted(page))
     const seen = await page.evaluate((id) => {
       const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
       const zoom = new DOMMatrix(getComputedStyle(document.querySelector(".react-flow__viewport")!).transform).a
@@ -246,8 +245,9 @@ test("point 7: after each click the opened group is readable and others show", a
     await expect(page.locator(`[data-testid="group-area"][data-group="${id}"]`)).toBeVisible()
     await check(id)
   }
+  const fitted = await moving(page)
   await page.getByRole("button", { name: "Fit the graph" }).click()
-  await still(page)
+  await still(page, fitted)
   const outside = await page.evaluate(() => {
     const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
     return [...document.querySelectorAll(".react-flow__node")].filter((n) => {
@@ -262,14 +262,15 @@ test("point 7: opening a phase keeps the group's name and the phase in view", as
   test.skip(phone(page), "on the phone the phase is a page of its own")
   await graph(app, page)
   await group(page, "g0").click()
-  await painted(page)
+  await still(page, () => painted(page))
   // The phase furthest to the right of the opened group.
   const phases = page.getByTestId("phase-node")
   const lefts = await phases.evaluateAll((all) => all.map((p) => p.getBoundingClientRect().left))
+  const revealed = await moving(page)
   await phases.nth(lefts.indexOf(Math.max(...lefts))).click()
   await expect(page.getByTestId("panel")).toBeVisible()
   await painted(page)
-  await still(page)
+  await still(page, revealed)
   const hidden = await page.evaluate(() => {
     const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
     return [

@@ -14,12 +14,12 @@ export const painted = (page: Page) =>
     )
     .toBe(true)
 
-/**
- * The view of the graph has come to rest. A move starts within a few frames of what causes it
- * and changes the view on every frame until it ends, so a view that stays for ten frames is
- * done. Frames are counted, not milliseconds: a busy machine makes both slower alike.
- */
-export const still = (page: Page) =>
+/** Where the graph is looked at from, as the page writes it. */
+export const viewOf = (page: Page) =>
+  page.evaluate(() => document.querySelector<HTMLElement>('[data-testid="graph"] .react-flow__viewport')!.style.transform)
+
+/** Ten frames in a row with the same view. Frames are counted, not milliseconds. */
+const rest = (page: Page) =>
   page.evaluate(
     () =>
       new Promise<void>((done) => {
@@ -36,3 +36,19 @@ export const still = (page: Page) =>
         requestAnimationFrame(frame)
       }),
   )
+
+/**
+ * The view of the graph has come to rest after a step. A view at rest also is one that has not
+ * started to move yet, so `reached` first waits for the sign that the step has arrived in the page.
+ */
+export async function still(page: Page, reached: () => Promise<unknown>) {
+  await reached()
+  await rest(page)
+}
+
+/** Called before a step that moves the graph; gives the sign that the view has left its place. */
+export async function moving(page: Page) {
+  await rest(page)
+  const from = await viewOf(page)
+  return () => expect.poll(() => viewOf(page)).not.toBe(from)
+}

@@ -1,7 +1,7 @@
 // Browser tests of the review findings; the number or letter in a title is the finding's.
 import type { Page } from "@playwright/test"
 import { harbourGroups, harbourItems, item, plan, pullRow, pullsFile, stamp } from "./support/fixtures.ts"
-import { painted, still } from "./support/painted.ts"
+import { moving, painted, still } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
@@ -64,22 +64,25 @@ test("1: a panel that opens or closes and a window that changes keep centre and 
   await graph(app, page, `${PROJECT}?open=data`)
   await pan(page, 60, -40)
   const before = await looking(page)
+  const revealed = await moving(page)
   await page.locator('[data-testid="phase-node"][data-phase="CACHE"]').click()
   await expect(page.getByTestId("panel")).toBeVisible()
-  await still(page)
+  await still(page, revealed)
   // The click moves only as far as the phase needs; it never zooms.
   expect((await looking(page)).zoom).toBeCloseTo(before.zoom, 3)
   const open = await looking(page)
+  const widened = await moving(page)
   await page.getByRole("button", { name: "Close the phase" }).click()
   await expect(page.getByTestId("panel")).toHaveCount(0)
-  await still(page)
+  await still(page, widened)
   const closed = await looking(page)
   expect(closed.zoom).toBeCloseTo(open.zoom, 3)
   expect(Math.abs(closed.x - open.x)).toBeLessThan(2)
   expect(Math.abs(closed.y - open.y)).toBeLessThan(2)
   const size = page.viewportSize()!
+  const resized = await moving(page)
   await page.setViewportSize({ width: size.width - 120, height: size.height - 80 })
-  await still(page)
+  await still(page, resized)
   const smaller = await looking(page)
   expect(smaller.zoom).toBeCloseTo(closed.zoom, 3)
   expect(Math.abs(smaller.x - closed.x)).toBeLessThan(2)
@@ -93,14 +96,14 @@ test("2: a phase deep in a group keeps the group's name at the top edge", async 
   await graph(app, page)
   await page.locator('[data-testid="group-node"][data-group="g0"]').click()
   await expect(page.getByTestId("phase-node")).toHaveCount(36)
-  await painted(page)
-  await still(page)
+  await still(page, () => painted(page))
   // The reader moves down to the last row and takes a phase there.
   const last = page.locator('[data-testid="phase-node"][data-phase="G0P9"]')
   for (let i = 0; i < 8 && !(await within(page, '[data-phase="G0P9"]')); i++) await pan(page, 0, -200)
+  const revealed = await moving(page)
   await last.click()
   await expect(page.getByTestId("panel")).toBeVisible()
-  await still(page)
+  await still(page, revealed)
   expect(await within(page, '[data-phase="G0P9"]')).toBe(true)
   const named = page.getByTestId("pinned-name").filter({ hasText: "Group number 0" })
   await expect(named).toBeVisible()
@@ -109,25 +112,30 @@ test("2: a phase deep in a group keeps the group's name at the top edge", async 
   expect(box!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height - 1)
 })
 
+/** The box with the focus starts inside the graph. */
+const focusSeen = (page: Page) =>
+  page.evaluate(() => {
+    const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
+    const r = document.activeElement!.getBoundingClientRect()
+    return r.left >= view.left - 1 && r.top >= view.top - 1 && r.left < view.right - 40 && r.top < view.bottom - 30
+  })
+
 test("3: every box the arrow keys reach is on screen", async ({ app, page }) => {
   app.files = wide(2, 12)
   await graph(app, page, `${PROJECT}?open=g0`)
   const view = (await page.getByTestId("graph").first().boundingBox())!
   await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2)
   for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -200)
-  await still(page)
+  // A wheel turn is not waited for; together they reach the largest zoom.
+  await still(page, () => expect.poll(async () => (await looking(page)).zoom).toBeCloseTo(2, 3))
   await page.locator('[data-phase="G0P0"]').focus()
   const reached = new Set<string>()
   for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowUp"]) {
     await page.keyboard.press(key)
-    await still(page)
+    // Where the key asks for a move, its target is the box with the focus on screen.
+    await still(page, () => expect.poll(() => focusSeen(page)).toBe(true))
     reached.add(await page.evaluate(() => document.activeElement!.getAttribute("data-box")!))
-    const seen = await page.evaluate(() => {
-      const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
-      const r = document.activeElement!.getBoundingClientRect()
-      return r.left >= view.left - 1 && r.top >= view.top - 1 && r.left < view.right - 40 && r.top < view.bottom - 30
-    })
-    expect(seen).toBe(true)
+    expect(await focusSeen(page)).toBe(true)
   }
   expect(reached.size).toBeGreaterThan(2)
 })
