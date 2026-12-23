@@ -78,6 +78,16 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
             "[redacted]".to_owned()
         }
     };
+    // An item key is withheld whole when the word list or the redactor changes it or its
+    // project part, and when it already holds a mask: no part of such a key is kept.
+    let mask_item = |key: &str| {
+        let project = key.split_once(':').map_or(key, |parts| parts.0);
+        if mask(key) != key || mask(project) != project || holds_mask(key) {
+            "[redacted]".to_owned()
+        } else {
+            key.to_owned()
+        }
+    };
     for host in data["hosts"].as_array_mut().into_iter().flatten() {
         if patterns.is_none() {
             *host = unavailable("[redacted]", "scrub_words_unavailable");
@@ -87,13 +97,17 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
             host["host"] = json!(mask(name));
         }
         for row in host["agents"].as_array_mut().into_iter().flatten() {
-            for value in row
+            for (key, value) in row
                 .as_object_mut()
                 .into_iter()
-                .flat_map(|row| row.values_mut())
+                .flat_map(|row| row.iter_mut())
             {
                 if let Some(text) = value.as_str() {
-                    *value = json!(mask(text));
+                    *value = json!(if key == "item" {
+                        mask_item(text)
+                    } else {
+                        mask(text)
+                    });
                 }
             }
         }
@@ -201,12 +215,19 @@ pub(super) fn project(
             .filter(|s| s.is_finite() && *s <= now)
             .map(|s| now - s));
     }
-    row["project"] = json!(row["item"]
-        .as_str()
-        .and_then(|item| item.split_once(':'))
-        .map(|(project, _)| project));
+    // A masked item says nothing about its project: what the row already says of it stays.
+    let item = row["item"].as_str();
+    if !item.is_some_and(holds_mask) {
+        let project = item.and_then(|item| item.split_once(':'));
+        row["project"] = json!(project.map(|parts| parts.0.to_owned()));
+    }
     row
 }
+/// Whether a text already holds the mask of the word list or of the redactor.
+fn holds_mask(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("[redacted]")
+}
+/// The stored and published form of an inventory: known fields only, in their own shapes.
 pub(super) fn project_view(data: &Value) -> Value {
     let hosts: Vec<_> = data["hosts"]
         .as_array()
@@ -232,10 +253,47 @@ pub(super) fn project_view(data: &Value) -> Value {
             view["failed_sources"] = failed_sources(entry);
             view["collected_at"] = json!(collected);
             view["stale"] = json!(entry["stale"] == true);
+            view["last_contact_at"] =
+                json!(entry["last_contact_at"].as_str().filter(|s| valid_stamp(s)));
+            view["resources"] = entry["resources"].clone();
             view
         })
         .collect();
-    json!({"generated_at":data["generated_at"].as_str().filter(|s| valid_stamp(s)),"hosts":hosts})
+    let mut view = json!({"generated_at":data["generated_at"].as_str().filter(|s| valid_stamp(s)),
+        "hosts":hosts});
+    complete(&mut view);
+    view
+}
+/// The numbers of the schema's resources; a missing, negative or non-numeric one is null.
+pub(super) fn resources(found: &Value) -> Value {
+    let schema = schema();
+    let shape = schema["resource_fields"].as_object().into_iter().flatten();
+    Value::Object(
+        shape
+            .map(|(name, fields)| {
+                let numbers = fields
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|field| {
+                        let number = &found[name.as_str()][field];
+                        let known = number.as_f64().is_some_and(|n| n >= 0.0);
+                        (field.to_owned(), known.then(|| number.clone()).into())
+                    })
+                    .collect();
+                (name.clone(), Value::Object(numbers))
+            })
+            .collect(),
+    )
+}
+/// Give every entry the whole per-host form that the web interface reads.
+pub(super) fn complete(data: &mut Value) {
+    for entry in data["hosts"].as_array_mut().into_iter().flatten() {
+        entry["host_id"] = entry["host"].clone();
+        entry["last_contact_at"] = entry["last_contact_at"].clone();
+        entry["resources"] = resources(&entry["resources"]);
+    }
 }
 /// The failed source that names a broken host configuration.
 pub(super) const HOST_CONFIG: &str = "host-config";
