@@ -1,4 +1,5 @@
 use super::*;
+use crate::run::record_io::staged;
 use std::time::Instant;
 
 /// The numbers here are the spec's, not the module's constants.
@@ -249,6 +250,30 @@ fn the_hygiene_pass_stores_the_size_of_every_shared_cache() {
         "{skipped}"
     );
     assert!(!state.join("cargo-size").exists());
+
+    // A growth sample synced past the budget is a skipped sample of the pass.
+    let ended = std::cell::Cell::new(false);
+    let growth = state.join("disk-growth.json");
+    fs::remove_file(&growth).unwrap();
+    let skipped = pass(&|| {
+        ended.set(ended.get() || staged(&growth));
+        !ended.get()
+    });
+    let ungrown = "disk growth unavailable: disk measurement budget exhausted";
+    assert!(skipped.contains(ungrown) && !growth.exists(), "{skipped}");
+
+    // The last cache's size is synced past the budget: it is not published.
+    let ended = std::cell::Cell::new(false);
+    let last = record(&state, &slot);
+    let skipped = pass(&|| {
+        ended.set(ended.get() || last.exists() && staged(&last));
+        !ended.get()
+    });
+    let unstored = "slot-1: size not stored: disk measurement budget exhausted";
+    assert!(skipped.contains(unstored), "{skipped}");
+    assert!(!staged(&last));
+    assert!(stored_bytes(&state, &target) >= 4096);
+    assert_eq!(probe(&state, &slot), Reading::Unmeasured);
 
     pass(&|| {
         assert!(locked());

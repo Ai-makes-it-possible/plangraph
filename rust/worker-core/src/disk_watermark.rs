@@ -178,19 +178,15 @@ pub(crate) fn record_sampled<'a>(
             measured.insert(path.clone(), (device, bytes));
         }
     }
-    // A sample taken past the budget still reports a crossing, but nothing is stored after it.
-    let late = std::cell::Cell::new(false);
+    // The cheap capacity probe is independent of the optional directory scan.
     let capacity = |path: &Path| {
         let within_budget = room();
         let measurement = sample(path)?;
-        if !room() {
-            late.set(true);
-            if within_budget {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "capacity sample exceeded the disk measurement budget",
-                ));
-            }
+        if within_budget && !room() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "capacity sample exceeded the disk measurement budget",
+            ));
         }
         Ok(measurement)
     };
@@ -201,24 +197,29 @@ pub(crate) fn record_sampled<'a>(
             None
         }
     });
-    let storable = || !late.get() && room();
     let updated = serde_json::to_vec(&active)?;
+    let mut events = Vec::new();
     if stored
         .as_deref()
         .map_or(!active.is_empty(), |old| old != updated)
-        && storable()
     {
-        crate::run::record_io::atomic_write_private(&file, &updated)?;
+        let budget = || crate::cargo_size::in_time(room);
+        match crate::run::record_io::atomic_write_private_checked(&file, &updated, &budget) {
+            // The crossing is still reported; only its record is late.
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                events.push(format!("watermark record not stored: {error}"));
+            }
+            written => written?,
+        }
     }
-    let mut events = Vec::new();
     for device in crossed {
         events.push(format!(
             "disk watermark 85% device={device} {}",
             serde_json::to_string(&active[&device])?
         ));
     }
-    if complete && !measured.is_empty() && measured.len() == roots.len() && storable() {
-        match crate::disk_growth::record(&state.join("disk-growth.json"), now, measured) {
+    if complete && !measured.is_empty() && measured.len() == roots.len() {
+        match crate::disk_growth::record(&state.join("disk-growth.json"), now, measured, room) {
             Ok(mut growth) => events.append(&mut growth),
             Err(error) => events.push(format!("disk growth unavailable: {error}")),
         }
@@ -253,8 +254,13 @@ pub fn record_configured(
     let paths = roots.iter().map(PathBuf::as_path);
     match record_crossings(state, paths, &room, &report.kept) {
         Ok(events) => {
-            report.summary.alarm |= !events.is_empty();
             for event in events {
+                // A record refused past the budget is a skipped sample, not a disk alarm.
+                if event.ends_with(crate::cargo_size::OVERRUN) {
+                    report.summary.skipped.push(event);
+                    continue;
+                }
+                report.summary.alarm = true;
                 eprintln!("ALERT {event}");
                 report.summary.actions.push(event);
             }

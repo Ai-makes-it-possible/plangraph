@@ -182,7 +182,7 @@ pub(crate) fn reset(state: &Path, path: &Path) -> io::Result<()> {
 }
 
 /// Rewrite the record of `target` under the short lock that resets and measurements share.
-/// Without `room` neither the lock is taken nor the record written.
+/// Without `room` neither the lock is taken nor the record published.
 fn update(
     state: &Path,
     target: &Path,
@@ -204,9 +204,8 @@ fn update(
     };
     let mut row = load(state, target).unwrap_or_default();
     change(&mut row);
-    // No write starts after the deadline; a sync that ends just past it publishes a right size.
-    in_time(room)?;
-    crate::run::record_io::atomic_write_private(&file, &serde_json::to_vec(&row)?)
+    let bytes = serde_json::to_vec(&row)?;
+    crate::run::record_io::atomic_write_private_checked(&file, &bytes, &|| in_time(room))
 }
 
 /// `<state>/cargo-size/<digest of the canonical target path>.json`.
@@ -215,11 +214,14 @@ fn record(state: &Path, target: &Path) -> PathBuf {
     state.join("cargo-size").join(format!("{digest:x}.json"))
 }
 
+/// What an overrun of the measurement deadline says.
+pub(crate) const OVERRUN: &str = "disk measurement budget exhausted";
+
 /// The error of a measurement whose deadline has passed.
-fn in_time(room: &dyn Fn() -> bool) -> io::Result<()> {
+pub(crate) fn in_time(room: &dyn Fn() -> bool) -> io::Result<()> {
     room()
         .then_some(())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "disk measurement budget exhausted"))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, OVERRUN))
 }
 
 /// Visit `root` and everything under it while there is `room`; `visit` says whether to read a

@@ -1,4 +1,5 @@
 use super::*;
+use crate::run::record_io::staged;
 
 /// Incomplete refreshes leave the preceding directory sample and timestamp intact.
 #[test]
@@ -327,49 +328,62 @@ fn round_two_watermark_survives_optional_measurement_failures() {
     }
 }
 
-/// A pass over one hot root whose budget reads as `answer(None)` before the capacity probe and
-/// as `answer(Some(n))` for the n-th read after it: whether the watermark and the growth sample
-/// were stored, and the number of events.
-fn pass_around_probe(answer: impl Fn(Option<u32>) -> bool) -> (bool, bool, usize) {
+/// One pass over a hot root whose budget ends for good once `over` says so, given the state
+/// folder and whether the capacity probe ran: the files it left and the kinds of its events.
+fn pass_until(over: impl Fn(&Path, bool) -> bool) -> (Vec<String>, Vec<String>) {
     let fixture = tempfile::tempdir().unwrap();
     let state = fixture.path().join("state");
     let root = fixture.path().join("root");
     std::fs::create_dir(&root).unwrap();
-    let reads = std::cell::Cell::new(None::<u32>);
+    let probed = std::cell::Cell::new(false);
     let sample = |_: &Path| {
-        reads.set(Some(0));
+        probed.set(true);
         Ok((10, 100))
     };
+    let ended = std::cell::Cell::new(false);
     let room = || {
-        let read = reads.get();
-        reads.set(read.map(|read| read + 1));
-        answer(read)
+        ended.set(ended.get() || over(&state, probed.get()));
+        !ended.get()
     };
     let events = record_sampled(&state, [root.as_path()], 1, sample, &room, &[]).unwrap();
-    (
-        state.join("disk-watermarks.json").exists(),
-        state.join("disk-growth.json").exists(),
-        events.len(),
-    )
+    let mut files: Vec<String> = std::fs::read_dir(&state)
+        .unwrap()
+        .map(|row| row.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !name.ends_with(".plangraph-lock"))
+        .collect();
+    files.sort();
+    let kind = |event: &String| event.split(" device=").next().unwrap().to_owned();
+    (files, events.iter().map(kind).collect())
+}
+
+const CROSSED: &str = "disk watermark 85%";
+const UNSTORED: &str = "watermark record not stored: disk measurement budget exhausted";
+const UNGROWN: &str = "disk growth unavailable: disk measurement budget exhausted";
+
+#[test]
+fn a_watermark_synced_past_the_budget_is_not_published() {
+    let watermark = |state: &Path, _| staged(&state.join("disk-watermarks.json"));
+    let (files, events) = pass_until(watermark);
+    assert!(files.is_empty(), "{files:?}");
+    assert_eq!(events, [UNSTORED, CROSSED, UNGROWN]);
 }
 
 #[test]
-fn a_capacity_probe_that_ends_past_the_budget_stores_nothing() {
-    // Only the read after the probe is late.
-    let late = pass_around_probe(|read| read != Some(0));
-    assert_eq!(late, (false, false, 0));
+fn a_growth_sample_synced_past_the_budget_is_not_published() {
+    let growth = |state: &Path, _| staged(&state.join("disk-growth.json"));
+    let (files, events) = pass_until(growth);
+    assert_eq!(files, ["disk-watermarks.json"]);
+    assert_eq!(events, [CROSSED, UNGROWN]);
+}
+
+#[test]
+fn a_capacity_probe_past_the_budget_stores_nothing() {
+    // The budget ends during the probe: its sample is dropped.
+    let (files, events) = pass_until(|_, probed| probed);
+    assert!(files.is_empty(), "{files:?}");
+    assert_eq!(events, [UNGROWN]);
     // Late before the probe already: the crossing is still reported.
-    assert_eq!(pass_around_probe(|_| false), (false, false, 1));
-}
-
-#[test]
-fn a_budget_that_ends_before_the_watermark_write_stores_nothing() {
-    let late = pass_around_probe(|read| matches!(read, None | Some(0)));
-    assert_eq!(late, (false, false, 1));
-}
-
-#[test]
-fn a_budget_that_ends_before_the_growth_write_stores_only_the_watermark() {
-    let late = pass_around_probe(|read| matches!(read, None | Some(0 | 1)));
-    assert_eq!(late, (true, false, 1));
+    let (files, events) = pass_until(|_, _| true);
+    assert!(files.is_empty(), "{files:?}");
+    assert_eq!(events, [UNSTORED, CROSSED]);
 }

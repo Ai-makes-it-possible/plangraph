@@ -75,18 +75,39 @@ fn transient(error: &io::Error) -> bool {
 }
 
 pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    atomic_write_private_with_parent(path, bytes, true)
+    atomic_write_private_checked(path, bytes, &|| Ok(()))
+}
+
+/// [`atomic_write_private`] that asks `check` after the file sync, directly before the rename.
+/// On its error nothing is published and no temporary file stays.
+pub(crate) fn atomic_write_private_checked(
+    path: &Path,
+    bytes: &[u8],
+    check: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    atomic_write_private_with_parent(path, bytes, true, check)
+}
+
+/// Whether a write of `path` is between its temporary file and its rename.
+#[cfg(test)]
+pub(crate) fn staged(path: &Path) -> bool {
+    let prefix = format!(".{}-", path.file_name().unwrap().to_string_lossy());
+    fs::read_dir(path.parent().unwrap()).is_ok_and(|rows| {
+        rows.flatten()
+            .any(|row| row.file_name().to_string_lossy().starts_with(&prefix))
+    })
 }
 
 /// Write a private record atomically in a directory managed by the caller.
 pub fn atomic_write_private_in_existing_dir(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    atomic_write_private_with_parent(path, bytes, false)
+    atomic_write_private_with_parent(path, bytes, false, &|| Ok(()))
 }
 
 fn atomic_write_private_with_parent(
     path: &Path,
     bytes: &[u8],
     create_parent: bool,
+    check: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<()> {
     let parent = path
         .parent()
@@ -116,7 +137,7 @@ fn atomic_write_private_with_parent(
         drop(file);
         retry(
             24,
-            || fs::rename(&temp, path),
+            || check().and_then(|()| fs::rename(&temp, path)),
             transient,
             |attempt| std::thread::sleep(retry_delay(attempt)),
         )

@@ -22,10 +22,12 @@ struct Directory {
 }
 
 /// Persist the latest complete sample and return growth events measured over its predecessor.
+/// Without `room` after the sync the sample is not published.
 pub(crate) fn record(
     file: &Path,
     at: u64,
     entries: BTreeMap<PathBuf, (u64, u64)>,
+    room: &dyn Fn() -> bool,
 ) -> io::Result<Vec<String>> {
     let mut events = Vec::new();
     let previous: Option<Sample> = match fs::read(file) {
@@ -78,7 +80,10 @@ pub(crate) fn record(
             }
         }
     }
-    crate::run::record_io::atomic_write_private(file, &serde_json::to_vec(&sample)?)?;
+    let bytes = serde_json::to_vec(&sample)?;
+    crate::run::record_io::atomic_write_private_checked(file, &bytes, &|| {
+        crate::cargo_size::in_time(room)
+    })?;
     Ok(events)
 }
 
@@ -89,14 +94,22 @@ fn round2_disk_growth_recovers_unreadable_baseline() {
     let file = folder.path().join("growth.json");
     let measured = folder.path().join("measured");
     fs::write(&file, b"{\"old_schema\":true}").unwrap();
-    assert!(
-        record(&file, 1, BTreeMap::from([(measured.clone(), (1, 0))]))
-            .unwrap()
-            .iter()
-            .any(|event| event.contains("baseline"))
-    );
-    assert!(record(&file, 2, BTreeMap::from([(measured, (1, 1 << 30))]))
-        .unwrap()
-        .iter()
-        .any(|event| event.contains("added_bytes=")));
+    assert!(record(
+        &file,
+        1,
+        BTreeMap::from([(measured.clone(), (1, 0))]),
+        &|| true
+    )
+    .unwrap()
+    .iter()
+    .any(|event| event.contains("baseline")));
+    assert!(record(
+        &file,
+        2,
+        BTreeMap::from([(measured, (1, 1 << 30))]),
+        &|| true
+    )
+    .unwrap()
+    .iter()
+    .any(|event| event.contains("added_bytes=")));
 }
