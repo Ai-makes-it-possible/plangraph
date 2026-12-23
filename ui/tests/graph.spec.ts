@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test"
 import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
-import { painted } from "./support/painted.ts"
+import { painted, still } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, touchTargets, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
@@ -19,7 +19,7 @@ async function graph(app: App, page: Page, hash = PROJECT) {
 
 /** No two boxes overlap, except a phase inside its area; the opened level lies inside the view. */
 async function wellPlaced(page: Page, opened?: string) {
-  await page.waitForTimeout(300)
+  await still(page)
   const problems = await page.evaluate((opened) => {
     const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
     const boxes = [...document.querySelectorAll<HTMLElement>('[data-testid="graph"] .react-flow__node')].map((n) => ({

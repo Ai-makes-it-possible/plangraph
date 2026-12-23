@@ -1,7 +1,7 @@
 // What the graph shows and does while pictures are laid out, kept and changed.
 import type { Page } from "@playwright/test"
 import { item, plan, type FixtureItem } from "./support/fixtures.ts"
-import { painted } from "./support/painted.ts"
+import { painted, still } from "./support/painted.ts"
 import { expect, test, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
@@ -125,7 +125,7 @@ test("of groups opened before either is painted, the last one is shown readably"
   await expect(page).toHaveURL(/open=g1,g%2C0$/)
   await release(page)
   await painted(page)
-  await page.waitForTimeout(350)
+  await still(page)
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
   const name = (id: string) => page.locator(`[data-testid="group-area"][data-group="${id}"] [data-testid="group-name"]`)
   await expect(name("g,0")).toBeInViewport()
@@ -135,7 +135,7 @@ test("of groups opened before either is painted, the last one is shown readably"
   await page.reload()
   if (phone(page)) await page.getByRole("button", { name: "Show graph" }).click()
   await painted(page)
-  await page.waitForTimeout(350)
+  await still(page)
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
   await expect(name("g1")).toBeInViewport()
 })
@@ -150,7 +150,7 @@ test("a new order of the same groups during the layout moves the camera to the g
   await go(page, `${PROJECT}?open=g1,g0`)
   await release(page)
   await painted(page)
-  await page.waitForTimeout(350)
+  await still(page)
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
   // The group named last starts inside the view; a part of a neighbour may show beside it.
   const view = (await page.getByTestId("graph").first().boundingBox())!
@@ -166,7 +166,7 @@ test("closing the panel with the keyboard brings the phase into view, no further
   await phase.focus()
   await page.keyboard.press("Enter")
   await expect(page.getByTestId("panel")).toBeVisible()
-  await page.waitForTimeout(500)
+  await still(page)
   if (!phone(page)) {
     const view = (await page.getByTestId("graph").first().boundingBox())!
     for (let i = 0; i < 3; i++) {
@@ -182,7 +182,7 @@ test("closing the panel with the keyboard brings the phase into view, no further
   await page.keyboard.press("Enter")
   await expect(page.getByTestId("panel")).toHaveCount(0)
   await expect(phase).toBeFocused()
-  await page.waitForTimeout(500)
+  await still(page)
   const gaps = await phase.evaluate((el) => {
     const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
     const r = el.getBoundingClientRect()

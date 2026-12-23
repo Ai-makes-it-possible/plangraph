@@ -1,7 +1,7 @@
 // Browser tests of the review findings; the number or letter in a title is the finding's.
 import type { Page } from "@playwright/test"
 import { harbourGroups, harbourItems, item, plan, pullRow, pullsFile, stamp } from "./support/fixtures.ts"
-import { painted } from "./support/painted.ts"
+import { painted, still } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
@@ -66,19 +66,20 @@ test("1: a panel that opens or closes and a window that changes keep centre and 
   const before = await looking(page)
   await page.locator('[data-testid="phase-node"][data-phase="CACHE"]').click()
   await expect(page.getByTestId("panel")).toBeVisible()
-  await page.waitForTimeout(500)
+  await still(page)
   // The click moves only as far as the phase needs; it never zooms.
   expect((await looking(page)).zoom).toBeCloseTo(before.zoom, 3)
   const open = await looking(page)
   await page.getByRole("button", { name: "Close the phase" }).click()
-  await page.waitForTimeout(500)
+  await expect(page.getByTestId("panel")).toHaveCount(0)
+  await still(page)
   const closed = await looking(page)
   expect(closed.zoom).toBeCloseTo(open.zoom, 3)
   expect(Math.abs(closed.x - open.x)).toBeLessThan(2)
   expect(Math.abs(closed.y - open.y)).toBeLessThan(2)
   const size = page.viewportSize()!
   await page.setViewportSize({ width: size.width - 120, height: size.height - 80 })
-  await page.waitForTimeout(500)
+  await still(page)
   const smaller = await looking(page)
   expect(smaller.zoom).toBeCloseTo(closed.zoom, 3)
   expect(Math.abs(smaller.x - closed.x)).toBeLessThan(2)
@@ -93,13 +94,13 @@ test("2: a phase deep in a group keeps the group's name at the top edge", async 
   await page.locator('[data-testid="group-node"][data-group="g0"]').click()
   await expect(page.getByTestId("phase-node")).toHaveCount(36)
   await painted(page)
-  await page.waitForTimeout(350)
+  await still(page)
   // The reader moves down to the last row and takes a phase there.
   const last = page.locator('[data-testid="phase-node"][data-phase="G0P9"]')
   for (let i = 0; i < 8 && !(await within(page, '[data-phase="G0P9"]')); i++) await pan(page, 0, -200)
   await last.click()
   await expect(page.getByTestId("panel")).toBeVisible()
-  await page.waitForTimeout(500)
+  await still(page)
   expect(await within(page, '[data-phase="G0P9"]')).toBe(true)
   const named = page.getByTestId("pinned-name").filter({ hasText: "Group number 0" })
   await expect(named).toBeVisible()
@@ -114,12 +115,12 @@ test("3: every box the arrow keys reach is on screen", async ({ app, page }) => 
   const view = (await page.getByTestId("graph").first().boundingBox())!
   await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2)
   for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -200)
-  await page.waitForTimeout(300)
+  await still(page)
   await page.locator('[data-phase="G0P0"]').focus()
   const reached = new Set<string>()
   for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowUp"]) {
     await page.keyboard.press(key)
-    await page.waitForTimeout(300)
+    await still(page)
     reached.add(await page.evaluate(() => document.activeElement!.getAttribute("data-box")!))
     const seen = await page.evaluate(() => {
       const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
