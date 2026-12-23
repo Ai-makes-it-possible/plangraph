@@ -223,7 +223,7 @@ fn every_file_the_browser_tests_read_selects_the_browser_job() {
 
 /// Evaluate a job `if` of a run in progress: comparisons of select outputs and of job results,
 /// `!cancelled()`, `&&`, `||` and parentheses. `values` holds outputs by name and results as
-/// `<job>.result`; a result that is missing there is a success.
+/// `<job>.result`; an output that is missing there is empty, a missing result is refused.
 pub(super) fn holds(expression: &str, values: &BTreeMap<String, String>) -> bool {
     let comparison =
         Regex::new(r"needs\.(?:select\.outputs\.([a-z-]+)|([a-z-]+\.result)) (==|!=) '([a-z]*)'")
@@ -235,11 +235,12 @@ pub(super) fn holds(expression: &str, values: &BTreeMap<String, String>) -> bool
         .replace("!cancelled()", "1");
     let mut text = comparison
         .replace_all(&inner, |found: &regex::Captures| {
-            let (name, missing) = match found.get(1) {
-                Some(output) => (output.as_str(), ""),
-                None => (&found[2], "success"),
+            let value = match found.get(1) {
+                Some(output) => values.get(output.as_str()).map_or("", String::as_str),
+                None => &values
+                    .get(&found[2])
+                    .unwrap_or_else(|| panic!("no result {}: {expression}", &found[2]))[..],
             };
-            let value = values.get(name).map_or(missing, String::as_str);
             u8::from((value == &found[4]) == (&found[3] == "==")).to_string()
         })
         .replace(' ', "");
@@ -275,6 +276,13 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
     ];
     let merge = suites.map(|name| (name.to_owned(), "true".to_owned()));
     let merge = BTreeMap::from(merge);
+    // Every job of the workflow succeeded, so a condition decides by the outputs alone.
+    let with_results = |outputs: &BTreeMap<String, String>| {
+        let results = jobs(wf).keys();
+        let results = results.map(|id| (format!("{id}.result"), "success".to_owned()));
+        outputs.clone().into_iter().chain(results).collect()
+    };
+    let (merge, outputs) = (with_results(&merge), with_results(outputs));
     let suite = Regex::new(&format!(r"needs\.select\.outputs\.({}) ", suites.join("|"))).unwrap();
     jobs(wf)
         .values()
@@ -284,7 +292,7 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
             (suite.is_match(condition)
                 && !condition.contains("windows-required")
                 && holds(condition, &merge)
-                && !holds(condition, outputs))
+                && !holds(condition, &outputs))
             .then(|| {
                 let name = job["name"].as_str().unwrap().split("${{").next().unwrap();
                 let name = name.trim_end().trim_end_matches("(shard").trim_end();
@@ -292,6 +300,13 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
             })
         })
         .collect()
+}
+
+#[test]
+#[should_panic(expected = "no result helpers.result")]
+fn a_condition_over_a_job_that_does_not_exist_is_refused() {
+    let condition = "${{ !cancelled() && needs.helpers.result == 'success' }}";
+    holds(condition, &BTreeMap::new());
 }
 
 #[test]
