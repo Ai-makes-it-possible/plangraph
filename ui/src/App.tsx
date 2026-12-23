@@ -15,7 +15,7 @@ import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { projectOrder } from "@/model/order"
 import { describeQuestion, questionsOf, sections, type Question } from "@/model/questions"
-import { groupsOnly, OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
+import { ofProject, OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
 import { ALL_PAST, HistoryPage, type PastView } from "@/pages/HistoryPage"
 import { ProjectList } from "@/pages/ProjectList"
@@ -71,7 +71,7 @@ function follow(route: Route, items: Item[], groups: GroupsFile): Route {
   if (item.state === "cancelled") return route.phase === null ? route : { ...route, phase: null }
   const { group, phase } = placeOf(item, groups)
   if (phase === route.phase) return route
-  return { ...route, phase, open: [...new Set([...groupsOnly(route.open, groups), group])] }
+  return { ...route, phase, open: [...new Set([...route.open, group])] }
 }
 
 /** Why a file is not there, in one sentence; `name` is the file. */
@@ -94,7 +94,8 @@ export function App() {
     // An old phase name of an address opens the box that holds it now.
     const named = asked.phase === null ? asked : { ...asked, phase: resolvePhase(groups, asked.project, asked.phase) }
     const route = follow(named, plan?.items ?? NO_ITEMS, groups)
-    return { route, moved: route !== named }
+    const shown = plan && route.page === "project" ? ofProject(route, plan.items, groups) : route
+    return { route: shown, moved: route !== named }
   }, [hash, data.groups, groups, plan])
   // The address is corrected without a new history entry.
   useEffect(() => {

@@ -137,7 +137,7 @@ function Flow(props: CanvasProps) {
   const [hover, setHover] = useState<string | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
   const root = useRef<HTMLDivElement>(null)
-  const { ready, fit, show, showReturned, takeOver, ask, forget } = useView(props)
+  const { ready, fit, show, showReturned, takeOver, ask } = useView(props)
   useImperativeHandle(props.fitRef, () => fit, [fit])
   const placing = useRef(false)
   const present = useMemo(() => new Set(nodes.map((n) => n.id)), [nodes])
@@ -245,7 +245,6 @@ function Flow(props: CanvasProps) {
   const onKeyDown = (event: KeyboardEvent) => {
     // The last input wins: after any key a resting mouse waits until it moves again.
     setHover(null)
-    forget()
     const from = (event.target as HTMLElement).getAttribute("data-box")
     if (!isArrowKey(event.key) || from === null || !root.current) return
     const elements = [...root.current.querySelectorAll<HTMLElement>("[data-box]")]

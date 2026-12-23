@@ -1,5 +1,6 @@
 import { phaseKey, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
+import type { ProjectRoute } from "@/lib/route"
 import { count, isFinished, noCounts, type Counts } from "./counts"
 
 export const NO_PHASE = "no phase"
@@ -63,8 +64,15 @@ export function placeOf(item: Item, groups: GroupsFile): Place {
   return { phase: UNSORTED, group: OTHER }
 }
 
-/** Of an address's group ids those that name a group; what writes an address drops the others. */
-export const groupsOnly = (ids: string[], file: GroupsFile) => ids.filter((id) => id === OTHER || file.groups.some((g) => g.id === id))
+/**
+ * The address with only the groups that have phases in its project. Pages and links start from it,
+ * so that no address that is written names another one.
+ */
+export function ofProject(route: ProjectRoute, items: Item[], file: GroupsFile): ProjectRoute {
+  const has = new Set(items.filter((i) => i.project === route.project && i.state !== "cancelled").map((i) => placeOf(i, file).group))
+  const kept = (ids: string[]) => ids.filter((id) => has.has(id))
+  return { ...route, open: kept(route.open), ...(route.unfolded && { unfolded: kept(route.unfolded) }) }
+}
 
 /** What the page calls a phase; `own` is the title of the item of the phase's name. */
 export function phaseTitle(file: GroupsFile, project: string, phase: string, own: string | undefined) {

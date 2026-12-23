@@ -292,3 +292,18 @@ test("G4: an address that is written drops the groups that the project does not 
   await fold(page).click()
   await expect(page).toHaveURL(/harbour\?open=interface&done=interface$/)
 })
+
+test("G4: a group without a phase in this project is not written, by an item address or a jump", async ({ app, page }) => {
+  app.files["groups.json"] = {
+    ...groups,
+    groups: [...groups.groups, { id: "elsewhere", name: "Elsewhere", order: 9 }],
+    phases: [...groups.phases, { project: "field-notes", phase: "NOTES", group: "elsewhere" }],
+  }
+  await app.open(`${PROJECT}?open=elsewhere&item=SCREEN-1`)
+  await expect(page).toHaveURL(/harbour\?open=interface&phase=SCREENS&item=SCREEN-1$/)
+  await app.open(`${PROJECT}?open=elsewhere,data&done=elsewhere`)
+  await expect(page.getByTestId("project-counts")).toBeVisible()
+  await page.getByRole("combobox").fill("screen 2 task")
+  await page.getByRole("option").first().click()
+  await expect(page).toHaveURL(/harbour\?open=data,interface&phase=SCREENS&item=SCREEN-2$/)
+})

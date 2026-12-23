@@ -118,10 +118,14 @@ export function showOpened(view: View, head: Rect, opened: Rect[], size: Size): 
   const onScreenY = (y: number) => y * view.zoom + view.y
   const end = Math.max(...opened.map((r) => r.y + r.height))
   const row = boundsOf(opened)
-  const fits = row.width * view.zoom <= size.width - 2 * PADDING
+  const left = row.x * view.zoom + view.x
+  const wide = row.width * view.zoom
+  const spare = (size.width - wide) / 2
+  // A row wider than the view shows its start; one without room for both margins stands in the middle.
+  const sideways = spare < 0 ? PADDING - left : spare < PADDING ? spare - left : into(left, wide, PADDING, size.width - PADDING)
   return {
     ...view,
-    x: fits ? reveal(view, row, size).x : PADDING - row.x * view.zoom,
+    x: view.x + sideways,
     y: view.y - liftFor(onScreenY(head.y), onScreenY(end), PINNED + 8, size.height - PADDING),
   }
 }

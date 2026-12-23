@@ -8,7 +8,7 @@ import { indexItems, waitsFor } from "./details"
 import { jumpTo } from "./jump"
 import { layoutGraph } from "./layout"
 import { composeScene, linksOf, restLinks } from "./scene"
-import { buildTree, OTHER } from "./tree"
+import { buildTree, ofProject, OTHER } from "./tree"
 import { liftFor, showOpened } from "./view"
 
 const item = (id: string, state: string, track: string | null, deps: string[] = [], extra = {}) => ({
@@ -172,8 +172,9 @@ test("G4: a link or a search result keeps the finished phases that are open", ()
   expect(jumpTo(found("S8"), file, from)).toMatchObject({ item: "S8", unfolded: ["old"] })
   expect(jumpTo(found("S2"), file, { ...from, project: "beta" })).not.toHaveProperty("unfolded")
   expect(jumpTo(found("S2"), file, { page: "pulls" })).not.toHaveProperty("unfolded")
-  // Groups that are no more are not written again.
-  const stale = projectRoute("alpha", { open: ["gone", OTHER], unfolded: ["gone", "old"] })
+  // Groups without a phase in this project are not written again.
+  const stale = ofProject(projectRoute("alpha", { open: ["gone", "empty", OTHER], unfolded: ["empty", "old"] }), items, grouped(["old", "data", "empty"], { OLD: "old", STORE: "data" }))
+  expect(stale).toMatchObject({ open: [OTHER], unfolded: ["old"] })
   expect(jumpTo(found("S2"), file, stale)).toMatchObject({ open: [OTHER, "data"], unfolded: ["old"] })
 })
 
@@ -194,4 +195,11 @@ test("G4: the row of opened phases moves sideways into the view where it fits, e
   expect(showOpened(at, head, row(729, 3), size)).toEqual({ ...at, x: -45 })
   expect(showOpened(at, head, row(-100, 3), size)).toEqual({ ...at, x: 120 })
   expect(showOpened(at, head, row(400, 6), size)).toEqual({ ...at, x: -380 })
+})
+
+test("G4: a row with less than the margin to spare stands in the middle and is not cut off", () => {
+  const at = { x: 0, y: 0, zoom: 1 }
+  const head = { x: 40, y: 100, width: 800, height: 48 }
+  const row = [{ x: 400, y: 170, width: 1432.6, height: 132 }]
+  expect(showOpened(at, head, row, { width: 1440, height: 900 }).x).toBeCloseTo(3.7 - 400)
 })

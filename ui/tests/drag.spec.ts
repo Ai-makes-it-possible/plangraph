@@ -108,13 +108,40 @@ test("G4: the reader's click on the finished phases moves the view up to them", 
 })
 
 /** Drags the ground of the graph up and to the right. */
-async function nudge(page: Page) {
+async function nudge(page: Page, up = 40) {
   const view = (await page.getByTestId("graph").boundingBox())!
   await page.mouse.move(view.x + 6, view.y + view.height - 6)
   await page.mouse.down()
-  await page.mouse.move(view.x + 46, view.y + view.height - 46)
+  await page.mouse.move(view.x + 46, view.y + view.height - 6 - up)
   await page.mouse.up()
 }
+
+const card = (page: Page, phase: string) => page.locator(`[data-testid="phase-node"][data-phase="${phase}"]`)
+
+/**
+ * The open group, laid out for a window of another size than the present one, so that the next step
+ * in it waits for the worker, which is held. The cards above the fold lie partly above the view.
+ */
+async function held(app: App, page: Page) {
+  await openGroup(app, page)
+  const { width, height } = page.viewportSize()!
+  await page.setViewportSize({ width: width - 60, height })
+  await place(page)
+  const graph = (await page.getByTestId("graph").boundingBox())!
+  await nudge(page, (await card(page, "V").boundingBox())!.y - graph.y + 40)
+  await place(page)
+  await page.evaluate(() => (window as unknown as { hold(): void }).hold())
+}
+const release = (page: Page) => page.evaluate(() => (window as unknown as { release(): void }).release())
+const pending = (page: Page) => expect(page.getByTestId("graph")).toHaveAttribute("data-pending", "true")
+
+/** Whether the card of a phase lies wholly in the graph. */
+const inView = (page: Page, phase: string) =>
+  card(page, phase).evaluate((el) => {
+    const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
+    const r = el.getBoundingClientRect()
+    return r.left >= view.left - 1 && r.right <= view.right + 1 && r.top >= view.top - 1 && r.bottom <= view.bottom + 1
+  })
 
 const HANDS: [string, (page: Page) => Promise<unknown>][] = [
   ["a drag", nudge],
@@ -126,7 +153,14 @@ const HANDS: [string, (page: Page) => Promise<unknown>][] = [
       await page.mouse.wheel(0, 40)
     },
   ],
-  ["a key", (page) => page.keyboard.press("Shift")],
+  [
+    "a key that moves the focus to a card out of view",
+    async (page) => {
+      const left = await moving(page)
+      await page.keyboard.press("Shift+Tab")
+      await left()
+    },
+  ],
   [
     "Fit",
     async (page) => {
@@ -139,22 +173,60 @@ const HANDS: [string, (page: Page) => Promise<unknown>][] = [
 
 for (const [hand, act] of HANDS) {
   test(`G4: ${hand} while the opened phases are laid out keeps the view`, async ({ app, page }) => {
-    await openGroup(app, page)
-    // In a window of another size the open group is laid out anew, so this click waits for the worker.
-    const { width, height } = page.viewportSize()!
-    await page.setViewportSize({ width: width - 60, height })
-    await place(page)
-    // Away from where Fit leads, so that its move is one to see.
-    await nudge(page)
-    await place(page)
-    await page.evaluate(() => (window as unknown as { hold(): void }).hold())
+    await held(app, page)
     await fold(page).click()
-    await expect(page.getByTestId("graph")).toHaveAttribute("data-pending", "true")
+    await pending(page)
     await act(page)
-    const held = await place(page, async () => {})
-    await page.evaluate(() => (window as unknown as { release(): void }).release())
+    const left = await place(page, async () => {})
+    await release(page)
     await expect(fold(page)).toHaveAttribute("aria-expanded", "true")
-    expect(await place(page)).toEqual(held)
+    expect(await place(page)).toEqual(left)
+  })
+}
+
+test("G4: a key that moves nothing keeps the move to the opened phases", async ({ app, page }) => {
+  await held(app, page)
+  await fold(page).click()
+  await pending(page)
+  await page.keyboard.press("Shift")
+  const left = await place(page, async () => {})
+  await release(page)
+  await expect(fold(page)).toHaveAttribute("aria-expanded", "true")
+  expect((await place(page)).y).toBeLessThan(left.y - 50)
+})
+
+const CHOICES: [string, (page: Page) => Promise<unknown>][] = [
+  [
+    "the search",
+    async (page) => {
+      await page.getByRole("combobox").fill("f9 1 task")
+      await page.getByRole("option").first().click()
+    },
+  ],
+  ["an address", (page) => page.evaluate(() => void (location.hash = "#/project/harbour?open=g&phase=F9&item=F9-1"))],
+]
+
+for (const [way, choose] of CHOICES) {
+  test(`G4: an item of a finished phase chosen by ${way} comes into view once its card is laid out`, async ({ app, page }) => {
+    await held(app, page)
+    await choose(page)
+    await pending(page)
+    await expect(card(page, "F9")).toHaveCount(0)
+    await release(page)
+    await still(page, () => painted(page))
+    expect(await inView(page, "F9")).toBe(true)
+  })
+
+  test(`G4: a drag while the card chosen by ${way} is laid out keeps the view`, async ({ app, page }) => {
+    await held(app, page)
+    await choose(page)
+    await pending(page)
+    await place(page, async () => {})
+    await nudge(page)
+    const left = await place(page, async () => {})
+    await release(page)
+    await expect(fold(page)).toHaveAttribute("aria-expanded", "true")
+    expect(await place(page)).toEqual(left)
   })
 }
 
@@ -163,10 +235,10 @@ test("G4: an address and Back open the finished phases without moving the view",
   await page.evaluate(() => void (location.hash += "&done=g"))
   await expect(fold(page)).toHaveAttribute("aria-expanded", "true")
   expect(await place(page)).toEqual(before)
-  await page.goBack()
+  await fold(page).click()
   await expect(fold(page)).toHaveAttribute("aria-expanded", "false")
   const closed = await place(page)
-  await page.goForward()
+  await page.goBack()
   await expect(fold(page)).toHaveAttribute("aria-expanded", "true")
   expect(await place(page)).toEqual(closed)
 })
