@@ -16,7 +16,8 @@ pub(crate) use evidence::scrub;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: handoff-check <card> [--log | --check-card-json] | --version";
+const USAGE: &str =
+    "usage: handoff-check <card> [--log | --check-card-json | --children] | --version";
 
 /// Where the checker reads and writes, taken from the environment once.
 pub struct Places {
@@ -65,7 +66,7 @@ struct Checked {
 }
 
 fn check(places: &Places, path: &Path) -> Checked {
-    let text = match evidence::read_card(path, &places.home) {
+    let text = match evidence::read_card(path, places) {
         Ok(text) => text,
         Err(reason) => {
             return Checked {
@@ -89,6 +90,37 @@ fn check(places: &Places, path: &Path) -> Checked {
     }
 }
 
+/// The part of the check that the successor step repeats before it retires the predecessor:
+/// every live child of the card's role is listed and no in-session subagent runs.
+fn check_children(places: &Places, path: &Path) -> Vec<String> {
+    let text = match evidence::read_card(path, places) {
+        Ok(text) => text,
+        Err(reason) => return vec![reason],
+    };
+    let card = card::Card::parse(&text);
+    if card.header.is_none() {
+        return vec!["the card has no header, so its children cannot be checked".into()];
+    }
+    let hosts = hosts::Hosts::load(places);
+    children::reasons(&card, places, &hosts, &runs::Runs::load(&places.spawn))
+}
+
+/// The time in a card's header line, when it has the fixed form.
+pub(crate) fn card_stamp(text: &str) -> Option<chrono::NaiveDateTime> {
+    card::Card::parse(text).header?.stamp
+}
+
+/// Whether this computer's session list shows the session as running; false when it cannot
+/// be listed.
+pub(crate) fn session_running(places: &Places, name: &str, session_id: Option<&str>) -> bool {
+    let hosts = hosts::Hosts::load(places);
+    listing::local(places, &hosts).is_some_and(|listing| {
+        listing
+            .row(name, session_id)
+            .is_some_and(|row| listing.is_live(row))
+    })
+}
+
 /// The `== Children of <role>` lines of the successor's `resume-digest`.
 pub fn children_section(home: &Path, role: &str) -> Vec<String> {
     let places = Places::from_env(home);
@@ -107,6 +139,12 @@ pub fn children_section(home: &Path, role: &str) -> Vec<String> {
         count => count.to_string(),
     };
     let mut lines = vec![format!("== Children of {role}: {count}")];
+    if !known.unreadable.is_empty() {
+        lines.push(format!(
+            "  note: not all known, spawner records cannot be read: {}",
+            scrub(&known.unreadable.join(", "))
+        ));
+    }
     lines.extend(children.iter().map(|child| {
         format!(
             "  {} {} worktree {} status {} last: {}{}",
@@ -135,14 +173,15 @@ pub fn run(args: &[String]) -> i32 {
         args.iter().partition(|arg| arg.starts_with("--"));
     let log = flags.iter().any(|flag| *flag == "--log");
     let as_json = flags.iter().any(|flag| *flag == "--check-card-json");
+    let children = flags.iter().any(|flag| *flag == "--children");
     let known = flags
         .iter()
-        .all(|flag| *flag == "--log" || *flag == "--check-card-json");
+        .all(|flag| ["--log", "--check-card-json", "--children"].contains(&flag.as_str()));
     let [path] = paths.as_slice() else {
         eprintln!("{USAGE}");
         return 2;
     };
-    if !known || (log && as_json) {
+    if !known || (log && as_json) || (children && flags.len() > 1) {
         eprintln!("{USAGE}");
         return 2;
     }
@@ -156,6 +195,13 @@ pub fn run(args: &[String]) -> i32 {
     };
     let places = Places::from_env(&home);
     let path = Path::new(path.as_str());
+    if children {
+        let reasons = check_children(&places, path);
+        for reason in &reasons {
+            println!("{reason}");
+        }
+        return i32::from(!reasons.is_empty());
+    }
     let checked = check(&places, path);
     let mut exit = i32::from(!checked.reasons.is_empty());
     if as_json {

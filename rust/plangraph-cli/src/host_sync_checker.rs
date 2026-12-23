@@ -14,9 +14,9 @@ pub(crate) const CHECKER: &str = "handoff-check";
 /// The target of `path` when it is a link to the router checkout's checker.
 pub(crate) fn router_link(path: &Path) -> Option<PathBuf> {
     let target = fs::read_link(path).ok()?;
-    target
-        .ends_with(Path::new("router/bin").join(CHECKER))
-        .then_some(target)
+    (path.file_stem() == Some(CHECKER.as_ref())
+        && target.ends_with(Path::new("router/bin").join(CHECKER)))
+    .then_some(target)
 }
 
 /// The host-sync row of the checker once the release installed it in the bin directory;
@@ -30,8 +30,11 @@ pub(super) fn native(options: &Options, env: &Env) -> Option<Result<String, Stri
     {
         return None;
     }
+    // A link must name the file from anywhere, whatever form --bin-dir had.
+    let installed = std::path::absolute(&installed).unwrap_or(installed);
     let shown = installed.display();
-    let Some(found) = resolve_on_path(CHECKER, env.path.as_deref()) else {
+    let file = format!("{CHECKER}{}", std::env::consts::EXE_SUFFIX);
+    let Some(found) = resolve_on_path(&file, env.path.as_deref()) else {
         return Some(Err(format!(
             "installed at {shown} but its directory is not on PATH"
         )));
@@ -40,11 +43,13 @@ pub(super) fn native(options: &Options, env: &Env) -> Option<Result<String, Stri
         .ok()
         .zip(fs::canonicalize(&installed).ok())
         .is_some_and(|(a, b)| a == b);
-    Some(if same {
-        Ok(format!("OK {CHECKER}: {}", found.display()))
-    } else if router_link(&found).is_some() {
+    // The legacy link goes even while the file behind it still is the installed one: it
+    // breaks when its checkout goes.
+    Some(if router_link(&found).is_some() {
         atomic_symlink(&installed, &found, CHECKER)
             .map(|()| format!("LINKED {CHECKER}: {} -> {shown}", found.display()))
+    } else if same {
+        Ok(format!("OK {CHECKER}: {}", found.display()))
     } else {
         Err(format!(
             "{} comes on PATH before the installed checker {shown}; remove it",

@@ -84,6 +84,14 @@ fn restart_prompt_command_uses_the_same_bytes_and_leaves_output_on_failure() {
     );
     assert!(run(&["--original", "prompt.md"]).status.success());
     assert_eq!(written(), format!("{line}\n\nModel: the data model\n"));
+    // Prose that begins like the generated preamble is not one: it has no numbers.
+    let prose = "Model: ours\nEffort: all of it\nCaps: handoff by agreement, hard stop at close.\n";
+    write(
+        "prompt.md",
+        &format!("Restart from handoff /a.md.\n{prose}"),
+    );
+    assert!(run(&["--original", "prompt.md"]).status.success());
+    assert_eq!(written(), format!("{line}\n\n{prose}"));
 
     write("empty.md", "");
     for extra in [&[][..], &["--minimal"], &["--original", "empty.md"]] {

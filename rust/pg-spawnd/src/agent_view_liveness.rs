@@ -1,5 +1,8 @@
 //! Whether the process or unit behind an inventory record is alive now.
-use pg_worker_core::{run::record::is_terminal_status, session_live::record_life};
+use pg_worker_core::{
+    run::record::is_terminal_status,
+    session_live::{exited, record_life},
+};
 use serde_json::Value;
 use std::{fs, io, path::Path};
 
@@ -38,17 +41,6 @@ fn workers(path: &Path) -> io::Result<Value> {
         .filter(|workers| workers.is_object())
         .map(Value::take)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "expected a worker map"))
-}
-
-/// A process that has exited is over even while nobody has reaped it.
-fn exited(pid: u32) -> bool {
-    #[cfg(unix)]
-    return pg_spawnd::unix_process::pid_gone(pid, None);
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        false
-    }
 }
 
 impl Roster {

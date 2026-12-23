@@ -1,7 +1,10 @@
 //! The computers of the host registry, and one bounded read-only question to another one of
 //! them. A computer that does not answer leaves its evidence unknown, never dead.
 
-use super::{evidence, Places};
+use super::{
+    evidence::{self, Tail},
+    Places,
+};
 use pg_worker_core::{
     host_command,
     hosts::{HostEntry, HostRegistry},
@@ -10,17 +13,21 @@ use std::{
     cell::RefCell,
     collections::HashSet,
     io::{Seek, Write},
-    process::Stdio,
+    process::{Output, Stdio},
     time::{Duration, Instant},
 };
 
 /// The longest wait for one question to another computer.
 const ASK: Duration = Duration::from_secs(15);
+/// The longest one check waits for all its session lists and other computers. The context
+/// guard gives the whole check 60 seconds.
+const BUDGET: Duration = Duration::from_secs(40);
 
 pub(super) struct Hosts {
     registry: Option<HostRegistry>,
     hostname: String,
     silent: RefCell<HashSet<String>>,
+    deadline: Instant,
 }
 
 /// This computer's own name, lower case; empty when it cannot be read.
@@ -45,6 +52,7 @@ impl Hosts {
             registry: HostRegistry::load(&places.config.join("hosts.json")).ok(),
             hostname: hostname(),
             silent: RefCell::default(),
+            deadline: Instant::now() + BUDGET,
         }
     }
 
@@ -77,21 +85,32 @@ impl Hosts {
             .map(|host| host.id.clone())
     }
 
-    /// Run a shell script on another computer through standard input, so no hop has to quote
-    /// it. None when the computer is unknown, has no route or does not answer in time; it is
-    /// not asked again by this process.
-    pub fn ask(&self, name: &str, script: &str) -> Option<String> {
-        if self.silent.borrow().contains(name) {
-            return None;
-        }
-        let answer = self.send(name, script);
-        if answer.is_none() {
-            self.silent.borrow_mut().insert(name.to_owned());
-        }
-        answer
+    /// What is left of the time for all questions.
+    pub fn remaining(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
     }
 
-    fn send(&self, name: &str, script: &str) -> Option<String> {
+    /// Run a shell script on another computer through standard input, so no hop has to quote
+    /// it. None when the computer is unknown, has no route, does not answer in time or the
+    /// script fails there; a computer that cannot be reached is not asked again.
+    pub fn ask(&self, name: &str, script: &str) -> Option<String> {
+        if self.silent.borrow().contains(name) || self.remaining().is_zero() {
+            return None;
+        }
+        let output = self.send(name, script);
+        // ssh itself exits 255; any other status is the script's, and the next one may pass.
+        if output
+            .as_ref()
+            .is_none_or(|output| output.status.code() == Some(255))
+        {
+            self.silent.borrow_mut().insert(name.to_owned());
+        }
+        output
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn send(&self, name: &str, script: &str) -> Option<Output> {
         let host = self.registry.as_ref()?.resolve(name)?;
         let mut command = host_command::ssh(&host.ssh_route()?).ok()?;
         match &host.wsl_distro {
@@ -107,11 +126,8 @@ impl Hosts {
         input.write_all(script.as_bytes()).ok()?;
         input.rewind().ok()?;
         command.stdin(Stdio::from(input));
-        let output = host_command::capture_with_stdin(&mut command, Instant::now() + ASK).ok()?;
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        let wait = ASK.min(self.remaining());
+        host_command::capture_with_stdin(&mut command, Instant::now() + wait).ok()
     }
 }
 
@@ -120,7 +136,7 @@ pub(super) enum File {
     Missing,
     /// Secret-like, not a regular file or unreadable: it exists and is not judged.
     Unread,
-    Tail(Vec<String>),
+    Tail(Tail),
 }
 
 /// A path as one shell word; a leading `~/` stays the home of the computer that runs it.
@@ -143,12 +159,13 @@ for f in {}; do
   r=$(readlink -f -- "$f" 2>/dev/null) || r=
   s=ok
   case "${{r##*/}}" in ''|*.token|*.dsn|.credentials*) s=unread;; esac
-  case "$r" in "$HOME"/.config/plangraph/liveness/*) ;; "$HOME"/.config/plangraph/*) s=unread;; esac
+  for c in "$HOME/.config/plangraph" "${{XDG_CONFIG_HOME:-$HOME/.config}}/plangraph"; do
+    case "$r" in "$c"/liveness/*) ;; "$c"/*) s=unread;; esac
+  done
   [ -f "$f" ] && [ -r "$f" ] || s=unread
+  # One open file for the report: a log that rotates away in between is still the one read.
   if [ $s = ok ]; then
-    echo "F $n $(($(wc -c < "$f")))"
-    tail -c {} -- "$f" | sed "s/^/L $n /"
-    echo
+    {{ echo "F $n $(($(wc -c < "$f")))" && tail -c {} <&4 | sed "s/^/L $n /"; echo; }} 4< "$f" || echo "F $n unread"
   else echo "F $n unread"; fi
   n=$((n+1))
 done
@@ -170,16 +187,10 @@ pub(super) fn files(answer: &str, count: usize) -> Option<Vec<File>> {
                 size => {
                     let prefix = format!("L {n} ");
                     let cut = size.trim().parse::<u64>().ok()? > evidence::TAIL_BYTES;
-                    File::Tail(
-                        answer
-                            .lines()
-                            .filter_map(|line| line.strip_prefix(&prefix))
-                            .skip(usize::from(cut))
-                            .map(str::trim)
-                            .filter(|line| !line.is_empty())
-                            .map(str::to_owned)
-                            .collect(),
-                    )
+                    File::Tail(Tail::new(
+                        cut,
+                        answer.lines().filter_map(|line| line.strip_prefix(&prefix)),
+                    ))
                 }
             })
         })

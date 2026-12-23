@@ -10,13 +10,12 @@ use super::{
     runs::{self, Runs},
     Places,
 };
-use regex::Regex;
+use pg_worker_core::session_live::Life;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
-    sync::LazyLock,
 };
 
 /// The in-flight task kinds of a session that die with it.
@@ -124,10 +123,11 @@ fn last_line(path: &str, host: Option<&str>, places: &Places, hosts: &Hosts) -> 
     let Some(host) = host else {
         let path = evidence::expand(path, &places.home);
         let regular = fs::metadata(&path).is_ok_and(|found| found.is_file());
-        if !regular || evidence::secret_path(&path, &places.home) {
+        if !regular || evidence::secret_path(&path, places) {
             return "-".into();
         }
-        return evidence::shown_line(&evidence::read_tail(&path).unwrap_or_default());
+        return evidence::read_tail(&path)
+            .map_or_else(|_| "-".into(), |tail| evidence::shown_line(&tail));
     };
     let script = hosts::tail_script(&[path.to_owned()]);
     match hosts
@@ -135,7 +135,7 @@ fn last_line(path: &str, host: Option<&str>, places: &Places, hosts: &Hosts) -> 
         .and_then(|answer| hosts::files(&answer, 1))
         .and_then(|mut files| files.pop())
     {
-        Some(File::Tail(lines)) => evidence::shown_line(&lines),
+        Some(File::Tail(tail)) => evidence::shown_line(&tail),
         Some(_) => "-".into(),
         None => "- (host unreachable)".into(),
     }
@@ -158,7 +158,7 @@ pub(super) fn live(
             .map(str::to_owned);
         let listing = listings.entry(host.clone()).or_insert_with(|| match &host {
             Some(host) => listing::remote(host, hosts),
-            None => listing::local(places),
+            None => listing::local(places, hosts),
         });
         let row = listing
             .as_ref()
@@ -170,7 +170,12 @@ pub(super) fn live(
         if !unknown && !running {
             continue;
         }
-        let status = status_file_of(doc);
+        // The prompt file of a record is a path of the computer that launched: for a session
+        // elsewhere only a recorded status file names one there.
+        let status = match host {
+            None => status_file_of(doc),
+            Some(_) => doc["status_file"].as_str().map(str::to_owned),
+        };
         let worktree = doc["cwd"]
             .as_str()
             .or_else(|| row?["cwd"].as_str())
@@ -198,10 +203,12 @@ pub(super) fn live(
         if parent.map(role_of).as_deref() != Some(role) || same_session {
             continue;
         }
-        if !runs::is_live(row, hosts) {
+        let life = runs::state_of(row, hosts);
+        if life == Life::Dead {
             continue;
         }
         let status = row["status_file"].as_str();
+        let host = row["host"].as_str().filter(|host| !hosts.is_local(host));
         let worktree = row["worktree"]
             .as_str()
             .or_else(|| row["cwd"].as_str())
@@ -210,9 +217,9 @@ pub(super) fn live(
             is_run: true,
             name: row["run_id"].as_str().unwrap_or_default().to_owned(),
             worktree: evidence::scrub(worktree),
-            last: status.map_or_else(|| "-".into(), |path| last_line(path, None, places, hosts)),
+            last: status.map_or_else(|| "-".into(), |path| last_line(path, host, places, hosts)),
             status_file: evidence::scrub(status.unwrap_or("-")),
-            unknown: false,
+            unknown: life == Life::Unknown,
         });
     }
     Ok(out)
@@ -257,33 +264,46 @@ fn job_ids(places: &Places, session: &str) -> Vec<String> {
     ids
 }
 
-/// The kinds of the in-session subagents that the session's job state lists in flight.
-fn subagents(places: &Places, session: &str) -> Vec<String> {
+/// The kinds of the in-session subagents that the session's job state lists in flight; Err
+/// when a job state is there and does not tell.
+fn subagents(places: &Places, session: &str) -> Result<Vec<String>, String> {
     for id in job_ids(places, session) {
-        let path = places.claude.join("jobs").join(id).join("state.json");
-        let Some(state) = read_json(&path) else {
-            continue;
+        let path = places.claude.join("jobs").join(&id).join("state.json");
+        let unknown = |why: &str| format!("the job state of {id} {why}");
+        let state = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .filter(Value::is_object)
+                .ok_or_else(|| unknown("is not a JSON object"))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(unknown(&format!("cannot be read: {error}"))),
         };
         let flight = &state["inFlight"];
-        if flight["tasks"].as_u64() == Some(0) {
+        if flight.is_null() || flight["tasks"].as_u64() == Some(0) {
             continue;
         }
         let kinds: Vec<String> = flight["kinds"]
             .as_array()
-            .into_iter()
-            .flatten()
+            .ok_or_else(|| unknown("counts tasks in flight without their kinds"))?
+            .iter()
             .filter_map(Value::as_str)
             .filter(|kind| SUBAGENT_KINDS.contains(kind))
             .map(str::to_owned)
             .collect();
         if !kinds.is_empty() {
-            return kinds;
+            return Ok(kinds);
         }
     }
-    Vec::new()
+    Ok(Vec::new())
 }
 
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.-]+").expect("static pattern"));
+/// The words of a line that can be an id: a word with a path separator names a file.
+fn words(line: &str) -> impl Iterator<Item = &str> {
+    line.split(|c: char| c.is_whitespace() || ",;:=|()[]<>\"'`".contains(c))
+        .filter(|word| !word.contains(['/', '\\']))
+        .map(|word| word.trim_matches('.'))
+        .filter(|word| !word.is_empty())
+}
 
 /// Whether the words of `## In flight` name this child: a session by its full name, a run by
 /// its id or by a prefix of at least 8 characters that no other live child run shares.
@@ -314,10 +334,15 @@ pub(super) fn reasons(card: &Card, places: &Places, hosts: &Hosts, known: &Runs)
     let flight: Vec<&str> = card
         .section("In flight")
         .iter()
-        .flat_map(|(_, line)| TOKEN.find_iter(line))
-        .map(|word| word.as_str().trim_matches('.'))
+        .flat_map(|(_, line)| words(line))
         .collect();
     let mut out = Vec::new();
+    if !known.unreadable.is_empty() {
+        out.push(format!(
+            "spawner records cannot be read, so the live child runs are unknown: repair {}",
+            evidence::scrub(&known.unreadable.join(", "))
+        ));
+    }
     match live(places, hosts, known, &role) {
         Ok(children) => {
             let run_ids: Vec<&str> = children
@@ -333,7 +358,7 @@ pub(super) fn reasons(card: &Card, places: &Places, hosts: &Hosts, known: &Runs)
                     child.worktree,
                     child.status_file,
                     child.last,
-                    if child.unknown { "; liveness unknown: its sessions could not be listed" } else { "" },
+                    if child.unknown { "; liveness unknown: it could not be observed" } else { "" },
                 ));
             }
         }
@@ -341,12 +366,15 @@ pub(super) fn reasons(card: &Card, places: &Places, hosts: &Hosts, known: &Runs)
             "cannot read the launch records, so the live children are unknown: {error}"
         )),
     }
-    let kinds = subagents(places, &header.session);
-    if !kinds.is_empty() {
-        out.push(format!(
+    match subagents(places, &header.session) {
+        Ok(kinds) if kinds.is_empty() => {}
+        Ok(kinds) => out.push(format!(
             "in-session subagent running ({}): wait for it or stop it before writing the card",
             kinds.join(", ")
-        ));
+        )),
+        Err(why) => out.push(format!(
+            "cannot tell whether an in-session subagent runs: {why}"
+        )),
     }
     out
 }

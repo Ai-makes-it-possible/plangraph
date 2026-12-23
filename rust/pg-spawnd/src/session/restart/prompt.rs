@@ -4,6 +4,7 @@
 
 use crate::session::paths::shell_quote;
 use pg_worker_core::run::record_io::atomic_write_private_in_existing_dir;
+use serde_json::Value;
 use std::{fs, io, path::Path};
 
 /// How every restart directive line starts.
@@ -25,6 +26,37 @@ pub(crate) fn directive(role: &str, handoff: &Path) -> String {
 /// The directive, a blank line and the body of `original`.
 pub(crate) fn render(role: &str, handoff: &Path, original: &str) -> String {
     format!("{}\n\n{}", directive(role, handoff), body(original))
+}
+
+/// The prompt a restart starts from: the body of the launch spec's prompt file behind the
+/// one restart line naming `handoff`. A spec without a prompt file, or a `minimal` launch,
+/// has the line alone; a named file that cannot be read is an error.
+pub(super) fn for_launch(
+    role: &str,
+    spec: &Value,
+    handoff: &Path,
+    minimal: bool,
+) -> Result<String, String> {
+    let original = match spec["prompt_file"].as_str().filter(|_| !minimal) {
+        Some(path) => read_original(path)?,
+        None => String::new(),
+    };
+    Ok(render(role, handoff, &original))
+}
+
+fn read_original(path: &str) -> Result<String, String> {
+    let file = fs::metadata(path).and_then(|meta| match meta.is_file() {
+        true => fs::read_to_string(path),
+        false => Err(io::Error::other("not a regular file")),
+    });
+    file.map_err(|error| {
+        let kind = if error.kind() == io::ErrorKind::NotFound {
+            "original_missing"
+        } else {
+            "original_unreadable"
+        };
+        format!("{kind}: {path}: {error}")
+    })
 }
 
 /// The first line of `text` with its line end, and what follows it.
@@ -61,12 +93,15 @@ fn after_preamble(text: &str) -> Option<&str> {
     let (model, rest) = first_line(text);
     let (effort, rest) = first_line(rest);
     let (caps, rest) = first_line(rest);
-    let caps = caps.trim_end();
+    // The launcher writes two numbers; prose that begins like it stays.
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     let generated = model.starts_with("Model: ")
         && effort.starts_with("Effort: ")
-        && caps.starts_with("Caps: handoff ")
-        && caps.contains(", hard ")
-        && caps.ends_with('.');
+        && caps
+            .trim_end()
+            .strip_prefix("Caps: handoff ")
+            .and_then(|caps| caps.strip_suffix('.')?.split_once(", hard "))
+            .is_some_and(|(handoff, hard)| number(handoff) && number(hard));
     let (line, tail) = first_line(rest);
     generated.then(|| if line.trim_end() == WINS { tail } else { rest })
 }
@@ -89,7 +124,7 @@ pub(super) fn command(args: &[String]) -> i32 {
             _ => return usage(),
         };
         match args.next() {
-            Some(value) if !value.is_empty() => *slot = Some(value),
+            Some(value) if !value.is_empty() && !value.starts_with("--") => *slot = Some(value),
             _ => return usage(),
         }
     }
@@ -99,16 +134,11 @@ pub(super) fn command(args: &[String]) -> i32 {
     if minimal && original.is_some() {
         return usage();
     }
-    let source = match original.map(|path| (path, fs::read_to_string(path))) {
+    let source = match original.map(|path| read_original(path)) {
         None => String::new(),
-        Some((_, Ok(text))) => text,
-        Some((path, Err(error))) => {
-            let kind = if error.kind() == io::ErrorKind::NotFound {
-                "original_missing"
-            } else {
-                "original_unreadable"
-            };
-            eprintln!("session-lifecycle: {kind}: {path}: {error}");
+        Some(Ok(text)) => text,
+        Some(Err(why)) => {
+            eprintln!("session-lifecycle: {why}");
             return 1;
         }
     };

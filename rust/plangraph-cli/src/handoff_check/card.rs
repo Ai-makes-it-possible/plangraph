@@ -4,6 +4,7 @@
 
 use super::evidence::scrub;
 use chrono::{Duration, NaiveDateTime};
+use pg_worker_core::run::record::valid_item_key;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -72,7 +73,10 @@ impl Card {
     pub fn parse(text: &str) -> Self {
         let lines: Vec<String> = text.lines().map(|l| l.trim_end().to_owned()).collect();
         let header = lines.first().and_then(|first| {
-            let found = HEADER.captures(first)?;
+            let found = HEADER
+                .captures(first)
+                .filter(|found| !found["role"].trim().is_empty())
+                .filter(|found| !found["session"].trim().is_empty())?;
             Some(Header {
                 role: found["role"].to_owned(),
                 session: found["session"].trim().to_owned(),
@@ -83,9 +87,19 @@ impl Card {
         let mut headings = Vec::new();
         let mut body: Vec<(&'static str, Vec<(usize, String)>)> = Vec::new();
         let mut current = None;
+        // The mark of an open code fence: what it holds is text, not a heading.
+        let mut fence = None;
         for (index, line) in lines.iter().enumerate() {
-            if let Some(name) = line.strip_prefix("## ") {
-                let name = name.trim();
+            let mark = ["```", "~~~"]
+                .into_iter()
+                .find(|mark| line.trim_start().starts_with(mark));
+            fence = match (fence, mark) {
+                (None, mark) => mark,
+                (Some(open), Some(mark)) if open == mark => None,
+                (open, _) => open,
+            };
+            let heading = line.strip_prefix("## ").filter(|_| fence.is_none());
+            if let Some(name) = heading {
                 headings.push((index + 1, name.to_owned()));
                 current = SECTIONS
                     .iter()
@@ -235,7 +249,7 @@ impl Card {
                 ));
             }
         }
-        if !ITEM.is_match(item) {
+        if !ITEM.is_match(item) && !valid_item_key(item) {
             bad.push(format!(
                 "line {number}: Done id {} must be a keeper KEY or D-nnnn",
                 clip(item, 40)
@@ -287,11 +301,12 @@ fn valid_stamp(stamp: &str) -> bool {
 }
 
 /// A Done line carries no year: it takes the card's, or the year before when that would put it
-/// more than a day after the card.
+/// more than a day after the card and the earlier date is less than half a year back.
 fn full_stamp(stamp: &str, base: NaiveDateTime) -> Option<NaiveDateTime> {
     use chrono::Datelike;
     [base.year(), base.year() - 1]
         .into_iter()
         .filter_map(|year| stamp_in(year, stamp))
-        .find(|at| *at <= base + Duration::days(1))
+        .find(|at| *at <= base + Duration::days(1) && *at >= base - Duration::days(183))
+        .or_else(|| stamp_in(base.year(), stamp).filter(|at| *at <= base))
 }

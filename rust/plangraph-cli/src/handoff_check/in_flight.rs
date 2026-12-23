@@ -4,11 +4,12 @@
 
 use super::{
     card::{clip, Card},
-    evidence,
+    evidence::{self, Tail},
     hosts::{self, File, Hosts},
     runs::{self, Runs},
     Places,
 };
+use pg_worker_core::session_live::Life;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -26,13 +27,21 @@ static LOG: LazyLock<Regex> = LazyLock::new(|| {
         r"(?:^|[^\w./-])((?:~/|/|[A-Za-z]:[\\/])[\w./\\~+@%-]*\.(?:log|out|err|status|jsonl|txt))\b",
     )
 });
+/// An absolute path in quotes may hold spaces.
+static QUOTED_LOG: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r#"(?:"((?:~/|/|[A-Za-z]:[\\/])[^"]*\.(?:log|out|err|status|jsonl|txt))")|(?:'((?:~/|/|[A-Za-z]:[\\/])[^']*\.(?:log|out|err|status|jsonl|txt))')|(?:`((?:~/|/|[A-Za-z]:[\\/])[^`]*\.(?:log|out|err|status|jsonl|txt))`)"#,
+    )
+});
 static ERROR: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"(?i)traceback \(most recent|\berror\b|\b[a-z]\w*(?:error|exception)\b|\bfailed\b|\bfatal\b|permission denied|no such file|command not found|syntax error|exit(?:ed)? (?:status|code) [1-9]|\brc[= ]?[1-9]|segmentation fault|\bkilled\b",
     )
 });
 static CLEAN: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?i)\b(?:0|no|zero|without)\s+(?:errors?|failures?|failed)\b|\berrors?[=:]\s*0\b")
+    pattern(
+        r"(?i)\b(?:0|no|zero|without)\s+(?:errors?|failures?|failed)\b|\b(?:errors?|failures?|failed)[=:]\s*0\b",
+    )
 });
 
 #[derive(Default)]
@@ -67,7 +76,7 @@ fn here(pids: &[String], logs: &[String], places: &Places) -> Seen {
             match std::fs::metadata(&path) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => File::Missing,
                 // A pipe or a device would block the read: it exists and has no end to judge.
-                Ok(found) if found.is_file() && !evidence::secret_path(&path, &places.home) => {
+                Ok(found) if found.is_file() && !evidence::secret_path(&path, places) => {
                     evidence::read_tail(&path).map_or(File::Unread, File::Tail)
                 }
                 _ => File::Unread,
@@ -82,7 +91,7 @@ fn there(host: &str, pids: &[String], logs: &[String], hosts: &Hosts) -> Option<
     let mut script = String::new();
     if !pids.is_empty() {
         script.push_str(&format!(
-            "for p in {}; do\n  if [ -d /proc/self ]; then if [ -d /proc/$p ]; then s=alive; else s=dead; fi\n  elif kill -0 $p 2>/dev/null; then s=alive; else s=dead; fi\n  echo \"P $p $s\"\ndone\n",
+            "for p in {}; do\n  if [ -d /proc/self ]; then s=dead; if [ -d /proc/$p ]; then case $(sed 's/.*) //' /proc/$p/stat 2>/dev/null) in Z*|X*) ;; *) s=alive;; esac; fi\n  elif kill -0 $p 2>/dev/null; then s=alive; else s=dead; fi\n  echo \"P $p $s\"\ndone\n",
             pids.join(" ")
         ));
     }
@@ -102,12 +111,82 @@ fn there(host: &str, pids: &[String], logs: &[String], hosts: &Hosts) -> Option<
 }
 
 /// The last line of a log end that reads as an error.
-fn failure(lines: &[String]) -> Option<String> {
-    lines[lines.len().saturating_sub(LOG_LINES)..]
+fn failure(tail: &Tail) -> Option<String> {
+    // A clean count is no error, and it takes none of the others on its line with it.
+    let bad = |line: &str| ERROR.is_match(&CLEAN.replace_all(line, " "));
+    // Judged as written: withholding a secret may take the marker beside it away. Quoted
+    // only redacted.
+    let lines = tail.lines();
+    if lines[lines.len().saturating_sub(LOG_LINES)..]
         .iter()
-        .rev()
-        .find(|line| ERROR.is_match(line) && !CLEAN.is_match(line))
-        .map(|line| evidence::scrub(line).chars().take(160).collect())
+        .any(|line| bad(line))
+    {
+        let shown = tail.redacted();
+        let shown = &shown[shown.len().saturating_sub(LOG_LINES)..];
+        return Some(shown.iter().rev().find(|line| bad(line)).map_or_else(
+            || "(the line is withheld)".into(),
+            |line| line.chars().take(160).collect(),
+        ));
+    }
+    (lines.len() < LOG_LINES && tail.cut.as_deref().is_some_and(bad))
+        .then(|| "(in a line too long to quote)".into())
+}
+
+/// The log paths a line names.
+fn log_paths(line: &str) -> Vec<String> {
+    let quoted = QUOTED_LOG
+        .captures_iter(line)
+        .filter_map(|c| c.iter().skip(1).flatten().next())
+        .map(|path| path.as_str().to_owned());
+    let mut paths: Vec<String> = quoted.collect();
+    let rest = QUOTED_LOG.replace_all(line, " ");
+    paths.extend(
+        LOG.captures_iter(&rest)
+            .map(|c| c[1].to_owned())
+            .filter(|path| !path.starts_with("//")),
+    );
+    paths
+}
+
+/// What a run id of a line turned out to be: a reason to refuse, or whether it is unknown.
+/// The computer that owns the run is asked; a local record only speaks for a local run.
+fn run_state(
+    reference: &str,
+    remote: Option<&str>,
+    hosts: &Hosts,
+    known: &Runs,
+) -> Result<bool, String> {
+    let wanted = reference.to_lowercase();
+    let local: Vec<_> = known
+        .rows
+        .iter()
+        .filter(|row| runs::short(row).starts_with(&wanted))
+        .collect();
+    let recorded = local
+        .iter()
+        .filter_map(|row| row["host"].as_str())
+        .find(|host| !hosts.is_local(host));
+    // With no record here, or a copy of one that names no computer, the line's computer.
+    let owner = recorded.or(remote.filter(|_| local.is_empty()));
+    let found: Vec<Life> = match owner {
+        Some(host) => match runs::on_host(hosts, host, &format!("run-{wanted}")) {
+            Some(found) => found.into_iter().map(|(_, life)| life).collect(),
+            None => return Ok(true),
+        },
+        None if local.is_empty() && (known.absent || !known.unreadable.is_empty()) => {
+            return Ok(true)
+        }
+        None => local.iter().map(|row| runs::state_of(row, hosts)).collect(),
+    };
+    match found.as_slice() {
+        [Life::Alive] => Ok(false),
+        [Life::Unknown] => Ok(true),
+        [] | [Life::Dead] => Err(format!("run {reference} is not live")),
+        many => Err(format!(
+            "run {reference} names {} runs: write the full id",
+            many.len()
+        )),
+    }
 }
 
 pub(super) fn check(card: &Card, places: &Places, hosts: &Hosts, known: &Runs) -> Findings {
@@ -119,31 +198,13 @@ pub(super) fn check(card: &Card, places: &Places, hosts: &Hosts, known: &Runs) -
         }
         let remote = hosts.named_in(line);
         let pids: Vec<String> = PID.captures_iter(line).map(|c| c[1].to_owned()).collect();
-        let logs: Vec<String> = LOG
-            .captures_iter(line)
-            .map(|c| c[1].to_owned())
-            .filter(|path| !path.starts_with("//"))
-            .collect();
-        let (mut dead, mut bad_logs) = (Vec::new(), Vec::new());
-        let mut alive = false;
+        let logs = log_paths(line);
+        let mut bad = Vec::new();
         let mut unknown = false;
         for reference in RUN.captures_iter(line).map(|c| c[1].to_owned()) {
-            let wanted = reference.to_lowercase();
-            let mut matches = known
-                .rows
-                .iter()
-                .filter(|row| runs::short(row).starts_with(&wanted))
-                .peekable();
-            if matches.peek().is_some() {
-                if matches.any(|row| runs::is_live(row, hosts)) {
-                    alive = true;
-                } else {
-                    dead.push(format!("run {reference} is not live"));
-                }
-            } else if known.complete && remote.is_none() {
-                dead.push(format!("run {reference} is not live"));
-            } else {
-                unknown = true;
+            match run_state(&reference, remote.as_deref(), hosts, known) {
+                Ok(unseen) => unknown |= unseen,
+                Err(reason) => bad.push(reason),
             }
         }
         if !pids.is_empty() || !logs.is_empty() {
@@ -155,19 +216,19 @@ pub(super) fn check(card: &Card, places: &Places, hosts: &Hosts, known: &Runs) -
                 Some(seen) => {
                     for (pid, running) in &seen.pids {
                         match running {
-                            Some(true) => alive = true,
-                            Some(false) => dead.push(format!("pid {pid} is not running")),
+                            Some(true) => {}
+                            Some(false) => bad.push(format!("pid {pid} is not running")),
                             None => unknown = true,
                         }
                     }
                     for (log, file) in logs.iter().zip(&seen.logs) {
                         let log = evidence::scrub(log);
                         match file {
-                            File::Missing => bad_logs.push(format!("log {log} does not exist")),
-                            File::Unread => {}
-                            File::Tail(lines) => {
-                                if let Some(error) = failure(lines) {
-                                    bad_logs.push(format!("log {log} ends in an error: {error}"));
+                            File::Missing => bad.push(format!("log {log} does not exist")),
+                            File::Unread => unknown = true,
+                            File::Tail(tail) => {
+                                if let Some(error) = failure(tail) {
+                                    bad.push(format!("log {log} ends in an error: {error}"));
                                 }
                             }
                         }
@@ -176,14 +237,11 @@ pub(super) fn check(card: &Card, places: &Places, hosts: &Hosts, known: &Runs) -
                 None => unknown = true,
             }
         }
-        // Every pid and run the line names must run; a live one excuses only the line's logs.
-        if !alive {
-            dead.append(&mut bad_logs);
-        }
-        if !dead.is_empty() {
+        // Everything the line names must hold: a live pid or run does not excuse its log.
+        if !bad.is_empty() {
             found.refused.push(format!(
                 "\"## In flight\" line is not running ({}): {}",
-                dead.join("; "),
+                bad.join("; "),
                 clip(line, 200)
             ));
         } else if unknown {

@@ -58,6 +58,24 @@ fn every_form_error_is_named() {
             "\"- none\" must be the only line",
         ),
         (
+            card_with("# L1 card ·    · 2026-10-31T05:10Z", &[]),
+            "line 1: header must be",
+        ),
+        // Sections quoted in a code fence are text.
+        (
+            card(&[]).replacen("## Goal", "```\n## Goal", 1) + "```\n",
+            "missing heading \"## Goal\"",
+        ),
+        // The restart reader looks for the heading exactly.
+        (
+            card(&[]).replace("## Drill-down", "##  Drill-down"),
+            "missing heading \"## Drill-down\"",
+        ),
+        (
+            card(&[("Done", "- 11-01T06:00Z D-1 - evidence text")]),
+            "is not a date in the card's year",
+        ),
+        (
             card(&[("Done", "- 10-31T04:44Z D-1 -")]),
             "Done line must be",
         ),
@@ -138,7 +156,7 @@ fn logged(home: &Home) -> Vec<serde_json::Value> {
     fs::read_to_string(home.worklog())
         .unwrap_or_default()
         .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|_| panic!("torn row: {line}")))
         .collect()
 }
 
@@ -215,4 +233,54 @@ fn a_failing_card_logs_nothing_and_an_unwritable_worklog_is_a_reason() {
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("cannot log to "), "{out}");
     assert!(HEADER.contains("build-L1"));
+}
+
+#[test]
+fn an_item_key_with_a_further_colon_is_an_id() {
+    let home = Home::new();
+    let done = "- 10-31T04:44Z plangraph:plangraph:ALIAS.1 - merged and green";
+    let (code, out) = home.check_card(&card(&[("Done", done)]));
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn half_a_record_from_a_killed_writer_does_not_stay_in_the_worklog() {
+    let home = Home::new();
+    home.write("fleet/worklog.jsonl", "{\"ts\": \"2026-10-31T0");
+    let path = home.write("handoff.card.md", &card(&[]));
+    let (code, out) = home.check(&[path.to_str().unwrap(), "--log"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(logged(&home).len(), 2);
+}
+
+/// A write that stops part way, as on a full disk, leaves the worklog as it was.
+#[cfg(unix)]
+#[test]
+fn a_write_that_cannot_finish_leaves_no_half_record() {
+    use std::os::unix::process::CommandExt;
+    let home = Home::new();
+    let seeded = format!("{}\n", serde_json::json!({"note": "n".repeat(3000)}));
+    home.write("fleet/worklog.jsonl", &seeded);
+    let path = home.write("handoff.card.md", &card(&[]));
+    let mut command = home.command(env!("CARGO_BIN_EXE_handoff-check"));
+    command.args([path.to_str().unwrap(), "--log"]);
+    // Room for part of the first new record only.
+    let limit = seeded.len() as libc::rlim_t + 40;
+    // SAFETY: only async-signal-safe calls run between fork and exec.
+    unsafe {
+        command.pre_exec(move || {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            let size = libc::rlimit {
+                rlim_cur: limit,
+                rlim_max: limit,
+            };
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &size) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let out = command.output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(fs::read_to_string(home.worklog()).unwrap(), seeded);
 }

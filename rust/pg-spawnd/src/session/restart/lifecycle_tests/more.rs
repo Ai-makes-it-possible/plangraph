@@ -288,7 +288,7 @@ fn a_future_dated_attended_marker_counts_as_attended_for_a_stop_and_stays() {
 
 #[cfg(unix)]
 #[test]
-fn an_edit_after_ready_reaches_the_successors_digest_through_the_late_notes() {
+fn an_edit_after_ready_reaches_the_late_notes() {
     let dir = tempfile::tempdir().unwrap();
     let marker = setup(dir.path());
     let work = dir.path().join("work");
@@ -303,18 +303,11 @@ fn an_edit_after_ready_reaches_the_successors_digest_through_the_late_notes() {
         successor::run(&host, &ctx(dir.path()), &marker),
         Outcome::Started(NEW1.to_owned())
     );
-    let digest = || {
-        plangraph_cli::site::late_notes::section(&dir.path().join("state"), dir.path(), "routing")
-            .join("\n")
-    };
-    let page = digest();
+    let notes = fs::read_to_string(work.join("h.late-notes.md")).unwrap();
     assert!(
-        page.contains("+ the release failed, roll it back"),
-        "{page}"
+        notes.contains("+ the release failed, roll it back"),
+        "{notes}"
     );
-    // Notes about an older ready snapshot are not shown after the next ready replaced it.
-    fs::write(work.join("h.ready-snapshot.md"), edited).unwrap();
-    assert_eq!(digest(), "");
 }
 
 #[test]

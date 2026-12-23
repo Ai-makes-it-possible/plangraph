@@ -53,6 +53,76 @@ pub fn worker_is_live(
     }
 }
 
+/// Whether a `/proc/<pid>/stat` line is of a process that has exited and only waits to be
+/// reaped.
+pub fn exited_stat(stat: &str) -> bool {
+    stat.rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .is_some_and(|state| matches!(state, "Z" | "X"))
+}
+
+/// Prove that a positive PID exited (a zombie has) or, on Linux, belongs to another process.
+#[cfg(unix)]
+pub fn pid_gone(pid: u32, expected_start: Option<u64>) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => {
+            return crate::run::group_unix::parse_stat(&stat).is_some_and(|(state, _, start)| {
+                matches!(state, 'Z' | 'X') || expected_start.is_some_and(|want| start != want)
+            });
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = expected_start;
+    // SAFETY: signal zero only probes existence of this positive PID.
+    (unsafe { libc::kill(pid, 0) } == -1)
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// A process that has exited is over even while nobody has reaped it.
+pub fn exited(pid: u32) -> bool {
+    #[cfg(unix)]
+    return pid_gone(pid, None);
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// A role's launch record, or its `.pending.json` twin when that is the later launch: ordered
+/// by the record's own `seq`, then `ts` (the pending one wins a tie); by file time only when
+/// either record carries neither. A start that no one promoted yet is still the newest launch.
+pub fn newest_launch_record(
+    record: &std::path::Path,
+    load: &dyn Fn(&std::path::Path) -> Option<Value>,
+) -> Option<Value> {
+    let pending_path = record.with_extension("pending.json");
+    let pending = load(&pending_path).filter(Value::is_object);
+    let saved = load(record);
+    let (Some(pending), Some(saved)) = (pending.clone(), saved.clone()) else {
+        return pending.or(saved);
+    };
+    let order = |doc: &Value| Some((doc["seq"].as_u64()?, doc["ts"].as_u64().unwrap_or(0)));
+    let pending_wins = match (order(&pending), order(&saved)) {
+        (Some(p), Some(r)) => p >= r,
+        _ => {
+            let modified =
+                |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            modified(&pending_path) > modified(record)
+        }
+    };
+    Some(if pending_wins { pending } else { saved })
+}
+
 /// Field 22 of a `/proc/<pid>/stat` line, the process start time the daemon roster records.
 pub fn start_time_of(stat: &str) -> Option<String> {
     let (_, after_name) = stat.rsplit_once(')')?;
@@ -84,13 +154,39 @@ pub fn record_life(record: &Value, exited: &dyn Fn(u32) -> bool) -> Life {
     let Some(probe) = host_probe() else {
         return Life::Unknown;
     };
+    let group = record["proc"]["group"]
+        .as_str()
+        .map(|group| match probe.group_state(group) {
+            GroupState::Live(_) => Life::Alive,
+            GroupState::Empty | GroupState::Gone => Life::Dead,
+            GroupState::Unknown => Life::Unknown,
+        });
+    identities_life(
+        record,
+        group,
+        exited,
+        &|pid, start| match probe.process_state(pid, start) {
+            ProcessState::Alive => Life::Alive,
+            ProcessState::Dead => Life::Dead,
+            ProcessState::Unknown => Life::Unknown,
+        },
+    )
+}
+
+/// `record_life` with what was observed of the group and of each process, so a record of
+/// another computer is judged by the same identities.
+pub fn identities_life(
+    record: &Value,
+    group: Option<Life>,
+    exited: &dyn Fn(u32) -> bool,
+    process: &dyn Fn(u32, u64) -> Life,
+) -> Life {
     let (mut dead, mut unknown) = (false, false);
-    if let Some(group) = record["proc"]["group"].as_str() {
-        match probe.group_state(group) {
-            GroupState::Live(_) => return Life::Alive,
-            GroupState::Empty | GroupState::Gone => dead = true,
-            GroupState::Unknown => unknown = true,
-        }
+    match group {
+        Some(Life::Alive) => return Life::Alive,
+        Some(Life::Dead) => dead = true,
+        Some(Life::Unknown) => unknown = true,
+        None => {}
     }
     for (identity, pid, start) in [
         (&record["proc"], "pid", "start_time"),
@@ -108,11 +204,7 @@ pub fn record_life(record: &Value, exited: &dyn Fn(u32) -> bool) -> Life {
         };
         let life = match identity[start].as_u64() {
             _ if exited(pid) => Life::Dead,
-            Some(start) => match probe.process_state(pid, start) {
-                ProcessState::Alive => Life::Alive,
-                ProcessState::Dead => Life::Dead,
-                ProcessState::Unknown => Life::Unknown,
-            },
+            Some(start) => process(pid, start),
             // Without its start time a process is only ever proven gone, never alive.
             None => Life::Unknown,
         };

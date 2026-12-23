@@ -22,6 +22,9 @@ mod parent;
 #[path = "fleet_launch/peers.rs"]
 mod peers;
 #[cfg(target_os = "linux")]
+#[path = "fleet_launch/ready_verify.rs"]
+mod ready_verify;
+#[cfg(target_os = "linux")]
 #[path = "fleet_launch/records.rs"]
 mod records;
 #[cfg(target_os = "linux")]

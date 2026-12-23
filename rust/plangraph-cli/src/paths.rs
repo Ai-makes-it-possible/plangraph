@@ -13,11 +13,12 @@ pub(crate) fn config_from_env(home: &Path, env: &BTreeMap<String, String>) -> Pa
 }
 
 pub fn state(home: &Path) -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
+    let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    var("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| {
             if cfg!(windows) {
-                std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+                var("LOCALAPPDATA").map(PathBuf::from)
             } else {
                 None
             }

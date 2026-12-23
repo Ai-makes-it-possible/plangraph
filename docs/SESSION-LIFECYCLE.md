@@ -121,14 +121,32 @@ Run `plangraph handoff-form template` to print a valid starting handoff. Replace
 title and fill the applicable sections before marking the handoff ready.
 The checker treats a code fence in a list item as a code block when reading headings.
 
-### Late notes
+### The ready pair and late notes
 
-A restart can start from the snapshot pair that `ready` saved (`<stem>.ready-snapshot.md`). When
-the session changed its handoff or card after `ready`, the restart writes the changed lines to
-`<stem>.late-notes.md` next to the original handoff (`+` new, `-` gone) and removes that file when
-nothing changed. `plangraph resume-digest --role <role>` shows it under `== Late notes after ready`
-(at most 40 lines). Notes about an earlier snapshot are not shown after the next `ready`. A note
-that cannot be written is reported and does not stop the restart.
+A ready marker that names a snapshot (`<stem>.ready-snapshot.md`), or has `v: 2`, commits a restart
+to the whole pair: both files, each at its recorded SHA-256. A marker without snapshots uses the
+originals, both at their hashes. A missing, changed or partial pair starts nothing and leaves the
+predecessor, even while the originals still match. Intact snapshots are enough when the originals
+are gone. The direct successor, the restart and the watchdog use the same check:
+
+```
+pg-spawnd session-lifecycle ready-verify --marker FILE --json
+```
+
+It prints `handoff`, `card`, `ready_marker_sha256` and, when there are notes, `late_notes`, and
+fails before anything is started when the pair does not hold. The watchdog's service sets
+`PLANGRAPH_READY_VERIFY_BIN` to the installed `pg-spawnd`; a watchdog appends the arguments above.
+
+Before the successor step retires the predecessor it also runs `handoff-check <card> --children`
+on the verified card, so a child or subagent that appeared after `ready` keeps the predecessor.
+
+When the session changed its handoff or card after `ready`, the changed lines are written to
+`<stem>.late-notes.md` next to the original handoff (`+` new, `-` gone, secret-shaped text
+withheld), and that file is removed when nothing changed. Its first line is
+`ready_marker_sha256: <hash of the marker's bytes>`. `plangraph resume-digest --role <role>` shows
+it under `== Late notes after ready` (at most 40 lines) only while a marker with that hash exists
+and its pair still verifies, so notes of an earlier `ready` are not shown. When the successor step
+cannot write the notes it starts nothing; the next restart tries again, and warns if it still cannot.
 
 ## Controller startup and shutdown
 
@@ -174,18 +192,23 @@ This is the same renderer for a caller outside `pg-spawnd`, such as a context wa
 with `original_missing` or `original_unreadable` (exit 1) and `--minimal` with `--original` is a
 usage error (exit 2). The output is replaced in one step, so a failure leaves the old file.
 
-## Messages the predecessor did not take
+## Messages the successor must see
 
-`plangraph resume-digest --role <role>` ends with `== Carried messages`: the messages other
-sessions sent to the predecessor that no turn of it took, each with sender, time, a message id and
-the full text (secret-shaped parts redacted). So a message that arrived as the session stopped is
-not lost.
+`plangraph resume-digest --role <role>` ends with `== Carried messages`: what other sessions sent to
+the predecessor, each with sender, time, a message id and the full text (secret-shaped parts
+redacted).
+
+A later answer is no proof that a message was handled. So every message since the predecessor's
+card is listed, also one that a turn followed, and the line says so: treat it as possibly done and
+act so that doing it twice is harmless. The card's time is the earlier of the time in its header and
+the file's time; without a card every message is listed. A message from before the card is listed
+when no turn took it: it did not reach the input of a turn that began an answer afterwards.
 
 The predecessor is the newest numbered session of the role in the launch records that is older than
-the one asking. When it never answered (a start that was given up), the session before it is read
+the one asking. While it still runs (the successor step stops it once the successor has answered),
+the digest waits up to 30 seconds so that what reaches it until then is read, and says so when it
+did not stop. When it never answered (a start that was given up), the session before it is read
 too, up to five. Transcripts are only read. The `enqueue` rows of the transcript are the messages.
-A message counts as taken when it reached the input of a turn and an answer that began after that
-exists; more blocks of an answer already under way do not count. The card's time plays no part: a
-message no turn took cannot be in the card. The part is limited to 64 KiB and then says how many
-more there are and in which file. When there is no predecessor, or its transcript is not on this
+The part is limited to 64 KiB, filled from the newest message, and then says how many earlier ones
+there are and in which file. When there is no predecessor, or its transcript is not on this
 computer, a note says so.

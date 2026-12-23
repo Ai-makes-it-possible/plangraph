@@ -525,9 +525,23 @@ fn checker_is_native_without_router_checkout() {
         fs::canonicalize(&installed).unwrap()
     );
 
+    // The checkout's own file may already point at the release: the PATH link still moves.
+    fs::remove_file(&script).unwrap();
+    symlink(&installed, &script).unwrap();
+    fs::remove_file(early.join("handoff-check")).unwrap();
+    symlink(&script, early.join("handoff-check")).unwrap();
+    let thin = run();
+    assert_eq!(thin.status.code(), Some(0), "{}", stdout(&thin));
+    assert_eq!(
+        fs::read_link(early.join("handoff-check")).unwrap(),
+        installed
+    );
+
     fs::remove_file(early.join("handoff-check")).unwrap();
     make_exec(&early.join("handoff-check"));
+    let before = fs::read(early.join("handoff-check")).unwrap();
     let foreign = run();
+    assert_eq!(fs::read(early.join("handoff-check")).unwrap(), before);
     assert_eq!(foreign.status.code(), Some(1), "{}", stdout(&foreign));
     assert!(
         stdout(&foreign).contains("FAIL handoff-check:") && stdout(&foreign).contains("remove it"),

@@ -334,8 +334,11 @@ fn resume_cli(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, Str
         lines.extend(crate::watchers::digest(job).map_err(|e| e.to_string())?);
     }
     let places = crate::handoff_check::Places::from_env(home);
+    // Late notes and child status quote other sessions' text: it raises no flag.
+    let quoted = lines.len();
     lines.extend(late_notes::section(&places.routing, home, &a.role));
     lines.extend(crate::handoff_check::children_section(home, &a.role));
+    let quoted = quoted..lines.len();
     lines.push("== Oversight".into());
     match crate::oversight::open_inbox(home, now.timestamp()) {
         Ok(findings) => lines.extend(findings),
@@ -350,7 +353,12 @@ fn resume_cli(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, Str
     }
     let flags = ["STALE", "EXPIRED", "LAPSED"]
         .iter()
-        .filter(|f| lines.iter().any(|l| l.contains(*f)))
+        .filter(|f| {
+            lines
+                .iter()
+                .enumerate()
+                .any(|(at, l)| !quoted.contains(&at) && l.contains(*f))
+        })
         .collect::<Vec<_>>();
     record(
         home,

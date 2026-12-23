@@ -245,13 +245,7 @@ fn check_ready_snapshot(launcher: &Launcher) {
         notes.contains("+ late note") && notes.contains("card changed after ready"),
         "{notes}"
     );
-    #[cfg(unix)]
-    {
-        let page =
-            plangraph_cli::site::late_notes::section(&s.path("state"), &s.path("home"), "review")
-                .join("\n");
-        assert!(page.contains("+ late note"), "{page}");
-    }
+    super::ready_verify::check(&s, &dir, &handoff_snap, &card_snap);
 }
 
 fn check_forward(launcher: &Launcher) {
@@ -506,7 +500,7 @@ fn check_stacked_restart_lines(launcher: &Launcher) {
     fs::write(
         s.path("prompt"),
         "Restart from handoff /a.md. Run `resume-digest` first.\r\nRestart from handoff /b.md.\n\n\
-         Model: old-model\nEffort: low\nCaps: handoff 550000, hard 600000.\n\nRole: x\n",
+         Model: old-model\nEffort: low\nCaps: handoff 550000, hard 600000.\n\nRole: x\r\n",
     )
     .unwrap();
     let out = launch(&s).output().unwrap();
@@ -520,5 +514,6 @@ fn check_stacked_restart_lines(launcher: &Launcher) {
         "{prompt}"
     );
     assert!(!prompt.contains("old-model"), "{prompt}");
-    assert!(prompt.ends_with(".\n\nRole: x\n"), "{prompt}");
+    // The body is carried as written, its line ends included.
+    assert!(prompt.ends_with(".\n\nRole: x\r\n"), "{prompt:?}");
 }

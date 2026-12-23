@@ -23,6 +23,14 @@ fn ended_pid() -> u32 {
     pid
 }
 
+/// The record fields that say this test process runs the run.
+#[cfg(target_os = "linux")]
+fn this_process() -> serde_json::Value {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    let start: u64 = stat.split_whitespace().nth(21).unwrap().parse().unwrap();
+    json!({"supervisor_pid": std::process::id(), "supervisor_pid_start": start})
+}
+
 fn run_record(home: &Home, id: &str, status: &str, extra: serde_json::Value) {
     let mut record = json!({"run_id": id, "status": status});
     record
@@ -45,6 +53,13 @@ fn a_dead_pid_is_refused_with_its_line_named_and_a_live_one_passes() {
     let live = std::process::id();
     let (code, out) = flight(&home, &format!("- FIXTURE-ITEM pid {live} since 03:10Z"));
     assert_eq!(code, 0, "{out}");
+    // Of two lines the refusal names the one that fails.
+    let lines = format!("- PASSING-ITEM pid {live}\n- LATER-ITEM pid {dead}");
+    let (code, out) = flight(&home, &lines);
+    assert!(
+        code == 1 && out.contains("LATER-ITEM") && !out.contains("PASSING-ITEM"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -66,6 +81,26 @@ fn a_run_that_is_not_running_is_refused_and_a_running_one_passes() {
     // A live run does not excuse a dead one on the same line.
     let (code, out) = flight(&home, "- FIXTURE-ITEM run-aaaaaaaa1111 run-bbbbbbbb2222");
     assert_eq!(code, 1, "{out}");
+    // Nor a log that ends in an error.
+    let log = home.write("run.log", "the build failed\n");
+    let line = format!("- FIXTURE-ITEM run-aaaaaaaa1111 log {}", log.display());
+    let (code, out) = flight(&home, &line);
+    assert!(code == 1 && out.contains("the build failed"), "{out}");
+    // A prefix that two records share names no run.
+    run_record(&home, "run-aaaaaaaa9999", "running", json!({}));
+    let (code, out) = flight(&home, "- FIXTURE-ITEM run-aaaaaaaa");
+    assert!(code == 1 && out.contains("names 2 runs"), "{out}");
+}
+
+/// A run whose processes are seen to run passes with nothing left unverified.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_with_a_live_process_is_verified() {
+    let home = Home::new();
+    run_record(&home, "run-ffffffff6666", "running", this_process());
+    let (code, out) = flight(&home, "- FIXTURE-ITEM run-ffffffff6666");
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("not verified"), "{out}");
 }
 
 #[cfg(target_os = "linux")]
@@ -76,12 +111,13 @@ fn a_record_that_says_running_for_a_gone_process_is_not_running() {
     run_record(&home, "run-dddddddd4444", "running", gone.clone());
     let (code, out) = flight(&home, "- FIXTURE-ITEM run-dddddddd4444");
     assert_eq!(code, 1, "{out}");
-    // A copy of another computer's record is believed: its processes are not here.
+    // A copy of another computer's record proves neither: its processes are not here.
     let mut copy = gone;
     copy["origin_receipt"] = json!(true);
     run_record(&home, "run-eeeeeeee5555", "running", copy);
     let (code, out) = flight(&home, "- FIXTURE-ITEM run-eeeeeeee5555");
     assert_eq!(code, 0, "{out}");
+    assert!(out.contains("not verified"), "{out}");
 }
 
 #[test]
@@ -106,11 +142,48 @@ fn a_log_that_is_missing_or_ends_in_an_error_is_refused() {
         out.contains("ends in an error") && out.contains("syntax error"),
         "{out}"
     );
-    // A live pid excuses the log of its line, never a dead pid on it.
+    // Of two lines the refusal names the one whose log fails.
+    let good = home.write("good.log", "test result: ok. 0 failed\n");
+    let both = format!("- PASSING-ITEM log {}\n{line}", good.display());
+    let (code, out) = flight(&home, &both);
+    assert!(
+        code == 1 && out.contains("FIXTURE-ITEM log") && !out.contains("PASSING-ITEM"),
+        "{out}"
+    );
+    // A live process does not excuse the error its log ends in.
     let live = std::process::id();
-    assert_eq!(flight(&home, &format!("{line} pid {live}")).0, 0);
-    let dead = ended_pid();
-    assert_eq!(flight(&home, &format!("{line} pid {live} pid {dead}")).0, 1);
+    let (code, out) = flight(&home, &format!("{line} pid {live}"));
+    assert!(code == 1 && out.contains("syntax error"), "{out}");
+    // A count of no errors takes no other marker of its line with it.
+    home.write("check.log", "1 test failed, 0 errors\n");
+    assert_eq!(flight(&home, &line).0, 1);
+    // A later line decides although an earlier one passed.
+    home.write(
+        "check.log",
+        "test result: ok. 0 failed\nfatal: lost the host\n",
+    );
+    let (code, out) = flight(&home, &line);
+    assert!(
+        code == 1 && out.contains("fatal: lost the host") && out.contains("FIXTURE-ITEM log"),
+        "{out}"
+    );
+    // A last record longer than the window is judged and not quoted.
+    home.write("check.log", &format!("start\n{} error\n", "x".repeat(5000)));
+    let (code, out) = flight(&home, &line);
+    assert!(code == 1 && out.contains("too long to quote"), "{out}");
+    // A value wrapped over two lines is withheld before a line is picked.
+    home.write("check.log", "password=first\\\nsecondhalf error\n");
+    let (code, out) = flight(&home, &line);
+    assert!(code == 1 && !out.contains("secondhalf"), "{out}");
+    // A quoted path may hold spaces.
+    let spaced = home.write("my logs/build.log", "permission denied\n");
+    let quoted = format!("- FIXTURE-ITEM log \"{}\"", spaced.display());
+    let (code, out) = flight(&home, &quoted);
+    assert!(code == 1 && out.contains("permission denied"), "{out}");
+    // A file the checker never reads is not taken for a good one.
+    home.write("home/.config/plangraph/own.log", "failed\n");
+    let (code, out) = flight(&home, "- FIXTURE-ITEM log ~/.config/plangraph/own.log");
+    assert!(code == 0 && out.contains("not verified"), "{out}");
     // Only the end of the log decides, and a count of no errors is no error.
     for text in [
         "error: early\nrunning\nrunning\nstill running\n",
@@ -152,7 +225,7 @@ mod other_computer {
         std::fs::create_dir_all(home.path("far")).unwrap();
         let script = if reachable {
             format!(
-                "#!/bin/sh\nHOME='{}' PATH=\"$PATH:/usr/bin:/bin\" exec /bin/sh -s\n",
+                "#!/bin/sh\nunset PLANGRAPH_SPAWN_STATE XDG_STATE_HOME CLAUDE_CONFIG_DIR\nHOME='{}' PATH=\"$PATH:/usr/bin:/bin\" exec /bin/sh -s\n",
                 home.path("far").display()
             )
         } else {
@@ -176,6 +249,61 @@ mod other_computer {
         let (code, out) = flight(&home, &format!("- FIXTURE-ITEM farbox pid {dead}"));
         assert_eq!(code, 1, "{out}");
         assert!(out.contains("is not running"), "{out}");
+    }
+
+    /// The computer that owns a run says whether it runs, not the copy of its record here.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_run_is_asked_for_on_the_computer_that_owns_it() {
+        let home = Home::new();
+        fleet(&home, true);
+        let id = "run-abababab7777";
+        run_record(&home, id, "running", json!({"host": "farbox"}));
+        let remote = format!("far/.local/state/plangraph/runs/{id}/record.json");
+        let record = |status: &str, extra: serde_json::Value| {
+            let mut record = json!({"run_id": id, "status": status});
+            record
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            home.write(&remote, &record.to_string());
+        };
+        let line = format!("- FIXTURE-ITEM on farbox {id}");
+        record("failed", json!({}));
+        let (code, out) = flight(&home, &line);
+        assert!(code == 1 && out.contains("is not live"), "{out}");
+        record("running", this_process());
+        let (code, out) = flight(&home, &line);
+        assert!(code == 0 && !out.contains("not verified"), "{out}");
+        let gone = json!({"supervisor_pid": ended_pid(), "supervisor_pid_start": 1});
+        record("running", gone);
+        assert_eq!(flight(&home, &line).0, 1);
+    }
+
+    /// A zombie is not running there either, and one question that fails there does not stop
+    /// the next one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_question_leaves_the_next_and_a_zombie_is_not_running() {
+        let home = Home::new();
+        fleet(&home, true);
+        home.write(
+            "routing/launch/sessions/writer-0004.json",
+            &json!({"session_name": "writer-0004", "parent": "build-L1", "host": "farbox"})
+                .to_string(),
+        );
+        home.program("far/.local/bin/claude", "#!/bin/sh\nexit 1\n");
+        let mut child = std::process::Command::new("/bin/true").spawn().unwrap();
+        let pid = child.id();
+        let stat = format!("/proc/{pid}/stat");
+        while !std::fs::read_to_string(&stat).unwrap().contains(") Z") {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // The children check asks first and fails; the pid is still asked for.
+        let (code, out) = flight(&home, &format!("- writer-0004 on farbox pid {pid}"));
+        child.wait().unwrap();
+        assert_eq!(code, 1, "{out}");
+        assert!(out.contains(&format!("pid {pid} is not running")), "{out}");
     }
 
     #[test]

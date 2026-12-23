@@ -1,4 +1,5 @@
-//! `plangraph resume-digest` shows the successor the messages no turn of its predecessor took.
+//! `plangraph resume-digest` shows the successor what reached its predecessor after the card,
+//! and before it what no turn took.
 #![cfg(unix)]
 
 #[path = "support/handoff_card.rs"]
@@ -33,6 +34,20 @@ fn message(text: &str) -> String {
     )
 }
 
+/// The successor's launch record and the card its predecessor wrote at 11:`minute`.
+fn carded(home: &Home, record: &str, name: &str, minute: &str) {
+    let handoff = home.write("work/handoff.md", "# handoff\n");
+    home.write(
+        "work/handoff.card.md",
+        &format!("# review card · {name} · 2026-10-31T11:{minute}Z\n"),
+    );
+    home.write(
+        &format!("routing/launch/{record}.json"),
+        &json!({"session_name": name, "session_id": "new", "handoff": handoff, "cwd": "/work"})
+            .to_string(),
+    );
+}
+
 fn answer(id: &str) -> Value {
     json!({"type": "assistant", "message": {"id": id, "content": [{"type": "text", "text": "ok"}]}})
 }
@@ -57,6 +72,7 @@ fn a_message_that_no_turn_of_the_predecessor_took_is_carried_in_full() {
     session(&home, "review-0001", "older");
     session(&home, "review-0002", "old");
     session(&home, "review-0003", "new");
+    carded(&home, "review", "review-0003", "05");
     let answered = message("answered-only");
     let injected = message("taken-mid-turn");
     let long = message(&format!("BLOCKED {}\nlast line", "why ".repeat(200)));
@@ -65,6 +81,8 @@ fn a_message_that_no_turn_of_the_predecessor_took_is_carried_in_full() {
         "older",
         &[queue("enqueue", "00:00.000", &message("from-long-ago"))],
     );
+    let twice = message("sent-twice");
+    let after = message("answered-after-the-card");
     let before = [
         queue(
             "enqueue",
@@ -80,6 +98,11 @@ fn a_message_that_no_turn_of_the_predecessor_took_is_carried_in_full() {
         json!({"type": "attachment", "attachment": {"type": "queued_command", "prompt": injected}}),
         queue("remove", "03:01.000", ""),
         answer("running"),
+        // After the card a later turn proves nothing.
+        queue("enqueue", "06:00.000", &after),
+        queue("dequeue", "06:01.000", ""),
+        json!({"type": "user", "message": {"content": after}}),
+        answer("unrelated"),
         // Delivered as the session stops: only more blocks of the running answer follow.
         queue("enqueue", "07:00.000", &long),
         queue("dequeue", "07:05.000", ""),
@@ -90,11 +113,25 @@ fn a_message_that_no_turn_of_the_predecessor_took_is_carried_in_full() {
             "08:00.000",
             &message(&format!("Bearer {}", "a1".repeat(16))),
         ),
+        // A value wrapped with Windows line ends is one value.
+        queue(
+            "enqueue",
+            "08:30.000",
+            &message("password=hunt\\\r\nerTwo-wrapped"),
+        ),
+        // Two equal texts: one row carries one of them, the other still waits.
+        queue("dequeue", "08:31.000", ""),
+        queue("dequeue", "08:31.000", ""),
+        queue("enqueue", "04:00.000", &twice),
+        queue("enqueue", "04:00.500", &twice),
+        queue("dequeue", "04:01.000", ""),
+        json!({"type": "user", "message": {"content": twice}}),
+        answer("twice"),
     ];
     transcript(&home, "old", &before);
     let carried = page(&home, "review", "new");
     assert!(
-        carried.starts_with("== Carried messages from review-0002: 2\n"),
+        carried.starts_with("== Carried messages from review-0002: 5\n"),
         "{carried}"
     );
     assert!(
@@ -105,7 +142,13 @@ fn a_message_that_no_turn_of_the_predecessor_took_is_carried_in_full() {
             )),
         "{carried}"
     );
+    assert!(
+        carried.matches("sent-twice").count() == 1
+            && carried.contains("] (a turn followed it; that is no proof it was handled)\n  answered-after-the-card"),
+        "{carried}"
+    );
     for absent in [
+        "erTwo-wrapped",
         "answered-only",
         "taken-mid-turn",
         "ignore-me",
@@ -128,7 +171,7 @@ fn a_message_that_no_turn_of_the_predecessor_took_is_carried_in_full() {
     transcript(&home, "given-up", &[late]);
     let both = page(&home, "review", "new");
     assert!(
-        both.starts_with("== Carried messages from review-0002: 3\n")
+        both.starts_with("== Carried messages from review-0002: 6\n")
             && both.contains("BLOCKED")
             && both.contains("sent-to-the-given-up-start"),
         "{both}"
@@ -144,13 +187,60 @@ fn the_page_is_bounded_and_says_what_it_cannot_read() {
     );
     session(&home, "build-L1-0001", "old");
     assert!(page(&home, "build-L1", "new").contains("no transcript of build-L1-0001"));
-    let large = queue("enqueue", "01:00.000", &message(&"zz ".repeat(13_000)));
-    transcript(&home, "old", &[large.clone(), large.clone(), large]);
+    let large = |time: &str, word: &str| {
+        let text = format!("{word} {}", "zz ".repeat(13_000));
+        queue("enqueue", time, &message(&text))
+    };
+    let rows = [
+        large("01:00.000", "first"),
+        large("02:00.000", "second"),
+        large("03:00.000", "third"),
+    ];
+    transcript(&home, "old", &rows);
     let carried = page(&home, "build-L1", "new");
     assert!(carried.len() < 66_000, "{}", carried.len());
+    // The page is filled with the newest messages.
     assert!(
-        carried.contains("2 more, see ") && carried.contains("old.jsonl"),
+        carried.contains("2 earlier not shown, see ")
+            && carried.contains("old.jsonl")
+            && carried.contains("third zz")
+            && !carried.contains("first zz"),
         "{}",
         &carried[carried.len() - 200..]
     );
+    // The indentation of many short lines counts against the bound.
+    let lines = queue("enqueue", "04:00.000", &message(&"x\n".repeat(30_000)));
+    transcript(&home, "old", &[lines]);
+    let carried = page(&home, "build-L1", "new");
+    assert!(carried.len() < 66_000, "{}", carried.len());
+}
+
+/// What reaches a predecessor while it is being stopped is read once it has stopped.
+#[test]
+fn the_digest_waits_for_a_predecessor_that_is_still_running() {
+    let home = Home::new();
+    session(&home, "review-0001", "old");
+    session(&home, "review-0002", "new");
+    transcript(&home, "old", &[]);
+    let late = queue("enqueue", "05:00.000", &message("sent-while-stopping"));
+    let row = home.write("late.jsonl", &format!("{late}\n"));
+    let running = home.write(
+        "agents.json",
+        &json!([{"name": "review-0001", "sessionId": "old", "status": "idle", "pid": std::process::id()}])
+            .to_string(),
+    );
+    // The first listing shows it running and a message arrives; then it is gone.
+    home.program(
+        "bin/claude",
+        &format!(
+            "#!/bin/sh\nif [ -f '{seen}' ]; then echo '[]'; exit 0; fi\n: > '{seen}'\n/bin/cat '{row}' >> '{transcript}'\n/bin/cat '{running}'\n",
+            seen = home.path("seen").display(),
+            row = row.display(),
+            transcript = home.path("claude/projects/work/old.jsonl").display(),
+            running = running.display(),
+        ),
+    );
+    let carried = page(&home, "review", "new");
+    assert!(carried.contains("sent-while-stopping"), "{carried}");
+    assert!(!carried.contains("still running"), "{carried}");
 }

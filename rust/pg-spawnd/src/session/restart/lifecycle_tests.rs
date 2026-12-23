@@ -21,8 +21,10 @@ struct Fake {
     unstoppable: Vec<&'static str>,
     ghost: RefCell<Option<&'static str>>,
     handoff_refusal: Option<&'static str>,
+    children_refusal: Option<&'static str>,
     stop_during_resume: Option<std::path::PathBuf>,
     turns: RefCell<Vec<String>>,
+    checked_cards: RefCell<Vec<std::path::PathBuf>>,
     calls: RefCell<Vec<String>>,
     alerts: RefCell<Vec<String>>,
     clock: RefCell<f64>,
@@ -44,8 +46,10 @@ impl Fake {
             unstoppable: Vec::new(),
             ghost: RefCell::default(),
             handoff_refusal: None,
+            children_refusal: None,
             stop_during_resume: None,
             turns: RefCell::new(turns),
+            checked_cards: RefCell::default(),
             calls: RefCell::default(),
             alerts: RefCell::default(),
             clock: RefCell::new(1000.0),
@@ -131,6 +135,10 @@ impl Host for Fake {
     fn handoff_check(&self) -> Result<(), String> {
         self.handoff_refusal.map_or(Ok(()), |why| Err(why.into()))
     }
+    fn children_check(&self, card: &std::path::Path) -> Result<(), String> {
+        self.checked_cards.borrow_mut().push(card.to_owned());
+        self.children_refusal.map_or(Ok(()), |why| Err(why.into()))
+    }
     fn assistant_turn(&self, id: &str) -> bool {
         if let Some(stop) = &self.stop_during_resume {
             fs::write(stop, "{}").unwrap();
@@ -181,6 +189,8 @@ fn setup(dir: &Path) -> std::path::PathBuf {
     .unwrap();
     fs::write(work.join("h.md"), "snapshot body\n").unwrap();
     fs::write(work.join("h.ready-snapshot.md"), "snapshot body\n").unwrap();
+    fs::write(work.join("h.card.md"), "card body\n").unwrap();
+    fs::write(work.join("h.card.ready-snapshot.md"), "card body\n").unwrap();
     let spec = json!({"model": "m", "effort": "e", "prompt_file": work.join("prompt.md"),
         "cwd": "/work", "handoff": work.join("h.md"), "host": "box"});
     fs::write(launch.join("routing.json"), spec.to_string()).unwrap();
@@ -192,7 +202,9 @@ fn setup(dir: &Path) -> std::path::PathBuf {
             .collect::<String>()
     };
     let doc = json!({"session_id": OLD, "handoff": work.join("h.md"), "handoff_sha256": sha("snapshot body\n"),
-        "handoff_snapshot": work.join("h.ready-snapshot.md"), "cwd": "/work"});
+        "handoff_snapshot": work.join("h.ready-snapshot.md"), "cwd": "/work",
+        "card": work.join("h.card.md"), "card_snapshot": work.join("h.card.ready-snapshot.md"),
+        "card_sha256": sha("card body\n")});
     fs::write(&marker, doc.to_string()).unwrap();
     marker
 }
@@ -544,7 +556,7 @@ fn an_older_live_session_of_the_role_also_blocks_the_successor() {
 }
 
 #[test]
-fn an_edited_snapshot_falls_back_to_the_original_and_two_bad_files_launch_nothing() {
+fn an_edited_snapshot_launches_nothing_although_the_original_still_matches() {
     let dir = tempfile::tempdir().unwrap();
     let marker = setup(dir.path());
     let work = dir.path().join("work");
@@ -554,24 +566,8 @@ fn an_edited_snapshot_falls_back_to_the_original_and_two_bad_files_launch_nothin
         vec![NEW1],
         vec![],
     );
-    assert_eq!(
-        successor::run(&host, &ctx(dir.path()), &marker),
-        Outcome::Started(NEW1.to_owned())
-    );
-    let restart = fs::read_to_string(dir.path().join("state/launch/routing.restart.md")).unwrap();
-    assert!(
-        restart.starts_with("Restart from handoff ") && restart.contains("/h.md."),
-        "{restart}"
-    );
-    // Both files differ from the recorded hash: no launch and one alert.
-    fs::write(work.join("h.md"), "also edited\n").unwrap();
-    let host = Fake::new(
-        vec![row(OLD, "routing-0001", Some("working"), 1)],
-        vec![NEW2],
-        vec![],
-    );
     let out = successor::run(&host, &ctx(dir.path()), &marker);
-    assert!(matches!(out, Outcome::Failed(_)));
+    assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
     assert_eq!((host.launches(), host.alerts.borrow().len()), (0, 1));
 }
 
@@ -968,3 +964,4 @@ fn required_live_session_alerts_once_at_31_minutes_with_pending_tool() {
 }
 
 mod more;
+mod pair;

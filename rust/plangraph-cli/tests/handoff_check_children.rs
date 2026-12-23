@@ -16,8 +16,12 @@ fn program(home: &Home, relative: &str, body: &str) {
 
 /// The start time of this test process, which stands for every running session.
 fn own_start() -> String {
+    // Field 22, counted from the line's start: the test binary's name holds no space.
     let stat = fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    pg_worker_core::session_live::start_time_of(&stat).unwrap_or_default()
+    stat.split_whitespace()
+        .nth(21)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// `claude agents --json` lists these sessions, each with a running daemon worker.
@@ -50,7 +54,7 @@ fn live_sessions(home: &Home, names: &[&str]) {
 /// The launch record of one session, as `pg-spawnd session --parent` writes it.
 fn launched(home: &Home, name: &str, extra: Value) {
     let mut record =
-        json!({"session_name": name, "parent": "build-l1", "cwd": format!("/work/{name}")});
+        json!({"session_name": name, "parent": "builder", "cwd": format!("/work/{name}")});
     record
         .as_object_mut()
         .unwrap()
@@ -93,6 +97,15 @@ fn a_card_that_omits_a_live_child_of_the_same_role_is_refused() {
     assert!(!out.contains("child session writer-0001"), "{out}");
     let (code, out) = flight(&home, "- FIXTURE-ITEM writer-0001 and writer-0002.");
     assert_eq!(code, 0, "{out}");
+    // A directory of a log path is not an entry for the child.
+    home.write("writer-0002/run.log", "step 3\n");
+    let log = home.path("writer-0002/run.log");
+    let line = format!("- FIXTURE-ITEM writer-0001 log {}", log.display());
+    let (code, out) = flight(&home, &line);
+    assert!(
+        code == 1 && out.contains("child session writer-0002"),
+        "{out}"
+    );
     // A longer name is another session.
     let (code, out) = flight(&home, "- FIXTURE-ITEM writer-00011 writer-0002");
     assert_eq!(code, 1, "{out}");
@@ -109,9 +122,9 @@ fn finished_children_and_other_parents_are_not_required() {
 }
 
 #[test]
-fn a_child_that_only_the_index_lists_and_an_unreadable_session_list_are_carried() {
+fn index_only_child_is_carried() {
     let home = Home::new();
-    home.write("routing/launch/children/build-l1.txt", "writer-0009\n");
+    home.write("routing/launch/children/builder.txt", "writer-0009\n");
     program(&home, "bin/claude", "exit 1");
     let (code, out) = flight(&home, "- none");
     assert_eq!(code, 1, "{out}");
@@ -125,9 +138,9 @@ fn a_child_that_only_the_index_lists_and_an_unreadable_session_list_are_carried(
 fn a_live_spawner_run_of_the_role_is_required_by_id_or_unique_prefix() {
     let home = Home::new();
     for (id, status, parent) in [
-        ("run-abcdef0011", "running", "build-l1-0002"),
-        ("run-abcdef0022", "queued", "build-l1"),
-        ("run-abcdef0033", "completed", "build-l1"),
+        ("run-abcdef0011", "running", "builder-0002"),
+        ("run-abcdef0022", "queued", "builder"),
+        ("run-abcdef0033", "completed", "builder"),
         ("run-abcdef0044", "running", "other-role-0001"),
     ] {
         home.write(
@@ -147,14 +160,82 @@ fn a_live_spawner_run_of_the_role_is_required_by_id_or_unique_prefix() {
     );
     let (code, out) = flight(&home, "- FIXTURE-ITEM run-abcdef0011 run-abcdef0022");
     assert_eq!(code, 0, "{out}");
+    // Eight characters that no other live run shares are enough.
+    let id = "run-0123456789";
+    home.write(
+        &format!("spawn/runs/{id}/record.json"),
+        &json!({"run_id": id, "status": "running", "parent_session": "builder"}).to_string(),
+    );
+    let (code, out) = flight(&home, "- run-abcdef0011 run-abcdef0022 01234567");
+    assert_eq!(code, 0, "{out}");
+    // A record that cannot be read may be a child of this role.
+    home.write("spawn/runs/run-fedcba9876/record.json", "{\"run_id\": ");
+    let (code, out) = flight(&home, "- run-abcdef0011 run-abcdef0022 01234567");
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("spawner records cannot be read") && out.contains("run-fedcba9876"),
+        "{out}"
+    );
+}
+
+/// The successor step asks only about children and subagents before it retires a session.
+#[test]
+fn the_cutover_check_looks_at_children_alone() {
+    let home = Home::new();
+    two_writers(&home);
+    let check = |lines: &str| {
+        let text = card(&[("In flight", lines)]);
+        let path = home.write("handoff.card.md", &text);
+        home.check(&["--children", path.to_str().unwrap()])
+    };
+    let (code, out) = check("- writer-0001 pid 999999999");
+    assert!(code == 1 && out.contains("writer-0002"), "{out}");
+    let (code, out) = check("- writer-0001 writer-0002 pid 999999999");
+    assert_eq!((code, out.as_str()), (0, ""));
+}
+
+/// A roster that is there and cannot be understood proves no child finished.
+#[test]
+fn a_roster_that_cannot_be_read_leaves_the_children_unknown() {
+    let home = Home::new();
+    two_writers(&home);
+    home.write("claude/daemon/roster.json", "[1]");
+    let (code, out) = flight(&home, "- none");
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("writer-0001") && out.contains("liveness unknown"),
+        "{out}"
+    );
+}
+
+/// An exited process that its parent has not reaped is over.
+#[test]
+fn a_run_whose_process_is_a_zombie_is_not_a_live_child() {
+    let home = Home::new();
+    let mut child = std::process::Command::new("/bin/true").spawn().unwrap();
+    let pid = child.id();
+    let stat = || fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    while !stat().contains(") Z") {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let start: u64 = stat().split_whitespace().nth(21).unwrap().parse().unwrap();
+    home.write(
+        "spawn/runs/run-abcdef0055/record.json",
+        &json!({"run_id": "run-abcdef0055", "status": "running", "parent_session": "builder",
+            "pid": pid, "pid_start": start})
+        .to_string(),
+    );
+    let (code, out) = flight(&home, "- none");
+    child.wait().unwrap();
+    assert_eq!(code, 0, "{out}");
 }
 
 #[test]
-fn a_card_written_while_an_in_session_subagent_runs_is_refused() {
+fn running_subagent_refuses_card() {
     let home = Home::new();
     home.write(
-        "routing/launch/sessions/build-l1-0002.json",
-        &json!({"session_name": "build-l1-0002", "job_id": "0a1b2c3d"}).to_string(),
+        "routing/launch/sessions/builder-0002.json",
+        &json!({"session_name": "builder-0002", "job_id": "0a1b2c3d"}).to_string(),
     );
     let state =
         |tasks: u64, kind: &str| json!({"inFlight": {"tasks": tasks, "kinds": [kind]}}).to_string();
@@ -165,6 +246,15 @@ fn a_card_written_while_an_in_session_subagent_runs_is_refused() {
         out.contains("in-session subagent running (local_agent)"),
         "{out}"
     );
+    // What cannot be read is not taken for "no subagent".
+    for unclear in [r#"{"inFlight": {"tasks": 2}}"#, "{\"inFlight\": "] {
+        home.write("claude/jobs/0a1b2c3d/state.json", unclear);
+        let (code, out) = flight(&home, "- none");
+        assert!(
+            code == 1 && out.contains("cannot tell whether an in-session subagent runs"),
+            "{unclear}: {out}"
+        );
+    }
     for quiet in [state(0, "local_agent"), state(1, "local_bash")] {
         home.write("claude/jobs/0a1b2c3d/state.json", &quiet);
         let (code, out) = flight(&home, "- none");
@@ -222,6 +312,15 @@ fn a_child_on_another_computer_is_listed_and_its_status_read_there() {
         "{out}"
     );
     assert!(!out.contains("liveness unknown"), "{out}");
+    // A prompt file of this computer names no status file on the other one.
+    let brief = home.write("here.brief.md", "brief\n");
+    launched(
+        &home,
+        "writer-0004",
+        json!({"host": "farbox", "prompt_file": brief}),
+    );
+    let (code, out) = flight(&home, "- none");
+    assert!(code == 1 && out.contains("status file -, last: -"), "{out}");
     program(&home, "bin/ssh", "exit 255");
     let (code, out) = flight(&home, "- none");
     assert_eq!(code, 1, "{out}");
@@ -234,14 +333,14 @@ fn the_resume_digest_of_the_successor_lists_the_carried_children() {
     two_writers(&home);
     let out = home
         .command(env!("CARGO_BIN_EXE_plangraph"))
-        .args(["resume-digest", "--role", "build-l1", "--tree"])
+        .args(["resume-digest", "--role", "builder", "--tree"])
         .arg(home.root.path())
         .env("XDG_STATE_HOME", home.path("xdg-state"))
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     let page = String::from_utf8_lossy(&out.stdout);
-    assert!(page.contains("== Children of build-l1: 2"), "{page}");
+    assert!(page.contains("== Children of builder: 2"), "{page}");
     for name in ["writer-0001", "writer-0002"] {
         assert!(
             page.contains(&format!("session {name} worktree /work/{name}"))
@@ -249,4 +348,23 @@ fn the_resume_digest_of_the_successor_lists_the_carried_children() {
             "{page}"
         );
     }
+}
+
+#[test]
+fn the_digest_says_when_a_status_file_is_not_available() {
+    let home = Home::new();
+    launched(&home, "writer-0007", json!({}));
+    live_sessions(&home, &["writer-0007"]);
+    let out = home
+        .command(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["resume-digest", "--role", "builder", "--tree"])
+        .arg(home.root.path())
+        .env("XDG_STATE_HOME", home.path("xdg-state"))
+        .output()
+        .unwrap();
+    let page = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        page.contains("session writer-0007 worktree /work/writer-0007 status - last: -"),
+        "{page}"
+    );
 }

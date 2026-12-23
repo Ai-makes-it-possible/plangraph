@@ -1,8 +1,15 @@
 //! The `Carried messages` part of `resume-digest`: the messages other sessions sent to the
-//! predecessor of a role that no turn of it took. The predecessor is found through the launch
-//! records and its transcript is only read. See `docs/SESSION-LIFECYCLE.md`.
+//! predecessor of a role that reached it after its card, and those before it that no turn
+//! took. A later turn is no proof that a message was handled, so what came after the card is
+//! carried either way. The predecessor is found through the launch records and its transcript
+//! is only read. See `docs/SESSION-LIFECYCLE.md`.
 
-use crate::{handoff_check::Places, site::resume::role_of};
+use super::late_notes::{handoff_of, original_of};
+use crate::{
+    handoff_check::{card_stamp, session_running, Places},
+    site::resume::role_of,
+};
+use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -12,12 +19,15 @@ use std::{
     io::{self, BufRead, BufReader},
     path::{Path, PathBuf},
     sync::LazyLock,
+    time::{Duration, Instant},
 };
 
 /// How many older sessions are read before one of them must have answered.
 const LOOK_BACK: usize = 5;
 /// The most bytes of message lines the page takes.
 const SHOWN_MAX: usize = 1 << 16;
+/// The longest wait for a predecessor that is still being stopped.
+const STOP_WAIT: Duration = Duration::from_secs(30);
 
 static MESSAGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)<cross-session-message\b([^>]*)>(.*)</cross-session-message>")
@@ -30,8 +40,10 @@ static SENDER: LazyLock<Regex> =
 struct Queued {
     time: String,
     raw: String,
-    /// It reached a turn's input; the turn has not answered yet.
+    /// It left the queue or reached a turn's input; the turn has not answered yet.
     delivered: bool,
+    /// The input row that carries its text was seen.
+    carried: bool,
     taken: bool,
 }
 
@@ -67,6 +79,7 @@ impl Replay {
                     time: row["timestamp"].as_str().unwrap_or("-").to_owned(),
                     raw: row["content"].as_str().unwrap_or_default().to_owned(),
                     delivered: false,
+                    carried: false,
                     taken: false,
                 });
             }
@@ -105,11 +118,13 @@ impl Replay {
             let raw = input.raw.trim();
             !raw.is_empty() && text.contains(raw)
         };
+        // One row carries one input: of two equal texts, the second stays waiting.
         if let Some(input) = self.inputs[self.open..]
             .iter_mut()
-            .find(|input| !input.taken && !input.delivered && carried(input))
+            .find(|input| !input.taken && !input.carried && carried(input))
         {
             input.delivered = true;
+            input.carried = true;
         }
     }
 
@@ -133,9 +148,13 @@ impl Replay {
     }
 }
 
-/// The inputs of a transcript that no turn took, and whether the session answered at all.
-/// Rows that are not JSON are passed over.
-fn untaken(transcript: &Path) -> io::Result<(Vec<(String, String)>, bool)> {
+/// The inputs of a transcript to carry, and whether the session answered at all: those that
+/// no turn took, and every one since `card`, or all of them without a card. Rows that are not
+/// JSON are passed over.
+fn carried_inputs(
+    transcript: &Path,
+    card: Option<DateTime<Utc>>,
+) -> io::Result<(Vec<Queued>, bool)> {
     if !fs::metadata(transcript)?.is_file() {
         return Err(io::Error::other("not a regular file"));
     }
@@ -146,13 +165,26 @@ fn untaken(transcript: &Path) -> io::Result<(Vec<(String, String)>, bool)> {
         }
     }
     let answered = !replay.answers.is_empty();
-    let left = replay
+    let since_card = |input: &Queued| {
+        card.is_none_or(|card| {
+            DateTime::parse_from_rfc3339(&input.time).map_or(true, |at| at >= card)
+        })
+    };
+    replay
         .inputs
-        .into_iter()
-        .filter(|input| !input.taken)
-        .map(|input| (input.time, input.raw))
-        .collect();
-    Ok((left, answered))
+        .retain(|input| !input.taken || since_card(input));
+    Ok((replay.inputs, answered))
+}
+
+/// When the predecessor's card was written: the earlier of the time in its header and the
+/// time of the file, so that neither a later stamp nor a later edit hides a message.
+fn card_time(places: &Places, role: &str) -> Option<DateTime<Utc>> {
+    let handoff = handoff_of(&places.routing, &places.home, role)?;
+    let card = original_of(&handoff).with_extension("card.md");
+    let found = fs::metadata(&card).ok().filter(|found| found.is_file())?;
+    let written: DateTime<Utc> = found.modified().ok()?.into();
+    let stamp = card_stamp(&fs::read_to_string(&card).ok()?)?.and_utc();
+    Some(stamp.min(written))
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -191,8 +223,8 @@ fn sessions(routing: &Path, role: &str) -> BTreeMap<u64, Value> {
 }
 
 /// The sessions of the role older than the one asking (known by its session or job id), else
-/// all of them; newest first.
-fn older(places: &Places, role: &str, job: Option<&Path>) -> Vec<Value> {
+/// all of them; newest first. Also says whether the one asking is known.
+fn older(places: &Places, role: &str, job: Option<&Path>) -> (Vec<Value>, bool) {
     let mut sessions = sessions(&places.routing, role);
     let job = job
         .and_then(Path::file_name)
@@ -208,7 +240,7 @@ fn older(places: &Places, role: &str, job: Option<&Path>) -> Vec<Value> {
     if let Some(own) = own {
         sessions.retain(|counter, _| *counter < own);
     }
-    sessions.into_values().rev().collect()
+    (sessions.into_values().rev().collect(), own.is_some())
 }
 
 /// The transcript of a recorded session: the one its job state names, else the file of its
@@ -236,6 +268,7 @@ fn transcript(places: &Places, record: &Value) -> Option<PathBuf> {
 /// Text for the page: secret-shaped parts and control characters removed, lines kept.
 fn shown(text: &str) -> String {
     let flat: String = text
+        .replace("\r\n", "\n")
         .chars()
         .map(|c| match c {
             '\n' | '\t' => c,
@@ -247,7 +280,8 @@ fn shown(text: &str) -> String {
 }
 
 /// One message as its head line, its text and the transcript that holds it.
-fn message(time: &str, raw: &str, transcript: &Path) -> Option<(String, String, PathBuf)> {
+fn message(input: &Queued, transcript: &Path) -> Option<(String, String, PathBuf)> {
+    let (time, raw) = (&input.time, &input.raw);
     let found = MESSAGE.captures(raw)?;
     let names: Vec<_> = SENDER.captures_iter(&found[1]).collect();
     let sender = names
@@ -262,17 +296,43 @@ fn message(time: &str, raw: &str, transcript: &Path) -> Option<(String, String, 
         .take(6)
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let head = format!("- {time} from {} [message {id}]", shown(sender));
+    let note = if input.taken {
+        " (a turn followed it; that is no proof it was handled)"
+    } else {
+        ""
+    };
+    let head = format!("- {time} from {} [message {id}]{note}", shown(sender));
     let text = shown(found[2].trim_matches('\n'));
     Some((head, text, transcript.to_owned()))
+}
+
+/// Wait for a predecessor that is still running to be stopped, so that what reaches it until
+/// then is read; a note when it does not stop.
+fn wait_for_stop(places: &Places, role: &str, record: &Value) -> Option<String> {
+    let name = record["session_name"].as_str()?;
+    let deadline = Instant::now() + STOP_WAIT;
+    while session_running(places, name, record["session_id"].as_str()) {
+        if Instant::now() >= deadline {
+            return Some(format!(
+                "note: {name} was still running: messages sent to it after this was read are not listed; run `plangraph resume-digest --role {role}` again once it has stopped"
+            ));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    None
 }
 
 /// The page lines for `role`; `job` is the job directory of the session asking. A session that
 /// never answered (a start that was given up) does not hide the one before it.
 pub fn section(places: &Places, role: &str, job: Option<&Path>) -> Vec<String> {
-    let records = older(places, role, job);
+    let (records, own) = older(places, role, job);
+    let card = card_time(places, role);
     let mut from = None;
     let mut notes = Vec::new();
+    // Only a session that knows itself can tell the others from itself.
+    if let Some(newest) = records.first().filter(|_| own) {
+        notes.extend(wait_for_stop(places, role, newest));
+    }
     let mut messages = Vec::new();
     for record in records.iter().take(LOOK_BACK) {
         let name = record["session_name"].as_str().unwrap_or(role).to_owned();
@@ -283,12 +343,12 @@ pub fn section(places: &Places, role: &str, job: Option<&Path>) -> Vec<String> {
             ));
             continue;
         };
-        match untaken(&path) {
+        match carried_inputs(&path, card) {
             Ok((inputs, answered)) => {
                 // The messages of older sessions come first on the page.
                 let mut found: Vec<_> = inputs
                     .iter()
-                    .filter_map(|(time, raw)| message(time, raw, &path))
+                    .filter_map(|input| message(input, &path))
                     .collect();
                 found.append(&mut messages);
                 messages = found;
@@ -316,19 +376,23 @@ pub fn section(places: &Places, role: &str, job: Option<&Path>) -> Vec<String> {
     };
     let mut lines = vec![format!("== Carried messages from {from}: {count}")];
     lines.append(&mut notes);
+    // The newest messages matter most: the page is filled from the end.
+    let mut shown = Vec::new();
     let mut used = 0;
-    for (index, (head, text, path)) in messages.iter().enumerate() {
-        used += head.len() + text.len();
+    for (index, (head, text, path)) in messages.iter().enumerate().rev() {
+        let mut block = vec![head.clone()];
+        block.extend(text.lines().map(|line| format!("  {line}")));
+        used += block.iter().map(|line| line.len() + 1).sum::<usize>();
         if used > SHOWN_MAX {
             lines.push(format!(
-                "{} more, see {}",
-                messages.len() - index,
+                "{} earlier not shown, see {}",
+                index + 1,
                 path.display()
             ));
             break;
         }
-        lines.push(head.clone());
-        lines.extend(text.lines().map(|line| format!("  {line}")));
+        shown.push(block);
     }
+    lines.extend(shown.into_iter().rev().flatten());
     lines
 }

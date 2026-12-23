@@ -3,7 +3,7 @@
 use super::{hosts::Hosts, Places};
 use pg_worker_core::{host_command, session_live};
 use serde_json::Value;
-use std::{collections::HashMap, fs, path::PathBuf, process::Command, time::Duration};
+use std::{collections::HashMap, fs, io, path::PathBuf, process::Command, time::Duration};
 
 /// Separates the parts of another computer's session listing.
 const PART: &str = "@@plangraph@@";
@@ -44,23 +44,41 @@ fn parse_rows(text: &str) -> Option<Vec<Value>> {
         .cloned()
 }
 
-fn workers_of(text: &str) -> Value {
+/// The worker map of a daemon roster; None when the text is not a roster. A computer without
+/// one (`text` empty) runs no daemon.
+fn workers_of(text: &str) -> Option<Value> {
+    if text.trim().is_empty() {
+        return Some(Value::Object(Default::default()));
+    }
     serde_json::from_str::<Value>(text.trim())
-        .map_or(Value::Null, |mut roster| roster["workers"].take())
+        .ok()?
+        .get_mut("workers")
+        .filter(|workers| workers.is_object())
+        .map(Value::take)
 }
 
-/// This computer's sessions; None when they cannot be listed.
-pub(super) fn local(places: &Places) -> Option<Listing> {
+/// The start time of a process that still runs.
+fn running_start(stat: &str) -> Option<String> {
+    session_live::start_time_of(stat).filter(|_| !session_live::exited_stat(stat))
+}
+
+/// This computer's sessions; None when they cannot be listed or the roster that proves them
+/// cannot be read.
+pub(super) fn local(places: &Places, hosts: &Hosts) -> Option<Listing> {
     let output = host_command::capture(
         Command::new("claude").args(["agents", "--json"]),
-        Duration::from_secs(30),
+        Duration::from_secs(30).min(hosts.remaining()),
     )
     .ok()
     .filter(|output| output.status.success())?;
     let rows = parse_rows(&String::from_utf8_lossy(&output.stdout))?;
     let roster = std::env::var_os("CLAUDE_DAEMON_ROSTER")
         .map_or_else(|| places.claude.join("daemon/roster.json"), PathBuf::from);
-    let workers = workers_of(&fs::read_to_string(roster).unwrap_or_default());
+    let workers = match fs::read_to_string(roster) {
+        Ok(text) => workers_of(&text)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => workers_of("")?,
+        Err(_) => return None,
+    };
     let started = cfg!(target_os = "linux").then(|| {
         workers
             .as_object()
@@ -70,7 +88,7 @@ pub(super) fn local(places: &Places) -> Option<Listing> {
             .filter_map(|entry| entry["pid"].as_i64())
             .filter_map(|pid| {
                 let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-                Some((pid, session_live::start_time_of(&stat)?))
+                running_start(&stat).map(|start| (pid, start))
             })
             .collect()
     });
@@ -87,7 +105,8 @@ pub(super) fn remote(host: &str, hosts: &Hosts) -> Option<Listing> {
         r#"export PATH="$HOME/.local/bin:$PATH"
 rows=$(claude agents --json) || exit 9
 printf '%s\n{PART}\n' "$rows"
-cat "${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/daemon/roster.json" 2>/dev/null
+r="${{CLAUDE_DAEMON_ROSTER:-${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/daemon/roster.json}}"
+if [ -e "$r" ]; then cat "$r" || exit 9; fi
 printf '\n{PART}\n'
 if [ -d /proc/self ]; then echo proc; cat /proc/[0-9]*/stat 2>/dev/null; else echo noproc; fi
 printf '\n{PART}\nend\n'
@@ -104,13 +123,13 @@ printf '\n{PART}\nend\n'
             .lines()
             .filter_map(|line| {
                 let pid = line.split_whitespace().next()?.parse().ok()?;
-                Some((pid, session_live::start_time_of(line)?))
+                running_start(line).map(|start| (pid, start))
             })
             .collect()
     });
     Some(Listing {
         rows: parse_rows(rows)?,
-        workers: workers_of(roster),
+        workers: workers_of(roster)?,
         started,
     })
 }

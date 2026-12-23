@@ -1,6 +1,5 @@
 //! `pg-spawnd session-lifecycle successor <ready marker>|pre-shutdown|boot-resume|retire|restart-prompt`.
 
-use super::prompt;
 use super::{
     lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
     retire,
@@ -8,6 +7,7 @@ use super::{
     stalled,
     successor::{self, Outcome},
 };
+use super::{prompt, ready_verify};
 use crate::session::{agent_roster, paths::var, process};
 use pg_worker_core::session_live::start_time_of;
 use serde_json::Value;
@@ -20,7 +20,7 @@ use std::{
 };
 
 const USAGE: &str =
-    "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled | restart-prompt";
+    "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled | restart-prompt | ready-verify";
 
 /// Field 22 of /proc/<pid>/stat, the process start time the daemon roster records.
 fn process_start(pid: i64) -> Option<String> {
@@ -97,6 +97,32 @@ impl Host for Machine {
         }
         Err(format!(
             "oversight handoff-check refused ({rc}): {}",
+            output.trim()
+        ))
+    }
+
+    fn children_check(&self, card: &Path) -> Result<(), String> {
+        let name = format!("handoff-check{}", std::env::consts::EXE_SUFFIX);
+        let sibling = std::env::current_exe()
+            .ok()
+            .map(|path| path.with_file_name(name))
+            .filter(|path| path.is_file());
+        let program = var("AUTOOS_HANDOFF_CHECK")
+            .map(PathBuf::from)
+            .or(sibling)
+            .unwrap_or_else(|| "handoff-check".into());
+        let (rc, output) = self
+            .run(&[
+                program.to_string_lossy().into_owned(),
+                "--children".into(),
+                card.display().to_string(),
+            ])
+            .map_err(|e| format!("handoff-check unavailable at cutover: {e}"))?;
+        if rc == 0 {
+            return Ok(());
+        }
+        Err(format!(
+            "handoff-check refused the cutover ({rc}): {}",
             output.trim()
         ))
     }
@@ -205,6 +231,12 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
         .is_some_and(|command| command == "restart-prompt")
     {
         return prompt::command(&args[1..]);
+    }
+    if args
+        .first()
+        .is_some_and(|command| command == "ready-verify")
+    {
+        return ready_verify::command(&args[1..]);
     }
     let home = std::env::home_dir().unwrap_or_default();
     let state =

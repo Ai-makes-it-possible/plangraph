@@ -1,22 +1,23 @@
 mod card;
 pub mod cli;
-mod late_notes;
 pub mod lifecycle;
 #[cfg(test)]
 mod lifecycle_tests;
 mod prompt;
+mod ready_verify;
 pub mod retire;
 pub mod shutdown;
 mod stalled;
 pub mod successor;
 
 use super::{
-    paths::{io_text, Paths},
+    paths::{io_text, normalize, Paths},
     policy, read_writer_prompt, settings, Caps, Request,
 };
 use regex::Regex;
 use serde_json::Value;
 use std::{
+    fs,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -40,9 +41,11 @@ pub(super) fn prepare(
         return Ok(None);
     };
     let caps = policy::select_caps(active_policy, &args.role, request.override_cap.as_ref()).caps;
-    let supplied = Path::new(&args.prompt);
-    let supplied = read_writer_prompt(supplied)
-        .map_err(|e| format!("prompt file: {}", io_text(&e, supplied)))?;
+    let path = Path::new(&args.prompt);
+    let prompt_error = |e| format!("prompt file: {}", io_text(&e, path));
+    let supplied = read_writer_prompt(path).map_err(prompt_error)?;
+    // Checked with plain line ends, but carried over as written, unless it was rendered.
+    let written = fs::read_to_string(path).map_err(prompt_error)?;
     let window = settings::effective_window(caps.hard);
     let cwd = Path::new(&args.cwd);
     // Older text in a prompt never refuses a restart: the launcher writes the correct
@@ -72,7 +75,11 @@ pub(super) fn prepare(
         caps.hard
     );
     // A source prompt can carry earlier restart lines and a whole generated preamble.
-    let body = prompt::body(&supplied);
+    let body = prompt::body(if normalize(&written) == supplied {
+        &written
+    } else {
+        &supplied
+    });
     if !warnings.is_empty() {
         prompt.push_str(prompt::WINS);
         prompt.push('\n');

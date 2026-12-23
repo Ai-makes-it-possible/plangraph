@@ -1,1 +1,1 @@
-- **HANDOFF-READY-SNAPSHOT:** a restart that starts from the ready snapshot writes what the session changed afterwards to `<stem>.late-notes.md` next to the handoff, and `plangraph resume-digest` shows it to the successor.
+- **HANDOFF-READY-SNAPSHOT:** a restart starts from the handoff and card of `ready` only when both still verify (`pg-spawnd session-lifecycle ready-verify` gives a watchdog the same check), and writes what the session changed afterwards to `<stem>.late-notes.md` next to the handoff, and `plangraph resume-digest` shows it to the successor.
