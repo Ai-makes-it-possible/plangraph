@@ -11,6 +11,9 @@ mod deployment_graph;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
+#[cfg(test)]
+#[path = "../../../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
 pub(super) mod named_close;
 mod part_reconcile;
 mod reconcile;
@@ -21,6 +24,7 @@ pub(super) mod request_rss;
 mod spec_prerequisites;
 mod startup;
 mod trace;
+mod unread_body;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
 use std::{ffi::CString, marker::PhantomData, ptr, rc::Rc, sync::OnceLock};

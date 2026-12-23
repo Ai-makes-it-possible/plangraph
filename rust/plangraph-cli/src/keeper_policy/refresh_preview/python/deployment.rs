@@ -56,7 +56,8 @@ impl Python {
         self.bind_method(&read, "ready_data", &READY_DATA)?;
         read::install_text(self)?;
         super::deployment_graph::install(self)?;
-        undeployed::install(self)
+        undeployed::install(self)?;
+        super::unread_body::install(self)
     }
 
     /// Preserve inherited method binding without evaluating Python source.

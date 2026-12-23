@@ -1,6 +1,100 @@
-//! Exercise the existing, frozen automatic close primitive through the named-only adapter.
+//! Exercise the deployment bindings against the existing, frozen Keeper store.
+use super::super::keeper_postgres;
 use super::*;
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+use crate::keeper_policy::refresh_preview::daemon::test_support::{
+    interpreter_for, interpreter_with,
+};
+
+/// Field selection drops `state` from rows, so effective counts must come from the store.
+#[test]
+fn selected_snapshot_fields_keep_effective_counts() {
+    const DSN: &str = "PG_DSN";
+    const CHILD_DB: &str = "PG_DEPLOYMENT_SNAPSHOT_DB";
+    let Some(py) = interpreter_with(
+        module_path!(),
+        "selected_snapshot_fields_keep_effective_counts",
+        |child| {
+            child.env_remove(CHILD_DB);
+            let postgres = keeper_postgres::command();
+            if let Some(postgres) = &postgres {
+                child.env(CHILD_DB, "1");
+                for (key, value) in postgres.get_envs() {
+                    match value {
+                        Some(value) => child.env(key, value),
+                        None => child.env_remove(key),
+                    };
+                }
+            }
+            postgres
+        },
+    ) else {
+        return;
+    };
+    if std::env::var_os(CHILD_DB).is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let schema = format!("keeper_fields_{}", std::process::id());
+    let yes = py.module("builtins").unwrap().attr("True").unwrap();
+    let conn = py
+        .module("plangraph.keeper.db")
+        .unwrap()
+        .attr("open_db")
+        .unwrap()
+        .call(
+            &[&py.text(&dir.path().to_string_lossy()).unwrap()],
+            &[("create", &yes), ("schema", &py.text(&schema).unwrap())],
+        )
+        .unwrap();
+    let mut db = postgres::Client::connect(&std::env::var(DSN).unwrap(), postgres::NoTls).unwrap();
+    db.batch_execute(&format!("SET search_path TO {schema}"))
+        .unwrap();
+    db.batch_execute(crate::keeper_deployment_schema::INSTALL)
+        .unwrap();
+    db.batch_execute(
+        "INSERT INTO items(key,project,id,title,state) VALUES
+           ('demo:SHIPPED','demo','SHIPPED','Shipped','done'),
+           ('demo:MERGED','demo','MERGED','Merged','done'),
+           ('demo:OPEN','demo','OPEN','Open','open');
+         INSERT INTO keeper_deployment(key,epoch,close_seq,disposition)
+           VALUES ('demo:SHIPPED',0,0,'deployed')",
+    )
+    .unwrap();
+    py.bind_deployment().unwrap();
+    let store = py
+        .module("plangraph.keeper.store")
+        .unwrap()
+        .attr("Store")
+        .unwrap()
+        .call(&[&conn], &[])
+        .unwrap();
+    let snapshot: Value = store
+        .attr("_snapshot")
+        .unwrap()
+        .call(
+            &[&py.int(0).unwrap()],
+            &[
+                ("fields", &py.text("title").unwrap()),
+                ("closed", &py.text("1").unwrap()),
+            ],
+        )
+        .and_then(|reply| reply.decode_json())
+        .unwrap();
+    conn.method("close", &[]).unwrap();
+    db.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .unwrap();
+    assert_eq!(
+        snapshot["items"],
+        json!([
+            {"key":"demo:MERGED","title":"Merged"},
+            {"key":"demo:SHIPPED","title":"Shipped"}
+        ])
+    );
+    assert_eq!(
+        snapshot["effective_counts"],
+        json!({"states":{"deployed":1,"done":1},"done":1,"deployed":1,"completed":2})
+    );
+}
 
 /// A verified merge with no live proof closes only when the named adapter is active.
 #[test]
