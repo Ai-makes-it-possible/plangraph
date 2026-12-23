@@ -97,6 +97,11 @@ impl Host {
         Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .env_clear()
             .env("HOME", &self.fixture.home)
+            .env("CARGO_TARGET_DIR", self.fixture.home.join("target"))
+            .env(
+                "PLANGRAPH_CARGO_TARGET_DIR",
+                self.fixture.home.join("target"),
+            )
             .env("PATH", &self.fixture.tools)
             .args(["host-sync", "run"])
             .arg(&self.fixture.config)

@@ -139,6 +139,10 @@ setting() {
   done
   echo "$value"
 }
+uptime() {
+  read -r up _ < /proc/uptime
+  echo "${up%.*}${up#*.}"
+}
 boot() {
   command=$(setting ExecStart)
   eval "set -- ${command#:}"
@@ -190,6 +194,26 @@ case "$verb" in
         /usr/bin/rm -f "${transient:?}/${unit:?}" "${loaded:?}/transient/${unit:?}"
       fi
     fi
+    if [ ! -f "$transient/$unit" ]; then
+      case "$*" in *--property=MainPID)
+        # `hang-pid`: asking for the installed unit's main process never answers.
+        [ -e "$HOME/hang-pid" ] && exec /usr/bin/sleep 170
+        # `late-ready`: it shows its process one second before 120 s are up, and the query
+        # made just before is slow. Ages are centiseconds of the clock host sync waits by.
+        if [ -s "$HOME/late-ready" ]; then
+          read -r began < "$HOME/late-ready"
+          age=$(( $(uptime) - began ))
+          if [ $age -lt 11900 ]; then
+            if [ $age -ge 8000 ] && [ ! -e "$HOME/slowed" ]; then
+              : > "$HOME/slowed"
+              left=$(( 11850 - age ))
+              /usr/bin/sleep "$(printf '%d.%02d' $(( left / 100 )) $(( left % 100 )))"
+            fi
+            echo MainPID=0; exit 0
+          fi
+        fi ;;
+      esac
+    fi
     if [ -f "$transient/$unit" ]; then
       echo Transient=yes; echo "FragmentPath=$transient/$unit"
     else
@@ -201,17 +225,28 @@ case "$verb" in
     elif alive "$unit"; then echo "MainPID=$number"; else echo MainPID=0; fi
     if [ -e "$HOME/stopping" ]; then echo ActiveState=deactivating; echo Job=7
     elif [ -e "$HOME/starting" ]; then echo ActiveState=activating; echo Job=8
+    elif [ -e "$HOME/hung" ]; then echo ActiveState=activating; echo Job=9
     elif alive "$unit"; then echo ActiveState=active; echo Job=
     else echo ActiveState=inactive; echo Job=; fi ;;
   list-jobs)
-    if [ -e "$HOME/stopping" ]; then echo "7 $unit stop waiting"
-    elif [ -e "$HOME/starting" ]; then echo "8 $unit start waiting"; fi ;;
+    # `job-ends`: the queued job ends between the two queries.
+    if [ -e "$HOME/job-ends" ] && [ -e "$HOME/stopping" ]; then
+      /usr/bin/rm "${HOME:?}/stopping"
+      halt
+      /usr/bin/rm -f "${transient:?}/${unit:?}" "${loaded:?}/transient/${unit:?}"
+    elif [ -e "$HOME/job-ends" ] && [ -e "$HOME/starting" ]; then
+      /usr/bin/rm "${HOME:?}/starting"
+      boot
+    elif [ -e "$HOME/stopping" ]; then echo "7 $unit stop waiting"
+    elif [ -e "$HOME/starting" ]; then echo "8 $unit start waiting"
+    elif [ -e "$HOME/hung" ]; then echo "9 $unit start waiting"; fi ;;
   stop)
     if [ -e "$HOME/fail-stop" ]; then /usr/bin/rm "${HOME:?}/fail-stop"; exit 1; fi
     # The run is killed while its stop job is still under way.
     if [ -e "$HOME/kill-during-stop" ]; then
       /usr/bin/rm "${HOME:?}/kill-during-stop"; : > "$HOME/stopping"; kill -9 $PPID; exit 1
     fi
+    /usr/bin/rm -f "${HOME:?}/hung"
     halt
     /usr/bin/rm -f "${transient:?}/${unit:?}" "${loaded:?}/transient/${unit:?}" ;;
   restart)
@@ -229,11 +264,19 @@ case "$verb" in
     if [ ! -f "$transient/$unit" ]; then
       if [ -e "$HOME/kill-at-start" ]; then /usr/bin/rm "$HOME/kill-at-start"; kill -9 $PPID; exit 1; fi
       [ -e "$HOME/fail-start" ] && exit 1
+      # `start-hangs`: the start job never ends; only a start that waits for it hangs.
+      if [ -e "$HOME/start-hangs" ]; then
+        case "$*" in *--no-block*) : > "$HOME/hung"; exit 0 ;; esac
+        exec /usr/bin/sleep 170
+      fi
       if [ -e "$HOME/kill-while-starting" ]; then
         /usr/bin/rm "${HOME:?}/kill-while-starting"; : > "$HOME/starting"; kill -9 $PPID; exit 1
       fi
     fi
     boot
+    if [ ! -f "$transient/$unit" ] && [ -e "$HOME/late-ready" ]; then
+      uptime > "$HOME/late-ready"
+    fi
     if [ ! -f "$transient/$unit" ] && [ -e "$HOME/kill-after-start" ]; then
       /usr/bin/rm "${HOME:?}/kill-after-start"; kill -9 $PPID
     fi ;;

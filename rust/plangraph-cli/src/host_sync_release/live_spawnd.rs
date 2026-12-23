@@ -7,18 +7,22 @@ use super::super::{
     state_path,
     units::{query, systemctl},
 };
-use super::{main_pid, output, rest, settle, systemctl_within, work, Settled, SETTLE_LIMIT};
+use super::{main_pid, output, rest, settle, wait, work, Settled, SETTLE_LIMIT};
 use crate::deploy_manifest::Manifest;
 use crate::land::deploy_host::{RealSys, Sys};
 use pg_worker_core::readiness_receipt::{parse, Receipt};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
+    ops::ControlFlow,
     path::{Path, PathBuf},
     process::Command,
-    thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
+
+#[path = "live_unit_state.rs"]
+mod unit_state;
+use unit_state::{unit_state, Job};
 
 pub(in crate::host_sync::release) const SPAWND: &str = "pg-spawnd-serve.service";
 const DROP_IN: &str = "10-plangraph-handover.conf";
@@ -256,7 +260,8 @@ fn take_over(
     manifest: &Manifest,
     deadline: Instant,
 ) -> Result<(), String> {
-    match step(&["start", SPAWND]) {
+    // Only the judgement waits for the start, inside its limit.
+    match step(&["start", "--no-block", SPAWND]) {
         Ok(()) => judge(home, dir, manifest, deadline),
         Err(why) => Err(revived(home, dir, why)),
     }
@@ -284,66 +289,6 @@ pub(super) fn hand_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<
     Ok(true)
 }
 
-/// What the manager says about the spawner's unit now.
-struct UnitState {
-    transient: bool,
-    pid: u32,
-    active: bool,
-    queued: Option<Job>,
-}
-
-#[derive(Clone, Copy)]
-enum Job {
-    /// The unit is being ended, by a stop or anything else that is not a start.
-    Stop,
-    /// A start or a restart of it.
-    Start,
-}
-
-/// Ask the manager for everything recovery decides on, within the wait's limit.
-fn unit_state(deadline: Instant) -> Result<UnitState, String> {
-    let shown = systemctl_within(
-        &[
-            "show",
-            SPAWND,
-            "--property=Transient",
-            "--property=MainPID",
-            "--property=ActiveState",
-            "--property=Job",
-        ],
-        rest(deadline),
-    )?;
-    let value = |name: &str| {
-        let line = shown.lines().find_map(|line| line.strip_prefix(name));
-        line.unwrap_or_default().trim()
-    };
-    let id = value("Job=");
-    let queued = if id.is_empty() {
-        (value("ActiveState=") == "deactivating").then_some(Job::Stop)
-    } else {
-        let jobs = systemctl_within(
-            &["list-jobs", "--plain", "--no-legend", SPAWND],
-            rest(deadline),
-        )?;
-        let kind = jobs.lines().find_map(|line| {
-            let mut fields = line.split_whitespace();
-            (fields.next() == Some(id)).then(|| fields.nth(1))?
-        });
-        match kind {
-            Some("start" | "restart") => Some(Job::Start),
-            Some(_) => Some(Job::Stop),
-            // It ended since it was shown: the whole state is asked again.
-            None => return Err(format!("{SPAWND}: job {id} is no longer listed")),
-        }
-    };
-    Ok(UnitState {
-        transient: value("Transient=") == "yes",
-        pid: value("MainPID=").parse().unwrap_or(0),
-        active: value("ActiveState=") == "active",
-        queued,
-    })
-}
-
 /// Finish a switch that an earlier run left open: cut short, or with a daemon not yet ready.
 /// Nothing queued is cancelled while the one limit of the wait lasts.
 pub(super) fn resume(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
@@ -351,22 +296,19 @@ pub(super) fn resume(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(),
         return Ok(());
     }
     let deadline = Instant::now() + SETTLE_LIMIT;
-    let pause = Duration::from_secs(1);
     let (mut stopped, mut started) = (false, false);
-    let state = loop {
-        let state = unit_state(deadline);
-        match state.as_ref().ok().map(|state| state.queued) {
-            Some(None) => break state,
-            Some(Some(Job::Stop)) => stopped = true,
-            Some(Some(Job::Start)) => started = true,
-            // Unknown: asked again while the limit lasts.
-            None => {}
+    // Unknown is asked again while the limit lasts; a job, queued or just ended, is read past.
+    let state = wait(deadline, || match unit_state(deadline) {
+        Ok(state) => {
+            match state.queued.or(state.ended) {
+                Some(Job::Stop) => stopped = true,
+                Some(Job::Start) => started = true,
+                None => return ControlFlow::Break(Ok(state)),
+            }
+            ControlFlow::Continue(Ok(state))
         }
-        if rest(deadline) < pause * 2 {
-            break state;
-        }
-        thread::sleep(pause);
-    };
+        Err(why) => ControlFlow::Continue(Err(why)),
+    });
     match state {
         // A stop was under way: what it ended comes back.
         _ if stopped => revive(home, dir),

@@ -119,3 +119,38 @@ fn spawnd_host_unit_goes_back_when_the_manager_never_answers() {
     assert!(run.wait().unwrap().success());
     assert_eq!(ran(&host), "previous\nprevious\ninstalled\n");
 }
+
+/// A stop that ends between the two queries still counts: the previous daemon comes back.
+#[test]
+fn spawnd_host_unit_restores_after_a_stop_that_ended_between_queries() {
+    let host = releasing_host(&[]);
+    let previous = host.pid(SPAWND);
+    host.touch("kill-during-stop");
+    let killed = host.fixture.run();
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    host.touch("job-ends");
+    let next = host.fixture.run();
+    assert!(next.status.success(), "{next:?}");
+    assert_switched(&host, &previous);
+    assert!(alive(&seat(&host)), "the seat run");
+    assert_eq!(ran(&host), "previous\nprevious\ninstalled\n");
+}
+
+/// A start that ends between the two queries is asked for readiness, and unready is undone.
+#[test]
+fn spawnd_host_unit_asks_a_start_that_ended_between_queries() {
+    let host = releasing_host(&[]);
+    host.touch("kill-while-starting");
+    let killed = host.fixture.run();
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    let unready = receipt("unready", "pg-spawnd 0.1.0", "ok", "missing");
+    fs::write(host.path("ready-reply"), unready).unwrap();
+    host.touch("job-ends");
+    let next = host.fixture.run();
+    assert_eq!(next.status.code(), Some(1), "{next:?}");
+    assert!(
+        text(&next.stderr).contains("the previous daemon runs again"),
+        "{next:?}"
+    );
+    assert_eq!(ran(&host), "previous\ninstalled\nprevious\ninstalled\n");
+}

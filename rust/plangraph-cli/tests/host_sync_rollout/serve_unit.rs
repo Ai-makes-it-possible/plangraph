@@ -3,6 +3,8 @@ use super::*;
 
 #[path = "serve_host.rs"]
 mod host;
+#[path = "serve_wait.rs"]
+mod limit;
 #[path = "serve_recovery.rs"]
 mod recovery;
 #[path = "serve_restart.rs"]
