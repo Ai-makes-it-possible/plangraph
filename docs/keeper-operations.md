@@ -142,6 +142,8 @@ writes. The client saves a fresh invocation ID and one file per write before sen
 its entries in order. With no override, the client uses its local state directory and a queue
 bound to the run credential.
 
+The `plangraph` verbs that build or test (`fast-checks`, `ci`, `affected-test-run`, `test-vacuity`) lower themselves to [build priority](operations/run-priority.md); keeper verbs keep the caller's.
+
 `pg replay` resumes the same queue with the original run credential. The keeper authenticates
 before reading request bodies. A verified revoked run credential only permits exact receipt
 readback on the receipt routes. The keeper commits the mutation and its result together, so the
@@ -287,6 +289,30 @@ change is a `priority_set` event with `was` and `reason`. `digest` carries `prio
 items per level) and `level10_warning` when level 10 holds more open items than lanes closed in
 the last 7 days.
 
+## Decisions reads of a write request
+
+The native daemon reads the decisions document (`origin/main` of its repository) once per write
+request. It reads before it takes the request lock when the request names a D-id or holds a
+`close_on_decision` or an `add_evidence` of kind `decision` (`apply_ops` and its dry run,
+`add_evidence`, `close_on_decision` with a `batch_ref`, `close_merged`, `reopen`, `answer`,
+`withdraw_review`, `waive_second_family`); `submit` and any other batch read when a check first
+needs the document. A row that reaches `main` after that read is not seen by the request's checks.
+So before a request that used the document commits, the Keeper asks the remote for the head of
+`main` once more (`git ls-remote`). That question runs under the lock and has a limit of its own,
+5 seconds, whatever the read limit is; over it the request is rolled back and refused with
+`the decisions could not be checked, send it again`. When the head moved, nothing is committed:
+the document is read again outside the lock and the request runs again; after the third move it is
+refused with `the decisions changed three times while this request ran, send it again`. When the
+database session ends during that roll back, the request is answered with 503 and does not run
+again. A head that
+cannot be read refuses like an unreadable origin. A request that did not use the document, and a
+dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
+is still committed, except over the cap on refusals, where none is written. A row that lands
+between this question and the commit itself is still not seen. A failed early read is not kept: the
+verb tries once more when it needs the document, which is then under the lock. Requests never share
+a document. Keep a batch to at most 20 ops; its author cuts a larger one before sending it (the
+Keeper itself refuses only above 500).
+
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch
@@ -311,6 +337,10 @@ whose own or explicitly named repository failed retain the per-project refusal.
 The `deploy_snapshot_ms` counter measures repository deployment history and
 diff work. The `merge_refresh_release_snapshot` record reports the duration
 of the fleet receipt read and coverage indexing, including unavailable hosts.
+When one train part adds a binary entry point and another edits it, the
+snapshot combines their `Deploy:` hosts under the same binary target.
+The compatibility close path sends each part's changed paths and declared
+hosts to `plangraph keeper-policy deploy-part-hosts` and uses the same scope.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
@@ -330,6 +360,9 @@ directory and verifies the item, commit, host, successful check steps and spawne
 output fingerprint. The evidence records the run coordinates. The local evidence
 integration test clears the executable search path and uses `PG_KEEPER_POLICY_BIN`
 to exercise the Python entry point with the checkout-built policy binary.
+
+A run of `plangraph ci writer-gates` is no such evidence: it gates a writer's head on
+its own host and writes nothing to Keeper; see [Writer gates](ci-gate.md#writer-gates).
 
 For a production readback, save the queries and their exact UTC bounds.
 Collect the preceding six hours of unit receipts before the approved restart.
@@ -574,6 +607,84 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
+
+### Named merge close and deployment duties
+
+A named close with a recorded grant evaluates each exact key on the pinned
+default branch. Review, checks and per-item delivery evidence still apply.
+Preview the approved list using `plangraph merge-close --dry-run --key PROJECT:ITEM
+--decision D-NNNN`. Repeat `--key` for each approved key. Use `--apply` with the
+same grant and key list after the overseer approves the report and verifies the
+reaper dependency requirements.
+
+`plangraph merge-close --undeployed --json` returns known outstanding
+`project`, `key`, `host` and `unit` pairs visible to the authenticated caller.
+Use `--project`, `--host` and `--unit` to narrow the report. The response includes
+a distinct item count, a pair count and a holds list. Historical unknowns and
+work classified as nothing to deploy are absent from the outstanding pairs.
+
+The native Keeper reads the preceding schema during deployment rollout. The
+deployment-duty endpoint becomes available once the protected migration
+installs its projection. A follow-up pull request will require the migrated
+schema in the Keeper unit after the live migration.
+
+On Unix, `plangraph keeper --as ROLE show KEY` displays a completed item's
+deployment disposition. The same launcher uses explicit deployed edges in
+offline ready, blocked, critical, alerts and digest reads. For local administration,
+`plangraph keeper-policy client --config FILE admin export DIR` and the
+corresponding `admin import` preserve deployed edges in YAML.
+
+## Feeder start budget
+
+`serve-merge-refresh` also serves `/v1/feeder_backoff`, the shared count of
+feeder starts per item. Its records are Keeper journal events of the frozen
+`apply_revoked` ledger type, keyed to the item and tagged in the payload as
+`kind` `feeder_reserved`, `feeder_dispatched`, `feeder_settled`, `feeder_stopped`
+or `feeder_released`. The count therefore holds across hosts, restarts, released
+claims and item epochs. It needs no schema change, and the offline `admin verify`
+command accepts the records. A journal event whose type is itself `feeder_*` is
+an unreleased form: a request that would read it is refused and names the type.
+
+- An item gets at most two starts in any rolling hour. An attempt settled as
+  `capacity` uses no start.
+- Failed starts in a row delay the next one by 10, 30 and 90 minutes, measured
+  from the recorded outcome. The third stops the item and appends one
+  `incident_appended` event to it, also when the item is done or cancelled by
+  then. A success resets the streak.
+- A changed item definition (title, description, done criteria, dependencies or
+  card) or a new revision of its spec packet on the project's main ref opens a new
+  streak. The starts of the last hour still count.
+- A reservation without a recorded outcome holds the item as
+  `feeder_attempt_unresolved`.
+- The spec packets are read by their three file names. Each project repository's
+  ref is resolved to one commit, every file is read from that commit with
+  `git cat-file --batch-check`, and all of a request's reads share one deadline of
+  5 seconds. A reservation records the digest with its commit; only the digest is
+  compared, so a moved ref with the same files releases nothing.
+- A read of the projection holds the items of a repository that gave no answer as
+  `feeder_spec_unavailable` (held, spec not readable), shows their history under
+  the last packet a reservation read, and answers the other projects. A `reserve`,
+  `release` of a stop or `settle` that needs that repository fails.
+
+`GET /v1/feeder_backoff?fmt=json&project=plangraph` is read-only. It returns the
+limits and, per unfinished item with history, the count, streak, stop identity,
+next eligible time and unresolved attempts.
+
+`POST /v1/feeder_backoff` takes `op` `reserve`, `dispatch`, `settle` or
+`release`. `reserve` and `dispatch` come from the `l1` or `worker` principal that
+holds the claims, and `dispatch` names every member of the reservation. `settle`
+comes from the principal that reserved the attempt, also after its claim is gone.
+`success` needs a dispatch. An `abandoned` settlement may be `capacity` or
+`failure`: the feeder decides from its stored state, and without a stored state it
+is `capacity`. `reserve` and `dispatch` refuse control characters and backslashes
+in `attempt`, `host` and `status`.
+`release` comes from the router. It names `key`, a decision `reference` and
+either the current `stop`, or an unresolved `attempt` with `proof` that it started
+nothing and an item that is no longer claimed:
+
+```json
+{"op":"release","key":"plangraph:EXAMPLE","stop":"<stop from the read>","reference":"D-1"}
+```
 
 ## Split-review receipt read-back
 

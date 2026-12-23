@@ -70,7 +70,7 @@ runs:
       uses: ./.github/actions/bounded-step
       with:
         seconds: 465
-        command: cargo build -j 2 --release -p pg-spawnd -p plangraph-cli -p pg-policy --lib --bin pg-spawnd --bin plangraph --bin pg-policy --manifest-path rust/Cargo.toml
+        command: cargo build -j 4 --release -p pg-spawnd -p plangraph-cli -p pg-policy --lib --bin pg-spawnd --bin plangraph --bin pg-policy --manifest-path rust/Cargo.toml
 
     - name: Expose the fleet helper
       shell: bash

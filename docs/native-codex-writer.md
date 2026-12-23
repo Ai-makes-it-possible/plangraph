@@ -1,6 +1,6 @@
 # Native Codex writer runs
 
-The native head gate builds and stages one checkout-matched `pg-policy` executable for its changelog/docs and new-code checks. Both validators receive the admitted range.
+The native head gate builds and stages one checkout-matched `pg-policy` executable for its changelog/docs and new-code checks. Both validators receive the admitted range. Head gate commands run at [build priority](operations/run-priority.md); the writer process and its turns run at agent priority.
 
 Native Codex writer cards use `run_kind: "native-codex"`, `repo` (an explicit absolute local
 repository path; missing or relative paths are refused before admission), and `base_ref` (a `refs/heads/...` or `refs/tags/...` ref that exists on `origin` or, for a lane head never pushed, in the host repository; a ref found in neither is refused by name before any worktree is made).
@@ -221,6 +221,10 @@ the files are `status.txt` and `slices.json`. With a separate status path and no
 slice path, the slice file uses the status path with a `.slices.json` extension.
 Review prompts quote both files as writer evidence and mark absent artifacts as
 missing.
+
+A feeder-owned writer can [report a structured block](feeder-decision-evidence.md#parked-work)
+from a clean admitted head. The supervisor records `blocked_no_diff` and ends
+the turn without retrying it. A reopened writer starts with a fresh outcome.
 
 When a writer turn reports DONE for its exact HEAD, the native host calls
 `plangraph slices define` with the status artifact, head and keys previously
@@ -460,6 +464,10 @@ when that script is tracked in the checked revision.
 When the checkout supplies the policy crate, the head gate builds and stages
 its Cargo-reported executable under the gate's Cargo lease before running the
 language and Class-Search checks.
+When the head tracks the [writer gates](ci-gate.md#writer-gates) entry, the head
+gate runs `plangraph ci writer-gates` for `origin` on it in place of its own
+format check and the pre-review lint calls, and dropping the entry is refused. The review push refuses a worktree without
+[writer hooks](operations/spawner-writer-launch.md#writer-clone-hooks).
 Publication tests use a scratch target and disk-pressure state so a hold on
 the host does not affect the fixture build.
 The writer keeps a private target on the work drive across turns and resumes.

@@ -99,6 +99,11 @@ Run `tools/hooks/install_hooks.sh --session-rust` with the shared
 and its checksum manifest. Register the guarded commands printed by the
 installer's `--help` in the harness settings.
 
+The host release build also compiles `pg-hook`: its crate marks it in
+`host-binaries`, so the release publishes a copy to `~/.local/bin`, and
+[host release activation](host-tools.md#host-release-activation) installs the
+hook directory copy from the same build for a release with a candidate.
+
 ### Lesson Stop hook
 
 Register `pg-hook lesson-stop` for `Stop`, including continuation Stop
@@ -221,7 +226,8 @@ the worktree, so moving a worktree preserves its hooks. No-editor commits keep
 comment lines under Git's default cleanup; editor `auto` prefixes are inferred
 from Git's generated comment block when no scissors line exists.
 
-Managed worktrees use `commit-msg --install-managed CHECKOUT`. Reinstall repairs
+Managed worktrees use `commit-msg --install-managed CHECKOUT`; every
+[writer launch](operations/spawner-writer-launch.md#writer-clone-hooks) runs it. Reinstall repairs
 dangling links to a managed generation's executable and preserves missing custom
 pre-commit targets so they can be restored. The Rust pre-push shim looks in the
 Cargo bin directory first and prepares protected policy before delegating to the
@@ -424,3 +430,16 @@ The refusal names the attempt and failed jobs. The checker exposes
 
 Pushed-tree fixtures link the Rust checker directly. The full-hook fixture
 uses the Cargo-built CLI and a local forge response.
+
+## Pre-push branch delete check
+
+For a delete-only push the hook asks `plangraph lane-cleanup delete-gate REMOTE REF SHA`
+(`rust/plangraph-cli/src/land/lane_gate.rs`) and allows the delete only when that exits 0 and replies
+the literal JSON `true`. Every failure of the gate process and every other reply refuse the push with
+the normal message, which the refusal journal records. Without a restore record named by
+`PLANGRAPH_LANE_DELETE_RECORD` the gate replies `false`. The gate allows a branch that
+[may be deleted](lane-lifetime.md#classes) and is not protected by the site config, on a remote
+marked `plangraph-lane-delete=app`, when the record holds that ref and SHA and
+`refs/plangraph/restore/<sha>` pins the commit. The hook calls `plangraph` from `PATH`; the delete
+door puts the directory of its own binary first and hands a relative `PLANGRAPH_SITE_CONFIG` on as an
+absolute path.

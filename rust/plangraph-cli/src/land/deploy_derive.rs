@@ -58,17 +58,21 @@ pub(super) fn family_of(status: &str, path: &str) -> Option<String> {
     (unit && status != "D").then(|| rest.to_owned())
 }
 
-/// `bin:<name>` of an added binary entry point without a manifest (the keeper's rule).
-pub(super) fn binary_of(status: &str, path: &str) -> Option<String> {
-    if status != "A" {
-        return None;
-    }
+/// Legacy `bin:<name>` key for a Rust binary entry point, independent of a part's change status.
+fn binary_entry_point(path: &str) -> Option<String> {
     let (krate, tail) = path.strip_prefix("rust/")?.split_once('/')?;
     if tail == "src/main.rs" {
         return Some(format!("bin:{krate}"));
     }
     let bin = tail.strip_prefix("src/bin/")?.strip_suffix(".rs")?;
     (!bin.contains('/')).then(|| format!("bin:{bin}"))
+}
+
+/// Key all train parts that touch an artifact by the same deployment target.
+pub(crate) fn deploy_scope_key(path: &str) -> std::borrow::Cow<'_, str> {
+    family_of("M", path)
+        .or_else(|| binary_entry_point(path))
+        .map_or(std::borrow::Cow::Borrowed(path), std::borrow::Cow::Owned)
 }
 
 /// Values of the `name:` trailer lines of a commit message, comma separated.
@@ -81,6 +85,19 @@ pub(super) fn trailers(message: &str, name: &str) -> Vec<String> {
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
         .collect()
+}
+
+/// Return concrete units for which a deployment observation is possible.
+pub(crate) fn duty_units(family: &Family) -> impl Iterator<Item = &String> {
+    let absent = family.skip.as_deref().is_some_and(|reason| {
+        reason.starts_with("template unit:")
+            || reason.starts_with("not deployed:")
+            || reason == "no unit to enable"
+    });
+    family
+        .units
+        .iter()
+        .filter(move |unit| !absent && !crate::deploy_manifest::retired_unit(unit))
 }
 
 pub(crate) fn unit_family(entry: &UnitEntry) -> Family {
@@ -278,7 +295,7 @@ impl Index {
     pub fn families_for(&self, status: &str, path: &str) -> Vec<Family> {
         let Some(m) = &self.manifest else {
             return family_of(status, path)
-                .or_else(|| binary_of(status, path))
+                .or_else(|| binary_entry_point(path).filter(|_| status == "A"))
                 .map(|u| Family {
                     name: u.clone(),
                     units: vec![u],

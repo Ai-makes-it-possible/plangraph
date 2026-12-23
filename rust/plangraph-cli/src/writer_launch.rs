@@ -36,6 +36,9 @@ fn launch(args: &[String]) -> Result<i32, String> {
         return Err(USAGE.into());
     };
     let absolute = |path: &str| std::path::absolute(Path::new(path)).map_err(|e| e.to_string());
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let registry = pg_worker_core::writer_hooks::host_registry();
+    pg_worker_core::writer_hooks::arm(&cwd, &registry, std::process::Command::new("cargo"))?;
     let mut card_argument = OsString::from("@");
     card_argument.push(absolute(card)?);
     let mut command = pg_worker_core::writer_families::python_command(None);
@@ -57,6 +60,7 @@ fn launch(args: &[String]) -> Result<i32, String> {
             command.args([flag, value]);
         }
     }
+    pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::AGENT);
     command
         .status()
         .map(|status| status.code().unwrap_or(1))

@@ -93,8 +93,13 @@ fn worker_and_temporal_helper_share_the_cached_target() {
         .any(|line| line.trim() == "rust/worker/target"));
     let key = cache
         .lines()
-        .find(|line| line.trim_start().starts_with("key:"))
+        .find_map(|line| line.trim().strip_prefix("key: "))
         .unwrap();
+    // An aliased key is checked on the line that defines it.
+    let key = key.strip_prefix('*').map_or(key, |anchor| {
+        let defined = workflow.split_once(&format!("&{anchor} ")).unwrap().1;
+        defined.lines().next().unwrap()
+    });
     for input in ["rust/Cargo.lock", "rust/pg-spawnd/Cargo.toml"] {
         assert!(key.contains(input), "cache key misses {input}");
     }

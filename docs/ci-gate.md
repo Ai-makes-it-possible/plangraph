@@ -23,16 +23,66 @@ worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
 The `select` job normally uses `plangraph ci select` to map changed paths to
-`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`.
+`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike`, `browser` and `ui`.
 The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
 `changelog-docs`. The hosted workflow runs Windows legs only for historical
 bases whose Python gate requires them. Unknown paths and shared CI inputs
 can select every suite. In the affected tier, edits to documentation select
 none of the suites unless they touch a registered Rust input such as
-`docs/flow-watchdog.md`. Changes confined to `.github/workflows/` select
-`pytest` and `rust`. An explicit `--full` selects every suite even with an
+`docs/flow-watchdog.md` or an input of the examples generator. Changes confined to `.github/workflows/` select
+`pytest` and `rust`, and `ui` when `tests.yml` is one of them. An explicit `--full` selects every suite even with an
 event such as `workflow_dispatch`. The ordinary draft `lane/*` admission run
 skips `select`.
+
+### Planner page and generated examples
+
+A pull request selects the browser job for a change of a file the browser tests
+read: `src/plangraph/web/`, `tests/browser/`, `vendor/`,
+`rust/plangraph-cli/src/live_page`, `tests/fixtures/ui_snapshot.json`, the
+modules that importing the renderer loads, `tests/conftest.py` with what it
+imports from `tests/`, and pytest's configuration.
+
+A change of a file the examples generator can read (`examples/`,
+`src/plangraph/`, `tools/split/build_examples.py` and
+`configuration/opencode/providers.json`) selects the PostgreSQL suite. That
+suite runs the check of the committed examples, in the test
+`keeper_storage_schema/examples_inputs.rs`, which also fails when the generator
+reads a file whose change would not select the suite.
+
+The run summary of a pull request names every suite job that a merge run starts
+and this run left out, one line each:
+`runs only in the merge queue: <job>`.
+
+### Interface checks
+
+The `ui` job runs the type check, unit tests, build and browser tests of `ui/`
+when a change touches `ui/` or a file of the list `UI_FILES` in
+`ci_select/selection.rs`: `.github/workflows/tests.yml`, the jail and command the
+job runs, and the files the tests of `ui/` read outside it. A test of the
+selector searches `ui/` for paths that lead out and fails when the list lacks
+one; a change of `ui/` alone runs that test first in the merge queue. A pull
+request and a merge group select the job by the same paths, and on the safe side
+a path the selector does not know selects it like every other class, as does
+every full run but a merge group's, so a pull request labelled `ci-full` runs it
+for a change of documents alone. `ci-gate` requires it whenever it is selected.
+
+`plangraph ci ui-check` checks the committed HEAD of a checkout. npm and the code
+of its packages run only in the bubblewrap jail of the live page's build: the
+network is there for `npm ci` and the Chromium download alone. A host where no
+jail starts fails the check with the reason. `install`, `browser` and `test` run
+one step each and need `PLANGRAPH_UI_WORK`; `test --shard I/N` runs one slice of
+the browser tests, the first slice also everything before them. The browser lies
+in `PLANGRAPH_UI_BROWSERS`, else `~/.cache/plangraph/ui-browsers`; Playwright
+removes other builds there, so give it a folder of its own.
+
+The unit and browser test commands each write a report to a new folder. A test
+step is red when a report is missing or unreadable or counts no test that ran, or
+when the browser report is not of the slice that was asked for. Skipped tests do
+not count. Without Linux's bubblewrap there is no check: on
+Windows the command says so and ends with 1.
+
+The first pull request with this job is judged by a base gate that does not know
+it; the step `Gate (jobs added beside the suites)` requires it there.
 
 ### PR repository guards
 
@@ -47,15 +97,36 @@ and local `plangraph fast-checks`.
 Each Cargo test guard must report at least one passing test.
 
 GitHub merge groups outside the docs-only path select the full suite with
-`plangraph ci select --full` against the queue candidate. The required
+`plangraph ci select --full` against the queue candidate, except the
+[interface checks](#interface-checks), which follow the candidate's paths. The required
 `ci-gate` verifies the job rollup with the comparison-base policy and
 requires a fresh, full-workspace selection. Rust tests replay a real Git diff
 to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
 
+### Writer gates
+
+`plangraph ci writer-gates --base REV [--head SHA]` is the one
+list of done gates of a writer head: the public scrub, `cargo fmt --check` and
+`clippy --all-targets -- -D warnings` for the changed crates and their
+dependents (for a shared CI input, every crate), and the repository guards, which hold the selection tests of changed
+Rust inputs. The writer runs it before it reports done, and the native writer's
+head gate runs it on the head; no Git hook does.
+
+It gates the whole checkout from any folder in it, and resolves relative
+`PLANGRAPH_SCRUB_RULES` and `PLANGRAPH_SCRUB_WORDS` paths from the caller's
+folder. The scrub loads the host's private word list unless
+`PLANGRAPH_WRITER_GATES_REMOTE` names a remote the clone marks
+`plangraph-private` (the head gate sets it), and fails closed when a list it needs
+is missing or unreadable. It refuses uncommitted or untracked Rust work. A head
+that `origin/main` already holds has nothing to gate. Each Cargo command has 90
+minutes for waiting in the build queue and running together, and each other
+command 2 minutes. A failure names the gate, and the output above it names the
+rule, path and line. `--worktree DIR` before `--base` names another checkout.
+
 ### Docs-only workflow selection
 
-A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` under `docs/specs/` and direct Markdown
-fragments under `changelog.d/` runs `scrub`, `file-size`, `new-code-lang`, `changelog-docs` and `ci-gate`.
+A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` under `docs/specs/`, direct Markdown
+fragments under `changelog.d/` and `tools/new_code_decisions_index.txt` runs `scrub`, `file-size`, `new-code-lang` (which reads that index), `changelog-docs` and `ci-gate`.
 Under D-7453 (A), its changelog job runs only `pg-policy --check-changelog-docs` and the spec skill-link check,
 including changelog-only heads. Writer fast checks run both. Regular PRs run the Cargo-test repository guards.
 `changelog.d/README.md` and registered Rust inputs, including `.docs-map` and `docs-map.d/`, take the regular suite path.
@@ -63,12 +134,12 @@ including changelog-only heads. Writer fast checks run both. Regular PRs run the
 Before setting up Rust, the selector compares the PR merge base to the PR head or the queue base to the group head.
 Rename detection is disabled so both names count. The shortcut requires shared file rules and the `rust-inputs.txt`
 registry at the base. The workflow reads the registry the Rust selector embeds. Rust tests that embed files,
-including spec cards read with `include_str!`, must register those inputs. The tests of the plan
+including spec cards and deploy templates read with `include_str!`, must register those inputs. The tests of the plan
 page and its publisher read page files, graph libraries with their licences, the render examples and
 `docs/keeper-operations.md` this way, so a change to one of them selects Rust. Entries support literal paths, one `*`,
 or a literal prefix ending in `/**`. Entries prefixed with `worker ` use literal paths.
 
-The verdict builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.
+The verdict uses the base's [prebuilt policy binary](ci-base-policy.md) when one can be trusted; else it builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.
 That command recomputes classification and checks the coordinates and always-on results. Older bases use their
 existing `plangraph ci gate` command. A failed build or verdict from a base with the new command fails the gate.
 PR commit trailers are checked in `new-code-lang` with a fallback in `ci-gate`.
@@ -106,7 +177,7 @@ checks the installed contents.
 The `pg-policy` repository-configuration tests also read `.mcp.json` and
 `skills/batch-writer/references/procedures.md`, so the selector tracks both files.
 
-Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
+Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a commit whose newest `merge_group` run of this workflow in this repository (same head SHA: the queue moves `main` to the tested commit) completed successfully reports `tested=true`, starts no suites when `main` also holds the current Rust caches (`docs/ci-base-policy.md`, Limits), and `ci-gate` names that run in its summary; without such a run or cache, or on an API error, the selection is unchanged (D-7478). A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
 
 Changes to `.mcp.json` or the batch-writer procedures select Rust CI. The `pg-policy` configuration tests read both files.
 
@@ -229,7 +300,7 @@ They enable the early checks if the list is missing or unreadable.
 
 ## Changelog and documentation policy
 
-The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate.
+The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate. A base that has moved past the branch point is judged the same way before that: the document map compares the base with its merge with the head, and a merge conflict fails the check. A file that the base renamed is judged under its new name, and a conflict for which Git names no file is reported as one.
 
 The [offline merge gate](offline-merge-gate.md) evaluates the release's CI floor
 and protected-path policy in process. Changes to `.docs-map` or `docs-map.d/`
@@ -281,6 +352,7 @@ caller that manages its own state directory, such as the spawner daemon's RSS
 publisher, uses `atomic_write_private_in_existing_dir`. It gets a write error
 if its directory is absent. The record helper also bounds reads from regular
 files for [ended-run process cleanup](operations/worker-disks.md#ended-run-processes).
+A write with a time limit passes a check that runs before it starts and directly before the rename; past the limit nothing is published and no temporary file stays.
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
 contention, probe exclusive ownership during policy staging, and verify that
@@ -395,6 +467,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |
+| `ui` | Interface checks in the npm jail (shard N of 2) | `plangraph ci ui-check`, the [interface checks](#interface-checks) | `npm run build` also runs in the live page's publication |
 | `rust` | Rust workspace on Linux: fmt, clippy, tests | replays affected Rust tests or builds the shared nextest archive for the full run | none |
 | `rust-lint` | Rust lint: fmt and clippy | runs formatting and Clippy when Rust is selected, including affected runs | none |
 | `rust-cross` | Rust cross check and doc tests | runs cross-target checks and doctests alongside the archive and lint jobs | none |
@@ -531,7 +604,7 @@ including standalone crates nested under workspace members. A Python tool change
 can also select the Rust integration tests that reference it. Changes to
 `tools/merge_batch_plan.py` select Rust because the entry replay calls that tool.
 The selector also tracks the documentation and routing data checked by Rust
-integration tests.
+integration tests. The `ci` and `fast-checks` verbs and the train's entry-set build run at [build priority](operations/run-priority.md), except on a runner that GitHub hosts (`RUNNER_ENVIRONMENT=github-hosted`): it has no other work.
 
 Python CI callers use a configured CLI when one is supplied. Otherwise Cargo
 validates the CLI for the current checkout before serving policy requests. The

@@ -124,7 +124,7 @@ affected preflight. Other refs refuse the flag. On a train push, a missing
 resolver commit and the invalid trailer.
 Private scrub words come from `PLANGRAPH_SCRUB_WORDS` or `~/.config/plangraph/scrub-words.txt`;
 when neither is present, public rules still run but scrub reports SKIP with a reason.
-A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID) or on a fixed public system path in the code (for example the path of PowerShell on Windows) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` that names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
+A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID) or on a fixed public system path in the code (for example the path of PowerShell on Windows) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` or `tools/split/manifest.toml`. The entry names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
 `PREFLIGHT_TOOLS_DIR` overrides tool paths in direct preflight runs.
 The revision controls `FILESIZE_REQUIRE_BASE`, `NEWCODE_BASE` and `CHANGELOG_BASE`
 are scoped to policy checks. Other families receive none of these controls,
@@ -183,6 +183,8 @@ other idle worktrees under the scanned roots for local removal. Configure
 `PG_PINS` and `PG_SWEEP_CLAIMS_READER="PYTHONPATH=/path/to/plangraph/src /path/to/plangraph/.venv/bin/python3 -m plangraph.keeper.cli sweep-claims"`; authority failures
 protect host state and cleanup errors never fail land. See [pg-reap](docs/pg-reap.md)
 and [lane lifetime](docs/lane-lifetime.md) (`plangraph lane-cleanup`, restore, retry).
+A push that only deletes branches passes `tools/hooks/pre-push` when
+`plangraph lane-cleanup delete-gate` allows every ref; the delete door is its one caller.
 
 ## CI selection and full-run reuse
 
@@ -383,6 +385,10 @@ and apt runs as root in at most 3 tries (process group killed on timeout, `dpkg 
 each; the third failure fails the job). `tests/test_ci_ui_browser_deps.py` checks the order, cache key,
 retry bound and job timeout; a workflow-only change selects it.
 
+The `ui` job reuses those steps for the Chromium of `ui/`, with its browser cache keyed on
+`ui/package-lock.json`. Run its checks on a commit with `plangraph ci ui-check`; see
+[interface checks](docs/ci-gate.md#interface-checks).
+
 ## Lanes
 
 Completed Rust ports remove only their own Python waiver from
@@ -524,7 +530,7 @@ Every PR records its changelog only in `changelog.d/<ITEM-KEY>.md` (several part
 
 Add one UTF-8 rule per source path or glob under `docs-map.d/`. Name the file with the lowercase SHA-256 of the trimmed source followed by `.map`. Use `<path or glob> -> <doc>[, <doc>...]`, sort the alternatives, and end the line with a newline. Every matching rule requires an update to one of its listed docs. `*` and `?` stay within a path segment, and `**` spans segments. `docs-map.d/policy` sets the inclusive enforcement date. To inspect the current rules, run `pg-policy --render-docs-map`.
 
-Run `pg-policy --check-changelog-docs --base origin/main --head HEAD` to check the committed range. The pre-push hook runs the same checker with `--warn-only`. Source changes under `rust/`, `src/`, `tools/`, and `deploy/` need coverage. When you map or remove a previously uncovered source, update `docs-map.d/unmapped.json` to remove the entry. The inventory can only shrink. To compute it from a committed revision, use `pg-policy --render-docs-map-unmapped [REV]`.
+Run `pg-policy --check-changelog-docs --base origin/main --head HEAD` to check the committed range. The pre-push hook runs the same checker with `--warn-only`; the [writer gates](docs/ci-gate.md#writer-gates) refuse a head that fails it. Source changes under `rust/`, `src/`, `tools/`, and `deploy/` need coverage. When you map or remove a previously uncovered source, update `docs-map.d/unmapped.json` to remove the entry. The inventory can only shrink. To compute it from a committed revision, use `pg-policy --render-docs-map-unmapped [REV]`.
 
 Mapping changes use protected review. Local preflight gets its `pg-policy` cache key from the checkout's Rust CI helper, which accounts for shared checker sources and Cargo configuration.
 
@@ -574,6 +580,8 @@ Install the pre-push scrub gate (scans the files changed in the pushed commits w
 ```bash
 git config core.hooksPath tools/hooks        # per clone; undo: git config --unset core.hooksPath
 ```
+A writer worktree runs the managed hooks instead; see
+[writer clone hooks](docs/operations/spawner-writer-launch.md#writer-clone-hooks).
 Or set `PLANGRAPH_PUBLIC_REMOTES` to comma-separated remote substrings (empty items ignored) and run `python3 tools/check_push_gate.py --install PATH`; audit with `python3 tools/check_push_gate.py --root DIR` (unset or empty: all remotes are public; installation refuses without writing).
 
 The private word list is never stored in the repo: point the hook at it via environment,

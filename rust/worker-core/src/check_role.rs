@@ -23,7 +23,7 @@ pub const RUN_KIND: &str = "check";
 /// Lines kept from the combined step output.
 pub const TAIL_LINES: usize = 80;
 /// The `ci_select` classes a card may name: the selector's suites plus its entry set.
-pub const CLASSES: [&str; 7] = [
+pub const CLASSES: [&str; 8] = [
     "entry-set",
     "pytest",
     "pytest-postgres",
@@ -31,6 +31,7 @@ pub const CLASSES: [&str; 7] = [
     "rust-worker",
     "rust-spike",
     "browser",
+    "ui",
 ];
 /// Checkout source marker for the built-in Rust CI selector.
 pub const CI_POLICY_SOURCE: &str = "rust/plangraph-cli/src/ci_select/mod.rs";
@@ -474,6 +475,7 @@ pub fn execute(args: &[String], mut input: impl Read, out: &mut dyn Write) -> Re
     let mut text = String::new();
     input.read_to_string(&mut text).map_err(|e| e.to_string())?;
     let role = CheckRole::parse(&text)?;
+    crate::priority::enter(crate::priority::Class::BUILD);
     let repo = Path::new(&repo);
     let mut tee = Tee {
         out,

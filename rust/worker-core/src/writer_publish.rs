@@ -11,7 +11,7 @@ use std::{
 mod protected;
 pub use protected::{
     check, check_prepared, default_scrub_words, is_managed_repository, prepare_publication,
-    publication_git, python_interpreter, resolve_protected_base,
+    private_remote, publication_git, python_interpreter, resolve_protected_base,
 };
 
 pub const WRITER_MODEL: &str = "PG_WRITER_MODEL";
@@ -87,6 +87,10 @@ pub fn verify_managed_hooks(repository: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Names the push remote for `plangraph ci writer-gates`; a CLI without the name ignores it.
+pub const WRITER_GATES_REMOTE: &str = "PLANGRAPH_WRITER_GATES_REMOTE";
+/// Waiting in the host's build queue (an hour) and running (half an hour), for one gate command.
+pub const GATE_COMMAND_LIMIT: Duration = Duration::from_secs(5_400);
 pub const MANIFEST: &str = "rust/pg-policy/Cargo.toml";
 
 /// Build and stage the Cargo-reported executable before invoking the policy wrapper.

@@ -210,7 +210,7 @@ pub(super) fn assert_dependency_installs(workflow: &str) {
     });
     let install_options = "--quiet --require-hashes --only-binary=:all: -r";
     let lock = format!("{install_options} requirements-ci.txt");
-    let mut expected = BTreeMap::from(["browser", "pytest", "pytest-postgres"].map(|job| {
+    let mut expected = BTreeMap::from(["browser", "pytest", "pytest-postgres", "ui"].map(|job| {
         (
             format!("{job}/steps/Install test deps/with/command"),
             vec![lock.clone()],
@@ -328,6 +328,7 @@ fn postgres_archive_limits_shards_to_integration_and_lifecycle_tests() {
         "--test keeper_priority_range",
         "--test host_link_bridge",
         "--test hand_run",
+        "--test keeper_decision_reads",
     ] {
         assert!(command.contains(argument), "{argument}: {command}");
     }

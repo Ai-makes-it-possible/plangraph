@@ -316,6 +316,7 @@ fn memory_surfaces_partial_publication_without_retry_or_readback() {
             Ok(crate::io::Snapshot {
                 graph_commit: project.into(),
                 facts: vec![],
+                unfinished: vec![],
             })
         }
         fn commit(&mut self, _: &Validated, _: &str) -> Result<Receipt, Error> {

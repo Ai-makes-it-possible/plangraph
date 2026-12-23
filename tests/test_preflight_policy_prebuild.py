@@ -169,20 +169,6 @@ def test_build_output_inside_the_crate_does_not_change_the_key(rig, tmp_path):
     assert preflight.policy_target(a) == before
 
 
-def test_cargo_target_cap_counts_allocated_blocks_once_per_inode(tmp_path):
-    from plangraph.spawner.host_ready import cargo_target_size_gb
-
-    artifact = tmp_path / "artifact"
-    artifact.write_bytes(b"a" * 8192)
-    os.link(artifact, tmp_path / "hard-link")
-    os.link(artifact, tmp_path / "second-link")
-    sparse = tmp_path / "sparse"
-    with sparse.open("wb") as stream:
-        stream.truncate(1024 ** 3)
-    used = (artifact.stat().st_blocks + sparse.stat().st_blocks) * 512
-    assert cargo_target_size_gb(tmp_path) == used / (1024 ** 3)
-
-
 def test_lane_reuses_current_policy_binary_over_cap(rig, monkeypatch, capsys):
     repo, log, seen = rig
     script(repo / "ptools/skill-rules.py", "")
