@@ -885,12 +885,15 @@ fn finished_run_sweep_preserves_worktree_referenced_by_unit_alias() {
             .iter()
             .any(|row| row["path"] == path.to_str().unwrap())
     };
-    assert!(listed(&idle), "{preview:?}");
+    // The removal policy gives Git two seconds to name the owner. On a loaded host a pass then
+    // skips the checkout for this one reason: the preview may, and the sweep gets two more passes.
+    let undecided = format!("{}: command timed out", idle.display());
+    assert!(
+        listed(&idle) || preview.summary.skipped.contains(&undecided),
+        "{preview:?}"
+    );
     assert!(!listed(&fresh) && !listed(&tree), "{preview:?}");
     let mut report = run_pass();
-    // The removal policy gives Git two seconds to name the owner. On a loaded host the sweep then
-    // keeps the checkout for its next pass: up to two more passes for this one reason.
-    let undecided = format!("{}: command timed out", idle.display());
     for _ in 0..2 {
         if !report.summary.skipped.contains(&undecided) {
             break;
