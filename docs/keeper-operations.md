@@ -337,6 +337,9 @@ output fingerprint. The evidence records the run coordinates. The local evidence
 integration test clears the executable search path and uses `PG_KEEPER_POLICY_BIN`
 to exercise the Python entry point with the checkout-built policy binary.
 
+A run of `plangraph ci writer-gates` is no such evidence: it gates a writer's head on
+its own host and writes nothing to Keeper; see [Writer gates](ci-gate.md#writer-gates).
+
 For a production readback, save the queries and their exact UTC bounds.
 Collect the preceding six hours of unit receipts before the approved restart.
 After restart, collect six hours of Keeper records and unit receipts during
