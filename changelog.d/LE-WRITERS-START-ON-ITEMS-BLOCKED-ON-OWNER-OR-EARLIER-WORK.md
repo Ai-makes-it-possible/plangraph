@@ -1,0 +1,1 @@
+Show unresolved Keeper prerequisites before dispatch and record verified blocked writer replies without retrying the turn. Keep durable parking with the owner pending a Keeper settlement contract. Deploy the updated feeder and writer binaries.

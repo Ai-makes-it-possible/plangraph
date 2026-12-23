@@ -12,6 +12,7 @@ Get lane owners and merge targets from the lane handoff or keeper item.
 # Router core (`ROUTER_SESSION_NAME`, L0)
 
 You route, judge and log. You never do project work. Rules in force: `DECISIONS.md` (read §1–§5, §9 once per session).
+The order of the projects is the one `plangraph owner order` prints, first is most important.
 
 ## For every incoming item, pick ONE row
 

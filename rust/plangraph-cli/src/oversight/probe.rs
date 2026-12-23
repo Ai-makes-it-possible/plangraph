@@ -1,5 +1,7 @@
 use pg_worker_core::host_command::capture;
 use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::ffi::c_long;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -47,7 +49,7 @@ pub(super) trait Probe: Send + Sync {
         path: &Path,
         expected: Option<(u64, u64)>,
         offset: u64,
-    ) -> Result<Option<FileRead>, String>;
+    ) -> io::Result<Option<FileRead>>;
     /// Read metadata for a signal path.
     fn stat(&self, path: &Path) -> Result<Option<Metadata>, String>;
     /// List the entries of a signal directory.
@@ -72,12 +74,18 @@ pub(super) trait Probe: Send + Sync {
     }
     /// Read free and total filesystem bytes.
     fn statvfs(&self, path: &Path) -> Result<Disk, String>;
+    /// Read the raw I/O priority of a process; `None` when it cannot be read.
+    #[cfg(target_os = "linux")]
+    fn io_priority(&self, _: u32) -> Option<c_long> {
+        None
+    }
     /// Read a bounded keeper response.
     fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String>;
 
     /// Read a complete signal file within the probe limit.
     fn read_file(&self, path: &Path) -> Result<Option<Vec<u8>>, String> {
-        self.file_chunk(path, None, 0).and_then(|chunk| {
+        let chunk = self.file_chunk(path, None, 0);
+        chunk.map_err(|e| e.to_string()).and_then(|chunk| {
             chunk
                 .map(|chunk| {
                     if chunk.bytes.len() as u64 != chunk.meta.len {
@@ -133,25 +141,24 @@ impl Probe for SystemProbe {
         path: &Path,
         expected: Option<(u64, u64)>,
         offset: u64,
-    ) -> Result<Option<FileRead>, String> {
-        let Some(mut file) = missing(File::open(path))? else {
-            return Ok(None);
+    ) -> io::Result<Option<FileRead>> {
+        let mut file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
         };
-        let meta = metadata(&file.metadata().map_err(|e| e.to_string())?);
+        let meta = metadata(&file.metadata()?);
         if !meta.file {
-            return Err("signal path is not a regular file".into());
+            return Err(io::Error::other("signal path is not a regular file"));
         }
         let start = if expected == Some(meta.id) && offset <= meta.len {
             offset
         } else {
             0
         };
-        file.seek(SeekFrom::Start(start))
-            .map_err(|e| e.to_string())?;
+        file.seek(SeekFrom::Start(start))?;
         let mut bytes = Vec::new();
-        file.take(FILE_CAP)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
+        file.take(FILE_CAP).read_to_end(&mut bytes)?;
         Ok(Some(FileRead { meta, start, bytes }))
     }
 
@@ -212,6 +219,11 @@ impl Probe for SystemProbe {
     /// Read free and total filesystem bytes.
     fn statvfs(&self, path: &Path) -> Result<Disk, String> {
         statvfs(path)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn io_priority(&self, pid: u32) -> Option<c_long> {
+        pg_worker_core::priority::io_priority(pid)
     }
 
     /// Read a bounded keeper response.

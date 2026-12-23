@@ -1,0 +1,18 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-DATA-PULL-REQUESTS-WAIT-REASON": {
+      "outcome": "The published data lists every open pull request with the one reason it waits for.",
+      "read_set": ["deploy/systemd/render.env.example", "rust/plangraph-cli/src/land/accept.rs"],
+      "write_set": ["rust/plangraph-cli/src/pull_requests.rs", "rust/plangraph-cli/src/pull_requests_tests.rs", "rust/plangraph-cli/src/main.rs", "rust/plangraph-cli/src/lib.rs", "rust/plangraph-cli/src/ci_watch/github.rs", "rust/plangraph-cli/src/oversight/checks/ready.rs", "rust/plangraph-cli/src/oversight/mod.rs", "rust/plangraph-cli/src/review.rs", "rust/plangraph-cli/src/review_gate.rs", "rust/plangraph-cli/src/review_part_report.rs", "rust/plangraph-cli/src/wait_ci_rollup.rs", "rust/plangraph-cli/src/oversight/timers.toml", "rust/plangraph-cli/src/ci_select/rust-inputs.txt", "deploy/systemd/plangraph-pull-requests.service", "deploy/systemd/plangraph-pull-requests.timer", "deploy/manifest.toml", "deploy/systemd/README.md", "changelog.d/WEB-DATA-PULL-REQUESTS-WAIT-REASON.md"],
+      "exports": [],
+      "forbid_paths": [".github/", "tools/new_code_allowlist.txt", "tests/"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib pull_requests",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": ["public-contract", "live-step"],
+      "estimate_tokens": 30000
+    }
+  }
+}

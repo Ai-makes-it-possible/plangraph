@@ -1,29 +1,81 @@
-# plangraph static page: serve ONE rendered file at /plan from the web container.
+# plangraph web pages: serve the release folder at the root from the web container.
 # Drop-in fragment — include it from the server block that terminates the public listener, e.g.
 #   include /etc/nginx/conf.d/plan-page.conf;
-# Only the container-side path below is fixed: plan-cdn.html is bind-mounted as a single file, so the
-# render unit must overwrite it in place (`cat "$T" > file`, see deploy/systemd/plangraph-render.service),
-# never `mv` — a rename swaps the inode and this mount keeps exposing the old file.
+# Mount $PLANGRAPH_OUT/site read-only as /srv/plan/site. Mount that folder, never `current` or one
+# release: `current` is a relative link that the publisher replaces, and nginx follows it inside the
+# mount. Do not enable open_file_cache for these paths.
 #
-# The page embeds the keeper snapshot, which docs/PUBLIC.md classifies as private: /plan is never served
-# anonymously. Authentication is mandatory below; replace the auth_basic pair by the site's own policy
+# Until the first release exists the root shows the old single file, so keep mounting it as
+# /srv/plan/plan-cdn.html. A server that uses PLANGRAPH_LOCAL_LIBS=1 for that file keeps its own
+# /lib/ block until then.
+#
+# The pages hold the private keeper snapshot (docs/PUBLIC.md), so nothing here is served anonymously.
+# Authentication is mandatory below; replace the auth_basic pair by the site's own policy
 # (e.g. auth_request to the SSO endpoint) if there is one, but never remove the requirement.
+
+# The old address. A browser keeps the part after # across this redirect and the query is passed
+# on, so old links still open.
 location = /plan {
+    absolute_redirect off;
+    return 301 /$is_args$args;
+}
+
+location = /plan/ {
+    absolute_redirect off;
+    return 301 /$is_args$args;
+}
+
+# The start page: the release, or the old file while there is none.
+location = / {
+    satisfy all;
+    auth_basic "plangraph";
     # Anonymous requests get 401. The user file is created on the web host (htpasswd), outside this repository.
+    auth_basic_user_file /etc/nginx/plan-page.htpasswd;
+
+    root /srv/plan/site/current;
+    try_files /index.html @old;
+    add_header Cache-Control "private, no-cache" always;
+    access_log off;
+}
+
+location @old {
     satisfy all;
     auth_basic "plangraph";
     auth_basic_user_file /etc/nginx/plan-page.htpasswd;
 
-    alias /srv/plan/plan-cdn.html;
-    default_type text/html;
-
+    root /srv/plan;
+    try_files /plan-cdn.html =404;
     add_header Cache-Control "private, no-store" always;
+    access_log off;
+}
 
-    # A plan page is mostly repeated markup: gzip pays for itself here. gzip must be enabled in http{},
-    # and text/html is compressed by default — listed to keep the intent visible if defaults change.
+# index.html and the data files: always ask whether they changed.
+location / {
+    satisfy all;
+    auth_basic "plangraph";
+    auth_basic_user_file /etc/nginx/plan-page.htpasswd;
+
+    alias /srv/plan/site/current/;
+    autoindex off;
+    add_header Cache-Control "private, no-cache" always;
+
+    # gzip must be enabled in http{}; text/html is compressed by default.
     gzip on;
-    gzip_types text/html;
+    gzip_types text/html application/json application/javascript;
+    access_log off;
+}
 
-    # No directory listing, no fallback: /plan is the only path this block owns.
+# Files here carry a hash of their content in the name.
+location ^~ /assets/ {
+    satisfy all;
+    auth_basic "plangraph";
+    auth_basic_user_file /etc/nginx/plan-page.htpasswd;
+
+    alias /srv/plan/site/current/assets/;
+    autoindex off;
+    add_header Cache-Control "private, max-age=31536000, immutable";
+
+    gzip on;
+    gzip_types text/css application/javascript;
     access_log off;
 }

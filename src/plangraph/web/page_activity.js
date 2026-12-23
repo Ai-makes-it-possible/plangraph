@@ -195,21 +195,27 @@
       var b = el("button", null, name);
       b.type = "button";
       b.setAttribute("aria-pressed", str(mode === name));
-      b.addEventListener("click", function () { mode = name; render(); });
+      b.addEventListener("click", function () {
+        mode = name;
+        if (PlanUI.PageURL) PlanUI.PageURL.activity(mode);
+        render();
+      });
       bar.appendChild(b);
     });
     var from = el("input", "act-custom");
     from.setAttribute("type", "datetime-local");
     from.setAttribute("aria-label", "Range start");
-    from.value = localInput(customStart || rg.start);
+    from.value = customStart || localInput(rg.start);
     var to = el("input", "act-custom");
     to.setAttribute("type", "datetime-local");
     to.setAttribute("aria-label", "Range end");
-    to.value = localInput(customEnd || rg.end);
+    to.value = customEnd || localInput(rg.end);
     var apply = el("button", null, "Show");
     apply.type = "button";
     apply.addEventListener("click", function () {
-      mode = "custom"; customStart = from.value; customEnd = to.value; render();
+      mode = "custom"; customStart = from.value; customEnd = to.value;
+      if (PlanUI.PageURL) PlanUI.PageURL.activity(mode, customStart, customEnd);
+      render();
     });
     bar.appendChild(from); bar.appendChild(to); bar.appendChild(apply);
     box.appendChild(bar);

@@ -1,0 +1,25 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/feeder/deadline.rs	write	-	Separate the source safety cap from the batch-start cutoff	changed
+rust/plangraph-cli/src/feeder/adapters.rs	write	-	Read the batch cutoff only at Launch::time_left	changed
+rust/plangraph-cli/src/feeder/sources.rs	write	-	Bound discovery independently of batch cutoff	changed
+rust/plangraph-cli/src/feeder/runtime.rs	write	-	Set cutoffs once and preserve the tick result	changed
+rust/plangraph-cli/src/feeder/lanes.rs	write	-	Bound read-only lane discovery	changed
+rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs	write	-	Bounded adapter test	changed
+rust/plangraph-cli/tests/feeder_slots.rs	write	-	Cross-cutoff and connected roster	changed
+changelog.d/FEEDER-TICK-DEADLINE-ONE-CLOCK.md	write	-	Binary deploy note	changed
+rust/plangraph-cli/src/feeder/capacity.rs	write	-	Preserve the safety bound on source measurements	changed
+rust/plangraph-cli/src/feeder/windows_ram.rs	write	-	Bound the Windows meter independently of admission	changed
+rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	-	Check timed readback discovery	changed
+rust/plangraph-cli/tests/feeder_support/mod.rs	write	-	Simulate cutoff after the first claim	changed
+rust/plangraph-cli/src/feeder/adapters/tests.rs	write	-	Preserve the feeder tests by module	new
+docs-map.d/0802a027106665b3d8181f0af5e36582ff92e8a544c57da6e6634eecb8ad9639.map	write	-	Map the source to feeder decision evidence	new
+rust/plangraph-cli/src/feeder/sources/tests.rs	write	-	Preserve the feeder tests by module	new
+docs-map.d/7135d79789770f68cfa77d8b9f2e196efb3df90f0d343d01486b25a93b00b18c.map	write	-	Map the source to feeder decision evidence	new
+docs/writer-feeder.md	write	-	Document the discovery and attempt clocks	changed
+rust/plangraph-cli/src/feeder/runtime/tests.rs	write	-	Drive the first timed Keeper readiness request	changed
+docs/feeder-decision-evidence.md	write	-	Explain when the feeder uses each deadline	changed
+rust/plangraph-cli/src/feeder/attempts.rs	write	-	Preserve the deadline when reading attempt history	changed
+rust/plangraph-cli/tests/feeder_safety.rs	write	-	Register the command deadline tests	changed
+rust/plangraph-cli/tests/feeder_safety_support/mod.rs	write	-	Hold the selected Keeper request across the deadline	changed
+rust/plangraph-cli/tests/feeder_safety/deadline.rs	write	-	Verify deadline reasons in the command and scheduled shadow	new
+docs-map.d/48996de22e96609c46a90464c4da000cf941b7ecf8c1401f699f5e93717487b9.map	write	-	Map the deadline regression to feeder evidence	new

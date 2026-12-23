@@ -65,11 +65,11 @@ impl Group {
     /// the child and returns the error; a failed spawn only drops the job.
     ///
     /// `CommandExt::creation_flags` assigns, rather than adds, flags. The
-    /// supervisor assigns the OR of CREATE_SUSPENDED and CREATE_NO_WINDOW,
-    /// replacing caller flags so the child is never interactive.
+    /// supervisor assigns the OR of CREATE_SUSPENDED, CREATE_NO_WINDOW and the
+    /// fleet priority class, replacing caller flags so the child is never interactive.
     pub(super) fn spawn(cmd: &mut Command) -> io::Result<(Group, Child)> {
         let job = Job(Cell::new(create_job()?));
-        cmd.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+        cmd.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW | crate::priority::creation_flags());
         let mut child = super::spawn_retrying(cmd)?;
         let group = Group { job };
         if let Err(e) = group.assign_and_resume(&child) {

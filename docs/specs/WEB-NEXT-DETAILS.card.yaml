@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NEXT-DETAILS": {
+      "outcome": "Every item of the plan has an address and shows its details in the side panel, readable on a phone.",
+      "read_set": [
+        "ui/src/data/plan.ts",
+        "ui/src/lib/route.ts",
+        "ui/src/model/tree.ts"
+      ],
+      "write_set": [
+        "changelog.d/WEB-NEXT-DETAILS.md",
+        "ui/README.md",
+        "ui/src/App.tsx",
+        "ui/src/data/pulls.test.ts",
+        "ui/src/data/pulls.ts",
+        "ui/src/data/useData.ts",
+        "ui/src/graph/PhasePanel.tsx",
+        "ui/src/model/details.test.ts",
+        "ui/src/model/details.ts",
+        "ui/src/pages/ItemDetails.tsx",
+        "ui/src/pages/ProjectPage.tsx",
+        "ui/tests/details.spec.ts",
+        "ui/tests/graph.spec.ts"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/web/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 50000
+    }
+  }
+}

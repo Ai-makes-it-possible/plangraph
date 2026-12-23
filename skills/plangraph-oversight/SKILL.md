@@ -62,8 +62,10 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
     them, or one older than 6 hours whose condition is met, is a finding.
 11. **Feeder in dry mode.** Until the owner lifts it, the feeder only investigates: every host
     runs `plangraph feed --once --dry-run --live-facts` with the kill switch present, and no
-    feeder spawn exists. Read its shadow decisions of the last 30 minutes on every host and compare
-    them with the real placements: the host it would pick, the items, and the idle places. A live
+    feeder spawn exists. Verify each effective `pg-feeder.service` ExecStart, including drop-ins.
+    Read `plangraph oversight run --check feeder.shadow` and `plangraph oversight inbox --hosts all`
+    each pass. Compare the last 30 minutes of hosts, items and idle places. Treat missing,
+    stale, unavailable or unattributed observations as coverage gaps. A live
     (non-dry) feeder unit, a feeder spawn, a dry run that stops at the kill switch without the
     would-be decision, or a disagreement with the real placement is a finding.
 
