@@ -1,8 +1,9 @@
 //! Decide which `host:unit` pairs a merged item still lacks a deployment proof for.
+mod rows;
 mod sources;
 
 use super::HostScope;
-use crate::deploy_manifest::stamp::GIT_LIMIT;
+use crate::deploy_manifest::stamp::{commit_time_within, GIT_LIMIT};
 use crate::deploy_manifest::{on_roles, report, retired_unit, roles, Manifest, UnitEntry};
 use crate::host_sync::release::receipt_health::{Run, UnitHealth};
 use pg_worker_core::hosts::HostRegistry;
@@ -34,8 +35,8 @@ pub(super) struct Request {
     release: BTreeSet<String>,
     /// Hosts each unit's own landed part declares.
     parts: BTreeMap<String, BTreeSet<String>>,
-    /// `(host, unit)` pairs the verified deploy rows prove.
-    proven: Vec<(Value, Value)>,
+    /// The verified deploy rows as `[ref, time]`; the current release proof carries no time.
+    rows: Vec<(Value, Option<f64>)>,
     /// The commits a release must hold to have delivered the item.
     landings: BTreeSet<String>,
     coverage: BTreeMap<String, Option<Receipt>>,
@@ -143,8 +144,8 @@ fn is_member(entry: &UnitEntry, unit: &str) -> bool {
 }
 
 struct Gate {
-    /// Entry-point targets as Python names them, to the programs they build.
-    programs: sources::Programs,
+    /// `(host id, unit)` pairs the rows prove.
+    proven: BTreeSet<(String, String)>,
     request: Request,
     roster: Option<Roster>,
     manifest: Option<Manifest>,
@@ -171,15 +172,6 @@ impl Gate {
         hosts
     }
 
-    /// Whether a row or part that says `recorded` speaks of `target`.
-    fn records(&self, recorded: &str, target: &str) -> bool {
-        recorded == target
-            || self
-                .programs
-                .get(recorded)
-                .is_some_and(|built| built.contains(target))
-    }
-
     /// The hosts that owe a proof of `target`.
     fn hosts(&self, target: &str, place: &Place) -> BTreeSet<String> {
         let request = &self.request;
@@ -195,12 +187,7 @@ impl Gate {
             request.named.clone()
         };
         if hosts.is_empty() {
-            hosts = request
-                .parts
-                .iter()
-                .filter(|(unit, _)| self.records(unit, target))
-                .flat_map(|(_, hosts)| hosts.iter().cloned())
-                .collect();
+            hosts = request.parts.get(target).cloned().unwrap_or_default();
         }
         let Place::Roles(wanted) = place else {
             // A target no role places is owed by the whole release roster.
@@ -233,11 +220,8 @@ impl Gate {
             .and_then(|(_, receipt)| receipt.as_ref());
         let health = receipt.and_then(|(_, _, units)| units.get(target));
         // Failed is asked first: neither a release nor a deploy row outweighs it.
-        if !health.is_some_and(|health| health.failed) {
-            let proven = self.request.proven.iter().any(|(name, unit)| {
-                unit.as_str().is_some_and(|unit| self.records(unit, target))
-                    && name.as_str().is_some_and(|name| self.id(name) == id)
-            });
+        if !health.is_some_and(UnitHealth::failed) {
+            let proven = self.proven.contains(&(id, target.to_owned()));
             let released = receipt.is_some_and(|(held, binaries, _)| {
                 let landings = &self.request.landings;
                 !landings.is_empty()
@@ -265,7 +249,7 @@ impl Gate {
 
 /// Why the unit's own reading does not prove it; `None` when the reading is sound.
 fn state_text(health: &UnitHealth) -> Option<&'static str> {
-    Some(match (health.failed, health.run, health.current) {
+    Some(match (health.failed(), health.run, health.current) {
         (true, ..) => "unit failed",
         (_, Run::Missing, _) => "unit missing",
         (_, _, None) | (_, Run::Unknown, _) => "unit health unknown",
@@ -304,12 +288,24 @@ impl Request {
         let manifest = sources::manifest(repo, head, GIT_LIMIT)?;
         let programs = sources::programs(&self.changes, repo, head, GIT_LIMIT)?;
         let targets = sources::built(&self.targets, &programs);
-        let gate = Gate {
-            programs,
+        // A row from before the pinned head proves an earlier landing.
+        let landed = match repo.zip(head) {
+            Some((repo, head)) if self.rows.iter().any(|(_, at)| at.is_some()) => {
+                Some(commit_time_within(repo, head, GIT_LIMIT)?)
+            }
+            _ => None,
+        };
+        let proven = rows::proven(&self.rows, landed);
+        let mut gate = Gate {
+            proven: BTreeSet::new(),
             roster: Roster::load(),
             manifest,
             request: self,
         };
+        gate.proven = proven
+            .into_iter()
+            .map(|(host, unit)| (gate.id(&host), unit))
+            .collect();
         let mut missing = BTreeSet::new();
         for target in &targets {
             let place = place(gate.manifest.as_ref(), target, gate.request.own_repo);

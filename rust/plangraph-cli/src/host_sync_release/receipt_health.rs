@@ -26,10 +26,17 @@ pub(crate) struct UnitHealth {
     state: String,
     /// Enabled or running, the unit or its family timer.
     on: bool,
-    pub(crate) failed: bool,
+    failed: bool,
     /// Whether the loaded definition is the release's; `None` when either cannot be read.
     pub(crate) current: Option<bool>,
     pub(crate) run: Run,
+}
+
+impl UnitHealth {
+    /// An earlier reader's record says it in its one word only.
+    pub(crate) fn failed(&self) -> bool {
+        self.failed || self.state == "failed"
+    }
 }
 
 /// What the unit's process shows about the installed definition.
@@ -190,12 +197,15 @@ impl Release<'_> {
         let active = |props: &Properties<'_>| props.get("ActiveState") == Some("active");
         let timer = companion(entry, unit);
         if let Some(timer) = &timer {
-            if !self
-                .shown
-                .get(timer)
-                .is_some_and(|text| active(&Properties::parse(text)))
-            {
-                return Run::TimerInactive;
+            let read = self.shown.get(timer).and_then(|text| {
+                let props = Properties::parse(text);
+                (props.get("LoadState") != Some("not-found")).then(|| props.get("ActiveState"))?
+            });
+            match read {
+                Some("active") => {}
+                Some(_) => return Run::TimerInactive,
+                // A timer that was not read is not known to be off.
+                None => return Run::Unknown,
             }
         } else if self.handlers.contains(unit) {
             return Run::Proven;

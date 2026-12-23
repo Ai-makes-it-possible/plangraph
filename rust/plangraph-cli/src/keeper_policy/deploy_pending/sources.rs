@@ -45,6 +45,7 @@ struct Cargo {
 #[derive(Deserialize)]
 struct Package {
     name: String,
+    autobins: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -54,7 +55,8 @@ struct Bin {
 }
 
 /// Name each added entry point as its package's Cargo.toml does: the `[[bin]]` of that file, else
-/// the package for `src/main.rs` and the file stem under `src/bin`.
+/// the package for `src/main.rs` and the file stem under `src/bin`. With `autobins = false` an
+/// undeclared file builds nothing.
 pub(super) fn programs(
     changes: &[Value],
     repo: Option<&Path>,
@@ -86,19 +88,22 @@ pub(super) fn programs(
         let Some(cargo) = cargo else {
             continue;
         };
-        let program = cargo
-            .bin
-            .into_iter()
-            .find(|bin| bin.path.as_deref() == Some(file))
-            .and_then(|bin| bin.name)
-            .or_else(|| stem.map(str::to_owned))
+        let discovered = cargo.package.as_ref().and_then(|package| package.autobins) != Some(false);
+        let default = stem
+            .map(str::to_owned)
             .or_else(|| cargo.package.map(|package| package.name));
-        if let Some(program) = program {
-            programs
-                .entry(format!("bin:{}", stem.unwrap_or(package)))
-                .or_default()
-                .insert(format!("bin:{program}"));
-        }
+        let declared = cargo.bin.into_iter().find(|bin| match &bin.path {
+            Some(path) => path == file,
+            None => bin.name == default,
+        });
+        let program = match declared {
+            Some(bin) => bin.name.or(default),
+            None => default.filter(|_| discovered),
+        };
+        programs
+            .entry(format!("bin:{}", stem.unwrap_or(package)))
+            .or_default()
+            .extend(program.map(|program| format!("bin:{program}")));
     }
     Ok(programs)
 }
@@ -122,6 +127,7 @@ pub(super) fn built<'a>(
 #[cfg(test)]
 mod tests {
     use super::super::owes;
+    use crate::deploy_manifest::stamp::commit_time_within;
     use pg_worker_core::git_test_support;
     use std::time::Duration;
 
@@ -147,5 +153,7 @@ mod tests {
             std::io::ErrorKind::TimedOut
         );
         assert!(!ask(&[], Duration::ZERO).unwrap());
+        let limit = Duration::from_secs(30);
+        assert!(commit_time_within(root.path(), &"0".repeat(40), limit).is_err());
     }
 }

@@ -8,9 +8,10 @@ fn the_keeper_close_passes_eligible_rows_and_landings_to_the_gate() {
     let fixture = Fixture::new();
     let script = r#"
 import json, sys
+from plangraph.keeper.errors import Refused
 from plangraph.keeper.store_close import CloseMixin
 
-repo, head = sys.argv[1:]
+repo, head, merged = sys.argv[1:]
 landed, named = 'a' * 40, 'b' * 40
 
 class Git:
@@ -58,13 +59,34 @@ program = ['rust/plangraph-cli/src/bin/plangraph.rs']
 out.append(store._deploy_pending(item, program, token))
 store.__dict__['_named_landings'] = {('plangraph:H', head): named}
 out.append(store._deploy_pending(item, program, token))
+# The pinned head landed after the keeper's row and before the build host's.
+store.__dict__.pop('_named_landings')
+store.rows = [dict(row('keeper'), at=200), dict(row('build'), at=400)]
+out.append(store._deploy_pending(item, unit, (merged, frozenset([landed]), {})))
+try:
+    store._deploy_pending(item, unit, ('0' * 40, frozenset([landed]), {}))
+except Refused as error:
+    out.append(f'{error.code}: {error.msg}')
 print(json.dumps(out))
 "#;
+    let repo = fixture.root.path().join("repo");
+    let commit = pg_worker_core::git_test_support::command(&repo)
+        .env("GIT_COMMITTER_DATE", "@300 +0000")
+        .args(["commit", "-q", "--allow-empty", "-m", "bound by a GO"])
+        .output()
+        .unwrap();
+    assert!(commit.status.success(), "{commit:?}");
+    let merged = pg_worker_core::git_test_support::command(&repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let merged = String::from_utf8(merged.stdout).unwrap();
     let mut command = test_python::command();
     command
         .args(["-c", script])
         .arg(fixture.root.path().join("repo"))
         .arg(&fixture.head)
+        .arg(merged.trim())
         .env("HOME", fixture.root.path())
         .env("PG_LANDING_HOSTS", fixture.root.path().join("hosts.json"))
         .env_remove("PG_HOST_ROLES")
@@ -91,6 +113,8 @@ print(json.dumps(out))
             [],
             // A named merge the release does not hold leaves the binary unproven.
             pairs("bin:plangraph", ""),
+            [format!("fixture-keeper:{unit}")],
+            "evidence_unverified: deploy_policy_failed: CalledProcessError",
         ])
     );
 }

@@ -161,12 +161,10 @@ pub(super) fn with_gate<'py, T>(
 
 /// Install the release gate with its receipt deduplication on the writer or a preview view.
 pub(super) fn install_gate(py: &Python, store: &Object<'_>) -> Result<bool> {
-    let class = py.module("builtins")?.method("type", &[store])?;
-    // A failed policy run refuses its item on every close path, with a release roster or without.
-    py.bind_deploy_answer(&class)?;
     if !configured() {
         return Ok(false);
     }
+    let class = py.module("builtins")?.method("type", &[store])?;
     // A committed view is copied from the writer. Bind its methods to the view's own connection.
     let bind = |name| class.attr(name)?.method("__get__", &[store, &class]);
     let live = py.release_gate(store, &bind("_live_status")?)?;

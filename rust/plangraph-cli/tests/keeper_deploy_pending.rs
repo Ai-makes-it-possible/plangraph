@@ -43,6 +43,8 @@ struct Fixture {
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = pg_worker_core::git_test_support::command(repo)
+        // Every fixture commit lands before the rows the tests record.
+        .env("GIT_COMMITTER_DATE", "@50 +0000")
         .args(args)
         .output()
         .unwrap();
@@ -71,6 +73,11 @@ impl Fixture {
         for (package, cargo) in [
             ("plangraph-cli", include_str!("../Cargo.toml")),
             ("sample", "[package]\nname = \"pg-sample\"\n"),
+            (
+                "manual",
+                "[package]\nname = \"manual\"\nautobins = false\n\
+                 [[bin]]\nname = \"declared\"\npath = \"src/declared.rs\"\n",
+            ),
         ] {
             let directory = repo.join("rust").join(package);
             std::fs::create_dir_all(&directory).unwrap();
@@ -96,7 +103,7 @@ impl Fixture {
 
     fn request(&self, targets: &[&str]) -> Value {
         json!({
-            "targets": targets, "named": [], "release": [], "parts": {}, "proven": [],
+            "targets": targets, "named": [], "release": [], "parts": {}, "rows": [],
             "landings": ["landed"], "coverage": {}, "changes": [],
             "repo": self.root.path().join("repo"), "head": self.head, "own_repo": true,
         })
@@ -119,6 +126,14 @@ impl Fixture {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).unwrap()
     }
+}
+
+/// Deploy rows of the current release for these pairs.
+fn prove(request: &mut Value, pairs: &[(&str, &str)]) {
+    request["rows"] = pairs
+        .iter()
+        .map(|(host, unit)| json!([{"host": host, "unit": unit}, null]))
+        .collect();
 }
 
 fn pairs(host: &str, units: &[&str]) -> Vec<String> {
@@ -190,7 +205,7 @@ fn a_failed_unit_holds_beside_a_deploy_row_and_every_other_fact_is_named() {
     request["coverage"] = receipts(facts("proven"));
     request["coverage"][KEEPER][0] = json!([]);
     assert_eq!(fixture.missing(&request), [feeder]);
-    request["proven"] = json!([[KEEPER, "pg-feeder.service"]]);
+    prove(&mut request, &[(KEEPER, "pg-feeder.service")]);
     assert_eq!(fixture.missing(&request), Vec::<String>::new());
     // Failed outweighs the row, also beside a definition that differs.
     request["coverage"] = receipts(json!({"failed": true, "current": false, "run": "proven"}));
@@ -198,7 +213,13 @@ fn a_failed_unit_holds_beside_a_deploy_row_and_every_other_fact_is_named() {
         fixture.missing(&request),
         [format!("{feeder} (unit failed)")]
     );
-    request["proven"] = json!([]);
+    // An earlier release wrote only its one word; its failure still holds.
+    request["coverage"] = receipts(json!({"state": "failed", "on": false}));
+    assert_eq!(
+        fixture.missing(&request),
+        [format!("{feeder} (unit failed)")]
+    );
+    prove(&mut request, &[]);
     for (health, note) in [
         (
             json!({"failed": false, "current": false, "run": "proven"}),
@@ -238,11 +259,14 @@ fn a_target_no_role_places_is_owed_by_the_release_roster() {
     every.extend(pairs(KEEPER, &["bin:not-listed"]));
     every.extend(pairs(WSL, &["bin:not-listed"]));
     assert_eq!(fixture.missing(&request), every);
-    request["proven"] = json!([
-        [KEEPER, "bin:not-listed"],
-        [BUILD, "bin:not-listed"],
-        [WSL, "bin:not-listed"]
-    ]);
+    prove(
+        &mut request,
+        &[
+            (KEEPER, "bin:not-listed"),
+            (BUILD, "bin:not-listed"),
+            (WSL, "bin:not-listed"),
+        ],
+    );
     assert_eq!(fixture.missing(&request), Vec::<String>::new());
 }
 
@@ -320,4 +344,16 @@ fn an_entry_point_is_looked_up_under_the_name_its_package_gives_it() {
             [format!("{BUILD}:bin:{program}")]
         );
     }
+    // A row for another program that happens to carry the folder's name proves nothing.
+    let mut request = fixture.request(&["bin:sample"]);
+    request["changes"] = json!([["A", "rust/sample/src/main.rs"]]);
+    request["named"] = json!([KEEPER]);
+    prove(&mut request, &[(KEEPER, "bin:sample")]);
+    assert_eq!(fixture.missing(&request), pairs(KEEPER, &["bin:pg-sample"]));
+    prove(&mut request, &[(KEEPER, "bin:pg-sample")]);
+    assert_eq!(fixture.missing(&request), Vec::<String>::new());
+    // With autobins off, an undeclared file is no program.
+    let mut request = fixture.request(&["bin:ignored"]);
+    request["changes"] = json!([["A", "rust/manual/src/bin/ignored.rs"]]);
+    assert_eq!(fixture.missing(&request), Vec::<String>::new());
 }

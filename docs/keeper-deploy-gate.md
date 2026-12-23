@@ -29,13 +29,15 @@ units never count. With no host to require, the answer is `(hosts unnamed)`.
 ## Proof
 
 A pair is proven by a verified `deploy` row of the item's present epoch,
-recorded at or after its latest landing as the live check counts it (a oneshot
-service needs its timer's row), or by that host's release receipt when it holds
-the item's landings and:
+recorded at or after its latest landing as the live check counts it and not
+before the pinned head was committed (a oneshot service needs its timer's row),
+or by that host's release receipt when it holds the item's landings and:
 
 - for `bin:NAME`, a binary of exactly that name is installed. An added entry
   point takes its name from its package's `Cargo.toml` at the pinned commit: the
-  `[[bin]]` of that file, else the package name for `src/main.rs`;
+  `[[bin]]` of that file, else the package name for `src/main.rs`. With
+  `autobins = false` an undeclared file is no program. A row counts only under
+  that name;
 - for a unit, its definition is current and its process proves it.
 
 A target that no role places is asked of the selected hosts, and of every host
@@ -46,14 +48,16 @@ reason, for example `host:unit (unit failed)`.
 An item that owes pairs and has all of them proven gets no further refusal from
 the aggregate receipt gate. That gate keeps its job for items without pairs. A
 `deploy-pending` run that times out or fails refuses the item as
-`deploy_policy_failed`, a Git read past 30 seconds as
-`deploy_manifest_unreadable`, and the close page goes on.
+`deploy_policy_failed`, and the close page goes on. A Git read that fails or
+passes 30 seconds, or a pinned head without a commit time, is such a failure;
+in the aggregate gate it refuses as `deploy_manifest_unreadable`. Only a path
+the commit does not have counts as absent.
 
 `host-sync --check-release` reports `unit_health` in the fleet read
 (`PLANGRAPH_RELEASE_ARTIFACT_RECEIPT=1`). Each manager call has a deadline of
 three seconds. The record only grows: it keeps `state` and `on`, and a host
-that reports only those gives unknown health for its units and still proves
-binaries. A unit's reading holds three separate facts:
+that reports only those gives unknown health for its units, keeps a `failed`
+unit failed and still proves binaries. A unit's reading holds three separate facts:
 
 - `failed`: the unit is failed or its last result was not success.
 - `current`: the loaded definition equals the release's file and no daemon
@@ -65,6 +69,7 @@ binaries. A unit's reading holds three separate facts:
 | service with a timer of its family, or `Type=oneshot` | last run started after the definition was written and succeeded; a family timer is active |
 | service started only by another unit's `OnFailure=` | nothing further |
 | any other service | active, and its main process started after the definition and the `ExecStart` program were written, to the microsecond; else `old process` |
+| a family timer that is not read | nothing is proven and the unit is not known to be off |
 | any other unit | active |
 
 Health is reported also when Keeper cannot compare the receipt's revision with
