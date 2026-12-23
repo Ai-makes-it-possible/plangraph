@@ -53,8 +53,9 @@ The run summary of a pull request names every suite job that a merge run starts
 and this run left out, one line each:
 `runs only in the merge queue: <job>`.
 
-The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. They run
-when it succeeded or was skipped. After a failed helper they are skipped and
+The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A selected
+one runs when the helper succeeded or was skipped; `pytest-postgres` also needs
+its PostgreSQL fixtures built. After a failed helper both are skipped and
 `ci-gate` is red, because a full run needs the helper and every selected suite.
 
 ### PR repository guards

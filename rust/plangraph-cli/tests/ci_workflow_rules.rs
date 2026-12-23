@@ -30,9 +30,10 @@ mod python_inputs;
 mod queue_reuse;
 #[path = "ci_workflow_rules/runner_routing.rs"]
 mod runner_routing;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/shared_helper.rs"]
 mod shared_helper;
+#[cfg(unix)]
 #[path = "ci_workflow_rules/spec_only.rs"]
 mod spec_only;
 #[path = "ci_workflow_rules/toolchain.rs"]

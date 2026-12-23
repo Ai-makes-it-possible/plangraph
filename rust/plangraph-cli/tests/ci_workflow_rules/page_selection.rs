@@ -276,13 +276,15 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
     ];
     let merge = suites.map(|name| (name.to_owned(), "true".to_owned()));
     let merge = BTreeMap::from(merge);
-    // Every job of the workflow succeeded, so a condition decides by the outputs alone.
-    let with_results = |outputs: &BTreeMap<String, String>| {
-        let results = jobs(wf).keys();
-        let results = results.map(|id| (format!("{id}.result"), "success".to_owned()));
-        outputs.clone().into_iter().chain(results).collect()
+    // GitHub gives a job the results of its own needs only; here each of them succeeded.
+    let starts = |job: &Value, condition: &str, outputs: &BTreeMap<String, String>| {
+        let one = job["needs"].as_str().into_iter();
+        let many = job["needs"].as_array().into_iter().flatten();
+        let needs = one.chain(many.map(|id| id.as_str().unwrap()));
+        let results = needs.map(|id| (format!("{id}.result"), "success".to_owned()));
+        let values = outputs.clone().into_iter().chain(results).collect();
+        holds(condition, &values)
     };
-    let (merge, outputs) = (with_results(&merge), with_results(outputs));
     let suite = Regex::new(&format!(r"needs\.select\.outputs\.({}) ", suites.join("|"))).unwrap();
     jobs(wf)
         .values()
@@ -291,8 +293,8 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
             // The queue starts the Windows jobs only for historical bases.
             (suite.is_match(condition)
                 && !condition.contains("windows-required")
-                && holds(condition, &merge)
-                && !holds(condition, &outputs))
+                && starts(job, condition, &merge)
+                && !starts(job, condition, outputs))
             .then(|| {
                 let name = job["name"].as_str().unwrap().split("${{").next().unwrap();
                 let name = name.trim_end().trim_end_matches("(shard").trim_end();
