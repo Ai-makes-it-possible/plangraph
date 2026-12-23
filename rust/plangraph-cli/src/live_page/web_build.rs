@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs, io,
-    os::unix::{fs::DirBuilderExt, process::CommandExt},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -180,7 +180,7 @@ fn own_folders(cache: &Path) -> io::Result<(PathBuf, PathBuf)> {
     Ok((home, cache.with_file_name("npm-cache")))
 }
 
-/// One npm step at low priority, with nothing from the service environment but PATH.
+/// One npm step at build priority, with nothing from the service environment but PATH.
 /// Its output can hold registry credentials, so it goes to a private file and into no message.
 fn run(
     cache: &Path,
@@ -206,13 +206,7 @@ fn run(
         // Not a secret: the archive has no Git data to take the build stamp from.
         .env("PLANGRAPH_BUILD_SHA", &npm.sha)
         .stdin(Stdio::null());
-    // SAFETY: setpriority is async-signal-safe and touches only the new child.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
-            Ok(())
-        });
-    }
+    pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
     let left = deadline.saturating_duration_since(Instant::now());
     let output = pg_worker_core::host_command::capture_task(&mut command, left).map_err(
         |error| match error.kind() {
