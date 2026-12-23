@@ -14,6 +14,7 @@ static RECORD: MethodDef = MethodDef {
     doc: ptr::null(),
 };
 static SNAPSHOT: MethodDef = method(c"native_release_snapshot", snapshot);
+static PROOF: MethodDef = method(c"native_release_proof", proof);
 
 impl Python {
     /// Collect fleet receipts through the native builder for both scheduled entry points.
@@ -23,6 +24,19 @@ impl Python {
             "_read_release_coverage",
             &self.scoped_callable(&SNAPSHOT, &none)?,
         )
+    }
+
+    /// Make a failed receipt proof refuse its own item, so the close page goes on.
+    pub(super) fn bind_release_proof(&self) -> Result<()> {
+        let waiver = self.module("plangraph.keeper.store_waiver")?;
+        let original = waiver.attr("host_sync_deploy_ref")?;
+        // A second bind finds the native callable, which is no Python function.
+        let inspect = self.module("inspect")?;
+        if inspect.method("isfunction", &[&original])?.truth()? {
+            let bound = self.scoped_callable(&PROOF, &original)?;
+            waiver.set("host_sync_deploy_ref", &bound)?;
+        }
+        Ok(())
     }
 
     pub(in super::super) fn release_gate<'py>(
@@ -46,6 +60,30 @@ impl Python {
 unsafe extern "C" fn snapshot(refresh: Raw, args: Raw) -> Raw {
     invoke(refresh, args, |py, _, args| {
         super::super::release::snapshot(py, &args.tuple_at(0)?).map(Some)
+    })
+}
+
+/// The receipt proof with a failed policy run turned into the item's refusal.
+unsafe extern "C" fn proof(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        // Looked up first: no module lookup runs while an error is pending.
+        let builtins = py.module("builtins")?;
+        let failures = [
+            py.module("subprocess")?.attr("SubprocessError")?,
+            builtins.attr("OSError")?,
+            builtins.attr("ValueError")?,
+        ];
+        if let Some(reference) = original.forward_keywords(&args, ptr::null_mut())? {
+            return Ok(Some(reference));
+        }
+        if !failures
+            .iter()
+            .any(|kind| unsafe { (py.0.error_matches)(kind.value) } != 0)
+        {
+            return Ok(None);
+        }
+        let reason = format!("deploy_policy_failed: {}", py.exception_summary()?);
+        super::delivery::refused(py, "evidence_unverified", &reason)
     })
 }
 
@@ -100,16 +138,92 @@ unsafe extern "C" fn gate(payload: Raw, args: Raw) -> Raw {
             .method("deploy_hosts", &[&item])?
             .decode_json()?;
         // Inspect only the required hosts' receipt presence. The index can contain full histories.
-        if let Some(reason) = super::super::release::unavailable_hosts(named, reporting, |host| {
-            coverage.method("get", &[&py.text(host)?])?.truth()
-        })? {
-            return Ok(Some(py.text(&reason)?));
+        let unavailable = super::super::release::unavailable_hosts(named, reporting, |host| {
+            let receipt = coverage.method("get", &[&py.text(host)?])?;
+            // A receipt without ancestry carries health only.
+            Ok(receipt.truth()? && receipt.method("__getitem__", &[&py.int(1)?])?.truth()?)
+        })?;
+        let reason = match unavailable {
+            Some(reason) => reason,
+            None if original.truth()? => return Ok(Some(original)),
+            None => "host_sync_release_pending".into(),
+        };
+        // The pairs decide: an item that owes some and lacks none gets nothing from this gate.
+        let since = args.tuple_at(1)?;
+        match pairs_proven(py, &store, &item, &since, &project)? {
+            Some(true) => Ok(Some(original)),
+            Some(false) => Ok(Some(py.text(&reason)?)),
+            None => Ok(None),
         }
-        if original.truth()? {
-            return Ok(Some(original));
-        }
-        Ok(Some(py.text("host_sync_release_pending")?))
     })
+}
+
+/// Whether the item owes `host:unit` pairs and all of them are proven; `None` carries a Python error.
+fn pairs_proven(
+    py: &Python,
+    store: &Object<'_>,
+    item: &Object<'_>,
+    since: &Object<'_>,
+    project: &Value,
+) -> Result<Option<bool>> {
+    let Some(scan) = store
+        .attr("_auto_deploy_scan")?
+        .call_preserving_error(&[item], || Ok(()))?
+    else {
+        return Ok(None);
+    };
+    let (token, changes) = (scan.tuple_at(0)?, scan.tuple_at(1)?);
+    let targets: Vec<String> = py
+        .module("plangraph.keeper.evidence")?
+        .method("deploy_targets", &[&changes])?
+        .decode_json()?;
+    let builtins = py.module("builtins")?;
+    let landed: Vec<Value> = builtins.method("list", &[&changes])?.decode_json()?;
+    let head: String = token.method("__getitem__", &[&py.int(0)?])?.decode_json()?;
+    let name = project.as_str().unwrap_or_default();
+    let adapter = store.method("_adapter", &[&py.text("git")?])?;
+    let mut repo: Option<String> = None;
+    if adapter.truth()? {
+        let path = adapter.method("repo_path", &[&py.text(name)?])?;
+        if path.truth()? {
+            repo = Some(builtins.method("str", &[&path])?.decode_json()?);
+        }
+    }
+    let own: Value = item
+        .method("__getitem__", &[&py.text("project")?])?
+        .decode_json()?;
+    let repo = repo.as_deref().map(std::path::Path::new);
+    let own_repo = own == *project;
+    // Git may take its whole limit: other Keeper requests run meanwhile.
+    let owed = py.native(|| {
+        crate::keeper_policy::deploy_pending::owes(
+            &targets,
+            &landed,
+            repo,
+            &head,
+            own_repo,
+            crate::deploy_manifest::stamp::GIT_LIMIT,
+        )
+    });
+    match owed {
+        Ok(true) => {}
+        Ok(false) => return Ok(Some(false)),
+        Err(error) => {
+            let reason = format!("deploy_manifest_unreadable: {error}");
+            super::delivery::refused(py, "evidence_unverified", &reason)?;
+            return Ok(None);
+        }
+    }
+    // Deploy rows count against the floor the live check was given.
+    let floored = builtins.method("dict", &[item])?;
+    floored.method("__setitem__", &[&py.text("_live_floor")?, since])?;
+    let Some(missing) = store
+        .attr("_deploy_pending")?
+        .call_preserving_error(&[&floored, &changes, &token], || Ok(()))?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(!missing.truth()?))
 }
 
 /// Deduplicate automatic receipt writes while preserving the manual evidence API.
