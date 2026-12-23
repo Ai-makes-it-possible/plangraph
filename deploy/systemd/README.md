@@ -59,6 +59,7 @@ unverified host.
 | pg-throughput-ready.service + .timer | Read live Keeper readiness every minute for the [throughput report](../../docs/throughput-telemetry.md) | keeper host |
 | pg-five-numbers.service + .timer | Publish the [weekly landing metrics](../../docs/weekly-five-numbers.md) to telemetry and the evidence directory on Mondays | keeper host |
 | pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete merged, in-main-by-patch and recorded-superseded `lane/*` heads) and `close-probes`; needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`) and the land App remote; see [lane lifetime](../../docs/lane-lifetime.md) | land host |
+| pg-owner-web.service | `plangraph owner serve`, the owner's write path of the web page. Not activated yet; see [owner web](../../docs/owner-web.md). Needs `~/.config/plangraph/owner-web.toml` (template `owner-web.toml.example`). | keeper host |
 | plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (newest 14 verified kept, ledger, restore test); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
@@ -66,6 +67,8 @@ unverified host.
 | plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
 | plangraph-oversight-check.service + .timer | Keeper digest and `projector_alarms` every 30 min, after host oversight | keeper host |
 | pg-oversight.service + .timer | Host findings and inbox heartbeat every minute | hosts with the timer installed |
+| plangraph-agents-view.service + .timer | every 5 min the running agents of this host and, over SSH (`overflow-hosts.json`), of the other hosts, into `~/.local/state/plangraph/agents-view.json`; a silent host keeps its last rows marked with `collected_at` and `stale`. The unit restricts socket families, not addresses | keeper host |
+| plangraph-pull-requests.service + .timer | every 2 min `plangraph pull-requests` writes `$PLANGRAPH_OUT/pull-requests.json`: every open pull request with the one reason it waits for; reads `render.env`, whose read-only token needs pull request, commit status, check and merge queue read access | keeper host |
 | plangraph-quota-alarms.service + .timer | quota 50/75/90 % alarms from the gateway quota_snapshots to routing every 15 min (read-only; require `QUOTA_SNAPSHOT_DB` in `~/.config/plangraph/quota-alarms.env` to a read-only mount or copy of the gateway sqlite so no docker group is needed; the service fails if this setting is missing; `systemctl --user enable --now plangraph-quota-alarms.timer` on the gateway host after copying both files) | gateway host |
 | plangraph-review-probe.service + .timer | probe every routed review leg in catalog rank order with a tiny OK prompt every 15 min (31 min maximum per run), booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
 | plangraph-render.service | one tick: follow the gated head, render the static page, check the stamp | render host |
@@ -73,7 +76,7 @@ unverified host.
 | pg-wsl-cache-guard.service + .timer | sample Windows free physical memory every three minutes and reclaim WSL page cache below the configured floor | WSL worker, system units |
 | render.env.example | environment template for plangraph-render.service (paths, not secrets) | render host |
 | plangraph-render.service.d/kg.conf.example | drop-in example: knowledge-graph sidecar endpoints | render host |
-| plangraph-render.service.d/live-tree.conf.example | drop-in example: override the live tree location | render host |
+| plangraph-render.service.d/live-tree.conf.example | drop-in example with the live tree path set in `render.env` | render host |
 
 ## 2. Install (keeper host)
 
@@ -238,8 +241,12 @@ private run pools. It removes a reclaimed private run target's lease receipt
 while holding the target lease.
 The same pass also inspects Cargo targets in finished hand-writer clones.
 Those targets start in report-only mode and use the sweep timer's
-`hand-writer-reaper.env` settings. The release log reports proposals in
-`would_remove`.
+`hand-writer-reaper.env` settings. The release log samples proposals in
+`would_remove`, reports counts by reason, and lists the ten largest
+eligible paths. The complete receipt is written to `host-sync-reap.json`
+under the host's spawner state directory. The release log's `report_only`
+and the receipt's `dry_run` describe the hand-writer gate. Run-cache
+removals can appear alongside hand-writer proposals.
 See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 A remaining refusal reports the fresh measurements, reclaimed paths and
 bytes, and why candidate targets were retained, including an error when the
@@ -267,6 +274,15 @@ starting or had a previous successful run. It checks the pre-install manager
 and journal state and reports first-start failures separately in the journal.
 `non_release_health_units` defaults to `["plangraph-review-probe.service"]`.
 Oversight still monitors that service's failures. Set `[]` to include all units.
+
+Newly failed release-health units get one user-manager start in a shared
+30-second observation window. Only fresh failed reruns enter rollback and
+fencing. A recovered unit produces a journal warning and, on successful
+activation, an attended inbox warning that clears on the next healthy cycle.
+An indeterminate unit produces a `NOT VERIFIED` finding and is checked read-only
+on the next live cycle. If the follow-up journal cannot be saved, host sync
+logs the write failure and still sends the finding to the inbox. Release
+failure, recovery and re-probe inbox edits wait up to ten seconds for the lock.
 
 Local activation errors restore the previous files and checkout for retry.
 Rollback restores the previous symlink when a unit lived in a checkout. A
@@ -345,6 +361,12 @@ It installs them at their manifest paths before advancing the checkout.
 `--install-release` installs the hooks for the supplied checkout and applies
 `configuration/hosts/<self>.toml` when the registered local profile exists.
 `--check-release` checks that the hooks are executable.
+
+Host sync stages the candidate CLI and verifies its release digest before
+asking it to plan and activate the candidate. The installed candidate also
+serves later readback after its recorded executable digest verifies. Preview
+reports planning that needs staged artifacts. Hosts with installers that predate
+this handoff require a separately authorized schema-compatible bridge release.
 Declare every command hook's destination in the manifest for all roles.
 Use a literal executable path or the `sh -c '…; exec "$1" MODE' _ "$HOME/…"`
 form in the settings so host sync can resolve the path without executing the hook.
@@ -367,15 +389,19 @@ Keep `~/.local/bin` on the landing and pre-push workers' PATH.
 The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
+When the installed candidate differs from the CLI checking the release, the
+handoff sends the requested readback scope to the digest-verified candidate.
+Full and receipted checks verify installed units. Artifact-only checks verify
+the release receipt, binaries and hooks.
 
-On Linux, initial privileged process reader promotion is an operator step.
-From the installed checkout on the landed release, run
-`host-sync --promote-process-reader "$PWD"` with the host's authorized sudo
-commands available. Later landed installs refresh the privileged reader from
-the release receipt. If a privileged staging step fails, the release can
-activate with the existing root reader and an oversight finding for the owner.
-`host-sync --check-release` includes the privileged reader's protocol readback
-in `process_reader_current`.
+On Linux, host-sync publishes the process reader in `~/.local/bin` with
+disk hygiene. `host-sync --check-release` verifies its user artifact digest and
+reports the live protocol result in `process_reader_current`. After verifying
+the user release, an operator of a previously enrolled host should remove the
+old capability-bearing executable at `/usr/local/libexec/pg-process-cwds`.
+Inspect the first
+hygiene preview and authorize deletion through the host configuration before
+expecting the timer to reclaim files.
 The controller's `host-sync --release-receipts` verifies artifacts concurrently
 within the fleet deadline using each host's installed Plangraph client.
 
@@ -515,3 +541,17 @@ report `owner_hold` after the timer is inactive and disabled. To restore
 scheduled shadow decisions, remove the drop-in and reload the user manager.
 If the hold is present, scheduled ticks resume after the owner lifts it and
 host sync enables and starts the timer.
+
+## Writer PostgreSQL test fixture
+
+The worker-only `plangraph-writer-test-postgres.service` owns the scratch
+cluster under the writer's Plangraph state directory. The site package
+provisioner supplies PostgreSQL 16. Run
+`plangraph host-sync --install-env writer-test-postgres` from the Plangraph
+checkout as the writer account before installing the release. The installer
+preserves a healthy cluster and writes its assignment mode 0600 after a
+successful bootstrap probe. Its Unix socket is private to the writer.
+
+Release activation enables the unit and starts the foreground postmaster.
+After restart, publish fresh writer readiness and execute the scoped Keeper
+selector. See [writer fixture readiness](../../docs/host-tools.md#writer-postgresql-test-readiness).

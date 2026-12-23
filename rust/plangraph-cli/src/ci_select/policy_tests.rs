@@ -101,6 +101,16 @@ fn ci_select_selection_golden() {
                 | "tools/apply_batch.py"
                 | "tools/apply_batch_atomic.py"
                 | "tools/apply_batch_transport.py"
+                // Tests of the page and its publisher read these files.
+                | "docs/keeper-operations.md"
+                | "src/plangraph/web/page_boot.js"
+                | "src/plangraph/web/page_graph_ext.js"
+                | "src/plangraph/web/page_store.js"
+                | "src/plangraph/web/page_template.html"
+                | "tests/browser/assets/LICENSE.md"
+                | "tests/browser/assets/elk.bundled.js"
+                | "vendor/LICENSE.cytoscape"
+                | "vendor/cytoscape.min.js"
         ) {
             // These paths gained Rust coverage after the Python snapshot.
             expected[2] = true;

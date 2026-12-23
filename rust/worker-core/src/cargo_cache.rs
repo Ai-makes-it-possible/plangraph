@@ -182,16 +182,10 @@ pub(crate) fn default_shared_target(home: &Path) -> PathBuf {
 }
 
 fn cache_roots(configured: Option<&OsStr>, home: &Path, cwd: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut target = configured.map_or_else(|| default_shared_target(home), PathBuf::from);
-    if let Some(first) = configured.and_then(|path| Path::new(path).components().next()) {
-        let configured = target.as_path();
-        let first = first.as_os_str();
-        if first == "~" {
-            target = home.join(configured.strip_prefix(first).unwrap());
-        } else if let Some(user) = first.to_str().and_then(|s| s.strip_prefix('~')) {
-            target = user_home(user)?.join(configured.strip_prefix(first).unwrap());
-        }
-    }
+    let mut target = match configured {
+        Some(path) => expand_path_home(Path::new(path), || Ok(home.to_owned()))?,
+        None => default_shared_target(home),
+    };
     if !target.is_absolute() {
         target = cwd.join(target);
     }
@@ -202,6 +196,22 @@ fn cache_roots(configured: Option<&OsStr>, home: &Path, cwd: &Path) -> io::Resul
         roots.push(plan_order);
     }
     Ok(roots)
+}
+
+/// Expand an initial tilde component using the current or named user's home directory.
+pub(crate) fn expand_path_home(
+    path: &Path,
+    current: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<PathBuf> {
+    if let Some(first) = path.components().next() {
+        let first = first.as_os_str();
+        if first == "~" {
+            return Ok(current()?.join(path.strip_prefix(first).unwrap()));
+        } else if let Some(user) = first.to_str().and_then(|s| s.strip_prefix('~')) {
+            return Ok(user_home(user)?.join(path.strip_prefix(first).unwrap()));
+        }
+    }
+    Ok(path.to_owned())
 }
 
 #[cfg(unix)]
@@ -231,7 +241,10 @@ fn user_home(user: &str) -> io::Result<PathBuf> {
             return Err(io::Error::from_raw_os_error(result));
         }
         if found.is_null() {
-            return Err(io::Error::other("cannot resolve home directory"));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "named user has no home directory",
+            ));
         }
         // SAFETY: a successful lookup initialized pwd and its NUL-terminated directory.
         let directory = unsafe { std::ffi::CStr::from_ptr(pwd.assume_init().pw_dir) };

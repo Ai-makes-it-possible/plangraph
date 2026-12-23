@@ -60,13 +60,34 @@ impl Restarter for SystemctlUser {
     }
 }
 
-fn valid_unit(unit: &str) -> bool {
+/// Accept an exact systemd unit argument, including systemd's hex escapes.
+pub(super) fn valid_unit(unit: &str) -> bool {
     !unit.is_empty()
         && !unit.starts_with('-')
         && unit.len() <= 255
-        && unit
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"@._:-".contains(&byte))
+        && unit.split('\\').enumerate().all(|(index, token)| {
+            let tail = if index == 0 {
+                token
+            } else if token.as_bytes().get(..3).is_some_and(|escape| {
+                escape[0] == b'x' && escape[1..].iter().all(u8::is_ascii_hexdigit)
+            }) {
+                &token[3..]
+            } else {
+                return false;
+            };
+            tail.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_@.-:".contains(&byte))
+        })
+}
+
+#[cfg(test)]
+#[test]
+/// A hex escape is accepted as one unit token and malformed escapes are rejected.
+fn restart_plan_validates_systemd_unit_escapes() {
+    assert!(valid_unit(r"a\x2db.service"));
+    for invalid in [r"a\", r"a\x2.service", r"a\xzg.service", r"a\*b.service"] {
+        assert!(!valid_unit(invalid), "{invalid}");
+    }
 }
 
 pub(super) fn modified_ms(stamp: &File) -> io::Result<u64> {

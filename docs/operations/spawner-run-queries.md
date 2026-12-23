@@ -19,3 +19,66 @@ takes the session from `env.PG_SESSION_UNIT` in the host's registry entry, and w
 session probe is skipped. Move the old value there, and replace a `pgrep -f` command-line
 substring (no longer matched under `pgrep -x --`) with a systemd unit name
 (`.service`/`.scope`/etc.), a `.pid` file path, or the exact process name (`comm`).
+
+## Local review result capture
+
+For reviews pinned to a registered checkout and exact diff, the Rust supervisor
+saves the complete rendered answer when the terminal attempt supplies a serving
+witness. The private artifact binds the repository, item scope, range, and
+attempt, including the manifest and part for split reviews. Its reference
+records the answer length and digest after the supervisor reads the artifact
+back. Retries clear the prior current reference. The installed queries continue
+to return run metadata.
+
+## Checked review owner wire
+
+`pg-spawnd result-owner --stdio` resolves and fetches exact review attempts on
+the executing owner. The request is a version 1 JSON envelope with
+`assertion_b64` and `signature_b64`. The owner verifies the original assertion
+bytes with the OpenSSH `plangraph-result-v1` namespace. Service-managed
+`result-trust.json` pins each `issuer_host` to one principal and Ed25519 key.
+The private `result-grants.json` records the active issuer, principal, grant,
+item and head. Both files live in the spawner's existing host config directory.
+
+The response starts with a big-endian 32-bit JSON header length, then the header
+and the number of bytes it declares. Resolve identifies the current attempt.
+Fetch requires that attempt and returns the complete digest-checked artifact.
+The owner rechecks the record, current grant and validity period before returning
+the frame. Refusals return a nonzero status and omit the response frame.
+
+A trusted Unix launcher can pass a connected result channel on descriptor 3
+and select it with `PLANGRAPH_RESULT_HANDLE=3`. The installed command
+`plangraph-spawn result RUN_ID --checked-item ITEM --checked-head HEAD` uses
+that channel and checks the returned scope and both digests. The MCP
+`plangraph_agent_result` call accepts `run_id`, `checked_item` and
+`checked_head` through an enrolled `pg-spawnd shim`. The public daemon
+refuses scoped fetches sent directly to its socket. Ordinary status, wait
+and run-result metadata queries need no result grant.
+
+The Unix owner reads trust and grant files relative to one verified directory
+descriptor. Unsupported permission models hold owner authorization. Retry a
+signature-verifier availability error. An invalid assertion requires a fresh
+valid request. The checked answer has one unquoted HEAD field. Its verdict
+and head are verified again after redaction and on owner read-back.
+
+## Split-review item credit
+
+Pinned patch measurement reports item ownership per changed entry, including
+both names in a rename chain. Ambiguous entries retain their candidate item
+keys for attribution. The planner keeps its range-wide fallback grouping when
+it cannot group the full comparison by item.
+
+A configured split-review supervisor submits per-item decisions after it
+seals the roster and ownership record. Credit uses the assignments selected
+by the split join, including verified replacements and compatible prior-head
+results. The generation records pinned contract-reader edges and explicit
+holds for unresolved items. A bare citation to a pinned reader path with
+spaces can hold credit for the affected item. Attributing a negative decision
+through that reader requires an in-scope citation at the verified reader line.
+Fully covered items can be delivered independently.
+
+The Rust outbox uses the exact Keeper round and head and preserves the
+immutable request on retry. See the [checked owner wire](#checked-review-owner-wire)
+for remote artifact retrieval. Follow the
+[split-review receipt read-back](../keeper-operations.md#split-review-receipt-read-back)
+to verify the stored outcome.

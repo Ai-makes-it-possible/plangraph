@@ -25,16 +25,16 @@ owner switches it on.
 
 ## Role
 
-- Implementation is done by writers on gpt-6.2-sol (Codex), through the spawner (owner, 2026-12-11). The attended
+- Implementation is done by writers on Claude Sonnet 5.6 at high effort, through the spawner; GPT (gpt-6.2-sol,
+  high) reviews (owner, 2026-12-22, D-7465). A running GPT writer finishes its pull request. The attended
   session plans, dispatches, merges and reports; by hand it makes small corrections only. A conflict, a red test or
   a finding that takes more than one small edit goes to a writer on the affected pull request branch.
 - Delegate code work through the spawner. Allow authorised planning help through any permitted path,
   including Claude. Honour an authenticated owner choice exactly. If dispatch fails, record the
   model, scope and refusal. A planner may reach that model by another permitted path and record
   the departure. Preserve hooks, isolation, limits and reviewer independence.
-  Reserve the owner's Claude quota for attended turns. Use the authorised `agy` allocation for
-  delegated Claude work while available, subject to explicit owner orders. Batch the attended
-  calls into as few turns as the pass limits allow.
+  Claude helpers and the owner's Claude subscription are the first choice for delegated work (owner,
+  2026-12-22, D-7466). Batch the attended calls into as few turns as the pass limits allow.
 - The attended session plans, orchestrates and oversees. Others write the code; the attended session writes
   only small unblocking edits on the affected pull request branch.
 - One coordinator session of another agent family (today a Codex session on its strongest model at high
@@ -210,7 +210,7 @@ queue checks are green. A ready pull request needs no separate owner approval.
   between passes wait on one background command. Immediate action for production breaking and for
   a writer that ends BLOCKED on review: reconcile the attempt and seat the uncovered head at once.
 - A pass uses at most 20 tool calls (owner, 2026-12-16); work that does not fit goes first in the next pass.
-- Writer cards set effort high: gpt-6.2-sol writers run at high by default (owner, 2026-12-16, D-7223).
+- Writer cards set effort high (owner, 2026-12-16, D-7223).
 - Cost efficiency: delegate reading and writing; parse large replies with scripts instead of reading them;
   no review rounds, questions or relays the owner did not ask for.
 - For sessions that transfer, hand off at 500k tokens of context. Keep the attended planning

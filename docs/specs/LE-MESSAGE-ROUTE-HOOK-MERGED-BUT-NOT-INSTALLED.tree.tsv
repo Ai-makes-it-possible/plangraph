@@ -1,0 +1,5 @@
+rust/plangraph-cli/src/host_sync_release/claude_hooks.rs	write	170	merge and verify user settings with release binary	changed
+rust/plangraph-cli/src/host_sync_release.rs	write	25	direct install observation and verified publication	changed
+rust/plangraph-cli/tests/host_sync_rollout/hooks.rs	write	135	E1 release_installs_message_route_once_and_reports_drift; E2 rollout_restores_message_route_user_settings	changed
+deploy/systemd/README.md	write	26	user settings and release readback	changed
+changelog.d/release-message-route-settings.md	write	5	changelog	new

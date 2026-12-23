@@ -227,8 +227,9 @@ pub(crate) fn record_sampled<'a>(
     Ok(events)
 }
 
-/// Sample configured hygiene roots, add new crossings to the report, then store the sizes of
-/// the shared caches. One pass measures at a time, so an older walk never replaces a newer one.
+/// Sample the configured hygiene roots whose filesystem this pass covers, add new crossings to
+/// the report, then store the sizes of the shared caches. One pass measures at a time, so an
+/// older walk never replaces a newer one.
 pub fn record_configured(
     state: &Path,
     worktrees: impl IntoIterator<Item = PathBuf>,
@@ -251,7 +252,10 @@ pub fn record_configured(
         }
     };
     let roots = configured_paths(worktrees, shared, scratch);
-    let paths = roots.iter().map(PathBuf::as_path);
+    let paths = roots.iter().map(PathBuf::as_path).filter(|path| {
+        path.metadata()
+            .is_ok_and(|meta| report.devices.contains_key(&meta.dev()))
+    });
     match record_crossings(state, paths, &room, &report.kept) {
         Ok(events) => {
             for event in events {

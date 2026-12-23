@@ -21,11 +21,11 @@
 
   function show(name) {
     if (name === "qa") name = "needs";
-    if (!PANELS[name] || !$(PANELS[name]) || (name === "knowledge" && !(PlanUI.Knowledge && PlanUI.Knowledge.enabled()))) name = "graph";
+    if (!PANELS[name] || !$(PANELS[name])) name = "graph";
     cur = name;
     var PP = global.PlanPage;
+    if (ui) ui.patch({ page: name, view: name === "graph" || name === "table" ? name : ui.get("view") });
     if (name === "graph" || name === "table") {
-      if (ui && ui.get("view") !== (name === "table" ? "table" : "graph")) ui.set("view", name === "table" ? "table" : "graph");
       if (PP && PP.setTab) PP.setTab(name === "table" ? "list" : "graph");
     }
     Object.keys(PANELS).forEach(function (k) {
@@ -39,8 +39,14 @@
     });
     document.body.setAttribute("data-page", name);
     if (name === "table" && PP && PP.renderTable) PP.renderTable();
+    if (name === "needs" && PlanUI.NeedsPage) PlanUI.NeedsPage.render();
     if (name === "graph" && PP && PP.state && PP.state.cy) { try { PP.state.cy.resize(); } catch (e) { /* not ready */ } }
-    if (name === "activity" && PlanUI.ActivityPage && PlanUI.ActivityPage.render) PlanUI.ActivityPage.render();
+    if (name === "activity" && PlanUI.ActivityPage) {
+      var range = PlanUI.PageURL.activity();
+      if (range.mode === "custom") PlanUI.ActivityPage.setCustom(range.from, range.to);
+      else PlanUI.ActivityPage.setPreset(range.mode);
+      PlanUI.ActivityPage.render();
+    }
     if (name === "progress" && PlanUI.ProgressPage && PlanUI.ProgressPage.render) PlanUI.ProgressPage.render();
     if (name === "agents" && PlanUI.AgentsPage) PlanUI.AgentsPage.render();
     if (name === "hosts" && PlanUI.HostsPage) PlanUI.HostsPage.render();

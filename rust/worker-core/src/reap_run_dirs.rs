@@ -300,7 +300,7 @@ pub(crate) fn lock_writer(path: &Path) -> io::Result<Vec<crate::lockfile::LockGu
         let lock = path.join(name);
         match lock.symlink_metadata() {
             Ok(meta) if meta.is_file() => Some(
-                crate::lockfile::try_lock(&lock)
+                crate::lockfile::try_existing_lock(&lock)
                     .map_err(io::Error::other)
                     .and_then(|guard| {
                         guard.ok_or_else(|| io::Error::other("run writer lock held"))

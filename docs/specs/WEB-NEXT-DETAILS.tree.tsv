@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+changelog.d/WEB-NEXT-DETAILS.md	write	yes	E1	new (1 lines)
+ui/README.md	write	yes	E1	changed (43 lines)
+ui/src/App.tsx	write	yes	E1	changed (93 lines)
+ui/src/data/pulls.test.ts	write	yes	E1	new (19 lines)
+ui/src/data/pulls.ts	write	yes	E1	new (70 lines)
+ui/src/data/useData.ts	write	yes	E1	changed (34 lines)
+ui/src/graph/PhasePanel.tsx	write	yes	E1	changed (119 lines)
+ui/src/model/details.test.ts	write	yes	E1	new (88 lines)
+ui/src/model/details.ts	write	yes	E1	new (67 lines)
+ui/src/pages/ItemDetails.tsx	write	yes	E1	new (216 lines)
+ui/src/pages/ProjectPage.tsx	write	yes	E1	changed (200 lines)
+ui/tests/details.spec.ts	write	yes	E1	new (98 lines)
+ui/tests/graph.spec.ts	write	yes	E1	changed (246 lines)
+ui/src/data/plan.ts	read	yes	E1	base reference
+ui/src/lib/route.ts	read	yes	E1	base reference
+ui/src/model/tree.ts	read	yes	E1	base reference

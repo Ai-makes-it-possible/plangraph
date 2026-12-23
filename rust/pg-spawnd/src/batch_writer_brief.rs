@@ -1,163 +1,104 @@
 //! The batch writer input shared by the fleet Claude launcher and native Codex.
 
-use serde::Deserialize;
+#[cfg(test)]
+use pg_worker_core::writer_batch_input::PREFIX;
+use pg_worker_core::writer_batch_input::{
+    decode as parse, require_members, validate_member_key, BatchInput, Item, RunValues,
+};
 use std::{borrow::Cow, fmt::Write, path::Path};
 
-const PREFIX: &str = "PLANGRAPH-BATCH-INPUT-V1\n";
 const FAST_CHECKS_COMMAND: &str = "plangraph fast-checks --owned-worktree";
 const RUN_WORD_LIMIT: usize = 150;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BatchInput {
-    items: Vec<Item>,
-    run: RunValues,
-    #[serde(default)]
-    lane_override: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Item {
-    key: String,
-    title: String,
-    brief: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RunValues {
-    name: String,
-    worktree: String,
-    base: String,
-    writer_family: String,
-    status_file: String,
-    /// Older producers still send their own list; the brief names the one stamp command instead.
-    #[serde(default)]
-    #[allow(dead_code)]
-    fast_checks: Vec<String>,
-    /// The writer pushes `lane/<NAME>` with its receipt once per round, on the stamped final
-    /// head; a producer whose host pushes the accepted head itself (the feeder) sets this to
-    /// `false`.
-    #[serde(default = "push_by_default")]
-    push: bool,
-    review_cmd: String,
-    review_wait_seconds: u64,
-    round_cap: u8,
-    trailers: Vec<String>,
-}
-
-fn push_by_default() -> bool {
-    true
-}
 
 fn single_line(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
 
-impl RunValues {
-    /// Render the run-specific instructions within the word budget.
-    fn render(self, brief: &mut String, checkout: &Path) -> Result<(), String> {
-        let worktree = self.worktree.clone();
-        let name = self.name.clone();
-        let fields = [
-            ("NAME", self.name.clone()),
-            ("WORKTREE", self.worktree),
-            ("BASE", self.base),
-            ("WRITER_FAMILY", self.writer_family),
-            ("STATUS_FILE", self.status_file),
-        ];
-        if fields.iter().any(|(_, value)| !single_line(value))
-            || !single_line(&self.review_cmd)
-            || self.review_wait_seconds == 0
-            || !(1..=8).contains(&self.round_cap)
-            || self.trailers.is_empty()
-            || self.trailers.iter().any(|value| !single_line(value))
-        {
-            return Err("invalid batch writer Run values".into());
-        }
-        brief.push_str("# Run values\n");
-        let run_start = brief.len();
-        for (label, value) in fields {
-            writeln!(brief, "{label}: {value}").unwrap();
-        }
-        // One command runs every fast check of the head and writes its receipt; a list of
-        // separate commands is how a failing early batch was once read past.
-        writeln!(brief, "FAST_CHECKS: {FAST_CHECKS_COMMAND}").unwrap();
-        if self.push {
-            let target = format!("refs/heads/lane/{}", name.replace('\'', "'\"'\"'"));
-            writeln!(
-                brief,
-                "PUSH: plangraph fast-checks --push-lane \"$(git rev-parse HEAD)\" '{target}'"
-            )
-            .unwrap();
-        }
+/// Render the run-specific instructions within the word budget.
+fn render_run(run: RunValues, brief: &mut String, checkout: &Path) -> Result<(), String> {
+    let worktree = run.worktree.clone();
+    let name = run.name.clone();
+    let fields = [
+        ("NAME", run.name.clone()),
+        ("WORKTREE", run.worktree),
+        ("BASE", run.base),
+        ("WRITER_FAMILY", run.writer_family),
+        ("STATUS_FILE", run.status_file),
+    ];
+    if fields.iter().any(|(_, value)| !single_line(value))
+        || !single_line(&run.review_cmd)
+        || run.review_wait_seconds == 0
+        || !(1..=8).contains(&run.round_cap)
+        || run.trailers.is_empty()
+        || run.trailers.iter().any(|value| !single_line(value))
+    {
+        return Err("invalid batch writer Run values".into());
+    }
+    brief.push_str("# Run values\n");
+    let run_start = brief.len();
+    for (label, value) in fields {
+        writeln!(brief, "{label}: {value}").unwrap();
+    }
+    // One command runs every fast check of the head and writes its receipt; a list of
+    // separate commands is how a failing early batch was once read past.
+    writeln!(brief, "FAST_CHECKS: {FAST_CHECKS_COMMAND}").unwrap();
+    if run.push {
+        let target = format!("refs/heads/lane/{}", name.replace('\'', "'\"'\"'"));
         writeln!(
             brief,
-            "REVIEW_CMD: {}\nREVIEW_WAIT_SECONDS: {}\nROUND_CAP: {}\nTrailers:",
-            self.review_cmd, self.review_wait_seconds, self.round_cap
+            "PUSH: plangraph fast-checks --push-lane \"$(git rev-parse HEAD)\" '{target}'"
         )
         .unwrap();
-        for trailer in self.trailers {
-            writeln!(brief, "{trailer}").unwrap();
-        }
-        // The live list of the checkout, never a copy: an edit of one of these needs a router Gate-Edit D-id.
-        // The real checkout of the caller is read first; `WORKTREE` may be a display value.
-        // The word budget bounds the prose of the run values; the item trailers grow with the batch and
-        // the gate path list is the checkout's own, so neither counts.
-        let words = brief[run_start..]
-            .lines()
-            .filter(|line| !line.starts_with("Plan-Item:"))
-            .map(|line| line.split_whitespace().count())
-            .sum::<usize>();
-        let paths = match crate::brief_gate_paths::read(&checkout.to_string_lossy())? {
-            Some(paths) => Some(paths),
-            None => crate::brief_gate_paths::read(&worktree)?,
-        };
-        if let Some(paths) = paths {
-            writeln!(
-                brief,
-                "GATE_PATHS (do not edit; a Gate-Edit D-id is required): {}",
-                paths.join(" ")
-            )
-            .unwrap();
-        }
-        if words > RUN_WORD_LIMIT {
-            return Err(format!(
-                "batch writer Run values must contain at most {RUN_WORD_LIMIT} words (got {words})"
-            ));
-        }
-        Ok(())
     }
-}
-
-/// The parsed versioned batch input of `text`; none for a plain brief.
-fn parse(text: &str) -> Option<Result<BatchInput, String>> {
-    let payload = text.strip_prefix(PREFIX).or_else(|| {
-        text.strip_prefix(PREFIX.trim_end_matches('\n'))?
-            .strip_prefix("\r\n")
-    })?;
-    Some(serde_json::from_str(payload).map_err(|err| format!("invalid batch writer input: {err}")))
+    writeln!(
+        brief,
+        "REVIEW_CMD: {}\nREVIEW_WAIT_SECONDS: {}\nROUND_CAP: {}\nTrailers:",
+        run.review_cmd, run.review_wait_seconds, run.round_cap
+    )
+    .unwrap();
+    for trailer in run.trailers {
+        writeln!(brief, "{trailer}").unwrap();
+    }
+    // The live list of the checkout, never a copy: an edit of one of these needs a router Gate-Edit D-id.
+    // The real checkout of the caller is read first; `WORKTREE` may be a display value.
+    // The word budget bounds the prose of the run values; the item trailers grow with the batch and
+    // the gate path list is the checkout's own, so neither counts.
+    let words = brief[run_start..]
+        .lines()
+        .filter(|line| !line.starts_with("Plan-Item:"))
+        .map(|line| line.split_whitespace().count())
+        .sum::<usize>();
+    let paths = match crate::brief_gate_paths::read(&checkout.to_string_lossy())? {
+        Some(paths) => Some(paths),
+        None => crate::brief_gate_paths::read(&worktree)?,
+    };
+    if let Some(paths) = paths {
+        writeln!(
+            brief,
+            "GATE_PATHS (do not edit; a Gate-Edit D-id is required): {}",
+            paths.join(" ")
+        )
+        .unwrap();
+    }
+    if words > RUN_WORD_LIMIT {
+        return Err(format!(
+            "batch writer Run values must contain at most {RUN_WORD_LIMIT} words (got {words})"
+        ));
+    }
+    Ok(())
 }
 
 /// The members of a batch input, checked once for the renderer and for admission: at least one,
 /// each a one-line key, title and brief, and each key exactly an item key as run records keep
 /// it, so the key the writer reads in its heading is the key that was admitted.
 fn check_items(items: &[Item]) -> Result<(), String> {
-    if items.is_empty() {
-        return Err("batch writer input requires at least one item".into());
-    }
+    require_members(items)?;
     for item in items {
         if !single_line(&item.key) || !single_line(&item.title) || item.brief.trim().is_empty() {
             return Err("batch writer input requires an item key, title and brief".into());
         }
         ensure_expanded(&item.brief)?;
-        if !crate::lane_guard::valid_key(&item.key) {
-            return Err(format!(
-                "batch writer input item key is not a valid item key: {:?}",
-                item.key
-            ));
-        }
+        validate_member_key(&item.key)?;
         if let Some(problem) = item_content_problem(&item.brief) {
             return Err(format!("batch writer input item {} {problem}", item.key));
         }
@@ -306,7 +247,7 @@ pub(crate) fn render_input<'a>(
         .unwrap();
     }
     rendered.push('\n');
-    run.render(&mut rendered, checkout)?;
+    render_run(run, &mut rendered, checkout)?;
     if let Some(reason) = &metadata.lane_override {
         writeln!(rendered, "LANE_OVERRIDE: {reason}").unwrap();
     }

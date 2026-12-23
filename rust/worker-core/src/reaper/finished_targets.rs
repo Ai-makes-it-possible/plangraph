@@ -1,6 +1,8 @@
 //! Cache-only reclamation for terminal runs, sharing the automatic reaper's unlink path.
 use crate::{
-    automatic_reap::{hand_writer_roots, has_checkout_target, keep, with_cleanup, Cleanup, Mode},
+    automatic_reap::{
+        hand_writer_roots, has_checkout_target, keep, with_cleanup, AutomaticDetails, Cleanup, Mode,
+    },
     cargo_cache, cargo_run_target,
     disk_finished_runs::{checkout, owner},
     disk_hygiene::Report,
@@ -35,6 +37,12 @@ pub fn reap_finished_targets() -> io::Result<Report> {
             &sweep_facts::origin_branch_pulls,
             report,
         );
+        if let Err(error) = AutomaticDetails::persist(report, cleanup.state, "host-sync-reap.json")
+        {
+            report
+                .error
+                .get_or_insert_with(|| format!("host-sync reap report unavailable: {error}"));
+        }
     })
 }
 

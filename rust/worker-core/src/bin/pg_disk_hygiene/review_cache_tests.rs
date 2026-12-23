@@ -31,9 +31,9 @@ fn execute_with_caps_legacy_review_target_oldest_first_and_respects_its_lease() 
     let oldest = build.join("foo-1111111111111111");
     let now = SystemTime::now();
     for (dir, bytes, age) in [
-        (&younger, 64 * 1024, 7200),
+        (&younger, 64 * 1024, 86400 + 7200),
         (&newest, 4 * 1024, 60),
-        (&oldest, 16 * 1024, 10800),
+        (&oldest, 16 * 1024, 86400 + 10800),
     ] {
         fs::create_dir_all(dir).unwrap();
         let output = dir.join("output");
@@ -41,7 +41,7 @@ fn execute_with_caps_legacy_review_target_oldest_first_and_respects_its_lease() 
         for p in [&output, dir] {
             fs::File::open(p)
                 .unwrap()
-                .set_modified(now - Duration::from_secs(age))
+                .set_modified(now - Duration::from_secs(86400 + age))
                 .unwrap();
         }
     }
@@ -68,6 +68,7 @@ fn execute_with_caps_legacy_review_target_oldest_first_and_respects_its_lease() 
         .map(str::to_owned);
         execute_with(
             &args,
+            crate::release::ReleasePolicy::Unrestricted,
             fixture.path(),
             &path("home"),
             &path("units"),
@@ -118,7 +119,7 @@ fn fourth_pass_ranks_ordinary_variants_by_size_and_legacy_variants_by_age() {
         let deep = target.join("debug/deps/a/b/c/d/e/f/g/h");
         fs::create_dir_all(&deep).unwrap();
         fs::write(deep.join("live"), "fixture").unwrap();
-        let old = SystemTime::now() - Duration::from_secs(10000);
+        let old = SystemTime::now() - Duration::from_secs(86400 + 10000);
         for dir in deep.ancestors().take_while(|dir| *dir != target) {
             fs::File::open(dir).unwrap().set_modified(old).unwrap();
         }
@@ -133,6 +134,11 @@ fn fourth_pass_ranks_ordinary_variants_by_size_and_legacy_variants_by_age() {
 
     let now = SystemTime::now();
     let age_unit = |unit: &Path, seconds| {
+        let seconds = if seconds > 3600 {
+            seconds + 86400
+        } else {
+            seconds
+        };
         for path in [unit.to_path_buf(), unit.join("output")] {
             fs::File::open(path)
                 .unwrap()
@@ -167,7 +173,7 @@ fn fourth_pass_ranks_ordinary_variants_by_size_and_legacy_variants_by_age() {
     for target in [&ordinary, &legacy] {
         fs::File::open(target.join("debug/build"))
             .unwrap()
-            .set_modified(now - Duration::from_secs(9000))
+            .set_modified(now - Duration::from_secs(86400 + 9000))
             .unwrap();
     }
     let held = pg_worker_core::cargo_cache::try_shared_lease(&unrelated)
@@ -194,6 +200,7 @@ fn fourth_pass_ranks_ordinary_variants_by_size_and_legacy_variants_by_age() {
     budget.candidate_entries = 2;
     let report = execute_with(
         &args,
+        crate::release::ReleasePolicy::Unrestricted,
         root,
         &root.join("home"),
         &root.join("units"),
@@ -288,6 +295,7 @@ fn pressure_reclaims_displaced_default_cache_and_its_idle_pool_slot() {
     .map(str::to_owned);
     let report = execute_with(
         &args,
+        crate::release::ReleasePolicy::Unrestricted,
         home,
         home,
         &home.join("units"),

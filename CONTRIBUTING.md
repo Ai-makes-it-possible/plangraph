@@ -124,7 +124,7 @@ affected preflight. Other refs refuse the flag. On a train push, a missing
 resolver commit and the invalid trailer.
 Private scrub words come from `PLANGRAPH_SCRUB_WORDS` or `~/.config/plangraph/scrub-words.txt`;
 when neither is present, public rules still run but scrub reports SKIP with a reason.
-A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` that names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
+A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID) or on a fixed public system path in the code (for example the path of PowerShell on Windows) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` that names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
 `PREFLIGHT_TOOLS_DIR` overrides tool paths in direct preflight runs.
 The revision controls `FILESIZE_REQUIRE_BASE`, `NEWCODE_BASE` and `CHANGELOG_BASE`
 are scoped to policy checks. Other families receive none of these controls,
@@ -248,6 +248,11 @@ The feeder's `deploy/feeder/house-rules.md`, policy, and service are Rust test i
 `tools/ci_select.py` selects Rust CI for changes to these inputs and to
 `src/plangraph/review/prompt.py`. Rust tests check the feeder templates and default
 policy, exercise the Python review brief, and compare the Rust and Python output delimiters.
+
+## Web interface
+
+`ui/` holds the new plan interface (TypeScript and React, D-7467). TypeScript and React are allowed
+below `ui/` only. Build and test commands are in [ui/README.md](ui/README.md).
 
 ## Setup and tests
 
@@ -385,6 +390,8 @@ Completed Rust ports remove only their own Python waiver from
 `tools/new_code_decisions_index.txt` lists the OPERATOR decision ids a `Python-Edit` or allowlist
 line may cite; a new id takes effect only after its own index change has merged.
 D-7358 lets one pull request change up to ten Python lines when that is the only way to unblock a merge.
+D-7467 allows new TypeScript, Svelte and React files under `ui/` only. D-7473 allows added lines in the existing files
+`src/plangraph/web/*.js` for repairs of the present page; each still needs its allowlist line.
 Merge in-flight test entries additively so each active lane retains its own coverage.
 SPAWNER-RUST-PORT slice 2 also removes the stale doctor-source waiver retired by
 slice 1; its changelog fragment accounts for all four named Python waivers.
@@ -558,7 +565,8 @@ entry point also runs all these rules. Hook, CI and fast checks share
 The SSH tests' loopback and documentation-range IPv6 values are scoped by file,
 rule, and SHA-256 in `scrub_ci.toml`.
 The worker-core Cargo manifest has a value-scoped high-entropy exception for
-the public Windows SDK process feature.
+the public Windows SDK process feature. The elkjs browser bundle lives at
+`tests/browser/assets/elk.bundled.js` and has path-specific scrub and file-size exceptions.
 
 Install the pre-push scrub gate (scans the files changed in the pushed commits with
 `tools/split/scrub_check.py`, refuses on any hit, prints only `file:line: rule`):

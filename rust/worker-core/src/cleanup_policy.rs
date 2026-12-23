@@ -64,7 +64,7 @@ impl Policy {
     }
 
     /// Compile absolute path globs and exact repository names.
-    fn from_entries(extra: Vec<String>) -> io::Result<Self> {
+    pub(crate) fn from_entries(extra: Vec<String>) -> io::Result<Self> {
         let mut policy = Self {
             names: DEFAULT_PROJECTS
                 .iter()

@@ -49,23 +49,13 @@ unsafe extern "C" fn snapshot(refresh: Raw, args: Raw) -> Raw {
     })
 }
 
-impl<'py> Object<'py> {
-    /// Forward the caller's arguments and leave Python exceptions intact.
-    fn forward(&self, args: &Self, kwargs: Raw) -> Result<Option<Self>> {
-        let result = unsafe { (self.python.0.call)(self.value, args.value, kwargs) };
-        if result.is_null() {
-            return Ok(None);
-        }
-        self.python
-            .object(result, "release policy result")
-            .map(Some)
-    }
-}
-
 /// Give frozen automatic closes the reason for a missing required receipt.
 unsafe extern "C" fn gate(payload: Raw, args: Raw) -> Raw {
     invoke(payload, args, |py, payload, args| {
-        let Some(original) = payload.tuple_at(1)?.forward(&args, ptr::null_mut())? else {
+        let Some(original) = payload
+            .tuple_at(1)?
+            .forward_keywords(&args, ptr::null_mut())?
+        else {
             return Ok(None);
         };
         let store = payload.tuple_at(0)?;
@@ -149,7 +139,7 @@ unsafe extern "C" fn record(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
                 }
             }
         }
-        payload.tuple_at(1)?.forward(&args, kwargs)
+        payload.tuple_at(1)?.forward_keywords(&args, kwargs)
     })
 }
 
