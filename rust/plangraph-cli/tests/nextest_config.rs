@@ -27,11 +27,12 @@ fn predicates(config: &str) -> (usize, Vec<String>) {
     let mut found = Vec::new();
     filters(&table, &mut found);
     let call = regex::Regex::new(r"([A-Za-z_]+)\s*\(").unwrap();
-    // A `/regex/` argument is a pattern: its brackets and names are no calls.
-    let pattern = regex::Regex::new(r"\(\s*/(\\.|[^/\\])*/\s*\)").unwrap();
+    // The argument of `test` is a `/regex/` or a text up to the first bracket without a backslash: no calls in it.
+    let matcher =
+        regex::Regex::new(r"\btest\s*\((?:\s*/(?:\\.|[^/\\])*/\s*|(?:\\.|[^\\)])*)\)").unwrap();
     let mut others = Vec::new();
     for filter in &found {
-        let text = pattern.replace_all(filter, "()");
+        let text = matcher.replace_all(filter, "test()");
         let names = call.captures_iter(&text).map(|found| found[1].to_owned());
         others.extend(names.filter(|name| !["test", "not", "and", "or"].contains(&name.as_str())));
         // The depth never falls below zero and ends at zero, for each filter by itself.
@@ -68,5 +69,12 @@ fn a_filter_for_a_package_or_binary_is_refused() {
     );
     let pair = "[a]\nfilter = 'test(=a'\n[b]\nfilter = 'test(=b))'\n";
     assert_eq!(predicates(pair).1, ["unbalanced", "unbalanced"]);
-    assert!(predicates("default-filter = 'test(/a(b)/)'").1.is_empty());
+    for valid in [r"test(/a(b)/)", r"test(=\)\)123(() | not test(package(\))"] {
+        assert!(
+            predicates(&format!("default-filter = '{valid}'"))
+                .1
+                .is_empty(),
+            "{valid}"
+        );
+    }
 }
