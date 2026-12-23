@@ -1,40 +1,101 @@
-path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/oversight/checks/mod.rs	write	220	Register the Rust command or call path	changed
-rust/plangraph-cli/src/oversight/checks.toml	write	220	Configure the existing consumer	changed
-rust/plangraph-cli/src/oversight/checks/host_load.rs	write	220	Implement the behavior specified above	new
-rust/plangraph-cli/src/oversight/checks/host_load_tests.rs	write	260	Production-entry regression and synthetic fixtures	new
-rust/plangraph-cli/src/oversight/runner_tests.rs	write	260	Production-entry regression and synthetic fixtures	changed
-rust/worker-core/src/host_load.rs	write	220	Implement the behavior specified above	new
-rust/worker-core/src/lib.rs	write	220	Register the Rust command or call path	changed
-rust/worker-core/tests/host_load.rs	write	260	Production-entry regression and synthetic fixtures	new
-docs/host-tools.md	write	100	Document the affected behavior and checks	changed
-docs/throughput-telemetry.md	write	100	Document the affected behavior and checks	changed
-changelog.d/host-load-telemetry.md	write	12	Record this deployed behavior	new
-rust/plangraph-cli/src/oversight/runner.rs	write	220	Use the existing production path for this behavior	changed
-rust/plangraph-cli/src/oversight/mod.rs	write	220	Register worker exports and keeper collection beside the T1 inbox export	changed
-rust/plangraph-cli/src/oversight/host_load.rs	write	220	Use the existing production path for this behavior	new
-rust/plangraph-cli/tests/oversight.rs	write	260	Production-entry regression and synthetic fixtures	changed
-deploy/manifest.toml	write	220	Install or schedule the host-load entry point	changed
-deploy/systemd/pg-host-load.service	write	220	Install or schedule the host-load entry point	new
-deploy/systemd/pg-host-load.timer	write	220	Install or schedule the host-load entry point	new
-deploy/windows/pg-host-load.xml	write	220	Install or schedule the host-load entry point	new
-deploy/systemd/README.md	write	100	Document the affected behavior and checks	changed
-deploy/README.md	write	100	Document the affected behavior and checks	changed
-rust/plangraph-cli/src/oversight/host_load_tests.rs	write	260	Replay a burst between keeper polls and resume a paged collection	new
-rust/plangraph-cli/src/oversight/inbox.rs	write	220	Import sequence-stamped finding updates through the existing store	changed
-rust/plangraph-cli/src/oversight/finding.rs	write	220	Record an optional source generation and sequence for imported findings	changed
-rust/plangraph-cli/src/oversight/inbox_tests.rs	write	260	Verify idempotent retry of worker finding updates	changed
-rust/plangraph-cli/src/oversight/collect.rs	write	-	Native keeper collection and per-host cursors	changed
-rust/plangraph-cli/src/oversight/collect_tests.rs	write	-	Retention, replay and idempotent collection	changed
-rust/plangraph-cli/src/port_commands.rs	write	-	Shared bounded Windows task registration	changed
-rust/plangraph-cli/tests/port_commands.rs	write	-	Existing watchdog and distinct host-load task registration	changed
-rust/plangraph-cli/src/host_sync_policy.rs	write	-	Install trusted host-load.toml at canonical config root	changed
-configuration/host-load.toml	write	-	Default host-load allowlists and channel schema	new
-docs-map.d/19c82bf17b65402f682ab5f17086c007461d32695991ece8974092be1f7afcb2.map	write	-	Map rust/plangraph-cli/src/oversight/checks/host_load.rs to the operator documentation	new
-docs-map.d/d6df98ce69ffa1af60d24c56ed22c6f44bceea885e1c39dd00e4b17f244ca736.map	write	-	Map rust/plangraph-cli/src/oversight/checks/host_load_tests.rs to the operator documentation	new
-docs-map.d/cc34c48afa1f35f08764ec5bf4b4cbf824adcb6c06961dc942d9f1745261d55e.map	write	-	Map rust/worker-core/src/host_load.rs to the operator documentation	new
-docs-map.d/b8033f493d84e3237e0787f88eecfd448555cf156e7f0c213700f3256450b9f8.map	write	-	Map rust/worker-core/tests/host_load.rs to the operator documentation	new
-docs-map.d/d71a59c230cfdcf965975ecc105c95e6c46844d69b6145ca903553d67ecf3c35.map	write	-	Map rust/plangraph-cli/src/oversight/host_load.rs to the operator documentation	new
-docs-map.d/a6e7c5f00efc0076281880837b5dc7d40ed73271c61c1ff199569fc48328f268.map	write	-	Map deploy/systemd/pg-host-load.service to the operator documentation	new
-docs-map.d/798186524982ba3232ccfa620307044f1c1ca62f890006c77eb60cc19c73b3ee.map	write	-	Map deploy/systemd/pg-host-load.timer to the operator documentation	new
-docs-map.d/60e936c9c1402d78489b4f72abfa3863c54b8f6ac9125078cf9aa240cbc01811.map	write	-	Map rust/plangraph-cli/src/oversight/host_load_tests.rs to the operator documentation	new
+path	disposition	required	row IDs	label
+rust/worker-core/src/cargo_pool_telemetry.rs	write	yes	E1 E2 X1 X2 X3	H1: one recorder and row store (changed)
+rust/worker-core/src/rust_build.rs	write	yes	E2 X4	H1: suite mode mark (changed)
+rust/pg-spawnd/src/build_record.rs	write	yes	E1 X1 X2 X3	H1: cargo applet and build-record verb (new)
+docs-map.d/ae6ce6148814390fa6aa8618cc739ea146415a5b8ef34be15fe411f2fe3608fe.map	write	yes	E1 X1 X2 X3	H1: docs-map entry of pg-spawnd/src/build_record.rs (new)
+rust/pg-spawnd/tests/build_record.rs	write	yes	E1 X1 X2 X3	H1: CLI fixture (new)
+docs-map.d/521dca45fdd4d42286390046dd704a44484862c910419cc8691bc70fe47fef65.map	write	yes	E1 X1 X2 X3	H1: docs-map entry of pg-spawnd/tests/build_record.rs (new)
+rust/pg-spawnd/src/main.rs	write	yes	E1 E3 X1 X7	H1, H2: applet dispatch and host-load fields (changed)
+rust/pg-spawnd/src/cli.rs	write	yes	E1 X1	H1: build-record verb (changed)
+rust/pg-spawnd/src/native_writer_sandbox.rs	write	yes	E2 X6	H1: writable rows folder (changed)
+rust/pg-spawnd/src/native_writer_host.rs	write	yes	E2 X6	H1: applet first on the writer PATH (changed)
+rust/pg-spawnd/src/native_writer_host_sandbox_tests.rs	write	yes	E2 X6	H1: writer test (changed)
+rust/pg-spawnd/src/review_cargo.rs	write	yes	E2	H1: review seat rows folder (changed)
+rust/plangraph-cli/src/fast_checks.rs	write	yes	E2 X4	H1: module registration (changed)
+rust/plangraph-cli/src/fast_check_target.rs	write	yes	E2 X4	H1: record through the rows module (changed)
+rust/plangraph-cli/src/fast_check_rows.rs	write	yes	E2 X4	H1: fast-check row (new)
+docs-map.d/cbce9e1c72faeb1d6fc6769e312136c3258122712a8f86088fe171044d1ada5c.map	write	yes	E2 X4	H1: docs-map entry of plangraph-cli/src/fast_check_rows.rs (new)
+rust/plangraph-cli/src/fast_check_target_tests.rs	write	yes	E2 X4	H1: suite row test (changed)
+rust/plangraph-cli/src/fast_check_readiness.rs	write	yes	E2	H1: recorded build (changed)
+rust/plangraph-cli/src/site/host_run.rs	write	yes	E2	H1: recorded build (changed)
+rust/plangraph-cli/src/host_sync_release/build.rs	write	yes	E2 X5	H1: release row and cargo link (changed)
+rust/worker-core/src/host_load.rs	write	yes	E3 X7	H2: compiler process count (changed)
+rust/worker-core/tests/host_load.rs	write	yes	E3 X7	H2: counter test (changed)
+rust/plangraph-cli/src/fast_check_fleet_load.rs	write	yes	E3 X7	H2: rows cursor (changed)
+rust/plangraph-cli/src/oversight/checks/host_load.rs	write	yes	E3 X7	H2: store rows and samples (changed)
+rust/plangraph-cli/src/oversight/checks/host_load_tests.rs	write	yes	E3 X7	H2: store test (changed)
+rust/plangraph-cli/src/throughput/builds.rs	write	yes	E3 E4 X7 X8	H2: stored rows and samples (new)
+docs-map.d/b884b3259a5eb890f035d6be84f6ca6a762cacd904a64c2e0312cff3903bc543.map	write	yes	E3 E4 X7 X8	H2: docs-map entry of plangraph-cli/src/throughput/builds.rs (new)
+rust/plangraph-cli/src/throughput.rs	write	yes	E4 X8	H2: builds in the report (changed)
+rust/plangraph-cli/src/throughput/database.rs	write	yes	E3 E4 X7 X8	H2: two tables (changed)
+rust/plangraph-cli/src/throughput/report.rs	write	yes	E4 X8	H2: median and p90 (changed)
+rust/plangraph-cli/tests/throughput.rs	write	yes	E4 X8	H2: report test (changed)
+rust/plangraph-cli/src/oversight/checks/builds.rs	write	yes	E3 X9 X10 X11 X12 X13 X14	H3: builds.health (new)
+docs-map.d/478fa228c0cc818d352e3fc5083315b4ca4231bd46bfba44ade76bd264c6df56.map	write	yes	E3 X9 X10 X11 X12 X13 X14	H3: docs-map entry of plangraph-cli/src/oversight/checks/builds.rs (new)
+rust/plangraph-cli/src/oversight/checks/builds_tests.rs	write	yes	E3 X9 X10 X11 X12 X13 X14	H3: build alarm tests (new)
+docs-map.d/c24fea05b18409e61fdf83c4d60882374aa3b3f7d12a1830e07e598a4a8674fb.map	write	yes	E3 X9 X10 X11 X12 X13 X14	H3: docs-map entry of plangraph-cli/src/oversight/checks/builds_tests.rs (new)
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E3 X15 X17	H3, H4, H5: registration and measured field (changed)
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E3 X9 X17	H3, H5: rows, components, owners (changed)
+rust/plangraph-cli/src/oversight/checks/cargo_queue.rs	write	yes	E3 X12 X16	H3, H4: ratio clause removed, missing log blind (changed)
+rust/plangraph-cli/src/oversight/runner.rs	write	yes	E3 X15	H4: missing is blind (changed)
+rust/plangraph-cli/src/oversight/runner_tests.rs	write	yes	E3 X15 X16	H4: blind tests (changed)
+rust/plangraph-cli/src/oversight/checks/alpha.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/bus.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/cargo_cache.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/ci_variables.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/disk.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/feeder.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/feeder_notice.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/feeder_shadow.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/friction.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/keeper.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/memory.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/operational.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/quota.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/ready.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/repo.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/retirement.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/run_failures.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/run_priority.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/sessions.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/units.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/units/oversight.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/writer_balance.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/release.rs	write	yes	E3 X16	H4: measured reading (changed)
+rust/plangraph-cli/src/oversight/checks/feeder_schedule_tests.rs	write	yes	E3 X16	H4: fixtures (changed)
+rust/plangraph-cli/src/oversight/checks/feeder_tests.rs	write	yes	E3 X16	H4: fixtures (changed)
+rust/plangraph-cli/src/oversight/checks/run_priority_reading_tests.rs	write	yes	E3 X16	H4: fixtures (changed)
+rust/plangraph-cli/src/oversight/checks/run_priority_tests.rs	write	yes	E3 X16	H4: fixtures (changed)
+rust/plangraph-cli/src/oversight/checks/sessions_tests.rs	write	yes	E3 X16	H4: fixtures (changed)
+rust/plangraph-cli/src/oversight/config.rs	write	yes	E3 X17	H5: components and owner fields (changed)
+rust/plangraph-cli/src/oversight/checks/components.rs	write	yes	E3 E4 X17 X18	H5: component table and check (new)
+docs-map.d/5a3356fa3abe67346c1a5ff93d8286fea73023061a93182d8aed2a202ec13c82.map	write	yes	E3 E4 X17 X18	H5: docs-map entry of plangraph-cli/src/oversight/checks/components.rs (new)
+rust/plangraph-cli/src/oversight/checks/components_tests.rs	write	yes	E3 X17	H5: table tests (new)
+docs-map.d/f741e1fc993c1d1fa12fdb903a2921f856bfa0eb91f1ae93fa05c8f44c9e5db5.map	write	yes	E3 X17	H5: docs-map entry of plangraph-cli/src/oversight/checks/components_tests.rs (new)
+rust/plangraph-cli/src/oversight/mod.rs	write	yes	E4 E5 X18 X20	H5, H6: components verb and owner print (changed)
+rust/plangraph-cli/tests/oversight.rs	write	yes	E4 X18	H5: command test (changed)
+rust/plangraph-cli/src/oversight/collect.rs	write	yes	E3 E5 X17 X20	H5, H6: remote readings (changed)
+rust/plangraph-cli/src/live_page/web.rs	write	yes	E6 X19	H5: publish health.json (changed)
+rust/plangraph-cli/src/live_page/web_tests.rs	write	yes	E6 X19	H5: publish test (changed)
+ui/src/data/useData.ts	write	yes	E6	H5: read health.json (changed)
+ui/src/data/agents.ts	write	yes	E6	H5: health reader (changed)
+ui/src/data/data.test.ts	write	yes	E6	H5: reader test (changed)
+ui/src/pages/NowPage.tsx	write	yes	E6	H5: table on the plan page (changed)
+ui/README.md	write	yes	E6	H5: data file row (changed)
+rust/plangraph-cli/src/oversight/inbox.rs	write	yes	E5 X20	H6: unowned alarms to the overseer (changed)
+rust/plangraph-cli/src/oversight/inbox_tests.rs	write	yes	E5 X20	H6: escalation test (changed)
+skills/plangraph-oversight/SKILL.md	write	yes	E5	H6: the beat names the owner (changed)
+docs/host-tools.md	write	yes	E1	H1: build rows (changed)
+docs/throughput-telemetry.md	write	yes	E4	H2: build history (changed)
+docs/operations/oversight-inbox.md	write	yes	E3 E5	H3 to H6: alarms and table (changed)
+changelog.d/HOST-LOAD-TELEMETRY.md	write	yes	E1	H1: entry (changed)
+capabilities.d/HOST-LOAD-TELEMETRY.toml	write	yes	E4	H2: capability (changed)
+rust/worker-core/src/compiler_cache.rs	read	yes	E1 E2 E3 E4 E5 E6	read
+rust/worker-core/src/cargo_pool_command.rs	read	yes	E1 E2 E3 E4 E5 E6	read
+rust/worker-core/src/hosts.rs	read	yes	E1 E2 E3 E4 E5 E6	read
+rust/pg-spawnd/src/native_writer_cargo.rs	read	yes	E1 E2 E3 E4 E5 E6	read
+rust/plangraph-cli/src/host_sync_plan.rs	read	yes	E1 E2 E3 E4 E5 E6	read
+rust/plangraph-cli/src/oversight/finding.rs	read	yes	E1 E2 E3 E4 E5 E6	read
+src/plangraph/keeper/store_host_samples.py	read	yes	E1 E2 E3 E4 E5 E6	read
+docs/native-codex-writer.md	read	yes	E1 E2 E3 E4 E5 E6	read
+configuration/rust_build.toml	read	yes	E1 E2 E3 E4 E5 E6	read
