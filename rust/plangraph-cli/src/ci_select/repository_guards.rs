@@ -1,7 +1,13 @@
 //! Repository guard commands shared by CI and local fast checks.
 use super::{args::Args, selection};
-use pg_worker_core::gate_path_tables::read_gate_paths;
-use std::{path::Path, process::Command};
+use pg_worker_core::{gate_path_tables::read_gate_paths, host_command};
+use std::{
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const GUARD_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 const REPOSITORY_GUARDS: &[&[&str]] = &[
     &[
@@ -119,11 +125,17 @@ pub(crate) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
         )?;
         needs_early_guards(root, &paths)
     };
-    repository_guards_with(Path::new("cargo"), early)
+    repository_guards_with(Path::new("cargo"), early, None)
+}
+
+/// Run the guards for a change the caller has listed already, every one ending by `end`.
+pub(crate) fn run_for(root: &Path, paths: &[String], end: Instant) -> Result<(), String> {
+    let early = needs_early_guards(root, paths);
+    repository_guards_with(Path::new("cargo"), early, Some(end))
 }
 
 /// Run the guard inventory using the supplied Cargo executable.
-fn repository_guards_with(cargo: &Path, early: bool) -> Result<(), String> {
+fn repository_guards_with(cargo: &Path, early: bool, end: Option<Instant>) -> Result<(), String> {
     let mut failures = Vec::new();
     let extra = if early { EARLY_CI_GUARDS } else { &[] };
     let count = REPOSITORY_GUARDS.len() + extra.len();
@@ -132,8 +144,10 @@ fn repository_guards_with(cargo: &Path, early: bool) -> Result<(), String> {
         let guard = args.last().expect("repository guard name");
         println!("repository guard: {guard}");
         let mut command = Command::new(cargo);
-        command.args(cargo_args(argv));
-        if let Err(error) = run_guard(&mut command, verb == &"test") {
+        command.args(cargo_args(argv)).stdin(Stdio::null());
+        let limit = Instant::now() + GUARD_LIMIT;
+        let deadline = end.map_or(limit, |end| end.min(limit));
+        if let Err(error) = run_guard(&mut command, verb == &"test", deadline) {
             failures.push(format!("{guard}: {error}"));
         }
     }
@@ -150,11 +164,10 @@ fn repository_guards_with(cargo: &Path, early: bool) -> Result<(), String> {
 }
 
 /// Require a passing libtest count in addition to a successful Cargo test exit.
-fn run_guard(command: &mut Command, test: bool) -> Result<(), String> {
+fn run_guard(command: &mut Command, test: bool, deadline: Instant) -> Result<(), String> {
     let status = if test {
-        let output = command
-            .args(["--", "--color", "never"])
-            .output()
+        command.args(["--", "--color", "never"]);
+        let output = host_command::capture_with_environment_until(command, deadline)
             .map_err(|error| error.to_string())?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         print!("{stdout}");
@@ -171,7 +184,7 @@ fn run_guard(command: &mut Command, test: bool) -> Result<(), String> {
         }
         output.status
     } else {
-        command.status().map_err(|error| error.to_string())?
+        host_command::stream_until(command, deadline).map_err(|error| error.to_string())?
     };
     status
         .success()
@@ -227,7 +240,7 @@ esac
 "#,
     );
     assert_eq!(
-        repository_guards_with(&cargo, false).unwrap_err(),
+        repository_guards_with(&cargo, false, None).unwrap_err(),
         concat!(
             "ci_select::input_tests: no passing tests reported\n",
             "--check-changelog-docs: exit status: 7\n",
@@ -252,10 +265,10 @@ printf 'test result: ok. 1 passed; 0 failed\n'
     );
     let calls_path = fixture.path().join("calls");
     std::fs::write(&calls_path, "").unwrap();
-    repository_guards_with(&cargo, false).unwrap();
+    repository_guards_with(&cargo, false, None).unwrap();
     let regular_calls = std::fs::read_to_string(&calls_path).unwrap();
     std::fs::remove_file(&calls_path).unwrap();
-    repository_guards_with(&cargo, true).unwrap();
+    repository_guards_with(&cargo, true, None).unwrap();
     let calls = std::fs::read_to_string(calls_path).unwrap();
     let early = [
         "test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::main_gh_tests::the_matrix_file_names_every_job_of_the_workflow",

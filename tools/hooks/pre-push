@@ -46,6 +46,7 @@ PYTHON = sys.executable
 TOOLS = Path(__file__).resolve().parent.parent
 SPLIT = TOOLS / "split"
 FILE_SIZE = TOOLS / "check_file_size.py"
+CHANGELOG_DOCS = TOOLS / "check_changelog_docs.py"
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(SPLIT))
 sys.path.insert(0, str(TOOLS / "hooks"))
@@ -261,6 +262,22 @@ def commit_gate(head, remote_ref="", remote_sha="", *, open_prs=True):
     if result.returncode or not open_prs:
         return result.returncode
     return subprocess.run([shutil.which("plangraph") or sys.exit("pre-push: plangraph is required for open PR checks: push refused"), "pre-push-open-pr", remote_ref, remote_sha, base, head], timeout=120).returncode
+
+
+def changelog_docs_warn(base, head):
+    """tools/check_changelog_docs.py --warn-only on base..head (the pushed sha): never refuses (D-653)."""
+    if not CHANGELOG_DOCS.is_file():
+        return
+    r = subprocess.run(
+        [PYTHON, str(CHANGELOG_DOCS), "--base", base, "--head", head, "--warn-only"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if r.stdout:
+        sys.stderr.write(r.stdout)
+    if r.stderr:
+        sys.stderr.write(r.stderr)
 
 
 def python_interpreter(root):
@@ -588,6 +605,7 @@ def push_main():
             return 1
         base = base_commit(remote_sha, local_sha)
         baselines = main_baselines(local_sha)
+        changelog_docs_warn(base, local_sha)
         for line in git_out("diff", "--no-renames", "--name-status", base, local_sha).splitlines():
             parts = line.split("\t")
             if len(parts) != 2 or parts[0].startswith("D"):
@@ -639,7 +657,6 @@ def push_main():
                 result = subprocess.run(command, cwd=root, env=env)
             if result.returncode:
                 return result.returncode
-            subprocess.run(["plangraph", "ci", "writer-gates", "--worktree", root, "--base", batch_base, "--head", local_sha], check=True)
     return 0
 
 

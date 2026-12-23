@@ -61,8 +61,20 @@ fn install(root: &Path) -> Result<i32, Box<dyn std::error::Error>> {
         std::fs::copy(&executable, &pre_commit)?;
         std::fs::set_permissions(&pre_commit, permissions)?;
     }
-    pg_worker_core::writer_hooks::set_hooks_path(&root, Path::new("tools/hooks"))
-        .map_err(|error| format!("{WORKTREE_CONFIG_ERROR}: {error}"))?;
+    for args in [
+        vec!["config", "extensions.worktreeConfig", "true"],
+        vec!["config", "--worktree", "core.hooksPath", "tools/hooks"],
+    ] {
+        if !Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(args)
+            .status()?
+            .success()
+        {
+            return Err(WORKTREE_CONFIG_ERROR.into());
+        }
+    }
     println!("Git hooks installed: {}", hooks.display());
     Ok(0)
 }

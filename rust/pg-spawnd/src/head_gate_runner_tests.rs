@@ -195,7 +195,7 @@ fn writer_gates_entry_runs_on_a_head_that_tracks_it() {
     assert_eq!(checks[0].label, "writer-gates");
     assert_eq!(
         fs::read_to_string(root.join("calls")).unwrap(),
-        format!("ci writer-gates --base {base} --head {base}\n")
+        format!("ci writer-gates --remote origin --base {base} --head {base}\n")
     );
     let refusal = check(&base, true).unwrap_err();
     assert!(refusal.contains("rust/x.rs:1"), "{refusal}");

@@ -1,46 +1,56 @@
-//! The done gates of a writer, listed once: the push hook and the native driver run this.
+//! The done gates of a writer, listed once: the native head gate and the writer run this.
 use crate::{ci_select::repository_guards, fast_checks::lint_commands};
 use pg_worker_core::{
-    git::git,
+    host_command,
     writer_publish::{
-        self, default_scrub_words, is_managed_repository, private_remote, python_interpreter,
+        default_scrub_words, is_managed_repository, private_remote, publication_git,
+        python_interpreter,
     },
 };
 use std::{
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
 };
 
-const USAGE: &str = "usage: plangraph ci writer-gates [--worktree DIR] --base REV [--head SHA]";
+const USAGE: &str = "usage: plangraph ci writer-gates [--remote NAME] --base REV [--head SHA]";
+const CARGO_LIMIT: Duration = Duration::from_secs(30 * 60);
+const OTHER_LIMIT: Duration = Duration::from_secs(120);
+/// The head gate ends this command after an hour. A child has its own process group and would
+/// outlive that, so every child ends before it.
+const GATE_LIMIT: Duration = Duration::from_secs(55 * 60);
 
 /// Run every gate on the committed head and name each one that fails.
 pub(crate) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
-    // A hook passes its Git variables on; they would turn every child back to its repository.
-    for variable in git(root, &["rev-parse", "--local-env-vars"])
-        .map_err(|error| error.to_string())?
-        .lines()
-    {
-        std::env::remove_var(variable);
-    }
-    let words = std::env::var_os("PLANGRAPH_SCRUB_WORDS")
-        .map(std::path::absolute)
-        .transpose()
-        .map_err(|error| error.to_string())?;
-    let argv = match argv {
-        [flag, worktree, rest @ ..] if flag == "--worktree" => {
-            std::env::set_current_dir(worktree)
-                .map_err(|error| format!("writer gates: {worktree}: {error}"))?;
-            rest
-        }
-        _ => argv,
+    let end = Instant::now() + GATE_LIMIT;
+    let (remote, argv) = match argv {
+        [flag, remote, rest @ ..] if flag == "--remote" => (Some(remote.as_str()), rest),
+        _ => (None, argv),
     };
     let (base, expected) = match argv {
         [flag, base] if flag == "--base" => (base, None),
         [flag, base, other, head] if flag == "--base" && other == "--head" => (base, Some(head)),
         _ => return Err(USAGE.into()),
     };
-    let read = |args: &[&str]| git(root, args).map_err(|error| error.to_string());
-    let head = read(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+    // Relative site inputs belong to the caller's folder, which the gate leaves below.
+    let from_caller = |path: std::ffi::OsString| {
+        std::path::absolute(path).map_err(|error| format!("writer gates: site input: {error}"))
+    };
+    let rules = std::env::var_os("PLANGRAPH_SCRUB_RULES")
+        .filter(|path| !path.is_empty())
+        .map(from_caller)
+        .transpose()?;
+    let words = std::env::var_os("PLANGRAPH_SCRUB_WORDS")
+        .map(from_caller)
+        .transpose()?;
+    // Inherited Git variables would turn every child to another repository or index.
+    for variable in read(root, &["rev-parse", "--local-env-vars"])?.lines() {
+        std::env::remove_var(variable);
+    }
+    let top = PathBuf::from(read(root, &["rev-parse", "--show-toplevel"])?);
+    let root = top.as_path();
+    std::env::set_current_dir(root).map_err(|error| format!("writer gates: {error}"))?;
+    let head = read(root, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     if expected.is_some_and(|expected| *expected != head) {
         return Err(format!("writer gates: the checkout is not at {expected:?}"));
     }
@@ -60,25 +70,30 @@ pub(crate) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
         &head,
         "refs/remotes/origin/main",
     ];
-    if git(root, &landed).is_ok() {
+    if capture(root, &landed)?.status.success() {
         println!("writer gates: origin/main already holds {head}");
         return Ok(());
     }
-    let base = read(&["merge-base", "--end-of-options", base, &head])?;
-    let paths: Vec<_> = read(&["diff", "--name-only", "--no-renames", &base, &head])?
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    share_cargo_target(root)?;
+    let base = read(root, &["merge-base", "--end-of-options", base, &head])?;
+    let paths: Vec<_> = read(
+        root,
+        &["diff", "--name-only", "-z", "--no-renames", &base, &head],
+    )?
+    .split_terminator('\0')
+    .map(str::to_owned)
+    .collect();
 
     let results = [
-        ("public-scrub", public_scrub(root, &base, &head, words)),
-        ("cargo-fmt", lint(root, &paths, "fmt")),
-        ("clippy", lint(root, &paths, "clippy")),
+        (
+            "public-scrub",
+            public_scrub(root, [&base, &head], remote, rules, words, end),
+        ),
+        ("cargo-fmt", lint(root, &paths, "fmt", end)),
+        ("clippy", lint(root, &paths, "clippy", end)),
         (
             // Holds the selection tests of the Rust inputs.
             "repository-guards",
-            repository_guards::run(root, &["--base", &base, "--head", &head].map(String::from)),
+            repository_guards::run_for(root, &paths, end),
         ),
     ];
     let count = results.len();
@@ -98,43 +113,28 @@ pub(crate) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     }
 }
 
-/// What the worktree holds and HEAD does not. The gates read the worktree, and it is compared
-/// through an index of its own: a hook's checkout lags an inherited index variable.
+/// What the worktree holds and HEAD does not: the gates read the worktree.
 fn uncommitted(root: &Path) -> Result<String, String> {
-    let index = tempfile::tempdir().map_err(|error| error.to_string())?;
-    std::env::set_var("GIT_INDEX_FILE", index.path().join("index"));
-    let dirty = [
-        &["read-tree", "HEAD"][..],
-        &["status", "--porcelain", "--untracked-files=no"],
+    [
+        &["status", "--porcelain", "--untracked-files=no"][..],
         &["ls-files", "--others", "--exclude-standard", "--", "rust"],
     ]
     .into_iter()
-    .map(|args| git(root, args).map_err(|error| error.to_string()))
-    .collect::<Result<String, _>>();
-    std::env::remove_var("GIT_INDEX_FILE");
-    dirty
-}
-
-/// A hook runs in a throwaway checkout: build in the host's shared target, not inside it.
-fn share_cargo_target(root: &Path) -> Result<(), String> {
-    if std::env::var_os("CARGO_TARGET_DIR").is_some() {
-        return Ok(());
-    }
-    let mut leased = Command::new("cargo");
-    // The lease lives until this process ends.
-    std::mem::forget(writer_publish::policy_lease(root, &mut leased)?);
-    for (key, value) in leased.get_envs() {
-        if let Some(value) = value {
-            std::env::set_var(key, value);
-        }
-    }
-    Ok(())
+    .map(|args| read(root, args))
+    .collect()
 }
 
 /// Scrub the committed range with the public rules and this host's private words.
-fn public_scrub(root: &Path, base: &str, head: &str, words: Option<PathBuf>) -> Result<(), String> {
-    let private = private_remote(root, "origin")?;
-    let words = words.or_else(|| default_scrub_words(std::env::home_dir().as_deref()));
+fn public_scrub(
+    root: &Path,
+    [base, head]: [&str; 2],
+    remote: Option<&str>,
+    rules: Option<PathBuf>,
+    words: Option<PathBuf>,
+    end: Instant,
+) -> Result<(), String> {
+    // Only a remote this clone marks private goes without the private words.
+    let private = remote.is_some_and(|remote| private_remote(root, remote).unwrap_or(false));
     let mut scrub = Command::new(python_interpreter(root, None)?);
     scrub.current_dir(root).args([
         "-E",
@@ -151,39 +151,84 @@ fn public_scrub(root: &Path, base: &str, head: &str, words: Option<PathBuf>) -> 
         "--rules",
         "tools/split/scrub_ci.toml",
     ]);
-    if let Some(rules) = std::env::var_os("PLANGRAPH_SCRUB_RULES").filter(|path| !path.is_empty()) {
+    if let Some(rules) = rules {
         scrub.arg("--rules").arg(rules);
     }
     if !private {
         let words = words
+            .or_else(|| default_scrub_words(std::env::home_dir().as_deref()))
             .filter(|path| std::fs::File::open(path).is_ok())
             .ok_or("the host's private word list is missing or unreadable (scrub-words.txt)")?;
         scrub.arg("--words").arg(words);
     }
-    succeed(&mut scrub)
+    succeed(&mut scrub, OTHER_LIMIT, end)
 }
 
 /// Run the lint commands of one Cargo verb for the changed crates.
-fn lint(root: &Path, paths: &[String], verb: &str) -> Result<(), String> {
+fn lint(root: &Path, paths: &[String], verb: &str, end: Instant) -> Result<(), String> {
     for argv in lint_commands(root, paths)? {
         if argv[1] == verb {
-            succeed(Command::new(&argv[0]).args(&argv[1..]).current_dir(root))?;
+            let mut command = Command::new(&argv[0]);
+            command.args(&argv[1..]).current_dir(root);
+            succeed(&mut command, CARGO_LIMIT, end)?;
         }
     }
     Ok(())
 }
 
-/// The child reports its own findings; a failure names the command.
-fn succeed(command: &mut Command) -> Result<(), String> {
-    let status = command.status().map_err(|error| error.to_string())?;
-    if status.success() {
-        return Ok(());
+/// Run one child under its limit and end its process group with it. The child reports its own
+/// findings; a failure here names neither its arguments nor the paths they hold.
+fn succeed(command: &mut Command, limit: Duration, end: Instant) -> Result<(), String> {
+    let deadline = end.min(Instant::now() + limit);
+    let status = host_command::stream_until(command.stdin(Stdio::null()), deadline)
+        .map_err(|error| error.to_string())?;
+    status
+        .success()
+        .then_some(())
+        .ok_or_else(|| status.to_string())
+}
+
+/// Run one bounded Git command in `root`.
+fn capture(root: &Path, args: &[&str]) -> Result<Output, String> {
+    host_command::capture_with_environment(publication_git(root).args(args), OTHER_LIMIT)
+        .map_err(|error| format!("writer gates: git {}: {error}", args[0]))
+}
+
+/// The answer of a Git command that has to succeed.
+fn read(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = capture(root, args)?;
+    if !output.status.success() {
+        return Err(format!(
+            "writer gates: git {} failed: {}",
+            args[0],
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
-    let program = Path::new(command.get_program()).file_name();
-    let argv: Vec<_> = program
-        .into_iter()
-        .chain(command.get_args())
-        .map(|part| part.to_string_lossy())
-        .collect();
-    Err(format!("{status}: {}", argv.join(" ")))
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_child_over_its_limit_is_ended_with_its_process_group() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("late");
+        let mut child = Command::new("sh");
+        child
+            .args(["-c", "(sleep 1; : > \"$0\") & wait"])
+            .arg(&marker);
+        let error = succeed(
+            &mut child,
+            Duration::from_millis(200),
+            Instant::now() + GATE_LIMIT,
+        )
+        .unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!marker.exists());
+    }
 }

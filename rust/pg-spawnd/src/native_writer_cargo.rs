@@ -146,7 +146,9 @@ impl Host {
 
     /// Run the format and lint steps from the shared affected plan in the writer's reserved slot.
     pub(super) fn pre_review_lints(&self) -> Result<(), String> {
-        if !self.cwd.join("rust/Cargo.toml").is_file()
+        // A tracked done gate lints these crates inside the head gate that ran just before.
+        if self.cwd.join(pg_spawnd::head_gate::WRITER_GATES).is_file()
+            || !self.cwd.join("rust/Cargo.toml").is_file()
             || ![
                 "tools/ci_select.py",
                 pg_worker_core::check_role::CI_POLICY_SOURCE,
@@ -316,6 +318,13 @@ mod tests {
             "{args}"
         );
         assert!(cwd.join("reviews/status.txt").is_file());
+
+        let gate = cwd.join(pg_spawnd::head_gate::WRITER_GATES);
+        fs::create_dir_all(gate.parent().unwrap()).unwrap();
+        fs::write(gate, "").unwrap();
+        fs::remove_file(cwd.join("plan-args")).unwrap();
+        host.pre_review_lints().unwrap();
+        assert!(!cwd.join("plan-args").exists());
     }
 
     #[test]

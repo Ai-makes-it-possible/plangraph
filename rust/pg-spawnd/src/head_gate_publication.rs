@@ -126,43 +126,16 @@ impl Host {
         Ok(())
     }
 
-    /// Install the current managed pair into the owned worktree before exposing it to the writer.
+    /// Install the current managed hooks before exposing the owned worktree to the writer.
     pub(super) fn install_writer_hooks(&self) -> Result<(), String> {
         use pg_worker_core::writer_publish;
         if !writer_publish::is_managed_repository(&self.repo) {
             return Ok(());
         }
         let mut cargo = self.command("cargo");
-        let target = self.prepare_cargo_build(&mut cargo)?;
-        cargo.current_dir(&self.repo).args([
-            "build",
-            "--locked",
-            "--manifest-path",
-            "rust/Cargo.toml",
-            "-p",
-            "pg-hook",
-            "--bin",
-            "commit-msg",
-        ]);
-        let built = pg_worker_core::host_command::capture_with_environment(
-            &mut cargo,
-            std::time::Duration::from_secs(540),
-        )
-        .map_err(|error| format!("prepare writer hooks: {error}"))?;
-        if !built.status.success() {
-            return Err(format!(
-                "prepare writer hooks: {}",
-                pg_worker_core::redact::redact(&String::from_utf8_lossy(&built.stderr))
-            ));
-        }
-        let executable = target
-            .join("debug")
-            .join(format!("commit-msg{}", std::env::consts::EXE_SUFFIX));
-        output(
-            self.command(executable)
-                .arg("--install-managed")
-                .arg(&self.cwd),
-        )?;
-        writer_publish::verify_managed_hooks(&self.cwd)
+        self.prepare_cargo_build(&mut cargo)?;
+        pg_worker_core::writer_hooks::install(&self.repo, &self.cwd, cargo, |installer| {
+            self.command(installer)
+        })
     }
 }

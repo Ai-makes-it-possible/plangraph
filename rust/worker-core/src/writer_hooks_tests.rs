@@ -1,6 +1,6 @@
 use super::*;
 use crate::git_test_support::{command, writer_clone, WriterClone};
-use std::fs;
+use std::{fs, os::unix::fs::PermissionsExt};
 
 /// Run fixture Git and return its trimmed output.
 fn output(root: &Path, args: &[&str]) -> String {
@@ -15,53 +15,12 @@ fn fixture() -> (tempfile::TempDir, WriterClone) {
     (directory, fixture)
 }
 
-#[test]
-fn a_clone_without_hooks_is_refused_with_the_command_that_repairs_it() {
-    let (directory, fixture) = fixture();
-    let refusal = require(&fixture.clone, &fixture.registry).unwrap_err();
-    assert!(refusal.starts_with("writer hooks missing"), "{refusal}");
-    let repair = refusal.split_once("repair with: ").unwrap().1;
-    let status = std::process::Command::new("sh")
-        .args(["-c", repair])
-        .env("HOME", directory.path())
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .status()
-        .unwrap();
-    assert!(status.success(), "{repair}");
-    require(&fixture.clone, &fixture.registry).unwrap();
+fn cargo(fixture: &WriterClone) -> Command {
+    Command::new(fixture.tools.join("cargo"))
 }
 
-#[test]
-fn arming_a_clone_covers_it_and_its_later_worktrees() {
-    let (directory, fixture) = fixture();
-    let clone = &fixture.clone;
-    output(clone, &["config", "extensions.worktreeConfig", "true"]);
-    output(
-        clone,
-        &["config", "--worktree", "core.hooksPath", "tools/hooks"],
-    );
-    arm(&clone.join("tools"), &fixture.registry).unwrap();
-    assert_eq!(
-        output(clone, &["config", "--get", "core.hooksPath"]),
-        fixture.hooks.to_str().unwrap()
-    );
-    let linked = directory.path().join("linked");
-    output(
-        clone,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            "-q",
-            linked.to_str().unwrap(),
-        ],
-    );
-    require(&linked, &fixture.registry).unwrap();
-}
-
-#[test]
-fn arming_a_linked_worktree_leaves_the_shared_configuration_alone() {
-    let (directory, fixture) = fixture();
+/// Add a second linked worktree of the fixture clone.
+fn linked(directory: &tempfile::TempDir, fixture: &WriterClone) -> PathBuf {
     let linked = directory.path().join("linked");
     output(
         &fixture.clone,
@@ -73,18 +32,63 @@ fn arming_a_linked_worktree_leaves_the_shared_configuration_alone() {
             linked.to_str().unwrap(),
         ],
     );
-    arm(&linked, &fixture.registry).unwrap();
-    require(&linked, &fixture.registry).unwrap();
-    require(&fixture.clone, &fixture.registry).unwrap_err();
+    linked
 }
 
 #[test]
-fn arming_leaves_a_foreign_repository_and_a_directory_without_git_alone() {
+fn a_clone_without_hooks_is_refused_with_the_command_that_repairs_it() {
+    let (directory, fixture) = fixture();
+    let refusal = require(&fixture.clone, &fixture.registry).unwrap_err();
+    assert!(refusal.starts_with("writer hooks missing"), "{refusal}");
+    let repair = refusal.split_once("repair with: ").unwrap().1;
+    let mut path = std::ffi::OsString::from(&fixture.tools);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    let mut shell = Command::new("sh");
+    crate::git_test_support::configure(&mut shell, directory.path());
+    let status = shell
+        .args(["-c", repair])
+        .env("PATH", path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{repair}");
+    require(&fixture.clone, &fixture.registry).unwrap();
+    require(&linked(&directory, &fixture), &fixture.registry).unwrap();
+}
+
+#[test]
+fn arming_a_linked_worktree_covers_the_whole_clone() {
+    let (directory, fixture) = fixture();
+    let linked = linked(&directory, &fixture);
+    arm(&linked, &fixture.registry, cargo(&fixture)).unwrap();
+    require(&linked, &fixture.registry).unwrap();
+    require(&fixture.clone, &fixture.registry).unwrap();
+}
+
+#[test]
+fn hooks_git_would_not_run_are_not_accepted() {
+    let (_directory, fixture) = fixture();
+    let hooks = fixture.hooks.to_str().unwrap();
+    output(&fixture.clone, &["config", "core.hooksPath", hooks]);
+    require(&fixture.clone, &fixture.registry).unwrap();
+    fs::set_permissions(
+        fixture.hooks.join("pre-push"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let refusal = require(&fixture.clone, &fixture.registry).unwrap_err();
+    assert!(refusal.contains("no runnable"), "{refusal}");
+}
+
+#[test]
+fn a_git_failure_refuses_and_a_foreign_repository_is_left_alone() {
     let (_directory, fixture) = fixture();
     let plain = tempfile::tempdir().unwrap();
-    arm(plain.path(), &fixture.registry).unwrap();
+    let refusal = require(plain.path(), &fixture.registry).unwrap_err();
+    assert!(refusal.contains("git rev-parse failed"), "{refusal}");
+    arm(plain.path(), &fixture.registry, cargo(&fixture)).unwrap_err();
     output(plain.path(), &["init", "-q"]);
-    arm(plain.path(), &fixture.registry).unwrap();
+    arm(plain.path(), &fixture.registry, cargo(&fixture)).unwrap();
     require(plain.path(), &fixture.registry).unwrap();
     assert!(!command(plain.path())
         .args(["config", "--get", "core.hooksPath"])
@@ -98,7 +102,8 @@ fn a_host_without_a_pinned_checkout_refuses_the_clone() {
     let (directory, fixture) = fixture();
     fs::remove_file(fixture.hooks.join("pre-push")).unwrap();
     let refusal = require(&fixture.clone, &fixture.registry).unwrap_err();
-    assert!(refusal.contains("has no tools/hooks/pre-push"), "{refusal}");
-    let refusal = arm(&fixture.clone, &directory.path().join("absent")).unwrap_err();
+    assert!(refusal.contains("no runnable"), "{refusal}");
+    let absent = directory.path().join("absent");
+    let refusal = arm(&fixture.clone, &absent, cargo(&fixture)).unwrap_err();
     assert!(refusal.contains("host registry"), "{refusal}");
 }

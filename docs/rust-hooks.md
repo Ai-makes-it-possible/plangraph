@@ -208,8 +208,8 @@ or using Git's explicit `--no-verify` override. Inferring an amendment from
 HEAD or matching messages would also exempt new non-merge commits after a merge;
 the hook keeps those guarded. CI still exempts all actual merge objects.
 
-The installer enables `extensions.worktreeConfig` and writes only the current
-worktree's hook path. Removing that worktree leaves other worktrees' hooks intact.
+`commit-msg --install` enables `extensions.worktreeConfig` and writes only the
+current worktree's hook path. Removing that worktree leaves other worktrees' hooks intact.
 The existing `check_push_gate.py --install` accepts the equivalent absolute path
 and also preserves worktree scope. Scissors detection supports Git's automatic
 comment-character selection.
@@ -221,7 +221,10 @@ the worktree, so moving a worktree preserves its hooks. No-editor commits keep
 comment lines under Git's default cleanup; editor `auto` prefixes are inferred
 from Git's generated comment block when no scissors line exists.
 
-Managed worktrees use `commit-msg --install-managed CHECKOUT`. Reinstall repairs
+Managed clones use `commit-msg --install-managed CHECKOUT`. It stores the hooks
+in the Git directory all worktrees share, sets `core.hooksPath` in the clone's
+local configuration and removes the checkout's own worktree setting, so every
+worktree of the clone runs them unless it keeps a setting of its own. Reinstall repairs
 dangling links to a managed generation's executable and preserves missing custom
 pre-commit targets so they can be restored. The Rust pre-push shim looks in the
 Cargo bin directory first and prepares protected policy before delegating to the
@@ -254,14 +257,6 @@ the affected file, gives the Rust port instructions, and records the diagnostic
 for the worker. Both regular and lab writer launches supply the base and a
 writable refusal path. The worker records unresolved refusals and can resume
 the same writer session up to twice with the Rust port brief.
-
-## Pre-push writer gates
-
-On a branch push whose head tracks the [writer gates](ci-gate.md#writer-gates)
-entry, the hook runs `plangraph ci writer-gates` in the pushed-head worktree
-after preflight. Lane pushes stay with their fast-checks receipt. The managed
-hook installer and `plangraph spawn-writer` set `core.hooksPath` through one
-function.
 
 ## Pre-push tree isolation
 

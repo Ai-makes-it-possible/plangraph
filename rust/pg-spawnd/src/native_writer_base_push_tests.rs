@@ -265,7 +265,7 @@ fn native_push_refuses_a_worktree_without_writer_hooks() {
     super::super::publication_fixture(&host.cwd, &directory.path().join("policy-tools"));
     git_in(
         &host.cwd,
-        &["config", "--worktree", "--unset", "core.hooksPath"],
+        &["config", "--local", "--unset", "core.hooksPath"],
     );
     let head = host.git(&["rev-parse", "HEAD"]).unwrap();
     let refusal = host

@@ -104,8 +104,9 @@ performs readiness/health probing or reads local memory/swap for placement.
 Register the WSL guest as its own Linux worker. Its `ssh_target` points to the
 Windows SSH server, and `wsl_distro` names the guest. Use Linux paths for the
 guest's `state_dir` and `repos`. The guest's copy of `hosts.json` names this
-entry in `self`. A host's `repos.plangraph.root` also pins the
-[Git hooks of its writer clones](operations/spawner-writer-launch.md#writer-clone-hooks).
+entry in `self`. The writer launcher also builds the
+[Git hooks of its writer clones](operations/spawner-writer-launch.md#writer-clone-hooks)
+from the host's `repos.plangraph.root`.
 This excerpt shows the fields used by placement and readiness.
 
 ```json

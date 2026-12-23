@@ -19,7 +19,7 @@ pub struct Gate<'a> {
 }
 
 /// The done gates of a writer head, listed once by the checkout that tracks them.
-const WRITER_GATES: &str = "rust/plangraph-cli/src/writer_gates.rs";
+pub const WRITER_GATES: &str = "rust/plangraph-cli/src/writer_gates.rs";
 
 #[cfg(all(test, unix))]
 #[path = "head_gate_runner_tests.rs"]
@@ -237,7 +237,8 @@ pub fn run_with(
         let mut child = command("plangraph");
         child
             .current_dir(gate.cwd)
-            .args(range(&["ci", "writer-gates"]));
+            // Every native and lane push goes to `origin`.
+            .args(range(&["ci", "writer-gates", "--remote", "origin"]));
         if let Some(words) = gate.words {
             child.env("PLANGRAPH_SCRUB_WORDS", words);
         }
@@ -248,8 +249,8 @@ pub fn run_with(
             Policy::None,
             || command("cargo"),
             &prepare_policy,
-            // Clippy and the guards build; the two-minute default is for scripts.
-            Some(Instant::now() + Duration::from_secs(1800)),
+            // Above the gate's own limit, so it ends its children before this ends it.
+            Some(Instant::now() + Duration::from_secs(3600)),
         )?;
     }
     if git(gate.cwd, &["rev-parse", "HEAD"])? != gate.head {

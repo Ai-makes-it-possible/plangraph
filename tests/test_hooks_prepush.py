@@ -375,6 +375,15 @@ def test_ci_scrub_job_yaml_parses_and_calls_the_scrub():
     assert scrub[0]["runs-on"] == "ubuntu-24.04"
 
 
+def test_prepush_runs_changelog_docs_warn_only(repo):
+    r, base = repo
+    head = commit_file(r, "app/feature.py", "x = 42\n")
+    res = run_hook(r, [push_line("topic", head, base)])
+    out = res.stdout + res.stderr
+    assert res.returncode == 0, out
+    assert "check-changelog-docs: ok" in out
+
+
 def test_prepush_checks_the_pushed_sha_not_head(repo):
     r, base = repo
     git(r, "checkout", "-q", "-b", "other")

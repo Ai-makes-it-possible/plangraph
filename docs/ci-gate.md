@@ -54,17 +54,21 @@ to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md)
 
 ### Writer gates
 
-`plangraph ci writer-gates --base REV [--head SHA]` is the one list of done gates
-of a writer head: the public scrub with the host's private word list, `cargo fmt
---check` and `clippy --all-targets -- -D warnings` for the changed crates and
-their dependents, and the repository guards, which hold the selection tests of
-changed Rust inputs. `tools/hooks/pre-push` runs it on the pushed head, and the
-native writer's head gate runs it before a writer reports done. It refuses a
-checkout with uncommitted or untracked Rust work, and it fails closed when the
-word list is missing or unreadable. A head that `origin/main` already
-holds has nothing to gate. `--worktree DIR` gates another checkout of this
-repository, as the hook does for the pushed head. A failure names the gate, and the output
-above it names the rule and path.
+`plangraph ci writer-gates [--remote NAME] --base REV [--head SHA]` is the one
+list of done gates of a writer head: the public scrub, `cargo fmt --check` and
+`clippy --all-targets -- -D warnings` for the changed crates and their
+dependents, and the repository guards, which hold the selection tests of changed
+Rust inputs. The writer runs it before it reports done, and the native writer's
+head gate runs it on the head; no Git hook does.
+
+It gates the whole checkout from any folder in it, and resolves relative
+`PLANGRAPH_SCRUB_RULES` and `PLANGRAPH_SCRUB_WORDS` paths from the caller's
+folder. The scrub loads the host's private word list unless `--remote` names a
+remote the clone marks `plangraph-private`, and fails closed when a list it needs
+is missing or unreadable. It refuses uncommitted or untracked Rust work. A head
+that `origin/main` already holds has nothing to gate. Each Cargo command has 30
+minutes and each other command 2 minutes, inside 55 minutes for the whole run. A
+failure names the gate, and the output above it names the rule, path and line.
 
 ### Docs-only workflow selection
 

@@ -1,33 +1,46 @@
-//! A launched writer clone carries the pinned hooks, and a push without them is refused.
+//! A launched writer clone carries the managed hooks, and a push without them is refused.
 #![cfg(unix)]
 
 use pg_worker_core::executable_test_support::write_executable;
-use pg_worker_core::git_test_support::{command, writer_clone, WriterClone};
+use pg_worker_core::git_test_support::{command, configure, writer_clone, WriterClone};
 use std::{
+    ffi::OsString,
     fs,
     path::Path,
     process::{Command, Output},
 };
 
+/// `PATH` with the fixture's `cargo` first.
+fn tool_path(fixture: &WriterClone) -> OsString {
+    let mut path = OsString::from(&fixture.tools);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    path
+}
+
 /// Run the installed CLI from the fixture clone under the fixture's host registry.
 fn plangraph(fixture: &WriterClone, args: &[&str], env: &[(&str, &Path)]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-    pg_worker_core::git_test_support::configure(&mut child, &fixture.clone);
+    configure(&mut child, &fixture.clone);
     child
         .env("XDG_CONFIG_HOME", &fixture.config_home)
+        .env("PATH", tool_path(fixture))
         .envs(env.iter().copied())
         .args(args)
         .output()
         .unwrap()
 }
 
-/// The hand and attended launches give the clone they start in the pinned hooks.
+/// The hand and attended launches give the whole clone they start in the managed hooks.
 #[test]
 fn spawn_writer_arms_the_clone_it_launches_from() {
     let dir = tempfile::tempdir().unwrap();
     let fixture = writer_clone(dir.path());
     let receiver = dir.path().join("spawner");
-    write_executable(&receiver, "#!/bin/sh\ngit config --get core.hooksPath\n");
+    write_executable(
+        &receiver,
+        "#!/bin/sh\ngit config --local --get core.hooksPath\n",
+    );
     let card = dir.path().join("card.json");
     let prompt = dir.path().join("prompt.txt");
     fs::write(&card, "{}").unwrap();
@@ -41,9 +54,10 @@ fn spawn_writer_arms_the_clone_it_launches_from() {
     ];
     let result = plangraph(&fixture, &args, &[("PG_SPAWND_PYTHON", &receiver)]);
     assert!(result.status.success(), "{result:?}");
+    let hooks = fixture.clone.join(".git/pg-managed-hooks-fixture");
     assert_eq!(
         String::from_utf8_lossy(&result.stdout).trim(),
-        fixture.hooks.to_str().unwrap()
+        hooks.to_str().unwrap()
     );
 }
 
@@ -83,13 +97,19 @@ fn land_push_refuses_a_clone_without_hooks_and_names_the_repair() {
     assert!(!refused.status.success(), "{stderr}");
     let repair = stderr.split_once("repair with: ").unwrap().1;
     let repair = repair.lines().next().unwrap();
-    assert!(Command::new("sh")
+    let mut shell = Command::new("sh");
+    configure(&mut shell, &fixture.clone);
+    assert!(shell
         .args(["-c", repair])
-        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("PATH", tool_path(&fixture))
         .status()
         .unwrap()
         .success());
+    let marker = fixture
+        .clone
+        .join(".git/pg-managed-hooks-fixture/pre-push.ran");
+    assert!(!marker.exists());
     let pushed = plangraph(&fixture, &args, &[]);
     assert!(pushed.status.success(), "{pushed:?}");
-    assert!(fixture.hooks.join("pre-push.ran").is_file());
+    assert!(marker.is_file());
 }

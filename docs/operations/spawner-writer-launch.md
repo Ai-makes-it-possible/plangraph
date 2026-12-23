@@ -26,18 +26,20 @@ can supply `--state DIR` and `--parent-session NAME`.
 
 ## Writer clone hooks
 
-Every writer clone runs Git hooks. `plangraph spawn-writer` sets the
-`core.hooksPath` of the clone it is launched from to the absolute `tools/hooks`
-of the host's pinned main checkout (`hosts.json`, `repos.plangraph.root`), so an
-edit of `tools/hooks` in the clone does not change its checks. The native writer
-installs the managed hooks below, which also count. `plangraph land-train push`,
-`plangraph land-train alpha` and the native review push refuse a clone with
-neither and print the command that repairs it.
+Every writer clone runs the [managed Git hooks](#managed-git-hooks), set for the
+whole clone. `plangraph spawn-writer`, which also serves an attended writer in a
+clone that exists, builds `commit-msg` from the host's pinned main checkout
+(`hosts.json`, `repos.plangraph.root`) and installs them into the clone it is
+launched from. The native writer installs them with the same function from its
+host repository. `plangraph land-train push`, `plangraph land-train alpha` and
+the native review push refuse a clone that runs neither the managed hooks nor
+the pinned checkout's runnable `tools/hooks`, and print the command that
+installs them. A launch or push from a directory where Git fails is refused.
 
 ## Managed Git hooks
 
-The native launcher installs managed hooks into the writer worktree's Git
-directory. A hand writer or driver uses `commit-msg --install-managed CHECKOUT`
+The native launcher installs managed hooks into the Git directory the clone's
+worktrees share. A hand writer or driver uses `commit-msg --install-managed CHECKOUT`
 from the Rust hook build. Launch a hand writer with
 `pg-spawnd hand-run --writer-model MODEL -- PROGRAM [ARGS ...]`. A detached hand
 writer passes the same declaration before `--unit`. The launcher binds its

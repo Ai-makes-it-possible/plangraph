@@ -37,7 +37,8 @@ fn launch(args: &[String]) -> Result<i32, String> {
     };
     let absolute = |path: &str| std::path::absolute(Path::new(path)).map_err(|e| e.to_string());
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    pg_worker_core::writer_hooks::arm(&cwd, &pg_worker_core::writer_hooks::host_registry())?;
+    let registry = pg_worker_core::writer_hooks::host_registry();
+    pg_worker_core::writer_hooks::arm(&cwd, &registry, std::process::Command::new("cargo"))?;
     let mut card_argument = OsString::from("@");
     card_argument.push(absolute(card)?);
     let mut command = pg_worker_core::writer_families::python_command(None);

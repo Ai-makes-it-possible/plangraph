@@ -41,6 +41,7 @@ impl Fixture {
         write("rust/Cargo.toml", "[workspace]\nmembers = ['sample']\n");
         write("rust/sample/Cargo.toml", "[package]\nname = 'sample'\n");
         write(SOURCE, "\n");
+        write("rust/sample/src/other.rs", "\n");
         // What marks a checkout as this repository.
         write("tools/hooks/pre-push", "");
         write("rust/pg-spawnd/Cargo.toml", "");
@@ -61,6 +62,7 @@ impl Fixture {
             &directory.path().join("bin"),
             "cargo",
             r#"#!/bin/sh
+[ -z "${GIT_DIR+x}${GIT_INDEX_FILE+x}" ] || { echo "inherited Git variables"; exit 1; }
 printf '%s\n' "$*" >> "$CALLS"
 source=sample/src/lib.rs
 [ -f "$source" ] || source=rust/sample/src/lib.rs
@@ -88,10 +90,10 @@ echo 'test result: ok. 1 passed; 0 failed'
     }
 
     fn run(&self) -> Output {
-        self.invoke(&self.repo, &[])
+        self.invoke(&self.repo, &[], &[])
     }
 
-    fn invoke(&self, cwd: &Path, leading: &[&std::ffi::OsStr]) -> Output {
+    fn invoke(&self, cwd: &Path, leading: &[&str], env: &[(&str, &Path)]) -> Output {
         let path = std::env::join_paths(
             std::iter::once(self.directory.path().join("bin"))
                 .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
@@ -106,11 +108,20 @@ echo 'test result: ok. 1 passed; 0 failed'
             .env_remove("PLANGRAPH_SCRUB_WORDS")
             .env_remove("PLANGRAPH_SCRUB_RULES")
             .env_remove("PREFLIGHT_PYTHON")
+            .envs(env.iter().copied())
             .args(["ci", "writer-gates"])
             .args(leading)
             .args(["--base", "origin/main"])
             .output()
             .unwrap()
+    }
+
+    fn remove_words(&self) {
+        let words = self
+            .directory
+            .path()
+            .join("config/plangraph/scrub-words.txt");
+        fs::remove_file(words).unwrap();
     }
 }
 
@@ -157,26 +168,32 @@ fn a_bad_head_fails_and_names_the_rule_and_the_path() {
         assert!(text.contains(&format!("writer gate {gate}:")), "{text}");
         assert!(text.contains(detail), "{detail}: {text}");
         assert!(text.contains("sample/src/lib.rs"), "{text}");
+        // Neither the failed command nor the place of the word list.
+        assert!(!text.contains("--words"), "{text}");
+        assert!(!text.contains("config/plangraph"), "{text}");
     }
 }
 
 #[test]
-fn a_missing_word_list_fails_closed() {
+fn a_missing_word_list_refuses_unless_the_named_remote_is_private() {
     let fixture = Fixture::new();
-    fs::remove_file(
-        fixture
-            .directory
-            .path()
-            .join("config/plangraph/scrub-words.txt"),
-    )
-    .unwrap();
+    fixture.remove_words();
+    assert!(command(&fixture.repo)
+        .args(["config", "remote.hidden.plangraph-private", "true"])
+        .status()
+        .unwrap()
+        .success());
     let output = fixture.gates("pub fn clean() {}\n");
-    let text = text(&output);
-    assert!(!output.status.success(), "{text}");
+    let report = text(&output);
+    assert!(!output.status.success(), "{report}");
     assert!(
-        text.contains("writer gate public-scrub:") && text.contains("word list is missing"),
-        "{text}"
+        report.contains("writer gate public-scrub:") && report.contains("word list is missing"),
+        "{report}"
     );
+    for (remote, passes) in [("hidden", true), ("origin", false)] {
+        let output = fixture.invoke(&fixture.repo, &["--remote", remote], &[]);
+        assert_eq!(output.status.success(), passes, "{}", text(&output));
+    }
 }
 
 #[test]
@@ -190,20 +207,54 @@ fn work_that_is_not_in_the_head_is_refused() {
     assert!(text.contains("forgotten.rs"), "{text}");
 }
 
-/// The hook names the pushed worktree and hands over its own Git variables.
+/// The top level is found first; relative site rules belong to the caller's folder.
 #[test]
-fn a_named_worktree_is_gated_and_a_head_with_nothing_to_gate_passes() {
+fn a_run_from_a_subdirectory_gates_the_whole_checkout() {
     let fixture = Fixture::new();
-    let elsewhere = tempfile::tempdir().unwrap();
-    let named = [std::ffi::OsStr::new("--worktree"), fixture.repo.as_os_str()];
-    let output = fixture.invoke(elsewhere.path(), &named);
-    let report = text(&output);
-    assert!(output.status.success(), "{report}");
+    let below = fixture.repo.join("rust/sample");
+    let rules = [("PLANGRAPH_SCRUB_RULES", Path::new("../../../rules.toml"))];
+    fs::write(fixture.directory.path().join("rules.toml"), "").unwrap();
+    assert!(fixture.gates("// LINT\n").status.code() == Some(1));
+    let report = text(&fixture.invoke(&below, &[], &rules));
+    assert!(report.contains("writer gate clippy:"), "{report}");
+    assert!(report.contains("writer gates: 3/4 passed"), "{report}");
+}
+
+#[test]
+fn a_change_under_a_non_ascii_path_is_linted() {
+    let fixture = Fixture::new();
+    fs::write(fixture.repo.join("rust/sample/src/\u{e9}t\u{e9}.rs"), "").unwrap();
+    assert!(command(&fixture.repo)
+        .args(["add", "."])
+        .status()
+        .unwrap()
+        .success());
+    let output = fixture.gates("\n");
+    assert!(output.status.success(), "{}", text(&output));
+    let calls = fs::read_to_string(fixture.directory.path().join("calls")).unwrap();
+    assert!(calls.contains("clippy --manifest-path"), "{calls}");
+}
+
+#[test]
+fn inherited_git_variables_do_not_reach_the_gates() {
+    let fixture = Fixture::new();
+    assert!(fixture.gates("pub fn clean() {}\n").status.success());
+    let elsewhere = fixture.directory.path().join("elsewhere");
+    let index = elsewhere.join("index");
+    let env = [
+        ("GIT_DIR", elsewhere.as_path()),
+        ("GIT_INDEX_FILE", index.as_path()),
+    ];
+    let output = fixture.invoke(&fixture.repo, &[], &env);
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+#[test]
+fn a_head_with_nothing_to_gate_passes() {
+    let fixture = Fixture::new();
+    let report = text(&fixture.run());
     assert!(report.contains("origin/main already holds"), "{report}");
     assert!(!fixture.directory.path().join("calls").exists());
-    fixture.gates("// LINT\n");
-    let report = text(&fixture.invoke(elsewhere.path(), &named));
-    assert!(report.contains("writer gate clippy:"), "{report}");
     let foreign = tempfile::tempdir().unwrap();
     for args in [
         &["init", "-q"][..],
@@ -215,10 +266,6 @@ fn a_named_worktree_is_gated_and_a_head_with_nothing_to_gate_passes() {
             .unwrap()
             .success());
     }
-    let named = [
-        std::ffi::OsStr::new("--worktree"),
-        foreign.path().as_os_str(),
-    ];
-    let report = text(&fixture.invoke(elsewhere.path(), &named));
+    let report = text(&fixture.invoke(foreign.path(), &[], &[]));
     assert!(report.contains("not a plangraph checkout"), "{report}");
 }
