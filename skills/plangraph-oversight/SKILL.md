@@ -45,9 +45,9 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
    queue to work by hand.
 5. **Placement.** Runs per host and role against free memory. All writers on one host while
    another host admits is a finding, even when the placement items are done.
-6. **Reviews.** The seats actually used per head against the rule in force: one smart seat,
-   or two seats of two different families when only weaker models serve. Count seats that
-   ran against the rule.
+6. **Reviews.** The seats actually used per head against the rule in force: one seat of a
+   family outside every writer family, or two such families for `required_review_pair: true`.
+   Count seats that ran against the rule.
 7. **Telemetry alive.** The collectors and watchdogs that would catch a broken feeder,
    lander or close timer are installed, running and recent. A silent watchdog is a finding.
 8. **Work moving.** Read the idle line first: minutes since the last item closed, items

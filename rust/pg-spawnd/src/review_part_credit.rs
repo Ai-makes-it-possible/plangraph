@@ -8,8 +8,8 @@ use pg_worker_core::{
     lockfile::lock_private,
     review_split::{
         measure_review_patches_and_ownership, part_delivery_id, required_review_leg,
-        unquoted_lines, ReviewManifest, ReviewOwnership, ReviewPathOwnership, ReviewPlan,
-        ReviewReaderEdge, REQUIRED_SEATS,
+        review_seat_count, unquoted_lines, ReviewManifest, ReviewOwnership, ReviewPathOwnership,
+        ReviewPlan, ReviewReaderEdge,
     },
     run::record_io::{atomic_write_private, ensure_private_dir},
 };
@@ -177,6 +177,7 @@ pub(crate) fn publish(
         &admission,
         &manifest,
         &votes,
+        review_seat_count(group),
         &manifest_digest,
         &membership_digest,
         &roster_digest,

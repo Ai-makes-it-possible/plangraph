@@ -193,6 +193,8 @@ for this implementation.
 
 Counted split review requires one serving family outside the writer families on
 each exact manifest scope. A card with `required_review_pair: true` requires two.
+The join and the per-item Keeper credit apply the same count, recorded on the
+joined run as `required_review_pair`.
 Different scopes may use different eligible reviewers from the
 [required review seat chain](routing.md#required-review-seat-chain).
 A witnessed negative verdict blocks approval even when a scope has enough passes. Guard
@@ -233,8 +235,8 @@ The retired train gate reviewed the combined range. Its passing review wrote
 approval exists for it or for an ancestor. The recorded review base must lie on
 `--base` (default `origin/main`) and produce the same unique merge base with the
 reviewed head. The review must cover a range with a reviewed head beyond that
-merge base. The approval must name its writer families and have at least two
-passing reviewer families outside that set (`--families`).
+merge base. The approval must name its writer families and have at least one
+passing reviewer family outside that set (`--families`, default 1).
 For a split range, `plangraph review --dry-run` reads the pinned commits and
 reports the manifest using configured scope limits before any seat preparation.
 Live split approvals retain independent acceptance for every patch and

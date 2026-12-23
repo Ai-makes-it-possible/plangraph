@@ -994,3 +994,6 @@ commit or a conflicting or cyclic alias cannot prove a candidate's identity.
 The live closure and approval paths still require the literal candidate head.
 
 Part-credit delivery preserves each item's independent receipt across retries.
+A request carries one row per serving family, from one up. The split supervisor
+holds an item until each of its scopes has the families the run booked: one, or
+two for `required_review_pair: true`.

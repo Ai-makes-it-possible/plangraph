@@ -222,6 +222,7 @@ pub(super) fn requests_for(
     admission: &Admission,
     manifest: &ReviewManifest,
     votes: &[Vote],
+    required: usize,
     manifest_digest: &str,
     membership_digest: &str,
     roster_digest: &str,
@@ -272,12 +273,12 @@ pub(super) fn requests_for(
                 coverage.entry(vote.index).or_default().insert(&vote.family);
             }
         }
-        if by_family.len() < REQUIRED_SEATS
+        if by_family.len() < required
             || (!negative
                 && !applicable.iter().all(|index| {
                     coverage
                         .get(index)
-                        .is_some_and(|families| families.len() >= REQUIRED_SEATS)
+                        .is_some_and(|families| families.len() >= required)
                 }))
         {
             holds.insert(binding.key.clone(), "insufficient_item_coverage");

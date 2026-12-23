@@ -185,6 +185,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
+        2,
         "manifest",
         "membership",
         "roster",
@@ -212,6 +213,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
+        2,
         "manifest",
         "membership",
         "roster",
@@ -232,6 +234,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
+        2,
         "manifest",
         "membership",
         "roster",
@@ -247,6 +250,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
+        2,
         "manifest",
         "membership",
         "roster",
@@ -255,4 +259,118 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0]["key"], "demo:B");
     assert_eq!(holds["demo:A"], "ownership_or_dissent_unresolved");
+}
+
+/// Publish one integration-bound item from the given family votes: index, family, answer.
+fn single_item(required: usize, rows: &[(usize, &str, &str)]) -> (Vec<Value>, Vec<&'static str>) {
+    let manifest = ReviewManifest {
+        head: "b".repeat(40),
+        base: "a".repeat(40),
+        criteria_digest: "fixture".into(),
+        parts: [None, Some("integration")]
+            .into_iter()
+            .map(|name| ReviewPart {
+                name: name.map(str::to_owned),
+                dependency_digest: String::new(),
+                paths: vec!["a.rs".into()],
+                hunks: vec![],
+                changed_lines: 1,
+                file_count: 1,
+                digest: "c".repeat(64),
+            })
+            .collect(),
+    };
+    let admission = Admission {
+        unmatched: Default::default(),
+        repository: "demo".into(),
+        url: String::new(),
+        proof_root: PathBuf::new(),
+        bindings: [(
+            "demo:A".into(),
+            Binding {
+                key: "demo:A".into(),
+                head: "b".repeat(40),
+                epoch: 2,
+                round: 3,
+            },
+        )]
+        .into(),
+        membership: [("a.rs".into(), ReviewPathOwnership::Owned("demo:A".into()))].into(),
+        integration: Default::default(),
+    };
+    let votes: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .map(|(n, (index, family, answer))| {
+            let verdict = json!(if answer.is_empty() {
+                "PASS"
+            } else {
+                "REQUEST_CHANGES"
+            });
+            let (findings, holds) = attribution(
+                &admission,
+                *index,
+                &manifest.parts[*index],
+                answer,
+                &verdict,
+            );
+            Vote {
+                outcome: json!({"verdict":verdict}),
+                findings,
+                holds,
+                family: (*family).into(),
+                index: *index,
+                run: format!("run-fixture{n}"),
+                attempt: 1,
+                record_digest: "e".repeat(64),
+                delivery_digest: "f".repeat(64),
+            }
+        })
+        .collect();
+    let (requests, holds) = requests_for(
+        &admission,
+        &manifest,
+        &votes,
+        required,
+        "manifest",
+        "membership",
+        "roster",
+    )
+    .unwrap();
+    (requests, holds.into_values().collect())
+}
+
+/// The recorded seat count changes only how many passing families a scope needs.
+#[test]
+fn recorded_seat_count_keeps_dissent_and_missing_scopes_held() {
+    let one = [(0, "muse", ""), (1, "muse", "")];
+    assert_eq!(single_item(1, &one).0[0]["families"][0]["verdict"], "PASS");
+    assert_eq!(single_item(2, &one).1, ["insufficient_item_coverage"]);
+    assert_eq!(
+        single_item(1, &one[..1]).1,
+        ["insufficient_item_coverage"],
+        "a scope without a passing vote"
+    );
+    for severity in ["HIGH", "MED"] {
+        let finding = format!("FINDING: {severity} a.rs:1 - dissent");
+        let (requests, _) = single_item(1, &[(0, "muse", &finding), (1, "muse", "")]);
+        assert_eq!(
+            requests[0]["families"][0]["verdict"], "REQUEST_CHANGES",
+            "{severity}"
+        );
+    }
+    let booked_pair = [
+        (0, "muse", ""),
+        (1, "muse", ""),
+        (0, "deepseek", ""),
+        (1, "deepseek", ""),
+    ];
+    assert_eq!(single_item(1, &booked_pair), single_item(2, &booked_pair));
+    assert_eq!(
+        single_item(1, &booked_pair).0[0]["families"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }

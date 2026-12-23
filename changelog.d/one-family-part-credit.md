@@ -1,0 +1,2 @@
+- Credit each item of a default split review from its one booked family; a card with
+  `required_review_pair: true` still holds an item until two families pass each of its scopes.

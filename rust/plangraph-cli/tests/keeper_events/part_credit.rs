@@ -62,6 +62,15 @@ fn part_credit_dry_run_validates_delivery_ids_without_writes() {
         serde_json::from_slice::<Value>(&completed.stdout).unwrap()["requests"],
         1
     );
+    for (families, accepted) in [(1, true), (0, false)] {
+        let mut booked = valid.clone();
+        booked["families"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(families);
+        fs::write(&bundle, json!([booked]).to_string()).unwrap();
+        assert_eq!(run().status.success(), accepted, "{families} families");
+    }
     let mut invalid = valid;
     invalid["families"][1]["delivery_id"] = json!("0".repeat(64));
     fs::write(&bundle, json!([invalid]).to_string()).unwrap();
@@ -227,6 +236,23 @@ fn part_credit_replay_is_atomic_and_bound_to_original_evidence() {
         projection["window"]["source_revision"]
     );
     assert_eq!(empty["window"]["record_count"], 0);
+
+    // A default split review books one family, which closes a standard item.
+    let mut single = self::request(&keeper.head, "demo:PASS");
+    single["families"].as_array_mut().unwrap().truncate(1);
+    keeper.protect(&single);
+    let (status, accepted) = keeper.post("part_review_reconcile", &keeper.dispatcher, &single);
+    assert_eq!(status, 200, "{accepted}");
+    assert_eq!(accepted["families"][0]["disposition"], "passed");
+    assert_eq!(
+        accepted["head_acceptance"]["seat_runs"],
+        json!(["run-first"])
+    );
+    let row = keeper
+        .db
+        .query_one("SELECT state FROM items WHERE key='demo:PASS'", &[])
+        .unwrap();
+    assert_eq!(row.get::<_, String>(0), "done");
 }
 
 /// Exercise the routed split result through Keeper and an outbox restart.

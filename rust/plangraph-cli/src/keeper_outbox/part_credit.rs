@@ -5,7 +5,7 @@ use super::{
 };
 use pg_worker_core::{
     lane_delete::valid_sha,
-    review_split::{part_delivery_id, REQUIRED_LEGS, REQUIRED_SEATS},
+    review_split::{part_delivery_id, REQUIRED_LEGS},
     run::record::{normalize_item_key, valid_item_key, valid_run_id},
 };
 use serde::{Deserialize, Serialize};
@@ -105,7 +105,7 @@ impl Request {
             ]
             .iter()
             .all(|d| valid_digest(d))
-            || !(REQUIRED_SEATS..=REQUIRED_LEGS.len()).contains(&self.families.len())
+            || !(1..=REQUIRED_LEGS.len()).contains(&self.families.len())
             || self
                 .families
                 .windows(2)

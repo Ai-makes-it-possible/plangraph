@@ -45,7 +45,8 @@ pub const REQUIRED_LEGS: [ReviewSeat; 5] = [
 /// Number of outside families an explicit pair card requests per scope.
 pub const REQUIRED_SEATS: usize = 2;
 
-/// Require a second reviewer only when the review card explicitly requests a pair.
+/// Families each scope needs: one, or a pair when `required_review_pair` is true. Booking reads
+/// the card; the join, the credit publisher and landing read the flag recorded on the joined run.
 pub fn review_seat_count(card: &Value) -> usize {
     if card["required_review_pair"] == true {
         REQUIRED_SEATS
