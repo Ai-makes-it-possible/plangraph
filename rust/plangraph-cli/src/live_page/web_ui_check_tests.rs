@@ -28,7 +28,7 @@ case "$*" in *test:browser*)
         case $arg in --shard=*) at=${arg#--shard=} shard="{\"current\":${at%/*},\"total\":${at#*/}}" ;; esac
     done
     test -s browser.json && sed "s|@SHARD@|$shard|" browser.json > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
-    test -s link && ln -s "$PWD/linked.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE" ;;
+    test -s link && ln -s "$(realpath linked.json)" "$PLAYWRIGHT_JSON_OUTPUT_FILE" ;;
 esac
 exit 0
 "#;
