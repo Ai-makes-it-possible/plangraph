@@ -26,29 +26,23 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
             .collect::<Result<Vec<_>, _>>()
             .ok()
     });
-    // `key` says that the text is an item key: it begins with its project, and a rule may name
-    // the whole key or the project alone. Both readings are matched and what either covers is
-    // masked; the project is a prefix, so its positions are those in the whole key.
-    let word_spans = |text: &str, key: bool| {
-        let project = text.split_once(':').filter(|_| key).map(|parts| parts.0);
+    let word_spans = |text: &str| {
         let mut spans = Vec::new();
         for (regex, token) in patterns.as_ref().into_iter().flatten() {
-            for part in std::iter::once(text).chain(project) {
-                for hit in regex.find_iter(part) {
-                    if *token
-                        && (part[..hit.start()]
+            for hit in regex.find_iter(text) {
+                if *token
+                    && (text[..hit.start()]
+                        .chars()
+                        .next_back()
+                        .is_some_and(char::is_alphanumeric)
+                        || text[hit.end()..]
                             .chars()
-                            .next_back()
-                            .is_some_and(char::is_alphanumeric)
-                            || part[hit.end()..]
-                                .chars()
-                                .next()
-                                .is_some_and(char::is_alphanumeric))
-                    {
-                        continue;
-                    }
-                    spans.push((hit.start(), hit.end()));
+                            .next()
+                            .is_some_and(char::is_alphanumeric))
+                {
+                    continue;
                 }
+                spans.push((hit.start(), hit.end()));
             }
         }
         spans.sort_unstable();
@@ -72,16 +66,29 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
     // Both policies read the original text. When a secret and a private word are both
     // present their spans cannot be combined from the redactor's output, so the whole
     // string is withheld rather than letting one replacement break the other's match.
-    let mask = |text: &str, key: bool| {
+    let mask = |text: &str| {
         let redacted = pg_worker_core::redact::redact(text);
-        let own = word_spans(text, key);
+        let own = word_spans(text);
         if own.is_empty() {
-            let spans = word_spans(&redacted, key);
+            let spans = word_spans(&redacted);
             apply(&redacted, spans)
         } else if redacted == text {
             apply(text, own)
         } else {
             "[redacted]".to_owned()
+        }
+    };
+    // An item key is withheld whole when the word list or the redactor changes it or its
+    // project part, and when it already holds a mask: no part of such a key is kept.
+    let mask_item = |key: &str| {
+        let project = key.split_once(':').map_or(key, |parts| parts.0);
+        if mask(key) != key
+            || mask(project) != project
+            || key.to_ascii_lowercase().contains("[redacted]")
+        {
+            "[redacted]".to_owned()
+        } else {
+            key.to_owned()
         }
     };
     for host in data["hosts"].as_array_mut().into_iter().flatten() {
@@ -90,7 +97,7 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
             continue;
         }
         if let Some(name) = host["host"].as_str() {
-            host["host"] = json!(mask(name, false));
+            host["host"] = json!(mask(name));
         }
         for row in host["agents"].as_array_mut().into_iter().flatten() {
             for (key, value) in row
@@ -99,7 +106,11 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
                 .flat_map(|row| row.iter_mut())
             {
                 if let Some(text) = value.as_str() {
-                    *value = json!(mask(text, key == "item"));
+                    *value = json!(if key == "item" {
+                        mask_item(text)
+                    } else {
+                        mask(text)
+                    });
                 }
             }
         }

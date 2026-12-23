@@ -157,9 +157,11 @@ pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
-                    // 255 is the failure of ssh itself; other codes are the remote program's.
+                    // 255 is the failure of ssh itself, other codes are the remote program's:
+                    // 124 and 137 are what `timeout` there gives for a program it ended.
                     let reason = match status.code() {
                         Some(255) => "ssh_failed",
+                        Some(124 | 137) => "timeout",
                         _ => "invalid_response",
                     };
                     let wait = timeout.saturating_sub(start.elapsed()).min(STDERR_WAIT);

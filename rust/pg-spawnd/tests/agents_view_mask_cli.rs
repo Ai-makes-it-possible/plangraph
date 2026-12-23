@@ -25,16 +25,16 @@ fn view(home: &Path, flags: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// A pattern may name the project alone or the whole item key: what one of them covers is
-/// shown nowhere.
+/// A pattern may name the project alone or the whole item key: either way no part of the key
+/// is shown, also of a row that another computer or an earlier collection masked in part.
 #[test]
-fn what_a_rule_covers_of_a_private_item_is_in_no_form_of_the_inventory() {
+fn no_part_of_a_private_item_key_is_in_any_form_of_the_inventory() {
     let project = format!("re:^{NAME}$");
     let key = format!("re:^{NAME}:{SUFFIX}$");
-    for (rules, shown, gone) in [
-        (vec![&project, &key], "[redacted]", vec![NAME, SUFFIX]),
-        (vec![&project], "[redacted]:confidential-item", vec![NAME]),
-        (vec![&key], "[redacted]", vec![SUFFIX]),
+    for (rules, gone) in [
+        (vec![&project, &key], vec![NAME, SUFFIX]),
+        (vec![&project], vec![NAME, SUFFIX]),
+        (vec![&key], vec![SUFFIX]),
     ] {
         let words: String = rules.iter().map(|rule| format!("{rule}\n")).collect();
         for (form, text) in forms(&words) {
@@ -49,13 +49,18 @@ fn what_a_rule_covers_of_a_private_item_is_in_no_form_of_the_inventory() {
                 .flat_map(|host| host["agents"].as_array().unwrap())
                 .collect();
             let names: Vec<_> = rows.iter().map(|row| &row["name"]).collect();
-            assert_eq!(
-                names,
-                ["run-local", "run-kept", "run-far", "run-far"],
-                "{words}{form}"
-            );
+            let all = [
+                "run-local",
+                "run-kept",
+                "run-held",
+                "run-far",
+                "run-held",
+                "run-far",
+                "run-held",
+            ];
+            assert_eq!(names, all, "{words}{form}");
             for row in rows {
-                assert_eq!(row["item"], shown, "{words}{form}: {row}");
+                assert_eq!(row["item"], "[redacted]", "{words}{form}: {row}");
                 if gone.contains(&NAME) {
                     assert_ne!(row["project"], NAME, "{words}{form}: {row}");
                 }
@@ -84,18 +89,21 @@ fn forms(words: &str) -> [(&'static str, String); 3] {
             "posix":{"ssh":"far.invalid","spawner_src":"/srv/tree"},
             "wsl":{"ssh":"win.invalid","wsl_distro":"Ubuntu","spawner_src":"/srv/tree"}}}),
     );
+    // A row whose project was masked before it came here.
+    let held = json!({"name":"run-held","item":format!("[redacted]:{SUFFIX}"),
+        "project":"[redacted]"});
     // A silent host whose kept rows an earlier file holds as they were.
     put(
         path,
         STORED,
         json!({"hosts":[{"host":"here","agents":[]},{"host":"gone","readable":true,
             "collected_at":"2026-01-01T00:00:00Z",
-            "agents":[{"name":"run-kept","item":item,"project":NAME}]}]}),
+            "agents":[{"name":"run-kept","item":item,"project":NAME},held]}]}),
     );
     let answer = json!({"hosts":[{"readable":true,"resources":{},
-        "agents":[{"name":"run-far","item":item,"project":NAME}]}]});
+        "agents":[{"name":"run-far","item":item,"project":NAME},held]}]});
     fs::create_dir(path.join("bin")).unwrap();
-    // The host `gone` gives nothing; the others answer with rows they have not masked.
+    // The host `gone` gives nothing; the others answer.
     write_ready_script(
         &path.join("bin"),
         "ssh",

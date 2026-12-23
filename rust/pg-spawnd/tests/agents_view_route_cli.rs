@@ -253,6 +253,9 @@ fn the_exit_code_of_ssh_names_the_reason_and_only_the_journal_gets_the_last_line
         // An older binary that does not know the verb.
         (2, "invalid_response"),
         (127, "invalid_response"),
+        // `timeout` on the other side ended the program at its limit, or had to kill it.
+        (124, "timeout"),
+        (137, "timeout"),
     ] {
         let home = tempfile::tempdir().unwrap();
         let long = "word ".repeat(80);
