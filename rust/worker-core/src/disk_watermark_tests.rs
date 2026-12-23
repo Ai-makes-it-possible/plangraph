@@ -1,5 +1,5 @@
 use super::*;
-use crate::run::record_io::staged;
+use crate::run::record_io::synced;
 
 /// Incomplete refreshes leave the preceding directory sample and timestamp intact.
 #[test]
@@ -362,7 +362,7 @@ const UNGROWN: &str = "disk growth unavailable: disk measurement budget exhauste
 
 #[test]
 fn a_watermark_synced_past_the_budget_is_not_published() {
-    let watermark = |state: &Path, _| staged(&state.join("disk-watermarks.json"));
+    let watermark = |state: &Path, _| synced(&state.join("disk-watermarks.json"));
     let (files, events) = pass_until(watermark);
     assert!(files.is_empty(), "{files:?}");
     assert_eq!(events, [UNSTORED, CROSSED, UNGROWN]);
@@ -370,7 +370,7 @@ fn a_watermark_synced_past_the_budget_is_not_published() {
 
 #[test]
 fn a_growth_sample_synced_past_the_budget_is_not_published() {
-    let growth = |state: &Path, _| staged(&state.join("disk-growth.json"));
+    let growth = |state: &Path, _| synced(&state.join("disk-growth.json"));
     let (files, events) = pass_until(growth);
     assert_eq!(files, ["disk-watermarks.json"]);
     assert_eq!(events, [CROSSED, UNGROWN]);

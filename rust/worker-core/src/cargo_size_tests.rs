@@ -1,5 +1,5 @@
 use super::*;
-use crate::run::record_io::staged;
+use crate::run::record_io::{staged, synced};
 use std::time::Instant;
 
 /// The numbers here are the spec's, not the module's constants.
@@ -256,7 +256,7 @@ fn the_hygiene_pass_stores_the_size_of_every_shared_cache() {
     let growth = state.join("disk-growth.json");
     fs::remove_file(&growth).unwrap();
     let skipped = pass(&|| {
-        ended.set(ended.get() || staged(&growth));
+        ended.set(ended.get() || synced(&growth));
         !ended.get()
     });
     let ungrown = "disk growth unavailable: disk measurement budget exhausted";
@@ -266,7 +266,7 @@ fn the_hygiene_pass_stores_the_size_of_every_shared_cache() {
     let ended = std::cell::Cell::new(false);
     let last = record(&state, &slot);
     let skipped = pass(&|| {
-        ended.set(ended.get() || last.exists() && staged(&last));
+        ended.set(ended.get() || last.exists() && synced(&last));
         !ended.get()
     });
     let unstored = "slot-1: size not stored: disk measurement budget exhausted";

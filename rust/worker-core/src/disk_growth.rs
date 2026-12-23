@@ -22,7 +22,7 @@ struct Directory {
 }
 
 /// Persist the latest complete sample and return growth events measured over its predecessor.
-/// Without `room` after the sync the sample is not published.
+/// Without `room` before the write or after its sync the sample is not published.
 pub(crate) fn record(
     file: &Path,
     at: u64,

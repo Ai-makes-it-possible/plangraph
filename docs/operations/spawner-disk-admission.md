@@ -286,7 +286,8 @@ before it deletes, so the target counts as unmeasured until the next pass. A
 removal whose reset cannot be recorded (record lock not free, disk full) is
 refused and the target stays; an admission that needed it refuses with
 `disk_low:`. Nothing is published after the deadline of a pass: a size,
-watermark or growth record synced later is dropped and the pass says so. Passes measure one at a time, samples first and
+watermark or growth record is not started past it, one synced past it is
+dropped, and the pass says so. Passes measure one at a time, samples first and
 sizes last: a second pass measures nothing and says so in its report. A
 decision otherwise lags the real size of a target by the age of its measurement,
 also for a running writer; the 2 GiB free-space stop stays live.

@@ -78,7 +78,7 @@ pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic_write_private_checked(path, bytes, &|| Ok(()))
 }
 
-/// [`atomic_write_private`] that asks `check` after the file sync, directly before the rename.
+/// [`atomic_write_private`] that asks `check` before it starts and directly before the rename.
 /// On its error nothing is published and no temporary file stays.
 pub(crate) fn atomic_write_private_checked(
     path: &Path,
@@ -98,6 +98,15 @@ pub(crate) fn staged(path: &Path) -> bool {
     })
 }
 
+#[cfg(test)]
+thread_local!(static SYNCED: std::cell::RefCell<Option<std::path::PathBuf>> = Default::default());
+
+/// Whether this thread's write of `path` is between its file sync and its rename.
+#[cfg(test)]
+pub(crate) fn synced(path: &Path) -> bool {
+    SYNCED.with(|synced| synced.borrow().as_deref() == Some(path))
+}
+
 /// Write a private record atomically in a directory managed by the caller.
 pub fn atomic_write_private_in_existing_dir(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic_write_private_with_parent(path, bytes, false, &|| Ok(()))
@@ -109,6 +118,8 @@ fn atomic_write_private_with_parent(
     create_parent: bool,
     check: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<()> {
+    // Past a time limit a write makes no file call at all.
+    check()?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -134,6 +145,8 @@ fn atomic_write_private_with_parent(
     let result = (|| {
         file.write_all(bytes)?;
         file.sync_all()?;
+        #[cfg(test)]
+        SYNCED.with(|synced| synced.replace(Some(path.to_path_buf())));
         drop(file);
         retry(
             24,
@@ -142,6 +155,8 @@ fn atomic_write_private_with_parent(
             |attempt| std::thread::sleep(retry_delay(attempt)),
         )
     })();
+    #[cfg(test)]
+    SYNCED.with(|synced| synced.take());
     let _ = fs::remove_file(temp);
     result
 }
@@ -180,6 +195,16 @@ pub fn read_retry(path: &Path) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_without_budget_makes_no_folder_and_no_temporary_file() {
+        let fixture = tempfile::tempdir().unwrap();
+        let folder = fixture.path().join("records");
+        let over = || Err(io::ErrorKind::TimedOut.into());
+        let refused = atomic_write_private_checked(&folder.join("record"), b"late", &over);
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(!folder.exists());
+    }
 
     #[test]
     fn caller_managed_atomic_write_does_not_create_a_missing_directory() {
