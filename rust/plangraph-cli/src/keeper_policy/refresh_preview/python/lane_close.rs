@@ -4,9 +4,15 @@ use super::{
     batch::{invoke, method},
     MethodCall, MethodDef, Object, Python, Raw, Result,
 };
-use crate::keeper_policy::lane_classification::{classify, Class};
-use serde_json::{json, Value};
-use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, ptr};
+use crate::keeper_policy::lane_classification::{classify, prove, Class};
+use serde_json::{json, Map, Value};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    ptr,
+    time::Instant,
+};
 
 #[cfg(test)]
 #[path = "lane_close_tests.rs"]
@@ -50,15 +56,23 @@ impl Python {
     }
 }
 
-/// Name each lane and its class on the rows of a finished close pass.
+/// Name each lane and its class in a finished close pass. A row that is an object carries its
+/// lanes; rows that are bare item keys keep their shape and are named in `closed_lanes`.
 pub(in super::super) fn annotate(report: &mut Value) {
+    let mut bare = Map::new();
     for list in ["closed", "would_close"] {
         for row in report[list].as_array_mut().into_iter().flatten() {
-            let lanes = row["key"].as_str().and_then(take);
-            if let Some(lanes) = lanes {
+            if let Some(key) = row.as_str() {
+                if let Some(lanes) = take(key) {
+                    bare.insert(key.to_owned(), json!(lanes));
+                }
+            } else if let Some(lanes) = row["key"].as_str().and_then(take) {
                 row["lanes"] = json!(lanes);
             }
         }
+    }
+    if !bare.is_empty() {
+        report["closed_lanes"] = Value::Object(bare);
     }
 }
 
@@ -87,10 +101,7 @@ unsafe extern "C" fn close_merged(original: Raw, args: Raw) -> Raw {
 
 unsafe extern "C" fn open_lanes(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(lanes) = original.forward_keywords(&args, kwargs)? else {
-            return Ok(None);
-        };
-        classified(py, &args, kwargs, lanes).map(Some)
+        observe(py, &original, &args, kwargs)
     })
 }
 
@@ -101,90 +112,185 @@ struct Lane {
     tip: String,
 }
 
-/// Read one keyword of the wrapped call.
-fn keyword<'py>(py: &'py Python, kwargs: Raw, name: &str) -> Result<Option<Object<'py>>> {
-    if kwargs.is_null() {
-        return Ok(None);
-    }
-    unsafe { (py.0.incref)(kwargs) };
-    let kwargs = py.object(kwargs, "lane keywords")?;
-    let value = kwargs.method("get", &[&py.text(name)?])?;
-    Ok(Some(value))
+/// The branch refs of one repository as the shared observation listed them.
+pub(in super::super) struct Refs<'a> {
+    pub(in super::super) names: &'a [String],
+    pub(in super::super) remotes: &'a BTreeSet<String>,
+    pub(in super::super) shas: &'a BTreeMap<String, String>,
+    pub(in super::super) reference: &'a str,
 }
 
-/// Remove the listed lanes whose every copy is finished. `None` means unknown, as before.
-fn classified<'py>(
+/// The id part of an item key, which its lane names carry.
+fn slug(key: &str) -> String {
+    key.split_once(':')
+        .map_or(key, |(_, bare)| bare)
+        .to_lowercase()
+}
+
+/// The refs that carry the item's id, selected as the shared observation selects them.
+fn item_lanes(refs: &Refs<'_>, key: &str) -> Vec<Lane> {
+    let slug = slug(key);
+    let mut lanes = Vec::new();
+    for full in refs.names {
+        let remote = full.strip_prefix("refs/remotes/");
+        let Some(name) = remote.or_else(|| full.strip_prefix("refs/heads/")) else {
+            continue;
+        };
+        if !name.to_lowercase().contains(&slug) || refs.reference == name || refs.reference == full
+        {
+            continue;
+        }
+        let branch = match (remote, name.split_once('/')) {
+            (Some(_), Some((prefix, rest))) if refs.remotes.contains(prefix) => rest,
+            _ => name,
+        };
+        lanes.push(Lane {
+            name: name.to_owned(),
+            branch: branch.to_owned(),
+            tip: refs.shas.get(full).cloned().unwrap_or_default(),
+        });
+    }
+    lanes
+}
+
+/// Prove the content of the items' lanes while the refresh may read, so that the frozen close
+/// after a restart or a default branch change finds the proof for these exact heads.
+pub(in super::super) fn prove_items(
+    repo: &Path,
+    refs: &Refs<'_>,
+    default: &str,
+    keys: &[&str],
+    deadline: Instant,
+) {
+    let heads: Vec<_> = keys
+        .iter()
+        .flat_map(|key| {
+            item_lanes(refs, key)
+                .into_iter()
+                .map(|lane| (lane.tip, (*key).to_owned()))
+        })
+        .collect();
+    if !heads.is_empty() {
+        prove(repo, default, &heads, deadline);
+    }
+}
+
+/// Read one keyword of the wrapped call.
+fn keyword<'py>(py: &'py Python, options: &Object<'py>, name: &str) -> Result<Option<Object<'py>>> {
+    let value = options.method("get", &[&py.text(name)?])?;
+    let none = py.module("builtins")?.attr("None")?;
+    Ok((value.value != none.value).then_some(value))
+}
+
+#[derive(Eq, PartialEq)]
+struct Heads {
+    names: Vec<String>,
+    remotes: BTreeSet<String>,
+    shas: BTreeMap<String, String>,
+}
+
+/// The observation's ref snapshot, with its cache of resolved names.
+fn snapshot<'py>(
     py: &'py Python,
+    sources: &Object<'py>,
+    git: &Object<'py>,
+    repo: &Object<'py>,
+    fresh: bool,
+) -> Result<Option<(Heads, Object<'py>)>> {
+    let snapshot = sources.method("_refs", &[git, repo, &py.json(&fresh)?])?;
+    if !snapshot.truth()? {
+        return Ok(None);
+    }
+    let remotes = py
+        .module("builtins")?
+        .method("list", &[&snapshot.tuple_at(1)?])?;
+    let heads = Heads {
+        names: snapshot.tuple_at(0)?.decode_json()?,
+        remotes: remotes.decode_json()?,
+        shas: snapshot.tuple_at(2)?.decode_json()?,
+    };
+    Ok(Some((heads, snapshot.tuple_at(3)?)))
+}
+
+/// Run the observation and remove the listed lanes whose every copy is finished. `None` stays
+/// unknown unless Git alone proves every lane of the item finished.
+fn observe<'py>(
+    py: &'py Python,
+    original: &Object<'py>,
     args: &Object<'py>,
     kwargs: Raw,
-    lanes: Object<'py>,
-) -> Result<Object<'py>> {
-    let Some(listed): Option<Vec<String>> = lanes.decode_json()? else {
-        return Ok(lanes);
-    };
+) -> Result<Option<Object<'py>>> {
     let (git, project) = (args.tuple_at(0)?, args.tuple_at(1)?);
     let key: String = args.tuple_at(2)?.decode_json()?;
     let sources = py.module("plangraph.keeper.context_sources")?;
     let repo_ref = sources.method("_repo_ref", &[&git, &project])?;
     let repo = repo_ref.tuple_at(0)?;
-    let Some(path): Option<String> = repo.decode_json()? else {
-        return Ok(lanes);
+    let path: Option<String> = repo.decode_json()?;
+    let Some(path) = path.filter(|_| !slug(&key).is_empty()) else {
+        return original.forward_keywords(args, kwargs);
     };
     let reference: String = repo_ref.tuple_at(1)?.decode_json()?;
-    // The snapshot the observation just read, so both answers speak about the same heads.
-    let snapshot = sources.method("_refs", &[&git, &repo])?;
-    if !snapshot.truth()? {
-        return Ok(lanes);
+    let options = py.dict()?;
+    if !kwargs.is_null() {
+        unsafe { (py.0.incref)(kwargs) };
+        options.method("update", &[&py.object(kwargs, "lane keywords")?])?;
     }
-    let names: Vec<String> = snapshot.tuple_at(0)?.decode_json()?;
-    let remotes: Vec<String> = py
-        .module("builtins")?
-        .method("list", &[&snapshot.tuple_at(1)?])?
-        .decode_json()?;
-    let shas: BTreeMap<String, String> = snapshot.tuple_at(2)?.decode_json()?;
-    let head = match keyword(py, kwargs, "head")? {
-        Some(head) => head.decode_json::<Option<String>>()?,
+    let frozen = match keyword(py, &options, "frozen")? {
+        Some(frozen) => frozen.truth()?,
+        None => false,
+    };
+    let head = match keyword(py, &options, "head")? {
+        Some(head) => Some(head.decode_json::<String>()?),
         None => None,
     };
+    // A close decision names its default commit or is frozen: it reads the current heads.
+    let pinned = frozen || head.is_some();
+    let Some((before, _)) = snapshot(py, &sources, &git, &repo, pinned)? else {
+        return original.forward_keywords(args, kwargs);
+    };
+    // The observation names the branches whose closed pull request it verified.
+    let closed = match keyword(py, &options, "closed")? {
+        Some(closed) => closed,
+        None => py.json(&json!([]))?,
+    };
+    options.method("__setitem__", &[&py.text("closed")?, &closed])?;
+    let Some(lanes) = original.forward_keywords(args, options.value)? else {
+        return Ok(None);
+    };
+    let unknown = || py.json(&Value::Null).map(Some);
+    let Some((heads, resolved)) = snapshot(py, &sources, &git, &repo, false)? else {
+        return unknown();
+    };
+    if heads != before {
+        return unknown(); // the two answers would speak about different heads
+    }
     let default = match head {
         Some(head) => Some(head),
         None => sources
             .method(
                 "_snapshot_sha",
-                &[&git, &repo, &py.text(&reference)?, &snapshot.tuple_at(3)?],
+                &[&git, &repo, &py.text(&reference)?, &resolved],
             )?
             .decode_json::<Option<String>>()?,
     };
     let Some(default) = default else {
-        return Ok(lanes);
+        return Ok(Some(lanes));
     };
-    let frozen = match keyword(py, kwargs, "frozen")? {
-        Some(frozen) => frozen.truth()?,
-        None => false,
-    };
-    let slug = key
-        .split_once(':')
-        .map_or(key.as_str(), |(_, bare)| bare)
-        .to_lowercase();
-    let mut refs = Vec::new();
-    for full in &names {
-        let remote = full.strip_prefix("refs/remotes/");
-        let Some(name) = remote.or_else(|| full.strip_prefix("refs/heads/")) else {
-            continue;
-        };
-        if !name.to_lowercase().contains(&slug) || reference == name || reference == *full {
-            continue;
-        }
-        let branch = match (remote, name.split_once('/')) {
-            (Some(_), Some((prefix, rest))) if remotes.iter().any(|r| r == prefix) => rest,
-            _ => name,
-        };
-        refs.push(Lane {
-            name: name.to_owned(),
-            branch: branch.to_owned(),
-            tip: shas.get(full).cloned().unwrap_or_default(),
-        });
-    }
+    let listed: Option<Vec<String>> = lanes.decode_json()?;
+    let excluded: BTreeSet<String> = closed
+        .decode_json::<Vec<Value>>()?
+        .iter()
+        .filter_map(|row| row["branch"].as_str().map(str::to_owned))
+        .collect();
+    let refs = item_lanes(
+        &Refs {
+            names: &heads.names,
+            remotes: &heads.remotes,
+            shas: &heads.shas,
+            reference: &reference,
+        },
+        &key,
+    );
     let limit: usize = sources.attr("_LANE_LIMIT")?.decode_json()?;
     let repo_path = PathBuf::from(path);
     let classes: Vec<Class> = py.native(|| {
@@ -192,12 +298,22 @@ fn classified<'py>(
             .map(|lane| classify(&repo_path, &default, &lane.tip, &key, !frozen))
             .collect()
     });
-    let (kept, report) = judge(&listed, &refs, &classes, limit);
-    SEEN.with(|seen| seen.borrow_mut().insert(key, report));
-    match kept {
-        Some(kept) if kept == listed => Ok(lanes),
-        kept => py.json(&kept),
+    let (mut kept, report) = judge(
+        listed.as_deref().unwrap_or_default(),
+        &refs,
+        &classes,
+        &excluded,
+        limit,
+    );
+    if listed.is_none() {
+        // The forge or Git gave no answer: only a proof about every lane replaces it.
+        kept = kept.filter(|open| open.is_empty() && !refs.is_empty());
     }
+    SEEN.with(|seen| seen.borrow_mut().insert(key, report));
+    if kept == listed {
+        return Ok(Some(lanes));
+    }
+    py.json(&kept).map(Some)
 }
 
 /// Decide which lanes stay open and what the close result says about each ref.
@@ -205,13 +321,12 @@ fn judge(
     listed: &[String],
     refs: &[Lane],
     classes: &[Class],
+    closed: &BTreeSet<String>,
     limit: usize,
 ) -> (Option<Vec<String>>, Vec<Value>) {
-    // A list cut at the limit proves nothing about the rest, so every ref then counts.
-    let capped = listed.len() >= limit;
     let open_branches: Vec<&str> = refs
         .iter()
-        .filter(|lane| capped || listed.contains(&lane.name))
+        .filter(|lane| listed.contains(&lane.name))
         .map(|lane| lane.branch.as_str())
         .collect();
     let mut kept: Vec<String> = Vec::new();
@@ -219,10 +334,13 @@ fn judge(
     let mut unknown = false;
     let mut report = Vec::new();
     for (lane, class) in refs.iter().zip(classes) {
-        let counts = open_branches.contains(&lane.branch.as_str());
+        // Every ref counts unless its pull request is verified closed. A lane that the list
+        // leaves out for another reason, or cuts at its limit, still has to be proven.
+        let counts =
+            !closed.contains(&lane.branch) || open_branches.contains(&lane.branch.as_str());
         let (mut name, proof) = class.names();
-        if !counts && *class == Class::Unmerged {
-            name = "closed_pr"; // the observation left it out: its pull request is closed
+        if !counts && !class.finished() {
+            name = "closed_pr";
         }
         report.push(json!({"ref": lane.name, "tip": lane.tip, "class": name, "proof": proof}));
         if !counts || class.finished() {

@@ -1,5 +1,5 @@
 //! Rehearse a history rewrite of a real repository and verify the old `commit+ci` row afterwards.
-use super::{Python, Source};
+use super::{Object, Python, Source};
 use crate::keeper_policy::{
     lane_classification::tests::Repo, refresh_preview::daemon::test_support,
 };
@@ -43,6 +43,9 @@ fn rewritten() -> (Repo, History, History) {
     (repo, old, new)
 }
 
+/// A merge id the forge cannot answer for; it sorts before every other original.
+const UNANSWERED: &str = "0000000000000000000000000000000000000001";
+
 /// A forge that knows only the ids from before the rewrite; CI concludes as given.
 fn forge(repo: &Repo, old: &History, conclusion: &str) -> String {
     let path = repo.path().join(".git/fake-gh");
@@ -53,7 +56,8 @@ fn forge(repo: &Repo, old: &History, conclusion: &str) -> String {
         "base": {"ref": "main", "repo": {"full_name": "owner/repo"}}}]);
     let script = format!(
         "#!/bin/sh\ncase \"$*\" in\n*commits/{}/check-runs*) echo '{run}';;\n\
-             *commits/{}/pulls*) echo '{pulls}';;\n*commits/*/pulls*) echo '[]';;\n\
+             *commits/{}/pulls*) echo '{pulls}';;\n*commits/{UNANSWERED}/pulls*) exit 1;;\n\
+             *commits/*/pulls*) echo '[]';;\n\
              *) exit 1;;\nesac\n",
         old.work, old.merge
     );
@@ -63,6 +67,26 @@ fn forge(repo: &Repo, old: &History, conclusion: &str) -> String {
 
 /// Run Keeper's own `commit+ci` verifier on a row recorded before the rewrite.
 fn verify(py: &Python, repo: &Repo, gh: &str, commit: &str, floor: &str) -> (bool, String) {
+    let floor = py.text(floor).unwrap();
+    run(
+        py,
+        repo,
+        gh,
+        "commit+ci",
+        commit,
+        ("bind_floor_sha", &floor),
+    )
+}
+
+/// Run one of Keeper's commit verifiers with one bound context value.
+fn run(
+    py: &Python,
+    repo: &Repo,
+    gh: &str,
+    kind: &str,
+    commit: &str,
+    bound: (&str, &Object<'_>),
+) -> (bool, String) {
     let git = py
         .module("plangraph.keeper.evidence_git")
         .unwrap()
@@ -81,16 +105,12 @@ fn verify(py: &Python, repo: &Repo, gh: &str, commit: &str, floor: &str) -> (boo
             &[("gh", &py.text(gh).unwrap())],
         )
         .unwrap();
-    let floor = py.text(floor).unwrap();
     let ctx = py
         .module("plangraph.keeper.evidence_types")
         .unwrap()
         .attr("Context")
         .unwrap()
-        .call(
-            &[],
-            &[("git", &git), ("ci", &ci), ("bind_floor_sha", &floor)],
-        )
+        .call(&[], &[("git", &git), ("ci", &ci), bound])
         .unwrap();
     let item = py
         .json(&json!({"project": "demo", "key": "demo:ITEM"}))
@@ -99,10 +119,7 @@ fn verify(py: &Python, repo: &Repo, gh: &str, commit: &str, floor: &str) -> (boo
     let result = py
         .module("plangraph.keeper.evidence")
         .unwrap()
-        .method(
-            "verify",
-            &[&py.text("commit+ci").unwrap(), &item, &evidence, &ctx],
-        )
+        .method("verify", &[&py.text(kind).unwrap(), &item, &evidence, &ctx])
         .unwrap();
     let recorded: Value = result.attr("ref").unwrap().decode_json().unwrap();
     assert_eq!(
@@ -188,4 +205,84 @@ fn an_unreadable_map_keeps_the_refusal() {
         !ok && detail.contains("does not exist") && detail.contains("commit map unavailable"),
         "{detail}"
     );
+}
+
+/// A checkout that still holds the old history does not bring a removed commit back.
+#[test]
+fn a_removed_commit_is_refused_although_the_checkout_still_holds_it() {
+    let Some(py) = interpreter("a_removed_commit_is_refused_although_the_checkout_still_holds_it")
+    else {
+        return;
+    };
+    let repo = Repo::new();
+    let old = history(&repo, "private\n");
+    let gh = forge(&repo, &old, "success");
+    let (ok, detail) = verify(&py, &repo, &gh, &old.work, &old.floor);
+    assert!(ok, "{detail}");
+
+    let removed = vec![(old.work.clone(), "0".repeat(40))];
+    py.install_commit_aliases(Source::Pairs(removed)).unwrap();
+    let floor = py.text(&old.floor).unwrap();
+    for kind in ["commit+ci", "commit"] {
+        let bound = ("bind_floor_sha", &floor);
+        let (ok, detail) = run(&py, &repo, &gh, kind, &old.work, bound);
+        assert!(
+            !ok && detail.contains("removed by the history rewrite"),
+            "{kind}: {detail}"
+        );
+    }
+    py.install_commit_aliases(Source::Broken).unwrap();
+    let (ok, detail) = verify(&py, &repo, &gh, &old.work, &old.floor);
+    assert!(!ok && detail.contains("commit map unavailable"), "{detail}");
+}
+
+/// Only the merge was rewritten: the map names no id of the row, and the row still resolves. A
+/// forge that fails for another former id of the merge does not end the search.
+#[test]
+fn a_map_of_the_merge_alone_still_finds_the_pull_request() {
+    let Some(py) = interpreter("a_map_of_the_merge_alone_still_finds_the_pull_request") else {
+        return;
+    };
+    let repo = Repo::new();
+    let old = history(&repo, "private\n");
+    repo.git(&["commit", "-q", "--amend", "-m", "merge, reworded"]);
+    let merge = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["reflog", "expire", "--expire=all", "--all"]);
+    repo.git(&["update-ref", "-d", "ORIG_HEAD"]);
+    repo.git(&["gc", "-q", "--prune=now"]);
+    let gh = forge(&repo, &old, "success");
+    let (ok, detail) = verify(&py, &repo, &gh, &old.work, &old.floor);
+    assert!(!ok, "{detail}");
+
+    py.install_commit_aliases(Source::Pairs(vec![
+        (UNANSWERED.into(), merge.clone()),
+        (old.merge.clone(), merge),
+    ]))
+    .unwrap();
+    let (ok, detail) = verify(&py, &repo, &gh, &old.work, &old.floor);
+    assert!(ok, "{detail}");
+}
+
+/// The legacy `commit` row reads the map too, and a damaged floor map is the verifier's to judge.
+#[test]
+fn a_legacy_row_and_a_damaged_floor_are_checked_through_the_map() {
+    let Some(py) = interpreter("a_legacy_row_and_a_damaged_floor_are_checked_through_the_map")
+    else {
+        return;
+    };
+    let (repo, old, new) = rewritten();
+    let gh = forge(&repo, &old, "success");
+    py.install_commit_aliases(pairs(&old, &new)).unwrap();
+    let floor = py.text(&old.floor).unwrap();
+    let bound = ("bind_floor_sha", &floor);
+    let (ok, detail) = run(&py, &repo, &gh, "commit", &old.work, bound);
+    assert!(ok, "{detail}");
+    let damaged = py
+        .module("builtins")
+        .unwrap()
+        .method("object", &[])
+        .unwrap();
+    let bound = ("bind_floor_shas", &damaged);
+    // Whatever Keeper decides about such a row, it answers with a result.
+    run(&py, &repo, &gh, "commit+ci", &old.work, bound);
 }

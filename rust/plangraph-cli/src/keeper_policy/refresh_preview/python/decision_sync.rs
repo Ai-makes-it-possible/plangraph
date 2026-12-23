@@ -4,10 +4,13 @@ use super::{
     batch::{invoke, method},
     MethodDef, Object, Python, Raw, Result,
 };
-use crate::keeper_policy::decision_sync::{held, reason, with_close, Held};
+use crate::keeper_policy::decision_sync::{held, planned_notes, reason, with_close, Held};
+use guard::{Bound, Checks, Decision};
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, ptr};
+use std::collections::BTreeSet;
 
+#[path = "decision_guard.rs"]
+mod guard;
 #[cfg(test)]
 #[path = "decision_sync_tests.rs"]
 mod tests;
@@ -27,34 +30,10 @@ impl Python {
                 "__setitem__",
                 &[&name, &self.scoped_callable(&APPLY, &verb)?],
             )?;
+            guard::install(self)?;
             routes.set(INSTALLED, &self.module("builtins")?.attr("True")?)?;
         }
         Ok(())
-    }
-
-    /// Clear the pending exception and return its text.
-    fn take_error(&self) -> String {
-        let (mut kind, mut value, mut traceback) =
-            (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
-        unsafe {
-            (self.0.fetch_error)(&mut kind, &mut value, &mut traceback);
-            if !kind.is_null() {
-                (self.0.normalize_error)(&mut kind, &mut value, &mut traceback);
-            }
-        }
-        let text = (!value.is_null())
-            .then(|| self.object(value, "exception").ok())
-            .flatten()
-            .and_then(|error| {
-                let text = self.module("builtins").ok()?.method("str", &[&error]);
-                self.decode(&text.ok()?).ok()
-            });
-        for object in [kind, traceback] {
-            if !object.is_null() {
-                unsafe { (self.0.decref)(object) };
-            }
-        }
-        text.unwrap_or_else(|| "unreadable refusal".into())
     }
 }
 
@@ -76,15 +55,9 @@ unsafe extern "C" fn apply_ops(original: Raw, args: Raw) -> Raw {
         }
         let store = args.tuple_at(0)?;
         let need = args.tuple_at(3)?;
-        let mut warnings = Vec::new();
-        let mut adds = Vec::new();
-        for entry in &held {
-            match disposition(py, &store, ops, entry)? {
-                Ok(Some(note)) => adds.push((entry, note)),
-                Ok(None) => {}
-                Err(why) => warnings.push(stays(&entry.key, &why)),
-            }
-        }
+        let Some((mut adds, mut bound, mut warnings)) = prepare(py, &store, ops, &held)? else {
+            return Ok(None);
+        };
         let call = |ops: &[Value], dry: bool| -> Result<Option<Object<'_>>> {
             let mut input = input.clone();
             input["ops"] = json!(ops);
@@ -94,28 +67,38 @@ unsafe extern "C" fn apply_ops(original: Raw, args: Raw) -> Raw {
             original
                 .call_preserving_error(&[&store, &principal, &py.json(&input)?, &need], || Ok(()))
         };
-        // Try the closes first: a refused one must leave md-sync's own batch as it was.
-        while !adds.is_empty() {
-            if call(&with_close(ops, &adds).0, true)?.is_some() {
-                break;
+        loop {
+            let _checks = Checks::of(std::mem::take(&mut bound));
+            // Try the closes first: a refused one must leave md-sync's own batch as it was.
+            let dry = adds.is_empty() || call(&with_close(ops, &adds).0, true)?.is_some();
+            let (sent, added) = with_close(ops, &adds);
+            let reply = if dry { call(&sent, false)? } else { None };
+            if let Some(reply) = reply {
+                warnings.extend(adds.iter().map(|(entry, note)| closed(entry, note)));
+                return report(py, &reply, &added, ops.len(), warnings).map(Some);
             }
-            let error = py.take_error();
+            if adds.is_empty() {
+                return Ok(None);
+            }
+            let Some(error) = py.take_refusal()? else {
+                return Ok(None);
+            };
             let error = error.lines().next().unwrap_or_default();
-            let refused = adds.iter().position(|(entry, _)| names(error, &entry.key));
-            match refused {
-                Some(index) => warnings.push(stays(&adds.remove(index).0.key, error)),
+            bound = Checks::take();
+            match adds.iter().position(|(entry, _)| names(error, &entry.key)) {
+                Some(index) => {
+                    let key = &adds.remove(index).0.key;
+                    bound.retain(|one| one.key != *key);
+                    warnings.push(stays(key, error));
+                }
                 None => {
+                    bound.clear();
                     for (entry, _) in adds.drain(..) {
                         warnings.push(stays(&entry.key, error));
                     }
                 }
             }
         }
-        let (sent, added) = with_close(ops, &adds);
-        let Some(reply) = call(&sent, false)? else {
-            return Ok(None);
-        };
-        report(py, &reply, &added, ops.len(), warnings).map(Some)
     })
 }
 
@@ -130,17 +113,147 @@ fn stays(key: &str, why: &str) -> String {
     format!("{key} stays in review: {why}")
 }
 
-/// The note that lets the item close, `None` when nothing has to be added, or why it is held.
-fn disposition(
+/// The line that md-sync logs for an item this pass closed.
+fn closed(entry: &Held, note: &str) -> String {
+    let reason = note.lines().last().unwrap_or_default();
+    format!("{} closed on {}: {reason}", entry.key, entry.decision)
+}
+
+type Prepared<'a> = (Vec<(&'a Held, String)>, Vec<Bound>, Vec<String>);
+
+/// What the store says about one held item, before the decision row is read.
+enum Assessed {
+    Nothing,
+    Stays(String),
+    NeedsRow {
+        item: Value,
+        code: String,
+        base: String,
+        expected: String,
+    },
+}
+
+/// Read what each held item needs. The fetch releases the request lock, so it comes first: every
+/// item and row that a close is built from is read after it. `None` leaves a Python error pending.
+fn prepare<'a>(
+    py: &Python,
+    store: &Object<'_>,
+    ops: &[Value],
+    held: &'a [Held],
+) -> Result<Option<Prepared<'a>>> {
+    let log: String = py
+        .module("plangraph.keeper.store_decision_close")?
+        .attr("LOG_PATH")?
+        .decode_json()?;
+    let mut fetched = None;
+    for entry in held {
+        let Some(assessed) = assess(py, store, ops, entry)? else {
+            return Ok(None);
+        };
+        if let Assessed::NeedsRow { item, .. } = assessed {
+            let now = store.method("now", &[])?;
+            let context = store.method("_ctx", &[&py.json(&item)?, &now])?;
+            let name = py.text("decisions")?;
+            let path: Option<String> = context
+                .attr("git")?
+                .method("repo_path", &[&name])?
+                .decode_json()?;
+            let manager = py
+                .module("plangraph.keeper.timing")?
+                .method("outside_request_lock", &[])?;
+            fetched = Some(match path {
+                None => Err("evidence_unverified: decisions repository is not configured"),
+                Some(path) if py.with(&manager, |_| Ok(py.native(|| guard::fetch(&path))))? => {
+                    Ok(path)
+                }
+                Some(_) => Err("evidence_unverified: decisions origin/main fetch failed"),
+            });
+            break;
+        }
+    }
+    let (mut adds, mut bound, mut warnings) = (Vec::new(), Vec::new(), Vec::new());
+    for entry in held {
+        let Some(assessed) = assess(py, store, ops, entry)? else {
+            return Ok(None);
+        };
+        let (code, base, expected) = match assessed {
+            Assessed::Nothing => continue,
+            Assessed::Stays(why) => {
+                warnings.push(stays(&entry.key, &why));
+                continue;
+            }
+            Assessed::NeedsRow {
+                code,
+                base,
+                expected,
+                ..
+            } => (code, base, expected),
+        };
+        let decision = match &fetched {
+            Some(Ok(repo)) => protected_row(py, repo, &log, entry)?,
+            Some(Err(why)) => Err((*why).to_owned()),
+            None => Err(format!("{code}: the item changed during this pass")),
+        };
+        let (decision, cell) = match decision {
+            Ok(found) => found,
+            Err(why) => {
+                warnings.push(stays(&entry.key, &why));
+                continue;
+            }
+        };
+        let Some(reason) = reason(&cell) else {
+            warnings.push(stays(
+                &entry.key,
+                &format!(
+                    "{code}: row {} on origin/main gives no 'no deploy needed: <reason>' line",
+                    entry.decision
+                ),
+            ));
+            continue;
+        };
+        let line = format!("no deploy needed: {reason} ({})", entry.decision);
+        let note = if base.is_empty() {
+            line
+        } else {
+            format!("{base}\n{line}")
+        };
+        let cap: usize = py
+            .module("plangraph.keeper.note_fold")?
+            .attr("NOTE_CAP")?
+            .decode_json()?;
+        if note.chars().count() > cap {
+            let why = format!("{code}: the note has no room for the reason");
+            warnings.push(stays(&entry.key, &why));
+            continue;
+        }
+        bound.push(Bound {
+            key: entry.key.clone(),
+            note: note.clone(),
+            expected,
+            decision,
+        });
+        adds.push((entry, note));
+    }
+    Ok(Some((adds, bound, warnings)))
+}
+
+/// Judge the stored item alone. `None` leaves the read's Python error pending.
+fn assess(
     py: &Python,
     store: &Object<'_>,
     ops: &[Value],
     entry: &Held,
-) -> Result<std::result::Result<Option<String>, String>> {
-    let row = store.method("_item", &[&py.text(&entry.key)?])?;
+) -> Result<Option<Assessed>> {
+    let key = py.text(&entry.key)?;
+    let Some(row) = store
+        .attr("_item")?
+        .call_preserving_error(&[&key], || Ok(()))?
+    else {
+        return Ok(None);
+    };
     let mut item: Value = row.decode_json()?;
     if item.is_null() {
-        return Ok(Ok(None));
+        return Ok(Some(Assessed::Nothing));
     }
     // Only what was declared before this batch counts: md-sync may rewrite kinds and tier itself.
     let declared = item["kind"] != "operator_task"
@@ -150,83 +263,55 @@ fn disposition(
             .as_array()
             .is_some_and(|kinds| kinds.iter().all(|k| k == "decision" || k == "any"));
     if !declared {
-        return Ok(Err(format!(
+        return Ok(Some(Assessed::Stays(format!(
             "not a declared decision-only item (review_tier {}, evidence_kinds {})",
             item["review_tier"].as_str().unwrap_or("unset"),
             item["evidence_kinds"]
-        )));
+        ))));
     }
-    if let Some(note) = ops[..entry.index]
-        .iter()
-        .filter(|op| op["op"] == "edit" && op["key"] == entry.key.as_str())
-        .find_map(|op| op["fields"]["note"].as_str())
-    {
-        item["note"] = json!(note);
-    }
+    let stored = item["note"].as_str().unwrap_or_default().to_owned();
+    let (planned, before) = planned_notes(ops, entry);
+    let base = planned.map_or_else(|| stored.clone(), str::to_owned);
+    let expected = before.map_or(stored, str::to_owned);
+    item["note"] = json!(base);
     let evidence = py.module("plangraph.keeper.evidence_types")?;
-    let status = |item: &Value| -> Result<Option<String>> {
-        evidence
-            .method(
-                "live_evidence_status",
-                &[&py.json(item)?, &py.json(&json!([]))?],
-            )?
-            .decode_json()
-    };
-    let Some(code) = status(&item)? else {
-        return Ok(Ok(None));
+    let status: Option<String> = evidence
+        .method(
+            "live_evidence_status",
+            &[&py.json(&item)?, &py.json(&json!([]))?],
+        )?
+        .decode_json()?;
+    let Some(code) = status else {
+        return Ok(Some(Assessed::Nothing));
     };
     if evidence
         .method("has_live_clause", &[&py.json(&item)?])?
         .truth()?
     {
-        return Ok(Err(format!(
+        return Ok(Some(Assessed::Stays(format!(
             "{code}: its Live: clause needs a deploy evidence row"
-        )));
+        ))));
     }
-    let cell = match protected_cell(py, store, entry)? {
-        Ok(cell) => cell,
-        Err(why) => return Ok(Err(why)),
-    };
-    let Some(reason) = reason(&cell) else {
-        return Ok(Err(format!(
-            "{code}: row {} on origin/main gives no 'no deploy needed: <reason>' line",
-            entry.decision
-        )));
-    };
-    let note = item["note"].as_str().unwrap_or_default();
-    let line = format!("no deploy needed: {reason} ({})", entry.decision);
-    let note = if note.is_empty() {
-        line
-    } else {
-        format!("{note}\n{line}")
-    };
-    let cap: usize = py
-        .module("plangraph.keeper.note_fold")?
-        .attr("NOTE_CAP")?
-        .decode_json()?;
-    if note.chars().count() > cap {
-        return Ok(Err(format!("{code}: the note has no room for the reason")));
-    }
-    Ok(Ok(Some(note)))
+    Ok(Some(Assessed::NeedsRow {
+        item,
+        code,
+        base,
+        expected,
+    }))
 }
 
-/// The decision cell of the unique row on the protected `origin/main`, when a router wrote it
+/// The unique row on the protected `origin/main` and its decision cell, when a router wrote it
 /// and it closes this item by a bare token.
-fn protected_cell(
+fn protected_row(
     py: &Python,
-    store: &Object<'_>,
+    repo: &str,
+    log: &str,
     entry: &Held,
-) -> Result<std::result::Result<String, String>> {
-    let proof = py.module("plangraph.keeper.store_decision_close")?;
-    let item = store.method("_item", &[&py.text(&entry.key)?])?;
-    let read = proof.attr("_row")?;
-    let now = store.method("now", &[])?;
-    let Some(found) =
-        read.call_preserving_error(&[store, &item, &now, &py.text(&entry.decision)?], || Ok(()))?
-    else {
-        return Ok(Err(py.take_error()));
+) -> Result<std::result::Result<(Decision, String), String>> {
+    let row = match py.native(|| guard::row(repo, log, &entry.decision)) {
+        Ok(row) => row,
+        Err(why) => return Ok(Err(why)),
     };
-    let row: String = found.tuple_at(1)?.decode_json()?;
     let decisions = py.module("plangraph.keeper.evidence_decisions")?;
     let cell = decisions.method("_decision_cell", &[&py.text(&row)?])?;
     let scope: Value = decisions
@@ -248,7 +333,14 @@ fn protected_cell(
             entry.decision
         )));
     }
-    Ok(Ok(cell.decode_json()?))
+    let cell = cell.decode_json()?;
+    let decision = Decision {
+        id: entry.decision.clone(),
+        repo: repo.to_owned(),
+        log: log.to_owned(),
+        row,
+    };
+    Ok(Ok((decision, cell)))
 }
 
 /// Answer for the ops the caller sent, and add why an item is still in review.

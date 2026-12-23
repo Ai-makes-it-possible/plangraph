@@ -30,19 +30,15 @@ pub(super) fn warm<'py>(
         eprintln!("keeper-policy: native deployment observations unavailable: {error}");
         BTreeSet::new()
     });
-    let slugs = deliveries
-        .iter()
-        .filter_map(|(key, _)| refresh_observations::item_id(key))
-        .map(str::to_ascii_lowercase)
-        .collect();
     let landing = timed(py, "landing_warm", true, || {
         with_budget(py, timeout(py, LANDING_WARM_SECONDS)?, || {
             warm_landings(py, scan, git, project, index, candidates, &deliveries)
         })
     });
     let lane = timed(py, "open_lanes", true, || {
+        let items: Vec<&str> = deliveries.iter().map(|(key, _)| key.as_str()).collect();
         with_budget(py, timeout(py, 6.)?, || {
-            lanes::warm(py, scan, git, project, index, &slugs)
+            lanes::warm(py, scan, git, project, index, &items)
         })
     });
     // Named revisions and uncertain indexed graphs still need Keeper's established proof.

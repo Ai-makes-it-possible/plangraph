@@ -1,6 +1,7 @@
-//! Let the ordinary check of a `commit+ci` row read ids recorded before a history rewrite.
-//! Only a refused row is checked again, with the project's commit map applied to its Git calls.
-//! CI is still asked about the recorded commit, and an unreadable map keeps the refusal.
+//! Let the ordinary check of a `commit` or `commit+ci` row read ids recorded before a history
+//! rewrite. The project's commit map is read first: a removed commit is refused whatever the
+//! checkout still holds, and an unreadable map refuses. A refused row is checked again with the
+//! map applied to its Git calls. CI is still asked about the recorded commit.
 use super::{
     batch::{invoke, method},
     MethodDef, Object, Python, Raw, Result,
@@ -14,6 +15,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Mutex};
 mod tests;
 
 static VERIFY: MethodDef = method(c"native_alias_verify", verify);
+static LEGACY: MethodDef = method(c"native_alias_verify_legacy", verify_legacy);
 static GIT: MethodDef = method(c"native_alias_git", git_call);
 static PULL: MethodDef = method(c"native_alias_pull", pull_lookup);
 const INSTALLED: &str = "_native_commit_aliases";
@@ -84,10 +86,9 @@ fn load(project: &str) -> std::result::Result<Aliases, String> {
 }
 
 impl Python {
-    /// Name the database the running Keeper server uses, then wrap its evidence check.
-    pub(in super::super) fn bind_commit_aliases(&self, server: &Object<'_>) -> Result<()> {
+    /// Name the database the Keeper's config uses, then wrap its evidence checks.
+    pub(in super::super) fn bind_commit_aliases(&self, config: &Object<'_>) -> Result<()> {
         let mut env: BTreeMap<String, String> = std::env::vars().collect();
-        let config = server.attr_or_none("config")?;
         let options = config.attr_or_none("db_options")?;
         if options.truth()? {
             let options: Value = options.decode_json()?;
@@ -115,6 +116,7 @@ impl Python {
             return Ok(());
         }
         self.wrap_method(&evidence.attr("CommitCiVerifier")?, "verify", &VERIFY)?;
+        self.wrap_method(&evidence.attr("LegacyCommitVerifier")?, "verify", &LEGACY)?;
         let git = self
             .module("plangraph.keeper.evidence_git")?
             .attr("GitAdapter")?;
@@ -181,65 +183,71 @@ impl Python {
     }
 }
 
-/// Every commit id the check of this row reads before it asks Git anything.
-fn recorded(context: &Object<'_>, commit: &str) -> Result<Vec<String>> {
-    let mut ids = vec![commit.to_owned()];
-    let floor = context.attr_or_none("bind_floor_sha")?;
-    let floors = context.attr_or_none("bind_floor_shas")?;
-    if floor.truth()? {
-        ids.extend(floor.decode_json::<Value>()?.as_str().map(str::to_owned));
-    }
-    if floors.truth()? {
-        let floors: Value = floors.decode_json()?;
-        let floors = floors.as_object().into_iter().flat_map(|map| map.values());
-        ids.extend(floors.filter_map(|sha| sha.as_str().map(str::to_owned)));
-    }
-    Ok(ids)
-}
-
-/// Keep a passing answer; check a refused row once more through the project's map.
+/// Check a `commit+ci` row through the project's map.
 unsafe extern "C" fn verify(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let Some(first) = original.forward_preserving_error(&args, || Ok(()))? else {
-            return Ok(None);
-        };
-        if first.attr("ok")?.truth()? {
-            return Ok(Some(first));
-        }
-        let none = py.module("builtins")?.attr("None")?;
-        let field = |index, name: &str| -> Result<Option<String>> {
-            let value = args
-                .tuple_at(index)?
-                .method("get", &[&py.text(name)?, &none])?;
-            Ok(value.decode_json::<Value>()?.as_str().map(str::to_owned))
-        };
-        // A malformed row has already been refused by the verifier.
-        let (Ok(Some(project)), Ok(Some(commit))) = (field(1, "project"), field(2, "commit"))
-        else {
-            return Ok(Some(first));
-        };
-        let reference = first.attr("ref")?;
-        let aliases = match py.native(|| load(&project)) {
-            Ok(aliases) => Rc::new(aliases),
-            Err(_) => {
-                let detail: String = first.attr("detail")?.decode_json()?;
-                let detail = format!(
-                    "{detail}; commit map unavailable, so a rewritten commit id cannot be resolved"
-                );
-                return py.refusal(&detail, &reference).map(Some);
-            }
-        };
-        if aliases.resolve(&commit).is_none() {
-            let detail = format!("commit {commit} was removed by the history rewrite");
-            return py.refusal(&detail, &reference).map(Some);
-        }
-        let ids = recorded(&args.tuple_at(3)?, &commit)?;
-        if !ids.iter().any(|sha| aliases.mentions(sha)) {
-            return Ok(Some(first));
-        }
-        let _scope = Scope::enter(aliases);
-        original.forward_preserving_error(&args, || Ok(()))
+        checked(py, &original, &args, &["commit"])
     })
+}
+
+/// Check a `commit` row through the project's map.
+unsafe extern "C" fn verify_legacy(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        checked(py, &original, &args, &["sha", "commit"])
+    })
+}
+
+/// Refuse what the map removed, keep a passing answer and check a refused row once more.
+fn checked<'py>(
+    py: &'py Python,
+    original: &Object<'py>,
+    args: &Object<'py>,
+    names: &[&str],
+) -> Result<Option<Object<'py>>> {
+    let none = py.module("builtins")?.attr("None")?;
+    let field = |index, name: &str| -> Option<String> {
+        let value = args
+            .tuple_at(index)
+            .and_then(|map| map.method("get", &[&py.text(name)?, &none]));
+        match value.and_then(|value| value.decode_json::<Value>()) {
+            Ok(value) => value.as_str().map(str::to_owned),
+            Err(_) => None, // a malformed row is the verifier's to refuse
+        }
+    };
+    let project = field(1, "project");
+    let commit = names.iter().find_map(|name| field(2, name));
+    let (Some(project), Some(commit)) = (project, commit) else {
+        return original.forward_preserving_error(args, || Ok(()));
+    };
+    // The map is read before Git: a checkout that still holds the old history would pass.
+    let aliases = match py.native(|| load(&project)) {
+        Ok(aliases) => Rc::new(aliases),
+        Err(_) => {
+            let Some(first) = original.forward_preserving_error(args, || Ok(()))? else {
+                return Ok(None);
+            };
+            let unavailable = "commit map unavailable";
+            let detail = if first.attr("ok")?.truth()? {
+                format!("{unavailable}, so a commit removed by a rewrite cannot be ruled out")
+            } else {
+                let detail: String = first.attr("detail")?.decode_json()?;
+                format!("{detail}; {unavailable}, so a rewritten commit id cannot be resolved")
+            };
+            return py.refusal(&detail, &first.attr("ref")?).map(Some);
+        }
+    };
+    if aliases.resolve(&commit).is_none() {
+        let detail = format!("commit {commit} was removed by the history rewrite");
+        return py.refusal(&detail, &args.tuple_at(2)?).map(Some);
+    }
+    let Some(first) = original.forward_preserving_error(args, || Ok(()))? else {
+        return Ok(None);
+    };
+    if first.attr("ok")?.truth()? || aliases.is_empty() {
+        return Ok(Some(first));
+    }
+    let _scope = Scope::enter(aliases);
+    original.forward_preserving_error(args, || Ok(()))
 }
 
 /// Hand the Git adapter the rewritten names while a row is checked a second time.
@@ -265,11 +273,11 @@ unsafe extern "C" fn pull_lookup(original: Raw, args: Raw) -> Raw {
                     &py.text(before)?,
                     &args.tuple_at(3)?,
                 ])?;
-                let Some(found) = original.forward_preserving_error(&call, || Ok(()))? else {
-                    return Ok(None);
-                };
-                if found.truth()? {
-                    return Ok(Some(found));
+                match original.forward_preserving_error(&call, || Ok(()))? {
+                    Some(found) if found.truth()? => return Ok(Some(found)),
+                    Some(_) => {}
+                    // The forge failed for this id only; another one may still name the merge.
+                    None => py.clear_exception(),
                 }
             }
         }

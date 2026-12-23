@@ -305,7 +305,7 @@ fn the_merge_close_service_runs_the_scheduled_mode_with_a_state_directory() {
     let retry = include_str!("../../../deploy/systemd/pg-merge-close-continue.service");
     let timer = include_str!("../../../deploy/systemd/pg-merge-close-continue.timer");
     let keeper = include_str!("../../../deploy/systemd/plangraph-keeper.service");
-    assert!(service.contains(" merge-close --keeper-scope\n"));
+    assert!(service.contains(" merge-close --keeper-scope --scheduled\n"));
     assert!(keeper.contains("StateDirectory=plangraph-keeper\n"));
     assert!(keeper.contains(" --cursor-state %S/plangraph-keeper/merge-close.json\n"));
     assert!(retry.contains("StateDirectory=pg-merge-close\n"));
@@ -461,7 +461,7 @@ esac
         if scan == "running" {
             assert_eq!(
                 String::from_utf8(output.stdout).unwrap(),
-                "refresh_pending\t0\n"
+                "refresh_pending\t0\tdisposition=skipped-refresh\n"
             );
         } else {
             assert!(String::from_utf8(output.stderr)

@@ -1,10 +1,11 @@
 //! Drive Keeper's own close guard over real lanes through the installed binding.
-use super::{invoke, MethodCall, MethodDef, Object, Python, Raw};
+use super::{annotate, invoke, judge, Lane, MethodCall, MethodDef, Object, Python, Raw};
 use crate::keeper_policy::{
-    lane_classification::tests::Repo, refresh_preview::daemon::test_support,
+    lane_classification::{tests::Repo, Class},
+    refresh_preview::daemon::test_support,
 };
 use serde_json::{json, Value};
-use std::ptr;
+use std::{collections::BTreeSet, ptr};
 
 static STAND_IN: MethodDef = MethodDef {
     name: c"stand_in_close".as_ptr(),
@@ -92,6 +93,29 @@ fn guard(py: &Python, repo: &Repo) -> std::result::Result<Value, String> {
     store
         .method("_merged_work_commits", &[&item])?
         .decode_json()
+}
+
+/// Ask the shared observation for the item's open lanes.
+fn open_lanes<'py>(py: &'py Python, git: &Object<'py>, frozen: bool) -> Value {
+    let builtins = py.module("builtins").unwrap();
+    let frozen = builtins
+        .attr(if frozen { "True" } else { "False" })
+        .unwrap();
+    py.module("plangraph.keeper.context_sources")
+        .unwrap()
+        .attr("open_lanes")
+        .unwrap()
+        .call(
+            &[
+                git,
+                &py.text("demo").unwrap(),
+                &py.text("demo:ITEM").unwrap(),
+            ],
+            &[("frozen", &frozen)],
+        )
+        .unwrap()
+        .decode_json()
+        .unwrap()
 }
 
 /// Real unmerged work refuses; finished lanes alone let the guard through.
@@ -183,27 +207,94 @@ fn capped_lists_and_unproven_frozen_reads_stay_open() {
     }
     add_unmerged_lane(&repo);
     py.bind_lane_classification().unwrap();
-    let sources = py.module("plangraph.keeper.context_sources").unwrap();
     let git = adapter(&py, &repo);
-    let read = |frozen: bool| -> Value {
-        let yes = py.module("builtins").unwrap();
-        let yes = yes.attr(if frozen { "True" } else { "False" }).unwrap();
-        sources
-            .attr("open_lanes")
-            .unwrap()
-            .call(
-                &[
-                    &git,
-                    &py.text("demo").unwrap(),
-                    &py.text("demo:ITEM").unwrap(),
-                ],
-                &[("frozen", &yes)],
-            )
-            .unwrap()
-            .decode_json()
-            .unwrap()
-    };
+    let read = |frozen: bool| open_lanes(&py, &git, frozen);
     assert_eq!(read(true), Value::Null);
     assert_eq!(read(false), json!(["lane/item-wip"]));
     assert_eq!(read(true), json!(["lane/item-wip"]));
+}
+
+/// A close decision reads the current heads: a lane that moved after its proof stays open.
+#[test]
+fn a_frozen_close_sees_a_lane_that_moved_after_its_proof() {
+    let Some(py) = interpreter("a_frozen_close_sees_a_lane_that_moved_after_its_proof") else {
+        return;
+    };
+    let repo = leftover_lanes();
+    py.bind_lane_classification().unwrap();
+    let git = adapter(&py, &repo);
+    assert_eq!(open_lanes(&py, &git, false), json!([]));
+    assert_eq!(open_lanes(&py, &git, true), json!([]));
+    repo.git(&["checkout", "-q", "lane/item-d6960"]);
+    repo.write("late.txt", "pushed after the refresh\n");
+    repo.commit("late");
+    repo.main();
+    assert_eq!(open_lanes(&py, &git, true), Value::Null);
+}
+
+/// A forge that gives no answer does not hold a close which Git alone proves.
+#[test]
+fn git_alone_decides_when_the_forge_does_not_answer() {
+    let Some(py) = interpreter("git_alone_decides_when_the_forge_does_not_answer") else {
+        return;
+    };
+    let repo = leftover_lanes();
+    repo.git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/fixture/lanes",
+    ]);
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    py.module("plangraph.keeper.context_sources")
+        .unwrap()
+        .set("_closed_lane_pr", &py.select_page(&none).unwrap())
+        .unwrap();
+    py.bind_lane_classification().unwrap();
+    let git = adapter(&py, &repo);
+    assert_eq!(open_lanes(&py, &git, false), json!([]));
+    add_unmerged_lane(&repo);
+    let git = adapter(&py, &repo);
+    assert_eq!(open_lanes(&py, &git, false), Value::Null);
+}
+
+/// The scheduled pass keeps its list of closed keys and names their lanes beside it.
+#[test]
+fn a_scheduled_report_names_the_lanes_of_closed_keys() {
+    let Some(py) = interpreter("a_scheduled_report_names_the_lanes_of_closed_keys") else {
+        return;
+    };
+    let repo = leftover_lanes();
+    py.bind_lane_classification().unwrap();
+    guard(&py, &repo).unwrap();
+    let mut report = json!({"closed": ["demo:ITEM"], "would_close": []});
+    annotate(&mut report);
+    assert_eq!(report["closed"], json!(["demo:ITEM"]));
+    let lanes = &report["closed_lanes"]["demo:ITEM"];
+    assert_eq!(lanes[0]["class"], "superseded", "{report}");
+    assert_eq!(lanes[1]["class"], "merged", "{report}");
+}
+
+/// A lane the list leaves out must still be proven; a verified closed pull request is not.
+#[test]
+fn only_a_verified_closed_pull_request_takes_a_lane_out_of_the_proof() {
+    let lane = |name: &str| Lane {
+        name: name.to_owned(),
+        branch: name.to_owned(),
+        tip: String::new(),
+    };
+    let none = BTreeSet::new();
+    let omitted = judge(&[], &[lane("a")], &[Class::Unknown], &none, 5);
+    assert_eq!(omitted.0, None);
+    // A list cut at its limit keeps the exclusions it had already verified.
+    let closed = BTreeSet::from(["closed".to_owned()]);
+    let (kept, report) = judge(
+        &["open".to_owned()],
+        &[lane("closed"), lane("open")],
+        &[Class::Unmerged, Class::Unmerged],
+        &closed,
+        1,
+    );
+    assert_eq!(kept, Some(vec!["open".to_owned()]));
+    assert_eq!(report[0]["class"], "closed_pr");
 }

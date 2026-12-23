@@ -43,19 +43,56 @@ pub(super) fn held(ops: &[Value]) -> Vec<Held> {
 }
 
 /// The reason of a `no deploy needed: <reason>` statement in the decision cell, up to the next
-/// `Word:` keyword.
+/// `Word:` keyword. The statement starts the cell or a sentence and stands outside quotes.
 pub(super) fn reason(cell: &str) -> Option<String> {
     static STATEMENT: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"(?i)\bno deploy needed:").unwrap());
     static KEYWORD: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"(?:^|\s)[A-Za-z-]+:(?:\s|$)").unwrap());
-    let rest = &cell[STATEMENT.find(cell)?.end()..];
+    let stated = STATEMENT
+        .find_iter(cell)
+        .find(|found| stands_alone(&cell[..found.start()]))?;
+    let rest = &cell[stated.end()..];
     let end = KEYWORD.find(rest).map_or(rest.len(), |found| found.start());
     let reason = rest[..end].trim().trim_end_matches(['.', ';', ',']).trim();
     reason
         .chars()
         .any(char::is_alphanumeric)
         .then(|| reason.to_owned())
+}
+
+/// A sentence of the row's own: not one inside quotes and not one that another sentence talks about.
+fn stands_alone(before: &str) -> bool {
+    let odd = |mark| before.matches(mark).count() % 2 == 1;
+    let quoted = odd('"') || odd('`') || before.matches('“').count() > before.matches('”').count();
+    let before = before.trim_end();
+    !quoted
+        && (before.is_empty() || before.ends_with(['.', ';', '!', '?']) || before.ends_with("<br>"))
+}
+
+/// An earlier edit of the batch that can carry the item's note.
+fn edits(op: &Value, key: &str) -> bool {
+    op["op"] == "edit" && op["key"] == key && op["fields"].is_object()
+}
+
+/// The notes the batch itself writes for the item before its move: the one the reason is added to,
+/// and the one the item holds when the edit that carries the reason runs.
+pub(super) fn planned_notes<'a>(
+    ops: &'a [Value],
+    held: &Held,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let earlier: Vec<_> = ops[..held.index]
+        .iter()
+        .filter(|op| edits(op, &held.key))
+        .collect();
+    let note = |edits: &[&'a Value]| {
+        edits
+            .iter()
+            .rev()
+            .find_map(|op| op["fields"]["note"].as_str())
+    };
+    let before_last = &earlier[..earlier.len().saturating_sub(1)];
+    (note(&earlier), note(before_last))
 }
 
 /// Put each item's new note before its move and the decision evidence and close after it.
@@ -70,10 +107,8 @@ pub(super) fn with_close(ops: &[Value], adds: &[(&Held, String)]) -> (Vec<Value>
             continue;
         };
         // An edit md-sync already planned for the item carries the note; no second edit is needed.
-        match out
-            .iter_mut()
-            .find(|op: &&mut Value| op["op"] == "edit" && op["key"] == held.key.as_str())
-        {
+        // The last one, so that no later edit of the batch writes over it.
+        match out.iter_mut().rev().find(|op| edits(op, &held.key)) {
             Some(edit) => edit["fields"]["note"] = json!(note),
             None => {
                 added.insert(out.len());
@@ -91,4 +126,48 @@ pub(super) fn with_close(ops: &[Value], adds: &[(&Held, String)]) -> (Vec<Value>
         }
     }
     (out, added)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a sentence of the row itself says that nothing ships.
+    #[test]
+    fn a_quoted_or_negated_statement_names_no_reason() {
+        for cell in [
+            "no deploy needed: a setting",
+            "Closes: demo:A. No deploy needed: a setting",
+            "Closes: demo:A; no deploy needed: a setting",
+        ] {
+            assert_eq!(reason(cell).as_deref(), Some("a setting"), "{cell}");
+        }
+        for cell in [
+            "Closes: demo:A. Never write no deploy needed: a setting",
+            "Closes: demo:A. The line \"no deploy needed: a setting\" is wrong",
+            "Closes: demo:A. He wrote \"Stop. no deploy needed: a setting\"",
+            "Closes: demo:A. Do not add `no deploy needed: a setting`",
+            "Closes: demo:A. The rule wants: no deploy needed: a setting",
+        ] {
+            assert_eq!(reason(cell), None, "{cell}");
+        }
+    }
+
+    /// The reason joins the last earlier edit; a malformed edit is left for Keeper to refuse.
+    #[test]
+    fn the_reason_joins_the_last_well_formed_edit() {
+        let ops = [
+            json!({"op":"edit","key":"demo:A","fields":{"done_criteria":"x"}}),
+            json!({"op":"edit","key":"demo:A","fields":{"note":"Models: one"}}),
+            json!({"op":"edit","key":"demo:A","fields":"malformed"}),
+            json!({"op":"legacy_state","key":"demo:A","state":"in_review",
+                   "note":"router D-7: Closes demo:A"}),
+        ];
+        let held = held(&ops);
+        assert_eq!(planned_notes(&ops, &held[0]), (Some("Models: one"), None));
+        let (sent, added) = with_close(&ops, &[(&held[0], "Models: one\nreason".into())]);
+        assert_eq!(sent[1]["fields"]["note"], "Models: one\nreason");
+        assert_eq!(sent[2], ops[2]);
+        assert_eq!(added.into_iter().collect::<Vec<_>>(), [4, 5]);
+    }
 }

@@ -438,7 +438,7 @@ pub fn run_pass(
         deadline,
         resume,
     } = timing;
-    let first = refresh_index(control, refresh_timeout, resume)?;
+    let first = refresh_index(control, refresh_timeout, resume, true)?;
     on_refresh(&first)?;
     if let Refresh::Pending { waited_secs } = first {
         return Ok(Pass::Pending { waited_secs });
@@ -472,7 +472,7 @@ pub fn run_pass(
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     // Only the first refresh of a pass counts toward the pending streak: a
                     // refresh that is still running here keeps the expiry the pass reports.
-                    match refresh_index(control, refresh_timeout.min(remaining), false)? {
+                    match refresh_index(control, refresh_timeout.min(remaining), false, false)? {
                         Refresh::Ready => call(),
                         Refresh::Pending { .. } => Err(error),
                     }
@@ -623,8 +623,11 @@ pub fn reconcile_with(
     state: &std::path::Path,
     refresh_timeout: Duration,
 ) -> Result<String, String> {
-    if let Refresh::Pending { waited_secs } = refresh_index(control, refresh_timeout, false)? {
-        return Ok(format!("refresh_pending\t{waited_secs}"));
+    if let Refresh::Pending { waited_secs } = refresh_index(control, refresh_timeout, false, true)?
+    {
+        return Ok(format!(
+            "refresh_pending\t{waited_secs}\tdisposition=skipped-refresh"
+        ));
     }
     let mut request = json!({"apply": false, "watch": true});
     if let Some(required) = seats {

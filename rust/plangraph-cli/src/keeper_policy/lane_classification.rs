@@ -55,12 +55,17 @@ impl Class {
 }
 
 type Proof = (PathBuf, String, String, String);
+type Entry = Option<(u16, Option<gix::ObjectId>)>;
 static PROOFS: Mutex<BTreeMap<Proof, Class>> = Mutex::new(BTreeMap::new());
 
 /// Classify one lane head. Without `read`, content is not compared again: a head that is not an
 /// ancestor and has no stored proof for these exact commits stays unknown.
 pub(super) fn classify(repo: &Path, default: &str, tip: &str, key: &str, read: bool) -> Class {
     let deadline = Instant::now() + BUDGET;
+    let proof = proof_of(repo, default, tip, key);
+    if let Some(class) = stored(&proof) {
+        return class;
+    }
     // `codes` refuses shallow and replaced histories before it answers for any head.
     let tips = BTreeSet::from([tip.to_owned()]);
     let ancestry = gix::open_opts(repo, gix::open::Options::isolated())
@@ -70,24 +75,58 @@ pub(super) fn classify(repo: &Path, default: &str, tip: &str, key: &str, read: b
                 .and_then(|codes| codes.get(tip).copied())
         });
     match ancestry {
-        Some(0) => return Class::Merged,
-        Some(_) => {}
-        None => return Class::Unknown,
+        Some(0) => Class::Merged,
+        Some(_) if read => compare(proof, deadline),
+        _ => Class::Unknown,
     }
-    let proof = (
+}
+
+/// Store the content proof of every `(head, item key)` that is not an ancestor, so that a later
+/// frozen read finds it. Heads left when the deadline passes stay unproven until the next call.
+pub(super) fn prove(repo: &Path, default: &str, heads: &[(String, String)], deadline: Instant) {
+    let tips: BTreeSet<String> = heads.iter().map(|(tip, _)| tip.clone()).collect();
+    let Some(codes) = gix::open_opts(repo, gix::open::Options::isolated())
+        .ok()
+        .and_then(|opened| {
+            lane_ancestry::codes(&opened, default, &tips, deadline)
+                .map(|codes| codes.into_iter().collect::<BTreeMap<_, _>>())
+        })
+    else {
+        return;
+    };
+    for (tip, key) in heads {
+        if Instant::now() >= deadline {
+            return;
+        }
+        let proof = proof_of(repo, default, tip, key);
+        if codes.get(tip.as_str()) == Some(&1) && stored(&proof).is_none() {
+            compare(proof, deadline.min(Instant::now() + BUDGET));
+        }
+    }
+}
+
+fn proof_of(repo: &Path, default: &str, tip: &str, key: &str) -> Proof {
+    (
         repo.to_owned(),
         default.to_owned(),
         tip.to_owned(),
         key.to_owned(),
-    );
-    if let Some(class) = PROOFS.lock().ok().and_then(|all| all.get(&proof).copied()) {
-        return class;
-    }
-    if !read {
-        return Class::Unknown;
-    }
-    let history = History { repo, deadline };
-    let class = history.content(default, tip, key).unwrap_or(Class::Unknown);
+    )
+}
+
+fn stored(proof: &Proof) -> Option<Class> {
+    PROOFS.lock().ok()?.get(proof).copied()
+}
+
+/// Compare the content of one head that is not an ancestor and remember a definite answer.
+fn compare(proof: Proof, deadline: Instant) -> Class {
+    let history = History {
+        repo: &proof.0,
+        deadline,
+    };
+    let class = history
+        .content(&proof.1, &proof.2, &proof.3)
+        .unwrap_or(Class::Unknown);
     if class != Class::Unknown {
         if let Ok(mut all) = PROOFS.lock() {
             if all.len() >= PROOF_LIMIT {
@@ -106,36 +145,30 @@ struct History<'a> {
 
 impl History<'_> {
     /// Run one bounded read; any failure makes the whole answer unknown.
-    fn read(&self, args: &[&str], path: Option<&[u8]>) -> Option<Vec<u8>> {
+    fn read(&self, args: &[&str]) -> Option<Vec<u8>> {
         let time = self.deadline.checked_duration_since(Instant::now())?;
         let mut command = Command::new("git");
         command
             .current_dir(self.repo)
-            .args(["--no-replace-objects", "--literal-pathspecs"])
+            .arg("--no-replace-objects")
             .args(args);
-        if let Some(path) = path {
-            command.arg("--").arg(OsStr::from_bytes(path));
-        }
         let output = capture(&mut command, time).ok()?;
         output.status.success().then_some(output.stdout)
     }
 
     /// Paths whose entry differs between two commits; a rename counts as both of its sides.
     fn changed(&self, from: &str, to: &str) -> Option<BTreeSet<Vec<u8>>> {
-        let out = self.read(
-            &[
-                "diff-tree",
-                "-r",
-                "-z",
-                "--no-renames",
-                "--name-only",
-                "--ignore-submodules=none",
-                "--end-of-options",
-                from,
-                to,
-            ],
-            None,
-        )?;
+        let out = self.read(&[
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--name-only",
+            "--ignore-submodules=none",
+            "--end-of-options",
+            from,
+            to,
+        ])?;
         Some(
             out.split(|byte| *byte == 0)
                 .filter(|path| !path.is_empty())
@@ -146,8 +179,7 @@ impl History<'_> {
 
     /// Compare what the lane changes since its single merge base with the default commit.
     fn content(&self, default: &str, tip: &str, key: &str) -> Option<Class> {
-        let bases =
-            String::from_utf8(self.read(&["merge-base", "--all", default, tip], None)?).ok()?;
+        let bases = String::from_utf8(self.read(&["merge-base", "--all", default, tip])?).ok()?;
         let [base] = bases.lines().collect::<Vec<_>>()[..] else {
             return None;
         };
@@ -161,13 +193,13 @@ impl History<'_> {
             return Some(Class::Identical);
         }
         if differing.len() > PATH_LIMIT {
-            return Some(Class::Unmerged);
+            return Some(Class::Unknown); // an incomplete comparison proves neither answer
         }
         // A path the default branch left as it was has not been replaced.
         let moved = self.changed(base, default)?;
         let outside = format!("^{tip}");
         let landed = format!("^{default}");
-        let times = self.read(&["log", "--format=%ct", tip, &landed], None)?;
+        let times = self.read(&["log", "--format=%ct", tip, &landed])?;
         let newest = String::from_utf8(times)
             .ok()?
             .lines()
@@ -176,35 +208,77 @@ impl History<'_> {
             .ok()?
             .into_iter()
             .max()?;
+        let later = self.read(&["rev-list", default, &outside])?;
+        let later = String::from_utf8(later).ok()?;
+        let later: BTreeSet<&str> = later.lines().collect();
+        let repo = gix::open_opts(self.repo, gix::open::Options::isolated()).ok()?;
         for path in &differing {
             if !moved.contains(path) {
                 return Some(Class::Unmerged);
             }
-            let last = String::from_utf8(self.read(
-                &["rev-list", "--topo-order", "-n", "1", default, &outside],
-                Some(path),
-            )?)
-            .ok()?;
-            if last.trim().is_empty() || !self.replaces(last.trim(), newest, key)? {
+            let last = self.decided_by(&repo, default, path)?;
+            if !later.contains(last.as_str()) || !self.replaces(&last, newest, key)? {
                 return Some(Class::Unmerged);
             }
         }
         Some(Class::SameItem)
     }
 
+    /// The commit that gave `path` the entry it has on `from`. A merge that only takes the side
+    /// which changed the path is followed into that side. A merge that chose anything else, for
+    /// example an older version over a newer one, is itself the commit that decided.
+    fn decided_by(&self, repo: &gix::Repository, from: &str, path: &[u8]) -> Option<String> {
+        let mut at = gix::ObjectId::from_hex(from.as_bytes()).ok()?;
+        let wanted = entry(repo, at, path)?;
+        loop {
+            self.deadline.checked_duration_since(Instant::now())?;
+            let parents: Vec<_> = repo
+                .find_commit(at)
+                .ok()?
+                .parent_ids()
+                .map(|id| id.detach())
+                .collect();
+            let held = parents
+                .iter()
+                .map(|parent| entry(repo, *parent, path))
+                .collect::<Option<Vec<_>>>()?;
+            let next = if !held.is_empty() && held.iter().all(|one| *one == wanted) {
+                Some(parents[0])
+            } else if let ([first, second], [ours, theirs]) = (&parents[..], &held[..]) {
+                let (left, right) = (first.to_string(), second.to_string());
+                let bases = self.read(&["merge-base", "--all", &left, &right])?;
+                let bases = String::from_utf8(bases).ok()?;
+                let [base] = bases.lines().collect::<Vec<_>>()[..] else {
+                    return None;
+                };
+                let base = entry(repo, gix::ObjectId::from_hex(base.as_bytes()).ok()?, path)?;
+                if *ours == base && *theirs == wanted {
+                    Some(*second)
+                } else if *theirs == base && *ours == wanted {
+                    Some(*first)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            match next {
+                Some(parent) => at = parent,
+                None => return Some(at.to_string()),
+            }
+        }
+    }
+
     /// Whether this commit is later than the lane's work, carries the item's trailer and is no revert.
     fn replaces(&self, commit: &str, newest: i64, key: &str) -> Option<bool> {
-        let out = self.read(
-            &[
-                "log",
-                "-n",
-                "1",
-                "--no-show-signature",
-                "--format=%ct%n%B",
-                commit,
-            ],
-            None,
-        )?;
+        let out = self.read(&[
+            "log",
+            "-n",
+            "1",
+            "--no-show-signature",
+            "--format=%ct%n%B",
+            commit,
+        ])?;
         let out = String::from_utf8_lossy(&out);
         let (time, message) = out.split_once('\n')?;
         let bare = key.split_once(':').map_or(key, |(_, bare)| bare);
@@ -219,4 +293,18 @@ impl History<'_> {
                     .any(|value| value == key || value == bare),
         )
     }
+}
+
+/// What one commit holds at exactly this path: a mode and object id, or nothing. A directory
+/// counts only as a directory, so later changes inside it do not count as changes of the path.
+fn entry(repo: &gix::Repository, commit: gix::ObjectId, path: &[u8]) -> Option<Entry> {
+    let tree = repo.find_commit(commit).ok()?.tree().ok()?;
+    let found = tree
+        .lookup_entry_by_path(Path::new(OsStr::from_bytes(path)))
+        .ok()?;
+    Some(found.map(|entry| {
+        let mode = entry.mode();
+        let id = (!mode.is_tree()).then(|| entry.object_id());
+        (mode.value(), id)
+    }))
 }

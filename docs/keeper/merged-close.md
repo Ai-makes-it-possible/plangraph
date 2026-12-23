@@ -14,19 +14,30 @@ Each lane head is compared with one fixed commit of the default branch.
 |---|---|---|
 | `merged` | The head is an ancestor of the default branch. | no |
 | `superseded` (`identical`) | Every path the lane changes is byte-identical on the default branch. | no |
-| `superseded` (`same_item`) | Each differing path was last changed by a later commit that carries the item's `Plan-Item` trailer and is no revert. | no |
+| `superseded` (`same_item`) | For each differing path, the commit that gave the default branch its content is later than the lane, carries the item's `Plan-Item` trailer and is no revert. | no |
 | `unmerged` | At least one path is work that the default branch does not have. | yes |
 | `unknown` | Git could not prove the answer. | yes |
 
+A merge that only brings one side's change into the default branch is followed
+to that side. A merge that chose something else, for example an older version
+over a newer one, must carry the trailer itself. A file that became a directory
+is judged by the commit that made the change, not by later changes inside it.
+
 A lane is `unknown`, for example, in a shallow repository, with replaced
-objects, with more than one merge base, or when a read runs out of time. A lane
-with more than 200 differing paths is `unmerged`. The local and the remote copy
-of a branch must both be finished. A list of lanes cut at its limit counts every
-branch with the item's key.
+objects, with more than one merge base, with more than 200 differing paths, or
+when a read runs out of time. The local and the remote copy of a branch must
+both be finished. Every branch with the item's key counts, also one that a cut
+list leaves out, unless its pull request is verified closed. When the forge
+does not answer, the close goes on only if Git alone proves every lane finished.
+
+The merge index refresh computes the content proofs, so a scheduled close finds
+them after a restart. A close reads the current lane heads: a head that moved
+since the refresh has no proof yet and stays `unknown`.
 
 The same answer serves the manual close, the automatic pass and `show`. The JSON
-reply of `close_merged` and the rows of the automatic pass list every lane with
-its class. `plangraph merge-close` prints one `lane` line for each.
+reply of `close_merged` and the preview rows of the automatic pass list every
+lane with its class. A scheduled pass names the lanes of the closed keys in
+`closed_lanes`, and `plangraph merge-close` prints one `lane` line for each.
 `close-merged --from-open` prints no lane line in its text form.
 
 ## Closes rows for decision-only items
@@ -44,39 +55,59 @@ All of these must hold before the batch:
 * the row is on the protected `origin/main`, a router wrote it, and it closes
   the item by a bare token;
 * when the item still lacks live evidence, the row says why nothing is deployed:
-  `no deploy needed: <reason>`.
+  `no deploy needed: <reason>`. This statement starts the row text or a
+  sentence of it and stands outside quotes.
 
 When one is missing, the item stays in review and `md-sync` logs one line:
 `<key> stays in review: <code and reason>`. The codes include
-`live_evidence_missing` and `evidence_unverified`. An item that an earlier pass
-already moved to review is not touched; `md-sync` logs it as held.
+`live_evidence_missing` and `evidence_unverified`. For each item it closes,
+`md-sync` logs `<key> closed on D-<n>: no deploy needed: <reason>`. An item that
+an earlier pass already moved to review is not touched; `md-sync` logs it as
+held.
+
+The Keeper fetches the decisions repository once per batch. Inside the write
+transaction it checks the row and the item's note again. When either changed,
+the item stays in review and the other steps of the batch still run.
 
 ## Scheduled close during a refresh
 
-A restart of the Keeper starts a rebuild of its merge index. The scoped apply of
-`plangraph merge-close` first asks for the state of that rebuild and waits while
-it runs. It asks again after a pause when the Keeper does not answer. After 150
-seconds (`PG_MERGE_CLOSE_REFRESH_WAIT_SECS`) it prints
-`refresh_pending	<seconds>	disposition=skipped-refresh` and exits 0. The next
-timer run does the work. A refused request, a rejected token or a Keeper that
-never answers still exits with a failure. The full rebuild and the preview do
-not wait.
+A restart of the Keeper starts a rebuild of its merge index. Two timers meet it:
+`pg-merge-close.service` (`merge-close --keeper-scope --scheduled`) and
+`pg-reconcile-merged.service`. Both wait while the rebuild runs and ask again
+after a pause when the Keeper does not answer. The close waits up to 150
+seconds and the reconciler up to 95 seconds
+(`PG_MERGE_CLOSE_REFRESH_WAIT_SECS` changes both; the close never waits longer
+than its pass limit of 400 seconds).
+
+At the end of the wait the job prints
+`refresh_pending	<seconds>	disposition=skipped-refresh` and exits 0 when it saw a
+refresh or a restart. A restart is seen when `plangraph-keeper.service` has a
+new `InvocationID`. The next timer run does the work, and the reconciler keeps
+its last proposal file. A refresh that starts between the wait and the apply is
+also a skipped tick: the Keeper answers `pending` and applies nothing.
+
+The job still fails on a `failed` refresh status, a refused request, a rejected
+token, a lost reply of the apply request, or a Keeper that does not answer and
+shows no restart. The full rebuild and the preview do not wait.
 
 ## Commit ids after a history rewrite
 
 Load the commit map of the rewrite first, see
 [the audit commands](../KEEPER.md#audit-a-git-history-rewrite). The Keeper then
-checks a `commit+ci` evidence row that names an old commit id:
+checks `commit` and `commit+ci` evidence rows that name an old commit id:
 
-1. It runs the ordinary check. A passing row is not looked up in the map.
-2. A refused row is checked once more when the map names its commit or its
-   release floor. Git then reads the new ids.
-3. CI is still asked about the recorded commit, because CI ran on that commit.
-4. The merged pull request is looked up by the merge id from before the rewrite.
+1. It reads the project's map. A commit that the rewrite removed is refused
+   with `removed by the history rewrite`, also when the checkout still holds it.
+   When the map cannot be read, the row is refused with
+   `commit map unavailable`.
+2. It runs the ordinary check. A passing row keeps its answer.
+3. A refused row is checked once more when the map records a rewrite. Git then
+   reads the new ids.
+4. CI is still asked about the recorded commit, because CI ran on that commit.
+5. The merged pull request is looked up by each merge id from before the
+   rewrite, then by the current one.
 
-The stored evidence row stays as it is. A commit that the rewrite removed is
-refused with `removed by the history rewrite`. When the map cannot be read, the
-refusal stays and says `commit map unavailable`.
+The stored evidence row stays as it is.
 
 Other readers of commit ids, such as `keeper check`, the phase finish command
 and the deploy checks, do not use the map in this way. A live rewrite also needs

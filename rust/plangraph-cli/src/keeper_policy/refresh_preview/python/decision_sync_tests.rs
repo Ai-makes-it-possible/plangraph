@@ -5,10 +5,17 @@ use pg_worker_core::git_test_support;
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
+#[path = "decision_guard_tests.rs"]
+mod guard;
+
 const LOG: &str = "router/docs/decisions-log.md";
 
 fn interpreter(name: &str) -> Option<Python> {
-    let py = test_support::interpreter_for(module_path!(), name)?;
+    interpreter_in(module_path!(), name)
+}
+
+fn interpreter_in(module: &str, name: &str) -> Option<Python> {
+    let py = test_support::interpreter_for(module, name)?;
     let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools");
     py.module("sys")
         .unwrap()
@@ -311,6 +318,11 @@ fn missing_proof_is_reported_with_its_code_and_nothing_is_added() {
             json!({"evidence_kinds": ["deploy"]}),
             "not a declared decision-only item",
         ),
+        (
+            NAMED,
+            json!({"review_tier": "standard"}),
+            "not a declared decision-only item (review_tier standard",
+        ),
     ] {
         let decisions = Decisions::new(cell);
         let item = item(extra);
@@ -326,66 +338,4 @@ fn missing_proof_is_reported_with_its_code_and_nothing_is_added() {
             "{warning}"
         );
     }
-}
-
-/// A local edit that `origin/main` does not hold gives no authority, and only a router may use it.
-#[test]
-fn an_unmerged_row_and_another_role_add_nothing() {
-    let Some(py) = interpreter("an_unmerged_row_and_another_role_add_nothing") else {
-        return;
-    };
-    py.bind_decision_sync().unwrap();
-    let decisions = Decisions::new("Closes: demo:A");
-    fs::write(
-        decisions.clone_path().join(LOG),
-        format!("| D-7 | 2026-12-23 | {NAMED} | router |\n"),
-    )
-    .unwrap();
-    let item = item(json!({}));
-    let ops = planned(&py, &decisions, &item);
-    for role in ["router", "oversight"] {
-        let replies = py.json(&json!([applied(ops.len())])).unwrap();
-        let store = Store::new(&py, &decisions, &item, &replies);
-        store.send(&py, &ops, role);
-        assert_eq!(store.last_ops(), ops, "{role}");
-    }
-}
-
-/// A close that Keeper refuses in the dry run leaves md-sync's own batch as it was.
-#[test]
-fn a_refused_close_falls_back_to_the_planned_batch() {
-    let Some(py) = interpreter("a_refused_close_falls_back_to_the_planned_batch") else {
-        return;
-    };
-    py.bind_decision_sync().unwrap();
-    let decisions = Decisions::new(NAMED);
-    let item = item(json!({}));
-    let ops = planned(&py, &decisions, &item);
-    let replies = py.module("builtins").unwrap().method("list", &[]).unwrap();
-    let refusal = py
-        .module("plangraph.keeper.errors")
-        .unwrap()
-        .method(
-            "Refused",
-            &[
-                &py.text("evidence_unverified").unwrap(),
-                &py.text("op 4 close_on_decision demo:A: evidence_unverified no decision")
-                    .unwrap(),
-            ],
-        )
-        .unwrap();
-    replies.method("append", &[&refusal]).unwrap();
-    replies
-        .method("append", &[&py.json(&applied(ops.len())).unwrap()])
-        .unwrap();
-    let store = Store::new(&py, &decisions, &item, &replies);
-    let reply = store.send(&py, &ops, "router");
-    assert_eq!(store.last_ops(), ops);
-    assert!(
-        reply["warnings"][0]
-            .as_str()
-            .unwrap()
-            .contains("evidence_unverified"),
-        "{reply}"
-    );
 }

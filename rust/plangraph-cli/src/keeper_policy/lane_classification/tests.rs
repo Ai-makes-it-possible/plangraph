@@ -204,3 +204,72 @@ fn a_missing_head_or_a_frozen_read_without_proof_is_unknown() {
         Class::Unmerged
     );
 }
+
+/// An untagged merge that brings the item's older version back over a later change is no proof.
+#[test]
+fn a_merge_that_restores_an_older_version_stays_open() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    repo.write("shared.txt", "lane\n");
+    repo.commit("work");
+    repo.main();
+    repo.write("shared.txt", "final\n");
+    repo.commit("replace\n\nPlan-Item: demo:ITEM");
+    repo.lane("side");
+    repo.write("side.txt", "side\n");
+    repo.commit("side");
+    repo.main();
+    repo.write("shared.txt", "changed afterwards\n");
+    repo.commit("untagged change");
+    repo.git(&["merge", "-q", "--no-ff", "--no-commit", "side"]);
+    repo.git(&["checkout", "side", "--", "shared.txt"]);
+    repo.commit("Merge side");
+    assert_eq!(repo.class("lane/item"), Class::Unmerged);
+}
+
+/// A merge that only carries the item's side into main keeps the item's commit as the proof.
+#[test]
+fn a_merge_that_takes_the_item_side_keeps_the_proof() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    repo.write("shared.txt", "lane\n");
+    repo.commit("work");
+    repo.main();
+    repo.lane("delivery");
+    repo.write("shared.txt", "final\n");
+    repo.commit("replace\n\nPlan-Item: demo:ITEM");
+    repo.main();
+    repo.write("unrelated.txt", "other\n");
+    repo.commit("unrelated");
+    repo.git(&["merge", "-q", "--no-ff", "delivery", "-m", "Merge delivery"]);
+    assert_eq!(repo.class("lane/item"), Class::SameItem);
+}
+
+/// Changes inside a directory that took the file's place say nothing about the file.
+#[test]
+fn a_directory_in_place_of_a_file_is_not_replaced_by_its_children() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    repo.write("shared.txt", "lane\n");
+    repo.commit("work");
+    repo.main();
+    fs::remove_file(repo.path().join("shared.txt")).unwrap();
+    fs::create_dir(repo.path().join("shared.txt")).unwrap();
+    repo.write("shared.txt/child", "one\n");
+    repo.commit("turn the file into a directory");
+    repo.write("shared.txt/child", "two\n");
+    repo.commit("edit below\n\nPlan-Item: demo:ITEM");
+    assert_eq!(repo.class("lane/item"), Class::Unmerged);
+}
+
+/// More differing paths than are proven one by one leave the lane unknown.
+#[test]
+fn too_many_differing_paths_are_unknown() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    for number in 0..=PATH_LIMIT {
+        repo.write(&format!("work-{number}.txt"), "work\n");
+    }
+    repo.commit("work");
+    assert_eq!(repo.class("lane/item"), Class::Unknown);
+}

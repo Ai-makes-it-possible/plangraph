@@ -12,6 +12,21 @@ pub(super) fn git(repo: &Path, args: &[&str]) {
     assert!(output.status.success(), "{args:?}: {output:?}");
 }
 
+/// Leave an older draft of the code delivery on a lane that never merged.
+pub(super) fn leftover_lane(repo: &Path) {
+    git(repo, &["checkout", "-qb", "lane/code-draft", ":/^base"]);
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/delivery.rs"), "draft\n").unwrap();
+    git(repo, &["add", "src/delivery.rs"]);
+    let output = pg_worker_core::git_test_support::command(repo)
+        .args(["commit", "-qm", "draft the delivery"])
+        .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00 +0000")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    git(repo, &["checkout", "-q", "main"]);
+}
+
 /// A merge envelope cannot attribute an untagged code commit to its named item.
 pub(super) fn landings(repo: &Path) {
     let git = |args: &[&str]| git(repo, args);

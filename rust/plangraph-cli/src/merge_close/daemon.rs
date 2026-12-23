@@ -1,5 +1,6 @@
 //! Call the native refresh and transactional close through the authenticated Keeper endpoint.
-use super::{deployment_text, part_text, Env, SlowKeeper, Transport};
+use super::{deployment_text, part_text, preflight::Waited, Env, SlowKeeper, Transport};
+use crate::deploy_manifest::systemd::HostSystemctl;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -11,12 +12,14 @@ use std::{
 pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     let mut apply = true;
     let mut full = false;
+    let mut scheduled = false;
     let mut since = BTreeMap::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--dry-run" if apply => apply = false,
             "--full" if !full => full = true,
+            "--scheduled" if !scheduled => scheduled = true,
             "--since" => {
                 let Some((repo, cursor)) = args.next().and_then(|entry| entry.split_once('='))
                 else {
@@ -39,23 +42,25 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
             return 2;
         }
     };
-    let request =
+    let mut request =
         json!({"refresh": {"full": full, "apply": apply, "since": since, "require_seats": seats}});
     let begun = Instant::now();
     // The timer's apply waits for a refresh a restart started; a full rebuild and a preview do not.
     if apply && !full {
-        let control = SlowKeeper {
-            env,
-            max_time_secs: 10,
+        let status = |max_time_secs| {
+            SlowKeeper { env, max_time_secs }
+                .call("close_merged_auto", Some(json!({"refresh": "status"})))
         };
-        let waited = super::refresh_wait(env, super::SCHEDULED_REFRESH_WAIT)
-            .and_then(|limit| super::preflight::wait(&control, limit));
+        let waited = super::refresh_wait(env, super::SCHEDULED_REFRESH_WAIT).and_then(|limit| {
+            super::preflight::wait(&status, &HostSystemctl, limit.min(super::PASS_BUDGET))
+        });
         match waited {
-            Ok(None) => {}
-            Ok(Some(secs)) => {
-                println!("refresh_pending\t{secs}\tdisposition=skipped-refresh");
-                return 0;
+            Ok(Waited::Go { typed }) => {
+                if scheduled && typed {
+                    request["refresh"]["scheduled"] = json!(true);
+                }
             }
+            Ok(Waited::Pending(secs)) => return skipped(secs),
             Err(error) => {
                 eprintln!("merge-close: {error}");
                 return 1;
@@ -66,12 +71,15 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
         env,
         max_time_secs: close_limit(full, begun.elapsed()),
     };
+    let marked = request["refresh"]["scheduled"] == true;
+    let waited = begun.elapsed().as_secs();
     let report = keeper.call("close_merged_auto", Some(request));
     match report {
         Ok(report) if report["scan"] == "ready" => {
             print!("{}", render(&report, apply));
             0
         }
+        Ok(report) if marked && not_started(&report) => skipped(waited),
         Ok(report) => {
             eprintln!(
                 "merge-close: {}",
@@ -84,6 +92,21 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// Journal a tick that a running refresh took, which is no failure of the unit.
+fn skipped(waited_secs: u64) -> i32 {
+    println!("refresh_pending\t{waited_secs}\tdisposition=skipped-refresh");
+    0
+}
+
+/// The Keeper's complete answer for a refresh that was running before any page was applied.
+fn not_started(report: &Value) -> bool {
+    report["scan"] == "pending"
+        && report["phase"] == "refresh"
+        && report["reason"] == "merge_index_running"
+        && report["generation"].as_u64().is_some_and(|one| one > 0)
+        && report["apply_started"] == false
 }
 
 /// The request's time limit. A wait for a refresh comes out of the pass budget, so the request
@@ -119,6 +142,8 @@ fn render(report: &Value, apply: bool) -> String {
         .filter_map(Value::as_str)
     {
         let _ = writeln!(lines, "closed\t{key}");
+        let lanes = &report["closed_lanes"][key];
+        super::lane_text::write(&mut lines, &json!({"key": key, "lanes": lanes}));
     }
     for row in report["parts"].as_array().into_iter().flatten() {
         part_text(&mut lines, row);
@@ -150,7 +175,7 @@ fn render(report: &Value, apply: bool) -> String {
 
 fn usage() -> i32 {
     eprintln!(
-        "usage: plangraph merge-close --keeper-scope [--full] [--dry-run [--since REPO=COMMIT]]"
+        "usage: plangraph merge-close --keeper-scope [--scheduled] [--full] [--dry-run [--since REPO=COMMIT]]"
     );
     2
 }
@@ -167,6 +192,19 @@ mod tests {
         assert_eq!(limit(false, 150), 250);
         assert_eq!(limit(false, 900), 1);
         assert_eq!(limit(true, 0), 1800);
+    }
+
+    /// A scheduled close names each lane of a closed item with the class the Keeper read.
+    #[test]
+    fn scheduled_apply_names_the_lanes_of_a_closed_item() {
+        let report = serde_json::json!({
+            "closed":["demo:A"], "merged_not_done":0,
+            "closed_lanes":{"demo:A":[{"ref":"lane/a","class":"superseded"}]},
+        });
+        assert_eq!(
+            super::render(&report, true),
+            "closed\tdemo:A\nlane\tdemo:A\tlane/a\tsuperseded\nmerged-not-done\t0\n"
+        );
     }
 
     /// The scheduled journal reports the scan budget alongside partial deliveries.
