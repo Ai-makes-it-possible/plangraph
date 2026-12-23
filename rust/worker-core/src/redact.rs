@@ -99,14 +99,8 @@ enum Mode {
 
 fn redact_inner(text: &str, mode: Mode, allow_shas: &BTreeSet<String>) -> String {
     let rs = patterns();
-    let out = super::redact_carry::hide_blocks(text);
-    let out = rs[0].replace_all(&out, REDACTED).into_owned();
+    let out = rs[0].replace_all(text, REDACTED).into_owned();
     let out = rs[1].replace_all(&out, REDACTED).into_owned();
-    let out = if mode == Mode::Source {
-        out
-    } else {
-        super::redact_carry::hide_quoted(&out)
-    };
     let out = super::redact_wrapped::redact_bearer_wrapped(&out);
     let out = rs[2].replace_all(&out, "Bearer [REDACTED]").into_owned();
     let source = mode == Mode::Source;

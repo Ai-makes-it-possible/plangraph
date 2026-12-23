@@ -162,10 +162,11 @@ pub(super) fn spawner(ctx: &Context<'_>) -> (Vec<Run>, Option<String>, bool) {
                 let unjudged = row["role"] == "review"
                     && attempt["status"] == "completed"
                     && (Some(index) != last || row["status"] != "completed");
-                let result = if unjudged {
-                    Some(Some("no_verdict: review did not return a verdict"))
-                } else {
-                    outcome(attempt, reason)
+                let result = match unjudged {
+                    // A late cancel overwrites a run that had its verdict: it says nothing.
+                    true if Some(index) == last && row["status"] == "cancelled" => None,
+                    true => Some(Some("no_verdict: review did not return a verdict")),
+                    false => outcome(attempt, reason),
                 };
                 if let (Some(leg), Some(cause)) = (attempt["leg"]["id"].as_str(), result) {
                     route(leg, cause);

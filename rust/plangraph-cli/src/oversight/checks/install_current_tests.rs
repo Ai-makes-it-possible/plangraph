@@ -167,6 +167,7 @@ fn a_program_that_only_the_older_receipt_lists_is_still_checked() {
     let mut other: Value = serde_json::from_str(&current).unwrap();
     let backup = other["binaries"]["pg-spawnd"].clone();
     other["binaries"] = json!({"pg-keeper-backup": backup});
+    other["build_head"] = json!("older-build");
     let keeper = crate::host_sync::release::stamp_path(&state, true).with_extension("json");
     std::fs::write(&keeper, other.to_string()).unwrap();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
@@ -182,6 +183,66 @@ fn a_program_that_only_the_older_receipt_lists_is_still_checked() {
     let seen = observe(home.path()).unwrap();
     assert_eq!(seen.signals.len(), 1);
     assert_eq!(seen.signals[0].subject, "pg-keeper-backup");
+    assert_eq!(seen.signals[0].evidence["released_head"], "older-build");
+}
+
+#[test]
+fn an_unreadable_older_receipt_does_not_hide_a_replaced_program() {
+    let home = installed();
+    let state = home.path().join(".local/state/plangraph");
+    let keeper = crate::host_sync::release::stamp_path(&state, true).with_extension("json");
+    std::fs::write(&keeper, "torn").unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let file = std::fs::File::options().write(true).open(&keeper).unwrap();
+    file.set_modified(old).unwrap();
+    std::fs::write(home.path().join(".local/bin/pg-spawnd"), "an old program").unwrap();
+    let seen = observe(home.path()).unwrap();
+    assert_eq!(seen.signals.len(), 1);
+    assert_eq!(seen.signals[0].subject, "pg-spawnd");
+    assert!(!seen.complete);
+    assert!(seen.blind.unwrap().contains("release receipt unreadable"));
+}
+
+/// Main moves and is installed between the answer of the remote and the read of the receipt.
+#[test]
+fn an_install_that_ends_while_the_remote_is_asked_raises_no_warning() {
+    let home = installed();
+    let repo = home.path().join("code/plangraph");
+    publish(&repo, "two");
+    let two = ReleaseStamp::from_revision(&repo, "HEAD").unwrap();
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    let receipt = home
+        .path()
+        .join(".local/state/plangraph/release-built-tree.json");
+    let mut next: Value =
+        serde_json::from_str(&std::fs::read_to_string(&receipt).unwrap()).unwrap();
+    next["build_head"] = json!(two.head);
+    next["rust_tree"] = json!(two.rust_tree);
+    next["binaries"]["pg-spawnd"]["release_stamp"] = json!(two.digest);
+    let prepared = home.path().join("next-receipt");
+    std::fs::write(&prepared, next.to_string()).unwrap();
+    let script = home.path().join("upload-pack");
+    let marker = home.path().join("installed-once");
+    std::fs::write(
+        &script,
+        format!(
+            "git-upload-pack \"$@\"\n[ -e '{marker}' ] && exit 0\ntouch '{marker}'\n\
+             git --git-dir='{git_dir}' update-ref refs/heads/main {head}\n\
+             cp '{prepared}' '{receipt}'\n",
+            marker = marker.display(),
+            git_dir = repo.join(".git").display(),
+            head = two.head,
+            prepared = prepared.display(),
+            receipt = receipt.display(),
+        ),
+    )
+    .unwrap();
+    let pack = format!("sh '{}'", script.display());
+    git(&repo, &["config", "remote.origin.uploadpack", &pack]);
+    let seen = observe(home.path()).unwrap();
+    assert!(marker.exists());
+    assert!(seen.signals.is_empty(), "{}", seen.signals[0].summary);
+    assert!(seen.complete, "{:?}", seen.blind);
 }
 
 /// A release install takes the lock without waiting, so none may be held during the request.

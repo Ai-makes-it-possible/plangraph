@@ -1,9 +1,8 @@
 //! The finished runs of the manifest services, from the journal and each run's result.
 use super::{monitored, properties, scope_label, systemctl, Context, Properties, Scope, Unit};
 use crate::oversight::checks::always_failing::{records, Run, LOOKBACK};
-use pg_worker_core::redact_carry::Carry;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// systemd's message ids of a unit that failed, and of one that started or ended well.
 const FAILED: [&str; 2] = [
@@ -15,6 +14,8 @@ const STARTED: &str = "39f53479d3a045ac8e11786248231fbf";
 /// A service that is still up this long after its start has started well; a younger one may
 /// be the next turn of a crash loop.
 const SETTLED: i64 = 600;
+/// Rows of one run that are kept: a whole key block and the lines around it.
+const TAIL: usize = 64;
 const FIELDS: &str = "--output-fields=MESSAGE,MESSAGE_ID,JOB_RESULT,USER_UNIT,UNIT,_SYSTEMD_UNIT,\
 _SYSTEMD_USER_UNIT,USER_INVOCATION_ID,INVOCATION_ID,_SYSTEMD_INVOCATION_ID,SYSLOG_IDENTIFIER";
 
@@ -35,8 +36,7 @@ struct Invocation {
     started: Option<i64>,
     failed: Option<String>,
     reported: Option<String>,
-    last_line: Option<String>,
-    carry: Carry,
+    said: VecDeque<String>,
 }
 
 fn manager(scope: Scope) -> &'static str {
@@ -47,8 +47,7 @@ fn manager(scope: Scope) -> &'static str {
 }
 
 fn journal_args(scope: Scope, services: &[&str]) -> Vec<String> {
-    // An hour more than is judged, so that a key which began earlier is read from its start.
-    let since = format!("-{}h", LOOKBACK / 3600 + 1);
+    let since = format!("-{}h", LOOKBACK / 3600);
     let mut args: Vec<String> = [
         manager(scope),
         "--since",
@@ -119,29 +118,30 @@ fn observe(runs: &mut BTreeMap<(String, String), Invocation>, row: &Value) -> Op
             run.started = Some(at);
         }
     } else if !message.is_empty() {
-        // A row that starts inside a key reports nothing, however it goes on.
-        let inside = run.carry.is_open();
-        let part = format!("{message}\n");
-        let shown = run.carry.redact(&part, pg_worker_core::redact::redact);
-        let shown = shown.trim_end();
-        // A line inside a key that runs over several rows says nothing.
-        if !shown.is_empty() {
-            run.last_line = Some(shown.to_owned());
-            if !inside {
-                if let Some(report) = own_report(message) {
-                    run.reported = Some(report);
-                } else if cleaned(message)
-                    && run
-                        .reported
-                        .as_deref()
-                        .is_some_and(|report| report.starts_with("ALERT "))
-                {
-                    run.reported = None;
-                }
-            }
+        if run.said.len() == TAIL {
+            run.said.pop_front();
+        }
+        run.said.push_back(message.to_owned());
+        if let Some(report) = own_report(message) {
+            run.reported = Some(report);
+        } else if cleaned(message)
+            && run
+                .reported
+                .as_deref()
+                .is_some_and(|report| report.starts_with("ALERT "))
+        {
+            run.reported = None;
         }
     }
     Some(())
+}
+
+/// The last line of what a run said. The rows are redacted as one text, so that a key over
+/// several of them leaves no line behind.
+fn last_words(said: VecDeque<String>) -> Option<String> {
+    let text = pg_worker_core::redact::redact(&Vec::from(said).join("\n"));
+    let mut lines = text.lines().rev().map(str::trim_end);
+    lines.find(|line| !line.is_empty()).map(str::to_owned)
 }
 
 /// Read one manager's services: their state now and their runs of the last 30 hours.
@@ -243,7 +243,11 @@ fn scope_runs(ctx: &Context<'_>, scope: Scope, units: &[Unit], read: &mut Read) 
             continue;
         }
         let cause = match run.failed {
-            Some(failed) => Some(run.reported.or(run.last_line).unwrap_or(failed)),
+            Some(failed) => Some(
+                run.reported
+                    .or_else(|| last_words(run.said))
+                    .unwrap_or(failed),
+            ),
             None => run.reported,
         };
         read.runs.push(Run::new(unit, run.at, cause.as_deref()));

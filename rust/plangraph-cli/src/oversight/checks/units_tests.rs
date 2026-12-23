@@ -51,19 +51,18 @@ fn exit_0_with_repeating_warning_fires() {
     let mut probe = FakeProbe::default();
     let rows = (0..10)
         .map(|i| {
-            serde_json::json!({"PRIORITY": "4",
-                "MESSAGE": format!("keeper returned invalid JSON at attempt {i}")})
-            .to_string()
+            serde_json::json!({"MESSAGE": format!("keeper returned invalid JSON at attempt {i}")})
+                .to_string()
         })
         .collect::<Vec<_>>()
         .join("\n");
     probe.commands.insert(
-        "journalctl --user -u fixture.service --since -120min --output=json --output-fields=MESSAGE,PRIORITY --no-pager --all"
+        "journalctl --user -u fixture.service --since -60min -p warning --output=json --output-fields=MESSAGE --no-pager"
             .into(),
         (0, rows),
     );
     let snapshot = properties("Result=success\nExecMainStatus=0\nActiveState=inactive\n").unwrap();
-    let signals = noisy(&probe, &unit, &snapshot, 10, 0).unwrap();
+    let signals = noisy(&probe, &unit, &snapshot, 10).unwrap();
     assert_eq!(signals.len(), 1);
     assert_eq!(signals[0].evidence["count"], 10);
 }

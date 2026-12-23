@@ -36,8 +36,6 @@ mod quota;
 #[cfg(test)]
 mod quota_tests;
 pub(crate) mod ready;
-#[cfg(test)]
-mod redaction_tests;
 mod repo;
 #[cfg(test)]
 mod repo_tests;

@@ -10,7 +10,7 @@ const EXITED: &str = "d9b373ed55a64feb8242e02dbe79a49c";
 const JOB_DONE: &str = "39f53479d3a045ac8e11786248231fbf";
 const SERVICE: &str = "pg-disk-hygiene.service";
 const TIMER: &str = "pg-disk-hygiene.timer";
-const QUERY: &str = "journalctl --user --since -31h --output=json --output-fields=MESSAGE,\
+const QUERY: &str = "journalctl --user --since -30h --output=json --output-fields=MESSAGE,\
 MESSAGE_ID,JOB_RESULT,USER_UNIT,UNIT,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,USER_INVOCATION_ID,\
 INVOCATION_ID,_SYSTEMD_INVOCATION_ID,SYSLOG_IDENTIFIER --no-pager -q --all -u \
 pg-disk-hygiene.service";
@@ -203,31 +203,38 @@ fn a_start_counts_only_where_it_is_a_result() {
     }
 }
 
-/// A shadow tick's refusal is its failure; a freeing receipt answers its own alert; a row that
-/// starts inside a key reports nothing.
+/// A shadow tick's refusal is its failure; a freeing receipt answers its own alert.
 #[test]
 fn a_report_is_read_from_what_the_run_says_at_its_end() {
     let finished = |id: &str| systemd(id, DEACTIVATED, "Finished.");
     let shadow = r#"{"decision":"refused","reason":"keeper_principal:x:none","dry_run":true,
         "refusals":["keeper_principal:x:none"]}"#
         .replace('\n', " ");
-    let secret = format!("{}=\"first", ["pass", "word"].concat());
     let journal = vec![
         said("a", &shadow),
         finished("a"),
         said("b", "ALERT root is filling"),
         said("b", r#"{"alarm":true,"freed_bytes":9,"error":null}"#),
         finished("b"),
-        said("c", &secret),
-        said("c", "ERROR invented\" and more"),
-        finished("c"),
     ];
     let read = observed("ActiveState=inactive\nType=oneshot", journal);
     let causes = causes(read);
-    assert_eq!(causes[..2], [None, None], "{causes:?}");
-    assert!(causes[2]
+    assert_eq!(causes[0], None, "{causes:?}");
+    assert!(causes[1]
         .as_deref()
         .unwrap()
         .starts_with("keeper_principal"));
-    assert!(!format!("{causes:?}").contains("invented"));
+}
+
+/// The last words of a failed run are read from all its rows: no line of a key is its cause.
+#[test]
+fn a_key_that_a_failed_run_printed_is_no_part_of_its_cause() {
+    let begin = ["-----", "BEGIN TEST PRIVATE", " KEY-----"].concat();
+    let mut journal: Vec<_> = ["cannot sign", &begin, "invented", "tail"]
+        .iter()
+        .map(|message| said("a", message))
+        .collect();
+    journal.push(systemd("a", EXITED, "Failed with result 'exit-code'."));
+    let causes = causes(observed("ActiveState=inactive\nType=oneshot", journal));
+    assert_eq!(causes, [Some("unspecified failure".into())]);
 }

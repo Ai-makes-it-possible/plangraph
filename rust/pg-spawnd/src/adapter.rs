@@ -167,17 +167,17 @@ pub(crate) fn run_command_input(
             }
         }
         let status = status.ok_or_else(|| ToolError::Internal("route adapter timed out".into()))?;
-        // Redacted whole, so that no line of a secret over several lines is cut loose.
-        let text = pg_worker_core::redact::redact(&String::from_utf8_lossy(&stderr));
-        let line = text
-            .lines()
-            // The CLI prints its refusal last; host banners and warnings come first.
-            .rev()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or("")
-            .chars()
-            .take(300)
-            .collect();
+        let line = pg_worker_core::redact::redact(
+            String::from_utf8_lossy(&stderr)
+                .lines()
+                // The CLI prints its refusal last; host banners and warnings come first.
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or(""),
+        )
+        .chars()
+        .take(300)
+        .collect();
         Ok((status.code().unwrap_or(-1), stdout, line))
     }
 }
@@ -322,56 +322,5 @@ mod tests {
         };
         assert_eq!((code, line.as_str()), (2, "refused: accepted names: codex"));
         std::fs::remove_dir_all(dir).unwrap();
-    }
-    /// A key without its END line must not leave its last body line as the refusal.
-    #[test]
-    fn a_key_on_stderr_is_gone_before_the_last_line_is_cut() {
-        let _env = ADAPTER_ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let temp = tempfile::tempdir().unwrap();
-        let script = temp.path().join("adapter");
-        let mark = ["-----", "BEGIN TEST PRIVATE", " KEY-----"].concat();
-        let body: String = (0..9)
-            .map(|line| format!("echo 'invented{line}body' >&2\n"))
-            .collect();
-        pg_worker_core::executable_test_support::write_executable(
-            &script,
-            format!("#!/bin/sh\necho 'banner' >&2\necho '{mark}' >&2\n{body}exit 2\n"),
-        );
-        std::env::set_var("PG_SPAWND_ADAPTER", &script);
-        let result = Adapter(temp.path()).run(&[], Duration::from_secs(5));
-        std::env::remove_var("PG_SPAWND_ADAPTER");
-        let Ok((code, _, line)) = result else {
-            panic!("adapter failed")
-        };
-        assert_eq!((code, line.as_str()), (2, "[REDACTED]"));
-    }
-    /// Redaction takes the key block and leaves the lane refusal that placement reads.
-    #[test]
-    fn a_lane_refusal_after_a_whole_key_block_keeps_its_reason() {
-        let _env = ADAPTER_ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let temp = tempfile::tempdir().unwrap();
-        let script = temp.path().join("adapter");
-        let mark = |edge: &str| ["-----", edge, " TEST PRIVATE", " KEY-----"].concat();
-        let reason = "lane_collision";
-        pg_worker_core::executable_test_support::write_executable(
-            &script,
-            format!(
-                "#!/bin/sh\necho '{}' >&2\necho 'inventedbody' >&2\necho '{}' >&2\n\
-                 echo '{reason}: invented lane' >&2\nexit 2\n",
-                mark("BEGIN"),
-                mark("END"),
-            ),
-        );
-        std::env::set_var("PG_SPAWND_ADAPTER", &script);
-        let result = Adapter(temp.path()).run(&[], Duration::from_secs(5));
-        std::env::remove_var("PG_SPAWND_ADAPTER");
-        let Ok((_, _, line)) = result else {
-            panic!("adapter failed")
-        };
-        assert_eq!(
-            crate::lane_admit::refusal_reason(&line),
-            Some(reason),
-            "{line}"
-        );
     }
 }

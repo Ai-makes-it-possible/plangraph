@@ -1,1 +1,0 @@
-Error texts and logs are now redacted as a whole before a line is cut out of them, so a private key or quoted value over several lines leaves no line behind. The live run log and the journal reader keep an open key hidden until its END line.

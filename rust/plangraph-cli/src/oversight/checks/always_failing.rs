@@ -219,6 +219,15 @@ pub(super) fn evaluate_with(
     });
     runs.extend(ticks);
     let mut groups = advance(prior, &runs, &muted, ctx.now);
+    // Only a read without gaps proves that no run of the last day is left to count.
+    if gaps.is_empty() {
+        for group in groups.values_mut().filter(|group| group.ended.is_none()) {
+            let recent = |run: &Run| run.unit == group.unit && run.at > ctx.now - DAY;
+            if !runs.iter().any(recent) {
+                group.count = 0;
+            }
+        }
+    }
     let succeeded = |unit: &str| {
         let latest = runs
             .iter()

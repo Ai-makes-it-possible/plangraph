@@ -3,7 +3,6 @@ use crate::deploy_manifest::Scope;
 use crate::oversight::config::Check;
 use crate::oversight::finding::{Severity, Signal};
 use crate::oversight::probe::Probe;
-use pg_worker_core::redact_carry::Carry;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -98,7 +97,7 @@ pub(super) fn evaluate_units(
         let sampled = show(ctx.probe, unit).and_then(|snapshot| match ctx.check.id.as_str() {
             "timer.failed" => failed(ctx.check, ctx.host, unit, &snapshot, &mut counters),
             "timer.late" => late(ctx.check, ctx.host, unit, &snapshot, ctx.now),
-            "timer.noisy" => noisy(ctx.probe, unit, &snapshot, ctx.check.limit, ctx.now),
+            "timer.noisy" => noisy(ctx.probe, unit, &snapshot, ctx.check.limit),
             _ => Err("unknown unit check".into()),
         });
         match sampled {
@@ -242,7 +241,6 @@ pub(super) fn noisy(
     unit: &Unit,
     snapshot: &Properties,
     limit: i64,
-    now: i64,
 ) -> Result<Vec<Signal>, String> {
     if snapshot
         .get("ExecMainStatus")
@@ -258,37 +256,25 @@ pub(super) fn noisy(
         Scope::System => "--system",
     };
     let mut counts = BTreeMap::<String, i64>::new();
-    // A key that the journal holds as one row per line stays hidden across the rows.
-    let mut carry = Carry::default();
     probe.lines(
         "journalctl",
         &[
             scope,
             "-u",
             &unit.name,
-            // Every row from an hour earlier on: a key's first row has no warning priority.
             "--since",
-            "-120min",
+            "-60min",
+            "-p",
+            "warning",
             "--output=json",
-            "--output-fields=MESSAGE,PRIORITY",
+            "--output-fields=MESSAGE",
             "--no-pager",
-            // Without it a long message comes back as null.
-            "--all",
         ],
         &mut |row| {
             let row: Value = serde_json::from_str(row).map_err(std::io::Error::other)?;
             if let Some(message) = row["MESSAGE"].as_str() {
-                let shown = carry.redact(&format!("{message}\n"), pg_worker_core::redact::redact);
-                let normalized = normalize(&shown);
-                let at = row["__REALTIME_TIMESTAMP"].as_str();
-                let recent = at
-                    .and_then(|at| at.parse::<i64>().ok())
-                    .is_none_or(|at| at / 1_000_000 >= now - 3600);
-                let warning = row["PRIORITY"]
-                    .as_str()
-                    .and_then(|priority| priority.parse::<u8>().ok())
-                    .is_some_and(|priority| priority <= 4);
-                if recent && warning && !normalized.is_empty() {
+                let normalized = normalize(message);
+                if !normalized.is_empty() {
                     *counts.entry(normalized).or_default() += 1;
                 }
             }
@@ -322,7 +308,8 @@ fn normalize(line: &str) -> String {
         regex::Regex::new(r"(?i)\b[0-9a-f]{8,}(?:-[0-9a-f]{4,})*\b|\d+")
             .expect("fixed normalization pattern")
     });
-    IDS.replace_all(line, "")
+    let text = pg_worker_core::redact::redact(line);
+    IDS.replace_all(&text, "")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

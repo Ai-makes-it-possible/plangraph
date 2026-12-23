@@ -430,6 +430,7 @@ fn a_review_without_a_verdict_is_a_failure_of_its_leg() {
     assert_eq!(tried(&["leg-a", "leg-b"], "completed"), ["route:leg-a"]);
     assert_eq!(tried(&["leg-a"], "completed"), Vec::<String>::new());
     assert_eq!(tried(&["leg-a"], "failed"), ["route:leg-a"]);
+    assert_eq!(tried(&["leg-a"], "cancelled"), Vec::<String>::new());
 }
 
 /// A cause whose runs all left the window is not counted as if they were still there.
@@ -450,6 +451,20 @@ fn an_open_group_drops_its_count_when_its_cause_is_gone() {
     let groups = advance(open, &runs("bang", later), &Default::default(), later);
     let old = groups.values().find(|group| group.cause == "boom").unwrap();
     assert_eq!(old.count, 0);
+}
+
+/// A pause of over a day leaves no run to count, as long as every record was read.
+#[test]
+fn a_unit_that_paused_for_a_day_reports_no_runs() {
+    let home = host(&refused(NOW));
+    let first = pass(home.path(), &mut Keeper::default(), Value::Null, NOW);
+    let later = NOW + 40 * HOUR;
+    let seen = pass(home.path(), &mut Keeper::default(), first.data, later);
+    assert!(seen.blind.is_none(), "{:?}", seen.blind);
+    assert!(!seen.signals.is_empty());
+    for signal in &seen.signals {
+        assert_eq!(signal.evidence["count"], 0);
+    }
 }
 
 /// The production reader takes records older than the day, so a unit that runs rarely is proven.

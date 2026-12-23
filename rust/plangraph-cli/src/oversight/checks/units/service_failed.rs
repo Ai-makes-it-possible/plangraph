@@ -2,7 +2,6 @@
 use super::{failed_in_scope, monitored, scope_label, Context, Observation, Scope, Severity};
 use crate::oversight::finding::{Remind, Signal};
 use crate::oversight::probe::Probe;
-use pg_worker_core::redact_carry::Carry;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -126,26 +125,29 @@ fn last_error(probe: &dyn Probe, scope: Scope, unit: &str) -> Option<String> {
         "--output=json",
         "--output-fields=MESSAGE,SYSLOG_IDENTIFIER",
         "--no-pager",
-        // Without it a long message comes back as null.
-        "--all",
     ];
-    // A key that the journal holds as one row per line stays hidden across the rows.
-    let mut carry = Carry::default();
     let rows: Vec<(bool, String)> = answer("journalctl", &args)?
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter_map(|row| {
-            let message = row["MESSAGE"].as_str()?;
-            if row["SYSLOG_IDENTIFIER"] == "systemd" {
-                return Some((false, pg_worker_core::redact::redact(message)));
-            }
-            let shown = carry.redact(&format!("{message}\n"), pg_worker_core::redact::redact);
-            let shown = shown.trim_end();
-            (!shown.is_empty()).then(|| (true, shown.to_owned()))
+            let message = row["MESSAGE"].as_str()?.to_owned();
+            Some((row["SYSLOG_IDENTIFIER"] != "systemd", message))
         })
         .collect();
-    let line = rows.iter().rev().find(|(own, _)| *own).or(rows.last());
-    Some(line.map_or_else(|| "no journal line".into(), |(_, message)| message.clone()))
+    let program = rows.iter().any(|(own, _)| *own);
+    let said: Vec<_> = rows
+        .iter()
+        .filter(|(own, _)| *own == program)
+        .map(|(_, message)| message.as_str())
+        .collect();
+    // Redacted as one text, so that a key over several rows leaves no line behind.
+    let text = pg_worker_core::redact::redact(&said.join("\n"));
+    let line = text
+        .lines()
+        .rev()
+        .map(str::trim_end)
+        .find(|line| !line.is_empty());
+    Some(line.map_or_else(|| "no journal line".into(), str::to_owned))
 }
 
 #[cfg(test)]
