@@ -1,6 +1,7 @@
 //! A real Keeper Store on an in-memory SQLite database, inside the embedded interpreter.
 //! The tables come from the Keeper's own migrations; the PostgreSQL triggers are left out.
-use super::{Object, Python};
+use super::super::batch::{invoke, method};
+use super::{MethodDef, Object, Python, Raw};
 use serde_json::{json, Value};
 
 /// One Store with its files, bound the way the daemon binds it.
@@ -9,6 +10,26 @@ pub(super) struct Fixture<'py> {
     pub(super) store: Object<'py>,
     pub(super) conn: Object<'py>,
     pub(super) root: tempfile::TempDir,
+}
+
+static LOSE: MethodDef = method(c"test_lost_connection", lose);
+
+unsafe extern "C" fn lose(payload: Raw, _: Raw) -> Raw {
+    invoke(payload, std::ptr::null_mut(), |py, error, _| {
+        let class = error.attr("__class__")?;
+        unsafe { (py.0.set_exception)(class.value, error.value) };
+        Ok(None)
+    })
+}
+
+/// A database call whose session is gone: it raises the Keeper's `ConnectionLost`.
+pub(super) fn lost_call(py: &Python) -> Object<'_> {
+    let lost = py
+        .module("plangraph.keeper.errors")
+        .unwrap()
+        .method("ConnectionLost", &[&py.text("statement").unwrap()])
+        .unwrap();
+    py.scoped_callable(&LOSE, &lost).unwrap()
 }
 
 /// Turn one PostgreSQL migration into statements SQLite accepts.

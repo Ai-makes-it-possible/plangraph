@@ -1,7 +1,7 @@
 //! Apply the question rule where the Store defines and edits items, and keep `choices.refs`.
 use super::super::{batch::method, delivery::refused, MethodDef, Object, Python, Raw, Result};
 use crate::keeper_policy::question_rules::{self, parse_reference, Reference, KINDS};
-use pg_worker_core::host_command;
+use pg_worker_core::{host_command, run::record::valid_item_key};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,8 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// What the Keeper saw of references outside the graph, read before a batch takes the writer.
-pub(in super::super) type Observed = BTreeMap<Reference, bool>;
+/// What the Keeper saw of references outside the graph, read before a batch takes the writer;
+/// `None` where the time ran out before it was seen.
+pub(in super::super) type Observed = BTreeMap<Reference, Option<bool>>;
 
 /// What one request may spend on git lookups, below the 15 s a caller waits for a create.
 const LOOKUP_BUDGET: Duration = Duration::from_secs(8);
@@ -133,11 +134,13 @@ fn opens_outside<'py>(
                     // must be on origin's: an old local branch may still hold a removed one.
                     let name = branch.strip_prefix("refs/heads/").unwrap_or(&branch);
                     let origin = format!("refs/remotes/origin/{name}");
-                    let verify = ["rev-parse", "--verify", "--quiet", &origin];
-                    let at = match git(&checkout, &verify, deadline) {
-                        Some(_) => &origin,
-                        None => &branch,
+                    let list = ["for-each-ref", "--format=%(refname)", &origin];
+                    // Without an answer neither branch is known to be the right one.
+                    let Some(found) = git(&checkout, &list, deadline) else {
+                        return false;
                     };
+                    let listed = found.split(|b| *b == b'\n').any(|l| l == origin.as_bytes());
+                    let at = if listed { &origin } else { &branch };
                     git(
                         &checkout,
                         &["cat-file", "-t", &format!("{at}:{path}")],
@@ -172,6 +175,7 @@ fn gaps<'py>(
     observed: &Observed,
     deadline: Instant,
 ) -> Result<Vec<String>> {
+    let mut cut = false;
     let mut missing = question_rules::missing(
         key.split(':').next().unwrap_or_default(),
         row["description"].as_str().unwrap_or_default(),
@@ -187,7 +191,10 @@ fn gaps<'py>(
                     || !super::super::spec_prerequisites::item(py, store, &target)?.is_null())
             }
             outside => match observed.get(outside) {
-                Some(found) => Ok(*found),
+                Some(found) => {
+                    cut |= found.is_none();
+                    Ok(*found == Some(true))
+                }
                 // A batch holds the writer, so it runs no git here.
                 None if !matches!(outside, Reference::Decision(_))
                     && store.attr_or_none("_batch")?.truth()? =>
@@ -198,7 +205,7 @@ fn gaps<'py>(
             },
         },
     )?;
-    if !missing.is_empty() && Instant::now() >= deadline {
+    if !missing.is_empty() && (cut || Instant::now() >= deadline) {
         missing.push("reference lookups ran out of time; send it again".into());
     }
     Ok(missing)
@@ -224,7 +231,7 @@ pub(in super::super) fn check_create<'py>(
     let peers: BTreeSet<String> = rows.iter().filter_map(row_key).collect();
     let deadline = Instant::now() + LOOKUP_BUDGET;
     let mut refusals = Vec::new();
-    for row in rows.iter().filter(|row| covers(row)) {
+    for (index, row) in rows.iter().enumerate().filter(|(_, row)| covers(row)) {
         let Some(key) = row_key(row) else { continue };
         let project = py.text(row["project"].as_str().unwrap_or_default())?;
         if store
@@ -234,18 +241,15 @@ pub(in super::super) fn check_create<'py>(
         {
             return Ok(false);
         }
-        // The Store's own checks come first: they keep a credential out of this refusal.
-        let sent = py.json(row)?;
-        if store
-            .attr("_normalise_create")?
-            .call_preserving_error(&[&sent, principal], || Ok(()))?
-            .is_none()
-        {
-            return Ok(false);
-        }
         let missing = gaps(py, store, &key, row, &peers, observed, deadline)?;
         if !missing.is_empty() {
-            refusals.push(question_rules::refusal(&key, &missing));
+            // A malformed id may be anything the caller pasted, so it is not repeated.
+            let name = if valid_item_key(&key) {
+                key
+            } else {
+                format!("item {}", index + 1)
+            };
+            refusals.push(question_rules::refusal(&name, &missing));
         }
     }
     if refusals.is_empty() {
@@ -293,10 +297,6 @@ pub(in super::super) fn check_edit<'py>(
         observed,
         deadline,
     )?;
-    if !missing.is_empty() {
-        refused(py, "validation", &question_rules::refusal(key, &missing))?;
-        return Ok(false);
-    }
     // The lookups ran without the request lock: what was judged must still be what is stored.
     let now = super::super::spec_prerequisites::item(py, store, key)?;
     if DECIDING.iter().any(|name| now[name] != row[name]) {
@@ -304,64 +304,105 @@ pub(in super::super) fn check_edit<'py>(
         refused(py, "conflict", &reason)?;
         return Ok(false);
     }
+    if !missing.is_empty() {
+        refused(py, "validation", &question_rules::refusal(key, &missing))?;
+        return Ok(false);
+    }
     Ok(true)
 }
 
-/// Read the references a batch names outside the graph before it takes the writer.
+/// Add the references the writer will open for the question `row`.
+fn want(wanted: &mut BTreeSet<Reference>, key: &str, row: &Value) {
+    wanted.extend(question_rules::references(
+        key.split(':').next().unwrap_or_default(),
+        row["description"].as_str().unwrap_or_default(),
+        &choices_of(&row["choices"]),
+    ));
+}
+
+/// Read the references a batch names outside the graph before it takes the writer. Its rows are
+/// followed from operation to operation, so each question is read as the writer will judge it.
 pub(in super::super) fn observe<'py>(
     py: &'py Python,
     store: &Object<'py>,
     ops: &[Value],
 ) -> Result<Observed> {
     let mut wanted = BTreeSet::new();
-    // Both places: which of them counts is decided on the row as it is after the batch's edits.
-    let mut add = |key: &str, row: &Value| {
-        let project = key.split(':').next().unwrap_or_default();
-        let description = row["description"].as_str().unwrap_or_default();
-        wanted.extend(question_rules::references(
-            project,
-            description,
-            &Value::Null,
-        ));
-        let choices = choices_of(&row["choices"]);
-        wanted.extend(question_rules::references(project, "", &choices));
-    };
+    let mut rows = BTreeMap::<String, Value>::new();
+    let mut renamed = BTreeMap::<String, String>::new();
     for op in ops {
-        match op["op"].as_str() {
-            Some("create") => {
-                let item = &op["item"];
-                let rows = item
-                    .as_array()
-                    .map_or(std::slice::from_ref(item), Vec::as_slice);
-                for row in rows.iter().filter(|row| covers(row)) {
-                    add(&row_key(row).unwrap_or_default(), row);
+        let kind = op["op"].as_str().unwrap_or_default();
+        if kind == "create" {
+            let item = &op["item"];
+            let created = item
+                .as_array()
+                .map_or(std::slice::from_ref(item), Vec::as_slice);
+            for row in created {
+                let Some(key) = row_key(row) else { continue };
+                if covers(row) {
+                    want(&mut wanted, &key, row);
                 }
+                rows.insert(key, row.clone());
             }
-            Some("edit") => {
-                let fields = &op["fields"];
-                let Some(key) = op["key"].as_str() else {
+            continue;
+        }
+        let fields = &op["fields"];
+        let decides = kind == "edit" && DECIDING.iter().any(|name| fields.get(name).is_some());
+        if !decides && !matches!(kind, "set_kind" | "rehome") {
+            continue;
+        }
+        let Some(key) = op["key"].as_str() else {
+            continue;
+        };
+        let mut key = super::super::spec_prerequisites::resolve(py, store, key)?;
+        if let Some(to) = renamed.get(&key) {
+            key.clone_from(to);
+        }
+        let mut row = match rows.get(&key) {
+            Some(row) => row.clone(),
+            None => super::super::spec_prerequisites::item(py, store, &key)?,
+        };
+        if row.is_null() {
+            continue; // The writer refuses an unknown key.
+        }
+        match kind {
+            "set_kind" => row["kind"] = op["kind"].clone(),
+            "rehome" => {
+                let (Some(project), Some((_, id))) =
+                    (op["new_project"].as_str(), key.split_once(':'))
+                else {
                     continue;
                 };
-                if !DECIDING.iter().any(|name| fields.get(name).is_some()) {
-                    continue;
+                let new = format!("{project}:{id}");
+                for to in renamed.values_mut().filter(|to| **to == key) {
+                    to.clone_from(&new);
                 }
-                let key = super::super::spec_prerequisites::resolve(py, store, key)?;
-                let row = super::super::spec_prerequisites::item(py, store, &key)?;
-                // Without a row an earlier create of this batch may hold the question.
-                if row.is_null() || covers(&row) {
-                    add(&key, &row);
-                    add(&key, fields);
+                renamed.insert(key.clone(), new.clone());
+                key = new;
+            }
+            _ => {
+                for name in DECIDING {
+                    if let Some(value) = fields.get(name) {
+                        row[name] = value.clone();
+                    }
+                }
+                if covers(&row) {
+                    want(&mut wanted, &key, &row);
                 }
             }
-            _ => {}
         }
+        rows.insert(key, row);
     }
     let deadline = Instant::now() + LOOKUP_BUDGET;
     let mut observed = Observed::new();
     for reference in wanted {
         if !matches!(reference, Reference::Item(_)) {
             let found = opens_outside(py, store, &reference, deadline)?;
-            observed.insert(reference, found);
+            // A git lookup the time cut short says nothing about its reference.
+            let cut = !found
+                && !matches!(reference, Reference::Decision(_))
+                && Instant::now() >= deadline;
+            observed.insert(reference, (!cut).then_some(found));
         }
     }
     Ok(observed)

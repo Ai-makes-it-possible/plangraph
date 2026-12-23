@@ -1,5 +1,7 @@
 //! A claim is outdated when a later decision changes the item, not when it orders it.
-use super::fixture::Fixture;
+use super::super::batch::{invoke, method};
+use super::fixture::{lost_call, Fixture};
+use super::{MethodDef, Raw};
 use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -202,4 +204,37 @@ fn keeper_alerts_count_the_claims_that_were_forced() {
     );
     let elsewhere = fixture.call("alerts", "router", &[json!("else")]).unwrap();
     assert_eq!(elsewhere["force_stale_claims"], 0);
+}
+
+static SWAP: MethodDef = method(c"test_lose_after_the_alert_rows", swap);
+
+/// Stand in for the last read of the Store's alerts; the session is gone right after it.
+unsafe extern "C" fn swap(payload: Raw, _: Raw) -> Raw {
+    invoke(payload, std::ptr::null_mut(), |py, plan, _| {
+        plan.tuple_at(0)?.set("conn", &plan.tuple_at(1)?)?;
+        py.json(&json!([[], [], {}])).map(Some)
+    })
+}
+
+#[test]
+fn alerts_that_lose_the_connection_keep_its_class() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "alerts_that_lose_the_connection_keep_its_class",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    let conn = py
+        .module("types")
+        .unwrap()
+        .attr("SimpleNamespace")
+        .unwrap()
+        .call(&[], &[("execute", &lost_call(&py))])
+        .unwrap();
+    let plan = py.arguments(&[&fixture.store, &conn]).unwrap();
+    let rows = py.scoped_callable(&SWAP, &plan).unwrap();
+    fixture.store.set("_alert_rows", &rows).unwrap();
+    let failed = fixture.call("alerts", "router", &[]).unwrap_err();
+    assert_eq!(failed, "ConnectionLost: statement");
 }

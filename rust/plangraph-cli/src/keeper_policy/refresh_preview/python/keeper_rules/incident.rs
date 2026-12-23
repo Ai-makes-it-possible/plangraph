@@ -7,6 +7,7 @@ use super::super::spec_prerequisites::{
     callback, item, kw_method, observed_spec, preflighted, resolve, verify_definitions,
 };
 use super::{MethodDef, Object, Python, Raw, Result};
+use crate::spec::prerequisite_git::Policy;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -206,22 +207,28 @@ unsafe extern "C" fn write(request: Raw, args: Raw) -> Raw {
         let abort = builtins.attr("RuntimeError")?;
         let fallback = py.arguments(&[&abort, &abort.call(&[], &[])?, &none])?;
         let source = py.decode(&source)?;
+        let close = exit.attr("__exit__")?;
         let outcome = match record(py, &store, &principal, &source, payload, &now) {
             // The transaction ends with the Store's own exception, as for a refusal.
             Err(_) if py.pending() => Ok(None),
             outcome => outcome,
         };
         // Inside a batch the Store's own write blocks join this transaction.
-        store.set("_batch", &none)?;
-        let exit = exit.attr("__exit__")?;
+        let reset = || store.set("_batch", &none);
         match outcome {
             Ok(Some(reply)) => {
-                keeper!(exit.call_preserving_error(&[&none, &none, &none], || Ok(())));
+                reset()?;
+                keeper!(close.call_preserving_error(&[&none, &none, &none], || Ok(())));
                 Ok(Some(reply))
             }
-            Ok(None) => py.unwind_error(&exit, &fallback),
+            Ok(None) => {
+                // A lookup made while a refusal waits may drop it, so it is set aside.
+                py.preserve_error(reset)?;
+                py.unwind_error(&close, &fallback)
+            }
             Err(error) => {
-                py.rollback(&exit, &fallback);
+                reset()?;
+                py.rollback(&close, &fallback);
                 Err(error)
             }
         }
@@ -272,36 +279,27 @@ fn record<'py>(
             key
         }
         Child::New(child) => {
-            if !observed_spec(&child) {
+            let Some(packet) = observed_spec(&child) else {
                 let reason =
                     format!("{source} changed while the incident was filed; send it again");
                 refused(py, "conflict", &reason)?;
                 return Ok(None);
+            };
+            let mut definition = child_row(py, store, principal, &child, &row, &graph, &payload)?;
+            // Readiness sets aside the prerequisites of a packet the item does not link to.
+            match packet {
+                Policy::Absent => {} // No packet of its own: the link of the source stays.
+                Policy::Unavailable => definition["design_ref"] = Value::Null,
+                _ => {
+                    let id = child.split_once(':').map_or("", |parts| parts.1);
+                    definition["design_ref"] = json!(format!("docs/specs/{id}.md"));
+                }
             }
-            let (definition, closed) =
-                child_row(py, store, principal, &child, &row, &graph, &payload)?;
             let rows = py.json(&json!([definition]))?;
             let legacy = py.module("builtins")?.attr("False")?;
             keeper!(store
                 .attr("_create")?
                 .call_preserving_error(&[principal, &rows, now, &legacy], || Ok(())));
-            if let Some(gate) = closed {
-                // The Store attaches to open gates only; this one is done.
-                let attach = py.json(&json!([[{"key": child}, gate]]))?;
-                keeper!(store
-                    .attr("_check_definition_dependency_caps")?
-                    .call_preserving_error(&[&py.json(&json!([]))?, &attach], || Ok(())));
-                let gate = py.text(gate["key"].as_str().unwrap_or_default())?;
-                touch(&gate)?;
-                let insert = py.text("INSERT INTO edges(src,dst,rel) VALUES(?,?, 'depends_on')")?;
-                let edge = py.arguments(&[&gate, &py.text(&child)?])?;
-                store.attr("conn")?.raising("execute", &[&insert, &edge])?;
-                let kind = py.text("item_defined")?;
-                let fields = py.json(&json!({"fields": ["depends_on"]}))?;
-                keeper!(store
-                    .attr("_append")?
-                    .call_preserving_error(&[principal, &gate, &kind, &fields, now], || Ok(()),));
-            }
             keeper!(verify_definitions(py, store));
             child
         }
@@ -327,16 +325,15 @@ fn record<'py>(
 }
 
 /// The create row of a new regression item: the spec and the place in the plan of the source.
-/// The second value is the closed gate to attach it to, when no open one is left.
-fn child_row<'py, 'graph>(
+fn child_row<'py>(
     py: &'py Python,
     store: &Object<'py>,
     principal: &Object<'py>,
     child: &str,
     source: &Value,
-    graph: &'graph [Value],
+    graph: &[Value],
     payload: &Value,
-) -> Result<(Value, Option<&'graph Value>)> {
+) -> Result<Value> {
     let key = source["key"].as_str().unwrap_or_default();
     let project = source["project"].as_str().unwrap_or_default();
     let title = format!("Regression: {}", source["title"].as_str().unwrap_or(key));
@@ -370,27 +367,23 @@ fn child_row<'py, 'graph>(
         row["slice_parent"] = json!(parent);
     }
     let any_project = py.decode(&principal.attr("role")?)? == "router";
-    if let Some(gate) = parent_gate(graph, key, project, any_project, |row| !over(row)) {
+    // A finished gate takes no new edge, so without an open one the Store refuses the item.
+    if let Some(gate) = parent_gate(graph, key, project, any_project) {
         row["under"] = gate["key"].clone();
-        return Ok((row, None));
     }
-    let closed = parent_gate(graph, key, project, any_project, |row| {
-        row["state"] != "cancelled"
-    });
-    Ok((row, closed))
+    Ok(row)
 }
 
-/// The nearest usable gate or goal that waits for `source`, else the first usable goal of its
+/// The nearest open gate or goal that waits for `source`, else the first open goal of its
 /// project: an item must lead to a goal.
 fn parent_gate<'graph>(
     graph: &'graph [Value],
     source: &str,
     project: &str,
     any_project: bool,
-    usable: impl Fn(&Value) -> bool,
 ) -> Option<&'graph Value> {
     let fits = |row: &&Value| {
-        usable(row)
+        !over(row)
             && matches!(row["kind"].as_str(), Some("gate" | "goal"))
             && (any_project || row["project"] == project)
     };
@@ -446,17 +439,21 @@ fn slice_parent<'py>(
     )?;
     let rows = store
         .attr("conn")?
-        .raising("execute", &[&select, &py.json(&json!([source]))?])?
-        .raising("fetchone", &[])?;
-    if !rows.truth()? {
-        return Ok(None);
-    }
-    let payload = py.decode(&rows.method("__getitem__", &[&py.text("payload")?])?)?;
-    let created: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
-    let Some(parent) = created["slice_parent"].as_str() else {
-        return Ok(None);
+        .raising("execute", &[&select, &py.json(&json!([source]))?])?;
+    let column = py.text("payload")?;
+    // A rehome writes a creation event of its own, which records no parent.
+    let parent = loop {
+        let row = rows.raising("fetchone", &[])?;
+        if !row.truth()? {
+            return Ok(None);
+        }
+        let payload = py.decode(&row.method("__getitem__", &[&column])?)?;
+        let created: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+        if let Some(parent) = created["slice_parent"].as_str() {
+            break parent.to_owned();
+        }
     };
-    let parent = resolve(py, store, parent)?;
+    let parent = resolve(py, store, &parent)?;
     let refusal = py.module("plangraph.keeper.errors")?.attr("Refused")?;
     if store
         .attr("_check_slice_parent")?

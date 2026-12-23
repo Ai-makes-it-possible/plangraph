@@ -8,8 +8,8 @@ use std::{ops::Range, sync::LazyLock};
 /// A key list ends at `;`, at a full stop or with the cell. Anything else after the last key
 /// may change what the clause says, so such a clause acknowledges nothing. The space after a
 /// full stop is left for the next clause.
-const RELATION: &str = r"(?:^|\s)(?:Defines|Orders)-Item:[ \t]*(?P<keys>@K(?:[ \t]*,[ \t]*@K)*)[ \t]*(?:;|(?P<stop>\.)|$)";
-const GO_KEYS: &str = r"(?:^|\s)GO-KEYS[ \t]*\[[ \t]*(?P<keys>@K(?:[ \t]*,[ \t]*@K)*)[ \t]*\]";
+const RELATION: &str = r"(?:^|[\s;])(?:Defines|Orders)-Item:[ \t]*(?P<keys>@K(?:[ \t]*,[ \t]*@K)*)[ \t]*(?:;|(?P<stop>\.)|$)";
+const GO_KEYS: &str = r"(?:^|[^\w-])GO-KEYS\s+\[(?P<keys>[^\]]*)\]";
 const KEY_PATTERN: &str = r"[a-z0-9][a-z0-9._-]*:[A-Za-z0-9](?:[\w.-]*[\w-])?";
 
 static CLAUSES: LazyLock<[Regex; 2]> = LazyLock::new(|| {
@@ -38,9 +38,8 @@ fn quoted(before: &str) -> bool {
             continue;
         }
         match c {
-            '"' if marks.last() == Some(&'"') => _ = marks.pop(),
-            '“' if marks.last() == Some(&'“') => _ = marks.pop(),
-            '”' | '»' => _ = marks.pop(),
+            // A closing mark ends only the quotation that waits for it.
+            '"' | '“' | '”' | '»' if marks.last() == Some(&c) => _ = marks.pop(),
             '"' => marks.push('"'),
             '“' => marks.push('”'),
             '„' => marks.push('“'),
@@ -53,7 +52,8 @@ fn quoted(before: &str) -> bool {
 
 /// The part of the cell whose `GO-KEYS` block names `key` in an affirmative GO ruling.
 fn go_scope(cell: &str, key: &str) -> Option<Range<usize>> {
-    if cell.contains("NO GO") {
+    let words: Vec<&str> = cell.split_whitespace().collect();
+    if words.join(" ").contains("NO GO") {
         return None;
     }
     let trimmed = cell.trim_start();
@@ -69,11 +69,14 @@ fn named(cell: &str, key: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let go = go_scope(cell, key);
     for (index, clause) in CLAUSES.iter().enumerate() {
-        for found in clause.captures_iter(cell) {
+        let mut from = 0;
+        // The `;` that ends one clause may start the next, so the search resumes after the keys.
+        while let Some(found) = clause.captures_at(cell, from) {
             let Some(keys) = found.name("keys") else {
-                continue;
+                break;
             };
-            if quoted(&cell[..found.get(0).map_or(0, |whole| whole.start())]) {
+            from = keys.end();
+            if quoted(&cell[..keys.start()]) {
                 continue;
             }
             if index == 1 && !go.as_ref().is_some_and(|go| go.contains(&keys.start())) {
@@ -90,9 +93,9 @@ fn named(cell: &str, key: &str) -> Vec<Range<usize>> {
             }
             let mut at = keys.start();
             for part in keys.as_str().split(',') {
-                let name = part.trim_matches([' ', '\t']);
+                let name = part.trim();
                 if name == key {
-                    let start = at + part.len() - part.trim_start_matches([' ', '\t']).len();
+                    let start = at + part.len() - part.trim_start().len();
                     spans.push(start..start + name.len());
                 }
                 at += part.len() + 1;
@@ -141,6 +144,10 @@ mod tests {
             "RULINGS (1) paint later (2) GO #3 GO-KEYS [demo:LAMPS]",
             "Orders-Item: demo:OTHER. Orders-Item: demo:LAMPS.",
             "as `the form` says, Orders-Item: demo:LAMPS",
+            "GO #3 merged;GO-KEYS [demo:LAMPS]",
+            "(18:30Z,  date  -u) GO #3 GO-KEYS\n[demo:LAMPS]",
+            "Orders-Item: demo:OTHER;Orders-Item: demo:LAMPS",
+            "a \" » \" mark, Orders-Item: demo:LAMPS",
         ] {
             assert_eq!(left(cell), 0, "{cell}");
         }
@@ -171,6 +178,10 @@ mod tests {
             "a span ``with ` inside, Orders-Item: demo:LAMPS",
             "the form „Defines-Item: demo:LAMPS“ is new",
             "Orders-Item: demo:OTHER.Orders-Item: demo:LAMPS",
+            "The example says \"the » marker means Orders-Item: demo:LAMPS; leave it alone\".",
+            "the form “a » then Orders-Item: demo:LAMPS; here”",
+            "GO #3 \"GO-KEYS [demo:LAMPS] \" is the form",
+            "GO #3 GO-KEYS [demo:LAMPS] but NO  GO yet",
         ] {
             assert_eq!(without_relations(cell, KEY), None, "{cell}");
         }

@@ -80,9 +80,9 @@ pub(super) fn preflighted<'py, T>(
     transaction::scoped(prepare(py, store, keys)?, work)
 }
 
-/// Whether the running preflight observed the spec of `key`.
-pub(super) fn observed_spec(key: &str) -> bool {
-    scope().is_some_and(|scope| scope.borrow().prepared.policies.contains_key(key))
+/// What the running preflight saw of the spec packet of `key`, if it looked.
+pub(super) fn observed_spec(key: &str) -> Option<Policy> {
+    scope().and_then(|scope| scope.borrow().prepared.policies.get(key).cloned())
 }
 
 /// Check the spec prerequisites of what the running write defined, before it commits.

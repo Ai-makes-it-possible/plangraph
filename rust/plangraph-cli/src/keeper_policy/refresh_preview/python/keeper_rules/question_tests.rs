@@ -2,7 +2,9 @@
 use super::super::batch::{invoke, method};
 use super::fixture::Fixture;
 use super::{MethodDef, Object, Raw};
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+use crate::keeper_policy::refresh_preview::daemon::test_support::{
+    interpreter_for, interpreter_with,
+};
 use serde_json::{json, Value};
 
 /// A complete question in the shape the batches use.
@@ -53,18 +55,33 @@ fn every_way_in_refuses_a_question_without_its_parts() {
             assert!(message.contains(part), "{part} not in {message}");
         }
     }
+    // The Store's own checks would pass this row, so only the question rule can refuse it.
+    let mut explained = bare.clone();
+    explained[0]["description"] = json!("Why: ask.\nHow: pick.");
     let yes = py.module("builtins").unwrap().attr("True").unwrap();
     let checked = fixture
         .store
         .attr("create_items")
         .unwrap()
         .call_with_keywords_preserving(
-            &[&fixture.principal("router"), &py.json(&bare).unwrap()],
+            &[&fixture.principal("router"), &py.json(&explained).unwrap()],
             &[("check", &yes)],
         )
         .unwrap();
     assert!(checked.is_none());
-    assert!(py.exception_summary().unwrap().starts_with("validation"));
+    let preview = py.exception_summary().unwrap();
+    assert!(preview.starts_with("validation"), "{preview}");
+    assert!(preview.contains("options:"), "{preview}");
+    // One unknown value does not hide the other missing parts, and a malformed id is not said.
+    let unknown = json!([{"project":"demo","id":"zz marker","kind":"question","under":"GOAL",
+        "title":"Colour?","choices":{"default":"maybe"}}]);
+    let message = fixture
+        .call("create_items", "router", &[unknown])
+        .unwrap_err();
+    for part in ["item 1:", "default:", "reference:", "live:", "Example:"] {
+        assert!(message.contains(part), "{part} not in {message}");
+    }
+    assert!(!message.contains("zz marker"), "{message}");
     // A refusal names the option by its place: the id is the caller's own text.
     let mut silent = complete("SILENT");
     silent["choices"]["options"][1] = json!({"id":"zz-marker","label":"Green"});
@@ -361,7 +378,11 @@ fn an_edit_is_refused_when_the_question_changed_during_the_lookup() {
     };
     let fixture = Fixture::bound(&py);
     fixture
-        .call("create_items", "router", &[json!([complete("Q")])])
+        .call(
+            "create_items",
+            "router",
+            &[json!([referring("Q", "decision:D-1")])],
+        )
         .unwrap();
     let ctx = fixture.store.attr("ctx").unwrap();
     ctx.set("decisions", &rename_on_lookup(&fixture)).unwrap();
@@ -369,7 +390,12 @@ fn an_edit_is_refused_when_the_question_changed_during_the_lookup() {
     let priority = json!([{"op":"edit","key":"demo:Q","fields":{"priority":3}}]);
     fixture.call("apply_ops", "router", &[priority]).unwrap();
     assert_ne!(fixture.show("demo:Q")["title"], "Other?");
-    let fields = json!({"description": referring("Q", "decision:D-1")["description"]});
+    // The edit also drops the `Live:` line: the other writer is reported before that.
+    let incomplete = referring("Q", "D-1")["description"]
+        .as_str()
+        .unwrap()
+        .replace("\nLive: no", "");
+    let fields = json!({ "description": incomplete });
     let message = fixture
         .call("edit_definition", "router", &[json!("demo:Q"), fields])
         .unwrap_err();
@@ -392,6 +418,79 @@ fn a_batch_edits_a_question_it_has_just_created() {
         {"op":"edit","key":"demo:Q","fields":fields}]);
     fixture.call("apply_ops", "router", &[batch]).unwrap();
     assert_eq!(fixture.show("demo:Q")["description"], fields["description"]);
+}
+
+#[test]
+fn a_batch_reads_the_references_of_the_rows_as_it_leaves_them() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "a_batch_reads_the_references_of_the_rows_as_it_leaves_them",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    let repo = repository(&fixture);
+    configure_git(&fixture, &repo);
+    let lane = json!({"project":"demo","id":"L","under":"GOAL","title":"Paint",
+        "done_criteria":"Painted.","description":"Why: dark.\nHow: paint."});
+    fixture
+        .call("create_items", "router", &[json!([lane, complete("Q")])])
+        .unwrap();
+    let asked = referring("L", "doc:docs/lamps.md");
+    let turned = json!([{"op":"set_kind","key":"demo:L","kind":"question"},
+        {"op":"edit","key":"demo:L",
+         "fields":{"description":asked["description"],"choices":asked["choices"]}}]);
+    fixture.call("apply_ops", "router", &[turned]).unwrap();
+    assert_eq!(fixture.show("demo:L")["description"], asked["description"]);
+    // An unqualified pull request is the one of the project the question has moved to.
+    let fields = json!({"description": referring("Q", "#7")["description"]});
+    let moved = json!([{"op":"rehome","key":"demo:Q","new_project":"else"},
+        {"op":"edit","key":"demo:Q","fields":fields}]);
+    fixture.call("apply_ops", "router", &[moved]).unwrap();
+    assert_eq!(fixture.show("else:Q")["description"], fields["description"]);
+}
+
+/// A `git` that cannot list or verify a ref, and waits on the remote longer than any request.
+fn failing_git(child: &mut std::process::Command) -> tempfile::TempDir {
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let script = format!(
+        "#!/bin/sh\ncase \"$3\" in\nfor-each-ref|rev-parse) exit 1;;\nls-remote) exec sleep 30;;\nesac\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    let git = bin.path().join("git");
+    pg_worker_core::executable_test_support::write_executable(&git, script);
+    let dirs = std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&path));
+    child.env("PATH", std::env::join_paths(dirs).unwrap());
+    bin
+}
+
+#[test]
+fn a_git_that_fails_or_hangs_opens_nothing_and_says_so() {
+    let Some(py) = interpreter_with(
+        module_path!(),
+        "a_git_that_fails_or_hangs_opens_nothing_and_says_so",
+        failing_git,
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    let repo = repository(&fixture);
+    configure_git(&fixture, &repo);
+    // The local branch holds the file, but whether origin's does is not known.
+    let item = referring("Q", "doc:docs/lamps.md");
+    let message = fixture
+        .call("create_items", "router", &[json!([item])])
+        .unwrap_err();
+    assert!(message.contains("reference:"), "{message}");
+    // A batch reads before it writes; the writer still learns that the time ran out.
+    let batch = json!([{"op":"create","item":referring("P", "pr:7")}]);
+    let message = fixture.call("apply_ops", "router", &[batch]).unwrap_err();
+    assert!(message.contains("ran out of time"), "{message}");
 }
 
 /// Point the Store at `repo` for every project.
