@@ -275,26 +275,108 @@ fn a_scheduled_report_names_the_lanes_of_closed_keys() {
     assert_eq!(lanes[1]["class"], "merged", "{report}");
 }
 
-/// A lane the list leaves out must still be proven; a verified closed pull request is not.
+/// A lane the list leaves out must still be proven. A verified closed pull request takes out the
+/// head it was verified for, not another copy of the branch.
 #[test]
 fn only_a_verified_closed_pull_request_takes_a_lane_out_of_the_proof() {
-    let lane = |name: &str| Lane {
+    let lane = |name: &str, branch: &str, tip: &str| Lane {
         name: name.to_owned(),
-        branch: name.to_owned(),
-        tip: String::new(),
+        branch: branch.to_owned(),
+        tip: tip.to_owned(),
     };
     let none = BTreeSet::new();
-    let omitted = judge(&[], &[lane("a")], &[Class::Unknown], &none, 5);
+    let omitted = judge(&[], &[lane("a", "a", "1")], &[Class::Unknown], &none, 5);
     assert_eq!(omitted.0, None);
     // A list cut at its limit keeps the exclusions it had already verified.
-    let closed = BTreeSet::from(["closed".to_owned()]);
+    let closed = BTreeSet::from([("closed".to_owned(), "1".to_owned())]);
     let (kept, report) = judge(
         &["open".to_owned()],
-        &[lane("closed"), lane("open")],
+        &[lane("closed", "closed", "1"), lane("open", "open", "2")],
         &[Class::Unmerged, Class::Unmerged],
         &closed,
         1,
     );
     assert_eq!(kept, Some(vec!["open".to_owned()]));
     assert_eq!(report[0]["class"], "closed_pr");
+    // The remote copy moved on past the closed head, and the cut list does not name it.
+    let (kept, report) = judge(
+        &[],
+        &[
+            lane("closed", "closed", "1"),
+            lane("origin/closed", "closed", "3"),
+        ],
+        &[Class::Unmerged, Class::Unmerged],
+        &closed,
+        5,
+    );
+    assert_eq!(kept, Some(vec!["origin/closed".to_owned()]));
+    assert_eq!(report[1]["class"], "unmerged");
+}
+
+/// A close that cannot list the current heads is unknown, never the answer of an older listing.
+#[test]
+fn a_close_without_a_fresh_listing_is_unknown() {
+    let Some(py) = interpreter("a_close_without_a_fresh_listing_is_unknown") else {
+        return;
+    };
+    let repo = leftover_lanes();
+    py.bind_lane_classification().unwrap();
+    let git = adapter(&py, &repo);
+    assert_eq!(open_lanes(&py, &git, false), json!([]));
+    let sources = py.module("plangraph.keeper.context_sources").unwrap();
+    let path = py.text(repo.path().to_str().unwrap()).unwrap();
+    let no = py.module("builtins").unwrap().attr("False").unwrap();
+    let older = sources.method("_refs", &[&git, &path, &no]).unwrap();
+    add_unmerged_lane(&repo);
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    let answers = py.module("builtins").unwrap().method("list", &[]).unwrap();
+    for answer in [&none, &older, &older] {
+        answers.method("append", &[answer]).unwrap();
+    }
+    let listing = py
+        .module("unittest.mock")
+        .unwrap()
+        .attr("Mock")
+        .unwrap()
+        .call(&[], &[("side_effect", &answers)])
+        .unwrap();
+    sources.set("_refs", &listing).unwrap();
+    assert_eq!(open_lanes(&py, &git, true), Value::Null);
+}
+
+/// `show` asks for current heads by position; a branch that moved is read, not called unknown.
+/// A ref outside the shared grammar is skipped, as the observation itself skips it.
+#[test]
+fn a_fresh_read_follows_the_moved_heads_and_skips_refs_it_cannot_name() {
+    let Some(py) =
+        interpreter("a_fresh_read_follows_the_moved_heads_and_skips_refs_it_cannot_name")
+    else {
+        return;
+    };
+    let repo = leftover_lanes();
+    py.bind_lane_classification().unwrap();
+    let git = adapter(&py, &repo);
+    assert_eq!(open_lanes(&py, &git, false), json!([]));
+    add_unmerged_lane(&repo);
+    repo.git(&["branch", "-m", "lane/item-wip", "lane/item+try"]);
+    let fresh = || {
+        let yes = py.module("builtins").unwrap().attr("True").unwrap();
+        py.module("plangraph.keeper.context_sources")
+            .unwrap()
+            .method(
+                "open_lanes",
+                &[
+                    &git,
+                    &py.text("demo").unwrap(),
+                    &py.text("demo:ITEM").unwrap(),
+                    &yes,
+                ],
+            )
+            .unwrap()
+            .decode_json::<Value>()
+            .unwrap()
+    };
+    assert_eq!(fresh(), json!([]));
+    repo.git(&["branch", "lane/item-next", "lane/item+try"]);
+    assert_eq!(fresh(), json!(["lane/item-next"]));
 }

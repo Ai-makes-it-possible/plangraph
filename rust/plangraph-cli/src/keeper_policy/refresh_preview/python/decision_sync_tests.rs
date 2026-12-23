@@ -142,17 +142,21 @@ impl<'py> Store<'py> {
                 .unwrap()
         };
         let namespace = py.module("types").unwrap().attr("SimpleNamespace").unwrap();
-        let git = py
-            .module("plangraph.keeper.evidence_git")
+        let log = decisions.clone_path().join(LOG);
+        let adapter = py
+            .module("plangraph.keeper.evidence_decisions")
             .unwrap()
-            .method(
-                "GitAdapter",
-                &[&py
-                    .json(&json!({"decisions": decisions.clone_path()}))
-                    .unwrap()],
+            .attr("DecisionsAdapter")
+            .unwrap()
+            .call(
+                &[&py.text(log.to_str().unwrap()).unwrap()],
+                &[(
+                    "from_origin",
+                    &py.module("builtins").unwrap().attr("True").unwrap(),
+                )],
             )
             .unwrap();
-        let context = namespace.call(&[], &[("git", &git)]).unwrap();
+        let context = namespace.call(&[], &[("decisions", &adapter)]).unwrap();
         let apply = mock("side_effect", replies);
         let store = namespace
             .call(
@@ -174,6 +178,11 @@ impl<'py> Store<'py> {
 
     /// Send the batch the way `apply_batch` posts it for md-sync.
     fn send(&self, py: &'py Python, ops: &[Value], role: &str) -> Value {
+        let body = json!({"ops": ops, "batch": "md-sync", "batch_ref": "answers@0"});
+        self.post(py, &body, role)
+    }
+
+    fn post(&self, py: &'py Python, body: &Value, role: &str) -> Value {
         let principal = py
             .module("types")
             .unwrap()
@@ -181,9 +190,7 @@ impl<'py> Store<'py> {
             .unwrap()
             .call(&[], &[("role", &py.text(role).unwrap())])
             .unwrap();
-        let body = py
-            .json(&json!({"ops": ops, "batch": "md-sync", "batch_ref": "answers@0"}))
-            .unwrap();
+        let body = py.json(body).unwrap();
         // The route reads `ops` through `need`; reading the body key is what the server's does.
         let need = py.module("operator").unwrap().attr("getitem").unwrap();
         py.module("plangraph.keeper.api_routes")
@@ -278,6 +285,16 @@ fn a_named_reason_closes_the_item_in_the_same_pass() {
     assert_eq!(held.decode_json::<Value>().unwrap(), Value::Null);
     assert_eq!(reply["applied"], 1, "the caller sent one op: {reply}");
     assert_eq!(reply["results"].as_array().unwrap().len(), 1);
+
+    // A preview rolls back, so it must not report a close.
+    let replies = py.json(&json!([applied(4), applied(4)])).unwrap();
+    let store = Store::new(&py, &decisions, &item, &replies);
+    let body = json!({"ops": ops, "batch": "md-sync", "batch_ref": "answers@0", "dry_run": true});
+    let reply = store.post(&py, &body, "router");
+    assert_eq!(
+        reply["warnings"],
+        json!(["demo:A would close on D-7: no deploy needed: a host setting (D-7)"])
+    );
 }
 
 /// md-sync closes an item that already names a reason itself; that batch passes through unchanged.

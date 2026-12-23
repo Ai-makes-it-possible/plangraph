@@ -11,8 +11,8 @@ use std::{
 const CURL: &str = r#"#!/bin/sh
 case "$*" in
   *'"refresh":"'*)
-    verb=status
-    case "$*" in *'"refresh":"start"'*) verb=start ;; *'"refresh":"resume"'*) verb=resume ;; esac
+    verb=unexpected
+    case "$*" in *'"refresh":"status"'*) verb=status ;; *'"refresh":"start"'*) verb=start ;; *'"refresh":"resume"'*) verb=resume ;; esac
     echo "$verb" >> "$LOG"
     count=0
     while read -r line; do
@@ -49,6 +49,7 @@ while read -r line; do count=$((count + 1)); done < "$SHOWN"
 set -- $IDS
 while [ "$count" -gt 1 ] && [ "$#" -gt 1 ]; do shift; count=$((count - 1)); done
 [ "$1" = none ] && exit 1
+[ "$1" = stalled ] && exec /bin/sleep 60
 printf 'LoadState=loaded\nActiveState=active\nInvocationID=%s\n' "$1"
 "#;
 
@@ -291,4 +292,26 @@ fn deployed_timers_keep_real_failures_visible() {
         assert!(tick.stderr().contains(reason), "{}", tick.stderr());
         assert_eq!(fs::read_to_string(&proposal).unwrap(), "last proposal");
     }
+
+    // A running reply without a generation explains no lost connection.
+    let tick = run(root.path(), &reconcile, "bare 7", "ready", same, "0");
+    assert_eq!(tick.code(), Some(1), "{:?}", tick.output);
+    assert_eq!(tick.requests, "start status");
+    assert!(tick.stderr().contains("curl_exit=7"), "{}", tick.stderr());
+
+    // A command that somebody runs does not wait out a restart.
+    let restarted = format!("{FIRST} {SECOND}");
+    for flag in ["--count", "--deploy-status"] {
+        let one_off = ["merge-close".to_owned(), flag.to_owned()];
+        let tick = run(root.path(), &one_off, "7 ready", "ready", &restarted, "0");
+        assert_eq!(tick.code(), Some(1), "{flag}: {:?}", tick.output);
+        assert_eq!(tick.requests, "start", "{flag}");
+        assert!(tick.stderr().contains("curl_exit=7"), "{}", tick.stderr());
+    }
+
+    // A stalled user manager attests nothing and does not hold the job.
+    let began = std::time::Instant::now();
+    let tick = run(root.path(), &close, "7", "ready", "stalled", "0");
+    assert_eq!(tick.code(), Some(1), "{:?}", tick.output);
+    assert!(began.elapsed() < std::time::Duration::from_secs(30));
 }

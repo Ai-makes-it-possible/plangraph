@@ -1,6 +1,9 @@
 //! Call the native refresh and transactional close through the authenticated Keeper endpoint.
-use super::{deployment_text, part_text, preflight::Waited, Env, SlowKeeper, Transport};
-use crate::deploy_manifest::systemd::HostSystemctl;
+use super::{
+    deployment_text, part_text,
+    preflight::{Manager, Waited},
+    Env, SlowKeeper, Transport,
+};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -52,7 +55,7 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
                 .call("close_merged_auto", Some(json!({"refresh": "status"})))
         };
         let waited = super::refresh_wait(env, super::SCHEDULED_REFRESH_WAIT).and_then(|limit| {
-            super::preflight::wait(&status, &HostSystemctl, limit.min(super::PASS_BUDGET))
+            super::preflight::wait(&status, &Manager, limit.min(super::PASS_BUDGET))
         });
         match waited {
             Ok(Waited::Go { typed }) => {

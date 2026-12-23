@@ -47,6 +47,7 @@ pub struct ScheduleTiming {
     refresh_timeout: Duration,
     deadline: Instant,
     resume: bool,
+    rides_out_restarts: bool,
 }
 
 impl ScheduleTiming {
@@ -55,7 +56,14 @@ impl ScheduleTiming {
             refresh_timeout,
             deadline: Instant::now() + budget,
             resume: false,
+            rides_out_restarts: false,
         }
+    }
+
+    /// A timer's pass waits out a Keeper restart; a command somebody runs fails at once.
+    pub(crate) fn riding_out_restarts(mut self) -> Self {
+        self.rides_out_restarts = true;
+        self
     }
 
     /// Continue a pending scan: reuse a fresh completed scan another caller already consumed.
@@ -437,8 +445,9 @@ pub fn run_pass(
         refresh_timeout,
         deadline,
         resume,
+        rides_out_restarts,
     } = timing;
-    let first = refresh_index(control, refresh_timeout, resume, true)?;
+    let first = refresh_index(control, refresh_timeout, resume, rides_out_restarts)?;
     on_refresh(&first)?;
     if let Refresh::Pending { waited_secs } = first {
         return Ok(Pass::Pending { waited_secs });

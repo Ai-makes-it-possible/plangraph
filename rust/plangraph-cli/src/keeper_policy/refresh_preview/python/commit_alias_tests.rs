@@ -68,12 +68,13 @@ fn forge(repo: &Repo, old: &History, conclusion: &str) -> String {
 /// Run Keeper's own `commit+ci` verifier on a row recorded before the rewrite.
 fn verify(py: &Python, repo: &Repo, gh: &str, commit: &str, floor: &str) -> (bool, String) {
     let floor = py.text(floor).unwrap();
+    let reference = json!({"commit": commit});
     run(
         py,
         repo,
         gh,
         "commit+ci",
-        commit,
+        reference,
         ("bind_floor_sha", &floor),
     )
 }
@@ -84,7 +85,7 @@ fn run(
     repo: &Repo,
     gh: &str,
     kind: &str,
-    commit: &str,
+    reference: Value,
     bound: (&str, &Object<'_>),
 ) -> (bool, String) {
     let git = py
@@ -115,18 +116,14 @@ fn run(
     let item = py
         .json(&json!({"project": "demo", "key": "demo:ITEM"}))
         .unwrap();
-    let evidence = py.json(&json!({"commit": commit})).unwrap();
+    let evidence = py.json(&reference).unwrap();
     let result = py
         .module("plangraph.keeper.evidence")
         .unwrap()
         .method("verify", &[&py.text(kind).unwrap(), &item, &evidence, &ctx])
         .unwrap();
     let recorded: Value = result.attr("ref").unwrap().decode_json().unwrap();
-    assert_eq!(
-        recorded,
-        json!({"commit": commit}),
-        "the row is not rewritten"
-    );
+    assert_eq!(recorded, reference, "the row is not rewritten");
     (
         result.attr("ok").unwrap().truth().unwrap(),
         result.attr("detail").unwrap().decode_json().unwrap(),
@@ -225,12 +222,21 @@ fn a_removed_commit_is_refused_although_the_checkout_still_holds_it() {
     let floor = py.text(&old.floor).unwrap();
     for kind in ["commit+ci", "commit"] {
         let bound = ("bind_floor_sha", &floor);
-        let (ok, detail) = run(&py, &repo, &gh, kind, &old.work, bound);
+        let reference = json!({"commit": old.work});
+        let (ok, detail) = run(&py, &repo, &gh, kind, reference, bound);
         assert!(
             !ok && detail.contains("removed by the history rewrite"),
             "{kind}: {detail}"
         );
     }
+    // An empty `sha` does not hide the commit that the legacy verifier goes on to read.
+    let bound = ("bind_floor_sha", &floor);
+    let reference = json!({"sha": "", "commit": old.work});
+    let (ok, detail) = run(&py, &repo, &gh, "commit", reference, bound);
+    assert!(
+        !ok && detail.contains("removed by the history rewrite"),
+        "{detail}"
+    );
     py.install_commit_aliases(Source::Broken).unwrap();
     let (ok, detail) = verify(&py, &repo, &gh, &old.work, &old.floor);
     assert!(!ok && detail.contains("commit map unavailable"), "{detail}");
@@ -275,7 +281,8 @@ fn a_legacy_row_and_a_damaged_floor_are_checked_through_the_map() {
     py.install_commit_aliases(pairs(&old, &new)).unwrap();
     let floor = py.text(&old.floor).unwrap();
     let bound = ("bind_floor_sha", &floor);
-    let (ok, detail) = run(&py, &repo, &gh, "commit", &old.work, bound);
+    let reference = json!({"commit": old.work});
+    let (ok, detail) = run(&py, &repo, &gh, "commit", reference, bound);
     assert!(ok, "{detail}");
     let damaged = py
         .module("builtins")
@@ -284,5 +291,6 @@ fn a_legacy_row_and_a_damaged_floor_are_checked_through_the_map() {
         .unwrap();
     let bound = ("bind_floor_shas", &damaged);
     // Whatever Keeper decides about such a row, it answers with a result.
-    run(&py, &repo, &gh, "commit+ci", &old.work, bound);
+    let reference = json!({"commit": old.work});
+    run(&py, &repo, &gh, "commit+ci", reference, bound);
 }

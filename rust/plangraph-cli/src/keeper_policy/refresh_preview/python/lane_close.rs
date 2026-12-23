@@ -4,7 +4,10 @@ use super::{
     batch::{invoke, method},
     MethodCall, MethodDef, Object, Python, Raw, Result,
 };
-use crate::keeper_policy::lane_classification::{classify, prove, Class};
+use crate::keeper_policy::{
+    lane_classification::{classify, prove, Class},
+    merge_refresh::valid_ref,
+};
 use serde_json::{json, Map, Value};
 use std::{
     cell::RefCell,
@@ -13,6 +16,10 @@ use std::{
     ptr,
     time::Instant,
 };
+
+#[path = "lane_close_heads.rs"]
+mod heads;
+use heads::{closed_heads, resolve_closed};
 
 #[cfg(test)]
 #[path = "lane_close_tests.rs"]
@@ -131,7 +138,8 @@ fn slug(key: &str) -> String {
 fn item_lanes(refs: &Refs<'_>, key: &str) -> Vec<Lane> {
     let slug = slug(key);
     let mut lanes = Vec::new();
-    for full in refs.names {
+    // The shared observation skips a ref outside this grammar.
+    for full in refs.names.iter().filter(|full| valid_ref(full)) {
         let remote = full.strip_prefix("refs/remotes/");
         let Some(name) = remote.or_else(|| full.strip_prefix("refs/heads/")) else {
             continue;
@@ -245,20 +253,33 @@ fn observe<'py>(
     };
     // A close decision names its default commit or is frozen: it reads the current heads.
     let pinned = frozen || head.is_some();
-    let Some((before, _)) = snapshot(py, &sources, &git, &repo, pinned)? else {
-        return original.forward_keywords(args, kwargs);
+    let unknown = || py.json(&Value::Null).map(Some);
+    let asked: usize = py
+        .module("builtins")?
+        .method("len", &[args])?
+        .decode_json()?;
+    let fresh = match keyword(py, &options, "fresh")? {
+        Some(fresh) => fresh.truth()?,
+        None => asked > 3 && args.tuple_at(3)?.truth()?,
     };
-    // The observation names the branches whose closed pull request it verified.
-    let closed = match keyword(py, &options, "closed")? {
-        Some(closed) => closed,
-        None => py.json(&json!([]))?,
+    let Some((before, _)) = snapshot(py, &sources, &git, &repo, pinned || fresh)? else {
+        // Without the current heads a close must not fall back to a cached listing.
+        return if pinned {
+            unknown()
+        } else {
+            original.forward_keywords(args, kwargs)
+        };
     };
-    options.method("__setitem__", &[&py.text("closed")?, &closed])?;
+    // The observation records here which branch heads have a verified closed pull request.
+    let cache = match keyword(py, &options, "cache")? {
+        Some(cache) => cache,
+        None => py.dict()?,
+    };
+    options.method("__setitem__", &[&py.text("cache")?, &cache])?;
     let Some(lanes) = original.forward_keywords(args, options.value)? else {
         return Ok(None);
     };
-    let unknown = || py.json(&Value::Null).map(Some);
-    let Some((heads, resolved)) = snapshot(py, &sources, &git, &repo, false)? else {
+    let Some((mut heads, resolved)) = snapshot(py, &sources, &git, &repo, false)? else {
         return unknown();
     };
     if heads != before {
@@ -277,11 +298,12 @@ fn observe<'py>(
         return Ok(Some(lanes));
     };
     let listed: Option<Vec<String>> = lanes.decode_json()?;
-    let excluded: BTreeSet<String> = closed
-        .decode_json::<Vec<Value>>()?
-        .iter()
-        .filter_map(|row| row["branch"].as_str().map(str::to_owned))
-        .collect();
+    let excluded = closed_heads(py, &cache, &path)?;
+    let unlisted = heads.names.iter().filter(|full| {
+        full.to_lowercase().contains(&slug(&key)) && !heads.shas.contains_key(*full)
+    });
+    let found = resolve_closed(py, &sources, (&git, &repo, &resolved), unlisted, &excluded)?;
+    heads.shas.extend(found);
     let refs = item_lanes(
         &Refs {
             names: &heads.names,
@@ -321,23 +343,18 @@ fn judge(
     listed: &[String],
     refs: &[Lane],
     classes: &[Class],
-    closed: &BTreeSet<String>,
+    closed: &BTreeSet<(String, String)>,
     limit: usize,
 ) -> (Option<Vec<String>>, Vec<Value>) {
-    let open_branches: Vec<&str> = refs
-        .iter()
-        .filter(|lane| listed.contains(&lane.name))
-        .map(|lane| lane.branch.as_str())
-        .collect();
     let mut kept: Vec<String> = Vec::new();
     let mut taken = Vec::new();
     let mut unknown = false;
     let mut report = Vec::new();
     for (lane, class) in refs.iter().zip(classes) {
-        // Every ref counts unless its pull request is verified closed. A lane that the list
-        // leaves out for another reason, or cuts at its limit, still has to be proven.
-        let counts =
-            !closed.contains(&lane.branch) || open_branches.contains(&lane.branch.as_str());
+        // Every ref counts unless the pull request of exactly this head is verified closed: also a
+        // lane that the list leaves out or cuts at its limit, and a copy at a different head.
+        let counts = !closed.contains(&(lane.branch.clone(), lane.tip.clone()))
+            || listed.contains(&lane.name);
         let (mut name, proof) = class.names();
         if !counts && !class.finished() {
             name = "closed_pr";

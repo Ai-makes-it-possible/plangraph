@@ -210,7 +210,11 @@ fn checked<'py>(
             .tuple_at(index)
             .and_then(|map| map.method("get", &[&py.text(name)?, &none]));
         match value.and_then(|value| value.decode_json::<Value>()) {
-            Ok(value) => value.as_str().map(str::to_owned),
+            // Keeper's verifiers take the next field for an empty one, so this does too.
+            Ok(value) => value
+                .as_str()
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned),
             Err(_) => None, // a malformed row is the verifier's to refuse
         }
     };

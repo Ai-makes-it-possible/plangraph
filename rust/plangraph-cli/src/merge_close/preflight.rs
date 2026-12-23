@@ -2,10 +2,11 @@
 //! It only reads, so a skipped tick changes nothing.
 use super::refresh::refresh_error;
 use crate::deploy_manifest::{
-    systemd::{Properties, Systemctl},
+    systemd::{show_command, Properties, Systemctl},
     Scope,
 };
 use crate::feeder::KEEPER_TIMEOUT;
+use pg_worker_core::host_command::capture_with_environment;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,22 @@ const RESTART_EXITS: [&str; 4] = ["7", "52", "55", "56"];
 const KEEPER_UNIT: &str = "plangraph-keeper.service";
 /// The longest one status request may take.
 const STATUS_SECONDS: u32 = 10;
+/// The longest the user manager may take to answer one probe.
+const PROBE: Duration = Duration::from_secs(2);
+
+/// The user manager, asked under a time limit so that a stalled one cannot hold the job.
+pub(super) struct Manager;
+
+impl Systemctl for Manager {
+    fn show(&self, scope: Scope, unit: &str) -> Result<String, String> {
+        let output = capture_with_environment(&mut show_command(scope, unit), PROBE)
+            .map_err(|error| format!("systemctl show {unit}: {error}"))?;
+        if !output.status.success() {
+            return Err(format!("systemctl show {unit}: {}", output.status));
+        }
+        String::from_utf8(output.stdout).map_err(|error| format!("systemctl show {unit}: {error}"))
+    }
+}
 
 /// Whether a failed status request can succeed once a restart is over.
 pub(super) fn passing(error: &str) -> bool {
@@ -75,8 +92,9 @@ pub(super) fn wait(
     manager: &dyn Systemctl,
     limit: Duration,
 ) -> Result<Waited, String> {
-    let restart = Restart::watch(manager);
+    // The probes count against the wait too.
     let begun = Instant::now();
+    let restart = Restart::watch(manager);
     let mut pause = Duration::from_millis(250);
     let mut refreshing = false;
     loop {

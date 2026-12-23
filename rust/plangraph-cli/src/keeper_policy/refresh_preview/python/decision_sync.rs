@@ -5,7 +5,7 @@ use super::{
     MethodDef, Object, Python, Raw, Result,
 };
 use crate::keeper_policy::decision_sync::{held, planned_notes, reason, with_close, Held};
-use guard::{Bound, Checks, Decision};
+use guard::{Bound, Checks, Document};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -53,29 +53,75 @@ unsafe extern "C" fn apply_ops(original: Raw, args: Raw) -> Raw {
         if held.is_empty() {
             return original.forward_preserving_error(&args, || Ok(()));
         }
-        let store = args.tuple_at(0)?;
-        let need = args.tuple_at(3)?;
-        let Some((mut adds, mut bound, mut warnings)) = prepare(py, &store, ops, &held)? else {
+        let batch = Batch {
+            original: &original,
+            store: args.tuple_at(0)?,
+            principal,
+            need: args.tuple_at(3)?,
+            input: &input,
+            ops,
+            held: &held,
+        };
+        let Some(adapter) = source(py, &batch)? else {
             return Ok(None);
         };
-        let call = |ops: &[Value], dry: bool| -> Result<Option<Object<'_>>> {
-            let mut input = input.clone();
+        let adapter = match adapter {
+            None => return batch.finish(py, None),
+            Some(Err(why)) => return batch.finish(py, Some(&Err(why))),
+            Some(Ok(adapter)) => adapter,
+        };
+        // Every read of the log in this batch, Keeper's own close checks too, is this one read.
+        let snapshot = adapter.method("snapshot", &[])?;
+        guard::within(py, &snapshot, || {
+            let Some(document) = guard::read(py, &adapter)? else {
+                return Ok(None);
+            };
+            batch.finish(py, Some(&document))
+        })
+    })
+}
+
+/// One md-sync batch with held closes.
+struct Batch<'a, 'py> {
+    original: &'a Object<'py>,
+    store: Object<'py>,
+    principal: Object<'py>,
+    need: Object<'py>,
+    input: &'a Value,
+    ops: &'a [Value],
+    held: &'a [Held],
+}
+
+impl<'py> Batch<'_, 'py> {
+    /// Add the closes that can be built to the batch and answer for the caller's own ops.
+    fn finish(&self, py: &'py Python, document: Option<&Document>) -> Result<Option<Object<'py>>> {
+        let Some((mut adds, mut bound, mut warnings)) =
+            prepare(py, &self.store, self.ops, self.held, document)?
+        else {
+            return Ok(None);
+        };
+        let call = |ops: &[Value], dry: bool| -> Result<Option<Object<'py>>> {
+            let mut input = self.input.clone();
             input["ops"] = json!(ops);
             if dry {
                 input["dry_run"] = json!(true);
             }
-            original
-                .call_preserving_error(&[&store, &principal, &py.json(&input)?, &need], || Ok(()))
+            let args = [&self.store, &self.principal, &py.json(&input)?, &self.need];
+            self.original.call_preserving_error(&args, || Ok(()))
         };
         loop {
             let _checks = Checks::of(std::mem::take(&mut bound));
             // Try the closes first: a refused one must leave md-sync's own batch as it was.
-            let dry = adds.is_empty() || call(&with_close(ops, &adds).0, true)?.is_some();
-            let (sent, added) = with_close(ops, &adds);
+            let dry = adds.is_empty() || call(&with_close(self.ops, &adds).0, true)?.is_some();
+            let (sent, added) = with_close(self.ops, &adds);
             let reply = if dry { call(&sent, false)? } else { None };
             if let Some(reply) = reply {
-                warnings.extend(adds.iter().map(|(entry, note)| closed(entry, note)));
-                return report(py, &reply, &added, ops.len(), warnings).map(Some);
+                let preview = self.input["dry_run"] == true;
+                warnings.extend(
+                    adds.iter()
+                        .map(|(entry, note)| closed(entry, note, preview)),
+                );
+                return report(py, &reply, &added, self.ops.len(), warnings).map(Some);
             }
             if adds.is_empty() {
                 return Ok(None);
@@ -99,7 +145,40 @@ unsafe extern "C" fn apply_ops(original: Raw, args: Raw) -> Raw {
                 }
             }
         }
-    })
+    }
+}
+
+/// The decisions adapter Keeper's own close reads through, or why it cannot serve this route. The
+/// inner `None` means that no held item needs the log. The outer one leaves a Python error pending.
+#[allow(clippy::type_complexity)]
+fn source<'py>(
+    py: &'py Python,
+    batch: &Batch<'_, 'py>,
+) -> Result<Option<Option<std::result::Result<Object<'py>, &'static str>>>> {
+    for entry in batch.held {
+        let Some(assessed) = assess(py, &batch.store, batch.ops, entry)? else {
+            return Ok(None);
+        };
+        let Assessed::NeedsRow { item, .. } = assessed else {
+            continue;
+        };
+        let now = batch.store.method("now", &[])?;
+        let context = batch.store.attr("_ctx")?;
+        let Some(context) = context.call_preserving_error(&[&py.json(&item)?, &now], || Ok(()))?
+        else {
+            return Ok(None);
+        };
+        let adapter = context.attr("decisions")?;
+        let adapter = if !adapter.attr_or_none("_path")?.truth()? {
+            Err("evidence_unverified: decisions repository is not configured")
+        } else if !adapter.attr_or_none("_from_origin")?.truth()? {
+            Err("evidence_unverified: decisions are not read from origin/main")
+        } else {
+            Ok(adapter)
+        };
+        return Ok(Some(Some(adapter)));
+    }
+    Ok(Some(None))
 }
 
 /// Whether a numbered refusal line names this item.
@@ -113,10 +192,11 @@ fn stays(key: &str, why: &str) -> String {
     format!("{key} stays in review: {why}")
 }
 
-/// The line that md-sync logs for an item this pass closed.
-fn closed(entry: &Held, note: &str) -> String {
+/// The line that md-sync logs for an item this pass closed, or would close in a preview.
+fn closed(entry: &Held, note: &str, preview: bool) -> String {
     let reason = note.lines().last().unwrap_or_default();
-    format!("{} closed on {}: {reason}", entry.key, entry.decision)
+    let verb = if preview { "would close" } else { "closed" };
+    format!("{} {verb} on {}: {reason}", entry.key, entry.decision)
 }
 
 type Prepared<'a> = (Vec<(&'a Held, String)>, Vec<Bound>, Vec<String>);
@@ -133,44 +213,15 @@ enum Assessed {
     },
 }
 
-/// Read what each held item needs. The fetch releases the request lock, so it comes first: every
-/// item and row that a close is built from is read after it. `None` leaves a Python error pending.
+/// Build the closes from the log the batch was read with. That read released the request lock, so
+/// every item is read after it. `None` leaves a Python error pending.
 fn prepare<'a>(
     py: &Python,
     store: &Object<'_>,
     ops: &[Value],
     held: &'a [Held],
+    document: Option<&Document>,
 ) -> Result<Option<Prepared<'a>>> {
-    let log: String = py
-        .module("plangraph.keeper.store_decision_close")?
-        .attr("LOG_PATH")?
-        .decode_json()?;
-    let mut fetched = None;
-    for entry in held {
-        let Some(assessed) = assess(py, store, ops, entry)? else {
-            return Ok(None);
-        };
-        if let Assessed::NeedsRow { item, .. } = assessed {
-            let now = store.method("now", &[])?;
-            let context = store.method("_ctx", &[&py.json(&item)?, &now])?;
-            let name = py.text("decisions")?;
-            let path: Option<String> = context
-                .attr("git")?
-                .method("repo_path", &[&name])?
-                .decode_json()?;
-            let manager = py
-                .module("plangraph.keeper.timing")?
-                .method("outside_request_lock", &[])?;
-            fetched = Some(match path {
-                None => Err("evidence_unverified: decisions repository is not configured"),
-                Some(path) if py.with(&manager, |_| Ok(py.native(|| guard::fetch(&path))))? => {
-                    Ok(path)
-                }
-                Some(_) => Err("evidence_unverified: decisions origin/main fetch failed"),
-            });
-            break;
-        }
-    }
     let (mut adds, mut bound, mut warnings) = (Vec::new(), Vec::new(), Vec::new());
     for entry in held {
         let Some(assessed) = assess(py, store, ops, entry)? else {
@@ -189,13 +240,13 @@ fn prepare<'a>(
                 ..
             } => (code, base, expected),
         };
-        let decision = match &fetched {
-            Some(Ok(repo)) => protected_row(py, repo, &log, entry)?,
+        let cell = match document {
+            Some(Ok(text)) => guard::protected_row(py, text, entry)?,
             Some(Err(why)) => Err((*why).to_owned()),
             None => Err(format!("{code}: the item changed during this pass")),
         };
-        let (decision, cell) = match decision {
-            Ok(found) => found,
+        let cell = match cell {
+            Ok(cell) => cell,
             Err(why) => {
                 warnings.push(stays(&entry.key, &why));
                 continue;
@@ -230,7 +281,6 @@ fn prepare<'a>(
             key: entry.key.clone(),
             note: note.clone(),
             expected,
-            decision,
         });
         adds.push((entry, note));
     }
@@ -298,49 +348,6 @@ fn assess(
         base,
         expected,
     }))
-}
-
-/// The unique row on the protected `origin/main` and its decision cell, when a router wrote it
-/// and it closes this item by a bare token.
-fn protected_row(
-    py: &Python,
-    repo: &str,
-    log: &str,
-    entry: &Held,
-) -> Result<std::result::Result<(Decision, String), String>> {
-    let row = match py.native(|| guard::row(repo, log, &entry.decision)) {
-        Ok(row) => row,
-        Err(why) => return Ok(Err(why)),
-    };
-    let decisions = py.module("plangraph.keeper.evidence_decisions")?;
-    let cell = decisions.method("_decision_cell", &[&py.text(&row)?])?;
-    let scope: Value = decisions
-        .method("close_commit_scope", &[&cell])?
-        .decode_json()?;
-    let router = row
-        .split('|')
-        .nth(4)
-        .map(str::to_lowercase)
-        .is_some_and(|by| {
-            by.contains("router")
-                || by.match_indices("routing-").any(|(at, prefix)| {
-                    by[at + prefix.len()..].starts_with(|c: char| c.is_ascii_digit())
-                })
-        });
-    if !router || scope.get(&entry.key) != Some(&Value::Null) {
-        return Ok(Err(format!(
-            "evidence_unverified: row {} on origin/main is no router row with a bare Closes token for it",
-            entry.decision
-        )));
-    }
-    let cell = cell.decode_json()?;
-    let decision = Decision {
-        id: entry.decision.clone(),
-        repo: repo.to_owned(),
-        log: log.to_owned(),
-        row,
-    };
-    Ok(Ok((decision, cell)))
 }
 
 /// Answer for the ops the caller sent, and add why an item is still in review.

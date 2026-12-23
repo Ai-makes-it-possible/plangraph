@@ -51,7 +51,7 @@ pub(super) fn reason(cell: &str) -> Option<String> {
         LazyLock::new(|| regex::Regex::new(r"(?:^|\s)[A-Za-z-]+:(?:\s|$)").unwrap());
     let stated = STATEMENT
         .find_iter(cell)
-        .find(|found| stands_alone(&cell[..found.start()]))?;
+        .find(|found| stands_alone(cell, found.start()))?;
     let rest = &cell[stated.end()..];
     let end = KEYWORD.find(rest).map_or(rest.len(), |found| found.start());
     let reason = rest[..end].trim().trim_end_matches(['.', ';', ',']).trim();
@@ -62,12 +62,48 @@ pub(super) fn reason(cell: &str) -> Option<String> {
 }
 
 /// A sentence of the row's own: not one inside quotes and not one that another sentence talks about.
-fn stands_alone(before: &str) -> bool {
+fn stands_alone(cell: &str, at: usize) -> bool {
+    let (before, after) = cell.split_at(at);
     let odd = |mark| before.matches(mark).count() % 2 == 1;
-    let quoted = odd('"') || odd('`') || before.matches('“').count() > before.matches('”').count();
+    let more = |open, close| before.matches(open).count() > before.matches(close).count();
+    let quoted = odd('"')
+        || odd('`')
+        || more('“', '”')
+        || more('„', '“')
+        || odd('«') != odd('»')
+        || odd('‹') != odd('›')
+        || single_quoted(before, after, '‘', '’')
+        || single_quoted(before, after, '\'', '\'');
     let before = before.trim_end();
     !quoted
         && (before.is_empty() || before.ends_with(['.', ';', '!', '?']) || before.ends_with("<br>"))
+}
+
+/// Single quote marks double as apostrophes, so only a mark at a word's edge opens or closes. A
+/// statement after an opening mark counts as quoted while that mark is open, or while the rest of
+/// the cell closes a mark that it did not open.
+fn single_quoted(before: &str, after: &str, open: char, close: char) -> bool {
+    let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let marks = |text: &str| {
+        let chars: Vec<char> = text.chars().collect();
+        let (mut opened, mut closed) = (0, 0);
+        for (index, mark) in chars.iter().enumerate() {
+            let previous = index.checked_sub(1).map(|at| chars[at]);
+            let next = chars.get(index + 1).copied();
+            let starts = previous.is_none_or(|c| c.is_whitespace() || "([{—-".contains(c))
+                && next.is_some_and(|c| !c.is_whitespace());
+            if *mark == open && (open != close || starts) {
+                opened += 1;
+            } else if *mark == close && previous.is_some() && !letter(next) {
+                closed += 1;
+            }
+        }
+        (opened, closed)
+    };
+    let (opened, closed) = marks(before);
+    // The leading blank keeps a mark at the start of `after` from reading as the start of a text.
+    let rest = marks(&format!("x{after}"));
+    opened > closed || opened > 0 && rest.1 > rest.0
 }
 
 /// An earlier edit of the batch that can carry the item's note.
@@ -139,6 +175,8 @@ mod tests {
             "no deploy needed: a setting",
             "Closes: demo:A. No deploy needed: a setting",
             "Closes: demo:A; no deploy needed: a setting",
+            "Closes: demo:A. The item's file isn't read. No deploy needed: a setting",
+            "Closes: demo:A. Set ‘strict’ and 'loud'. No deploy needed: a setting",
         ] {
             assert_eq!(reason(cell).as_deref(), Some("a setting"), "{cell}");
         }
@@ -148,6 +186,12 @@ mod tests {
             "Closes: demo:A. He wrote \"Stop. no deploy needed: a setting\"",
             "Closes: demo:A. Do not add `no deploy needed: a setting`",
             "Closes: demo:A. The rule wants: no deploy needed: a setting",
+            "Closes: demo:A. He wrote ‘Stop. No deploy needed: a setting’",
+            "Closes: demo:A. He wrote 'Stop. No deploy needed: a setting'",
+            "Closes: demo:A. ‘The users’ draft. No deploy needed: a setting’",
+            "Closes: demo:A. He wrote «Stop. No deploy needed: a setting»",
+            "Closes: demo:A. He wrote »Stop. No deploy needed: a setting«",
+            "Closes: demo:A. He wrote „Stop. No deploy needed: a setting“",
         ] {
             assert_eq!(reason(cell), None, "{cell}");
         }

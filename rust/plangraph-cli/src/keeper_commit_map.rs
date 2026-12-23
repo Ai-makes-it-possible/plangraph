@@ -140,7 +140,7 @@ impl Aliases {
 
     /// Whether no rewrite is recorded.
     pub(crate) fn is_empty(&self) -> bool {
-        self.pairs.is_empty()
+        self.resolved.is_empty()
     }
 
     /// The recorded object names that a rewrite turned into `new`.

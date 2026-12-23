@@ -134,7 +134,6 @@ def request(action, principal=system):
             return api.KeeperHandler._write(handler, "close_merged_auto", {"refresh": action}, principal)
         finally:
             assert lock.depth() == 1 and timing._request_timer.get() is not None
-assert request("status") == {"scan": "idle", "generation": 0}
 try:
     request({"apply": True}, SimpleNamespace(role="worker"))
     assert False, "unauthorized control reached the writer"

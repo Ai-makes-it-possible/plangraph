@@ -1,35 +1,38 @@
-//! Read the protected decision row once per batch, and check inside Keeper's write transaction that
-//! the row and the item's note are still the ones the close was prepared from.
+//! Serve one read of the protected decision log to a whole batch, and check inside Keeper's write
+//! transaction that the item's note is still the one the close was prepared from.
 use super::super::{
     batch::{invoke, method},
     MethodDef, Object, Python, Raw, Result,
 };
-use pg_worker_core::host_command::capture;
+use crate::keeper_policy::decision_sync::Held;
 use serde_json::Value;
-use std::{cell::RefCell, process::Command, ptr, time::Duration};
+use std::{cell::RefCell, ptr};
 
 static GUARD: MethodDef = method(c"native_guard_decision_op", run_op);
-/// The fetch may take as long as Keeper's own decision close allows it.
-const FETCH: Duration = Duration::from_secs(60);
-const READ: Duration = Duration::from_secs(30);
+
+/// The text of the protected log, or why no close may be built from it.
+pub(super) type Document = std::result::Result<String, &'static str>;
 
 impl Python {
     /// Take a pending refusal's text. Any other error, a lost database connection for example, stays
     /// pending and reaches the caller as itself.
     pub(super) fn take_refusal(&self) -> Result<Option<String>> {
+        self.take_instance("plangraph.keeper.errors", "Refused")
+    }
+
+    /// Take the pending error's text if it is an instance of the named class, else leave it pending.
+    /// The class is looked up only after the error is fetched: Python runs nothing while one pends.
+    fn take_instance(&self, module: &str, name: &str) -> Result<Option<String>> {
         let (mut kind, mut value, mut traceback) =
             (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
         unsafe {
             (self.0.fetch_error)(&mut kind, &mut value, &mut traceback);
             (self.0.normalize_error)(&mut kind, &mut value, &mut traceback);
         }
-        let refused = self.module("plangraph.keeper.errors")?.attr("Refused")?;
+        let class = self.module(module)?.attr(name)?;
         let error = self.object(value, "exception")?;
         let builtins = self.module("builtins")?;
-        if !builtins
-            .method("isinstance", &[&error, &refused])?
-            .truth()?
-        {
+        if !builtins.method("isinstance", &[&error, &class])?.truth()? {
             std::mem::forget(error); // the restored exception keeps this reference
             unsafe { (self.0.restore_error)(kind, value, traceback) };
             return Ok(None);
@@ -51,16 +54,6 @@ pub(super) struct Bound {
     pub(super) note: String,
     /// The note the item holds when that edit runs.
     pub(super) expected: String,
-    pub(super) decision: Decision,
-}
-
-/// One row of the protected decision log.
-#[derive(Clone)]
-pub(super) struct Decision {
-    pub(super) id: String,
-    pub(super) repo: String,
-    pub(super) log: String,
-    pub(super) row: String,
 }
 
 thread_local! {
@@ -98,37 +91,108 @@ pub(super) fn install(py: &Python) -> Result<()> {
     class.set("_run_op", &bound)
 }
 
-fn git(repo: &str, args: &[&str], time: Duration) -> Option<String> {
-    let mut command = Command::new("git");
-    command.args(["-C", repo]).args(args);
-    let output = capture(&mut command, time).ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8(output.stdout).ok())
-        .flatten()
+/// Run `work` inside a context manager and leave it also when `work` left a Python error pending.
+pub(super) fn within<'py, T>(
+    py: &'py Python,
+    manager: &Object<'py>,
+    work: impl FnOnce() -> Result<Option<T>>,
+) -> Result<Option<T>> {
+    let none = py.module("builtins")?.attr("None")?;
+    manager.method("__enter__", &[])?;
+    let leave = || manager.method("__exit__", &[&none, &none, &none]).map(drop);
+    match work() {
+        Ok(None) => {
+            py.preserve_error(leave)?;
+            Ok(None)
+        }
+        result => {
+            leave()?;
+            result
+        }
+    }
 }
 
-/// One fetch serves every held item of the batch, so a slow remote costs one time limit.
-pub(super) fn fetch(repo: &str) -> bool {
-    git(repo, &["fetch", "origin", "main"], FETCH).is_some()
+/// Fetch and read the log once, without the request lock. The caller holds the adapter's snapshot,
+/// so every later read of this thread, Keeper's own close checks too, sees exactly this text.
+pub(super) fn read(py: &Python, adapter: &Object<'_>) -> Result<Option<Document>> {
+    let manager = py
+        .module("plangraph.keeper.timing")?
+        .method("outside_request_lock", &[])?;
+    within(py, &manager, || {
+        // The strict read is the one the snapshot keeps.
+        let strict = adapter.attr("_rows_strict")?;
+        if strict.call_preserving_error(&[], || Ok(()))?.is_none() {
+            for (class, why) in [
+                (
+                    "DecisionsFetchFailed",
+                    "evidence_unverified: decisions origin/main fetch failed",
+                ),
+                (
+                    "DecisionsOriginUnreadable",
+                    "evidence_unverified: decisions origin/main log is unreadable",
+                ),
+            ] {
+                let module = "plangraph.keeper.evidence_decisions";
+                if py.take_instance(module, class)?.is_some() {
+                    return Ok(Some(Err(why)));
+                }
+            }
+            return Ok(None);
+        }
+        let document = adapter.attr("_document")?;
+        let Some(text) = document.call_preserving_error(&[], || Ok(()))? else {
+            return Ok(None);
+        };
+        Ok(Some(Ok(py.decode(&text)?)))
+    })
 }
 
-/// The one row of this decision on the fetched `origin/main`, or why there is none.
-pub(super) fn row(repo: &str, log: &str, decision: &str) -> std::result::Result<String, String> {
-    let unreadable = || "evidence_unverified: decisions origin/main log is unreadable".to_owned();
-    let sha = git(repo, &["rev-parse", "origin/main^{commit}"], READ).ok_or_else(unreadable)?;
-    let text =
-        git(repo, &["show", &format!("{}:{log}", sha.trim())], READ).ok_or_else(unreadable)?;
+/// The one row of this decision in the log, or why there is none.
+pub(super) fn row<'a>(text: &'a str, decision: &str) -> std::result::Result<&'a str, String> {
     let start = format!("| {decision} |");
     let mut rows = text.lines().filter(|line| line.starts_with(&start));
     match (rows.next(), rows.next()) {
-        (Some(row), None) => Ok(row.to_owned()),
+        (Some(row), None) => Ok(row),
         _ => Err("evidence_unverified: decision row missing or duplicated on origin/main".into()),
     }
 }
 
-/// Refuse an added op whose facts changed; every other op runs as Keeper wrote it.
+/// The decision cell of the unique row, when a router wrote it and it closes this item by a bare
+/// token.
+pub(super) fn protected_row(
+    py: &Python,
+    text: &str,
+    entry: &Held,
+) -> Result<std::result::Result<String, String>> {
+    let row = match row(text, &entry.decision) {
+        Ok(row) => row,
+        Err(why) => return Ok(Err(why)),
+    };
+    let decisions = py.module("plangraph.keeper.evidence_decisions")?;
+    let cell = decisions.method("_decision_cell", &[&py.text(row)?])?;
+    let scope: Value = decisions
+        .method("close_commit_scope", &[&cell])?
+        .decode_json()?;
+    let router = row
+        .split('|')
+        .nth(4)
+        .map(str::to_lowercase)
+        .is_some_and(|by| {
+            by.contains("router")
+                || by.match_indices("routing-").any(|(at, prefix)| {
+                    by[at + prefix.len()..].starts_with(|c: char| c.is_ascii_digit())
+                })
+        });
+    if !router || scope.get(&entry.key) != Some(&Value::Null) {
+        return Ok(Err(format!(
+            "evidence_unverified: row {} on origin/main is no router row with a bare Closes token for it",
+            entry.decision
+        )));
+    }
+    Ok(Ok(cell.decode_json()?))
+}
+
+/// Refuse an added note edit whose item changed; every other op runs as Keeper wrote it.
 unsafe extern "C" fn run_op(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         if BOUND.with(|all| all.borrow().is_empty()) {
@@ -137,26 +201,14 @@ unsafe extern "C" fn run_op(original: Raw, args: Raw) -> Raw {
         let (store, op) = (args.tuple_at(0)?, args.tuple_at(2)?);
         let op: Value = op.decode_json()?;
         let changed = BOUND.with(|all| -> Result<Option<Option<String>>> {
-            let all = all.borrow();
-            let Some(bound) = all.iter().find(|bound| op["key"] == bound.key.as_str()) else {
-                return Ok(Some(None));
-            };
-            if op["op"] == "edit" && op["fields"]["note"] == bound.note.as_str() {
-                return note_changed(py, &store, bound);
+            match all.borrow().iter().find(|bound| {
+                op["op"] == "edit"
+                    && op["key"] == bound.key.as_str()
+                    && op["fields"]["note"] == bound.note.as_str()
+            }) {
+                Some(bound) => note_changed(py, &store, bound),
+                None => Ok(Some(None)),
             }
-            let moved = op["op"] == "close_on_decision" && {
-                let decision = &bound.decision;
-                py.native(|| row(&decision.repo, &decision.log, &decision.id))
-                    .ok()
-                    .as_ref()
-                    != Some(&decision.row)
-            };
-            Ok(Some(moved.then(|| {
-                format!(
-                    "{}: the protected decision row changed while the close was prepared",
-                    bound.key
-                )
-            })))
         })?;
         match changed {
             Some(None) => original.forward_preserving_error(&args, || Ok(())),

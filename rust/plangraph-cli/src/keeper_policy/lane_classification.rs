@@ -63,10 +63,8 @@ static PROOFS: Mutex<BTreeMap<Proof, Class>> = Mutex::new(BTreeMap::new());
 pub(super) fn classify(repo: &Path, default: &str, tip: &str, key: &str, read: bool) -> Class {
     let deadline = Instant::now() + BUDGET;
     let proof = proof_of(repo, default, tip, key);
-    if let Some(class) = stored(&proof) {
-        return class;
-    }
-    // `codes` refuses shallow and replaced histories before it answers for any head.
+    // `codes` refuses shallow and replaced histories before it answers for any head, also for
+    // one that already has a stored proof.
     let tips = BTreeSet::from([tip.to_owned()]);
     let ancestry = gix::open_opts(repo, gix::open::Options::isolated())
         .ok()
@@ -76,8 +74,12 @@ pub(super) fn classify(repo: &Path, default: &str, tip: &str, key: &str, read: b
         });
     match ancestry {
         Some(0) => Class::Merged,
-        Some(_) if read => compare(proof, deadline),
-        _ => Class::Unknown,
+        Some(_) => match stored(&proof) {
+            Some(class) => class,
+            None if read => compare(proof, deadline),
+            None => Class::Unknown,
+        },
+        None => Class::Unknown,
     }
 }
 
@@ -183,20 +185,23 @@ impl History<'_> {
         let [base] = bases.lines().collect::<Vec<_>>()[..] else {
             return None;
         };
-        let apart = self.changed(tip, default)?;
-        let differing: Vec<_> = self
-            .changed(base, tip)?
-            .into_iter()
-            .filter(|path| apart.contains(path))
-            .collect();
+        // Only the lane's own paths are listed: the default side may be arbitrarily large.
+        let repo = gix::open_opts(self.repo, gix::open::Options::isolated()).ok()?;
+        let at = |commit: &str| gix::ObjectId::from_hex(commit.as_bytes()).ok();
+        let (base_id, tip_id, default_id) = (at(base)?, at(tip)?, at(default)?);
+        let mut differing = Vec::new();
+        for path in self.changed(base, tip)? {
+            self.deadline.checked_duration_since(Instant::now())?;
+            if entry(&repo, tip_id, &path)? != entry(&repo, default_id, &path)? {
+                differing.push(path);
+            }
+        }
         if differing.is_empty() {
             return Some(Class::Identical);
         }
         if differing.len() > PATH_LIMIT {
             return Some(Class::Unknown); // an incomplete comparison proves neither answer
         }
-        // A path the default branch left as it was has not been replaced.
-        let moved = self.changed(base, default)?;
         let outside = format!("^{tip}");
         let landed = format!("^{default}");
         let times = self.read(&["log", "--format=%ct", tip, &landed])?;
@@ -208,16 +213,15 @@ impl History<'_> {
             .ok()?
             .into_iter()
             .max()?;
-        let later = self.read(&["rev-list", default, &outside])?;
-        let later = String::from_utf8(later).ok()?;
-        let later: BTreeSet<&str> = later.lines().collect();
-        let repo = gix::open_opts(self.repo, gix::open::Options::isolated()).ok()?;
         for path in &differing {
-            if !moved.contains(path) {
+            // A path the default branch left as it was has not been replaced.
+            if entry(&repo, base_id, path)? == entry(&repo, default_id, path)? {
                 return Some(Class::Unmerged);
             }
             let last = self.decided_by(&repo, default, path)?;
-            if !later.contains(last.as_str()) || !self.replaces(&last, newest, key)? {
+            // Empty when the lane already reaches the deciding commit.
+            let unseen = self.read(&["rev-list", "-n", "1", &last, &outside])?;
+            if unseen.is_empty() || !self.replaces(&last, newest, key)? {
                 return Some(Class::Unmerged);
             }
         }
@@ -244,29 +248,44 @@ impl History<'_> {
                 .collect::<Option<Vec<_>>>()?;
             let next = if !held.is_empty() && held.iter().all(|one| *one == wanted) {
                 Some(parents[0])
-            } else if let ([first, second], [ours, theirs]) = (&parents[..], &held[..]) {
-                let (left, right) = (first.to_string(), second.to_string());
-                let bases = self.read(&["merge-base", "--all", &left, &right])?;
-                let bases = String::from_utf8(bases).ok()?;
-                let [base] = bases.lines().collect::<Vec<_>>()[..] else {
-                    return None;
-                };
-                let base = entry(repo, gix::ObjectId::from_hex(base.as_bytes()).ok()?, path)?;
-                if *ours == base && *theirs == wanted {
-                    Some(*second)
-                } else if *theirs == base && *ours == wanted {
-                    Some(*first)
-                } else {
-                    None
-                }
             } else {
-                None
+                self.supplier(repo, &parents, &held, &wanted, path)?
             };
             match next {
                 Some(parent) => at = parent,
                 None => return Some(at.to_string()),
             }
         }
+    }
+
+    /// The parent whose side a merge took: it holds the wanted entry, and every parent that
+    /// holds another one left the path as their merge base had it.
+    fn supplier(
+        &self,
+        repo: &gix::Repository,
+        parents: &[gix::ObjectId],
+        held: &[Entry],
+        wanted: &Entry,
+        path: &[u8],
+    ) -> Option<Option<gix::ObjectId>> {
+        'candidates: for (candidate, _) in
+            parents.iter().zip(held).filter(|(_, one)| *one == wanted)
+        {
+            for (other, one) in parents.iter().zip(held).filter(|(_, one)| *one != wanted) {
+                let (left, right) = (candidate.to_string(), other.to_string());
+                let bases = self.read(&["merge-base", "--all", &left, &right])?;
+                let bases = String::from_utf8(bases).ok()?;
+                let [base] = bases.lines().collect::<Vec<_>>()[..] else {
+                    return None;
+                };
+                let base = gix::ObjectId::from_hex(base.as_bytes()).ok()?;
+                if entry(repo, base, path)? != *one {
+                    continue 'candidates;
+                }
+            }
+            return Some(Some(*candidate));
+        }
+        Some(None)
     }
 
     /// Whether this commit is later than the lane's work, carries the item's trailer and is no revert.

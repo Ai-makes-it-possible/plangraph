@@ -183,12 +183,12 @@ fn with_generation<'py>(
 ) -> Result<Option<Object<'py>>> {
     let refresh = data.tuple_at(0)?.attr("merge_refresh")?;
     let lock = refresh.attr("_lock")?;
+    // Everything that can fail is read first: no early return may keep the lock.
+    let control = refresh.attr("_control")?;
+    let arguments = py.arguments(&[action])?;
     lock.method("acquire", &[])?;
     let release = || lock.method("release", &[]).map(drop);
-    let Some(reply) = refresh
-        .attr("_control")?
-        .call_preserving_error(&[action], || Ok(()))?
-    else {
+    let Some(reply) = control.forward_preserving_error(&arguments, || Ok(()))? else {
         return py.preserve_error(release);
     };
     let generation = refresh.attr("_generation");

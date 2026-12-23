@@ -11,14 +11,24 @@ static STEPS: MethodDef = MethodDef {
     doc: std::ptr::null(),
 };
 
-/// A batch that changes a fact first and then runs every op through Keeper's own single step.
-unsafe extern "C" fn steps(payload: Raw, args: Raw, _kwargs: Raw) -> Raw {
+/// A batch that runs every op through Keeper's own single step. The committing call changes a fact
+/// first, and each close reads the decision as Keeper's close check does.
+unsafe extern "C" fn steps(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(payload, args, |py, data, args| {
-        let change = data.tuple_at(1)?;
-        if change.truth()? {
-            change.call(&[], &[])?;
-        }
+        let (change, adapter) = (data.tuple_at(1)?, data.tuple_at(2)?);
+        let (reads, committed) = (data.tuple_at(3)?, data.tuple_at(4)?);
         let (store, principal, ops) = (data.tuple_at(0)?, args.tuple_at(0)?, args.tuple_at(1)?);
+        unsafe { (py.0.incref)(kwargs) };
+        let dry = py
+            .object(kwargs, "batch keywords")?
+            .method("get", &[&py.text("dry_run")?])?
+            .truth()?;
+        if !dry {
+            if change.truth()? {
+                change.call(&[], &[])?;
+            }
+            committed.method("append", &[&ops])?;
+        }
         let run = py
             .module("plangraph.keeper.store_ops")?
             .attr("OpsMixin")?
@@ -27,6 +37,9 @@ unsafe extern "C" fn steps(payload: Raw, args: Raw, _kwargs: Raw) -> Raw {
         let none = py.module("builtins")?.attr("None")?;
         for index in 0..count {
             let op = ops.method("__getitem__", &[&py.int(index as _)?])?;
+            if op.decode_json::<Value>()?["op"] == "close_on_decision" {
+                reads.method("append", &[&adapter.method("text", &[&py.text("D-7")?])?])?;
+            }
             let step = [&store, &principal, &op, &none, &py.int(1)?];
             if run.call_preserving_error(&step, || Ok(()))?.is_none() {
                 return Ok(None);
@@ -45,8 +58,14 @@ fn mock<'py>(py: &'py Python, keywords: &[(&str, &Object<'py>)]) -> Object<'py> 
         .unwrap()
 }
 
+/// What Keeper's steps saw: the decision each close read, and the ops of each committing call.
+struct Seen<'py> {
+    reads: Object<'py>,
+    committed: Object<'py>,
+}
+
 /// Give the stand-in the steps that Keeper's `_run_op` calls, and run batches through them.
-fn run_steps<'py>(py: &'py Python, store: &Store<'py>, change: &Object<'py>) {
+fn run_steps<'py>(py: &'py Python, store: &Store<'py>, change: &Object<'py>) -> Seen<'py> {
     for name in [
         "_edit_op",
         "_set_legacy_state",
@@ -56,9 +75,41 @@ fn run_steps<'py>(py: &'py Python, store: &Store<'py>, change: &Object<'py>) {
     ] {
         store.store.set(name, &mock(py, &[])).unwrap();
     }
-    let data = py.arguments(&[&store.store, change]).unwrap();
+    let context = store.store.attr("_ctx").unwrap().call(&[], &[]).unwrap();
+    let adapter = context.attr("decisions").unwrap();
+    let list = || py.module("builtins").unwrap().method("list", &[]).unwrap();
+    let seen = Seen {
+        reads: list(),
+        committed: list(),
+    };
+    let data = py
+        .arguments(&[&store.store, change, &adapter, &seen.reads, &seen.committed])
+        .unwrap();
     let apply = py.scoped_callable(&STEPS, &data).unwrap();
     store.store.set("apply_ops", &apply).unwrap();
+    seen
+}
+
+/// Count the fetches of the decisions repository: the remote's upload command runs once for each.
+fn count_fetches(decisions: &Decisions) -> std::path::PathBuf {
+    let upload = decisions.root.path().join("upload-pack");
+    write_executable(
+        &upload,
+        "#!/bin/sh\necho fetch >> \"$0.log\"\nexec git upload-pack \"$@\"\n",
+    );
+    git(
+        &decisions.clone_path(),
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            upload.to_str().unwrap(),
+        ],
+    );
+    upload.with_extension("log")
+}
+
+fn fetches(log: &std::path::Path) -> usize {
+    fs::read_to_string(log).unwrap().lines().count()
 }
 
 fn calls(store: &Store<'_>, step: &str) -> u32 {
@@ -142,13 +193,13 @@ fn a_refused_close_falls_back_to_the_planned_batch() {
     );
 }
 
-/// Unchanged facts close the item in the dry run and in the batch, and md-sync logs the close.
-/// A note or a row that changed after the preparation drops the close and keeps the batch.
+/// A note that changed before the committing call drops the close and keeps the batch. A row that
+/// is amended at that moment is not what Keeper's close reads: note and close come from one read.
 #[test]
-fn a_fact_that_changed_before_the_transaction_drops_the_close() {
+fn a_fact_that_changed_before_the_commit_never_closes_on_other_facts() {
     let Some(py) = interpreter_in(
         module_path!(),
-        "a_fact_that_changed_before_the_transaction_drops_the_close",
+        "a_fact_that_changed_before_the_commit_never_closes_on_other_facts",
     ) else {
         return;
     };
@@ -174,38 +225,49 @@ fn a_fact_that_changed_before_the_transaction_drops_the_close() {
                     .unwrap()
             }
             Some(_) => {
+                // The amendment waits on a branch; the change itself moves `origin/main` to it.
                 let clone = decisions.clone_path();
                 fs::write(
                     clone.join(LOG),
-                    "| D-7 | 2026-12-23 | Closes: demo:A@abc1234 | router |\n",
+                    "| D-7 | 2026-12-23 | Closes: demo:A | router |\n",
                 )
                 .unwrap();
-                git(&clone, &["commit", "-qam", "keyed"]);
-                let push = py
+                git(&clone, &["commit", "-qam", "reason withdrawn"]);
+                git(&clone, &["push", "-q", "origin", "HEAD:amended"]);
+                let origin = decisions.root.path().join("origin.git");
+                let update = py
                     .json(&json!([
                         "git",
                         "-C",
-                        clone.to_str().unwrap(),
-                        "push",
-                        "-q",
-                        "origin",
-                        "HEAD:main"
+                        origin.to_str().unwrap(),
+                        "update-ref",
+                        "refs/heads/main",
+                        "refs/heads/amended"
                     ]))
                     .unwrap();
                 let run = py.module("subprocess").unwrap().attr("run").unwrap();
-                // Pushed by the change itself, so that the preparation still reads the old row.
-                partial.call(&[&run, &push], &[]).unwrap()
+                partial.call(&[&run, &update], &[]).unwrap()
             }
         };
-        run_steps(&py, &store, &change);
+        let seen = run_steps(&py, &store, &change);
+        let log = count_fetches(&decisions);
         let reply = store.send(&py, &ops, "router");
+        assert_eq!(fetches(&log), 1, "{changed:?} {reply}");
+        let reads: Vec<String> = seen.reads.decode_json().unwrap();
+        let row_cell = NAMED.to_owned();
+        assert!(
+            !reads.is_empty() && reads.iter().all(|read| *read == row_cell),
+            "{changed:?} {reads:?}"
+        );
         let warning = reply["warnings"][0].as_str().unwrap();
-        if let Some(changed) = changed {
-            assert_eq!(calls(&store, "_close_on_decision"), 0, "{reply}");
+        let committed: Vec<Vec<Value>> = seen.committed.decode_json().unwrap();
+        if changed == Some("note") {
+            assert_eq!(calls(&store, "_close_on_decision"), 1, "{reply}");
+            assert_eq!(committed.len(), 2, "{committed:?}");
+            assert_eq!(committed[1], ops, "the caller's own batch is applied");
             assert!(
                 warning.starts_with("demo:A stays in review: ")
-                    && warning.contains(changed)
-                    && warning.contains("changed while the close was prepared"),
+                    && warning.contains("the note changed while the close was prepared"),
                 "{warning}"
             );
         } else {
@@ -216,6 +278,30 @@ fn a_fact_that_changed_before_the_transaction_drops_the_close() {
             );
         }
     }
+}
+
+/// A decisions repository that cannot be fetched keeps the item in review and applies the batch.
+#[test]
+fn an_unreachable_decisions_remote_keeps_the_planned_batch() {
+    let Some(py) = interpreter_in(
+        module_path!(),
+        "an_unreachable_decisions_remote_keeps_the_planned_batch",
+    ) else {
+        return;
+    };
+    py.bind_decision_sync().unwrap();
+    let decisions = Decisions::new(NAMED);
+    let item = item(json!({}));
+    let ops = planned(&py, &decisions, &item);
+    let replies = py.json(&json!([applied(ops.len())])).unwrap();
+    let store = Store::new(&py, &decisions, &item, &replies);
+    fs::remove_dir_all(decisions.root.path().join("origin.git")).unwrap();
+    let reply = store.send(&py, &ops, "router");
+    assert_eq!(store.last_ops(), ops);
+    assert_eq!(
+        reply["warnings"][0],
+        "demo:A stays in review: evidence_unverified: decisions origin/main fetch failed"
+    );
 }
 
 /// A lost database connection stays that error, so the server answers that it is unavailable.
@@ -260,7 +346,8 @@ fn a_lost_connection_reaches_the_caller_as_itself() {
     assert_eq!(py.exception_summary().unwrap(), "ConnectionLost: statement");
 }
 
-/// Two held items read one fetch of the decisions repository, so a slow remote costs one limit.
+/// Two held items, their evidence and their closes read one fetch of the decisions repository, so
+/// a slow remote costs one time limit.
 #[test]
 fn one_fetch_serves_every_held_item_of_a_batch() {
     let Some(py) = interpreter_in(
@@ -270,13 +357,14 @@ fn one_fetch_serves_every_held_item_of_a_batch() {
         return;
     };
     py.bind_decision_sync().unwrap();
-    let decisions = Decisions::new(NAMED);
+    let decisions =
+        Decisions::new("Closes: demo:A Closes: demo:B — done. no deploy needed: a host setting");
     let first = item(json!({}));
     let second = item(json!({"key": "demo:B", "id": "B"}));
     let rows = py
         .json(&json!({"demo:A": first, "demo:B": second}))
         .unwrap();
-    let replies = py.json(&json!([applied(4), applied(4)])).unwrap();
+    let replies = py.json(&json!([])).unwrap();
     let store = Store::new(&py, &decisions, &first, &replies);
     let read = mock(&py, &[("side_effect", &rows.attr("get").unwrap())]);
     store.store.set("_item", &read).unwrap();
@@ -284,21 +372,21 @@ fn one_fetch_serves_every_held_item_of_a_batch() {
         json!({"op": "legacy_state", "key": key, "state": "in_review",
                "note": format!("router D-7: Closes {key}")})
     };
-    // The remote's upload command runs once per fetch, so its log counts the fetches.
-    let upload = decisions.root.path().join("upload-pack");
-    write_executable(
-        &upload,
-        "#!/bin/sh\necho fetch >> \"$0.log\"\nexec git upload-pack \"$@\"\n",
-    );
-    git(
-        &decisions.clone_path(),
-        &[
-            "config",
-            "remote.origin.uploadpack",
-            upload.to_str().unwrap(),
-        ],
-    );
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    let seen = run_steps(&py, &store, &none);
+    let log = count_fetches(&decisions);
     let reply = store.send(&py, &[held("demo:A"), held("demo:B")], "router");
-    let fetches = fs::read_to_string(upload.with_extension("log")).unwrap();
-    assert_eq!(fetches.lines().count(), 1, "{reply}");
+    assert_eq!(fetches(&log), 1, "{reply}");
+    // Each of the two closes is read in the dry run and in the committing call.
+    assert_eq!(
+        seen.reads.decode_json::<Vec<String>>().unwrap().len(),
+        4,
+        "{reply}"
+    );
+    let warnings = reply["warnings"].as_array().unwrap();
+    for (warning, key) in warnings.iter().zip(["demo:A", "demo:B"]) {
+        let closed = format!("{key} closed on D-7: ");
+        assert!(warning.as_str().unwrap().starts_with(&closed), "{reply}");
+    }
+    assert_eq!(warnings.len(), 2, "{reply}");
 }

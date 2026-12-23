@@ -19,16 +19,18 @@ Each lane head is compared with one fixed commit of the default branch.
 | `unknown` | Git could not prove the answer. | yes |
 
 A merge that only brings one side's change into the default branch is followed
-to that side. A merge that chose something else, for example an older version
+to that side, also when the merge has more than two sides. A merge that chose something else, for example an older version
 over a newer one, must carry the trailer itself. A file that became a directory
 is judged by the commit that made the change, not by later changes inside it.
 
 A lane is `unknown`, for example, in a shallow repository, with replaced
 objects, with more than one merge base, with more than 200 differing paths, or
-when a read runs out of time. The local and the remote copy of a branch must
-both be finished. Every branch with the item's key counts, also one that a cut
-list leaves out, unless its pull request is verified closed. When the forge
-does not answer, the close goes on only if Git alone proves every lane finished.
+when a read runs out of time, or when a close cannot list the branch heads. The
+local and the remote copy of a branch must both be finished. Every branch with
+the item's key counts, also one that a cut list leaves out, unless the pull
+request of that branch head is verified closed. Another head of the same branch
+name is not exempt. When the forge does not answer, the close goes on only if
+Git alone proves every lane finished.
 
 The merge index refresh computes the content proofs, so a scheduled close finds
 them after a restart. A close reads the current lane heads: a head that moved
@@ -65,16 +67,19 @@ When one is missing, the item stays in review and `md-sync` logs one line:
 an earlier pass already moved to review is not touched; `md-sync` logs it as
 held.
 
-The Keeper fetches the decisions repository once per batch. Inside the write
-transaction it checks the row and the item's note again. When either changed,
-the item stays in review and the other steps of the batch still run.
+The Keeper reads the protected decision log once per batch, and the close check
+uses that same text. Inside the write transaction it checks the item's note
+again. When the note changed or the close check refuses, the item stays in
+review and the other steps of the batch still run. A preview logs `would close`
+where an apply logs `closed`.
 
 ## Scheduled close during a refresh
 
 A restart of the Keeper starts a rebuild of its merge index. Two timers meet it:
 `pg-merge-close.service` (`merge-close --keeper-scope --scheduled`) and
 `pg-reconcile-merged.service`. Both wait while the rebuild runs and ask again
-after a pause when the Keeper does not answer. The close waits up to 150
+after a pause when the Keeper does not answer. Other runs of `merge-close`, such
+as `--count` and `--deploy-status`, fail at once on a lost connection. The close waits up to 150
 seconds and the reconciler up to 95 seconds
 (`PG_MERGE_CLOSE_REFRESH_WAIT_SECS` changes both; the close never waits longer
 than its pass limit of 400 seconds).

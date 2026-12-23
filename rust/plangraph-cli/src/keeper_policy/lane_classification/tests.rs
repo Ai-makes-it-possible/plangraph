@@ -273,3 +273,59 @@ fn too_many_differing_paths_are_unknown() {
     repo.commit("work");
     assert_eq!(repo.class("lane/item"), Class::Unknown);
 }
+
+/// A stored proof is no answer once the repository can no longer be judged.
+#[test]
+fn a_stored_proof_does_not_outlive_a_shallow_repository() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    repo.write("shared.txt", "v2\n");
+    repo.commit("work");
+    repo.main();
+    repo.write("shared.txt", "v2\n");
+    repo.commit("squash");
+    assert_eq!(repo.class("lane/item"), Class::Identical);
+    let base = repo.git(&["rev-list", "--max-parents=0", "main"]);
+    repo.write(".git/shallow", &format!("{base}\n"));
+    assert_eq!(repo.class("lane/item"), Class::Unknown);
+}
+
+/// The default side may change far more than one bounded read could list.
+#[test]
+fn a_large_default_side_does_not_hide_a_replacement() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    repo.write("shared.txt", "lane\n");
+    repo.commit("work");
+    repo.main();
+    let filler = "x".repeat(200);
+    for number in 0..6000 {
+        repo.write(&format!("{filler}{number}"), "\n");
+    }
+    repo.commit("much unrelated work");
+    repo.write("shared.txt", "final\n");
+    repo.commit("final\n\nPlan-Item: demo:ITEM");
+    assert_eq!(repo.class("lane/item"), Class::SameItem);
+}
+
+/// An octopus merge that only takes the one side which changed a path is followed into that side.
+#[test]
+fn an_octopus_merge_of_one_supplying_side_keeps_the_proof() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    repo.write("shared.txt", "lane\n");
+    repo.commit("work");
+    repo.main();
+    repo.lane("side");
+    repo.write("side.txt", "side\n");
+    repo.commit("side");
+    repo.main();
+    repo.lane("final");
+    repo.write("shared.txt", "final\n");
+    repo.commit("final\n\nPlan-Item: demo:ITEM");
+    repo.main();
+    repo.write("other.txt", "main\n");
+    repo.commit("main moves on");
+    repo.git(&["merge", "-q", "--no-ff", "side", "final", "-m", "octopus"]);
+    assert_eq!(repo.class("lane/item"), Class::SameItem);
+}
