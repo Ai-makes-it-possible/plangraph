@@ -13,6 +13,10 @@ rust/plangraph-cli/src/oversight/checks.toml	write	yes	E2 E3	S2: pipeline.produc
 rust/plangraph-cli/tests/oversight_pipeline.rs	write	yes	E2 E3 X4 X5 X6 X7 X8 X9 X10 X11	S2: oversight run --check (new)
 deploy/systemd/pg-pipeline-check.service	write	yes	E2 E3	S2: hourly probe (new)
 deploy/systemd/pg-pipeline-check.timer	write	yes	E2 E3	S2: hourly probe (new)
+deploy/systemd/pg-pipeline-check-release.service	write	yes	E2 E3	S2: probe after a release (new)
+rust/worker-core/src/admission/decide.rs	write	yes	E2 X6 X15	S2: tier and factors per candidate (changed)
+rust/worker-core/src/admission/ledger.rs	write	yes	E2	S2: empty factors for a reused reservation (changed)
+rust/plangraph-cli/src/feeder/runtime/placement_record.rs	write	yes	E2 X15	S2: record tier and factors (changed)
 deploy/manifest.toml	write	yes	E2 E3	S2: unit activation (changed)
 docs/pipeline-check.md	write	yes	E2 E3	S2: operator description (new)
 rust/plangraph-cli/src/host_sync_release.rs	write	yes	E4	S3: module registration (changed)
@@ -36,6 +40,11 @@ rust/plangraph-cli/src/oversight/checks/memory.rs	read	yes	E1 E2 E3 E4	read
 rust/plangraph-cli/src/feeder/runtime/command.rs	read	yes	E1 E2 E3 E4	read
 rust/plangraph-cli/src/feeder/runtime/placement_record.rs	read	yes	E1 E2 E3 E4	read
 rust/plangraph-cli/src/feeder/shadow.rs	read	yes	E1 E2 E3 E4	read
+rust/plangraph-cli/src/feeder/mod.rs	read	yes	E1 E2 E3 E4	read
+rust/worker-core/src/admission/decide.rs	read	yes	E1 E2 E3 E4	read
+rust/worker-core/src/admission/ledger.rs	read	yes	E1 E2 E3 E4	read
+docs/native-codex-writer.md	read	yes	E1 E2 E3 E4	read
+deploy/systemd/pg-feeder.service	read	yes	E1 E2 E3 E4	read
 rust/pg-spawnd/src/spawn.rs	read	yes	E1 E2 E3 E4	read
 rust/pg-spawnd/src/placement.rs	read	yes	E1 E2 E3 E4	read
 rust/pg-spawnd/src/adapter.rs	read	yes	E1 E2 E3 E4	read

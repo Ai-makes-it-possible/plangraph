@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:SESSIONS-MODEL-LIST-FROM-ROUTE-TABLE (owner order of 2026-12-22: Claude 5.6 replaces 5.5; launcher refusals of 2026-12-23). Source digest SHA-256 4818500d7a11b21a1deea6a16ff36322ceee0f2ebab3f70281171e2d9d460e55 (of the item's block in the writer brief).
 - base commit. 783d0716bd82eb34d8169a8c00943527220638e7
-- card SHA-256. 4913bb66d556ce272895fdce9aabdc47dbd3f4925d56f2a5420d23d37c1221fa
-- tree SHA-256. c14371bd094cb8ba7099344b466dd52042c4aaf7fbc4106bc3d36e83ee450423
+- card SHA-256. ba7fc1c5332c88604dc420c45342429fec202967fd560aab2aee6e033fffb09e
+- tree SHA-256. e9765cab9014a4b20ee629a6de620b8e2375a7088c094a8f7e4d12b344903e33
 - evidence_after_deploy. On the controller host `plangraph setup check` names the models its sessions file lacks, `plangraph setup apply` writes them, and a `plangraph_session_launch` dry run with `claude-sonnet-5-6` is accepted.
 
 ## Dispatch prerequisites
@@ -32,6 +32,7 @@ The session launcher accepts every model of the route table. No list of models i
 
 - E1. `pg-spawnd session` (`request.rs::launch`). Slice S1: rule, table rows and Rust launcher.
 
+- The restart fixture launches the unlisted `requested-model` over the saved `saved-model` and expects exit 0 (`tests/fleet_launch/restart.rs:35`, `:48`, `:261`). S1 changes both to two different admitted models (`claude-sonnet-5-5` requested, `claude-opus-5-5` saved), keeping its precedence assertion. Other fixtures pass `sonnet` and `haiku`, which are aliases.
 - Add the four models to the registry as author-only entries in the shape of the Claude 5.5 entries (no provider, no leg). `python tools/registry.py check` and `validate` stay green.
 - `request::launch` refuses a model the rule does not admit, directly after the role refusal and before any counter, lock or record, dry runs and forwarded launches included: exit 2, `fleet-launch: model <name> is not in the route table catalog/ai-registry.json; no launch`.
 
@@ -48,8 +49,8 @@ The session launcher accepts every model of the route table. No list of models i
 - E3. `plangraph setup check` and `apply`, component `session-models`. Slice S3, after S1 and independent of S2.
 
 - `setup/manifest.toml` gains the component `session-models` (not explicit, target `.config/plangraph/sessions.json`, or the file of `$PLANGRAPH_SESSIONS_CONFIG`). A missing file is `skipped`; setup never creates one.
-- `check`: `drift` when the list lacks a table model, followed by one row `session-models missing <name>` per name; names outside the table are rows `session-models unknown <name>`.
-- `apply`: write the current list (the same function as S2), keep every other key, write atomically with mode 0600, backup included. Output holds model names, the component and its status only: no other value of the file, also not in errors.
+- `check` and `apply` use one function, the current list: the list S2 prints for the file's `models` (admitted ids, aliases, admitted old names), so retired ids are in neither. `check` reports `drift` exactly when `apply` would change the set, with one row `session-models missing <name>` per name it would add and `session-models unknown <name>` per name it would drop.
+- `apply`: write the current list, keep every other key, write atomically with mode 0600, backup included; a second `apply` is `skipped` and `check` is then clean. Output holds model names, the component and its status only: no other value of the file, also not in errors.
 
 ## Reuse
 
@@ -57,7 +58,7 @@ The session launcher accepts every model of the route table. No list of models i
 
 ## Tests
 
-Slice S1: X1 to X4 (worker-core rule tests and a case called from `rust/pg-spawnd/tests/fleet_launch/refusals.rs::check`). Slice S2: X5 to X8. Slice S3: X9 to X11.
+Slice S1: X1 to X4 (worker-core rule tests and `refusals.rs::check_unlisted_model`, listed under `--list` and dispatched in the custom harness `fleet_launch_parity.rs`, where an unlisted `--exact` name runs nothing and passes, `:67-91`). Slice S2: X5 to X8 and X12. Slice S3: X9 to X11.
 
 - X1. E1, changed. cargo target pg-worker-core::session_models::tests::table_models_aliases_and_prefixed_spellings_are_admitted. Asserts B1's admitted spellings.
 - X2. E1, changed. cargo target pg-worker-core::session_models::tests::claude_5_6_is_in_the_route_table. Asserts B1's new table rows.
@@ -67,6 +68,7 @@ Slice S1: X1 to X4 (worker-core rule tests and a case called from `rust/pg-spawn
 - X6. E2, changed. cargo target session_config::an_old_list_cannot_add_an_unlisted_model. Asserts B2's authority of the table: `gpt-4` is not kept.
 - X7. E2, changed. cargo target session_config::prefixed_spelling_is_kept_and_bad_efforts_become_empty. Asserts B2's kept spelling, `[]` for bad `efforts`, other keys unchanged.
 - X8. E2, preserved. pytest tests/test_spawner_sessions_inputs.py::test_refuses_unlisted_model_effort_mode_mcp. Asserts B2's tool refusal. All `tests/test_spawner_sessions*.py` and `tests/test_quota_pause.py` pass unchanged with the built `plangraph` on `PATH`, the Windows job included.
+- X12. E2, changed. cargo target session_config::the_session_tool_dry_run_uses_the_table_without_a_models_list. Asserts B2's tool path: the test starts `python3 -m plangraph.spawner.mcp` with the built `plangraph` on `PATH`, a sessions file without `models` (`PLANGRAPH_SESSIONS_CONFIG`) and a temporary git checkout with its origin, and calls `plangraph_session_launch` with `dry_run`: `claude-sonnet-5-6` is accepted, `gpt-4` refused. Without the Python line the file is refused, so it fails on the base. It drives the existing server over stdio and adds no Python.
 - X9. E3, changed. cargo target setup_sessions::an_old_list_is_reported_with_the_missing_names. Asserts B3's report; fails on base (no such component).
 - X10. E3, changed. cargo target setup_sessions::apply_writes_the_list_and_keeps_other_keys_and_mode. Asserts B3's written file, mode 0600; a second run is `skipped`.
 - X11. E3, changed. cargo target setup_sessions::output_holds_no_other_value_and_a_missing_file_stays_missing. Asserts B3's output: a marker value of another key never appears.
@@ -81,7 +83,7 @@ Slice S1: X1 to X4 (worker-core rule tests and a case called from `rust/pg-spawn
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
 | B1 | E1 | The launcher admits every model of the route table, `claude-sonnet-5-6` included, and refuses another with the table's name. | X1 X2 X3 X4 |
-| B2 | E2 | The session tool admits table models when the sessions file names none, and no list in the file adds a model. | X5 X6 X7 X8 |
+| B2 | E2 | The session tool admits table models when the sessions file names none, and no list in the file adds a model. | X5 X6 X7 X8 X12 |
 | B3 | E3 | `setup check` names the missing models and `setup apply` writes them without showing or changing any other value. | X9 X10 X11 |
 
 The card's check command and the named pytest modules are green, `setup_contract` stays green, and the pull request has its review from another model family. Each new source file has its `docs-map.d` entry and the changelog fragment names the change.

@@ -2,7 +2,7 @@
 
 - plan_source. keeper item plangraph:LE-BUSY-EXECUTABLE-FIXTURE-SECOND-RETRY (CI run 51291033925 of pull request 1663). Source digest SHA-256 a691bdf9fe96065a67c9ebd259d02468c8be4ae192fe9c8ba339dca4e99df842 (of the item's block in the writer brief).
 - base commit. 783d0716bd82eb34d8169a8c00943527220638e7
-- card SHA-256. 19793766dd66802a352223d9288e5086f40372dff58ff4ee41d17ed8a93da8d3
+- card SHA-256. 823fcd64f5c7bb1b35141d4b7f97a2bc4b31692292d6cde22facb0f8940e6c9a
 - tree SHA-256. ad076ff16534e8deb92869996d664fbeda2ab77538ee28cecd62e12b71bd7ee3
 - evidence_after_deploy. None; test code only. The CI of the pull request is the evidence.
 
@@ -42,7 +42,7 @@ Keep `Writer::hold`, `release`, `BUSY` and `RELEASED`. `run_with_writer` becomes
 ## Tests
 
 - X1. E1, changed. cargo target pg-worker-core::executable_test_support::busy::tests::a_second_retry_does_not_read_input. Asserts B1's one read: the first call reads the byte and returns true, the second returns false and reads nothing (inner function); fails on the base.
-- X2. E1, changed. cargo target deploy_host_check::a_second_writer_past_the_first_release_passes. Asserts B1's command success: a second `Writer` holds the fixture before the start and the closure releases it 30 ms after the first release. On the base the immediate second attempt is busy, the callback reads end of input and the command fails; with the change the growing pauses (280 ms in total) cover the hold.
+- X2. E1, changed. cargo target deploy_host_check::a_second_writer_past_the_first_release_passes. Asserts B1's command success: a second `Writer` holds the fixture before the start and the closure releases it 30 ms after the first release. On the base the immediate second attempt is busy, the callback reads end of input and the command fails; with the change the growing pauses (280 ms in total) cover the hold. X1 is the proof that always fails on the base; this test can pass there when the CLI is descheduled for those 30 ms.
 - X3. E1, preserved. cargo target deploy_host_check::staged_process_reader_does_not_block_host_binary_deployment. Asserts B2's unchanged behaviour.
 
 ## Non-goals

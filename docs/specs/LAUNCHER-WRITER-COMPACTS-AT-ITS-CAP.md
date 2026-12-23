@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:LAUNCHER-WRITER-COMPACTS-AT-ITS-CAP (owner order of 2026-12-23, D-7597). Source digest SHA-256 5b487ef46bde60b4a10d16efe4f143f0aa5b0d3eab7d09b2a24e758fe0d016eb (of the item's block in the writer brief).
 - base commit. 783d0716bd82eb34d8169a8c00943527220638e7
-- card SHA-256. 048f49901b659c673238d49f9a54a650fd815826acd24c1f0e6d5042febf12f1
-- tree SHA-256. 037d0efcb4d3ea83117bc7a5069159f8abc3eb5338de3e644ec965b62cb66714
+- card SHA-256. fa9c1915a11aba26005d25937fdbd5a76483094f7b838467043b91b9e9dce078
+- tree SHA-256. ba83030b5484468e0295f4a3da9caaca11ff1510abeddfecb1031c4238d4ff09
 - evidence_after_deploy. One launched writer passes its handoff cap, shows a compaction boundary and goes on in the same session with no handover order.
 
 ## Dispatch prerequisites
@@ -12,7 +12,7 @@
 
 ## Objective
 
-A writer session started by the launcher compacts at its handoff cap (250000 tokens by policy) and goes on in the same session.
+A writer session started by the Rust launcher compacts at its handoff cap (250000 tokens by policy) and goes on in the same session.
 
 ## Decision sources
 
@@ -32,6 +32,7 @@ Decisions:
 3. "No handover order" is reached without changing frozen Python: after the session id is known, the launcher writes `claude-hooks/ctx-guard-session/<session id>.json` with `{"off": true}` below `XDG_STATE_HOME` or `~/.local/state`. Raising the guard caps alone would not do: the compaction boundary still orders a handover.
 4. The override also drops the guard's hard-cap line. Accepted: compaction keeps the session below the handoff cap, so the hard cap is not reached. The guard's ready lock is not affected.
 5. A resume or respawn writes the override again for its session id. A dry run writes nothing and prints the window it would use. A failed write prints a warning and does not stop the session.
+6. A remote launch. The forwarded dry run and a numbered resume run `pg-spawnd session` on the destination (`remote.rs:146-159`), but a fresh launch runs the destination's `bin/fleet-launch` (`remote.rs:33`, `:53`). So a fresh writer started from another computer gets the new window and override only where that program is already the Rust verb (the per-host swap of PLACEMENT-R9-SESSION-LAUNCH). This item changes no forwarding and makes no swap. Until a computer is swapped, its remote fresh writers keep the old window; the forwarded dry run, being Rust, shows the new one and is no evidence for them.
 
 ## State and ownership
 
@@ -39,7 +40,7 @@ The override file belongs to the session id and is written atomically with mode 
 
 ## Call paths
 
-- E1. `pg-spawnd session` (`request.rs::launch`) -> `mod.rs::local`, also after a forward to another computer (`remote.rs`), which runs the same code with that computer's policy. Restart from a handoff: `restart.rs` compares a window named in the prompt with `effective_window`, so it gets the role-aware value.
+- E1. `pg-spawnd session` (`request.rs::launch`) -> `mod.rs::local`; after a forward to another computer the same code runs there only as decision 6 says. Restart from a handoff: `restart.rs` compares a window named in the prompt with `effective_window`, so it gets the role-aware value.
 
 ## Reuse
 
@@ -47,7 +48,7 @@ Extend `settings.rs`, the worker test of `placement.rs` (move it into one functi
 
 ## Tests
 
-In `rust/pg-spawnd/tests/fleet_launch/compaction.rs`, through the binary `pg-spawnd session` with the fake `claude` of the sandbox (`worker_roles` is `["writer"]` there). Existing dry-run cases that expect the old writer window are updated to the new rule.
+In `rust/pg-spawnd/tests/fleet_launch/compaction.rs`, through the binary `pg-spawnd session` with the fake `claude` of the sandbox (`worker_roles` is `["writer"]` there). `fleet_launch_parity.rs` is a custom harness: an `--exact` name it does not list runs nothing and passes (`:67-91`). The writer lists the five `compaction::` names under `--list` and dispatches each before the early return, so a filtered and an unfiltered run both execute it. One existing dry-run case is a worker role, `numbered writer` in `tests/fixtures/fleet-launch/dry-run.json`, and `fleet_launch/dry_run.rs:25` builds `caps-` paths for both launchers. It expects, for the pinned legacy launcher, the old window 1000000 and `caps-900000-950000.json`, and otherwise 900000 and `worker-900000-950000.json`.
 
 - X1. E1, changed. cargo target fleet_launch_parity::compaction::a_worker_role_compacts_at_its_handoff_cap. Asserts B1's number: policy caps 250000/300000 give 250000 in the settings file and the launch environment; fails on the base (400000).
 - X2. E1, changed. cargo target fleet_launch_parity::compaction::the_number_follows_the_policy_file. Asserts B1's source: caps 180000/220000 give 180000.
@@ -66,4 +67,4 @@ No change of the guard's Python, of policy values, of `ctx-watchdog`, of non-wor
 | B1 | E1 | A worker role compacts at its handoff cap; other roles keep their window. | X1 X2 X3 |
 | B2 | E1 | A worker session gets no handover order from the context guard. | X4 X5 |
 
-The card's `check_cmd` passes. Live: `evidence_after_deploy`. A host whose settings call `context_guard.py` directly instead of the wrapper ignores the override; check the installed hook there before the live step.
+The card's `check_cmd` passes. Live: `evidence_after_deploy`, from a launch on a computer whose `bin/fleet-launch` is the Rust verb (decision 6), with the window read from that session's settings file. A host whose settings call `context_guard.py` directly instead of the wrapper ignores the override; check the installed hook there before the live step.

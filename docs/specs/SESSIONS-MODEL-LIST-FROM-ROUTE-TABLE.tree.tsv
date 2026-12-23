@@ -5,10 +5,12 @@ rust/worker-core/src/session_models_tests.rs	write	yes	E1	S1: rule tests (new)
 rust/worker-core/src/lib.rs	write	yes	E1	S1: module registration (changed)
 rust/pg-spawnd/src/session/request.rs	write	yes	E1	S1: launch (changed)
 rust/pg-spawnd/tests/fleet_launch/refusals.rs	write	yes	E1	S1: check (changed)
+rust/pg-spawnd/tests/fleet_launch/restart.rs	write	yes	E1	S1: admitted model names (changed)
+rust/pg-spawnd/tests/fleet_launch_parity.rs	write	yes	E1 X4	S1: list and dispatch the refusal case (changed)
 rust/plangraph-cli/src/session_config.rs	write	yes	E2	S2: session-config (new)
 rust/plangraph-cli/src/lib.rs	write	yes	E2	S2: module registration (changed)
 rust/plangraph-cli/src/main.rs	write	yes	E2	S2: verb dispatch and usage (changed)
-rust/plangraph-cli/tests/session_config.rs	write	yes	E2 X5 X6 X7	S2: plangraph session-config (new)
+rust/plangraph-cli/tests/session_config.rs	write	yes	E2 X5 X6 X7 X12	S2: plangraph session-config (new)
 src/plangraph/spawner/sessions_config.py	write	yes	E2	S2: _load_config, _check_config (one added line, the rest deleted) (changed)
 docs/spawner-sessions.md	write	yes	E2	S2: model admission and setup (changed)
 setup/manifest.toml	write	yes	E3	S3: component session-models (changed)
@@ -35,3 +37,6 @@ rust/plangraph-cli/src/atomic.rs	read	yes	E1 E2 E3	read
 catalog/ai-registry.json	read	yes	E1 E2 E3	read
 catalog/ai-registry.schema.json	read	yes	E1 E2 E3	read
 tests/sessions_support.py	read	yes	E1 E2 E3	read
+src/plangraph/spawner/mcp.py	read	yes	E1 E2 E3	read
+rust/pg-spawnd/tests/fleet_launch/restart.rs	read	yes	E1 E2 E3	read
+rust/pg-spawnd/tests/fleet_launch_parity.rs	read	yes	E1 E2 E3	read

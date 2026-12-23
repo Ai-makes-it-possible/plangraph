@@ -16,7 +16,7 @@
         "changelog.d/LE-BUSY-EXECUTABLE-FIXTURE-SECOND-RETRY.md"
       ],
       "exports": ["executable_test_support::busy::run_with_writer_then"],
-      "forbid_paths": ["src/", "rust/plangraph-cli/src/"],
+      "forbid_paths": ["src/"],
       "smoke_checks": ["git diff --check"],
       "check_cmd": "sh -ec 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --features test-support --lib executable_test_support; i=0; while [ $i -lt 200 ]; do cargo test -q --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test deploy_host_check; i=$((i+1)); done'",
       "heldout_check": null,

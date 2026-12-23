@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:PIPELINE-PRODUCTION-CHECK-EVERY-HOUR (owner order, 2026-12-23). Source digest SHA-256 4e99bc41a64c59bc9700390d6a5b0368bbdfc4f6773611cd969f4378d44d9021 (of the item's block in the writer brief).
 - base commit. 783d0716bd82eb34d8169a8c00943527220638e7
-- card SHA-256. e7aaeea36891a01fdfc7e8a111030aa1b1d0731dc6b7ec46020beb8e160b9d0c
-- tree SHA-256. 1f6714ebeb9158dd82a359068d96b4cf8f97eca320baeffb2dcd61efc025c015
+- card SHA-256. 490c95aee0923f63617f907639d95c59db842e320c052c542de02d320cf44f76
+- tree SHA-256. 7e25ce1ddcc539bcdadaaa62f0a1717c769233a057dd4b575c9e3c3774b57126
 - evidence_after_deploy. One result per writer computer for each of 24 consecutive hours and one with trigger `release` after a release, read with `plangraph oversight pipeline show --json`.
 
 ## Dispatch prerequisites
@@ -19,8 +19,9 @@ A program checks every hour, and after each release, that feeder, spawner, balan
 What exists at the base:
 
 - The oversight runner, registry and inbox: `rust/plangraph-cli/src/oversight/runner.rs::run_checks`, `rust/plangraph-cli/src/oversight/checks/mod.rs::CHECK_IDS`, `rust/plangraph-cli/src/oversight/checks.toml`. A check has 30 seconds (`oversight/mod.rs::CHECK_TIMEOUT`), too little for a run.
+- The production writer: the feeder's card has `run_kind: native-codex` (`feeder/mod.rs:278-281`), which `spawn.rs:297-301` sends to `placement.rs::native_spawn`, not to the checkout path. A native run works in its own worktree under `runs/<run-id>/worktree` and then runs gates and review (`docs/native-codex-writer.md`).
 - The feeder dry tick: `plangraph feed --once --dry-run --live-facts` (`feeder/runtime/command.rs::options`) prints one JSON row with `would_start`, `first_refused` and `placement` (`winner`, and per computer `load_per_core`, `rank`, `refusal`; `feeder/runtime/placement_record.rs::evaluate`). The shipped `pg-feeder.service` is dry only.
-- Spawn: `rust/pg-spawnd/src/spawn.rs::spawn` takes `host` and a checkout card (`placement.rs::checkout_spawn`); `PG_SPAWND_ADAPTER` replaces the adapter in tests (`adapter.rs::command`).
+- Spawn: `rust/pg-spawnd/src/spawn.rs::spawn`; `PG_SPAWND_ADAPTER` replaces the adapter in tests (`adapter.rs::command`). Naming a `host` is refused while placement is on (`spawn.rs:69-77`).
 - Remote reads over the host registry: `oversight/collect.rs::targets` and `::remote_command`.
 - Incidents with a goal item and a once-only marker: `oversight/checks/run_failures.rs::deliver`.
 - A failed release step opens a finding per revision and step (`host_sync_release/rollout.rs::finding`), in the failing computer's inbox only. A new main tip gives a new subject, so failures in a row are not counted.
@@ -34,29 +35,29 @@ Decisions:
 2. Judged subjects, `<computer>:<subject>`, owner of the repair in brackets:
    - `feeder` [routing]: passes when the dry row names at least one item and a computer (`would_start`, or `first_refused` with `placement.winner` or `host`), or says `no_eligible_item`, `tick_budget` or `non_writer_host`. An `error` row, or one that `feeder/shadow.rs` classes unavailable, fails.
    - `spawn` [attended-impl]: passes when the smoke result is `ok`.
-   - `balance` [routing]: passes when the winner's `load_per_core` is at most 0.25 above the lowest among candidates without a refusal. A fixed margin on the measured load, not the scorer's own score, so a wrong scorer is seen. No evaluated placement fails.
+   - `balance` [routing]: fails when another candidate without a refusal, of the winner's tier, has `load_per_core` more than 0.25 below the winner's while its memory and disk factors are each at least the winner's. A busier computer with more memory or disk room passes: the chooser weighs all three (`admission/decide.rs:240-244`) after its tier (`:309-316`). A winner the chooser kept because it was the last one (`:322-328`) passes. No evaluated placement fails. For this the chooser returns per candidate its tier and its memory, CPU and disk factors and whether the winner was kept (`admission/decide.rs`, `ledger.rs` fills none for a reused reservation), and the feeder's placement row records them (`placement_record.rs::evaluate`).
    - `records` [attended-impl]: passes when the smoke output lists no unrecorded run.
    - `release` [attended-impl]: fails when the sync streak is at least 2, or the installed revision differs from main and that main tip is older than 2 hours. One signal names computer, reason, installed and wanted revision.
 3. A result older than 2 hours, or an unreachable computer, fails all but `release` with `no hourly result`.
 4. An incident is due when a subject has failed for 3600 seconds. The check keeps `failing_since` per subject in its stored data and clears it on a pass. The marker is `Pipeline failure <computer> <subject> since <time>:`; a second run finds it and writes nothing.
 5. The check period is 900 seconds, so the incident follows the hour mark within 15 minutes. The probe itself runs hourly.
-6. The smoke run is routed like any writer run (no `leg`), because the production route is what is tested. The prompt asks for one commit that adds one named file. Cost: about 24 very small runs per writer computer and day, plus one per release.
+6. The smoke run is the production writer path, routed like any writer run (no `leg`). The card has the feeder's shape without `item_key`: `run_kind: native-codex`, `repo` (the throwaway clone), `files` (the one file), `estimate_tokens`, plus `base_ref: refs/heads/main` and a `review_dir` below `pipeline/`; no `push_ref`, so nothing leaves the computer. No `host` argument; the throwaway repository is on no public allowlist, so the run cannot move away (`src/plangraph/spawner/overflow.py:278-281`). Judged is what the item asks: the run started, committed and ended. Gates, review and exit code are reported and not judged, since on a throwaway repository they say nothing about production. Cost: about 24 writer runs per writer computer and day plus one per release, each with whatever gate fix turns and review seats a native run starts; it is subscription quota, not money.
 
 ## State and ownership
 
-- `pg-spawnd pipeline-smoke --json` creates a new git repository under the spawner state folder `pipeline/`, spawns an implement run with `host` set to this computer, waits at most 900 seconds, then checks: terminal status `completed`, one new commit with the file, a readable `record.json`. It deletes a passing repository and keeps the last 3 failing ones. It takes a lock, so two smoke runs never overlap. On timeout it cancels the run and reports `smoke_timeout`.
+- `pg-spawnd pipeline-smoke --json` creates a bare origin and a clone with one commit on `main` below the spawner state folder `pipeline/`, spawns the card of decision 6 and waits at most 1800 seconds. `ok` means: the run ended, its record names a final head other than the base, and that commit in the run's own worktree holds the named file. No commit is a failure with the record's reason. A run not ended in time is cancelled and reported as `smoke_timeout`. After a pass it removes the run's worktree with `git worktree remove` and then both repositories; it keeps the last 3 failing ones and removes older ones the same way. It takes a lock that a second smoke waits for, so two never overlap.
 - The same output carries `unrecorded`: run folders and slot bindings older than 5 minutes without a readable record (`records_inventory.rs::run_record_paths`, the worker-core `slots.rs::SlotTable`).
-- `plangraph oversight pipeline probe` runs the feeder dry tick and the smoke verb as subprocesses, then writes `pipeline/result.json` atomically below the plangraph state folder (schema, time, computer, trigger `hourly` or `release`, installed revision, feeder row, smoke output). A step that dies is recorded as its failure; the file is always written.
+- `plangraph oversight pipeline probe --trigger hourly|release` runs the feeder dry tick (limit 300 seconds) and the smoke verb (its own limit) as subprocesses, then writes `pipeline/result.json` atomically below the plangraph state folder (schema, time, computer, trigger, installed revision, feeder row, smoke output). A step that dies or passes its limit is killed and recorded as its failure; the file is always written.
 - `plangraph oversight pipeline show --json` prints that file and the current sync streak. It writes nothing.
 - `host_sync_release/sync_streak.rs` owns `sync-streak.json`: count, first failure time, step, reason, installed and wanted revision. A failed cycle in `rollout_cli.rs::run_cycle` adds one; a successful activation or a current release removes the file; a deferral or `--dry-run` changes nothing. `unknown` stands for a revision that could not be read.
-- After a successful activation of a new revision, `rollout.rs::finish_cycle` starts the probe unit with `--no-block` and trigger `release`. A failed start is logged and does not fail the release.
+- After a successful activation of a new revision, `rollout.rs::finish_cycle` starts `pg-pipeline-check-release.service` with `--no-block`, a second unit because a start cannot pass an argument to the hourly one, and a start of a running unit is dropped. A failed start is logged and does not fail the release.
 
 ## Call paths
 
 - E1. `pg-spawnd pipeline-smoke --json`, the new smoke verb, run by the probe on the computer itself.
 - E2. `plangraph oversight run --due` on the keeper computer, row `pipeline.production` (`hosts = ["keeper"]`, `period = 900`, `to = ["attended-impl", "routing"]`). It reads its own result and runs `pipeline show --json` on each registered writer computer through `collect.rs::remote_command`, in parallel, each within 8 seconds.
-- E3. `plangraph oversight pipeline probe`, started by `pg-pipeline-check.timer` (hourly, `Persistent=true`) on every host; on a computer that takes no writers it writes a `non_writer_host` pass.
-- E4. `plangraph host-sync run`, which counts failures and after an activation starts the unit of E3.
+- E3. `plangraph oversight pipeline probe`, started by `pg-pipeline-check.timer` (hourly, `Persistent=true`) on every host and by the release unit; on a computer that takes no writers it writes a `non_writer_host` pass. Both units are `Type=oneshot` with `TimeoutStartSec=4200` (feeder limit, a wait for another smoke and the own smoke) and take `WorkingDirectory`, `EnvironmentFile` and `KillMode=process` from `pg-feeder.service`, so the run finds its tools and its supervisor outlives the unit.
+- E4. `plangraph host-sync run`, which counts failures and after an activation starts the release unit of E3.
 
 ## Reuse
 
@@ -64,19 +65,20 @@ Call `run_checks`, `collect::targets`, `collect::remote_command`, `spawn::spawn`
 
 ## Tests
 
-Slice S1, spawner: X1 to X3. Slice S2, probe and check: X4 to X11 (needs only the S1 verb name; tests use a fake `pg-spawnd`). Slice S3, host sync: X12 to X14, files separate from S1 and S2. All fail on the base.
+Slice S1, spawner: X1 to X3. Slice S2, probe and check: X4 to X11 and X15 (needs only the S1 verb name; tests use a fake `pg-spawnd`). Slice S3, host sync: X12 to X14, files separate from S1 and S2. All fail on the base.
 
-- X1. E1, changed. cargo target pipeline_smoke::a_committing_run_passes. Asserts B1's pass result, with a fake adapter that commits; fails on base (unknown verb).
-- X2. E1, changed. cargo target pipeline_smoke::a_run_without_commit_fails_with_reason. Asserts B1's failure with its reason.
+- X1. E1, changed. cargo target pipeline_smoke::a_committing_run_passes. Asserts B1's pass result: a fake adapter records the card (`native-codex`, `base_ref`, no `host`) and commits in the run worktree, and a gate exit after the commit still passes; fails on base (unknown verb).
+- X2. E1, changed. cargo target pipeline_smoke::a_run_without_commit_fails_with_reason. Asserts B1's failure with its reason, and `smoke_timeout` with a cancel for a run that does not end.
 - X3. E1, changed. cargo target pipeline_smoke::a_run_folder_without_record_is_listed. Asserts B1's `unrecorded` list.
 - X4. E2, changed. cargo target oversight_pipeline::feeder_fails_on_bad_and_passes_on_good. Asserts B2's feeder subject over fixture result files.
 - X5. E2, changed. cargo target oversight_pipeline::spawn_fails_on_bad_and_passes_on_good. Asserts B2's spawn subject.
-- X6. E2, changed. cargo target oversight_pipeline::balance_fails_on_bad_and_passes_on_good. Asserts B2's balance subject.
+- X6. E2, changed. cargo target oversight_pipeline::balance_fails_on_bad_and_passes_on_good. Asserts B2's balance subject: a busier winner with more memory or disk room passes, a dominated winner fails.
 - X7. E2, changed. cargo target oversight_pipeline::records_fails_on_bad_and_passes_on_good. Asserts B2's records subject.
 - X8. E2, changed. cargo target oversight_pipeline::release_fails_on_bad_and_passes_on_good. Asserts B2's release subject.
 - X9. E2, changed. cargo target oversight_pipeline::an_hour_old_failure_opens_one_incident_with_reason_and_owner. Asserts B3's single incident over two runs with a fake Keeper.
 - X10. E2, changed. cargo target oversight_pipeline::a_failing_sync_gives_one_alarm. Asserts B3's one finding naming computer, reason, installed and wanted, from a streak of 2.
 - X11. E3, changed. cargo target oversight_pipeline::probe_writes_a_result_when_a_step_dies. Asserts B4's result file.
+- X15. E2, changed. cargo target plangraph-cli::feeder::runtime::placement_record::tests::an_evaluated_row_carries_tier_and_factors. Asserts B2's inputs: the dry row the judge reads holds tier and factors.
 - X12. E4, changed. cargo target host_sync_streak::two_failed_cycles_record_reason_installed_and_wanted. Asserts B5's streak record, against a failing fixture.
 - X13. E4, changed. cargo target host_sync_streak::success_clears_and_deferral_keeps_the_streak. Asserts B5's streak reset rule.
 - X14. E4, changed. cargo target host_sync_streak::activation_starts_the_probe_with_trigger_release. Asserts B5's release trigger, with a stub `systemctl`.
@@ -90,7 +92,7 @@ No live feeder starts (the dry-only hold stays), no new placement rule, no harne
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
 | B1 | E1 | The smoke verb reports a real implement run as passed or failed with a reason, and lists unrecorded runs. | X1 X2 X3 |
-| B2 | E2 | Feeder, spawn, balance, records and release are judged for every writer computer. | X4 X5 X6 X7 X8 |
+| B2 | E2 | Feeder, spawn, balance, records and release are judged for every writer computer. | X4 X5 X6 X7 X8 X15 |
 | B3 | E2 | A subject failing for an hour opens one incident with reason and owner; a failing sync gives one alarm. | X9 X10 |
 | B4 | E3 | Every probe leaves a result, also when a step dies. | X11 |
 | B5 | E4 | Failed sync cycles are counted with their reason, and an activation starts a probe. | X12 X13 X14 |

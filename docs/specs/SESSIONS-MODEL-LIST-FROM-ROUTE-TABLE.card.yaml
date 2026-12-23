@@ -17,7 +17,10 @@
         "rust/plangraph-cli/src/atomic.rs",
         "catalog/ai-registry.json",
         "catalog/ai-registry.schema.json",
-        "tests/sessions_support.py"
+        "tests/sessions_support.py",
+        "src/plangraph/spawner/mcp.py",
+        "rust/pg-spawnd/tests/fleet_launch/restart.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs"
       ],
       "write_set": [
         "catalog/ai-registry.json",
@@ -26,6 +29,8 @@
         "rust/worker-core/src/lib.rs",
         "rust/pg-spawnd/src/session/request.rs",
         "rust/pg-spawnd/tests/fleet_launch/refusals.rs",
+        "rust/pg-spawnd/tests/fleet_launch/restart.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
         "rust/plangraph-cli/src/session_config.rs",
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/main.rs",
@@ -45,7 +50,7 @@
         "changelog.d/SESSIONS-MODEL-LIST-FROM-ROUTE-TABLE.md"
       ],
       "exports": ["plangraph session-config", "setup component session-models", "worker-core session_models"],
-      "forbid_paths": ["src/plangraph/planner/", "tests/", "tools/new_code_allowlist.txt"],
+      "forbid_paths": ["src/plangraph/planner/", "tools/new_code_allowlist.txt"],
       "smoke_checks": ["git diff --check", "python tools/registry.py check", "python tools/registry.py validate"],
       "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core session_models && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test session_config --test setup_sessions --test setup_contract && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test fleet_launch_parity",
       "heldout_check": null,
