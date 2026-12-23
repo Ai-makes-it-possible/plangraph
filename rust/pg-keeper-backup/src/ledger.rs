@@ -81,20 +81,40 @@ pub fn append_line(dir: &Path, line: &str) -> io::Result<()> {
     write(dir, &format!("{line}\n"))
 }
 
-/// A last line that is a whole record and lacks only its newline: the append was cut there.
-/// It is ended, in `text` too, and so counts; returns its file. A record cut anywhere else
-/// stays none.
-pub(crate) fn end_cut_record(dir: &Path, text: &mut String) -> io::Result<Option<String>> {
-    if text.ends_with('\n') {
-        return Ok(None);
+/// A last line that is a whole record, of a dump or of its copies, and lacks only its newline:
+/// the append was cut there. It gets the newline in `text`, and so counts; [`end_open_line`]
+/// writes it. `Some` holds the file of a dump record. A record cut anywhere else stays none.
+pub(crate) fn count_cut_record(text: &mut String) -> Option<Option<String>> {
+    let last = text.rsplit('\n').next().unwrap_or_default();
+    let dump = records(&format!("{last}\n"))
+        .next()
+        .map(|record| record.file.to_owned());
+    if dump.is_none() && !is_copy_record(last) {
+        return None;
     }
-    let last = format!("{}\n", text.rsplit('\n').next().unwrap_or_default());
-    let Some(file) = records(&last).next().map(|record| record.file.to_owned()) else {
-        return Ok(None);
-    };
-    write(dir, "")?;
     text.push('\n');
-    Ok(Some(file))
+    Some(dump)
+}
+
+/// Whether `line` is a whole record of the copies of a dump.
+fn is_copy_record(line: &str) -> bool {
+    let fields: Vec<_> = line.split(' ').collect();
+    let [stamp, seq, sha256, copied, failed, file] = fields[..] else {
+        return false;
+    };
+    names::unix_secs(stamp).is_some()
+        && seq.starts_with("seq=")
+        && sha256.starts_with("sha256=")
+        && copied.starts_with("copied=")
+        && failed.starts_with("failed=")
+        && file
+            .strip_prefix("file=")
+            .is_some_and(|f| names::parse(f).is_some())
+}
+
+/// End a last line that was left open.
+pub(crate) fn end_open_line(dir: &Path) -> io::Result<()> {
+    write(dir, "")
 }
 
 /// Write `text` after the last line, which is ended first, and make it durable.

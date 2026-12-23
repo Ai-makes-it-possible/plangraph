@@ -122,11 +122,12 @@ fn scp_target(route: &str, path: &str) -> String {
 /// that, so that a full disk frees itself.
 fn send(place: &Place, source: &Path, file: &str, sha256: &str) -> Result<(), String> {
     let Place { route, dir } = place;
-    // A listing or removal that fails is no reason to lose this run's copy.
+    // A listing or removal that fails is no reason to lose this run's copy. The mode comes
+    // first: without its write bit the folder would let nothing be removed.
     let listed = remote(
         route,
         &format!(
-            "find {dir}/ -maxdepth 1 -type f -name '.keeper-schema-seq*.part' \
+            "chmod 700 -- {dir}; find {dir}/ -maxdepth 1 -type f -name '.keeper-schema-seq*.part' \
              -mmin +1440 -printf '%f\\0' || true"
         ),
     );

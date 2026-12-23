@@ -23,11 +23,10 @@ pub(crate) fn left_over(
     // Without the ledger nothing is known to be unrecorded or safe to delete.
     let text = ledger::read(dir).inspect_err(|e| eprintln!("pg-keeper-backup: ledger: {e}"));
     let mut text = text.ok();
+    // A cut record counts at once, as it may name a temporary file, and is ended on disk only
+    // after the leftovers are gone, which makes room on a full disk.
+    let cut = text.as_mut().and_then(ledger::count_cut_record);
     let (mut dumps, mut taken) = (Vec::new(), Vec::new());
-    if let Some(text) = &mut text {
-        let cut = ledger::end_cut_record(dir, text).map_err(|e| format!("ledger: {e}"))?;
-        taken.extend(cut);
-    }
     for name in retention::files(dir).map_err(at_dir)? {
         let file = match (names::part_of(&name), &text) {
             (None, _) => name.as_str(),
@@ -47,6 +46,10 @@ pub(crate) fn left_over(
         if let Some((seq, stamp)) = names::parse(file) {
             dumps.push((stamp.to_owned(), seq, file.to_owned()));
         }
+    }
+    if let Some(dump) = cut {
+        ledger::end_open_line(dir).map_err(|e| format!("ledger: {e}"))?;
+        taken.extend(dump);
     }
     dumps.sort();
     let (Some(verify), Some(text)) = (verify, &text) else {

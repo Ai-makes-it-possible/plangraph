@@ -201,17 +201,33 @@ fn age(path: &Path) {
     file.set_modified(two_days_ago).unwrap();
 }
 
-#[test]
-fn a_full_host_is_freed_of_old_temporary_files_before_a_new_one_is_made() {
+/// A run to a host that has no room for a new temporary file while an old one is there.
+fn run_to_a_full_host(writable: bool) {
     let fleet = Fleet::new();
     let host = fleet.host("compact");
     let dump = names::dump_name(19200, 1_700_000_000);
     let old = format!(".{dump}.a1B2c3D4e5.part");
     seed(&host, [&*old], "left");
     age(&host.join(&old));
+    if !writable {
+        let mut folder = fs::metadata(&host).unwrap().permissions();
+        folder.set_readonly(true);
+        fs::set_permissions(&host, folder).unwrap();
+    }
     let out = run(&fleet, &[("FAKE_SSH_NO_ROOM", host.to_str().unwrap())]);
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(files(&host), dumps(&fleet.local), "{}", text(&out));
+}
+
+#[test]
+fn a_full_host_is_freed_of_old_temporary_files_before_a_new_one_is_made() {
+    run_to_a_full_host(true);
+}
+
+#[test]
+fn the_folder_mode_is_set_before_old_temporary_files_are_removed() {
+    // its owner can remove nothing until the run sets the mode
+    run_to_a_full_host(false);
 }
 
 #[test]

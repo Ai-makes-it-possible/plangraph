@@ -7,6 +7,7 @@ use fleet::{dumps, files, seed, text, Fleet, UNIT};
 use pg_keeper_backup::{ledger, names, LOCK_NAME};
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 /// What the fake `pg_dump` writes.
@@ -15,6 +16,21 @@ const DUMP: &str = "PGDMP seq=19200";
 /// A dump name of the current state, long before now.
 fn old(day: u64) -> String {
     names::dump_name(19200, 1_700_000_000 + day * 86_400)
+}
+
+/// The record of a tested dump `file` that holds [`DUMP`].
+fn tested(file: String) -> ledger::Entry {
+    let mut hash = ledger::Hashing::new(std::io::sink());
+    hash.write_all(DUMP.as_bytes()).unwrap();
+    let (sha256, size) = hash.finish().unwrap();
+    ledger::Entry {
+        stamp: names::stamp(names::now_secs()),
+        seq: 19200,
+        size,
+        sha256,
+        file,
+        verified: "yes",
+    }
 }
 
 /// The files of the ledger's records, in its order.
@@ -76,22 +92,11 @@ fn unrecorded_dumps_are_all_taken_oldest_first_and_temporary_files_go() {
 #[test]
 fn a_tested_dump_that_the_released_run_never_named_gets_its_name() {
     let fleet = Fleet::new();
-    let mut hash = ledger::Hashing::new(std::io::sink());
-    hash.write_all(DUMP.as_bytes()).unwrap();
-    let (sha256, size) = hash.finish().unwrap();
     // The released run wrote the temporary file, then the ledger line, then the name. The
     // second file is not the one that its line describes.
     for (file, bytes) in [(old(1), DUMP), (old(2), "PGD")] {
         seed(&fleet.local, [&*names::part_name(&file)], bytes);
-        let entry = ledger::Entry {
-            stamp: names::stamp(names::now_secs()),
-            seq: 19200,
-            size,
-            sha256: sha256.clone(),
-            file,
-            verified: "yes",
-        };
-        ledger::append(&fleet.local, &entry).unwrap();
+        ledger::append(&fleet.local, &tested(file)).unwrap();
     }
     let out = fleet.run_with(&UNIT, &[("FAKE_DOCKER_FULL", "1")]);
     assert!(!out.status.success(), "{}", text(&out));
@@ -180,21 +185,42 @@ fn a_retry_in_the_same_minute_records_the_same_bytes_once_and_refuses_others() {
 fn an_unrecorded_dump_whose_record_lacks_only_its_newline_gets_no_second_record() {
     let fleet = Fleet::new();
     seed(&fleet.local, [old(1).as_str()], DUMP);
-    let mut hash = ledger::Hashing::new(std::io::sink());
-    hash.write_all(DUMP.as_bytes()).unwrap();
-    let (sha256, size) = hash.finish().unwrap();
-    let entry = ledger::Entry {
-        stamp: names::stamp(names::now_secs()),
-        seq: 19200,
-        size,
-        sha256,
-        file: old(1),
-        verified: "yes",
-    };
     // the append stopped before the newline
-    fs::write(fleet.local.join(ledger::LEDGER_NAME), entry.line()).unwrap();
+    let line = tested(old(1)).line();
+    fs::write(fleet.local.join(ledger::LEDGER_NAME), line).unwrap();
     let out = fleet.run_with(&UNIT, &[("FAKE_DOCKER_FULL", "1")]);
     assert!(!out.status.success(), "{}", text(&out));
     assert_eq!(recorded(&fleet), [old(1)]);
     assert_eq!(files(&fleet.host("compact")), [old(1)]);
+}
+
+#[test]
+fn leftovers_go_before_a_cut_record_is_ended_and_the_one_it_names_stays() {
+    let fleet = Fleet::new();
+    // the released run, cut while it wrote the line, and another run's leftover
+    seed(&fleet.local, [&*names::part_name(&old(1))], DUMP);
+    seed(&fleet.local, [&*names::part_name(&old(2))], "cut");
+    let path = fleet.local.join(ledger::LEDGER_NAME);
+    fs::write(&path, tested(old(1)).line()).unwrap();
+    // as on a full disk: the ledger can be read and not written
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    let out = fleet.run_with(&UNIT, &[]);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("ledger:"), "{}", text(&out));
+    let kept = [LOCK_NAME.to_owned(), ledger::LEDGER_NAME.to_owned(), old(1)];
+    assert_eq!(files(&fleet.local), kept);
+}
+
+#[test]
+fn a_copy_record_that_lacks_only_its_newline_is_not_sent_or_written_again() {
+    let fleet = Fleet::new();
+    assert!(fleet.run_with(&UNIT, &[]).status.success());
+    let whole = fleet.ledger();
+    // the append of the copy record stopped before the newline
+    fs::write(fleet.local.join(ledger::LEDGER_NAME), whole.trim_end()).unwrap();
+    let out = fleet.run_with(&UNIT, &[("FAKE_DOCKER_FULL", "1")]);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert_eq!(fleet.ledger(), whole);
+    let calls = fs::read_to_string(fleet.tmp.path().join("calls.log")).unwrap();
+    assert_eq!(calls.matches("scp ").count(), 2, "{calls}");
 }
