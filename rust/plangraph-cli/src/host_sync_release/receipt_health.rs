@@ -1,34 +1,64 @@
-//! Read on its own host whether each release unit is current and healthy.
+//! Read on its own host what each release unit says about itself.
 use crate::deploy_manifest::stamp::committed_blob;
-use crate::deploy_manifest::systemd::{enabled, Properties};
+use crate::deploy_manifest::systemd::Properties;
 use crate::deploy_manifest::{Manifest, Scope, UnitEntry, MANIFEST_PATH};
-use crate::land::{deploy_host::Sys, deploy_run::exit_micros};
+use crate::land::deploy_run::exit_micros;
+use pg_worker_core::host_command;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
-    time::UNIX_EPOCH,
+    process::Command,
+    time::{Duration, UNIX_EPOCH},
 };
 
-const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecMainStartTimestamp,ExecMainExitTimestamp";
+const PROPERTIES: &str = "Id,LoadState,ActiveState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp";
+/// A hung manager must not stall the rollout or the fleet read that asks it.
+const MANAGER_DEADLINE: Duration = Duration::from_secs(3);
 
-/// `ok`, or why the unit proves nothing; `on` marks a unit that is enabled or running.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+/// Separate facts from one read of a unit; none of them stands in for another.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub(crate) struct UnitHealth {
-    pub(crate) state: String,
-    pub(crate) on: bool,
+    pub(crate) failed: bool,
+    /// Whether the loaded definition is the release's; `None` when either cannot be read.
+    pub(crate) current: Option<bool>,
+    pub(crate) run: Run,
 }
 
+/// What the unit's process shows about the installed definition.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Run {
+    Proven,
+    Inactive,
+    TimerInactive,
+    /// No good run since the installation yet.
+    Pending,
+    OldProcess,
+    Missing,
+    #[default]
+    Unknown,
+}
+
+fn manager(argv: &[&str], deadline: Duration) -> Option<String> {
+    let (program, args) = argv.split_first()?;
+    let bytes = host_command::output(Command::new(program).args(args), deadline).ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Asks the manager for the output of one command line.
+type Systemctl<'a> = dyn Fn(&[&str]) -> Option<String> + 'a;
+
 /// One `systemctl show` for every unit of a manager; a unit it does not answer for stays absent.
-fn show(sys: &dyn Sys, scope: Scope, units: &[&str]) -> BTreeMap<String, String> {
+fn show(systemctl: &Systemctl, scope: Scope, units: &[&str]) -> BTreeMap<String, String> {
     let mut argv = vec!["env", "TZ=UTC", "systemctl"];
     if scope == Scope::User {
         argv.push("--user");
     }
     argv.extend(["show", "-p", PROPERTIES, "--"]);
     argv.extend(units);
-    let Ok((true, text)) = sys.run(&argv) else {
+    let Some(text) = systemctl(&argv) else {
         return BTreeMap::new();
     };
     text.split("\n\n")
@@ -39,33 +69,36 @@ fn show(sys: &dyn Sys, scope: Scope, units: &[&str]) -> BTreeMap<String, String>
         .collect()
 }
 
-fn running(props: &Properties<'_>) -> bool {
-    matches!(
-        props.get("ActiveState"),
-        Some("active" | "activating" | "reloading")
-    )
+fn written(file: &Path) -> Option<u64> {
+    let modified = fs::metadata(file).and_then(|meta| meta.modified()).ok()?;
+    Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 
-fn turned_on(props: &Properties<'_>) -> bool {
-    running(props) || props.get("UnitFileState").is_some_and(enabled)
+/// Whether the main process started after every one of `files` was written.
+fn started_after(props: &Properties<'_>, files: &[&Path]) -> Option<bool> {
+    let start = props.get("ExecMainStartTimestamp").and_then(exit_micros)?;
+    let mut last = 0;
+    for file in files {
+        last = last.max(written(file)?);
+    }
+    // systemd prints whole seconds, so a start in the writing's own second does not count.
+    Some(start > 0 && start as u64 / 1_000_000 > last)
+}
+
+/// The program of `ExecStart`, as the manager resolved it.
+fn program<'a>(props: &Properties<'a>) -> Option<&'a Path> {
+    let (_, rest) = props.get("ExecStart")?.split_once("path=")?;
+    Some(Path::new(rest.split_once(" ;")?.0))
 }
 
 /// Whether the last run started after the installed definition was written and succeeded.
 fn ran_well(props: &Properties<'_>, fragment: &Path) -> bool {
     let at = |key| props.get(key).and_then(exit_micros);
-    let installed = fs::metadata(fragment)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-    // systemd prints whole seconds, so a run in the installation's own second does not count.
     props.get("Result") == Some("success")
-        && installed
-            .zip(at("ExecMainStartTimestamp"))
-            .is_some_and(|(installed, start)| {
-                start > 0
-                    && start as u64 / 1_000_000 > installed.as_secs()
-                    && at("ExecMainExitTimestamp").is_some_and(|exit| exit >= start)
-            })
+        && started_after(props, &[fragment]) == Some(true)
+        && at("ExecMainStartTimestamp")
+            .zip(at("ExecMainExitTimestamp"))
+            .is_some_and(|(start, exit)| exit >= start)
 }
 
 struct Release<'a> {
@@ -76,76 +109,85 @@ struct Release<'a> {
 }
 
 impl Release<'_> {
-    fn state(&self, entry: &UnitEntry, unit: &str) -> &'static str {
+    fn health(&self, entry: &UnitEntry, unit: &str) -> UnitHealth {
         let Some(props) = self.shown.get(unit).map(|text| Properties::parse(text)) else {
-            return "unknown";
+            return UnitHealth::default();
         };
-        match props.get("LoadState") {
-            Some("loaded") => {}
-            Some("not-found") => return "missing",
-            _ => return "unknown",
-        }
-        let Some(fragment) = props.get("FragmentPath").map(Path::new) else {
-            return "unknown";
+        let fragment = props.get("FragmentPath").map(Path::new);
+        let installed = fragment.and_then(|file| fs::read(file).ok());
+        let current = installed
+            .zip(self.sources.get(unit))
+            .zip(props.get("NeedDaemonReload"))
+            .map(|((installed, source), reload)| installed == *source && reload == "no");
+        let run = match props.get("LoadState") {
+            Some("loaded") => self.run(entry, unit, &props, fragment),
+            Some("not-found") => Run::Missing,
+            _ => Run::Unknown,
         };
-        if props.get("NeedDaemonReload") != Some("no")
-            || fs::read(fragment).ok().as_ref() != self.sources.get(unit)
-        {
-            return "stale";
+        UnitHealth {
+            failed: props.get("ActiveState") == Some("failed")
+                || props
+                    .get("Result")
+                    .is_some_and(|result| result != "success"),
+            current,
+            run,
         }
-        if props.get("ActiveState") == Some("failed") {
-            return "failed";
-        }
-        let timer = companion(entry, unit);
+    }
+
+    fn run(
+        &self,
+        entry: &UnitEntry,
+        unit: &str,
+        props: &Properties<'_>,
+        fragment: Option<&Path>,
+    ) -> Run {
+        let active = |props: &Properties<'_>| props.get("ActiveState") == Some("active");
+        let timer = unit
+            .strip_suffix(".service")
+            .map(|stem| format!("{stem}.timer"))
+            .filter(|timer| entry.files.contains(timer));
         if let Some(timer) = &timer {
             if !self
                 .shown
                 .get(timer)
-                .is_some_and(|text| Properties::parse(text).get("ActiveState") == Some("active"))
+                .is_some_and(|text| active(&Properties::parse(text)))
             {
-                return "timer_inactive";
+                return Run::TimerInactive;
             }
         } else if self.handlers.contains(unit) {
-            return "ok";
+            return Run::Proven;
         }
         if timer.is_some() || props.get("Type") == Some("oneshot") {
-            return if ran_well(&props, fragment) {
-                "ok"
-            } else if props
-                .get("Result")
-                .is_some_and(|result| result != "success")
-            {
-                "failed"
-            } else {
-                "not_run"
+            return match fragment.is_some_and(|fragment| ran_well(props, fragment)) {
+                true => Run::Proven,
+                false => Run::Pending,
             };
         }
-        if props.get("ActiveState") == Some("active") {
-            "ok"
-        } else {
-            "inactive"
+        if !active(props) {
+            return Run::Inactive;
         }
-    }
-
-    fn on(&self, entry: &UnitEntry, unit: &str) -> bool {
-        let on = |name: &str| {
-            self.shown
-                .get(name)
-                .is_some_and(|text| turned_on(&Properties::parse(text)))
-        };
-        on(unit) || companion(entry, unit).is_some_and(|timer| on(&timer))
+        if !unit.ends_with(".service") {
+            return Run::Proven;
+        }
+        // A service that runs on may still be the process from before the installation.
+        match fragment
+            .zip(program(props))
+            .and_then(|(fragment, program)| started_after(props, &[fragment, program]))
+        {
+            Some(true) => Run::Proven,
+            Some(false) => Run::OldProcess,
+            None => Run::Unknown,
+        }
     }
 }
 
-/// The timer of the same family that starts this service.
-fn companion(entry: &UnitEntry, unit: &str) -> Option<String> {
-    unit.strip_suffix(".service")
-        .map(|stem| format!("{stem}.timer"))
-        .filter(|timer| entry.files.contains(timer))
+/// Observe the units of this host, giving each manager call a deadline.
+pub(super) fn observe_host(repo: &Path, head: &str) -> BTreeMap<String, UnitHealth> {
+    observe(repo, head, &|argv| manager(argv, MANAGER_DEADLINE))
 }
 
 /// Observe the manifest's systemd units against their definitions at `head`.
-pub(super) fn observe(repo: &Path, head: &str, sys: &dyn Sys) -> BTreeMap<String, UnitHealth> {
+fn observe(repo: &Path, head: &str, systemctl: &Systemctl) -> BTreeMap<String, UnitHealth> {
     let blob = |path: &str| committed_blob(repo, head, path).ok().flatten();
     let Some(manifest) = blob(MANIFEST_PATH)
         .and_then(|bytes| Manifest::parse(std::str::from_utf8(&bytes).ok()?).ok())
@@ -186,7 +228,7 @@ pub(super) fn observe(repo: &Path, head: &str, sys: &dyn Sys) -> BTreeMap<String
             .map(|(_, unit)| *unit)
             .collect();
         if !names.is_empty() {
-            shown.extend(show(sys, scope, &names));
+            shown.extend(show(systemctl, scope, &names));
         }
     }
     let release = Release {
@@ -196,13 +238,7 @@ pub(super) fn observe(repo: &Path, head: &str, sys: &dyn Sys) -> BTreeMap<String
     };
     units
         .iter()
-        .map(|(entry, unit)| {
-            let health = UnitHealth {
-                state: release.state(entry, unit).into(),
-                on: release.on(entry, unit),
-            };
-            ((*unit).to_owned(), health)
-        })
+        .map(|(entry, unit)| ((*unit).to_owned(), release.health(entry, unit)))
         .collect()
 }
 

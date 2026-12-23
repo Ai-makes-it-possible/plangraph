@@ -53,7 +53,9 @@ fn classify_with(response: &mut Value, held_feeder: impl Fn(&str) -> bool) {
                 reason
                     .as_str()
                     .and_then(|reason| reason.split_once(':'))
-                    .is_some_and(|(host, unit)| unit.starts_with("pg-feeder.") && held_feeder(host))
+                    .is_some_and(|(host, unit)| {
+                        unit.starts_with("pg-feeder.") && off(unit) && held_feeder(host)
+                    })
             })
             .cloned()
             .collect();
@@ -89,6 +91,18 @@ fn classify_with(response: &mut Value, held_feeder: impl Fn(&str) -> bool) {
             }
         }
     }
+}
+
+/// Whether a pair's notes show nothing but a unit that is off.
+fn off(pair: &str) -> bool {
+    pair.split_once(" (").is_none_or(|(_, notes)| {
+        notes.trim_end_matches(')').split("; ").all(|note| {
+            matches!(
+                note,
+                "roles unreadable" | "unit inactive" | "timer inactive"
+            )
+        })
+    })
 }
 
 /// Whether a missing pair is covered by the owner hold in this deployment row.
@@ -128,6 +142,7 @@ fn deploy_scan_reports_the_feeder_owner_hold() {
             {"key":"plangraph:MIXED", "missing":["PRIMARY:pg-feeder.timer (timer inactive)","reader:pg-snapshot-pull.timer","live_evidence_missing"]},
             {"key":"plangraph:HELD", "missing":["fixture-local:pg-feeder.timer","primary:pg-feeder.service"]},
             {"key":"plangraph:REMOTE", "missing":["reader:pg-feeder.timer"]},
+            {"key":"plangraph:FAILED", "missing":["primary:pg-feeder.service (unit failed)"]},
         ],
     });
     classify_at(&mut response, home.path(), &config);
@@ -139,6 +154,9 @@ fn deploy_scan_reports_the_feeder_owner_hold() {
     );
     assert_eq!(response["listed"][0]["reason"], "evidence_unverified: deploy_pending: PRIMARY:pg-feeder.timer (timer inactive), reader:pg-snapshot-pull.timer, live_evidence_missing");
     assert_eq!(rows[1]["reason"], "owner_hold");
+    // A failed unit is a failure, whatever the hold says.
+    assert!(rows[3].get("reason").is_none());
+    assert!(rows[3].get("owner_holds").is_none());
     assert!(rows[2].get("reason").is_none());
     assert!(rows[2].get("owner_holds").is_none());
     let mut text = String::new();

@@ -4,19 +4,23 @@ use crate::deploy_manifest::stamp::committed_blob;
 use crate::deploy_manifest::{
     on_roles, report, retired_unit, roles, Manifest, UnitEntry, MANIFEST_PATH,
 };
-use crate::host_sync::release::receipt_health::UnitHealth;
+use crate::host_sync::release::receipt_health::{Run, UnitHealth};
 use pg_worker_core::hosts::HostRegistry;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 const UNNAMED: &str = "(hosts unnamed)";
 
-/// Whether the release holds the item's landings, its installed binaries and its unit health.
-type Receipt = (bool, BTreeSet<String>, BTreeMap<String, UnitHealth>);
+/// The item's landings the release holds, its installed binaries and its unit health.
+type Receipt = (
+    BTreeSet<String>,
+    BTreeSet<String>,
+    BTreeMap<String, UnitHealth>,
+);
 
 #[derive(Deserialize)]
 pub(super) struct Request {
@@ -28,10 +32,8 @@ pub(super) struct Request {
     parts: BTreeMap<String, BTreeSet<String>>,
     /// `(host, unit)` pairs the verified deploy rows prove.
     proven: Vec<(Value, Value)>,
-    /// Deploy rows of the form `{host, unit, hold: D-id}`.
-    holds: Vec<Value>,
-    /// Rows of the decisions log and which later decision retires which.
-    decisions: (BTreeMap<String, Vec<String>>, BTreeMap<String, String>),
+    /// The commits a release must hold to have delivered the item.
+    landings: BTreeSet<String>,
     coverage: BTreeMap<String, Option<Receipt>>,
     repo: Option<PathBuf>,
     head: Option<String>,
@@ -102,7 +104,7 @@ fn place(manifest: Option<&Manifest>, target: &str, own_repo: bool) -> Place {
         Some(name) => manifest
             .binary
             .iter()
-            .filter(|entry| entry.bin == name || entry.package == name)
+            .filter(|entry| entry.bin == name)
             .map(|entry| (entry.hosts.as_slice(), entry.not_deployed.is_none()))
             .collect(),
         None => manifest
@@ -134,16 +136,6 @@ fn place(manifest: Option<&Manifest>, target: &str, own_repo: bool) -> Place {
 
 fn is_member(entry: &UnitEntry, unit: &str) -> bool {
     entry.source_dir() == "deploy/systemd" && entry.files.iter().any(|file| file == unit)
-}
-
-/// Whether a decision cell names the unit, by its file name or its family stem.
-fn names(row: &str, unit: &str) -> bool {
-    let stem = unit.rsplit_once('.').map_or(unit, |(stem, _)| stem);
-    row.split('|').nth(3).is_some_and(|cell| {
-        cell.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.@".contains(c)))
-            .map(|word| word.trim_end_matches('.'))
-            .any(|word| word == unit || word == stem)
-    })
 }
 
 struct Gate {
@@ -191,7 +183,12 @@ impl Gate {
             hosts = request.parts.get(target).cloned().unwrap_or_default();
         }
         let Place::Roles(wanted) = place else {
-            return hosts;
+            // A target no role places is owed by the whole release roster.
+            return if hosts.is_empty() {
+                self.every_host()
+            } else {
+                hosts
+            };
         };
         let fits = |host: &String| {
             self.roles(host)
@@ -215,88 +212,70 @@ impl Gate {
             .find(|(name, _)| self.id(name) == id)
             .and_then(|(_, receipt)| receipt.as_ref());
         let health = receipt.and_then(|(_, _, units)| units.get(target));
-        let failed = health.is_some_and(|health| health.state == "failed");
-        let proven = self.request.proven.iter().any(|(name, unit)| {
-            unit.as_str() == Some(target) && name.as_str().is_some_and(|name| self.id(name) == id)
-        });
-        let released = receipt.is_some_and(|(covers, binaries, _)| {
-            *covers
-                && match target.strip_prefix("bin:") {
-                    Some(name) => self.installed(name, binaries),
-                    None => health.is_some_and(|health| health.state == "ok"),
-                }
-        });
-        if released || (proven && !failed) {
-            return None;
-        }
-        let mut reasons: Vec<String> = health
-            .filter(|health| health.state != "ok")
-            .map(|health| state_text(&health.state))
-            .into_iter()
-            .collect();
-        for hold in &self.request.holds {
-            if hold["unit"].as_str() != Some(target)
-                || hold["host"].as_str().map(|name| self.id(name)) != Some(id.clone())
-            {
-                continue;
+        // Failed is asked first: neither a release nor a deploy row outweighs it.
+        if !health.is_some_and(|health| health.failed) {
+            let proven = self.request.proven.iter().any(|(name, unit)| {
+                unit.as_str() == Some(target)
+                    && name.as_str().is_some_and(|name| self.id(name) == id)
+            });
+            let released = receipt.is_some_and(|(held, binaries, _)| {
+                let landings = &self.request.landings;
+                !landings.is_empty()
+                    && landings.is_subset(held)
+                    && match target.strip_prefix("bin:") {
+                        Some(name) => binaries.contains(name),
+                        None => health.is_some_and(|health| {
+                            health.current == Some(true) && health.run == Run::Proven
+                        }),
+                    }
+            });
+            if proven || released {
+                return None;
             }
-            let Some(decision) = hold["hold"].as_str() else {
-                continue;
-            };
-            // A hold without a refusal satisfies the pair: `?` leaves with no gap.
-            let why = self.refusal(decision, target, health)?;
-            reasons.push(format!("hold {decision} {why}"));
         }
-        Some(reasons)
-    }
-
-    fn installed(&self, name: &str, binaries: &BTreeSet<String>) -> bool {
-        binaries.contains(name)
-            || self.manifest.as_ref().is_some_and(|manifest| {
-                manifest
-                    .binary
-                    .iter()
-                    .any(|entry| entry.package == name && binaries.contains(&entry.bin))
-            })
-    }
-
-    /// Why a hold does not count: the decision must be live and name the unit, and the unit off.
-    fn refusal(&self, decision: &str, unit: &str, health: Option<&UnitHealth>) -> Option<String> {
-        let (rows, superseded) = &self.request.decisions;
-        let Some(rows) = rows.get(decision) else {
-            return Some("is not recorded".into());
-        };
-        if let Some(later) = superseded.get(decision) {
-            return Some(format!("is superseded by {later}"));
-        }
-        if !rows.iter().any(|row| names(row, unit)) {
-            return Some("does not name the unit".into());
-        }
-        health
-            .is_some_and(|health| health.on)
-            .then(|| "ended: the unit is on".into())
+        Some(
+            health
+                .and_then(state_text)
+                .map(str::to_owned)
+                .into_iter()
+                .collect(),
+        )
     }
 }
 
-fn state_text(state: &str) -> String {
-    match state {
-        "not_run" => "no successful run since install".into(),
-        "timer_inactive" => "timer inactive".into(),
-        "unknown" => "unit health unknown".into(),
-        state => format!("unit {state}"),
-    }
+/// Why the unit's own reading does not prove it; `None` when the reading is sound.
+fn state_text(health: &UnitHealth) -> Option<&'static str> {
+    Some(match (health.failed, health.run, health.current) {
+        (true, ..) => "unit failed",
+        (_, Run::Missing, _) => "unit missing",
+        (_, _, None) | (_, Run::Unknown, _) => "unit health unknown",
+        (_, _, Some(false)) => "unit stale",
+        (_, Run::Inactive, _) => "unit inactive",
+        (_, Run::TimerInactive, _) => "timer inactive",
+        (_, Run::Pending, _) => "no successful run since install",
+        (_, Run::OldProcess, _) => "old process",
+        (_, Run::Proven, _) => return None,
+    })
+}
+
+/// A manifest this binary cannot read narrows nothing.
+fn manifest_at(repo: Option<&Path>, head: Option<&str>) -> Option<Manifest> {
+    let bytes = committed_blob(repo?, head?, MANIFEST_PATH).ok().flatten()?;
+    Manifest::parse(std::str::from_utf8(&bytes).ok()?).ok()
+}
+
+/// Whether the manifest of main owes any of `targets` a proof.
+pub(super) fn owes(targets: &[String], repo: Option<&Path>, head: &str, own_repo: bool) -> bool {
+    let manifest = manifest_at(repo, Some(head));
+    targets
+        .iter()
+        .any(|target| !matches!(place(manifest.as_ref(), target, own_repo), Place::Nowhere))
 }
 
 impl Request {
     /// The missing pairs, sorted, each with the reason a reader needs.
     pub(super) fn missing(self) -> Vec<String> {
-        // A manifest this binary cannot read narrows nothing.
-        let manifest = self
-            .repo
-            .as_deref()
-            .zip(self.head.as_deref())
-            .and_then(|(repo, head)| committed_blob(repo, head, MANIFEST_PATH).ok().flatten())
-            .and_then(|bytes| Manifest::parse(std::str::from_utf8(&bytes).ok()?).ok());
+        let manifest = manifest_at(self.repo.as_deref(), self.head.as_deref());
         let gate = Gate {
             roster: Roster::load(),
             manifest,

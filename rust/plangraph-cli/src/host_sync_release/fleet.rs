@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn the_fleet_read_keeps_the_unit_health_a_host_reports() {
         let bin = tempfile::tempdir().unwrap();
-        let health = json!({"job.service": {"state": "failed", "on": true}});
+        let health = json!({"job.service": {"failed": true}});
         let receipt = json!({"status": "current", "schema": 1, "build_head": "a".repeat(40),
             "binaries": {"plangraph": "b".repeat(64)}, "unit_health": health});
         pg_worker_core::executable_test_support::write_executable(

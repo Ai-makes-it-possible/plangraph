@@ -1,10 +1,7 @@
-//! Unit health as a release receipt reads it on its own host.
+//! What a release receipt reads about each unit on its own host.
 use super::*;
-use crate::deploy_manifest::stamp::git;
-use std::{
-    path::PathBuf,
-    time::{Duration, UNIX_EPOCH},
-};
+use pg_worker_core::git_test_support;
+use std::time::Instant;
 
 const MANIFEST: &str = r#"
 [[unit]]
@@ -14,7 +11,7 @@ hosts = ["all"]
 first_run = "check"
 [[unit]]
 name = "daemon"
-files = ["daemon.service", "daemon-alert.service"]
+files = ["daemon.service", "daemon-alert.service", "ghost.service"]
 enable = "daemon.service"
 hosts = ["all"]
 first_run = "check"
@@ -30,29 +27,33 @@ const INSTALLED: u64 = 1_767_225_600;
 const BEFORE: &str = "Wed 2025-12-31 23:59:00 UTC";
 const AFTER: &str = "Thu 2026-01-01 00:01:00 UTC";
 
+/// Date `file` as written at `seconds` after the epoch.
+fn date(file: &Path, seconds: u64) {
+    fs::File::options()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+        .unwrap();
+}
+
 struct Host {
     root: tempfile::TempDir,
     head: String,
     shown: Vec<(String, String)>,
 }
 
-impl Sys for Host {
-    fn run(&self, argv: &[&str]) -> Result<(bool, String), String> {
+impl Host {
+    fn answer(&self, argv: &[&str]) -> String {
         assert_eq!(argv[..3], ["env", "TZ=UTC", "systemctl"]);
         let blocks: Vec<_> = argv
             .iter()
             .filter_map(|arg| self.shown.iter().find(|(name, _)| name == arg))
             .map(|(name, props)| format!("Id={name}\n{props}"))
             .collect();
-        Ok((true, blocks.join("\n\n")))
+        blocks.join("\n\n")
     }
 
-    fn home(&self) -> PathBuf {
-        self.root.path().to_owned()
-    }
-}
-
-impl Host {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("repo");
@@ -71,22 +72,18 @@ impl Host {
             "[Unit]\nOnFailure=daemon-alert.service\n",
         )
         .unwrap();
-        for args in [
-            vec!["init", "-q", "-b", "main"],
-            vec!["add", "-A"],
-            vec![
-                "-c",
-                "user.name=f",
-                "-c",
-                "user.email=f@example.invalid",
-                "commit",
-                "-qm",
-                "u",
-            ],
-        ] {
-            git(&repo, &args).unwrap();
-        }
-        let head = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+        let git = |args: &[&str]| {
+            let output = git_test_support::command(&repo)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "u"]);
+        let head = git(&["rev-parse", "HEAD"]);
         Self {
             root,
             head,
@@ -97,16 +94,12 @@ impl Host {
     /// Install the release's definition and report `state` for it.
     fn show(&mut self, name: &str, state: &str) {
         let fragment = self.root.path().join(name);
+        let source = self.root.path().join("repo/deploy/systemd").join(name);
         pg_worker_core::executable_test_support::write_executable(
             &fragment,
-            fs::read(self.root.path().join("repo/deploy/systemd").join(name)).unwrap(),
+            fs::read(source).unwrap(),
         );
-        fs::File::options()
-            .write(true)
-            .open(&fragment)
-            .unwrap()
-            .set_modified(UNIX_EPOCH + Duration::from_secs(INSTALLED))
-            .unwrap();
+        date(&fragment, INSTALLED);
         self.shown.retain(|(shown, _)| shown != name);
         self.shown.push((
             name.into(),
@@ -117,65 +110,98 @@ impl Host {
         ));
     }
 
-    fn health(&self, unit: &str) -> (String, bool) {
-        let health = observe(&self.root.path().join("repo"), &self.head, self);
-        (health[unit].state.clone(), health[unit].on)
+    fn health(&self, unit: &str) -> UnitHealth {
+        let repo = self.root.path().join("repo");
+        observe(&repo, &self.head, &|argv| Some(self.answer(argv)))[unit]
+    }
+
+    /// The facts of a unit that is current and did not fail.
+    fn run_of(&self, unit: &str) -> Run {
+        let health = self.health(unit);
+        assert_eq!(
+            (health.failed, health.current),
+            (false, Some(true)),
+            "{unit}"
+        );
+        health.run
     }
 }
 
 fn run(start: &str, result: &str, active: &str) -> String {
-    format!("Type=oneshot\nUnitFileState=static\nActiveState={active}\nResult={result}\nExecMainStartTimestamp={start}\nExecMainExitTimestamp={start}\n")
+    format!("Type=oneshot\nActiveState={active}\nResult={result}\nExecMainStartTimestamp={start}\nExecMainExitTimestamp={start}\n")
+}
+
+fn service(start: &str, program: &Path) -> String {
+    format!("Type=simple\nActiveState=active\nResult=success\nExecStart={{ path={} ; argv[]=job --serve ; }}\nExecMainStartTimestamp={start}\n", program.display())
 }
 
 #[test]
-fn a_timer_driven_service_is_healthy_after_a_good_run_of_the_installed_definition() {
+fn a_timer_driven_service_is_proven_after_a_good_run_of_the_installed_definition() {
     let mut host = Host::new();
-    host.show("job.timer", "UnitFileState=enabled\nActiveState=active\n");
+    host.show("job.timer", "ActiveState=active\n");
     host.show("job.service", &run(AFTER, "success", "inactive"));
-    assert_eq!(host.health("job.service"), ("ok".into(), true));
-    assert_eq!(host.health("job.timer"), ("ok".into(), true));
+    assert_eq!(host.run_of("job.service"), Run::Proven);
+    assert_eq!(host.run_of("job.timer"), Run::Proven);
     host.show("job.service", &run(BEFORE, "success", "inactive"));
-    assert_eq!(host.health("job.service").0, "not_run");
+    assert_eq!(host.run_of("job.service"), Run::Pending);
     host.show("job.service", &run("", "success", "inactive"));
-    assert_eq!(host.health("job.service").0, "not_run");
+    assert_eq!(host.run_of("job.service"), Run::Pending);
     host.show("job.service", &run(AFTER, "exit-code", "failed"));
-    assert_eq!(host.health("job.service").0, "failed");
+    assert!(host.health("job.service").failed);
     host.show("job.service", &run(AFTER, "success", "inactive"));
-    host.show(
-        "job.timer",
-        "UnitFileState=disabled\nActiveState=inactive\n",
-    );
-    assert_eq!(host.health("job.service"), ("timer_inactive".into(), false));
-    assert_eq!(host.health("job.timer"), ("inactive".into(), false));
+    host.show("job.timer", "ActiveState=inactive\n");
+    assert_eq!(host.run_of("job.service"), Run::TimerInactive);
+    assert_eq!(host.run_of("job.timer"), Run::Inactive);
 }
 
 #[test]
-fn a_service_must_be_active_and_a_failure_handler_only_current_and_not_failed() {
+fn a_running_service_proves_nothing_until_it_started_after_definition_and_program() {
     let mut host = Host::new();
-    host.show(
-        "daemon.service",
-        "Type=simple\nUnitFileState=enabled\nActiveState=active\n",
-    );
+    let program = host.root.path().join("daemon");
+    fs::write(&program, "program").unwrap();
+    date(&program, INSTALLED);
+    host.show("daemon.service", &service(AFTER, &program));
+    assert_eq!(host.run_of("daemon.service"), Run::Proven);
+    host.show("daemon.service", &service(BEFORE, &program));
+    assert_eq!(host.run_of("daemon.service"), Run::OldProcess);
+    host.show("daemon.service", &service(AFTER, &program));
+    date(&program, INSTALLED + 120);
+    assert_eq!(host.run_of("daemon.service"), Run::OldProcess);
+    fs::remove_file(&program).unwrap();
+    assert_eq!(host.run_of("daemon.service"), Run::Unknown);
     host.show("daemon-alert.service", &run("", "success", "inactive"));
-    assert_eq!(host.health("daemon.service"), ("ok".into(), true));
-    assert_eq!(host.health("daemon-alert.service"), ("ok".into(), false));
-    host.show(
-        "daemon.service",
-        "Type=simple\nUnitFileState=disabled\nActiveState=inactive\n",
-    );
-    assert_eq!(host.health("daemon.service"), ("inactive".into(), false));
+    assert_eq!(host.run_of("daemon-alert.service"), Run::Proven);
 }
 
 #[test]
-fn a_definition_other_than_the_release_or_an_absent_unit_proves_nothing() {
+fn failed_is_asked_first_and_an_unreadable_definition_is_unknown() {
     let mut host = Host::new();
-    host.show("daemon.service", "Type=simple\nActiveState=active\n");
+    host.show("daemon.service", "Type=simple\nActiveState=failed\n");
     fs::write(host.root.path().join("daemon.service"), "older").unwrap();
-    assert_eq!(host.health("daemon.service").0, "stale");
+    let health = host.health("daemon.service");
+    assert_eq!((health.failed, health.current), (true, Some(false)));
+    // Neither the release nor the host has a definition to read: nothing compares equal.
+    let absent = host.root.path().join("absent");
+    host.shown.push((
+        "ghost.service".into(),
+        format!(
+            "LoadState=loaded\nNeedDaemonReload=no\nFragmentPath={}\nActiveState=active\n",
+            absent.display()
+        ),
+    ));
+    assert_eq!(host.health("ghost.service").current, None);
     host.shown.push((
         "gone.service".into(),
         "LoadState=not-found\nActiveState=inactive\n".into(),
     ));
-    assert_eq!(host.health("gone.service").0, "missing");
-    assert_eq!(host.health("job.service").0, "unknown");
+    assert_eq!(host.health("gone.service").run, Run::Missing);
+    assert_eq!(host.health("job.service").run, Run::Unknown);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_manager_that_does_not_answer_is_left_at_the_deadline() {
+    let started = Instant::now();
+    assert!(manager(&["sleep", "30"], Duration::from_millis(200)).is_none());
+    assert!(started.elapsed() < Duration::from_secs(10));
 }

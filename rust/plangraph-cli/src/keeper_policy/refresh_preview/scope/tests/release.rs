@@ -181,6 +181,37 @@ pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
         json!(["host_sync_release_receipt_unavailable: two"])
     );
     assert_eq!(claims(&closed), 0);
+    // The pairs decide: an item that owes some and lacks none gets nothing from this gate.
+    let shipped = py
+        .json(&json!([["M", "deploy/systemd/pg-feeder.service"]]))
+        .unwrap();
+    let scan = |changes: &Object<'py>| without(&py.arguments(&[&token, changes]).unwrap());
+    store.set("_auto_deploy_scan", &scan(&shipped)).unwrap();
+    assert_eq!(attempt()["state"], "done");
+    assert_eq!(claims(&closed), 1);
+    // The close left its transaction-local floor on the fixture item.
+    item.method("pop", &[&py.text("_live_floor").unwrap()])
+        .unwrap();
+    let still = py.json(&json!(["two:pg-feeder.service"])).unwrap();
+    store.set("_deploy_pending", &without(&still)).unwrap();
+    assert_eq!(
+        attempt()["deployment_pending"]["missing"],
+        json!([
+            "two:pg-feeder.service",
+            "host_sync_release_receipt_unavailable: two"
+        ])
+    );
+    store.set("_deploy_pending", &without(&pages)).unwrap();
+    // A retired unit owes no pair, so the gate keeps its job.
+    let retired = py
+        .json(&json!([["D", "deploy/systemd/pg-land-train-tick.service"]]))
+        .unwrap();
+    store.set("_auto_deploy_scan", &scan(&retired)).unwrap();
+    assert_eq!(
+        attempt()["deployment_pending"]["missing"],
+        json!(["host_sync_release_receipt_unavailable: two"])
+    );
+    store.set("_auto_deploy_scan", &scan(&pages)).unwrap();
     store
         .set("_frozen_release_coverage", &without(&py.dict().unwrap()))
         .unwrap();

@@ -513,8 +513,8 @@ key as ineligible. Named passes leave the scheduler's cursor and watcher state
 alone. Keeper records the request, mode, decision, elapsed time and outcome
 in a `merge_close_named` journal entry.
 
-The deployment scan reports `owner_hold` for missing feeder units on the local
-host while `feeder.off` is present. The pairs it lists are the ones
+The deployment scan reports `owner_hold` for missing feeder units that are off
+on the local host while `feeder.off` is present. The pairs it lists are the ones
 [the deploy gate](keeper-deploy-gate.md) still misses.
 When a row contains additional missing evidence, the row stays deployment
 pending without a row-level reason, and the feeder pairs carry their own hold

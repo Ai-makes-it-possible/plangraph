@@ -100,16 +100,67 @@ unsafe extern "C" fn gate(payload: Raw, args: Raw) -> Raw {
             .method("deploy_hosts", &[&item])?
             .decode_json()?;
         // Inspect only the required hosts' receipt presence. The index can contain full histories.
-        if let Some(reason) = super::super::release::unavailable_hosts(named, reporting, |host| {
-            coverage.method("get", &[&py.text(host)?])?.truth()
-        })? {
-            return Ok(Some(py.text(&reason)?));
+        let unavailable = super::super::release::unavailable_hosts(named, reporting, |host| {
+            let receipt = coverage.method("get", &[&py.text(host)?])?;
+            // A receipt without ancestry carries health only.
+            Ok(receipt.truth()? && receipt.method("__getitem__", &[&py.int(1)?])?.truth()?)
+        })?;
+        let reason = match unavailable {
+            Some(reason) => reason,
+            None if original.truth()? => return Ok(Some(original)),
+            None => "host_sync_release_pending".into(),
+        };
+        // The pairs decide: an item that owes some and lacks none gets nothing from this gate.
+        match pairs_proven(py, &store, &item, &project)? {
+            Some(true) => Ok(Some(original)),
+            Some(false) => Ok(Some(py.text(&reason)?)),
+            None => Ok(None),
         }
-        if original.truth()? {
-            return Ok(Some(original));
-        }
-        Ok(Some(py.text("host_sync_release_pending")?))
     })
+}
+
+/// Whether the item owes `host:unit` pairs and all of them are proven; `None` carries a Python error.
+fn pairs_proven(
+    py: &Python,
+    store: &Object<'_>,
+    item: &Object<'_>,
+    project: &Value,
+) -> Result<Option<bool>> {
+    let Some(scan) = store
+        .attr("_auto_deploy_scan")?
+        .call_preserving_error(&[item], || Ok(()))?
+    else {
+        return Ok(None);
+    };
+    let (token, changes) = (scan.tuple_at(0)?, scan.tuple_at(1)?);
+    let targets: Vec<String> = py
+        .module("plangraph.keeper.evidence")?
+        .method("deploy_targets", &[&changes])?
+        .decode_json()?;
+    let head: String = token.method("__getitem__", &[&py.int(0)?])?.decode_json()?;
+    let name = project.as_str().unwrap_or_default();
+    let adapter = store.method("_adapter", &[&py.text("git")?])?;
+    let repo: Option<String> = if adapter.truth()? {
+        let path = adapter.method("repo_path", &[&py.text(name)?])?;
+        let text = py.module("builtins")?.method("str", &[&path])?;
+        Some(text.decode_json()?)
+    } else {
+        None
+    };
+    let own: Value = item
+        .method("__getitem__", &[&py.text("project")?])?
+        .decode_json()?;
+    let repo = repo.as_deref().map(std::path::Path::new);
+    if !crate::keeper_policy::deploy_pending::owes(&targets, repo, &head, own == *project) {
+        return Ok(Some(false));
+    }
+    let Some(missing) = store
+        .attr("_deploy_pending")?
+        .call_preserving_error(&[item, &changes, &token], || Ok(()))?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(!missing.truth()?))
 }
 
 /// Deduplicate automatic receipt writes while preserving the manual evidence API.

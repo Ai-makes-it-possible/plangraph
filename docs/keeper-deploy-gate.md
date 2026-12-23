@@ -32,38 +32,35 @@ A pair is proven by a verified `deploy` row (a oneshot service needs its
 timer's row), or by that host's release receipt when it holds the item's
 landings and:
 
-- for `bin:NAME`, the binary is installed;
-- for a unit, its health is `ok`.
+- for `bin:NAME`, a binary of exactly that name is installed;
+- for a unit, its definition is current and its process proves it.
 
-A failed unit holds the pair even beside a deploy row. The missing pair names
-the reason, for example `host:unit (unit failed)`.
+A target that no role places is asked of every host of the release roster. A
+failed unit holds the pair even beside a deploy row. The missing pair names the
+reason, for example `host:unit (unit failed)`.
+
+An item that owes pairs and has all of them proven gets no further refusal from
+the aggregate receipt gate. That gate keeps its job for items without pairs. A
+`deploy-pending` run that times out or fails refuses the item as
+`deploy_policy_failed`, and the close page goes on.
 
 `host-sync --check-release` reports `unit_health` in the fleet read
-(`PLANGRAPH_RELEASE_ARTIFACT_RECEIPT=1`). A unit is `ok` when its loaded
-definition equals the release's file, no daemon reload is pending and:
+(`PLANGRAPH_RELEASE_ARTIFACT_RECEIPT=1`). Each manager call has a deadline of
+three seconds. A unit's reading holds three separate facts:
 
-| Unit | Required |
+- `failed`: the unit is failed or its last result was not success.
+- `current`: the loaded definition equals the release's file and no daemon
+  reload is pending; unknown when either file cannot be read.
+- `run`: what its process shows, as below.
+
+| Unit | `proven` requires |
 | --- | --- |
 | service with a timer of its family, or `Type=oneshot` | last run started after the definition was written and succeeded; a family timer is active |
-| service started only by another unit's `OnFailure=` | not failed |
+| service started only by another unit's `OnFailure=` | nothing further |
+| any other service | active, and its main process started after the definition and the `ExecStart` program were written; else `old process` |
 | any other unit | active |
 
-Templates and units rendered by their own installer report no health. A host
-whose installed binary reports no health proves binaries only. Both cases need a
-`deploy` row.
-
-## Units a decision holds off
-
-Attach a hold as a `deploy` row on a claimed, open or in-review item:
-
-```
-kind: deploy
-ref:  {"host": "HOST", "unit": "UNIT", "hold": "D-NNNN"}
-```
-
-Keeper records the row as unverified, because the unit is not active. The gate
-verifies it at each close: the decisions log must hold `D-NNNN`, no later row
-may retire it, and its decision cell must name the unit (file name or family
-name). The hold satisfies that pair and stays on the closed item. It stops
-counting when the host's receipt reports the unit enabled or running. A close
-path that reads no receipt trusts the hold until its decision is retired.
+Health is reported also when Keeper cannot compare the receipt's revision with
+its copy of the repository; such a receipt proves no landing. Templates and
+units rendered by their own installer report no health. A host whose installed
+binary reports no health proves binaries only. Both cases need a `deploy` row.

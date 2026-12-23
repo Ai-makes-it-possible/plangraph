@@ -1,4 +1,4 @@
-//! The close gate's required `host:unit` pairs, their receipt proofs and decision holds.
+//! The close gate's required `host:unit` pairs and their receipt proofs.
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -39,15 +39,7 @@ struct Fixture {
 }
 
 fn git(repo: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args([
-            "-c",
-            "user.name=fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-        ])
+    let output = pg_worker_core::git_test_support::command(repo)
         .args(args)
         .output()
         .unwrap();
@@ -93,8 +85,8 @@ impl Fixture {
 
     fn request(&self, targets: &[&str]) -> Value {
         json!({
-            "targets": targets, "named": [], "release": [], "parts": {}, "proven": [], "holds": [],
-            "decisions": [{}, {}], "coverage": {},
+            "targets": targets, "named": [], "release": [], "parts": {}, "proven": [],
+            "landings": ["landed"], "coverage": {},
             "repo": self.root.path().join("repo"), "head": self.head, "own_repo": true,
         })
     }
@@ -122,13 +114,18 @@ fn pairs(host: &str, units: &[&str]) -> Vec<String> {
     units.iter().map(|unit| format!("{host}:{unit}")).collect()
 }
 
-/// Every host's receipt covers the landing and reports each waited unit in `state`.
-fn receipts(state: &str, on: bool) -> Value {
+/// Health of a current unit whose process shows `run`.
+fn facts(run: &str) -> Value {
+    json!({"failed": false, "current": true, "run": run})
+}
+
+/// Every host's receipt holds the landing and reports each waited unit as `health`.
+fn receipts(health: Value) -> Value {
     let units: serde_json::Map<String, Value> = WAITED
         .iter()
-        .map(|unit| ((*unit).into(), json!({"state": state, "on": on})))
+        .map(|unit| ((*unit).into(), health.clone()))
         .collect();
-    let receipt = json!([true, ["plangraph"], units]);
+    let receipt = json!([["landed"], ["plangraph"], units]);
     json!({KEEPER: receipt, BUILD: receipt, WSL: receipt})
 }
 
@@ -170,43 +167,72 @@ fn each_unit_is_required_only_on_the_hosts_that_hold_its_role() {
 fn healthy_covering_receipts_leave_no_pair_of_the_waited_units() {
     let fixture = Fixture::new();
     let mut request = fixture.request(&WAITED);
-    request["coverage"] = receipts("ok", true);
+    request["coverage"] = receipts(facts("proven"));
     assert_eq!(fixture.missing(&request), Vec::<String>::new());
 }
 
 #[test]
-fn a_receipt_must_cover_the_landing_and_a_failed_unit_holds_even_beside_a_deploy_row() {
+fn a_failed_unit_holds_beside_a_deploy_row_and_every_other_fact_is_named() {
     let fixture = Fixture::new();
+    let feeder = "fixture-keeper:pg-feeder.service";
     let mut request = fixture.request(&["pg-feeder.service"]);
-    request["coverage"] = receipts("ok", true);
-    request["coverage"][KEEPER][0] = json!(false);
-    assert_eq!(
-        fixture.missing(&request),
-        pairs(KEEPER, &["pg-feeder.service"])
-    );
-    request["coverage"] = receipts("failed", true);
+    request["coverage"] = receipts(facts("proven"));
+    request["coverage"][KEEPER][0] = json!([]);
+    assert_eq!(fixture.missing(&request), [feeder]);
     request["proven"] = json!([[KEEPER, "pg-feeder.service"]]);
-    assert_eq!(
-        fixture.missing(&request),
-        ["fixture-keeper:pg-feeder.service (unit failed)"]
-    );
-    request["coverage"] = receipts("not_run", true);
     assert_eq!(fixture.missing(&request), Vec::<String>::new());
-    request["proven"] = json!([]);
+    // Failed outweighs the row, also beside a definition that differs.
+    request["coverage"] = receipts(json!({"failed": true, "current": false, "run": "proven"}));
     assert_eq!(
         fixture.missing(&request),
-        ["fixture-keeper:pg-feeder.service (no successful run since install)"]
+        [format!("{feeder} (unit failed)")]
     );
+    request["proven"] = json!([]);
+    for (health, note) in [
+        (
+            json!({"failed": false, "current": false, "run": "proven"}),
+            "unit stale",
+        ),
+        (
+            json!({"failed": false, "current": null, "run": "proven"}),
+            "unit health unknown",
+        ),
+        (facts("old_process"), "old process"),
+        (facts("pending"), "no successful run since install"),
+    ] {
+        request["coverage"] = receipts(health);
+        assert_eq!(fixture.missing(&request), [format!("{feeder} ({note})")]);
+    }
 }
 
 #[test]
-fn a_binary_is_proven_by_the_covering_receipt_that_installed_it() {
+fn a_binary_is_proven_only_under_its_exact_name() {
     let fixture = Fixture::new();
-    let mut request = fixture.request(&["bin:plangraph"]);
-    request["coverage"] = receipts("ok", true);
+    let mut request = fixture.request(&["bin:pg-spawnd"]);
+    request["coverage"] = receipts(facts("proven"));
+    for host in [KEEPER, BUILD, WSL] {
+        request["coverage"][host][1] = json!(["pg-spawnd"]);
+    }
     assert_eq!(fixture.missing(&request), Vec::<String>::new());
-    request["coverage"][BUILD][1] = json!([]);
-    assert_eq!(fixture.missing(&request), pairs(BUILD, &["bin:plangraph"]));
+    // Another binary of the same package is another program.
+    request["coverage"][BUILD][1] = json!(["plangraph-spawn"]);
+    assert_eq!(fixture.missing(&request), pairs(BUILD, &["bin:pg-spawnd"]));
+}
+
+#[test]
+fn a_target_no_role_places_is_owed_by_the_release_roster() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request(&["bin:not-listed"]);
+    let mut every = pairs(BUILD, &["bin:not-listed"]);
+    every.extend(pairs(KEEPER, &["bin:not-listed"]));
+    every.extend(pairs(WSL, &["bin:not-listed"]));
+    assert_eq!(fixture.missing(&request), every);
+    request["proven"] = json!([
+        [KEEPER, "bin:not-listed"],
+        [BUILD, "bin:not-listed"],
+        [WSL, "bin:not-listed"]
+    ]);
+    assert_eq!(fixture.missing(&request), Vec::<String>::new());
 }
 
 #[test]
@@ -252,52 +278,16 @@ fn naming_only_hosts_without_the_role_does_not_clear_a_deployed_unit() {
     assert_eq!(fixture.missing(&request), ["(hosts unnamed)"]);
 }
 
+/// Drive the Keeper's own call: evidence rows, release index, pinned scan and a failing policy.
 #[test]
-fn a_hold_needs_a_live_decision_that_names_the_unit_and_ends_when_the_unit_is_on() {
+fn the_keeper_close_passes_rows_and_landings_and_refuses_a_failed_policy() {
     let fixture = Fixture::new();
-    let unit = "plangraph-review-probe.service";
-    let mut request = fixture.request(&[unit]);
-    request["coverage"] = receipts("inactive", false);
-    let row = |text: &str| json!([format!("| D-7010 | plangraph | {text} | ROUTER |")]);
-    request["holds"] = json!([{"host": KEEPER, "unit": unit, "hold": "D-7010"}]);
-    request["decisions"] = json!([{"D-7010": row("keep plangraph-review-probe off.")}, {}]);
-    assert_eq!(fixture.missing(&request), Vec::<String>::new());
-
-    let held = |request: &Value, why: &str| {
-        assert_eq!(
-            fixture.missing(request),
-            [format!(
-                "{KEEPER}:{unit} (unit inactive; hold D-7010 {why})"
-            )]
-        );
-    };
-    request["decisions"] = json!([{"D-7010": row("keep plangraph-review-probe-2 off")}, {}]);
-    held(&request, "does not name the unit");
-    request["decisions"] = json!([{}, {}]);
-    held(&request, "is not recorded");
-    request["decisions"] = json!([{"D-7010": row(unit)}, {"D-7010": "D-7011"}]);
-    held(&request, "is superseded by D-7011");
-    request["decisions"] = json!([{"D-7010": row(unit)}, {}]);
-    request["coverage"] = receipts("inactive", true);
-    held(&request, "ended: the unit is on");
-}
-
-/// Drive the Keeper's own call: evidence rows, decisions log, release index and pinned scan.
-#[test]
-fn the_keeper_close_passes_rows_holds_and_landings_to_the_gate() {
-    let fixture = Fixture::new();
-    let decisions = fixture.root.path().join("decisions.md");
-    std::fs::write(
-        &decisions,
-        "| D-7010 | plangraph | pg-feeder.service stays off | ROUTER |\n",
-    )
-    .unwrap();
     let script = r#"
-import json, sys
-from plangraph.keeper.evidence_decisions import DecisionsAdapter
+import json, os, subprocess, sys
+from plangraph.keeper.errors import Refused
 from plangraph.keeper.store_close import CloseMixin
 
-repo, head, decisions = sys.argv[1:]
+repo, head = sys.argv[1:]
 landed, named = 'a' * 40, 'b' * 40
 
 class Git:
@@ -309,7 +299,7 @@ class Store(CloseMixin):
     health = {}
     rows = []
     def _adapter(self, name):
-        return Git() if name == 'git' else DecisionsAdapter(decisions)
+        return Git()
     def _merge_project(self, item):
         return 'plangraph'
     def _frozen_release_coverage(self, item):
@@ -318,51 +308,60 @@ class Store(CloseMixin):
     def _evidence(self, key):
         return self.rows
 
-def deploy(verified, **ref):
-    return {'kind': 'deploy', 'verified': verified, 'ref': ref}
+def deploy(**ref):
+    return {'kind': 'deploy', 'verified': True, 'ref': ref}
 
 item = {'key': 'plangraph:H', 'project': 'plangraph'}
-unit = ['deploy/systemd/pg-feeder.service', 'deploy/systemd/plangraph-review-probe.service',
-        'rust/plangraph-cli/src/bin/plangraph.rs']
+unit = ['deploy/systemd/plangraph-review-probe.service', 'rust/plangraph-cli/src/bin/plangraph.rs']
 token = (head, frozenset([landed]), {})
 store = Store()
-out = [store._deploy_pending(item, unit, token)]
-store.rows = [deploy(False, host='fixture-keeper', unit='pg-feeder.service', hold='D-7010'),
-              deploy(True, host='fixture-keeper', unit='plangraph-review-probe.service', is_active='inactive',
+store.rows = [deploy(host='fixture-keeper', unit='plangraph-review-probe.service', is_active='inactive',
                      type='oneshot', result='success')]
+out = [store._deploy_pending(item, unit, token)]
+store.rows.append(deploy(host='fixture-keeper', unit='plangraph-review-probe.timer', is_active='active'))
 out.append(store._deploy_pending(item, unit, token))
-store.rows.append(deploy(True, host='fixture-keeper', unit='plangraph-review-probe.timer', is_active='active'))
-out.append(store._deploy_pending(item, unit, token))
-store.health = {'plangraph-review-probe.service': {'state': 'failed', 'on': True}}
+store.health = {'plangraph-review-probe.service': {'failed': True, 'current': True, 'run': 'proven'}}
 out.append(store._deploy_pending(item, unit, token))
 store.health = {}
 store.__dict__['_named_landings'] = {('plangraph:H', head): named}
 out.append(store._deploy_pending(item, unit, token))
+
+def refusal():
+    try:
+        store._deploy_pending(item, unit, token)
+    except Refused as error:
+        return f'{error.code}: {error.msg}'
+
+def hang(args, **kwargs):
+    raise subprocess.TimeoutExpired(args, kwargs['timeout'])
+
+run, subprocess.run = subprocess.run, hang
+out.append(refusal())
+subprocess.run = run
+os.environ['PG_KEEPER_POLICY_BIN'] = '/bin/false'
+out.append(refusal())
 print(json.dumps(out))
 "#;
-    let output = test_python::command()
+    let mut command = test_python::command();
+    command
         .args(["-c", script])
         .arg(fixture.root.path().join("repo"))
         .arg(&fixture.head)
-        .arg(&decisions)
         .env("HOME", fixture.root.path())
-        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
         .env("PG_LANDING_HOSTS", fixture.root.path().join("hosts.json"))
         .env_remove("PG_HOST_ROLES")
-        .env_remove("XDG_CONFIG_HOME")
-        .output()
-        .unwrap();
+        .env_remove("XDG_CONFIG_HOME");
+    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    let output = command.output().unwrap();
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let feeder = "fixture-keeper:pg-feeder.service";
     let probe = "fixture-keeper:plangraph-review-probe.service";
     assert_eq!(
         serde_json::from_slice::<Value>(&output.stdout).unwrap(),
         json!([
-            [feeder, probe],
             [probe],
             [],
             [format!("{probe} (unit failed)")],
@@ -371,6 +370,8 @@ print(json.dumps(out))
                 "fixture-build:bin:plangraph",
                 "fixture-keeper:bin:plangraph"
             ],
+            "evidence_unverified: deploy_policy_failed: TimeoutExpired",
+            "evidence_unverified: deploy_policy_failed: CalledProcessError",
         ])
     );
 }

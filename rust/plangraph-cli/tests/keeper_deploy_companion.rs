@@ -19,14 +19,14 @@ def missing(unit, rows):
     return Store()._deploy_pending({'key': 'fixture:TICK', 'description': 'Deploy-Hosts: host-a'},
                                    [f'deploy/systemd/{unit}'], None)
 "#;
-    let output = test_python::command()
+    let mut command = test_python::command();
+    command
         .args(["-c", &format!("{prelude}{script}")])
         .arg(root.path())
         .env("HOME", root.path())
-        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
-        .env_remove("PG_LANDING_HOSTS")
-        .output()
-        .unwrap();
+        .env_remove("PG_LANDING_HOSTS");
+    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
+    let output = command.output().unwrap();
     assert!(
         output.status.success(),
         "{}",
