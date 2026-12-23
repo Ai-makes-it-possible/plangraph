@@ -10,6 +10,65 @@ use pg_worker_core::hosts::HostRegistry;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// What the guard judges against, all of it pinned at the revision main would replace.
+struct Inputs {
+    pins: Pins,
+    exceptions: Vec<Exception>,
+    registry: HostRegistry,
+    directory: PathBuf,
+}
+
+impl Inputs {
+    fn load(
+        home: &Path,
+        repo: &Path,
+        revision: &str,
+        flags: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let release =
+            stamp::ReleaseStamp::from_revision(repo, revision).map_err(|e| e.to_string())?;
+        let exceptions = stamp::committed_blob(repo, &release.head, stamp::EXCEPTIONS_PATH)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        let exceptions =
+            guard::parse_exceptions(std::str::from_utf8(&exceptions).map_err(|e| e.to_string())?)?;
+        let registry = flags
+            .get("hosts")
+            .map_or_else(|| report::config(home).join("hosts.json"), PathBuf::from);
+        Ok(Self {
+            pins: Pins::from(&release),
+            exceptions,
+            registry: HostRegistry::load(&registry).map_err(|e| e.to_string())?,
+            directory: flags
+                .get("deploy-ledgers")
+                .map_or_else(|| report::ledger_dir(home), PathBuf::from),
+        })
+    }
+}
+
+/// Ask the fleet now for queue admission; `record` keeps the returned ledgers for cache readers.
+pub(super) fn admit(
+    home: &Path,
+    repo: &Path,
+    revision: &str,
+    flags: &BTreeMap<String, String>,
+    record: bool,
+) -> Result<Vec<String>, String> {
+    let inputs = Inputs::load(home, repo, revision, flags)?;
+    let now = || chrono::Utc::now().timestamp();
+    let (result, outcomes) = ask(
+        &inputs.registry,
+        &inputs.pins,
+        &inputs.exceptions,
+        &now,
+        &fleet::Processes,
+    )?;
+    if record {
+        cache(&inputs.directory, &outcomes);
+    }
+    result
+}
+
 /// Check the revision being replaced against the fleet before advancing main.
 pub(super) fn run_cli(
     home: &Path,
@@ -17,20 +76,12 @@ pub(super) fn run_cli(
 ) -> Result<Vec<String>, String> {
     let repo = Path::new(flags.get("repo").ok_or("deploy-guard requires --repo")?);
     let revision = flags.get("base").map_or("HEAD", String::as_str);
-    let release = stamp::ReleaseStamp::from_revision(repo, revision).map_err(|e| e.to_string())?;
-    let pins = Pins::from(&release);
-    let exceptions = stamp::committed_blob(repo, &release.head, stamp::EXCEPTIONS_PATH)
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
-    let exceptions =
-        guard::parse_exceptions(std::str::from_utf8(&exceptions).map_err(|e| e.to_string())?)?;
-    let registry = flags
-        .get("hosts")
-        .map_or_else(|| report::config(home).join("hosts.json"), PathBuf::from);
-    let registry = HostRegistry::load(&registry).map_err(|e| e.to_string())?;
-    let directory = flags
-        .get("deploy-ledgers")
-        .map_or_else(|| report::ledger_dir(home), PathBuf::from);
+    let Inputs {
+        pins,
+        exceptions,
+        registry,
+        directory,
+    } = Inputs::load(home, repo, revision, flags)?;
     let now = || chrono::Utc::now().timestamp();
     match flags.get("refresh").map(String::as_str) {
         Some("yes") => run_with(
@@ -63,6 +114,20 @@ pub(super) fn run_with(
     now: &dyn Fn() -> i64,
     remote: &dyn Remote,
 ) -> Result<Vec<String>, String> {
+    let (result, outcomes) = ask(registry, pins, exceptions, now, remote)?;
+    cache(directory, &outcomes);
+    result
+}
+
+type Judged = (Result<Vec<String>, String>, Vec<HostOutcome>);
+
+fn ask(
+    registry: &HostRegistry,
+    pins: &Pins,
+    exceptions: &[Exception],
+    now: &dyn Fn() -> i64,
+    remote: &dyn Remote,
+) -> Result<Judged, String> {
     let outcomes = fleet::run_fleet_results(registry, report::REPO, pins, now, remote)
         .map_err(|error| format!("deploy_refresh_failed: {error}"))?;
     let candidates: Vec<_> = outcomes
@@ -82,15 +147,18 @@ pub(super) fn run_with(
         &candidates,
         Some(&outcomes),
     );
+    Ok((result, outcomes))
+}
+
+fn cache(directory: &Path, outcomes: &[HostOutcome]) {
     match std::fs::create_dir_all(directory) {
         Ok(()) => {
-            for (host, error) in fleet::cache_ledgers(directory, &outcomes) {
+            for (host, error) in fleet::cache_ledgers(directory, outcomes) {
                 eprintln!("deploy_guard_cache_failed: {host}: {error}");
             }
         }
         Err(error) => eprintln!("deploy_guard_cache_failed: {error}"),
     }
-    result
 }
 
 /// Apply the shared deployment guard and distinguish hosts missing from a refresh.

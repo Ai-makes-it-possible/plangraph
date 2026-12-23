@@ -1,7 +1,7 @@
 //! Decide which `host:unit` pairs a merged item still lacks a deployment proof for.
 mod sources;
 
-use super::HostScope;
+use super::{deploy_hold::CloseHolds, HostScope};
 use crate::deploy_manifest::stamp::GIT_LIMIT;
 use crate::deploy_manifest::{on_roles, report, retired_unit, roles, Manifest, UnitEntry};
 use crate::host_sync::release::receipt_health::{Run, UnitHealth};
@@ -222,15 +222,26 @@ impl Gate {
         selected
     }
 
-    /// `None` when the pair is proven or held, else why it is not, where that is known.
-    fn gap(&self, host: &str, target: &str) -> Option<Vec<String>> {
+    fn receipt(&self, host: &str) -> Option<&Receipt> {
         let id = self.id(host);
-        let receipt = self
-            .request
+        self.request
             .coverage
             .iter()
             .find(|(name, _)| self.id(name) == id)
-            .and_then(|(_, receipt)| receipt.as_ref());
+            .and_then(|(_, receipt)| receipt.as_ref())
+    }
+
+    /// Whether the host reports the unit failed or turned on, which no decision hold covers.
+    fn in_use(&self, host: &str, target: &str) -> bool {
+        self.receipt(host)
+            .and_then(|(_, _, units)| units.get(target))
+            .is_some_and(|health| health.failed || health.on)
+    }
+
+    /// `None` when the pair is proven, else why it is not, where that is known.
+    fn gap(&self, host: &str, target: &str) -> Option<Vec<String>> {
+        let id = self.id(host);
+        let receipt = self.receipt(host);
         let health = receipt.and_then(|(_, _, units)| units.get(target));
         // Failed is asked first: neither a release nor a deploy row outweighs it.
         if !health.is_some_and(|health| health.failed) {
@@ -311,6 +322,7 @@ impl Request {
             request: self,
         };
         let mut missing = BTreeSet::new();
+        let holds = CloseHolds::default();
         for target in &targets {
             let place = place(gate.manifest.as_ref(), target, gate.request.own_repo);
             if matches!(place, Place::Nowhere) {
@@ -324,6 +336,14 @@ impl Request {
                 let Some(mut reasons) = gate.gap(&host, target) else {
                     continue;
                 };
+                let held = !gate.in_use(&host, target)
+                    && gate
+                        .roster
+                        .as_ref()
+                        .is_some_and(|roster| holds.covers(&roster.registry, &host, target));
+                if held {
+                    continue;
+                }
                 if matches!(place, Place::Roles(_)) && gate.roles(&host).is_none() {
                     reasons.insert(0, "roles unreadable".into());
                 }

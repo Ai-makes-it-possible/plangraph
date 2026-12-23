@@ -1,5 +1,6 @@
 //! Policy for verified evidence assembled by Keeper.
 
+pub mod deploy_hold;
 mod deploy_pending;
 mod deploy_snapshot;
 mod lane_ancestry;

@@ -25,7 +25,7 @@ pub(crate) struct UnitHealth {
     /// One word for earlier readers, to whom only `ok` proves anything.
     state: String,
     /// Enabled or running, the unit or its family timer.
-    on: bool,
+    pub(crate) on: bool,
     pub(crate) failed: bool,
     /// Whether the loaded definition is the release's; `None` when either cannot be read.
     pub(crate) current: Option<bool>,

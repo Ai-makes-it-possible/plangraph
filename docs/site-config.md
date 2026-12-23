@@ -155,6 +155,8 @@ role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the
 does not, the project's ready list, open operator tasks for `routing`, and per tree the
 branch, ahead/behind `--base`, dirty count and commits since `--since`. `--job` adds the
 watcher outcomes of `plangraph resume-digest JOB`.
+The `== Deployment` section prints one line, `deploy-not-live N` with the count per host,
+or `deploy-not-live unknown` when the fleet's deploy record cannot be read.
 Each Git tree shows the tracked Python line counts for the committed tip and
 the previous UTC day's closing revision when available.
 

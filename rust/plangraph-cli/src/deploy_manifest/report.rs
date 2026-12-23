@@ -1,5 +1,5 @@
 //! Sample local deployment evidence and report the pinned fleet snapshot.
-use super::fleet_view::directory_count;
+use super::fleet_view::directory_debt;
 use super::ledger::{Ledger, Pins, Row};
 use super::live::{read_live, HostFacts, UnitProof};
 use super::stamp::{git, sha256_bytes, sha256_file, ArtifactRecord, ReleaseReceipt, ReleaseStamp};
@@ -214,8 +214,11 @@ pub fn status_full(home: &Path) -> Result<Ledger, String> {
         .map_err(|error| format!("deploy ledger for {}: {error}", host.id))
 }
 
-/// Compute the fleet count for the local deployment checkout, optionally matching a report repo.
-pub(crate) fn fleet_count(repo: Option<&str>) -> Option<usize> {
+/// Entries not live per expected host, or why a host has no observation to count.
+pub(crate) type Debt = BTreeMap<String, Result<usize, &'static str>>;
+
+/// The fleet's debt for the local deployment checkout, optionally matching a report repo.
+pub(crate) fn fleet_debt(repo: Option<&str>) -> Option<Debt> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     let home = Path::new(&home);
     let registry = HostRegistry::load(&config(home).join("hosts.json")).ok()?;
@@ -227,11 +230,37 @@ pub(crate) fn fleet_count(repo: Option<&str>) -> Option<usize> {
         }
     }
     let pins = Pins::from_repo(Path::new(&checkout.root)).ok()?;
-    directory_count(&ledger_dir(home), &registry, REPO, &pins, now())
+    directory_debt(&ledger_dir(home), &registry, REPO, &pins, now())
+}
+
+/// The fleet's total, known only when every expected host was observed.
+pub(crate) fn total(debt: &Debt) -> Option<usize> {
+    debt.values()
+        .try_fold(0, |total, host| host.ok().map(|count| total + count))
 }
 
 pub fn digest_line() -> String {
-    count_line(fleet_count(None))
+    debt_line(fleet_debt(None).as_ref())
+}
+
+fn debt_line(debt: Option<&Debt>) -> String {
+    let Some(debt) = debt else {
+        return "deploy-not-live unknown".into();
+    };
+    let hosts: Vec<_> = debt
+        .iter()
+        .filter_map(|(host, seen)| match seen {
+            Ok(0) => None,
+            Ok(count) => Some(format!("{host} {count}")),
+            Err(cause) => Some(format!("{host} {cause}")),
+        })
+        .collect();
+    let count = total(debt).map_or_else(|| "unknown".into(), |count| count.to_string());
+    if hosts.is_empty() {
+        format!("deploy-not-live {count}")
+    } else {
+        format!("deploy-not-live {count} ({})", hosts.join(", "))
+    }
 }
 
 fn count_line(count: Option<usize>) -> String {

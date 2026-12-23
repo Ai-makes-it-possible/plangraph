@@ -174,6 +174,8 @@ session owns admission to the GitHub merge queue. Coordinators return bound head
 and blockers. Review and check independent pull requests in parallel. Once a pull request has
 the required review and checks, queue it. GitHub merges it automatically when the required
 queue checks are green. A ready pull request needs no separate owner approval.
+`plangraph land-train queue-admit` previews a reviewed head against the deployment guard
+and queues it with `--apply` (docs/landing-train.md); it is not yet the required way in.
 
 - Follow the branch, review and conflict rules in AGENTS.md under “Branches and landing.”
   Use the D-7266 ledger to keep each legacy tranche scoped to its keys and paths.

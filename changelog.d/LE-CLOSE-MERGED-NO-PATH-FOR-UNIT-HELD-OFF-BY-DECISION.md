@@ -1,0 +1,1 @@
+A merged item whose unit the operator keeps off can close: an active decision row with a `Deploy-Hold: host=… unit=… until=…` field satisfies that pair in `keeper-policy deploy-pending`, which names the decision. A turned-on or failed unit, prose, a withdrawn row or an unreachable decisions origin give no hold.

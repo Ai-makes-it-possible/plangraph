@@ -45,21 +45,26 @@ pub struct FleetView<'a> {
     pub hosts: Vec<HostView<'a>>,
 }
 
+impl HostView<'_> {
+    /// Entries this host has pending, or why it cannot be counted.
+    pub(crate) fn not_live(&self) -> Result<usize, &'static str> {
+        match (self.class, self.ledger) {
+            (Classification::Counted, Some(ledger)) => Ok(ledger
+                .rows
+                .iter()
+                .filter(|row| row.entry.state.pending())
+                .count()),
+            (Classification::Stale, _) => Err("observation stale"),
+            (Classification::Outdated, _) => Err("observation outdated"),
+            (Classification::Counted | Classification::Missing, _) => Err("observation missing"),
+        }
+    }
+}
+
 impl FleetView<'_> {
     pub fn not_live(&self) -> Option<usize> {
         self.hosts.iter().try_fold(0, |total, host| {
-            if host.class != Classification::Counted {
-                return None;
-            }
-            let ledger = host.ledger?;
-            Some(
-                total
-                    + ledger
-                        .rows
-                        .iter()
-                        .filter(|row| row.entry.state.pending())
-                        .count(),
-            )
+            host.not_live().ok().map(|count| total + count)
         })
     }
 }
@@ -126,21 +131,25 @@ pub fn fleet_view<'a>(
     Ok(FleetView { hosts })
 }
 
-pub(crate) fn directory_count(
+pub(crate) fn directory_debt(
     directory: &Path,
     registry: &HostRegistry,
     repo_id: &str,
     pins: &Pins,
     now: i64,
-) -> Option<usize> {
+) -> Option<super::report::Debt> {
     let records = directory_records(directory, registry, repo_id)?;
     let candidates: Vec<_> = records
         .iter()
         .map(|(name, ledger)| Candidate { name, ledger })
         .collect();
-    fleet_view(registry, repo_id, pins, now, &candidates)
-        .ok()?
-        .not_live()
+    let view = fleet_view(registry, repo_id, pins, now, &candidates).ok()?;
+    Some(
+        view.hosts
+            .iter()
+            .map(|host| (host.host.clone(), host.not_live()))
+            .collect(),
+    )
 }
 
 /// Read ledger candidates for the deterministic fleet view.
