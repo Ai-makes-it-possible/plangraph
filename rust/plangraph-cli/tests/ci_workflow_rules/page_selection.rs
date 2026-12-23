@@ -1,6 +1,7 @@
 //! What a pull request selects for the planner page and the generated examples, and which jobs
 //! its run summary leaves to the merge queue.
 use super::bindings::{commit, git};
+use super::shared_helper::condition::holds;
 use super::{jobs, root, workflow, Regex, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -221,34 +222,6 @@ fn every_file_the_browser_tests_read_selects_the_browser_job() {
     }
 }
 
-/// Evaluate a job `if` made of comparisons of select outputs, `&&`, `||` and parentheses.
-fn holds(expression: &str, outputs: &BTreeMap<String, String>) -> bool {
-    let comparison = Regex::new(r"needs\.select\.outputs\.([a-z-]+) (==|!=) '([a-z]*)'").unwrap();
-    let mut text = comparison
-        .replace_all(expression, |found: &regex::Captures| {
-            let value = outputs.get(&found[1]).map_or("", String::as_str);
-            u8::from((value == &found[3]) == (&found[2] == "==")).to_string()
-        })
-        .replace(' ', "");
-    let flat = |text: &str| {
-        text.split("||")
-            .any(|all| all.split("&&").all(|value| value == "1"))
-    };
-    let group = Regex::new(r"\(([01&|]+)\)").unwrap();
-    while group.is_match(&text) {
-        text = group
-            .replace(&text, |found: &regex::Captures| {
-                u8::from(flat(&found[1])).to_string()
-            })
-            .into_owned();
-    }
-    assert!(
-        text.chars().all(|c| "01&|".contains(c)),
-        "unread condition: {expression}"
-    );
-    flat(&text)
-}
-
 /// The names of the suite jobs a full merge run starts that `outputs` leave out.
 fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<String> {
     let suites = [
@@ -262,6 +235,15 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
     ];
     let merge = suites.map(|name| (name.to_owned(), "true".to_owned()));
     let merge = BTreeMap::from(merge);
+    // GitHub gives a job the results of its own needs only; here each of them succeeded.
+    let starts = |job: &Value, condition: &str, outputs: &BTreeMap<String, String>| {
+        let one = job["needs"].as_str().into_iter();
+        let many = job["needs"].as_array().into_iter().flatten();
+        let needs = one.chain(many.map(|id| id.as_str().unwrap()));
+        let results = needs.map(|id| (format!("{id}.result"), "success".to_owned()));
+        let values = outputs.clone().into_iter().chain(results).collect();
+        holds(condition, &values)
+    };
     let suite = Regex::new(&format!(r"needs\.select\.outputs\.({}) ", suites.join("|"))).unwrap();
     jobs(wf)
         .values()
@@ -270,8 +252,8 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
             // The queue starts the Windows jobs only for historical bases.
             (suite.is_match(condition)
                 && !condition.contains("windows-required")
-                && holds(condition, &merge)
-                && !holds(condition, outputs))
+                && starts(job, condition, &merge)
+                && !starts(job, condition, outputs))
             .then(|| {
                 let name = job["name"].as_str().unwrap().split("${{").next().unwrap();
                 let name = name.trim_end().trim_end_matches("(shard").trim_end();
@@ -279,6 +261,15 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
             })
         })
         .collect()
+}
+
+#[test]
+#[should_panic(expected = "no result helper.result")]
+fn a_condition_over_an_existing_job_outside_its_needs_is_refused() {
+    let mut wf = workflow();
+    assert!(wf["jobs"]["helper"].is_object());
+    wf["jobs"]["pytest"]["needs"] = serde_json::json!(["select"]);
+    left_to_the_queue(&wf, &BTreeMap::new());
 }
 
 #[test]
