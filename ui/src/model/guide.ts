@@ -7,6 +7,7 @@ export interface Guide {
   /** How many numbered steps it has; 0 is no guide. */
   steps: number
   takes: string | null
+  /** How one sees that the whole task worked; said here and no longer in the blocks. */
   worked: string[]
 }
 
@@ -22,6 +23,10 @@ const PROGRAMS = new Set(
 )
 const TAKES = /\b(?:it takes|this takes|takes|together)\s+((?:(?:about|around|roughly|under|up to|less than)\s+)?\d+(?:\s*(?:to|-|–)\s*\d+)?\s*(?:seconds?|minutes?|min|hours?))\b/i
 const WORKED = /\bit worked (?:when|if)\b/i
+/** Between two sentences or paragraphs; kept, so that the text can be joined again. */
+const BETWEEN = /(\n\s*\n|(?<=[.!?])\s+(?=["'(]?[A-Z0-9]))/
+/** A whole sentence: one that a command does not cut in two and that introduces nothing. */
+const SENTENCE = /^["'(]?[A-Z].*[.!?]["')]?$/
 
 /** A program with something after it, a PowerShell verb, or a word with an option. */
 function isCommand(span: string) {
@@ -85,6 +90,22 @@ function pieces(text: string): Piece[] {
   return found
 }
 
+/** The pieces without the sentences that say how one sees that it worked; those go to `into`. */
+function lift(found: Piece[], into: string[]): Piece[] {
+  return found.flatMap((piece): Piece[] => {
+    if (!("text" in piece)) return [piece]
+    const parts = piece.text.split(BETWEEN)
+    let left = ""
+    for (let i = 0; i < parts.length; i += 2) {
+      const sentence = parts[i]!.replace(/\s+/g, " ").trim()
+      if (WORKED.test(sentence) && SENTENCE.test(sentence)) into.push(sentence)
+      else left += parts[i]! + (parts[i + 1] ?? "")
+    }
+    const text = left.trim()
+    return text ? [{ text }] : []
+  })
+}
+
 /** Text that is still growing, and commands, in their order. */
 type Draft = (string | { command: string })[]
 
@@ -121,14 +142,19 @@ export function readGuide(text: string): Guide {
     blank = false
   }
   const guide = blocks.map((block): Block => ("steps" in block ? { start: block.start, steps: block.steps.map(done) } : { pieces: done(block.paragraph) }))
-  const textsOf = (found: Piece[]) => found.flatMap((piece) => ("text" in piece ? piece.text : []))
-  const outside = guide.flatMap((block) => ("steps" in block ? [] : textsOf(block.pieces)))
-  const all = guide.flatMap((block) => ("steps" in block ? block.steps.flatMap(textsOf) : textsOf(block.pieces)))
-  const sentences = all.flatMap((each) => each.split(/\n{2,}/).flatMap((paragraph) => paragraph.replace(/\n/g, " ").split(/(?<=[.!?])\s+/)))
+  // With several lists, a sentence outside them may be about one part only, so it stays where it stands.
+  const oneTask = guide.filter((block) => "steps" in block).length <= 1
+  const worked: string[] = []
+  const left = guide.flatMap((block): Block[] => {
+    if ("steps" in block || !oneTask) return [block]
+    const pieces = lift(block.pieces, worked)
+    return pieces.length ? [{ pieces }] : []
+  })
+  const outside = guide.flatMap((block) => ("steps" in block ? [] : block.pieces.flatMap((piece) => ("text" in piece ? piece.text : []))))
   return {
-    blocks: guide,
+    blocks: left,
     steps: guide.reduce((sum, block) => sum + ("steps" in block ? block.steps.length : 0), 0),
     takes: outside.map((each) => TAKES.exec(each)?.[1]).find(Boolean) ?? null,
-    worked: sentences.map((sentence) => sentence.trim()).filter((sentence) => WORKED.test(sentence)),
+    worked,
   }
 }

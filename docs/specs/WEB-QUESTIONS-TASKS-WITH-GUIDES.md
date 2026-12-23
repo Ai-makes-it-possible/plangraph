@@ -2,6 +2,7 @@
 
 - plan_source: keeper item `plangraph:WEB-QUESTIONS-TASKS-WITH-GUIDES`; the rule in the keeper that asks for a guide is a later batch
 - decision: the owner, 2026-12-23: "Ensure that also Tasks to do with guides will be added to the Questions page"
+- decision: the owner, 2026-12-23, after the pictures: each "It worked when …" stands at its step
 
 ## Rules
 
@@ -10,7 +11,7 @@
 - E3 the page Questions has one list with the filters "All", "Questions" and "Tasks", each with its number. The number in the menu is the length of the whole list, whatever filter is set.
 - E4 the text of a task is read as a guide (`ui/src/model/guide.ts`): lines that begin "<number>. " or "<number>) " are numbered steps, also with commands and blank lines between them; a number that does not follow on starts a new list.
 - E5 a command is: a line of a fenced block; a line that begins "$ "; a line of its own after a line that ends with ":" and says to paste, type, enter or run it; or a span between backticks that holds a space and begins with the name of a program, a PowerShell verb or has an option. Each command has its own button "Copy", which puts exactly the command on the clipboard and then says "Copied". Without a clipboard the page says to select the text and copy it. Commands and all other text are text, never markup.
-- E6 above the steps the page says how long it takes, where a sentence outside the steps says "It takes …" or "together about …", and how one sees that it worked, from each sentence "It worked when …" or "You see that it worked when …". Where the text says neither, nothing is said.
+- E6 a sentence "It worked when …" or "You see that it worked when …" stands at its step, once. Above the steps a box says how long the task takes, where a sentence outside the steps says "It takes …" or "together about …", and how one sees that the whole task worked: a whole sentence outside the steps of a text with at most one list, which is then not said again below. With several lists such a sentence may be about one part and stays where it stands. A box with nothing in it is not shown.
 - E7 a task without numbered steps says "No guide yet; the session that asked has to write it", in its row and on its page. Words can be saved on it like on any other.
 
 ## Tests

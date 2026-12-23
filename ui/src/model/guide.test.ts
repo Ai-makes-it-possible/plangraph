@@ -44,10 +44,26 @@ describe("T1: a task read as a guide", () => {
     expect(guide.steps).toBe(4)
   })
 
-  test("says how long it takes and how one sees that it worked, where the text does", () => {
+  test("says how long it takes, and leaves a sentence about one step at its step", () => {
     const guide = readGuide(TWO_PARTS)
     expect(guide.takes).toBe("about 5 minutes")
-    expect(guide.worked).toEqual(["It worked when the last word is OK.", "You see that it worked when the next line has no red text."])
+    expect(guide.worked).toEqual([])
+    expect(JSON.stringify(shown(guide.blocks))).toContain("It worked when the last word is OK.")
+  })
+
+  test.each([
+    ["before the steps", "Do both. It worked when the lamp\nis green.\n\n1. Open.\n2. Close.", [["Do both."], [1, ["Open."], ["Close."]]]],
+    ["after the steps", "1. Open.\n2. Close.\n\nIt worked when the lamp is green.", [[1, ["Open."], ["Close."]]]],
+  ])("takes a sentence about the whole task, %s, out of the text, so that it is said once", (_, text, left) => {
+    const guide = readGuide(text)
+    expect(guide.worked).toEqual(["It worked when the lamp is green."])
+    expect(shown(guide.blocks)).toEqual(left)
+  })
+
+  test("leaves a sentence between two lists where it stands, because it is about one part", () => {
+    const guide = readGuide("1. Open.\n\nIt worked when the lamp is green.\n\nB. The shed.\n1. Close.")
+    expect(guide.worked).toEqual([])
+    expect(shown(guide.blocks)).toEqual([[1, ["Open."]], ["It worked when the lamp is green.\n\nB. The shed."], [1, ["Close."]]])
   })
 
   test.each([

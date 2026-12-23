@@ -102,15 +102,11 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
         </section>
       )}
 
-      {guide && !isClosed(item) && (
-        <>
-          <GuideSummary guide={guide} />
-          {!guide.steps && (
-            <p data-testid="no-guide" className="text-sm font-medium">
-              {NO_GUIDE}
-            </p>
-          )}
-        </>
+      {guide && <GuideSummary guide={guide} />}
+      {guide && !guide.steps && !isClosed(item) && (
+        <p data-testid="no-guide" className="text-sm font-medium">
+          {NO_GUIDE}
+        </p>
       )}
 
       {upfront && (

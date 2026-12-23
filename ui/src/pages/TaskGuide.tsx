@@ -5,7 +5,7 @@ import type { Guide, Piece } from "@/model/guide"
 
 export const NO_GUIDE = "No guide yet; the session that asked has to write it."
 
-/** How long a task takes and how one sees that it worked, where its text says so. */
+/** How long a task takes and how one sees that the whole of it worked, where its text says so. */
 export function GuideSummary({ guide }: { guide: Guide }) {
   if (!guide.takes && !guide.worked.length) return null
   return (
