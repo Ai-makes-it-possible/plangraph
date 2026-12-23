@@ -620,17 +620,24 @@ The `run.priority` oversight check lists processes of running runs above agent p
 ### Items in review
 
 The `item.review` oversight check reads the items in review every ten minutes on
-the keeper host, whichever way they entered that state. For a lane with a commit
-of its current epoch and a review tier other than `none`, it starts
-`plangraph review` once per head, in its own user unit, in the repository that
-`keeper.json` registers for the project. It starts at most six reviews in one
-pass. A lane goes back to open when it has no commit evidence, or when 30 minutes
-pass without a running or finished review for its head. The `review_return`
-Keeper verb (roles router and system) writes `Back to open: <reason>` into the
-note and releases the claim, and the check raises one finding to the attended
-implementer. One pass returns at most ten items. Questions, operator tasks and
-goals are left alone. When run records cannot be read, the check starts and
-returns nothing and reports that it is blind.
+the keeper host, whichever way they entered that state. The head of an item is the
+newest commit that the evidence of its current epoch records, else the
+`Closes <key>@<sha>` that its note names. For a lane with a head and a review tier
+other than `none`, the check starts `plangraph review` once per head, in its own
+user unit, in the first registered checkout of the project or its track that holds
+the commit. A start marker under `~/.local/state/plangraph/item-review/` keeps a
+killed pass from starting it twice. It starts at most six reviews in one pass.
+
+A lane goes back to open when it has no head, or when it has been in review for 30
+minutes without a running or finished review for its head. An orphaned run and a
+review that names no item do not count. The `review_return` Keeper verb (roles
+router and system) refuses when the item's update time, head or verdicts changed
+since the check read it. Else it writes `Back to open (epoch N): <reason>` into
+the note and releases the claim as an ordinary release does. The check raises one
+urgent finding to the attended implementer, also when the answer to the return was
+lost. One pass returns at most ten items. Questions, operator tasks and goals are
+left alone. When run records cannot be read, the check starts and returns nothing
+and reports that it is blind.
 
 The scheduled oversight observer runs independently of the Keeper service
 check. Friction sources have independent deadlines and an unreadable source

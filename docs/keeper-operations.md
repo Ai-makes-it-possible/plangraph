@@ -37,6 +37,12 @@ audited: the hash-chained `item_defined` event records `"while": "<state>"` and 
 (the keeper `events` table; the activity page shows recent events), so a retier during review is visible. `withdraw_review` stays the path for items
 that are decision-closable by their own definition.
 
+## Reviewed head of an item in review
+
+The commit that an item in review waits on is the newest `commit` or `commit+ci` evidence row of its current epoch that
+holds a full SHA, as `ref.commit` or `ref.sha`. The `item.review` check and the `review_return` verb read it the same
+way ([items in review](host-tools.md#items-in-review)).
+
 ## Next item for a heartbeat (PG-READY-OWNER, D-953)
 
 `pg ready --project P --mine --agent -n 1` (HTTP `GET /v1/ready?project=P&mine=1&agent=1&n=1`, MCP `ready` with

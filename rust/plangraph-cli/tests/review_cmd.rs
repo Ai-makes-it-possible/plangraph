@@ -962,3 +962,56 @@ fn missing_bound_verdict_retries_once_and_reports_the_first_cause() {
         );
     }
 }
+
+/// A claim that the done-point gate refuses reaches no seat, so no approval can come out of it.
+#[test]
+fn a_refused_done_point_claim_reaches_no_seat() {
+    let (tmp, work, _, base) = init_repo_with_origin();
+    fs::create_dir_all(work.join("done.d/demo")).unwrap();
+    fs::write(work.join("done.d/demo/OLD.toml"), "").unwrap();
+    git(&work, &["add", "done.d"]);
+    let committed = Command::new("git")
+        .current_dir(&work)
+        .env("GIT_COMMITTER_DATE", "2027-01-01T00:00:00Z")
+        .args(["commit", "-qm"])
+        .arg("claim\n\nWriter: gpt run-1\nPlan-Item: demo:ITEM")
+        .status()
+        .unwrap();
+    assert!(committed.success());
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    let snapshot = tmp.path().join("snapshot.json");
+    fs::write(
+        &snapshot,
+        r#"{"items":[{"key":"demo:ITEM","state":"open","done_criteria":"It holds."}]}"#,
+    )
+    .unwrap();
+    let state = tmp.path().join("state");
+    let log = tmp.path().join("spawner.jsonl");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "pass");
+    let run = Command::new(plangraph_bin())
+        .args([
+            "review",
+            "--repo",
+            work.to_str().unwrap(),
+            "--base",
+            &base,
+            "--head",
+            &head,
+            "--no-fetch",
+            "--dry-run",
+        ])
+        .env("PLANGRAPH_SPAWNER_CMD", mock)
+        .env("PLANGRAPH_KEEPER_SNAPSHOT", &snapshot)
+        .env("PYTHONPATH", repo_root().join("src"))
+        .env("XDG_STATE_HOME", tmp.path().join("site-state"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(!run.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("done-point proofs are refused")
+            && stderr.contains("done.d/demo/ITEM.toml"),
+        "{stderr}"
+    );
+    assert!(fs::read_to_string(log).unwrap_or_default().is_empty());
+}

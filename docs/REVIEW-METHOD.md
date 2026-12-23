@@ -223,9 +223,11 @@ only the diff from the last reviewed head to the new head. A stored pass counts 
 unchanged reviewed blobs, including after a main-only merge or a `.docs-map` union.
 Follow the [landing rules](../AGENTS.md#branches-and-landing) for review coverage.
 
-Both review routes, `plangraph review` and the native writer's review, add the
-done-point proof files of the reviewed range to the question. The reviewer checks
-that each named proof shows its point ([done-point proofs](ci-gate.md#done-point-proofs)).
+Both review routes, `plangraph review` and the native writer's review, run the
+done-point gate first: a range whose `Plan-Item` claim it refuses reaches no seat.
+They add the proofs of the range's items to the question, or only the file names
+when the review is split. The reviewer checks that each named proof shows its point
+([done-point proofs](ci-gate.md#done-point-proofs)).
 
 `plangraph pull-requests` reads the same stored records to tell whether a pull request waits for a review or for an
 open finding; its [spec](specs/WEB-DATA-PULL-REQUESTS-WAIT-REASON.md) holds the rules of both.

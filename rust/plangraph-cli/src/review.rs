@@ -477,10 +477,12 @@ pub(crate) fn execute_counted(
     with_review_range(args, |range| execute_range(args, range, true, reserve))
 }
 
-/// The `--focus` text, followed by the done-point proof files of the reviewed range.
+/// The `--focus` text, followed by the done-point proofs of the reviewed range; an error when the
+/// done-point gate refuses the range, so no seat can pass it.
 fn focus_with_proofs(
     args: &ReviewArgs,
     resolved: &ResolvedRange,
+    embed: bool,
 ) -> Result<Option<String>, String> {
     let mut focus = match &args.focus {
         Some(path) => fs::read_to_string(path)
@@ -491,6 +493,7 @@ fn focus_with_proofs(
         &resolved.repo_root,
         &resolved.base_sha,
         &resolved.head_sha,
+        embed,
     )?;
     if !proofs.is_empty() {
         focus = format!("{focus}\n\n{proofs}");
@@ -516,15 +519,15 @@ fn execute_range(
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
-    let focus_text = focus_with_proofs(args, resolved)?;
-
-    if counted
+    let split = counted
         || pg_worker_core::review_split::needs_review_parts(
             &resolved.repo_root,
             &resolved.base_sha,
             &resolved.head_sha,
-        )?
-    {
+        )?;
+    let focus_text = focus_with_proofs(args, resolved, !split)?;
+
+    if split {
         let card = make_card(
             &resolved.repo_root,
             &resolved.base_sha,

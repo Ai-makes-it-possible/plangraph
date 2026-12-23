@@ -382,8 +382,7 @@ new-code policy also runs the membership check when an inventory is configured.
 ### Done-point proofs
 
 A commit with `Plan-Item: <key>` claims that every point of the item's done text holds. The pull
-request carries one file per such item, `done.d/<ID>.toml`, where `<ID>` is the key without the
-project:
+request carries one file per such item, `done.d/<project>/<ID>.toml` for the key `<project>:<ID>`:
 
 ```toml
 item = "demo:EXAMPLE"
@@ -401,20 +400,32 @@ proof = "the open items after the next ten merges"
 
 `pg-policy --done-proofs-draft KEY` prints the file with every point of the done text, word for
 word, marked `missing`. A point is one sentence or one part between semicolons, outside brackets
-and code spans. Each point is `proved` (the proof is `path::test_or_function`, which must exist in
-the head), `live` (the proof is the one fact to read after the rollout) or `missing`.
+and code spans; a full stop ends a sentence unless a lower-case letter follows. Each point is:
+
+- `proved`: the proof is `path::test_or_function`, optionally with modules or classes
+  (`path::module::test`). The head must define it; a comment, a string or a call does not count.
+- `live`: the proof is the one fact to read after the rollout. Only points of the `Live:` clause
+  and the points after its start may be `live`.
+- `missing`.
 
 `pg-policy --done-proofs BASE HEAD` refuses `Plan-Item` when the file is absent, a point has no
-entry or is `missing`, a named path or test does not exist, or an entry no longer matches the done
-text. The item then lands with `Plan-Item-Part`, which needs no file. The commit gate runs the
-same check through `--plan-item-trailers`, and so does the local new-code policy. Both review
-routes put the proof files of the range into the reviewer's question.
+entry or is `missing`, a proof does not hold, or an entry no longer matches the done text. Each
+refusal names the item and the point. The item then lands with `Plan-Item-Part`, which needs no
+file. The commit gate runs the same check through `--plan-item-trailers`, and so does the local
+new-code policy. Both review routes run it before any seat: a refused range gets no review. They
+put the proofs of the range's items into the reviewer's question, and a split review names the
+files only.
 
 The done text comes from the Keeper snapshot that `PLANGRAPH_KEEPER_SNAPSHOT` names, else from
-the published `~/.local/share/plangraph/plan.snapshot.json`; no network is used. An item that no
-snapshot holds gets a warning and no refusal, as does a run without a snapshot. Closed items are
-not checked. Only commits dated from 2026-12-25 UTC are checked (`REQUIRED_SINCE` in
-`rust/pg-policy/src/done_proofs.rs`).
+the published `~/.local/share/plangraph/plan.snapshot.json`; no network is used. With a snapshot,
+an item that it does not hold, or that has no done text, gets a warning and no refusal, and
+closed items are not checked. Without a snapshot, as in hosted CI, the proof file is judged by
+its own points in a repository that holds `done.d/`; the done text is not compared there, and a
+warning says so. A repository without `done.d/` only gets the warning. Only commits dated from
+2026-12-25 UTC are checked (`REQUIRED_SINCE` in `rust/worker-core/src/done_proofs.rs`).
+
+A proof file is paperwork: a commit that changes only specifications, changelog fragments, proof
+files and docs-map files delivers no item ([merge hints](keeper-delivery-evidence.md#merge-hints)).
 
 ## Job display names and redundancy audit
 

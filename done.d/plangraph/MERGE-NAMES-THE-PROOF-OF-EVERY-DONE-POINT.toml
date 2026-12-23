@@ -28,7 +28,12 @@ proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/part_note.r
 [[point]]
 text = "a complete item closes without a session"
 state = "proved"
-proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs::exercise_spec_only_landings"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/part_note.rs::exercise_real_part_merge"
+
+[[point]]
+text = "the same head with Plan-Item-Part passes and after the merge the item is open with the missing points in its text"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/part_note.rs::exercise_real_part_merge"
 
 [[point]]
 text = "Live: the first ten merges after the rollout leave no item that is named complete and open without a named live point"

@@ -29,7 +29,7 @@ Use text search for text that is not a symbol.
 4. **Small commits**, each independently revertible, each message stating intent. End
    every commit message with the trailers the brief gives, verbatim, in one paragraph.
    If the brief says not to commit, leave the edits in the working tree.
-   A `Plan-Item` trailer needs `done.d/<ID>.toml` with the proof of every done point
+   A `Plan-Item` trailer needs `done.d/<project>/<ID>.toml` with the proof of every done point
    (`pg-policy --done-proofs-draft <key>`); with a point unproved the trailer is `Plan-Item-Part`.
 5. **Keep changed state consistent.** Name what derives from or points at the thing you
    change (docs, callers, changelog) and update it in the same change.

@@ -1,12 +1,23 @@
-//! The done-point proof file of one item: `done.d/<ID>.toml`.
+//! The done-point proofs of an item, `done.d/<project>/<ID>.toml`, and the rule that judges them.
 //!
-//! The pull-request gate, the review question and the note of a landed part all read it here.
+//! The pull-request gate, both review routes and the note of a landed part all judge them here.
 
-use crate::changelog_docs::git;
-use std::path::Path;
+mod definitions;
 
-/// The folder that holds one proof file per item.
+use crate::{host_command, workspace_resolver::git_command};
+use serde_json::Value;
+use std::{env, fs, path::Path, path::PathBuf, time::Duration, time::Instant};
+
+/// The folder that holds one proof file per item; a repository without it has not adopted the rule.
 pub const DIR: &str = "done.d";
+/// The setting that starts the check: commits dated before 2026-12-25 UTC are not judged.
+pub const REQUIRED_SINCE: i64 = 1_798_156_800;
+const SNAPSHOT: &str = "PLANGRAPH_KEEPER_SNAPSHOT";
+const PUBLISHED: &str = ".local/share/plangraph/plan.snapshot.json";
+const GIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// The longest a gate or review spends on the Git reads of one range.
+const RANGE_TIMEOUT: Duration = Duration::from_secs(600);
+const GIT_OUTPUT: usize = 16 * 1024 * 1024;
 
 /// One done point as the proof file states it.
 #[derive(Debug, PartialEq, Eq)]
@@ -18,10 +29,12 @@ pub struct Point {
     pub proof: String,
 }
 
-/// The path of an item's proof file, named by the part of the key after the project.
+/// The path of an item's proof file; two projects may use the same item ID.
 pub fn file_of(key: &str) -> String {
-    let id = key.split_once(':').map_or(key, |(_, id)| id);
-    format!("{DIR}/{id}.toml")
+    match key.split_once(':') {
+        Some((project, id)) => format!("{DIR}/{project}/{id}.toml"),
+        None => format!("{DIR}/{key}.toml"),
+    }
 }
 
 /// Compare points word for word, ignoring line wraps and the closing punctuation.
@@ -44,12 +57,13 @@ pub fn points(done: &str) -> Vec<String> {
             _ => {}
         }
         let rest = &chars[index + 1..];
+        // A sentence may start with a code span, a quote or a number, so only lower case goes on.
         let sentence_end = matches!(c, '.' | '!' | '?')
             && rest.first().is_some_and(|next| next.is_whitespace())
             && rest
                 .iter()
                 .find(|next| !next.is_whitespace())
-                .is_some_and(|next| next.is_uppercase());
+                .is_some_and(|next| !next.is_lowercase());
         if !code && depth == 0 && (c == ';' || sentence_end) {
             found.push(std::mem::take(&mut current));
         }
@@ -106,25 +120,369 @@ pub fn draft(key: &str, done: &str) -> String {
     draft
 }
 
-/// The points that the proof file at `revision` marks as missing; none without a readable file.
-pub fn missing(root: &Path, revision: &str, key: &str) -> Vec<String> {
-    let spec = format!("{revision}:{}", file_of(key));
-    let Ok(text) = git(root, &["show", "--end-of-options", &spec]) else {
-        return Vec::new();
+/// The Keeper snapshot items and a warning about an unreadable published copy.
+pub type Snapshot = (Option<Vec<Value>>, Option<String>);
+
+/// The items of the configured snapshot, else of the published one.
+pub fn snapshot() -> Result<Snapshot, String> {
+    let configured = env::var_os(SNAPSHOT);
+    let Some(path) = configured
+        .clone()
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(PUBLISHED)))
+    else {
+        return Ok((None, None));
     };
-    match parse(&text) {
-        Ok((item, points)) if item == key => points
-            .into_iter()
-            .filter(|point| point.state == "missing")
-            .map(|point| point.text)
-            .collect(),
-        _ => Vec::new(),
+    if configured.is_none() && !path.exists() {
+        return Ok((None, None));
+    }
+    let read = fs::read(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|data| serde_json::from_slice::<Value>(&data).map_err(|error| error.to_string()))
+        .and_then(
+            |mut snapshot| match snapshot.get_mut("items").map(Value::take) {
+                Some(Value::Array(items)) => Ok(items),
+                _ => Err("missing items array".to_owned()),
+            },
+        );
+    match read {
+        Ok(items) => Ok((Some(items), None)),
+        Err(error) if configured.is_some() => Err(format!("{SNAPSHOT}: {error}")),
+        Err(error) => Ok((
+            None,
+            Some(format!("published Keeper snapshot not read: {error}")),
+        )),
     }
 }
 
-/// The part of a review question that shows the proof files a range adds or changes.
-pub fn review_section(root: &Path, base: &str, head: &str) -> Result<String, String> {
-    let paths = git(
+/// Run one bounded Git command; a failure is never read as an absent file.
+fn git(root: &Path, args: &[&str], until: Instant) -> Result<String, String> {
+    let timeout = GIT_TIMEOUT.min(until.saturating_duration_since(Instant::now()));
+    let mut command = git_command(root);
+    command.arg("--no-replace-objects").args(args);
+    let output = host_command::capture_with_stdout_limit(&mut command, timeout, GIT_OUTPUT)
+        .map_err(|error| format!("git {} failed: {error}", args[0]))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git {} failed: {}",
+            args[0],
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn commit(root: &Path, revision: &str, until: Instant) -> Result<String, String> {
+    let spec = format!("{revision}^{{commit}}");
+    git(
+        root,
+        &["rev-parse", "--verify", "--end-of-options", &spec],
+        until,
+    )
+    .map(|sha| sha.trim().to_owned())
+}
+
+/// A file of a commit; `None` when the commit does not hold the path.
+fn show(root: &Path, commit: &str, path: &str, until: Instant) -> Result<Option<String>, String> {
+    if git(root, &["ls-tree", "--name-only", commit, "--", path], until)?.is_empty() {
+        return Ok(None);
+    }
+    git(root, &["show", &format!("{commit}:{path}")], until).map(Some)
+}
+
+/// Whether the revision holds the proof folder.
+pub fn adopted(root: &Path, revision: &str, until: Instant) -> Result<bool, String> {
+    let commit = commit(root, revision, until)?;
+    git(root, &["ls-tree", "--name-only", &commit, "--", DIR], until).map(|found| !found.is_empty())
+}
+
+/// What one revision holds for an item, each entry already judged against that revision.
+pub struct Proofs {
+    key: String,
+    content: Content,
+}
+
+enum Content {
+    Absent,
+    Unusable(String),
+    Entries(Vec<(Point, Option<String>)>),
+}
+
+/// Why `path::name` or `path::module::name` does not point at a test or function of the commit.
+fn unresolved(
+    root: &Path,
+    commit: &str,
+    proof: &str,
+    until: Instant,
+) -> Result<Option<String>, String> {
+    let Some((path, name)) = proof.split_once("::") else {
+        return Ok(Some(format!(
+            "proof \"{proof}\" is not path::test_or_function"
+        )));
+    };
+    let Some(text) = show(root, commit, path, until)? else {
+        return Ok(Some(format!(
+            "proof path {path} does not exist in the head"
+        )));
+    };
+    let names: Vec<&str> = name.split("::").collect();
+    Ok((!definitions::defines(path, &text, &names))
+        .then(|| format!("{name} is not a test or function in {path}")))
+}
+
+/// Read an item's proof file at `revision` and judge every entry before `until`.
+pub fn read(root: &Path, revision: &str, key: &str, until: Instant) -> Result<Proofs, String> {
+    let commit = commit(root, revision, until)?;
+    let file = file_of(key);
+    let content = match show(root, &commit, &file, until)? {
+        None => Content::Absent,
+        Some(text) => match parse(&text) {
+            Ok((item, points)) if item == key => {
+                let mut entries = Vec::new();
+                for point in points {
+                    let fault = match point.state.as_str() {
+                        "missing" => Some("is missing".to_owned()),
+                        "live" => point
+                            .proof
+                            .is_empty()
+                            .then(|| "names no live fact to read".to_owned()),
+                        _ => unresolved(root, &commit, &point.proof, until)?,
+                    };
+                    entries.push((point, fault));
+                }
+                Content::Entries(entries)
+            }
+            Ok((item, _)) => Content::Unusable(format!("{file} names another item, {item}")),
+            Err(error) => Content::Unusable(format!("{file}: {error}")),
+        },
+    };
+    Ok(Proofs {
+        key: key.to_owned(),
+        content,
+    })
+}
+
+impl Proofs {
+    /// The wanted points; without a done text, the points of the file itself.
+    fn wanted(&self, done: &[String]) -> Vec<String> {
+        match &self.content {
+            Content::Entries(entries) if done.is_empty() => entries
+                .iter()
+                .map(|(point, _)| point.text.clone())
+                .collect(),
+            _ => done.to_vec(),
+        }
+    }
+
+    /// What is wrong with the entries of one wanted point; empty means proved.
+    fn point_faults(&self, wanted: &[String], index: usize) -> Vec<String> {
+        let Content::Entries(entries) = &self.content else {
+            return vec!["has no proof".to_owned()];
+        };
+        let want = &wanted[index];
+        // Keeper reads only the `Live:` clause after the rollout, so only its points may wait.
+        let after_live = wanted[..=index].iter().any(|point| point.contains("Live:"));
+        let mut found = entries
+            .iter()
+            .filter(|(point, _)| &point.text == want)
+            .peekable();
+        if found.peek().is_none() {
+            return vec!["has no proof".to_owned()];
+        }
+        found
+            .filter_map(|(point, fault)| {
+                if point.state == "live" && !after_live {
+                    Some("is not in the Live clause, so it needs a test or function".to_owned())
+                } else {
+                    fault.clone()
+                }
+            })
+            .collect()
+    }
+
+    /// The wanted points without a valid proof.
+    pub fn unproved(&self, done: &[String]) -> Vec<String> {
+        let wanted = self.wanted(done);
+        (0..wanted.len())
+            .filter(|&index| !self.point_faults(&wanted, index).is_empty())
+            .map(|index| wanted[index].clone())
+            .collect()
+    }
+
+    /// Every reason to refuse `Plan-Item`, each naming the item and, where one exists, the point.
+    pub fn faults(&self, done: &[String]) -> Vec<String> {
+        let key = &self.key;
+        let wanted = self.wanted(done);
+        let mut faults = Vec::new();
+        match &self.content {
+            Content::Absent => faults.push(format!(
+                "{key}: no proof file {}; write it from `pg-policy --done-proofs-draft {key}`",
+                file_of(key)
+            )),
+            Content::Unusable(reason) => faults.push(format!("{key}: {reason}")),
+            Content::Entries(_) if wanted.is_empty() => {
+                faults.push(format!("{key}: {} names no point", file_of(key)))
+            }
+            Content::Entries(_) => {}
+        }
+        for (index, want) in wanted.iter().enumerate() {
+            faults.extend(
+                self.point_faults(&wanted, index)
+                    .into_iter()
+                    .map(|fault| format!("{key}: done point \"{want}\": {fault}")),
+            );
+        }
+        if let Content::Entries(entries) = &self.content {
+            for (point, _) in entries {
+                if !wanted.contains(&point.text) {
+                    faults.push(format!(
+                        "{key}: \"{}\" is not a point of the done text (the text changed or was reworded)",
+                        point.text
+                    ));
+                }
+            }
+        }
+        faults
+    }
+}
+
+/// The keys that commits of the range name with the trailer, dated no earlier than `since`.
+fn claimed(
+    root: &Path,
+    base: &str,
+    head: &str,
+    trailer: &str,
+    since: i64,
+    until: Instant,
+) -> Result<Vec<String>, String> {
+    let format = format!("--format=%ct%n%(trailers:key={trailer},valueonly,unfold=true)");
+    let range = format!("{base}..{head}");
+    let log = git(
+        root,
+        &[
+            "log",
+            "--no-notes",
+            "-z",
+            &format,
+            "--end-of-options",
+            &range,
+            "--",
+        ],
+        until,
+    )?;
+    let mut keys = Vec::new();
+    for record in log.split_terminator('\0') {
+        let mut lines = record.lines();
+        let dated = lines.next().and_then(|time| time.parse::<i64>().ok());
+        if dated.is_some_and(|time| time < since) {
+            continue;
+        }
+        keys.extend(
+            lines
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    keys.sort();
+    keys.dedup();
+    Ok(keys)
+}
+
+/// The verdict of the rule on a range.
+#[derive(Default)]
+pub struct Report {
+    pub refusals: Vec<String>,
+    /// What could not be checked; a warning refuses nothing.
+    pub warnings: Vec<String>,
+}
+
+/// Judge every `Plan-Item` claim of the range.
+///
+/// With a Keeper snapshot the done text is the measure. Without one, as in hosted CI, a repository
+/// that has adopted the proof folder is still held to the proof file itself.
+pub fn check(root: &Path, base: &str, head: &str) -> Result<Report, String> {
+    let mut report = Report::default();
+    let until = Instant::now() + RANGE_TIMEOUT;
+    let keys = claimed(root, base, head, "Plan-Item", REQUIRED_SINCE, until)?;
+    if keys.is_empty() {
+        return Ok(report);
+    }
+    let (items, warning) = snapshot()?;
+    report.warnings.extend(warning);
+    let adopted = items.is_none() && (adopted(root, base, until)? || adopted(root, head, until)?);
+    for key in keys {
+        if !key.contains(':') {
+            report.warnings.push(format!(
+                "{key}: not a project:ID key, so its done points are not checked"
+            ));
+            continue;
+        }
+        let done = match &items {
+            Some(items) => {
+                let Some(item) = items.iter().find(|item| item["key"].as_str() == Some(&key))
+                else {
+                    report.warnings.push(format!(
+                        "{key}: not in a Keeper snapshot, so its done points are not checked"
+                    ));
+                    continue;
+                };
+                // A closed item in the range is landed history, not a claim of this change.
+                if matches!(item["state"].as_str(), Some("done" | "cancelled")) {
+                    continue;
+                }
+                let done = points(item["done_criteria"].as_str().unwrap_or_default());
+                if done.is_empty() {
+                    report
+                        .warnings
+                        .push(format!("{key}: the item has no done text to check"));
+                    continue;
+                }
+                done
+            }
+            None if adopted => {
+                report.warnings.push(format!(
+                    "{key}: no Keeper snapshot, so only its proof file is checked, not the done text"
+                ));
+                Vec::new()
+            }
+            None => {
+                report.warnings.push(format!(
+                    "{key}: no Keeper snapshot and no {DIR} folder, so its done points are not checked"
+                ));
+                continue;
+            }
+        };
+        report
+            .refusals
+            .extend(read(root, head, &key, until)?.faults(&done));
+    }
+    if !report.refusals.is_empty() {
+        report.refusals.push(
+            "An item with a point that has no proof lands with the trailer Plan-Item-Part instead of Plan-Item."
+                .to_owned(),
+        );
+    }
+    Ok(report)
+}
+
+/// The part of a review question that shows the proofs of a range; an error when the gate refuses.
+///
+/// `embed` puts the file contents into the question. A split review names the files instead,
+/// because every part would pay for the whole text.
+pub fn review_section(root: &Path, base: &str, head: &str, embed: bool) -> Result<String, String> {
+    let until = Instant::now() + RANGE_TIMEOUT;
+    if !adopted(root, base, until)? && !adopted(root, head, until)? {
+        return Ok(String::new());
+    }
+    let report = check(root, base, head)?;
+    if !report.refusals.is_empty() {
+        return Err(format!(
+            "the done-point proofs are refused:\n{}",
+            report.refusals.join("\n")
+        ));
+    }
+    let changed = git(
         root,
         &[
             "diff",
@@ -137,17 +495,38 @@ pub fn review_section(root: &Path, base: &str, head: &str) -> Result<String, Str
             "--",
             DIR,
         ],
+        until,
     )?;
+    let mut paths: Vec<String> = changed.split('\0').map(str::to_owned).collect();
+    for trailer in ["Plan-Item", "Plan-Item-Part"] {
+        let keys = claimed(root, base, head, trailer, i64::MIN, until)?;
+        paths.extend(keys.iter().map(|key| file_of(key)));
+    }
+    paths.retain(|path| path.ends_with(".toml"));
+    paths.sort();
+    paths.dedup();
+    let head = commit(root, head, until)?;
     let mut section = String::new();
-    for path in paths.split('\0').filter(|path| path.ends_with(".toml")) {
-        let text = git(root, &["show", &format!("{head}:{path}")])?;
-        section.push_str(&format!("\n----- {path} -----\n{}\n", text.trim_end()));
+    for path in paths {
+        let Some(text) = show(root, &head, &path, until)? else {
+            continue;
+        };
+        if embed {
+            section.push_str(&format!("\n----- {path} -----\n{}\n", text.trim_end()));
+        } else {
+            section.push_str(&format!("\n{path}"));
+        }
     }
     if section.is_empty() {
         return Ok(section);
     }
+    let shown = if embed {
+        "Done-point proofs of this range."
+    } else {
+        "Done-point proofs of this range; read these files in the checkout."
+    };
     Ok(format!(
-        "Done-point proofs of this range. Check that each named proof really shows its point. A point without a real proof is a finding: it must be `missing` and its item `Plan-Item-Part`.{section}"
+        "{shown} Check that the named test or function of each `proved` point really shows that point. One that does not is a finding, and its item must then be `Plan-Item-Part`. A `live` point of the Live clause is proved after the rollout and is not a finding.{section}"
     ))
 }
 
@@ -163,6 +542,15 @@ mod tests {
                 "A (b; c. D) holds",
                 "`x; y` prints v1.5 e.g. this",
                 "Then it stops"
+            ]
+        );
+        assert_eq!(
+            points("The check passes. `state` survives. \"Done\" shows. 3 runs pass."),
+            [
+                "The check passes",
+                "`state` survives",
+                "\"Done\" shows",
+                "3 runs pass"
             ]
         );
         assert!(points("  ").is_empty());
@@ -184,5 +572,11 @@ mod tests {
     fn an_unknown_state_is_an_error_that_names_the_point() {
         let error = parse("item=\"demo:A\"\n[[point]]\ntext=\"p\"\nstate=\"done\"\n").unwrap_err();
         assert!(error.contains("\"p\""), "{error}");
+    }
+
+    #[test]
+    fn two_projects_keep_their_own_file_for_one_item_id() {
+        assert_eq!(file_of("demo:A"), "done.d/demo/A.toml");
+        assert_eq!(file_of("peer:A"), "done.d/peer/A.toml");
     }
 }

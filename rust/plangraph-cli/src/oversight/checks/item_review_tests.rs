@@ -11,6 +11,13 @@ use std::sync::Mutex;
 struct Recorder {
     files: FakeProbe,
     started: Mutex<Vec<Vec<String>>>,
+    /// Checkouts that do not hold any head.
+    empty: Vec<&'static str>,
+}
+
+fn full(head: &str) -> String {
+    let last = head.chars().last().unwrap().to_string();
+    format!("{head}{}", last.repeat(40 - head.len()))
 }
 
 impl Probe for Recorder {
@@ -33,9 +40,11 @@ impl Probe for Recorder {
             let args = args.iter().map(|arg| (*arg).to_owned()).collect();
             self.started.lock().unwrap().push(args);
         }
+        let head = args.iter().find_map(|arg| arg.strip_suffix("^{commit}"));
+        let absent = program == "git" && self.empty.contains(&args[1]);
         Ok(CommandOutput {
-            code: Some(0),
-            stdout: format!("{}\n", "b".repeat(40)),
+            code: Some(i32::from(absent)),
+            stdout: format!("{}\n", head.map_or_else(|| full("b"), full)),
         })
     }
     fn statvfs(&self, path: &Path) -> Result<Disk, String> {
@@ -63,37 +72,46 @@ impl Transport for Keeper {
 }
 
 struct World {
-    state: tempfile::TempDir,
+    home: tempfile::TempDir,
     probe: Recorder,
     keeper: Keeper,
     ledger: Value,
 }
 
+fn at(seconds: i64) -> String {
+    chrono::DateTime::from_timestamp(seconds, 0)
+        .unwrap()
+        .to_rfc3339()
+}
+
+/// An item that entered review at second 1000 with this commit evidence.
 fn item(key: &str, head: Option<char>, kind: &str) -> Value {
     let evidence: Vec<Value> = head
         .into_iter()
         .map(|head| json!({"kind":kind,"epoch":2,"ref":{"commit":head.to_string().repeat(40)}}))
         .collect();
     json!({"key":key,"state":"in_review","kind":"lane","review_tier":"standard","epoch":2,
-        "evidence":evidence,"reviews":[]})
+        "evidence":evidence,"reviews":[],"note":"","updated_at":at(1_000)})
 }
 
 impl World {
     fn new(items: Vec<Value>) -> Self {
-        let state = tempfile::tempdir().unwrap();
-        std::fs::create_dir(state.path().join("runs")).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join("runs")).unwrap();
         let mut files = FakeProbe::default();
         files.file(
-            Path::new("/fixture").join(CONFIG),
+            home.path().join(CONFIG),
             1,
             0,
-            r#"{"repos":{"demo":{"path":"/srv/demo","ref":"main"}}}"#,
+            r#"{"repos":{"demo":{"path":"/srv/demo","ref":"main"},
+                "demo/side":{"path":"/srv/side","ref":"main"}}}"#,
         );
         Self {
-            state,
+            home,
             probe: Recorder {
                 files,
                 started: Mutex::default(),
+                empty: Vec::new(),
             },
             keeper: Keeper {
                 items,
@@ -103,8 +121,8 @@ impl World {
         }
     }
 
-    fn run_record(&self, id: &str, key: &str, head: char, status: &str) {
-        let dir = self.state.path().join("runs").join(id);
+    fn run_record(&self, id: &str, key: Option<&str>, head: char, status: &str) {
+        let dir = self.home.path().join("runs").join(id);
         std::fs::create_dir_all(&dir).unwrap();
         let record = json!({"run_id":id,"role":"review","status":status,"item_key":key,
             "head_sha":head.to_string().repeat(40)});
@@ -115,14 +133,14 @@ impl World {
         let config = Config::parse(BUILTIN).unwrap();
         let env = BTreeMap::from([(
             "PLANGRAPH_STATE_DIR".to_owned(),
-            self.state.path().display().to_string(),
+            self.home.path().display().to_string(),
         )]);
         let context = Context {
             check: config.check.iter().find(|row| row.id == ID).unwrap(),
             config: &config,
             probe: &self.probe,
             env: &env,
-            home: Path::new("/fixture"),
+            home: self.home.path(),
             host: "fixture",
             roles: &Default::default(),
             prior: self.ledger.clone(),
@@ -135,56 +153,108 @@ impl World {
         observation
     }
 
-    /// The item key, head and base of every started review.
-    fn started(&self) -> Vec<[String; 3]> {
-        let after = |args: &[String], flag: &str| {
-            let at = args.iter().position(|arg| arg == flag).unwrap();
-            args[at + 1].clone()
-        };
+    fn flag(&self, flag: &str) -> Vec<String> {
         let started = self.probe.started.lock().unwrap();
         started
             .iter()
-            .map(|args| ["--item", "--head", "--base"].map(|flag| after(args, flag)))
+            .map(|args| {
+                let at = args.iter().position(|arg| arg == flag).unwrap();
+                args[at + 1].clone()
+            })
+            .collect()
+    }
+
+    fn started_count(&self) -> usize {
+        self.probe.started.lock().unwrap().len()
+    }
+
+    fn returned(&self) -> Vec<(String, String)> {
+        let returned = self.keeper.returned.lock().unwrap();
+        returned
+            .iter()
+            .map(|body| {
+                let text = |name: &str| body[name].as_str().unwrap().to_owned();
+                (text("key"), text("reason"))
+            })
             .collect()
     }
 }
 
 #[test]
 fn every_way_into_review_starts_one_review_per_head() {
-    // A decision row and a batch record `commit`; a submit records `commit+ci`.
+    // An imported decision records `ref.sha` or names the commit only in the note, a submit
+    // records `commit+ci` and a batch records `commit`.
+    let mut decided = item("demo:DECIDED", None, "commit");
+    decided["evidence"] = json!([{"kind":"commit","epoch":2,"ref":{"sha":"a".repeat(40)}}]);
+    let mut noted = item("demo:NOTED", None, "commit");
+    noted["evidence"] = json!([{"kind":"decision","epoch":2,"ref":{"id":"D-1"}}]);
+    noted["note"] = json!("Imported.\nCloses demo:NOTED@eeeeeee");
     let mut world = World::new(vec![
-        item("demo:DECIDED", Some('a'), "commit"),
+        decided,
         item("demo:SUBMITTED", Some('c'), "commit+ci"),
         item("demo:BATCHED", Some('d'), "commit"),
+        noted,
     ]);
     world.pass(1_000);
     world.pass(1_600);
-    let base = "b".repeat(40);
-    let expected = [
-        ("demo:DECIDED", 'a'),
-        ("demo:SUBMITTED", 'c'),
-        ("demo:BATCHED", 'd'),
-    ]
-    .map(|(key, head)| [key.to_owned(), head.to_string().repeat(40), base.clone()]);
-    assert_eq!(world.started(), expected);
+    assert_eq!(
+        world.flag("--item"),
+        [
+            "demo:DECIDED",
+            "demo:SUBMITTED",
+            "demo:BATCHED",
+            "demo:NOTED"
+        ]
+    );
+    assert_eq!(world.flag("--head"), ["a", "c", "d", "e"].map(full));
+    assert_eq!(world.flag("--base"), vec![full("b"); 4]);
+
+    // A killed pass loses its ledger; the start marker still prevents a second review.
+    world.ledger = Value::Null;
+    world.pass(1_700);
+    assert_eq!(world.started_count(), 4);
 
     // A new head is a new review.
-    world.keeper.items[0] = item("demo:DECIDED", Some('e'), "commit");
+    world.keeper.items[1] = item("demo:SUBMITTED", Some('f'), "commit+ci");
     world.pass(2_200);
-    assert_eq!(world.started().len(), 4);
-    assert!(world.keeper.returned.lock().unwrap().is_empty());
+    assert_eq!(world.started_count(), 5);
+    assert!(world.returned().is_empty());
 }
 
 #[test]
 fn an_item_without_a_head_goes_back_to_open_with_the_missing_point() {
-    let mut world = World::new(vec![item("demo:BARE", None, "commit")]);
+    let mut earlier = item("demo:EARLIER", None, "commit");
+    earlier["note"] = json!("Closes demo:EARLIER@aaaaaaa\nBack to open (epoch 1): no review");
+    let mut world = World::new(vec![item("demo:BARE", None, "commit"), earlier]);
     let observation = world.pass(1_000);
-    assert!(world.started().is_empty());
+    assert_eq!(world.started_count(), 0);
     assert_eq!(
-        *world.keeper.returned.lock().unwrap(),
-        [json!({"key":"demo:BARE","epoch":2,"reason":"it has no commit evidence to review"})]
+        world.keeper.returned.lock().unwrap()[0],
+        json!({"key":"demo:BARE","epoch":2,"updated_at":at(1_000),"head":null,
+            "reason":"it has no commit evidence to review"})
     );
-    assert_eq!(observation.signals.len(), 1);
+    // A commit named before an earlier return is not the head of this review.
+    assert_eq!(world.returned().len(), 2);
+    assert_eq!(observation.signals.len(), 2);
+    assert_eq!(observation.signals[0].severity, Severity::Urgent);
+}
+
+#[test]
+fn a_return_is_alarmed_from_the_item_when_its_answer_was_lost() {
+    let mut item = item("demo:GONE", None, "commit");
+    item["state"] = json!("open");
+    item["note"] = json!("Old.\nBack to open (epoch 2): no review ran");
+    let mut claimed = item.clone();
+    claimed["key"] = json!("demo:AGAIN");
+    claimed["epoch"] = json!(3);
+    let mut world = World::new(vec![item, claimed]);
+    let observation = world.pass(1_000);
+    let [alarm] = observation.signals.as_slice() else {
+        panic!("{}", observation.signals.len());
+    };
+    assert_eq!(alarm.subject, "demo:GONE@2");
+    assert_eq!(alarm.severity, Severity::Urgent);
+    assert!(world.returned().is_empty());
 }
 
 #[test]
@@ -192,22 +262,60 @@ fn thirty_one_minutes_without_a_run_returns_the_item_and_a_live_run_keeps_it() {
     let mut world = World::new(vec![
         item("demo:DEAD", Some('a'), "commit"),
         item("demo:LIVE", Some('c'), "commit"),
+        item("demo:ORPHAN", Some('d'), "commit"),
+        item("demo:ADVISED", Some('e'), "commit"),
     ]);
     world.pass(1_000);
-    world.run_record("review-dead", "demo:DEAD", 'a', "failed");
-    world.run_record("review-live", "demo:LIVE", 'c', "running");
+    world.run_record("review-dead", Some("demo:DEAD"), 'a', "failed");
+    world.run_record("review-live", Some("demo:LIVE"), 'c', "running");
+    world.run_record("review-orphan", Some("demo:ORPHAN"), 'd', "orphaned");
+    world.run_record("review-advice", None, 'e', "completed");
 
     let before = world.pass(1_000 + 29 * 60);
     assert!(before.signals.is_empty());
 
     let after = world.pass(1_000 + 31 * 60);
-    let returned = world.keeper.returned.lock().unwrap().clone();
-    assert_eq!(returned.len(), 1, "{returned:?}");
-    assert_eq!(returned[0]["key"], "demo:DEAD");
+    let returned = world.returned();
     assert_eq!(
-        returned[0]["reason"],
+        returned.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+        ["demo:DEAD", "demo:ORPHAN", "demo:ADVISED"]
+    );
+    assert_eq!(
+        returned[0].1,
         "no review of aaaaaaaaaaaa ran within 30 minutes"
     );
-    assert_eq!(after.signals.len(), 1);
-    assert_eq!(world.started().len(), 2);
+    assert_eq!(after.signals.len(), 3);
+    assert_eq!(world.started_count(), 4);
+}
+
+#[test]
+fn an_item_already_overdue_returns_on_the_first_pass_unless_its_review_starts() {
+    let mut side = item("demo:SIDE", Some('a'), "commit");
+    side["track"] = json!("side");
+    let mut world = World::new(vec![item("other:OLD", Some('a'), "commit"), side]);
+    world.probe.empty = vec!["/srv/demo"];
+    world.pass(1_000 + 31 * 60);
+    assert_eq!(
+        world.returned(),
+        [(
+            "other:OLD".to_owned(),
+            "no review of aaaaaaaaaaaa could start: no repository is registered for other"
+                .to_owned()
+        )]
+    );
+    // The head exists only in the checkout of the item's track.
+    assert_eq!(world.flag("--repo"), ["/srv/side"]);
+}
+
+#[test]
+fn an_item_that_waits_for_a_free_start_is_not_overdue() {
+    let items = "abcdef1"
+        .chars()
+        .map(|head| item(&format!("demo:K{head}"), Some(head), "commit"));
+    let mut world = World::new(items.collect());
+    world.pass(1_000 + 31 * 60);
+    assert_eq!(world.started_count(), STARTS);
+    assert!(world.returned().is_empty());
+    world.pass(1_000 + 41 * 60);
+    assert_eq!(world.started_count(), 7);
 }

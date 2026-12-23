@@ -57,9 +57,9 @@ impl Fixture {
     fn commit(&self, proofs: Option<&str>, trailer: &str, date: &str) {
         let repo = self.dir.path();
         if let Some(proofs) = proofs {
-            std::fs::create_dir_all(repo.join("done.d")).unwrap();
-            std::fs::write(repo.join("done.d/ITEM.toml"), proofs).unwrap();
-            git(repo, date, &["add", "done.d/ITEM.toml"]);
+            std::fs::create_dir_all(repo.join("done.d/demo")).unwrap();
+            std::fs::write(repo.join("done.d/demo/ITEM.toml"), proofs).unwrap();
+            git(repo, date, &["add", "done.d/demo/ITEM.toml"]);
         }
         let message = format!("work\n\n{trailer}: demo:ITEM");
         git(repo, date, &["commit", "--allow-empty", "-qm", &message]);
@@ -138,7 +138,7 @@ fn a_point_without_proof_is_refused_by_name_and_passes_as_a_part() {
 fn an_absent_file_or_entry_is_refused() {
     let fixture = Fixture::new();
     fixture.commit(None, "Plan-Item", AFTER);
-    fixture.refused(&["done.d/ITEM.toml"]);
+    fixture.refused(&["done.d/demo/ITEM.toml"]);
 
     let fixture = Fixture::new();
     let shorter = complete();
@@ -213,7 +213,7 @@ fn the_gate_commands_run_the_proof_check() {
         let result = fixture.command().args(&args).output().unwrap();
         let text = String::from_utf8_lossy(&result.stdout);
         assert!(!result.status.success(), "{result:?}");
-        assert!(text.contains("done.d/ITEM.toml"), "{text}");
+        assert!(text.contains("done.d/demo/ITEM.toml"), "{text}");
     }
 }
 
@@ -236,5 +236,85 @@ fn the_published_snapshot_is_the_default() {
         .args(["--done-proofs", &fixture.base, "HEAD"])
         .output()
         .unwrap();
+    let text = String::from_utf8_lossy(&result.stdout);
     assert!(!result.status.success(), "{result:?}");
+    assert!(
+        text.contains("demo:ITEM") && text.contains("done.d/demo/ITEM.toml"),
+        "{text}"
+    );
+}
+
+/// Hosted CI has no snapshot: a repository that holds `done.d` is held to the proof file itself.
+#[test]
+fn without_a_snapshot_the_proof_file_itself_is_checked() {
+    let run = |fixture: &Fixture| {
+        fixture
+            .command()
+            .env_remove("PLANGRAPH_KEEPER_SNAPSHOT")
+            .env("HOME", fixture.dir.path())
+            .args(["--done-proofs", &fixture.base, "HEAD"])
+            .output()
+            .unwrap()
+    };
+    let adopted = || {
+        let mut fixture = Fixture::new();
+        let repo = fixture.dir.path();
+        std::fs::create_dir_all(repo.join("done.d/demo")).unwrap();
+        std::fs::write(repo.join("done.d/demo/OLD.toml"), "").unwrap();
+        git(repo, BEFORE, &["add", "done.d"]);
+        git(repo, BEFORE, &["commit", "-qm", "adopt"]);
+        fixture.base = git(repo, BEFORE, &["rev-parse", "HEAD"]);
+        fixture
+    };
+    let broken = complete().replacen("check.rs::refuses", "check.rs::accepts", 1);
+    let missing = complete().replacen("\"live\"", "\"missing\"", 1);
+    for (proofs, named) in [
+        (None, "done.d/demo/ITEM.toml"),
+        (Some(broken.as_str()), "accepts"),
+        (Some(missing.as_str()), "is missing"),
+    ] {
+        let fixture = adopted();
+        fixture.commit(proofs, "Plan-Item", AFTER);
+        let result = run(&fixture);
+        let text = String::from_utf8_lossy(&result.stdout);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(text.contains(named) && text.contains("demo:ITEM"), "{text}");
+    }
+    for (proofs, trailer) in [(Some(complete()), "Plan-Item"), (None, "Plan-Item-Part")] {
+        let fixture = adopted();
+        fixture.commit(proofs.as_deref(), trailer, AFTER);
+        let result = run(&fixture);
+        assert!(result.status.success(), "{result:?}");
+    }
+    // A repository that never adopted the folder only gets a warning.
+    let fixture = Fixture::new();
+    fixture.commit(None, "Plan-Item", AFTER);
+    let result = run(&fixture);
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("warning"));
+}
+
+#[test]
+fn a_point_before_the_live_clause_cannot_wait_for_the_rollout() {
+    let proofs = complete().replacen(
+        "state = \"proved\"\nproof = \"check.rs::refuses\"\n",
+        "state = \"live\"\nproof = \"one fact\"\n",
+        1,
+    );
+    let fixture = Fixture::new();
+    fixture.commit(Some(&proofs), "Plan-Item", AFTER);
+    fixture.refused(&[POINTS[0], "Live clause"]);
+}
+
+#[test]
+fn an_absent_file_names_every_point_and_a_broken_snapshot_is_an_error() {
+    let fixture = Fixture::new();
+    fixture.commit(None, "Plan-Item", AFTER);
+    fixture.refused(&POINTS);
+
+    std::fs::write(fixture.dir.path().join("snapshot.json"), "[]").unwrap();
+    let result = fixture.check();
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert!(!result.status.success(), "{result:?}");
+    assert!(text.contains("missing items array"), "{result:?}");
 }
