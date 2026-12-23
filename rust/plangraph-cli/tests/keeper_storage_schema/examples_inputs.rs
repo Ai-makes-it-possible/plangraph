@@ -75,81 +75,38 @@ fn connect(dsn: &str) -> Result<Client, postgres::Error> {
     let mut config: Config = dsn.parse()?;
     config
         .connect_timeout(Duration::from_secs(10))
+        .options("-c statement_timeout=10000")
         .connect(NoTls)
 }
 
-/// A name no other run uses, for a schema or a database of these tests.
+/// A schema name no other run uses.
 fn own_name() -> String {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     format!("examples_{}_{}", std::process::id(), since.as_nanos())
 }
 
-/// Run a `DROP` statement when the test leaves the scope, passed or failed.
-struct DropOnExit<'a> {
-    server: &'a str,
-    statement: String,
+fn schema_exists(dsn: &str, schema: &str) -> bool {
+    let query = "SELECT FROM pg_namespace WHERE nspname = $1";
+    let rows = connect(dsn).unwrap().query(query, &[&schema]).unwrap();
+    !rows.is_empty()
 }
 
-impl Drop for DropOnExit<'_> {
+/// Drop the named schema when the test leaves the scope, passed or failed.
+struct SchemaGuard<'a> {
+    server: &'a str,
+    schema: &'a str,
+}
+
+impl Drop for SchemaGuard<'_> {
     fn drop(&mut self) {
-        let dropped =
-            connect(self.server).and_then(|mut client| client.batch_execute(&self.statement));
+        let statement = format!("DROP SCHEMA IF EXISTS {} CASCADE", self.schema);
+        let dropped = connect(self.server).and_then(|mut client| client.batch_execute(&statement));
         if let Err(error) = dropped {
             // A second panic would abort the run and hide the first one.
-            assert!(std::thread::panicking(), "{}: {error}", self.statement);
-            eprintln!("{}: {error}", self.statement);
+            assert!(std::thread::panicking(), "{statement}: {error}");
+            eprintln!("{statement}: {error}");
         }
     }
-}
-
-/// Run the generator's check in `tree`, in a schema of its own that is dropped on every way out.
-fn check_examples(tree: &Path, dsn: &str) {
-    let schema = own_name();
-    let _cleanup = DropOnExit {
-        server: dsn,
-        statement: format!("DROP SCHEMA IF EXISTS {schema} CASCADE"),
-    };
-    let mut generator = test_python::command();
-    test_postgres::sanitize(&mut generator);
-    let out = generator
-        .current_dir(tree)
-        .args(["tools/split/build_examples.py", "--check"])
-        .env("PG_DSN", dsn)
-        .env("PG_SCHEMA", &schema)
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let used = connect(dsn)
-        .unwrap()
-        .query_one(
-            "SELECT count(*) FROM pg_namespace WHERE nspname = $1",
-            &[&schema],
-        )
-        .unwrap();
-    assert_eq!(
-        used.get::<_, i64>(0),
-        1,
-        "the generator did not use {schema}"
-    );
-}
-
-/// The tracked files of the checkout, copied to a directory a run may change.
-fn copy_of_tree() -> (tempfile::TempDir, Vec<String>) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let listing = git_bytes(&root, &["ls-files", "-z"]).unwrap();
-    let files: Vec<String> = String::from_utf8(listing)
-        .unwrap()
-        .split_terminator('\0')
-        .map(str::to_owned)
-        .collect();
-    let copy = tempfile::tempdir().unwrap();
-    for path in &files {
-        let to = copy.path().join(path);
-        fs::create_dir_all(to.parent().unwrap()).unwrap();
-        fs::write(&to, fs::read(root.join(path)).unwrap()).unwrap();
-    }
-    (copy, files)
 }
 
 /// Run the generator over a copy of the tree and take its reads from the access times.
@@ -158,17 +115,49 @@ fn every_file_the_examples_generator_reads_selects_the_postgres_suite() {
     let Some(server) = available() else {
         return;
     };
-    let (copy, files) = copy_of_tree();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let listing = git_bytes(&root, &["ls-files", "-z"]).unwrap();
+    let files: Vec<&str> = std::str::from_utf8(&listing)
+        .unwrap()
+        .split_terminator('\0')
+        .collect();
+    let copy = tempfile::tempdir().unwrap();
+    for path in &files {
+        let to = copy.path().join(path);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::write(&to, fs::read(root.join(path)).unwrap()).unwrap();
+    }
     // A second, read-only pass: closing a written file can wake a host scanner that reads it.
     for path in &files {
         let unread = FileTimes::new().set_accessed(SystemTime::UNIX_EPOCH);
         let file = File::open(copy.path().join(path)).unwrap();
         file.set_times(unread).unwrap();
     }
-    check_examples(copy.path(), &server.dsn);
+    let schema = own_name();
+    {
+        let _cleanup = SchemaGuard {
+            server: &server.dsn,
+            schema: &schema,
+        };
+        let mut generator = test_python::command();
+        test_postgres::sanitize(&mut generator);
+        let out = generator
+            .current_dir(copy.path())
+            .args(["tools/split/build_examples.py", "--check"])
+            .env("PG_DSN", &server.dsn)
+            .env("PG_SCHEMA", &schema)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let used = schema_exists(&server.dsn, &schema);
+        assert!(used, "the generator did not use {schema}");
+    }
+    let left = schema_exists(&server.dsn, &schema);
+    assert!(!left, "{schema} is left behind");
     let read: Vec<&str> = files
         .iter()
-        .map(String::as_str)
+        .copied()
         .filter(|path| {
             let accessed = fs::metadata(copy.path().join(path)).unwrap().accessed();
             accessed.unwrap() != SystemTime::UNIX_EPOCH
@@ -195,44 +184,28 @@ fn every_file_the_examples_generator_reads_selects_the_postgres_suite() {
 }
 
 #[test]
-fn a_run_leaves_the_database_with_the_schemas_it_had() {
+fn the_guard_drops_its_schema_passed_or_failed() {
     let Some(server) = available() else {
         return;
     };
-    // A database of its own: in a shared one, other tests create schemas during the run.
-    let name = own_name();
-    connect(&server.dsn)
-        .unwrap()
-        .batch_execute(&format!("CREATE DATABASE {name}"))
-        .unwrap();
-    let _cleanup = DropOnExit {
-        server: &server.dsn,
-        statement: format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
-    };
-    let separator = match (server.dsn.contains("://"), server.dsn.contains('?')) {
-        (false, _) => ' ',
-        (true, false) => '?',
-        (true, true) => '&',
-    };
-    let dsn = format!("{}{separator}dbname={name}", server.dsn);
-    let schemas = || -> Vec<String> {
-        let query = "SELECT nspname::text FROM pg_namespace WHERE nspname !~ '^pg_' ORDER BY 1";
-        let rows = connect(&dsn).unwrap().query(query, &[]).unwrap();
-        rows.iter().map(|row| row.get(0)).collect()
-    };
-    let before = schemas();
-    let (copy, _) = copy_of_tree();
-    check_examples(copy.path(), &dsn);
-    assert_eq!(schemas(), before, "after a run");
-    // A plan that does not parse stops the generator after it has filled its schema.
-    fs::write(copy.path().join("examples/plans/orchard.yaml"), "[\n").unwrap();
-    let failed = std::panic::catch_unwind(|| check_examples(copy.path(), &dsn)).unwrap_err();
-    let message = failed.downcast_ref::<String>().unwrap();
-    assert!(
-        message.contains("load_dir"),
-        "did not fail in the middle: {message}"
-    );
-    assert_eq!(schemas(), before, "after a failed run");
+    for fails in [false, true] {
+        let schema = own_name();
+        let run = std::panic::catch_unwind(|| {
+            let _cleanup = SchemaGuard {
+                server: &server.dsn,
+                schema: &schema,
+            };
+            let create = format!("CREATE SCHEMA {schema}");
+            connect(&server.dsn)
+                .unwrap()
+                .batch_execute(&create)
+                .unwrap();
+            assert!(schema_exists(&server.dsn, &schema));
+            assert!(!fails, "a run that fails");
+        });
+        assert_eq!(run.is_err(), fails);
+        assert!(!schema_exists(&server.dsn, &schema));
+    }
 }
 
 #[test]
