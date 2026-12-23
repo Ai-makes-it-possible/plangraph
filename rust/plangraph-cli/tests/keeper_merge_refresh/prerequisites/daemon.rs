@@ -2,14 +2,16 @@
 use crate::keeper_postgres;
 use crate::test_python::copy_command_env;
 use pg_worker_core::test_process::{self, Child, Streams};
+#[path = "startup.rs"]
+mod startup;
 use postgres::{Client as Db, NoTls};
 use serde_json::{json, Value};
+pub(super) use startup::Setup;
+use startup::{keeper_config, mint, start_daemon};
 use std::{
-    fs,
-    io::{self, Write},
-    net::TcpListener,
+    io::Write,
     path::Path,
-    process::{Command, Output},
+    process::Command,
     time::{Duration, Instant},
 };
 use ureq::{http::Response, Agent, Body};
@@ -35,6 +37,11 @@ impl Keeper {
 
     /// Start with a configured ref that may point to an annotated tag.
     pub(super) fn start_at(repo: &Path, reference: &str) -> Option<Self> {
+        Self::start_with(repo, reference, &Setup::default())
+    }
+
+    /// Start with extra settings, a command prefix on PATH, or without the native hooks.
+    pub(super) fn start_with(repo: &Path, reference: &str, setup: &Setup) -> Option<Self> {
         let postgres = keeper_postgres::command()?;
         let dsn = postgres
             .get_envs()
@@ -45,7 +52,7 @@ impl Keeper {
         let schema = format!("spec_prereq_{:016x}", u64::from_ne_bytes(random));
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("keeper.json");
-        keeper_config(&config, repo, &schema, reference, 0);
+        keeper_config(&config, repo, &schema, reference, 0, &setup.extra);
         let admin_cli = |args: &[&str]| {
             let mut command = Command::new(postgres.get_program());
             copy_command_env(&postgres, &mut command);
@@ -82,25 +89,45 @@ impl Keeper {
         admin
             .batch_execute(&format!("SET search_path TO {schema}"))
             .unwrap();
-        let mut daemon = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        // The native daemon writes this file once its hooks are installed.
+        let ready = (!setup.plain).then(|| dir.path().join("ready.json"));
+        let mut daemon = if setup.plain {
+            let mut daemon = Command::new(postgres.get_program());
+            daemon.args(["-m", "plangraph.keeper.daemon", "--config"]);
+            daemon.arg(&config);
+            daemon
+        } else {
+            let mut daemon = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+            daemon.args(["keeper-policy", "serve-merge-refresh", "--config"]);
+            daemon.arg(&config).arg("--cursor-state");
+            daemon
+                .arg(dir.path().join("cursors.json"))
+                .arg("--python")
+                .arg(postgres.get_program())
+                .arg("--ready-file")
+                .arg(dir.path().join("ready.json"));
+            daemon
+        };
         copy_command_env(&postgres, &mut daemon);
-        daemon
-            .env("PLANGRAPH_ENV_FILE", dir.path().join("fixture.env"))
-            .args(["keeper-policy", "serve-merge-refresh", "--config"])
-            .arg(&config)
-            .arg("--cursor-state")
-            .arg(dir.path().join("cursors.json"))
-            .arg("--python")
-            .arg(postgres.get_program());
+        daemon.env("PLANGRAPH_ENV_FILE", dir.path().join("fixture.env"));
+        if let Some(first) = &setup.path {
+            let inherited = postgres
+                .get_envs()
+                .find_map(|(key, value)| (key == "PATH").then_some(value).flatten())
+                .unwrap();
+            let rest = std::env::split_paths(inherited);
+            let path = std::iter::once(first.clone()).chain(rest);
+            daemon.env("PATH", std::env::join_paths(path).unwrap());
+        }
         let client: Agent = Agent::config_builder()
             .proxy(None)
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(10)))
             .build()
             .into();
-        let configure = |port| keeper_config(&config, repo, &schema, reference, port);
-        let (daemon, base) =
-            start_daemon(&daemon, configure, &client, &token).unwrap_or_else(|err| {
+        let configure = |port| keeper_config(&config, repo, &schema, reference, port, &setup.extra);
+        let (daemon, base) = start_daemon(&daemon, configure, &client, &token, ready.as_deref())
+            .unwrap_or_else(|err| {
                 let _ = admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"));
                 panic!("native Keeper start failed: {err}");
             });
@@ -116,6 +143,41 @@ impl Keeper {
             holder,
             client,
         })
+    }
+
+    /// The router's requests as an owned closure, for a second thread.
+    #[allow(dead_code)] // Only the decision-read tests send from a second thread.
+    pub(super) fn poster(&self) -> impl Fn(&str, Value) -> (u16, Value) + Send + 'static {
+        let (client, base) = (self.client.clone(), self.base.clone());
+        let auth = format!("Bearer {}", self.token);
+        move |path, body| {
+            let mut reply = client
+                .post(format!("{base}/v1/{path}"))
+                .header("Authorization", &auth)
+                .send_json(body)
+                .unwrap();
+            (
+                reply.status().as_u16(),
+                reply.body_mut().read_json().unwrap(),
+            )
+        }
+    }
+
+    /// The daemon's address and the router's authorization, for a hand-written request.
+    #[allow(dead_code)] // Only the decision-read tests write their own requests.
+    pub(super) fn endpoint(&self) -> (String, String) {
+        let address = self.base.trim_start_matches("http://").to_owned();
+        (address, format!("Bearer {}", self.token))
+    }
+
+    /// Send one write as the lane-holding principal.
+    #[allow(dead_code)] // Only the decision-read tests claim as the holder.
+    pub(super) fn post_as_holder(&self, path: &str, body: Value) -> (u16, Value) {
+        let mut reply = self.call_as(path, Some(&body), None, &self.holder);
+        (
+            reply.status().as_u16(),
+            reply.body_mut().read_json().unwrap(),
+        )
     }
 
     /// Make an authenticated request and retain the actual HTTP status and body.
@@ -239,32 +301,6 @@ fn copied_fixture_environment_preserves_removals() {
     assert!(entries.contains(&("PYTHONHOME".as_ref(), None)));
 }
 
-/// Retry early daemon exit on a fresh port within one startup deadline.
-fn start_daemon(
-    command: &Command,
-    configure: impl Fn(u16),
-    client: &Agent,
-    token: &str,
-) -> io::Result<(Child, String)> {
-    let deadline = Instant::now() + Duration::from_secs(25);
-    for _ in 0..3 {
-        test_process::checkpoint(deadline)?;
-        let listener = TcpListener::bind(("127.0.0.1", 0))?;
-        let port = listener.local_addr()?.port();
-        configure(port);
-        drop(listener);
-        let mut daemon = test_process::start(command, Streams::Live)?;
-        let base = format!("http://127.0.0.1:{port}");
-        if wait_for_keeper(&mut daemon, client, &base, token, deadline)? {
-            return Ok((daemon, base));
-        }
-        daemon.stop()?;
-    }
-    Err(io::Error::other(
-        "native Keeper exited during each startup attempt",
-    ))
-}
-
 impl Drop for Keeper {
     /// Stop the daemon before removing the schema owned by this test.
     fn drop(&mut self) {
@@ -275,72 +311,6 @@ impl Drop for Keeper {
     }
 }
 
-/// Write the daemon config with the mode required by the production loader.
-fn keeper_config(config: &Path, repo: &Path, schema: &str, reference: &str, port: u16) {
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(config)
-        .unwrap();
-    serde_json::to_writer(
-        file,
-        &json!({
-            "pg_schema": schema, "bind": format!("127.0.0.1:{port}"),
-            "repos": {"demo": {"path": repo, "ref": reference}}, "merge_scan": []
-        }),
-    )
-    .unwrap();
-}
-
-/// Wait for the native callback to appear on the authenticated ready route.
-fn wait_for_keeper(
-    daemon: &mut Child,
-    client: &Agent,
-    base: &str,
-    token: &str,
-    deadline: Instant,
-) -> io::Result<bool> {
-    loop {
-        test_process::checkpoint(deadline)?;
-        if daemon.exited()? {
-            return Ok(false);
-        }
-        if let Ok(mut reply) = client
-            .get(format!("{}/v1/ready?fmt=json", base))
-            .header("Authorization", format!("Bearer {}", token))
-            .call()
-        {
-            if reply.status().is_success()
-                && reply
-                    .body_mut()
-                    .read_json::<Value>()
-                    .is_ok_and(|body| body.get("spec_blocked").is_some())
-            {
-                return Ok(!daemon.exited()?);
-            }
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-}
-/// Extract the one-time test credential without putting it in assertion output.
-fn mint(output: Output) -> String {
-    assert!(
-        output.status.success(),
-        "admin setup failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .find_map(|line| {
-            line.split_once("token (shown once): ")
-                .map(|(_, token)| token.to_owned())
-        })
-        .expect("fixture token missing")
-}
 /// Build an ordinary Keepable lane definition.
 pub fn lane(id: &str) -> Value {
     json!({

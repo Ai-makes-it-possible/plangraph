@@ -337,6 +337,13 @@ mod recall_output_tests {
         assert_eq!(output.matches("omitted").count(), 3);
         assert!(super::recall_output(&result, &[], true).contains(&content));
     }
+
+    #[test]
+    fn recall_output_counts_and_names_unfinished_records() {
+        let result = serde_json::json!({"saved":[],"unfinished":["Rule/a"]});
+        let output = super::recall_output(&result, &[], false);
+        assert!(output.contains("unfinished 1\n[\"Rule/a\"]"));
+    }
 }
 
 /// Print complete records under an independent budget for each recall section.
@@ -347,6 +354,7 @@ fn recall_output(value: &serde_json::Value, files: &[(String, String)], full: bo
         ("saved", &value["saved"]),
         ("retained-blocked", &value["retained_blocked"]),
         ("superseded", &value["superseded"]),
+        ("unfinished", &value["unfinished"]),
         ("retained-blocked-files", &file_values),
     ] {
         let Some(rows) = rows.as_array() else {
@@ -356,7 +364,11 @@ fn recall_output(value: &serde_json::Value, files: &[(String, String)], full: bo
             continue;
         }
         use std::fmt::Write as _;
-        let _ = writeln!(output, "{heading}");
+        if heading == "unfinished" {
+            let _ = writeln!(output, "{heading} {}", rows.len());
+        } else {
+            let _ = writeln!(output, "{heading}");
+        }
         let start = output.len();
         let mut omitted = 0;
         output.push('[');

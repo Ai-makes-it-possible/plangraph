@@ -1,0 +1,1 @@
+`plangraph lane-cleanup` now judges every remote branch, not only `lane/*`: a dry run prints each branch with its class and reason, protected, evidence, open-pull-request and unproven branches stay, finished ones go, at most `lane_cleanup.max_deletes` per run; the pre-push delete check is now `plangraph lane-cleanup delete-gate`.

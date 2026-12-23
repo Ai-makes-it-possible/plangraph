@@ -1,7 +1,7 @@
 # Placement rule loader (R8B A)
 
-The same crate also holds `ci_base_policy`, the policy program that CI takes from the
-base commit; see [the prebuilt policy binary](ci-base-policy.md).
+The same crate also holds `ci_base_policy`, which fetches the base commit's prebuilt policy
+binary for CI and checks its origin and SHA-256; see [the prebuilt policy binary](ci-base-policy.md).
 
 ## Python spawn overflow (HOST-RUN-CAPS slice 2)
 
@@ -109,7 +109,10 @@ performs readiness/health probing or reads local memory/swap for placement.
 Register the WSL guest as its own Linux worker. Its `ssh_target` points to the
 Windows SSH server, and `wsl_distro` names the guest. Use Linux paths for the
 guest's `state_dir` and `repos`. The guest's copy of `hosts.json` names this
-entry in `self`. This excerpt shows the fields used by placement and readiness.
+entry in `self`. The writer launcher also builds the
+[Git hooks of its writer clones](operations/spawner-writer-launch.md#writer-clone-hooks)
+from the host's `repos.plangraph.root`.
+This excerpt shows the fields used by placement and readiness.
 
 ```json
 {
@@ -437,6 +440,10 @@ An explicit fixture request with no assigned keys uses the same root to find
 the checkout interpreter. Only requests with assigned keys need a pinned tree.
 An invalid launch roster or unavailable trusted tree refuses the request
 before host selection or lane admission.
+
+The worker library's `remote_auth` module holds the App token of the branch
+deletion in memory for one Git child at a time; it plays no part in placement.
+See [lane lifetime](lane-lifetime.md).
 
 A start reads the size of a Cargo target from the stored measurement of the disk
 hygiene pass and never walks the tree; see

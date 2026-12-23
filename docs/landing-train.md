@@ -234,6 +234,16 @@ The offline fixtures for PRs #1303 and #1304 cache the Actions job rows, tested-
 workflow digests. Each snapshot stores the run, attempt and head once for its job rows. The fixtures
 preserve historical run conclusions independently of today's workflow and matrix pins.
 
+## Lane refs after a settlement
+
+Settlement deletes the landed parts' lane refs with `plangraph lane-cleanup --refs ... --apply`.
+Against a hosted repository that run authenticates as the
+[land App](lane-lifetime.md#the-land-app-token). Without the App's issuer and key it exits 2 and
+deletes nothing, and the cleanup step stays open. Set them, then run the settlement again; the daily
+run never closes the step. Settlement's own sweep still finds its holds and keeps the refs, then it
+releases them: the next daily run or a [sweep by hand](lane-lifetime.md#restore-and-retry) judges
+them again and deletes those that may still go.
+
 ## Replan after a train lands
 
 `land-train plan --main SHA --trains FILE` reads a JSON array of train observations in CI completion order
@@ -253,6 +263,8 @@ The builder defaults to `land/train-NAME` and saves the ordered part heads in
 Git's common directory. Use `plangraph land-train push --repo DIR --branch
 land/train-NAME` to push to origin with the installed hook, the manifest and
 fast preflight. The hook uses the installed `plangraph land-train check-chain` command on `PATH`.
+Both `land-train push` and `land-train alpha` first refuse a clone without
+[writer hooks](operations/spawner-writer-launch.md#writer-clone-hooks).
 The command holds a job lock per destination branch in Git's common directory, shared by linked
 worktrees. A concurrent push of that branch returns `REFUSED push_in_flight <unit> <started>`.
 The `.push-result` file beside the corresponding `.heads` manifest records the start time in Unix

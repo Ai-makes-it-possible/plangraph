@@ -18,6 +18,12 @@ fn spawn_writer_preserves_the_writer_card_and_leg() {
     let log = dir.path().join("argv");
     let card = dir.path().join("card.json");
     let prompt = dir.path().join("prompt.txt");
+    // The launcher arms the checkout it starts in, so it starts in one.
+    assert!(pg_worker_core::git_test_support::command(dir.path())
+        .args(["init", "-q"])
+        .status()
+        .unwrap()
+        .success());
     write_executable(
         &receiver,
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FIXTURE_ARGV\"\nprintf '%s\\n' '{\"run_id\":\"run-fixture\",\"status\":\"running\",\"host\":\"worker\"}'\n",
@@ -33,6 +39,7 @@ fn spawn_writer_preserves_the_writer_card_and_leg() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         command
             .env("PLANGRAPH_ENV_FILE", dir.path().join("plangraph.env"))
+            .current_dir(dir.path())
             .env("PG_SPAWND_PYTHON", &receiver)
             .env("FIXTURE_ARGV", &log)
             .args(["spawn-writer", "--card"])
