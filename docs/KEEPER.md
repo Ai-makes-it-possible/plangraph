@@ -569,7 +569,7 @@ A router can run `pg reconfirm KEY D-NNN` or post `{"key":"project:ID","decision
 to `/v1/reconfirm`. Keeper verifies the decision exists, appends a
 `premise_reconfirmed` event, and raises the item's confirmation floor. Ready,
 claims and worker leases accept scope decisions and replacements for retired
-premises through that decision. Later decisions can still block the item. A decision that only [defines or orders the item](keeper/premise-relations.md) does not.
+premises through that decision. Later decisions can still block the item.
 
 A clause that says the item stays as planned or its scope is unchanged keeps
 the existing premise. Independent scope changes still count. Keeper handles

@@ -92,7 +92,7 @@ fn parse_row(cell: &str) -> Option<GoRow> {
 
 /// Absent GO-KEYS is legacy scope. A malformed or repeated block authorizes no keys.
 /// Each key must end in an alphanumeric character, as required by the GO row gate.
-pub(crate) fn key_scope(statement: &str) -> Option<Vec<String>> {
+fn key_scope(statement: &str) -> Option<Vec<String>> {
     static MARKER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?:^|[^\w-])GO-KEYS\b").unwrap());
     static BLOCK: LazyLock<Regex> =

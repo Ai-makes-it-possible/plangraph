@@ -7,8 +7,6 @@ mod local;
 mod merge_refresh;
 mod merge_scope;
 pub(crate) mod merged_pr_batch;
-#[cfg(unix)]
-pub(crate) mod premise_relations;
 pub(crate) mod question_rules;
 mod refresh_observations;
 #[cfg(unix)]

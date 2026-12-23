@@ -482,6 +482,17 @@ fn a_child_with_a_packet_of_its_own_links_it_and_takes_its_prerequisites() {
     let message = report(&fixture, "lead", "Back again.").unwrap_err();
     assert!(message.contains("cycle"), "{message}");
     assert_eq!(events(&fixture, "demo:SRC-REGRESSION-2"), "0");
+    // A set that fails verification, as another project's does, gives no link at all.
+    let card = root.join("docs/specs/SRC-REGRESSION-2.card.yaml");
+    let changed = std::fs::read_to_string(&card).unwrap() + "\n";
+    std::fs::write(card, changed).unwrap();
+    git(&root, &["add", "docs"]);
+    git(&root, &["commit", "-qm", "unverified"]);
+    report(&fixture, "lead", "Once more.").unwrap();
+    assert_eq!(
+        fixture.show("demo:SRC-REGRESSION-2")["design_ref"],
+        Value::Null
+    );
 }
 
 #[test]

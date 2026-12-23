@@ -83,8 +83,6 @@ mod go_statement;
 mod new_ci_jobs;
 mod prior_ci;
 pub use go_statement::run_cli as go_statement_cli;
-/// The GO ruling of a decision cell and the keys its `GO-KEYS` block names, for the Keeper rules.
-pub(crate) use {go_document::key_scope as go_key_scope, go_statement::ruling as go_ruling};
 #[cfg(test)]
 mod go_statement_tests;
 pub mod go_verify;

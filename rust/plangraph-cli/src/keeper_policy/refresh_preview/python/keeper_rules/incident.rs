@@ -289,7 +289,8 @@ fn record<'py>(
             // Readiness sets aside the prerequisites of a packet the item does not link to.
             match packet {
                 Policy::Absent => {} // No packet of its own: the link of the source stays.
-                Policy::Unavailable => definition["design_ref"] = Value::Null,
+                // An unverified set may be another project's in a shared repository.
+                Policy::Unavailable | Policy::Unverified => definition["design_ref"] = Value::Null,
                 _ => {
                     let id = child.split_once(':').map_or("", |parts| parts.1);
                     definition["design_ref"] = json!(format!("docs/specs/{id}.md"));

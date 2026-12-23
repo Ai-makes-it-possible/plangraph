@@ -20,9 +20,8 @@ The owner's saves from the web page are keeper messages of the principal `owner-
 ## Keeper rules in Rust
 
 `plangraph keeper-policy serve-merge-refresh` installs these rules on the Keeper it starts:
-[what a question must carry](keeper/question-parts.md),
-[incidents on done items](keeper/regression-items.md) and
-[decisions that define or order an item](keeper/premise-relations.md).
+[what a question must carry](keeper/question-parts.md) and
+[incidents on done items](keeper/regression-items.md).
 `plangraph keeper-policy question-report` lists the open questions that lack a part.
 
 ## Registered deployment hosts

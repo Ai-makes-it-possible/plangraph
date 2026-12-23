@@ -72,16 +72,15 @@ fn every_way_in_refuses_a_question_without_its_parts() {
     let preview = py.exception_summary().unwrap();
     assert!(preview.starts_with("validation"), "{preview}");
     assert!(preview.contains("options:"), "{preview}");
-    // One unknown value does not hide the other missing parts, and a malformed id is not said.
-    let unknown = json!([{"project":"demo","id":"zz marker","kind":"question","under":"GOAL",
+    // One unknown value does not hide the other missing parts.
+    let unknown = json!([{"project":"demo","id":"U","kind":"question","under":"GOAL",
         "title":"Colour?","choices":{"default":"maybe"}}]);
     let message = fixture
         .call("create_items", "router", &[unknown])
         .unwrap_err();
-    for part in ["item 1:", "default:", "reference:", "live:", "Example:"] {
+    for part in ["demo:U:", "default:", "reference:", "live:", "Example:"] {
         assert!(message.contains(part), "{part} not in {message}");
     }
-    assert!(!message.contains("zz marker"), "{message}");
     // A refusal names the option by its place: the id is the caller's own text.
     let mut silent = complete("SILENT");
     silent["choices"]["options"][1] = json!({"id":"zz-marker","label":"Green"});
@@ -91,6 +90,40 @@ fn every_way_in_refuses_a_question_without_its_parts() {
     assert!(message.contains("option 2 does not say"), "{message}");
     assert!(!message.contains("zz-marker"), "{message}");
     assert!(fixture.call("show", "router", &[json!("demo:Q")]).is_err());
+}
+
+#[test]
+fn a_rejected_name_is_neither_said_nor_audited() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "a_rejected_name_is_neither_said_nor_audited",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    // What someone pasted into the wrong field, as an id and as a project.
+    for (who, project, id) in [
+        ("router", "demo", "user:zz-marker"),
+        ("lead", "zz marker", "Q"),
+    ] {
+        let row = json!({"project":project,"id":id,"kind":"question","under":"demo:GOAL",
+            "title":"Colour?"});
+        let message = fixture
+            .call("create_items", who, &[json!([row])])
+            .unwrap_err();
+        assert!(message.contains("must match"), "{message}");
+        assert!(!message.contains("marker"), "{message}");
+        // A batch names its operation by the Store's own label; the question rule adds nothing.
+        let batch = json!([{"op":"create","item":row}]);
+        let message = fixture.call("apply_ops", "router", &[batch]).unwrap_err();
+        assert!(message.contains("must match"), "{message}");
+        assert!(!message.contains("owner cannot decide"), "{message}");
+    }
+    let audited = fixture.text_of(
+        "SELECT CAST(COUNT(*) AS TEXT) FROM audit_log WHERE action='create_items' \
+         AND msg LIKE '%marker%'",
+    );
+    assert_eq!(audited, "0");
 }
 
 #[test]

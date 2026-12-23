@@ -1,7 +1,7 @@
 //! Apply the question rule where the Store defines and edits items, and keep `choices.refs`.
 use super::super::{batch::method, delivery::refused, MethodDef, Object, Python, Raw, Result};
 use crate::keeper_policy::question_rules::{self, parse_reference, Reference, KINDS};
-use pg_worker_core::{host_command, run::record::valid_item_key};
+use pg_worker_core::host_command;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -211,13 +211,19 @@ fn gaps<'py>(
     Ok(missing)
 }
 
-/// The full key a create row asks for.
+/// The full key a create row asks for, when the Store accepts both names. It refuses every
+/// other one without repeating it, so such a row is left to the Store: a refusal made before
+/// its checks would carry what was pasted there into the reply and the audit log.
 fn row_key(row: &Value) -> Option<String> {
-    Some(format!(
-        "{}:{}",
-        row["project"].as_str()?,
-        row["id"].as_str()?
-    ))
+    let name = |field: &str| {
+        row[field].as_str().filter(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        })
+    };
+    Some(format!("{}:{}", name("project")?, name("id")?))
 }
 
 /// Refuse a create that holds a question without its parts. `false`: the refusal is pending.
@@ -231,7 +237,7 @@ pub(in super::super) fn check_create<'py>(
     let peers: BTreeSet<String> = rows.iter().filter_map(row_key).collect();
     let deadline = Instant::now() + LOOKUP_BUDGET;
     let mut refusals = Vec::new();
-    for (index, row) in rows.iter().enumerate().filter(|(_, row)| covers(row)) {
+    for row in rows.iter().filter(|row| covers(row)) {
         let Some(key) = row_key(row) else { continue };
         let project = py.text(row["project"].as_str().unwrap_or_default())?;
         if store
@@ -243,13 +249,7 @@ pub(in super::super) fn check_create<'py>(
         }
         let missing = gaps(py, store, &key, row, &peers, observed, deadline)?;
         if !missing.is_empty() {
-            // A malformed id may be anything the caller pasted, so it is not repeated.
-            let name = if valid_item_key(&key) {
-                key
-            } else {
-                format!("item {}", index + 1)
-            };
-            refusals.push(question_rules::refusal(&name, &missing));
+            refusals.push(question_rules::refusal(&key, &missing));
         }
     }
     if refusals.is_empty() {
