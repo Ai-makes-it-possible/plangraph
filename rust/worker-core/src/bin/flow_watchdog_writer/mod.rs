@@ -83,6 +83,7 @@ impl Writer {
         Some(Alert {
             active: format!("{id} idle_since={since}"),
             recipient: Some(self.parent.clone()).filter(|parent| !parent.is_empty()),
+            since: Some(since),
             message: format!(
                 "{id} parent={} head={} last_commit={} idle_seconds={age} reason={reason}",
                 json!(self.parent),

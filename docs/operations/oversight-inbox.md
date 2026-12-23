@@ -40,6 +40,48 @@ Urgent transitions notify the configured recipient roles through
 `fleet-msg`. Delivery failures appear in the runner journal and the
 finding remains readable from the inbox.
 
+## Why a computer is loaded
+
+The scheduled oversight run reads load counters from every work host of the registry each five
+minutes and keeps them per host. On each host `pg-spawnd host-load` prints one reading as JSON.
+It uses counters every user may read: the kernel's count of created tasks, the CPU time of all
+processors and of each process, and the restart count its service managers keep for the
+configured units. Of a process it keeps the CPU time, the start time, its number and the group
+its short name falls into (`build`, `agent`, `python`, `shell`, `ssh`, `git`, `system`,
+`other`). It reads no command lines, environments or file names, and switches on no auditing.
+
+Restarts are read and reported only for the units named in `host-load.toml` in the plangraph
+config folder of that host. Without the file no unit is asked about.
+
+```toml
+version = 1
+systemd_user_units = ["example.service"]
+systemd_system_units = []
+```
+
+Names are exact: a pattern, a repeated name or an unknown key makes the restart counts of that
+host unavailable.
+
+`plangraph oversight run --check host.load` is a diagnostic. It compares a fresh reading with the
+scheduled baseline, prints a `HOST-LOAD` line and changes no stored reading, schedule or finding.
+
+The view holds, for each host, the tasks started per second, the processors each group kept
+busy, the units that restarted and how often, and the number of restarting units.
+`unattributed` is CPU time that no listed process accounts for, mostly work that started and
+ended between two readings. `cpu_partial` marks a host whose processor figures do not cover all
+CPU use, with the reason: a process row could not be read, `/proc` hides the processes of other
+users, or the total CPU counter could not be read or went back. Without that total there is no
+`unattributed` figure. A measure that could not be read is listed under `unavailable` with the
+reason. A first reading, a reboot and a counter that went back make a measure unavailable for
+that interval; they never show as a spike.
+
+Two findings exist. `host.load:<host>:churn` opens when a host starts 20 tasks a second or more
+in two readings running. `host.load:<host>:restarts:<scope>/<unit>` opens when a unit restarted
+at least three times in each of two readings. A missed reading, or one more than ten minutes
+after the last, starts the count again. A host that does not answer, or whose spawner does not
+know the command yet, makes the check blind for that pass and clears no finding. A finding
+clears only on a pass in which every host answered and every open finding was measured.
+
 ## Feeder shadow
 
 On each attended pass, read `plangraph oversight run --check feeder.shadow`

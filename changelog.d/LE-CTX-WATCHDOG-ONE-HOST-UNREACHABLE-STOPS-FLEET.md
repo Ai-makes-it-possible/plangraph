@@ -1,0 +1,1 @@
+`pg-spawnd session-lifecycle context-watchdog` reads every host on its own and alerts, as a dry run unless `--apply` is given: a host that does not answer is unknown with one alert, and the sessions of this computer are still checked. It starts and stops no session.
