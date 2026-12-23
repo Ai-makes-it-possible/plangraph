@@ -87,7 +87,10 @@ pub(crate) fn select_with_policy<'a>(
                 let shortage = share.shortage(space, floor);
                 failures.push(format!("{}: {shortage}", mount.display()));
             }
-            Err(error) => failures.push(format!("{}: {error}", mount.display())),
+            Err(error) => {
+                below_floor |= error.kind() == io::ErrorKind::StorageFull;
+                failures.push(format!("{}: {error}", mount.display()));
+            }
         }
         spaces.push(None);
         if policy.is_some_and(DrivePolicy::pinned) {

@@ -374,16 +374,27 @@ disk_low: no work mount meets 5 GiB and 10% free (/mnt/work-a: work drive is abo
 
 `writer_start.rs` answers whether one more writer may start, and on which drives:
 of each drive list, the drive its order takes among those that meet the demand.
-The feeder asks before every start of a tick, counting the starts the tick has
-already made or, on a trial tick, would make. The native writer and the native
-batch ask the same function when they take their work drive and build drive, and
-refuse when no drive meets the demand. The feeder passes them no path. A resumed
-run stays on its drives.
+The feeder asks before every start of a tick, after the work cutoff, counting the
+starts the tick has already made or, on a trial tick, would make. The native
+writer and the native batch ask the same function when they take their work drive
+and build drive, and refuse when no drive meets the demand. The feeder passes them
+no path. A resumed run stays on its drives.
 
-A writer has built once its first build check has passed or failed. A check that
-runs again does not make it unbuilt, and a check that found the pool busy or the
-build host refusing has not ended. A run that names no build drive counts on
-every drive of its computer, and a run without check results counts as not built.
+A writer has two drives: that of its checkout, which counts for the work drive,
+and that of its build, which counts for the build drive. A writer that names no
+drive of a kind counts on every drive of that kind, and on a drive that holds both
+it counts once. A started run counts on the drives its receipt names. A receipt
+without them, and a simulated start of a trial tick, counts on every drive.
+
+A writer is unbuilt until a check program of it was launched and has ended, green
+or red. A check that runs again does not change that. A check that found the pool
+busy, that the build host refused or that failed before the launch leaves the
+writer unbuilt.
+
+A measured shortage is an ordinary refusal of the tick, with `first_refused` on a
+trial tick. A drive that cannot be read, or an unreadable host profile or
+registry, refuses too, in the feeder as in a native start. A pinned build drive
+that is gone or cannot be read is never replaced by another one.
 
 `PLANGRAPH_DISK_MIN_FREE_PERCENT` is a second limit on a mount list without a host
 profile. A set value counts as it stands. Unset, the drive keeps 10 percent free,

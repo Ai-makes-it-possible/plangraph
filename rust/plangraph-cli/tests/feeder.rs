@@ -20,7 +20,7 @@ fn run(key: &str, files: &[&str]) -> Run {
         item_keys: vec![],
         writer_place_released: false,
         capacity_wait: Value::Null,
-        fast_checks: Value::Null,
+        cwd: Value::Null,
         first_check_ended: Value::Null,
         cargo_build: Value::Null,
     }

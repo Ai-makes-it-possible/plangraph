@@ -6,12 +6,12 @@ use pg_worker_core::{
     cargo_build_target::MountProbe,
     disk_runtime::DiskSpace,
     work_disks,
-    writer_start::{self, Drives, Intent},
+    writer_start::{self, Drives, Intent, Unbuilt},
 };
 use std::{
     ffi::{OsStr, OsString},
     io,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 /// Ask the shared chooser whether `host`, named by the drive variables of `env`, may start one
@@ -24,7 +24,7 @@ pub fn next_drives(
     policy: &Policy,
     work_sample: impl Fn(&Path) -> io::Result<DiskSpace>,
     build_probe: &impl MountProbe,
-) -> Result<Drives, String> {
+) -> io::Result<Drives> {
     let lookup = |key: &str| env.get(key).map(OsString::from);
     let unbuilt = builds_to_come(runs, host, policy);
     writer_start::next_start(
@@ -36,7 +36,6 @@ pub fn next_drives(
         work_sample,
         build_probe,
     )
-    .map_err(|error| error.to_string())
 }
 
 /// [`next_drives`] on the mounted drives of this computer.
@@ -45,15 +44,15 @@ pub(super) fn drives_here(
     host: &str,
     runs: &[Run],
     policy: &Policy,
-) -> Result<Drives, String> {
+) -> io::Result<Drives> {
     let path = env.get("PATH").map(OsStr::new);
     let sample = |mount: &Path| work_disks::mounted_space_before(mount, source_deadline(), path);
     let probe = writer_start::system_probe();
     next_drives(env, host, runs, policy, sample, &probe)
 }
 
-/// The build drive of each writer of `host` in `runs` whose first check has not ended.
-pub fn builds_to_come(runs: &[Run], host: &str, policy: &Policy) -> Vec<Option<PathBuf>> {
+/// The writers of `host` in `runs` whose first check has not ended, with the drives of each.
+pub fn builds_to_come(runs: &[Run], host: &str, policy: &Policy) -> Vec<Unbuilt> {
     let here = |run: &&Run| same_host(&run.host, host, policy);
     runs.iter()
         .filter(here)
@@ -61,10 +60,17 @@ pub fn builds_to_come(runs: &[Run], host: &str, policy: &Policy) -> Vec<Option<P
         .collect()
 }
 
-/// The tighter of the reported free size and the selected work drive's, or the drive refusal.
-pub(super) fn disk_limit(reported: u64, drives: Result<Drives, String>) -> Result<u64, String> {
-    let work = drives?.work;
-    Ok(work.map_or(reported, |(_, space)| reported.min(space.free)))
+/// The tighter of the reported free size and the selected work drive's. A measured shortage
+/// leaves the reported size: the tick asks again before every start and refuses there. Any
+/// other drive error stops the reading of the facts.
+pub(super) fn disk_limit(reported: u64, drives: io::Result<Drives>) -> Result<u64, String> {
+    match drives {
+        Ok(drives) => Ok(drives
+            .work
+            .map_or(reported, |(_, space)| reported.min(space.free))),
+        Err(error) if error.kind() == io::ErrorKind::StorageFull => Ok(reported),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 #[cfg(test)]

@@ -294,12 +294,14 @@ pub fn tick(
         let Some(seed) = batch.first() else {
             break json!({"decision":"idle","reason":"no_eligible_item","refusals":reasons});
         };
-        // The drives are asked before every start, with the writers this tick already started.
-        let mut build_mount = None;
+        // The drives are asked before every start, with the writers this tick already started,
+        // and only while the tick may still start one.
         if reasons.is_empty() {
-            match launch.may_start(&sim_runs, policy) {
-                Ok(mount) => build_mount = mount,
-                Err(refusal) => reasons.push(refusal),
+            if !launch.time_left() {
+                break json!({"decision":"idle","reason":"tick_budget"});
+            }
+            if let Err(refusal) = launch.may_start(&sim_runs, policy) {
+                reasons.push(refusal);
             }
         }
         if let Some(reason) = reasons.first() {
@@ -418,6 +420,9 @@ pub fn tick(
         if dry || keys.len() > 1 {
             row["item_keys"] = json!(keys);
         }
+        // A start counts on the drives of its receipt; without them, on every drive, as every
+        // simulated start does.
+        let [cwd, cargo_build] = ["cwd", "cargo_build"].map(|field| row["run"][field].clone());
         rows.push(row);
         // Every accepted or simulated run consumes the same RAM and holds its scope until
         // the next tick resamples the host. A queued launch still owns its claims.
@@ -432,7 +437,8 @@ pub fn tick(
             status: "running".into(),
             role: "implement".into(),
             host: facts.host.clone(),
-            cargo_build: build_mount.map_or(Value::Null, |mount| json!({"mount":mount})),
+            cwd,
+            cargo_build,
             ..Run::default()
         });
     };

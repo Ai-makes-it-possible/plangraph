@@ -156,6 +156,16 @@ impl Placement {
         ))
     }
 
+    /// Check a pin a request supplied before any drive is chosen: a mount that is gone or
+    /// cannot be read refuses.
+    pub(crate) fn check_supplied(&self, probe: &impl MountProbe) -> io::Result<()> {
+        self.validate_with(probe)?;
+        if let Some(mount) = &self.mount {
+            probe.sample(mount).map_err(|_| self.lost_mount())?;
+        }
+        Ok(())
+    }
+
     fn validate_with(&self, probe: &impl MountProbe) -> io::Result<()> {
         if self.schema != 1 || !self.primary.is_absolute() {
             return Err(invalid_pin());
@@ -299,7 +309,11 @@ fn resolve_with_policy(
                 .and_then(|identity| {
                     let space = probe
                         .sample(mount)
-                        .map_err(|_| io::Error::other(UNAVAILABLE))?;
+                        // A shortage says what the drive has and what was asked.
+                        .map_err(|error| match error.kind() {
+                            io::ErrorKind::StorageFull => error,
+                            _ => io::Error::other(UNAVAILABLE),
+                        })?;
                     identities.insert(mount.to_path_buf(), identity);
                     Ok(space)
                 });

@@ -72,23 +72,25 @@ pub(crate) fn start_build(
     take: bool,
     probe: &impl MountProbe,
 ) -> io::Result<Option<Placement>> {
-    let config = BuildConfig::local_with(lookup);
+    let config = BuildConfig::local_with(lookup)?;
     let percent = lookup(FREE_PERCENT);
     if !take {
-        // A question does not fail on a host profile it cannot read: it has no build drive to
-        // judge then, and the start that takes one reads the profile again and refuses.
+        if config.mounts.is_none() {
+            return Ok(None);
+        }
         return config
-            .ok()
-            .filter(|config| config.mounts.is_some())
-            .map(|config| config.resolve_with(None, true, percent.as_deref(), probe))
-            .transpose();
+            .resolve_with(None, true, percent.as_deref(), probe)
+            .map(Some);
     }
-    let config = config?;
-    let has_room = |pin: &&Placement| {
-        let mount = pin.mount.as_deref();
-        mount.is_none_or(|mount| probe.sample(mount).is_ok())
+    let listed = configured_mounts(config.mounts.as_deref()).unwrap_or_default();
+    // A pinned drive the host still lists but that has no room is passed over; any other pin
+    // goes on to admission, which refuses what it cannot keep.
+    let full = |pin: &&Placement| {
+        let mount = pin.mount.as_ref();
+        let short = |mount| matches!(probe.sample(mount), Err(error) if error.kind() == io::ErrorKind::StorageFull);
+        mount.is_some_and(|mount| listed.contains(mount) && short(mount))
     };
-    let pin = pin.filter(has_room);
+    let pin = pin.filter(|pin| !full(pin));
     resolve_native_with(&config, pin, false, host, percent.as_deref(), probe).map(Some)
 }
 

@@ -5,7 +5,6 @@ use super::{
     round_stop, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
     PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
 };
-use pg_worker_core::writer_start;
 use serde_json::{json, Value};
 use std::{io::Read, path::Path};
 #[path = "native_writer_report.rs"]
@@ -111,7 +110,6 @@ fn run_checked_head(
             record["fast_checks"]["output"].as_str().unwrap_or_default()
         ));
     }
-    writer_start::keep_first_check(record);
     record["fast_checks"] = json!({"head":head, "status":"running"});
     driver.save(record).map_err(|e| (6, e))?;
     let started = stage::now();
@@ -119,6 +117,10 @@ fn run_checked_head(
     let stamp_failure = (matches!(&checked, Ok(Ok(()))) && !driver.stamped(head))
         .then(|| format!("fast checks exited successfully without a green stamp for {head}"));
     stage::record(record, "fast_checks", head, started);
+    // The writer stays unbuilt until a check program was launched over its change and ended.
+    if driver.check_ended(head) {
+        record["first_check_ended"] = json!(true);
+    }
     let checked = checked?;
     let failure = checked.as_ref().err().or(stamp_failure.as_ref());
     record["previous_fast_check_failures"] = json!(named_fast_check_failures(
@@ -128,7 +130,6 @@ fn run_checked_head(
         None => json!({"head":head, "status":"passed"}),
         Some(failure) => json!({"head":head, "status":"failed", "output":failure}),
     };
-    writer_start::keep_first_check(record);
     if failure.is_none()
         && record["review_base"]["head"] == head
         && record["review_base"]["upstream_floor"].is_string()

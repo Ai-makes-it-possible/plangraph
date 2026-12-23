@@ -4,7 +4,7 @@
 use crate::records::read_runs;
 use pg_worker_core::{
     cargo_build_target::Placement,
-    writer_start::{self, Drives},
+    writer_start::{self, Drives, Unbuilt},
 };
 use serde_json::Value;
 use std::{
@@ -30,7 +30,7 @@ fn start_drives_with(
     record: &Value,
     pin: Option<&Value>,
     default: PathBuf,
-    take: impl FnOnce(&[Option<PathBuf>], Option<&Placement>, &str) -> io::Result<Drives>,
+    take: impl FnOnce(&[Unbuilt], Option<&Placement>, &str) -> io::Result<Drives>,
 ) -> Result<(PathBuf, Placement), String> {
     let id = record["run_id"].as_str().ok_or("invalid run id")?;
     let pin = pin
@@ -45,7 +45,7 @@ fn start_drives_with(
 }
 
 /// The builds still to come of the other writers that run on this computer.
-fn unbuilt(state: &Path, own: &str) -> Vec<Option<PathBuf>> {
+fn unbuilt(state: &Path, own: &str) -> Vec<Unbuilt> {
     let here = |run: &&Value| {
         run["run_id"] != own && run["origin_receipt"] != true && run["overflow_remote"] != true
     };
@@ -56,8 +56,8 @@ fn unbuilt(state: &Path, own: &str) -> Vec<Option<PathBuf>> {
             writer_start::build_to_come(
                 run["role"].as_str().unwrap_or_default(),
                 run["status"].as_str().unwrap_or_default(),
-                &run["fast_checks"],
                 &run["first_check_ended"],
+                &run["cwd"],
                 &run["cargo_build"],
             )
         })

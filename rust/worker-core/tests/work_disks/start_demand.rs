@@ -2,7 +2,7 @@
 mod start_demand {
     use pg_worker_core::disk_runtime::DiskSpace;
     use pg_worker_core::work_disks::{start_demand, worktree_disk_with_policy, WORKTREE_MOUNTS};
-    use pg_worker_core::writer_start::{next_work_drive, Intent};
+    use pg_worker_core::writer_start::{next_work_drive, Intent, Unbuilt};
     use std::{ffi::OsStr, io, path::Path};
 
     const GB: u64 = 1_000_000_000;
@@ -24,7 +24,7 @@ mod start_demand {
             "PLANGRAPH_DISK_MIN_FREE_PERCENT" => percent.map(Into::into),
             _ => None,
         };
-        let unbuilt = vec![None; unbuilt];
+        let unbuilt = vec![Unbuilt::default(); unbuilt];
         next_work_drive(&lookup, &unbuilt, Intent::Ask, drive(total, free))
             .err()
             .map(|error| error.to_string())

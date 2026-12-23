@@ -2,7 +2,7 @@ use super::*;
 use pg_worker_core::{
     cargo_build_target::{MountProbe, BUILD_MOUNTS},
     disk_runtime::DiskSpace,
-    work_disks::WORKTREE_MOUNTS,
+    work_disks::{self, WORKTREE_MOUNTS},
     writer_start::{next_start, Intent},
 };
 use serde_json::json;
@@ -95,4 +95,46 @@ fn a_native_start_takes_the_second_drive_when_the_first_has_too_little_room() {
     assert!(work.starts_with(&drives[1]), "{}", work.display());
     assert!(work.ends_with("run-own"));
     assert_eq!(build.mount.as_ref(), Some(&drives[1]));
+}
+
+/// The work drive has 65 GB free and the one unbuilt writer builds on another drive.
+#[test]
+fn a_native_start_is_refused_beside_an_unbuilt_writer_that_builds_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let [work, build] = ["work-small", "build-large"].map(|name| root.join(name));
+    for drive in [&work, &build] {
+        fs::create_dir(drive).unwrap();
+    }
+    let state = root.join("state");
+    let own = json!({"run_id":"run-own","host":"fixture"});
+    let lookup = |key: &str| match key {
+        WORKTREE_MOUNTS => Some(work.clone().into_os_string()),
+        BUILD_MOUNTS => Some(build.clone().into_os_string()),
+        _ => None,
+    };
+    let start = || {
+        start_drives_with(
+            &state,
+            &own,
+            None,
+            root.join("default"),
+            |unbuilt, pin, host| {
+                let probe = Mounts(vec![build.clone()]);
+                let sample = |path: &Path| Ok(room(path));
+                next_start(&lookup, unbuilt, pin, host, Intent::Take, sample, &probe)
+            },
+        )
+    };
+    assert!(start().is_ok());
+    let run = state.join("runs/run-unbuilt");
+    fs::create_dir_all(&run).unwrap();
+    let row = json!({"run_id":"run-unbuilt","role":"implement","status":"running",
+        "cwd":work_disks::worktree_root(&work).join("run-unbuilt"),
+        "cargo_build":{"mount":build}});
+    fs::write(run.join("record.json"), row.to_string()).unwrap();
+    let full = start().unwrap_err();
+    for part in ["work-small", "65 GB free", "80 GB asked"] {
+        assert!(full.contains(part), "{full}");
+    }
 }

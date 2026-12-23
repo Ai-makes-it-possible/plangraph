@@ -54,10 +54,13 @@ pub(crate) fn resolve_worktree(
 pub(crate) fn placement_space(space: DiskSpace, unbuilt_writers: usize) -> io::Result<DiskSpace> {
     let asked = start_demand(space.total, unbuilt_writers, HIGH_WATER_FREE_PERCENT);
     if space.total == 0 || space.free < asked {
-        return Err(io::Error::other(format!(
-            "work drive is above the high-water mark: {} for a new start",
-            gigabytes(space.free, asked)
-        )));
+        return Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!(
+                "work drive is above the high-water mark: {} for a new start",
+                gigabytes(space.free, asked)
+            ),
+        ));
     }
     Ok(space)
 }

@@ -11,9 +11,12 @@ use std::{
 mod feeder_support;
 use feeder_support::{facts, item, policy, ready};
 
+/// The one computer of these fixtures.
+const HOST: &str = "fixture";
+
 const GB: u64 = 1_000_000_000;
 
-/// Mounted drives of 1000 GB each: `a-small` has 65 GB free, any other 500 GB.
+/// Mounted drives of 1000 GB each: one whose name has `a-small` has 65 GB free, any other 500 GB.
 struct Mounts(Vec<PathBuf>);
 
 impl MountProbe for Mounts {
@@ -45,61 +48,106 @@ fn room(path: &Path) -> DiskSpace {
 struct Disks {
     env: BTreeMap<String, String>,
     mounts: Mounts,
+    /// Whether the tick's work cutoff has passed.
+    late: bool,
+    /// What every live start returns.
+    receipt: Value,
 }
 
 impl Launch for Disks {
     fn claim(&mut self, _: &str) -> Result<u64, ClaimError> {
-        unreachable!("a trial tick claims nothing")
+        Ok(1)
     }
     fn start(&mut self, _: &Value, _: &str, _: &BTreeMap<String, u64>) -> Result<Value, String> {
-        unreachable!("a trial tick starts nothing")
+        Ok(self.receipt.clone())
     }
     fn release(&mut self, _: &str, _: u64) -> Result<(), String> {
-        unreachable!("a trial tick releases nothing")
+        unreachable!("no start of these fixtures fails")
     }
-    fn may_start(&mut self, runs: &[Run], policy: &Policy) -> Result<Option<PathBuf>, String> {
+    fn time_left(&self) -> bool {
+        !self.late
+    }
+    fn may_start(&mut self, runs: &[Run], policy: &Policy) -> Result<(), String> {
+        assert!(!self.late, "no drive is asked past the work cutoff");
         let sample = |mount: &Path| Ok(room(mount));
-        let drives = next_drives(&self.env, "dell", runs, policy, sample, &self.mounts)?;
-        Ok(drives.build.and_then(|build| build.mount))
+        next_drives(&self.env, HOST, runs, policy, sample, &self.mounts)
+            .map(drop)
+            .map_err(|error| error.to_string())
     }
 }
 
-/// 65 GB free of 1000 take one start; the second, beside that unbuilt writer, asks 80 GB.
-#[test]
-fn a_tick_asks_the_drive_again_before_its_second_start() {
+/// A tick of two items on two work drives that each have 65 GB free of 1000: a live one whose
+/// starts return `receipt`, else a trial one.
+fn two_item_tick(late: bool, receipt: Option<Value>) -> Value {
+    let drives = ["/fixture/a-small", "/fixture/aa-small"];
+    let list = std::env::join_paths(drives).unwrap();
     let env = BTreeMap::from([(
         "PLANGRAPH_WORKTREE_MOUNTS".to_owned(),
-        "/fixture/a-small".to_owned(),
+        list.into_string().unwrap(),
     )]);
     let mut launch = Disks {
         env,
         mounts: Mounts(vec![]),
+        late,
+        receipt: receipt.clone().unwrap_or_default(),
     };
-    let mut facts = facts("dell");
+    let mut facts = facts(HOST);
     facts.free_ram_bytes = 64 * GB;
+    let mut policy = policy(1);
+    policy.max_writers.insert(HOST.into(), 3);
     let checkout = pg_worker_core::git_test_support::main_checkout();
     let items = vec![
         item("ALPHA", 9, &["src/a.rs"]),
         item("BETA", 8, &["src/b.rs"]),
     ];
-    let result = tick(
+    tick(
         &ready(items),
         &[],
         &facts,
-        &policy(1),
+        &policy,
         "rules",
         checkout.path().to_str().unwrap(),
         "/reviews",
-        true,
+        receipt.is_none(),
         &mut launch,
-    );
+    )
+}
+
+/// 65 GB free of 1000 take one start; the second, beside that unbuilt writer, asks 80 GB. A
+/// simulated start names no drive yet, so it counts on each.
+#[test]
+fn a_tick_asks_the_drive_again_before_its_second_start() {
+    let result = two_item_tick(false, None);
     assert_eq!(result["slots"], 1, "{result}");
     assert_eq!(result["would_start"].as_array().unwrap().len(), 1);
     let stopped = result["stopped"].as_str().unwrap();
-    for part in ["disk_low:", "a-small", "65 GB free", "80 GB asked"] {
+    for part in [
+        "disk_low:",
+        "a-small",
+        "aa-small",
+        "65 GB free",
+        "80 GB asked",
+    ] {
         assert!(stopped.contains(part), "{stopped}");
     }
     assert_eq!(result["refusals"], json!([stopped]));
+    assert_eq!(result["first_refused"]["reason"], stopped, "{result}");
+}
+
+/// A receipt that names the checkout of its writer leaves the other drive to the next start.
+#[test]
+fn a_live_start_counts_on_the_drive_its_receipt_names() {
+    let cwd = pg_worker_core::work_disks::worktree_root(Path::new("/fixture/aa-small")).join("run");
+    let named = two_item_tick(false, Some(json!({"status":"running","cwd":cwd})));
+    assert_eq!(named["slots"], 2, "{named}");
+    let unnamed = two_item_tick(false, Some(json!({"status":"running"})));
+    assert_eq!(unnamed["slots"], 1, "{unnamed}");
+}
+
+#[test]
+fn a_tick_past_its_work_cutoff_asks_no_drive() {
+    let result = two_item_tick(true, None);
+    assert_eq!(result["reason"], "tick_budget", "{result}");
 }
 
 /// The first drive of an ordered list is full for one more start: the feeder names the second.
@@ -122,11 +170,30 @@ fn the_feeder_names_the_second_drive_when_the_first_has_too_little_room() {
     .map(|(key, value)| (key.to_owned(), value.to_owned()))
     .into();
     let probe = Mounts(drives.to_vec());
-    let unbuilt: Run = serde_json::from_value(json!({"host":"dell-build","role":"implement",
-        "status":"running","cargo_build":{"mount":drives[0]}}))
+    let unbuilt: Run = serde_json::from_value(json!({"host":HOST,"role":"implement",
+        "status":"running","cwd":pg_worker_core::work_disks::worktree_root(&drives[0]).join("run"),
+        "cargo_build":{"mount":drives[0]}}))
     .unwrap();
     let sample = |mount: &Path| Ok(room(mount));
-    let chosen = next_drives(&env, "dell", &[unbuilt], &Policy::default(), sample, &probe).unwrap();
+    let runs = [unbuilt];
+    let chosen = next_drives(&env, HOST, &runs, &Policy::default(), sample, &probe).unwrap();
     assert!(chosen.work.unwrap().0.starts_with(&drives[1]));
     assert_eq!(chosen.build.unwrap().mount.as_ref(), Some(&drives[1]));
+}
+
+/// A measured shortage is told apart from a drive that cannot be asked.
+#[test]
+fn a_full_drive_is_refused_as_a_shortage() {
+    let env = BTreeMap::from([(
+        "PLANGRAPH_WORKTREE_MOUNTS".to_owned(),
+        "/fixture/a-small".to_owned(),
+    )]);
+    let run: Run = serde_json::from_value(json!({"host":HOST,"role":"implement",
+        "status":"running"}))
+    .unwrap();
+    let sample = |mount: &Path| Ok(room(mount));
+    let runs = [run];
+    let probe = Mounts(vec![]);
+    let refused = next_drives(&env, HOST, &runs, &Policy::default(), sample, &probe).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{refused}");
 }

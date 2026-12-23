@@ -309,9 +309,10 @@ fn batch_call_deadline() -> Instant {
 }
 
 impl<T: Transport> Launch for Adapters<'_, T> {
-    fn may_start(&mut self, runs: &[Run], policy: &Policy) -> Result<Option<PathBuf>, String> {
-        let drives = super::start_disk::drives_here(self.env, &self.host, runs, policy)?;
-        Ok(drives.build.and_then(|build| build.mount))
+    fn may_start(&mut self, runs: &[Run], policy: &Policy) -> Result<(), String> {
+        super::start_disk::drives_here(self.env, &self.host, runs, policy)
+            .map(drop)
+            .map_err(|error| error.to_string())
     }
 
     /// Admit another attempt only while the tick work window is open.

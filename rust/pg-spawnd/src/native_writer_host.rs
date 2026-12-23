@@ -405,10 +405,13 @@ impl Host {
             return Err(format!("worktree is not at {head}").into());
         }
         let stamp = self.stamp(head)?;
-        match fs::remove_file(&stamp) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+        let ran = stamp.with_extension("ran");
+        for file in [&stamp, &ran] {
+            match fs::remove_file(file) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
         }
         fs::create_dir_all(stamp.parent().ok_or("stamp directory missing")?)?;
         self.session_excerpt(&stamp)?;
@@ -440,7 +443,13 @@ impl Host {
             shared.status, if stdout.ends_with('\n') { "" } else { "\n" });
         log.push_str(&block);
         pg_worker_core::run::record_io::atomic_write_private(&stamp.with_extension("log"), log.as_bytes())?;
-        if let Some(error) = check_host::shared_check_error(&shared.status, remote.map(|_| stdout.as_ref()), &block) {
+        let error = check_host::shared_check_error(&shared.status, remote.map(|_| stdout.as_ref()), &block);
+        // A remote check program ran when the host run reports its exit; a refusal ran none.
+        let launched = remote.is_none() || stdout.lines().any(|line| line.starts_with("== rc="));
+        if launched && error.as_deref().is_none_or(crate::native_writer::check_ran) {
+            fs::write(&ran, "")?;
+        }
+        if let Some(error) = error {
             return Err(error.into());
         }
         let receipt = pg_worker_core::worktree::fast_check_stamp(&self.cwd, head)?;
@@ -756,6 +765,10 @@ impl Driver for Host {
         self.check_writer_test_inventory(head)?;
         self.fast_checks_with_scrub_at(head, review::scrub_words().as_deref(), placement)
             .map_err(|error| error.to_string())
+    }
+    fn check_ended(&mut self, head: &str) -> bool {
+        self.stamp(head)
+            .is_ok_and(|stamp| stamp.with_extension("ran").is_file())
     }
     fn stamped(&mut self, head: &str) -> bool {
         let Ok(_guard) = crate::writer_control::mutation_guard(&self.record_path) else {

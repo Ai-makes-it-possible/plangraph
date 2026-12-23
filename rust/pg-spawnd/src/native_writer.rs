@@ -86,6 +86,11 @@ pub(crate) trait Driver {
     }
     /// Whether the fast-checks stamp for exactly `head` exists.
     fn stamped(&mut self, head: &str) -> bool;
+    /// Whether a check program was launched over `head` and ended; a driver that runs its
+    /// checks itself has launched them.
+    fn check_ended(&mut self, _head: &str) -> bool {
+        true
+    }
     /// Start one review run on `head` and return its structured verdict, read from the
     /// review run record: `verdict` (ACCEPT, REQUEST_CHANGES or no_verdict), `head`,
     /// `run_id`, `text`. `previous` is the last REQUEST_CHANGES review, for a delta review.

@@ -59,7 +59,6 @@ pub(super) fn observe(
         let Some(at) = row["checked_at"]
             .as_str()
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-            .map(|at| at.timestamp())
         else {
             continue;
         };
@@ -72,6 +71,7 @@ pub(super) fn observe(
         }
     }
     for (host, (at, row, entry)) in newest {
+        let at = at.timestamp();
         if row["ok"] != true
             || !row["host"].is_string()
             || !(0..=READY_MAX_AGE).contains(&now.saturating_sub(at))
@@ -202,24 +202,25 @@ mod tests {
     /// Readiness written under a former name belongs to the registry's computer.
     #[test]
     fn a_former_host_name_in_a_readiness_record_is_the_current_computer() {
+        let [_, (former, here), (other_former, other), _] = crate::feeder::FORMER_HOST_NAMES;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let os = if cfg!(windows) { "windows" } else { "linux" };
-        let rows = ["dell-build", "ws-build"].map(|host| json!({
+        let rows = [here, other].map(|host| json!({
             "id":host, "aliases":[], "transport":"local", "remote_placement":true,
             "os":os, "state_dir":root, "writer_places":3,
             "caps":{"max_runs":3,"max_writers":3,"max_seats":3,"max_sessions":3,"mem_floor_mb":1},
             "warmup":{"warmup_s":1,"ramp_mb":{"implement":1,"session":1}},
             "session_mb":1, "roles":["implement"], "repos":{}
         }));
-        let hosts = json!({"self":"dell-build","version":1,"hosts":rows});
+        let hosts = json!({"self":here,"version":1,"hosts":rows});
         fs::write(root.join("hosts.json"), hosts.to_string()).unwrap();
         let ready = root.join("ready");
         fs::create_dir(&ready).unwrap();
         let at = chrono::DateTime::from_timestamp(2_000, 0)
             .unwrap()
             .to_rfc3339();
-        for (former, writers) in [("dell", vec![]), ("workstation", vec!["a", "b", "c"])] {
+        for (former, writers) in [(former, vec![]), (other_former, vec!["a", "b", "c"])] {
             let row = json!({"host":former,"ok":true,"checked_at":at,
                 "live_runs":writers.len(),"live_native_writers":writers});
             fs::write(ready.join(format!("{former}.json")), row.to_string()).unwrap();
@@ -227,21 +228,32 @@ mod tests {
         let (observed, invalid) =
             observe(root, root, &ready, &BTreeMap::new(), &Value::Null, 2_000).unwrap();
         assert_eq!(invalid, 0);
-        assert_eq!(observed["dell-build"]["free"], 3, "{observed:?}");
-        assert_eq!(observed["dell-build"]["loaded_host"], "ws-build");
-        let prior = json!({"dell":{"since":1_000,"at":1_950}});
+        assert_eq!(observed[here]["free"], 3, "{observed:?}");
+        assert_eq!(observed[here]["loaded_host"], other);
+        let prior = json!({former:{"since":1_000,"at":1_950}});
         let (observed, _) = observe(root, root, &ready, &BTreeMap::new(), &prior, 2_000).unwrap();
-        assert_eq!(observed["dell-build"]["since"], 1_000, "{observed:?}");
+        assert_eq!(observed[here]["since"], 1_000, "{observed:?}");
         // The newer record under the id says the computer is not ready; the older one
         // under the former name does not answer for it.
         let later = chrono::DateTime::from_timestamp(2_010, 0)
             .unwrap()
             .to_rfc3339();
-        let row = json!({"host":"dell-build","ok":false,"checked_at":later,
-            "live_runs":0,"live_native_writers":[]});
-        fs::write(ready.join("dell-build.json"), row.to_string()).unwrap();
+        let report = |name: &str, ok: bool, at: &str| {
+            let row = json!({"host":name,"ok":ok,"checked_at":at,
+                "live_runs":0,"live_native_writers":[]});
+            fs::write(ready.join(format!("{name}.json")), row.to_string()).unwrap();
+        };
+        report(here, false, &later);
         let (observed, _) =
             observe(root, root, &ready, &BTreeMap::new(), &Value::Null, 2_010).unwrap();
         assert!(observed.is_empty(), "{observed:?}");
+        // Of two records of one second the fraction says which is newer.
+        for (older, newer) in [(here, former), (former, here)] {
+            report(older, true, "1970-01-01T00:33:40.100Z");
+            report(newer, false, "1970-01-01T00:33:40.900Z");
+            let (observed, _) =
+                observe(root, root, &ready, &BTreeMap::new(), &Value::Null, 2_020).unwrap();
+            assert!(observed.is_empty(), "{newer}: {observed:?}");
+        }
     }
 }

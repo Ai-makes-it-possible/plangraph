@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 #[test]
 fn feeder_disk_limit_uses_the_tighter_sample_and_propagates_a_mount_refusal() {
@@ -12,7 +13,11 @@ fn feeder_disk_limit_uses_the_tighter_sample_and_propagates_a_mount_refusal() {
     assert_eq!(disk_limit(100, sample()).unwrap(), 80);
     assert_eq!(disk_limit(50, sample()).unwrap(), 50);
     let reason = "disk_low: no eligible work mount";
-    assert_eq!(disk_limit(100, Err(reason.into())).unwrap_err(), reason);
+    let lost = Err(io::Error::other(reason));
+    assert_eq!(disk_limit(100, lost).unwrap_err(), reason);
+    // A measured shortage is the tick's own refusal and stops no reading of the facts.
+    let full = Err(io::ErrorKind::StorageFull.into());
+    assert_eq!(disk_limit(100, full).unwrap(), 100);
 }
 
 /// Every writer of this computer that has not built counts, whatever name its record uses.
@@ -22,7 +27,8 @@ fn builds_to_come_are_those_of_this_computer_that_have_not_built() {
         {"host":"dell-build","role":"implement","status":"running"},
         {"host":"dell","role":"implement","status":"running",
          "fast_checks":{"status":"running"},"cargo_build":{"mount":"/work-a"}},
-        {"host":"dell","role":"implement","status":"running","fast_checks":{"status":"passed"}},
+        {"host":"dell","role":"implement","status":"running","fast_checks":{"status":"passed"},
+         "first_check_ended":true},
         {"host":"dell","role":"implement","status":"running","fast_checks":{"status":"running"},
          "first_check_ended":true},
         {"host":"ws-build","role":"implement","status":"running"},
@@ -31,5 +37,9 @@ fn builds_to_come_are_those_of_this_computer_that_have_not_built() {
     .unwrap();
     let policy = Policy::default();
     let unbuilt = builds_to_come(&runs, "dell-build", &policy);
-    assert_eq!(unbuilt, [None, Some(PathBuf::from("/work-a"))]);
+    let named = Unbuilt {
+        cwd: None,
+        build: Some(PathBuf::from("/work-a")),
+    };
+    assert_eq!(unbuilt, [Unbuilt::default(), named]);
 }

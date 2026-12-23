@@ -32,7 +32,7 @@ pub(crate) use adapters::{quota_export_history, KEEPER_TIMEOUT, MERGE_INDEX_EXPI
 pub use adapters::{CallError, Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
-pub use host_names::{by_current_name, canonical_host, host_id, same_host};
+pub use host_names::{by_current_name, canonical_host, host_id, same_host, FORMER_HOST_NAMES};
 pub use quota::run_status as quota_status;
 pub use run::Run;
 pub use runtime::{run, run_mechanical_tick};
@@ -302,14 +302,10 @@ pub trait Launch {
     fn time_left(&self) -> bool {
         true
     }
-    /// Whether the drives take one more writer beside `runs`, asked before every start: the
-    /// build drive it would use, or the refusal. The default has no drives to ask.
-    fn may_start(
-        &mut self,
-        _runs: &[Run],
-        _policy: &Policy,
-    ) -> Result<Option<std::path::PathBuf>, String> {
-        Ok(None)
+    /// Whether the drives take one more writer beside `runs`, asked before every start, or the
+    /// refusal. The default has no drives to ask.
+    fn may_start(&mut self, _runs: &[Run], _policy: &Policy) -> Result<(), String> {
+        Ok(())
     }
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError>;
     fn start(

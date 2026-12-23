@@ -4,9 +4,8 @@ use pg_worker_core::executable_test_support::write_private_executable;
 use serde_json::json;
 use std::fs;
 
-/// A batch whose first check fails is no longer counted as unbuilt.
-#[test]
-fn a_failed_first_batch_check_is_recorded_as_ended() {
+/// The batch fixture at a head whose check is red, its items claimed.
+fn red_batch() -> (tempfile::TempDir, Actions, String) {
     let (root, run, tools) = fixture();
     let repo = root.path().join("repo");
     let brief = root.path().join("brief.md");
@@ -50,7 +49,26 @@ fn a_failed_first_batch_check_is_recorded_as_ended() {
         "lane/fixture".into(),
     );
     actions.claim(&items).unwrap();
+    (root, actions, head)
+}
+
+/// A batch whose first check fails is no longer counted as unbuilt.
+#[test]
+fn a_failed_first_batch_check_is_recorded_as_ended() {
+    let (_root, mut actions, head) = red_batch();
     let failure = actions.fast_checks(&head).unwrap_err();
-    assert!(native_writer::check_ran(&failure), "{failure}");
+    for row in ["fixture::test_red", "fixture panic on stdout"] {
+        assert!(failure.contains(row), "missing {row} in {failure}");
+    }
     assert_eq!(actions.record["first_check_ended"], true, "{failure}");
+}
+
+/// A step that fails before the check program is launched leaves the batch unbuilt.
+#[test]
+fn a_batch_whose_check_was_never_launched_stays_unbuilt() {
+    let (root, mut actions, head) = red_batch();
+    fs::write(root.path().join("repo/.git/fast-checks"), "in the way\n").unwrap();
+    let failure = actions.fast_checks(&head).unwrap_err();
+    assert!(failure.contains("os error 20"), "{failure}");
+    assert!(actions.record["first_check_ended"].is_null(), "{failure}");
 }
