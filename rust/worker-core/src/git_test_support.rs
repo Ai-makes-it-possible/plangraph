@@ -1,6 +1,6 @@
 //! Git fixture isolation shared by unit tests and feature-gated integration tests.
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -111,6 +111,94 @@ pub fn main_checkout() -> tempfile::TempDir {
         assert!(command(repo.path()).args(args).status().unwrap().success());
     }
     repo
+}
+
+/// Name `pinned` as this host's main checkout in a registry under `config_home`.
+pub fn host_registry(config_home: &Path, pinned: &Path, state: &Path) -> PathBuf {
+    let registry = config_home.join("plangraph/hosts.json");
+    std::fs::create_dir_all(registry.parent().unwrap()).unwrap();
+    let hosts = serde_json::json!({
+        "version":1, "self":"a", "hosts":[{"id":"a","aliases":[],"transport":"local","os":"linux",
+        "state_dir":state.join("state"),
+        "caps":{"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
+        "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"roles":["implement"],
+        "repos":{"plangraph":{"root":pinned,"worktrees_root":state.join("trees"),
+        "remote":"git@example.invalid:fixture/plangraph.git","import_roots":[],"cache_env":{}}}}]
+    });
+    std::fs::write(&registry, hosts.to_string()).unwrap();
+    registry
+}
+
+/// A plangraph clone without hooks, the pinned checkout and a stand-in for its installer.
+pub struct WriterClone {
+    pub clone: PathBuf,
+    /// The hooks directory of the pinned checkout.
+    pub hooks: PathBuf,
+    pub registry: PathBuf,
+    /// The `XDG_CONFIG_HOME` under which the registry is this host's.
+    pub config_home: PathBuf,
+    /// Holds `cargo`, which builds and runs the stand-in `commit-msg` installer.
+    pub tools: PathBuf,
+}
+
+/// Build the writer-hooks fixture. The installed stand-in pre-push records each push beside itself.
+pub fn writer_clone(root: &Path) -> WriterClone {
+    use crate::executable_test_support::write_ready_executable;
+    let root = root.canonicalize().unwrap();
+    let pinned = root.join("pinned");
+    let clone = root.join("clone");
+    let tools = root.join("tools");
+    let config_home = root.join("config");
+    std::fs::create_dir_all(pinned.join("tools/hooks")).unwrap();
+    std::fs::create_dir_all(&tools).unwrap();
+    write_ready_executable(pinned.join("tools/hooks/pre-push"), b"#!/bin/sh\nexit 0\n");
+    write_ready_executable(
+        tools.join("cargo"),
+        br#"#!/bin/sh
+tools=$(dirname "$0")
+case "$1" in
+build) printf '{"reason":"compiler-artifact","target":{"name":"commit-msg"},"executable":"%s/commit-msg"}\n' "$tools" ;;
+run) while [ "$1" != -- ]; do shift; done; shift; exec "$tools/commit-msg" "$@" ;;
+esac
+"#,
+    );
+    let version = crate::writer_publish::MANAGED_HOOK_VERSION;
+    write_ready_executable(
+        tools.join("commit-msg"),
+        format!(
+            r#"#!/bin/sh
+[ "$1" = --install-managed ] || exit 0
+set -e
+hooks=$(git -C "$2" rev-parse --path-format=absolute --git-dir)/pg-managed-hooks-fixture
+mkdir -p "$hooks"
+printf '#!/bin/sh\n# {version}\n[ -z "$1" ] || echo ran >> "$0.ran"\n' > "$hooks/pre-push"
+cp "$hooks/pre-push" "$hooks/commit-msg"
+chmod +x "$hooks/pre-push" "$hooks/commit-msg"
+printf %s '{version}' > "$hooks/.managed-version"
+git -C "$2" config extensions.worktreeConfig true
+git -C "$2" config --worktree core.hooksPath "$hooks"
+"#
+        ),
+    );
+    for path in ["tools/hooks/pre-push", "rust/pg-spawnd/Cargo.toml"] {
+        std::fs::create_dir_all(clone.join(path).parent().unwrap()).unwrap();
+        std::fs::write(clone.join(path), "").unwrap();
+    }
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["add", "."],
+        &["commit", "-qm", "base"],
+    ] {
+        assert!(command(&clone).args(args).status().unwrap().success());
+    }
+    let registry = host_registry(&config_home, &pinned, &root);
+    WriterClone {
+        clone,
+        hooks: pinned.join("tools/hooks"),
+        registry,
+        config_home,
+        tools,
+    }
 }
 
 #[cfg(test)]

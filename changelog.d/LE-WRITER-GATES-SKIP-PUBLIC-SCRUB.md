@@ -1,0 +1,1 @@
+Writer launches install the managed Git hooks for the worktree they start in, the landing and review pushes refuse a worktree without checked hooks, and the new `plangraph ci writer-gates` runs the public scrub, `cargo fmt`, clippy with test targets and the repository guards for the writer and the native head gate, each command under a time limit.

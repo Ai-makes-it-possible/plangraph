@@ -171,6 +171,7 @@ fn push_with_manifest(
     manifest: &Path,
     expected: Option<&str>,
 ) -> Result<(), String> {
+    pg_worker_core::writer_hooks::require(repo, &pg_worker_core::writer_hooks::host_registry())?;
     let reference = format!("refs/heads/{branch}");
     let head = git::out(repo, &["rev-parse", "--verify", &reference])?;
     if let Some(expected) = expected {

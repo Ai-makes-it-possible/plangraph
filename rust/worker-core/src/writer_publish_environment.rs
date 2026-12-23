@@ -91,7 +91,7 @@ pub(super) fn protected_python(cwd: &Path, python: &Path) -> Command {
 }
 
 /// Honor only repository-local boolean configuration for the actual remote.
-pub(super) fn private_remote(repository: &Path, remote: &str) -> Result<bool, String> {
+pub fn private_remote(repository: &Path, remote: &str) -> Result<bool, String> {
     let output = host_command::capture_with_environment(
         publication_git(repository).args([
             "config",

@@ -71,6 +71,26 @@ GitHub merge groups outside the docs-only path select the full suite with
 requires a fresh, full-workspace selection. Rust tests replay a real Git diff
 to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
 
+### Writer gates
+
+`plangraph ci writer-gates --base REV [--head SHA]` is the one
+list of done gates of a writer head: the public scrub, `cargo fmt --check` and
+`clippy --all-targets -- -D warnings` for the changed crates and their
+dependents (for a shared CI input, every crate), and the repository guards, which hold the selection tests of changed
+Rust inputs. The writer runs it before it reports done, and the native writer's
+head gate runs it on the head; no Git hook does.
+
+It gates the whole checkout from any folder in it, and resolves relative
+`PLANGRAPH_SCRUB_RULES` and `PLANGRAPH_SCRUB_WORDS` paths from the caller's
+folder. The scrub loads the host's private word list unless
+`PLANGRAPH_WRITER_GATES_REMOTE` names a remote the clone marks
+`plangraph-private` (the head gate sets it), and fails closed when a list it needs
+is missing or unreadable. It refuses uncommitted or untracked Rust work. A head
+that `origin/main` already holds has nothing to gate. Each Cargo command has 90
+minutes for waiting in the build queue and running together, and each other
+command 2 minutes. A failure names the gate, and the output above it names the
+rule, path and line. `--worktree DIR` before `--base` names another checkout.
+
 ### Docs-only workflow selection
 
 A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` under `docs/specs/`, direct Markdown
