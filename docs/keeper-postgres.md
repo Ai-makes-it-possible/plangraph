@@ -265,3 +265,41 @@ scaffolding table is absent.
 The Rust fixture checks interpreter and database availability before running
 schema and locking cases. An explicitly authorized test DSN requires the
 interpreter's PostgreSQL client dependency.
+
+### Native deployment schema
+
+Migration 30 adds the deployment projection and audit tables and the explicit
+deployed-edge overlay. It backfills old done rows as deploy unknown. Previous
+Keeper releases continue reading the legacy lifecycle and event tables.
+
+Run the rehearsal against the authorized copy with
+`plangraph keeper-restart --deployment-state --dry-run --close-keys FILE CHECKOUT
+KEEPER_CONFIG MIGRATION_DSN_FILE`. The keys file contains `keys`, `apply: false`
+and the recorded `decision`. Review the migration counts, readiness timings
+and exact named preview before applying the migration.
+
+For installation, quiesce Keeper traffic and stop the Keeper service. Point its
+effective unit at the candidate checkout and configuration. Keep the
+merge-close hold present and both timers disabled. Provide the unit's runtime
+connection settings and interpreter in the restart environment, plus the
+separate DDL DSN file.
+
+```text
+plangraph keeper-restart --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE
+```
+
+The migration checks the protected GO, verifies a fresh archive by restoring it
+to an isolated database, and checks the archive's event sequence against the
+quiesced Keeper. It installs the schema before requesting the native start.
+The shipped Keeper unit accepts the preceding schema during rollout. A follow-up
+pull request will require the new schema in the unit after the live migration.
+Retain the backup receipt and the preceding binary and unit. A failed startup
+leaves traffic stopped. Restore the verified archive, binary and unit under
+the recovery procedure before restoring traffic. Once the candidate accepts
+writes, use a protected recovery plan that accounts for the intervening
+events. See [Keeper backup and restore verification](keeper-backup.md).
+
+The rehearsal reports the median default ready call on the original graph
+before and after binding the native read path. It also times both unbounded
+ready reads used to compute the dependency-ready delta and reports the
+10 percent comparison when the fixture contains 6000 items.

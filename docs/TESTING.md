@@ -377,6 +377,10 @@ answer one real failure.
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
 
+`rust/test_support/jail.rs` asks whether a bubblewrap jail starts on this host:
+where none does, a test that needs one prints why and ends, and in a job that sets
+`RUST_ARCHIVE_ROOT` it fails instead.
+
 ## W22 measured evidence (local sandbox)
 
 The live-page gate, export, alert, and setup fixtures run under `cargo test -p plangraph-cli --lib live_page` and `cargo test -p plangraph-cli --lib setup_render` from `rust/`.
@@ -514,6 +518,7 @@ Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
+Without nginx the plan page test of `live_page` prints a `SKIP nginx` line; on a GitHub-hosted runner it fails.
 The PostgreSQL shards select Keeper and Spawner integration tests from the
 archive and require the service DSN. The Spawner shard also selects the
 review-checkout lifecycle case and the worker-core work-copy regressions by

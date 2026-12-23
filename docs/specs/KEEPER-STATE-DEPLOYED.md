@@ -2,8 +2,8 @@
 
 - plan_source. pipeline-plan-1112 and D-7457, revised by pipeline-plan-1116. Source identity SHA-256 289a0bb016fd96e0acd13090fcae77456032c5c2e715056648859fece0257c6c.
 - base commit. b1c4eeed2d161168bef9beb39fb09daee0485c49
-- card SHA-256. 4bb1dd982d53660a002f8ecc2c2ec6b5696134574b2a80247e48bcbfcc99e4db
-- tree SHA-256. 6c21ad0bf5a7d83c80fc2b20a0ae370b890bfb6197d6458372eb91adb1a80d64
+- card SHA-256. 026163a5dae769dcfcb8953b779ccbcd24f72e0df33e737fd0eebd48cef0f048
+- tree SHA-256. 935c1e6ac4fd048e9856d3761149edd826dad0a0c954a2c8d20121d6d601d7e4
 - evidence_after_deploy. Retain copy-of-live counts and key lists, backup and startup/restore evidence, verified reaper requirements and the approved first named-close report.
 
 ## Objective
@@ -76,7 +76,7 @@ The stored state stays done for Python and older clients. Use Rust bindings at t
 
 On an authorized keeper copy, snapshot identical Git pins and graph inputs before and after migration. Report per project counts by lifecycle and deploy disposition, plus distinct known outstanding items and pair counts. After applying the reviewed reaper edge edits in the copy, simulate the held named close policy read-only. List and count per project the exact keys that would newly become done and the exact lanes that become ready because those dependencies close. Count differences against the same graph and eligibility inputs. An explicit deployed edge must stay blocked on done alone. Print the per-key proof or refusal with the pinned input and scoped approved list. The GO request includes both sets of before/after counts, the edge readback, newly closing keys, dependency-ready lanes, and backup/restore evidence. Actual live numbers require an authorized copy.
 
-Verify the backup and a restore in an isolated store. Preserve the existing state and evidence and compare event high-water marks. Before the live schema rise, quiesce mutating traffic until migration and native startup smoke pass. On failure, restore the previous binary, unit and verified backup before reopening traffic. After accepting writes, a restore needs a protected recovery plan. A software rollback must fence fresh claims until the overlay can again be enforced. Keep the hold marker and both timers off during the authorized restart and the copy rehearsal. Production close starts only when the overseer authorizes the exact key list, after the reviewed deployed reaper requirements have been written and read back. Run the approved named pass and save its report. It does not lift the hold or permit an automatic pass.
+Verify the backup and a restore in an isolated store. Preserve the existing state and evidence and compare event high-water marks. Before the live schema rise, quiesce mutating traffic until migration and native startup smoke pass. On failure, restore the previous binary, unit and verified backup before reopening traffic. After accepting writes, a restore needs a protected recovery plan. A software rollback must fence fresh claims until the overlay can again be enforced. Keep the hold marker and both timers off during the authorized restart and the copy rehearsal. The shipped native unit can read the preceding schema. A follow-up pull request requires the migrated schema in the Keeper unit after the live migration. Production close starts only when the overseer authorizes the exact key list, after the reviewed deployed reaper requirements have been written and read back. Run the approved named pass and save its report. It does not lift the hold or permit an automatic pass.
 
 ## Reuse
 
@@ -84,17 +84,27 @@ Use item-scoped delivery and the Keeper event transaction already used by named 
 
 ## Tests
 
-- X1. E1, changed. cargo target keeper_merge_refresh::verified_merge_closes_without_live_deploy_proof. Asserts B1's authorized named close on a held installation, no autonomous close across startup, and refusal for an unauthorized or unverified key.
+- X1. E1, changed. cargo target keeper_merge_refresh::verified_merge_closes_without_live_deploy_proof. Starts the native binary against a held fixture store, runs the exact named route, and asserts the legacy done state, native classification and audit. It checks startup and the unauthorized and unverified key paths.
 - X3. E3, changed. cargo target keeper_merge_refresh::deployed_edge_gates_ready_and_claim. Asserts B3's define/edit, claim and cancellation parity, reaper-edge readback and a done dependency leaving the explicit edge blocked.
-- X4. E4, changed. cargo target merge_close::undeployed_view_uses_scoped_obligations. Asserts B4's scope, filters and distinct counts plus exclusions for no-install and unknown.
-- X5. E5, changed. cargo target keeper_storage_schema::deployment_backfill_and_restore_preserve_legacy_rows. Asserts B5's unknown-only backfill, exact copy preview key and readiness deltas, no writes on preview, legacy clients and successful restore.
+- X4. E4, changed. Filter `undeployed_view_uses_scoped_obligations` in `keeper_merge_refresh` and `merge_close`. Checks the complete contract inventory, native authentication and scope before filters, distinct counts and exclusion of historical unknown and no-install rows.
+- X5. E5, changed. `keeper_storage_schema::deployment_backfill_and_restore_preserve_legacy_rows` checks the unknown-only backfill, legacy reader and restore. `keeper_merge_refresh::verified_merge_closes_without_live_deploy_proof` runs the rehearsal command with exact close and ready deltas and no event writes. `keeper_merge_refresh::deployment_migration_apply_uses_real_psycopg_connection_info` checks the apply command, real connection fields, runtime grants and startup recovery.
 
 | Check | Test file | Marker |
 | --- | --- | --- |
-| X1 | `rust/plangraph-cli/tests/keeper_merge_refresh.rs` | changed check, new Rust test |
-| X3 | `rust/plangraph-cli/tests/keeper_merge_refresh.rs` | changed check, new Rust test |
-| X4 | `rust/plangraph-cli/tests/merge_close.rs` | changed check, new Rust test |
-| X5 | `rust/plangraph-cli/tests/keeper_storage_schema.rs` | changed check, new Rust test |
+| X1 | `rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/close.rs` | native held close |
+| X3 | `rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native.rs` | native graph verbs and YAML round trip |
+| X4 | `rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native.rs`, `rust/plangraph-cli/tests/merge_close_support/undeployed.rs` | native contract, transport and query |
+| X5 | `rust/plangraph-cli/tests/keeper_storage_schema/deployment.rs`, `rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/migration.rs` | legacy read, archive restore and protected apply |
+
+The PostgreSQL apply contract runs only when the scratch test DSN is set. The native HTTP contract exercises the preceding schema, then checks deployment route authentication, methods, result and scope on the additive schema.
+
+The held close fixture passes the Keeper source checkout to rehearsal and uses
+its synthetic delivery checkout only for merge evidence. The apply fixture
+supplies the systemd argument flags even when the flags list is empty. The
+native train fixture runs the existing deployment gate with the host scope of
+a changed service file in a manifest family. Client tests cover UTF-8 output
+under the C locale, read fallback without a matching library, and deployment
+edges in offline alerts and digest.
 
 ## Non-goals
 

@@ -1,0 +1,8 @@
+["plangraph merge-close --undeployed"]
+documentation = "docs/keeper-operations.md#named-merge-close-and-deployment-duties"
+
+["plangraph keeper-restart --deployment-state"]
+documentation = "docs/keeper-postgres.md#native-deployment-schema"
+
+["plangraph keeper-policy deploy-part-hosts"]
+documentation = "docs/keeper-operations.md#merge-refresh-readback"

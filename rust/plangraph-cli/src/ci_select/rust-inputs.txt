@@ -259,3 +259,6 @@ tests/browser/assets/elk.bundled.js
 vendor/cytoscape.min.js
 tests/browser/assets/LICENSE.md
 vendor/LICENSE.cytoscape
+# live_page tests read the plan page nginx example, the render unit examples and the deploy guide.
+deploy/README.md
+deploy/systemd/plangraph-render.service.d/kg.conf.example
