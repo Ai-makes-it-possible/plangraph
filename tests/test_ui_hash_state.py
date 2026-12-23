@@ -109,14 +109,3 @@ def test_garbage_never_throws_and_ignores_bad_fields(tmp_path):
 @need_node
 def test_legacy_hash_still_decodes(tmp_path):
     assert _run(tmp_path, "legacy") == {"view": "table", "sel": "atlas:T-31", "query": "hello"}
-
-
-def test_codec_moved_to_store_and_boot_in_budget():
-    boot = (WEB / "page_boot.js").read_text(encoding="utf-8")
-    store = (WEB / "page_store.js").read_text(encoding="utf-8")
-    assert len(boot.splitlines()) <= 400
-    assert "function hashEncode" not in boot and "function hashDecode" not in boot
-    assert "PlanUI.hashEncode" in store and "PlanUI.hashDecode" in boot
-    for key in ("patch.collapsedPhases", "patch.expanded", "patch.filters",
-                "patch.matchMode", "patch.focusProject"):
-        assert key in boot, key

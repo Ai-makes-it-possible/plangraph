@@ -5,19 +5,31 @@ mod feeder_support;
 use feeder_support::*;
 use std::sync::{Arc, Barrier, Mutex};
 
-/// Explicit batch cards pass through the same size check used by spawn.
+#[cfg(unix)]
+#[allow(dead_code)]
+mod feeder_safety_support;
+
+/// Explicit batch cards check size, fix reasons and authoritative Keeper holds.
 #[test]
 fn spawn_batch_admission_checks_size_and_fix_round_reason() {
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
-    };
-    let config = tempfile::NamedTempFile::new().unwrap();
+    use std::{io::Write, process::Stdio};
+    #[cfg(unix)]
+    let feeder = feeder_safety_support::Feeder::new("fixture-writer");
+    #[cfg(not(unix))]
+    let feeder = BatchKeeper::new(4);
+    let roster: Vec<_> = (0..5)
+        .map(|n| json!({"key":format!("demo:BATCH-{n}")}))
+        .collect();
+    let mut blocked = roster.clone();
+    blocked[0]["state"] = json!("needs_input");
+    blocked[0]["owner"] = json!("input-owner");
+    feeder.write("snapshot.json", json!({"items":blocked}).to_string());
+
     let check = |count, reason: Option<&str>| {
         let keys: Vec<_> = (0..count).map(|i| format!("demo:BATCH-{i}")).collect();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        let mut child = feeder
+            .command()
             .args(["batch", "admit"])
-            .env("PLANGRAPH_ENV_FILE", config.path())
             .stdin(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -39,6 +51,16 @@ fn spawn_batch_admission_checks_size_and_fix_round_reason() {
             "{stderr}"
         );
     }
+    for (count, reason) in [(5, None), (1, Some("fix-round: continue review"))] {
+        let output = check(count, reason);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(
+            stderr.contains("demo:BATCH-0") && stderr.contains("input-owner"),
+            "{stderr}"
+        );
+    }
+    feeder.write("snapshot.json", json!({"items":roster}).to_string());
     assert!(check(5, None).status.success());
     assert!(
         check(1, Some("fix-round: continue the earlier review fixes"))
@@ -51,6 +73,10 @@ fn spawn_batch_admission_checks_size_and_fix_round_reason() {
             .status
             .success()
     );
+    #[cfg(unix)]
+    assert!(!feeder.at("unexpected").exists());
+    #[cfg(not(unix))]
+    feeder.finish();
 }
 
 #[test]

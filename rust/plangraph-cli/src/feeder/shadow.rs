@@ -1,4 +1,5 @@
 //! Compact, bounded history for the scheduled feeder shadow.
+use super::notices::NoticeKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -17,6 +18,12 @@ pub(crate) struct Shadow {
     pub reason: String,
     pub refusals: Value,
     #[serde(default)]
+    pub outcome: Outcome,
+    #[serde(default)]
+    pub reason_code: String,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub placement: Value,
+    #[serde(default)]
     pub notices: Vec<String>,
     #[serde(default)]
     pub notice_counts: BTreeMap<String, u64>,
@@ -24,6 +31,61 @@ pub(crate) struct Shadow {
     pub leg: Option<String>,
     #[serde(default)]
     pub first_refused: Value,
+}
+
+/// Old samples can be displayed but cannot attest to successful evaluation.
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Outcome {
+    #[default]
+    Legacy,
+    Proposed,
+    Refused,
+    Excluded,
+    Unavailable,
+}
+
+/// Give scheduled failures stable codes independent of adapter error details.
+fn classification(decision: &Value, reason: &str) -> (Outcome, String) {
+    let (class, code) = if decision["error"] == true {
+        (
+            Outcome::Unavailable,
+            match reason {
+                "invalid policy" => "policy_invalid",
+                "policy unreadable" => "policy_unreadable",
+                "invalid tick_budget_seconds" => "policy_invalid",
+                "tick_deadline" => "tick_deadline",
+                _ => "source_unavailable",
+            },
+        )
+    } else if decision["notice_kinds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|kind| NoticeKind::deserialize(kind).ok())
+        .any(NoticeKind::source_gap)
+        || decision["refusals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|reason| {
+                matches!(reason, "attempts_unavailable" | "stale_facts")
+                    || reason.starts_with("keeper_principal_unavailable:")
+                    || reason.starts_with("feeder_backoff_unavailable:")
+                    || reason.starts_with("landing_backlog_unavailable:")
+            })
+    {
+        (Outcome::Unavailable, "source_unavailable")
+    } else {
+        match decision["decision"].as_str() {
+            Some("would_spawn") => (Outcome::Proposed, "eligible"),
+            Some("excluded") => (Outcome::Excluded, "host_excluded"),
+            Some("idle") => (Outcome::Refused, "idle"),
+            _ => (Outcome::Refused, "admission_refused"),
+        }
+    };
+    (class, code.into())
 }
 
 /// Decode a feeder decision or spawn card's keys in a stable order.
@@ -43,7 +105,7 @@ pub(crate) fn item_keys(row: &Value) -> Vec<String> {
 }
 
 /// Retain a bounded window of decisions without copying prompts or cards to oversight.
-pub(super) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
+pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
     let _lock = crate::atomic::try_lock(path)?;
     let mut samples: Vec<Shadow> = match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)?,
@@ -62,6 +124,7 @@ pub(super) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
         .as_str()
         .or_else(|| decision["reason"].as_str())
         .unwrap_or("unknown");
+    let (outcome, reason_code) = classification(decision, reason);
     let safe_lines = |name: &str| {
         decision[name]
             .as_array()
@@ -84,6 +147,9 @@ pub(super) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
             .saturating_sub(batches.len() as u64),
         batches,
         reason: pg_worker_core::redact::redact(reason),
+        outcome,
+        reason_code,
+        placement: decision["placement"].clone(),
         refusals: serde_json::to_value(safe_lines("refusals"))?,
         notices: safe_lines("notices"),
         notice_counts: serde_json::from_value(decision["notice_counts"].clone())
@@ -94,4 +160,19 @@ pub(super) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
     const SAMPLE_CAP: usize = 128;
     samples.drain(..samples.len().saturating_sub(SAMPLE_CAP));
     crate::atomic::write(path, &serde_json::to_vec(&samples)?)
+}
+
+#[cfg(test)]
+#[test]
+fn stale_quota_and_unreadable_landing_backlog_are_unavailable() {
+    let backlog = "landing_backlog_unavailable: read failed";
+    for row in [
+        serde_json::json!({"decision":"refused", "notice_kinds":["quota_stale"]}),
+        serde_json::json!({"decision":"refused", "refusals":[backlog]}),
+    ] {
+        assert_eq!(
+            classification(&row, backlog),
+            (Outcome::Unavailable, "source_unavailable".into())
+        );
+    }
 }

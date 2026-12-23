@@ -99,6 +99,11 @@ Run `tools/hooks/install_hooks.sh --session-rust` with the shared
 and its checksum manifest. Register the guarded commands printed by the
 installer's `--help` in the harness settings.
 
+The host release build also compiles `pg-hook`: its crate marks it in
+`host-binaries`, so the release publishes a copy to `~/.local/bin`, and
+[host release activation](host-tools.md#host-release-activation) installs the
+hook directory copy from the same build for a release with a candidate.
+
 ### Lesson Stop hook
 
 Register `pg-hook lesson-stop` for `Stop`, including continuation Stop

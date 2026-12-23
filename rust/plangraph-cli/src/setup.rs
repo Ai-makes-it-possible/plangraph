@@ -8,6 +8,8 @@ use std::{
 
 #[path = "setup_oversight.rs"]
 mod oversight;
+#[path = "setup_render.rs"]
+mod render;
 
 #[path = "setup_artifact.rs"]
 mod artifact;
@@ -56,6 +58,9 @@ pub fn run_selected(
 ) -> (i32, Vec<String>) {
     if component == Some(oversight::COMPONENT) && cfg!(target_os = "linux") {
         return oversight::run(home, mode);
+    }
+    if component == Some(render::COMPONENT) && cfg!(target_os = "linux") {
+        return render::run(home, mode);
     }
     if component == Some("ci-dependencies") {
         return ci_dependencies(mode);

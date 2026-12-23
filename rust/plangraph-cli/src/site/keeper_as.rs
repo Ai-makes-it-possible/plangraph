@@ -1,7 +1,7 @@
 //! `plangraph keeper --as ROLE ARGS...`: the keeper client as one principal. URL, token file
 //! and timeout come from `[keeper]` and `[keeper.profiles.ROLE]` of the site config, so a
-//! role is a config profile instead of a wrapper script per role. Definition previews run
-//! through the current binary. Other verbs run in the configured checkout. A relative
+//! role is a config profile instead of a wrapper script per role. Definition previews and
+//! deployment-aware client verbs run through the current binary. A relative
 //! `--file` argument is resolved from the caller's directory first. Exit 124 means timeout.
 use super::config::{expand, SiteConfig};
 use crate::feeder::Env;
@@ -67,31 +67,41 @@ fn private_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Recognize a check after pg's global options, even when its checkout predates previews.
-fn preview_args(mut args: &[String]) -> Option<Vec<String>> {
-    let matches = |option: &str, flag: &str| flag.len() > 2 && option.starts_with(flag);
+/// Find the verb after pg's global options.
+fn client_verb(mut args: &[String]) -> (&[String], bool) {
     let mut json = false;
     loop {
         match args {
-            [flag, rest @ ..] if matches("--json", flag) => {
+            [flag, rest @ ..] if option_matches("--json", flag) => {
                 json = true;
                 args = rest;
             }
             [flag, value, rest @ ..]
-                if matches("--config", flag) && (value == "-" || !value.starts_with('-')) =>
+                if option_matches("--config", flag)
+                    && (value == "-" || !value.starts_with('-')) =>
             {
                 args = rest;
             }
             [flag, rest @ ..]
                 if flag
                     .split_once('=')
-                    .is_some_and(|(option, _)| matches("--config", option)) =>
+                    .is_some_and(|(option, _)| option_matches("--config", option)) =>
             {
                 args = rest;
             }
             _ => break,
         }
     }
+    (args, json)
+}
+
+fn option_matches(option: &str, flag: &str) -> bool {
+    flag.len() > 2 && option.starts_with(flag)
+}
+
+/// Recognize a check even when the configured checkout predates previews.
+fn preview_args(args: &[String]) -> Option<Vec<String>> {
+    let (args, json) = client_verb(args);
     let [verb, flags @ ..] = args else {
         return None;
     };
@@ -105,7 +115,7 @@ fn preview_args(mut args: &[String]) -> Option<Vec<String>> {
     }
     let mut native = vec!["keeper".into(), verb.clone()];
     native.extend(flags.iter().map(|flag| {
-        if matches("--check", flag) {
+        if option_matches("--check", flag) {
             "--check".into()
         } else {
             flag.clone()
@@ -160,6 +170,17 @@ pub fn plan(
     let (program, args, cwd) = if let Some(preview) = preview_args(&args) {
         let binary = std::env::current_exe().map_err(|error| error.to_string())?;
         (binary.to_string_lossy().into_owned(), preview, cwd.into())
+    } else if cfg!(unix) && deployment_verb(&args) {
+        let binary = std::env::current_exe().map_err(|error| error.to_string())?;
+        let mut full = vec![
+            "keeper-policy".into(),
+            "client".into(),
+            "--python".into(),
+            cfg.keeper.python.clone(),
+            "--".into(),
+        ];
+        full.extend(args);
+        (binary.to_string_lossy().into_owned(), full, checkout)
     } else {
         if !src.join("plangraph/keeper/cli.py").is_file() {
             return Err("paths.checkout has no src/plangraph/keeper/cli.py".into());
@@ -175,6 +196,19 @@ pub fn plan(
         env: env.into_iter().collect(),
         timeout,
     })
+}
+
+/// Recognize verbs that use native deployment adapters when their interpreter supports it.
+fn deployment_verb(args: &[String]) -> bool {
+    deployment_read_verb(args)
+        || matches!(client_verb(args).0, [admin, verb, ..]
+            if admin == "admin" && matches!(verb.as_str(), "import" | "export"))
+}
+
+/// Identify reads that can safely run through the compatibility client.
+pub(crate) fn deployment_read_verb(args: &[String]) -> bool {
+    matches!(client_verb(args).0, [verb, ..]
+        if matches!(verb.as_str(), "show" | "ready" | "blocked" | "critical" | "alerts" | "digest"))
 }
 
 /// Run with inherited stdio; kill at the timeout.

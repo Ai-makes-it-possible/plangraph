@@ -3,7 +3,7 @@ use pg_worker_core::host_profile::HostProfile;
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// Select locally owned native runs that currently occupy a writer place.
@@ -63,10 +63,94 @@ fn hardware_writer_places(cores: &Value, total_mb: &Value) -> Option<u64> {
     Some((cores.as_i64()?.max(0) as u64 / 4).min(total_mb.as_i64()?.max(0) as u64 / (6 * 1024)))
 }
 
+/// The places that a host's explicit limit, its orchestration duty or else its hardware gives;
+/// `None` when neither the profile nor the measurements say.
+pub(crate) fn writer_places(profile: &Value, cores: &Value, total_mb: &Value) -> Option<u64> {
+    if let Some(limit) = profile.get("writer_places") {
+        return Some(limit.as_u64().unwrap_or(0));
+    }
+    if profile["orchestration_only"] == true {
+        return Some(0);
+    }
+    hardware_writer_places(cores, total_mb)
+}
+
+/// The registry row that `name` means, by id or alias in any case.
+pub(crate) fn host_row<'a>(registry: &'a Value, name: &str) -> Option<&'a Value> {
+    let name = name.to_lowercase();
+    let same = |id: &Value| id.as_str().is_some_and(|id| id.to_lowercase() == name);
+    registry["hosts"]
+        .as_array()?
+        .iter()
+        .find(|row| same(&row["id"]) || row["aliases"].as_array().into_iter().flatten().any(same))
+}
+
+/// `~` and `~/x` under `home`; any other path as it is.
+fn expand_home(path: &str, home: &Path) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => home.to_owned(),
+        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// The product checkout that the registry's `self` names, whose host profiles are trusted.
+pub(crate) fn trusted_checkout(registry: &Value, home: &Path) -> Option<PathBuf> {
+    let own = host_row(registry, registry["self"].as_str()?)?;
+    let root = own["repos"]["plangraph"]["root"].as_str()?;
+    (!root.is_empty()).then(|| expand_home(root, home))
+}
+
+/// The registry row of `name` with the writer places of its profile in the trusted checkout,
+/// else in `fallback`; `None` when neither checkout is known.
+pub(crate) fn host_profile(
+    registry: &Value,
+    name: Option<&str>,
+    home: &Path,
+    fallback: Option<&Path>,
+) -> Result<Option<Value>, String> {
+    let row = name
+        .and_then(|name| host_row(registry, name))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let key = row["id"].as_str().filter(|id| !id.is_empty()).or(name);
+    let valid = |key: &&str| {
+        key.len() <= 32
+            && key.starts_with(|c: char| c.is_ascii_lowercase())
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    let Some(key) = key.filter(valid) else {
+        return Ok(Some(row));
+    };
+    let Some(checkout) = trusted_checkout(registry, home).or(fallback.map(Path::to_owned)) else {
+        return Ok(None);
+    };
+    let path = HostProfile::path_in(&checkout, key);
+    decision(&json!({"path":path.to_str(),"profile":row}), "profile").map(Some)
+}
+
 /// Evaluate one request against compact readiness evidence or current target records.
-fn decision(request: &Value, action: &str) -> Result<Value, String> {
+pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
     Ok(match action {
         "occupancy" => occupancy(request),
+        "places" => json!(writer_places(
+            &request["profile"],
+            &request["cores"],
+            &request["total_mb"]
+        )),
+        "host-profile" => {
+            let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+            let home = std::env::var_os(home_key).ok_or("missing home")?;
+            host_profile(
+                &request["registry"],
+                request["name"].as_str(),
+                Path::new(&home),
+                request["checkout"].as_str().map(Path::new),
+            )?
+            .ok_or("no checkout holds the host profiles")?
+        }
         "writer-places" => json!(hardware_writer_places(
             &request["cores"],
             &request["total_mb"]
@@ -173,6 +257,61 @@ mod tests {
         assert_eq!(
             decision(&json!({"profile":{}}), "writer-places").unwrap(),
             Value::Null
+        );
+    }
+
+    #[test]
+    fn an_explicit_limit_or_orchestration_comes_before_the_hardware() {
+        for (profile, cores, expected) in [
+            (json!({"writer_places":6}), json!(64), json!(6)),
+            (
+                json!({"writer_places":6,"orchestration_only":true}),
+                json!(64),
+                json!(6),
+            ),
+            (json!({"writer_places":-1}), json!(64), json!(0)),
+            (json!({"writer_places":null}), json!(64), json!(0)),
+            (json!({"writer_places":"6"}), json!(64), json!(0)),
+            (json!({"orchestration_only":true}), json!(64), json!(0)),
+            (json!({"orchestration_only":1}), json!(64), json!(16)),
+            (json!({}), Value::Null, Value::Null),
+        ] {
+            let request = json!({"profile":profile,"cores":cores,"total_mb":192 * 1024});
+            assert_eq!(decision(&request, "places").unwrap(), expected, "{request}");
+        }
+    }
+
+    #[test]
+    fn a_host_profile_is_read_from_the_checkout_of_self_else_the_fallback() {
+        let checkout = tempfile::tempdir().unwrap();
+        let profiles = checkout.path().join("configuration/hosts");
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(
+            profiles.join("box-a.toml"),
+            "host = 'box-a'\nwriter_places = 3\n",
+        )
+        .unwrap();
+        let row = json!({"id":"box-a","aliases":["Desk"]});
+        let own = json!({"id":"me","aliases":[],"repos":{"plangraph":{"root":"~/"}}});
+        let fallback = Some(checkout.path());
+        let away = Path::new("/nowhere");
+        for (registry, home, fallback) in [
+            (
+                json!({"self":"me","hosts":[row,own]}),
+                checkout.path(),
+                None,
+            ),
+            (json!({"self":"me","hosts":[row]}), away, fallback),
+        ] {
+            let profile = host_profile(&registry, Some("desk"), home, fallback);
+            assert_eq!(profile.unwrap().unwrap()["writer_places"], 3, "{registry}");
+        }
+        let registry = json!({"hosts":[row]});
+        assert_eq!(host_profile(&registry, Some("box-a"), away, None), Ok(None));
+        // Without a usable name there is no profile file to read.
+        assert_eq!(
+            host_profile(&registry, None, away, None),
+            Ok(Some(json!({})))
         );
     }
 
