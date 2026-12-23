@@ -6,6 +6,7 @@ pub use batch_admission::run as admit_batch;
 mod attempts;
 pub use attempts::Fleet;
 mod backlog;
+mod backoff;
 mod capacity;
 mod deadline;
 mod dry_decision;
@@ -26,12 +27,12 @@ mod specs;
 mod windows_ram;
 mod workflow;
 pub(crate) use adapters::{quota_export_history, KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED};
-pub use adapters::{Env, SlowKeeper, Transport};
+pub use adapters::{CallError, Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
 pub use quota::run_status as quota_status;
 pub use run::Run;
-pub use runtime::run;
+pub use runtime::{run, run_mechanical_tick};
 pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -327,6 +328,16 @@ pub trait Launch {
     fn release_pending(&mut self, key: &str, epoch: u64, _pending: u32) -> Result<(), String> {
         self.release(key, epoch)
     }
+    /// Recheck claimed members against committed prerequisites before launch.
+    fn parked(&mut self, _claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        Ok(Vec::new())
+    }
+    /// Reserve one start of every claimed member, or none; the rows name the members held back.
+    fn reserve(&mut self, _claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        Ok(Vec::new())
+    }
+    /// Settle the reservation of a start that failed before the spawner was asked.
+    fn abandon(&mut self, _claims: &BTreeMap<String, u64>, _reason: &str) {}
     /// After `key` is claimed: the key of another claimed item (outside `batch`) whose files
     /// overlap `files`. The claimant yields to any such claim, so two hosts claiming at once
     /// never both keep overlapping files. The default has no shared registry to ask.
@@ -345,7 +356,15 @@ pub fn spawn(card: &Value, brief: &str, claim: &mut impl Launch) -> Result<Value
         .ok_or_else(|| SpawnError::Start("card missing item_key".into()))?;
     let epoch = claim.claim(key).map_err(SpawnError::Claim)?;
     let claims = BTreeMap::from([(key.to_owned(), epoch)]);
-    match claim.start_with_ownership(card, brief, &claims) {
+    let started = match claim.reserve(&claims) {
+        Ok(held) if held.is_empty() => claim.start_with_ownership(card, brief, &claims),
+        Ok(held) => Err((
+            format!("start budget refused: {}", held[0]["reason"]),
+            false,
+        )),
+        Err(error) => Err((format!("start budget unavailable: {error}"), false)),
+    };
+    match started {
         Ok(run) => Ok(run),
         Err((e, true)) => Err(SpawnError::Start(format!(
             "spawn outcome uncertain; claims retained: {e}"
@@ -374,6 +393,39 @@ pub fn dispatch(
         spawn(card, brief, launch).map(decided)
     }
 }
+/// Reserve, lose the dispatch to the transport, then settle: by recovery after a kill, or by the
+/// launch itself under a cutoff the transport can outwait. For a test against the journal.
+#[cfg(test)]
+pub(crate) fn settle_unstarted(
+    keeper: impl Transport,
+    state: &std::path::Path,
+    claims: &BTreeMap<String, u64>,
+    killed: bool,
+    before_settling: impl FnOnce(),
+) {
+    let refusals = backoff::reserve(&keeper, state, "alpha", claims, None).unwrap();
+    assert!(refusals.is_empty(), "{refusals:?}");
+    if killed {
+        backoff::dispatch(&keeper, state, claims, "status", None, &mut false).unwrap_err();
+        before_settling();
+        backoff::reconcile(&keeper, state, &[], None);
+    } else {
+        let launch = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let hard = launch + std::time::Duration::from_secs(60);
+        let work = launch;
+        let _cutoff = deadline::Deadlines { work, launch, hard }.install();
+        let mut late = adapters::Adapters {
+            keeper,
+            env: &Env::new(),
+            repo: state.into(),
+            state: state.into(),
+            host: "alpha".into(),
+        };
+        let card = json!({});
+        Launch::start_with_ownership(&mut late, &card, "", claims).unwrap_err();
+    }
+}
+
 /// The row of a launched run: queued, unknown and planned receipts stay pending.
 pub(crate) fn decided(run: Value) -> Value {
     let decision = if matches!(

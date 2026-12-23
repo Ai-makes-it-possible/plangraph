@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "../src/keeper_policy/refresh_preview/python/feeder_backoff/attempt_filter.rs"]
+mod attempt_filter;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
 #[path = "../../test_support/python.rs"]
@@ -227,3 +229,59 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
 
 #[path = "keeper_storage_schema/locking.rs"]
 mod locking;
+
+/// Another record's escaped NUL does not break the feeder's attempt lookup on PostgreSQL.
+#[test]
+fn feeder_backoff_attempt_lookup_passes_an_escaped_nul() {
+    use pg_worker_core::test_postgres::{authorized_dsn, tools, Fixture};
+    use std::time::{Duration, Instant};
+
+    let authorized = authorized_dsn();
+    let fixture = match &authorized {
+        Some(_) => None,
+        None => tools(&std::env::var_os("PATH").unwrap_or_default()).map(|bin| {
+            let until = Instant::now() + Duration::from_secs(120);
+            Fixture::start(&bin, until, |path| std::process::Command::new(path))
+                .expect("start disposable Keeper database")
+        }),
+    };
+    let Some(dsn) = authorized.as_deref().or(fixture.as_ref().map(Fixture::dsn)) else {
+        eprintln!("SKIP keeper fixture: no local PostgreSQL server tools or test DSN");
+        return;
+    };
+    let mut database = postgres::Client::connect(dsn, postgres::NoTls).unwrap();
+    // The columns the lookup reads, in a table that ends with this session.
+    database
+        .batch_execute("CREATE TEMPORARY TABLE events (seq BIGINT, key TEXT, payload TEXT)")
+        .unwrap();
+    let rows = [
+        (
+            "demo:ONE",
+            serde_json::json!({"kind":"feeder_reserved","attempt":"mine","host":"alpha"}),
+        ),
+        (
+            "demo:TWO",
+            serde_json::json!({"kind":"feeder_reserved","attempt":"other","host":"a\u{0}b"}),
+        ),
+        ("demo:THREE", serde_json::json!({"reason":"x\u{0}y"})),
+    ];
+    for (seq, (key, payload)) in (1_i64..).zip(rows) {
+        database
+            .execute(
+                "INSERT INTO events VALUES ($1,$2,$3)",
+                &[&seq, &key, &payload.to_string()],
+            )
+            .unwrap();
+    }
+    let filter = attempt_filter::attempt_filter(true, "feeder_reserved").replace('?', "$1");
+    let found: Vec<String> = database
+        .query(
+            &format!("SELECT e.key FROM events e {filter} ORDER BY e.seq"),
+            &[&"mine"],
+        )
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(found, ["demo:ONE"]);
+}

@@ -1,11 +1,17 @@
 //! Existing Python boundary compatibility, driven by Rust tests and fake input;
 //! no network, keeper mutation, spawner process or new Python source file.
-#[cfg(target_os = "linux")]
-#[path = "feeder_safety_support/checkout.rs"]
-mod checkout;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
+
+#[cfg(unix)]
+#[path = "feeder_transport/backoff.rs"]
+mod feeder_backoff;
+#[cfg(unix)]
+#[allow(dead_code)]
+mod feeder_safety_support;
+#[cfg(target_os = "linux")]
+use feeder_safety_support::checkout;
 
 use plangraph_cli::feeder::*;
 use serde_json::{json, Value};
@@ -88,7 +94,7 @@ fn feeder_unit_keeps_asynchronous_children_after_oneshot_exit() {
     assert!(unit.contains("feed --once"));
 }
 
-/// The scheduled shadow and its approved live cutover name their distinct commands.
+/// The scheduled shadow and rollout guide enforce the same dry-only command rule.
 #[test]
 fn scheduled_shadow_has_a_documented_live_cutover() {
     let service = include_str!("../../../deploy/systemd/pg-feeder.service");
@@ -102,11 +108,11 @@ fn scheduled_shadow_has_a_documented_live_cutover() {
     assert!(service
         .lines()
         .any(|line| line == "After=network-online.target"));
-    assert!(guide.contains("## Switching a feeder from shadow to live"));
-    assert!(
-        guide.contains("ExecStart=\nExecStart=%h/.local/bin/plangraph feed --once --live-facts")
-    );
-    assert!(guide.contains("After a healthy readback and rollout approval"));
+    assert!(guide.contains("## Feeder dry-only hold"));
+    assert!(guide.contains("plangraph feed --once --dry-run --record-shadow --live-facts"));
+    assert!(guide.contains("production_dry_only"));
+    assert!(guide.contains("Enabling live launch requires a separate approved release."));
+    assert!(!guide.contains("ExecStart=%h/.local/bin/plangraph feed --once --live-facts"));
 }
 
 #[test]
@@ -187,7 +193,13 @@ fn readback_surfaces_the_live_windows_probe_and_principal_without_writes() {
         r#"
 case "$*" in
   *ready*) printf '{"items":[{"key":"plangraph:AAA-1","state":"open"}]}' ;;
+  *snapshot*) printf '{"items":[{"key":"plangraph:AAA-1","state":"open"}]}' ;;
   *attempts*) printf '[]' ;;
+  *feeder_backoff*)
+    case "$*" in
+      *--data*) printf 'unexpected keeper write' >> "$HOME/unexpected"; exit 1 ;;
+      *) printf '{"limits":{},"items":{}}' ;;
+    esac ;;
   *whoami*) printf '{"name":"fixture","role":"%s"}' "$FIXTURE_ROLE" ;;
   *) printf 'unexpected keeper request' >> "$HOME/unexpected"; exit 1 ;;
 esac

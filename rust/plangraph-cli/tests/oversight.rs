@@ -1,5 +1,7 @@
 use std::fs;
 
+#[path = "oversight/feeder_shadow.rs"]
+mod feeder_shadow;
 #[path = "support/oversight_cli.rs"]
 mod fixture;
 #[path = "oversight/roles.rs"]

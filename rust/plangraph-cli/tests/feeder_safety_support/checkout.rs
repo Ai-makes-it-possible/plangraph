@@ -3,7 +3,7 @@ use serde_json::json;
 use std::{env, fs, os::unix::fs::symlink};
 
 /// Provide the committed cards and Git executable needed by the isolated feeder CLI.
-pub(super) fn checkout_with_cards(cards: &[(&str, &str)]) -> tempfile::TempDir {
+pub(crate) fn checkout_with_cards(cards: &[(&str, &str)]) -> tempfile::TempDir {
     let checkout = git_test_support::main_checkout();
     let root = checkout.path();
     let bin = root.join("bin");

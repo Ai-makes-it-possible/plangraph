@@ -1,0 +1,1 @@
+Record placement ranks and resource readings from the same fleet and completed-run inputs as the spawner. Report recent starts by actual host despite torn journal lines. Deploy the updated CLI and spawner, and verify fresh writer readings.

@@ -302,6 +302,10 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
         record["plan"]["static_v0"] = json!("native-codex");
     }
     record["cwd"] = json!(host.cwd);
+    record["review_dir"] = json!(host.reviews);
+    if let Some(reference) = request["card"]["push_ref"].as_str() {
+        record["push_ref"] = json!(reference);
+    }
     for field in ["writer_status_path", "writer_slices_path"] {
         if let Some(path) = request["card"][field].as_str() {
             record[field] = json!(path);
