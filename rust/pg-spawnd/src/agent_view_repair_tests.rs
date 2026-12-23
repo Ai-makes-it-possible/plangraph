@@ -338,15 +338,13 @@ fn of_the_records_of_one_session_the_proven_one_is_listed() {
     let mut workers = serde_json::Map::new();
     for (id, run, worker) in [
         // The run that is read first proves nothing; the session record is live.
-        ("later", json!({"status":"running"}), Some(proven.clone())),
+        ("later", json!({"status":"running"}), proven.clone()),
         // The run is live; the session record's worker has no start time.
         (
             "first",
             json!({"status":"running","proc":proc}),
-            Some(json!({"pid":own})),
+            json!({"pid":own}),
         ),
-        // The run proves nothing; the session record has no worker, so it is over.
-        ("over", json!({"status":"running"}), None),
     ] {
         let session = format!("s-{id}");
         let mut run = run;
@@ -359,10 +357,9 @@ fn of_the_records_of_one_session_the_proven_one_is_listed() {
             &format!("state/sessions/{id}.json"),
             json!({"state":"running","session_id":session,"name":format!("session {id}")}),
         );
-        if let Some(mut worker) = worker {
-            worker["sessionId"] = json!(session);
-            workers.insert(id.to_owned(), worker);
-        }
+        let mut worker = worker;
+        worker["sessionId"] = json!(session);
+        workers.insert(id.to_owned(), worker);
     }
     // A record that is over does not silence a job that lives.
     put(
@@ -392,3 +389,5 @@ fn of_the_records_of_one_session_the_proven_one_is_listed() {
     assert_eq!(states(&data), pairs(&rows), "{data}");
     cleanup(&home);
 }
+#[path = "agent_view_session_tests.rs"]
+mod sessions;

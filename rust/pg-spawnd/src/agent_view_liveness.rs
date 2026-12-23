@@ -9,7 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Declared in the order in which the records of one session outweigh each other.
+/// Of the records of one session a live one counts before one that proves nothing, by this
+/// order of declaration. A record that is over (`Dead`) gets no row and hides none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Life {
     Alive,

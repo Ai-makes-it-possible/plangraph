@@ -42,12 +42,22 @@ struct Inventory<'a> {
     seen: HashSet<(Option<String>, Option<PathBuf>)>,
     /// The row of each session id that a record other than a job lists.
     sessions: HashMap<String, usize>,
-    /// The session ids that a record other than a job proves over.
-    over: HashSet<String>,
     failed: BTreeSet<(&'static str, &'static str)>,
     read: bool,
 }
-impl Inventory<'_> {
+impl<'a> Inventory<'a> {
+    fn new(host: &'a str, now: f64, roster: Roster) -> Self {
+        Self {
+            host,
+            now,
+            roster,
+            agents: vec![],
+            seen: HashSet::new(),
+            sessions: HashMap::new(),
+            failed: BTreeSet::new(),
+            read: false,
+        }
+    }
     fn fail(&mut self, source: &'static str, error: &io::Error) {
         self.failed.insert((source, why(error)));
     }
@@ -63,7 +73,8 @@ impl Inventory<'_> {
             }
         }
     }
-    /// The record in `path`; `None` where there is none to judge.
+    /// The record in `path`, if it can get a row. One that is over is dropped here, so it is
+    /// not kept and hides no other.
     fn find(
         &mut self,
         source: &'static str,
@@ -85,15 +96,15 @@ impl Inventory<'_> {
             return None;
         }
         let life = life(kind, &record, folder(&path), &self.roster);
-        Some(Found {
+        (life != Life::Dead).then_some(Found {
             kind,
             path,
             record,
             life,
         })
     }
-    /// Give the record its row, unless its session has one. The records other than jobs come in
-    /// the order of their proof (`Life`), so the first of one session is the one that counts.
+    /// Give the record its row, unless its session has one. Of the records other than jobs the
+    /// live ones come first (`Life`), so one of them counts before one that proves nothing.
     fn enter(&mut self, found: Found) {
         let Found {
             kind,
@@ -105,14 +116,6 @@ impl Inventory<'_> {
         let own = matches!(kind, Source::ClaudeJob);
         let key = if own { "sessionId" } else { "session_id" };
         let session = record[key].as_str();
-        if life == Life::Dead {
-            // A session that is proven over outweighs a record that proves nothing.
-            self.over.extend(session.filter(|_| !own).map(String::from));
-            return;
-        }
-        if life == Life::Unknown && !own && session.is_some_and(|id| self.over.contains(id)) {
-            return;
-        }
         let ids: Vec<_> = ["run_id", key]
             .into_iter()
             .filter_map(|key| record[key].as_str())
@@ -191,22 +194,12 @@ fn folder(path: &Path) -> Option<&str> {
 }
 fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
     let (roster, roster_error) = Roster::read(home);
-    let mut inventory = Inventory {
-        host,
-        now,
-        roster,
-        agents: vec![],
-        seen: HashSet::new(),
-        sessions: HashMap::new(),
-        over: HashSet::new(),
-        failed: BTreeSet::new(),
-        read: false,
-    };
+    let mut inventory = Inventory::new(host, now, roster);
     if let Some(error) = roster_error {
         inventory.fail("claude-roster", &error);
     }
     // All records are read before any gets a row, so that of several records of one session
-    // the proven one counts, whatever the order of reading.
+    // a live one counts before one that proves nothing, whatever the order of reading.
     let mut records = Vec::new();
     for path in inventory.list("runs", &state.join("runs")) {
         if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
