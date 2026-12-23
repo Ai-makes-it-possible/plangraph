@@ -169,4 +169,25 @@ mod tests {
         );
         assert!(!ask(&[], Duration::ZERO).unwrap());
     }
+
+    /// Nothing at the path narrows nothing; a path that cannot be read is an error.
+    #[test]
+    fn a_missing_checkout_still_owes_its_targets() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let unit = ["job.service".to_owned()];
+        let ask = |repo: &std::path::Path| {
+            owes(
+                &unit,
+                &[],
+                Some(repo),
+                "HEAD",
+                true,
+                Duration::from_secs(30),
+            )
+        };
+        assert!(ask(&root.path().join("absent")).unwrap());
+        ask(&file.join("below")).unwrap_err();
+    }
 }

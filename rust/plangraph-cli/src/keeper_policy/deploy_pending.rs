@@ -274,6 +274,7 @@ pub(super) fn owes(
     if targets.is_empty() {
         return Ok(false);
     }
+    let repo = present(repo)?;
     let manifest = sources::manifest(repo, Some(head), limit)?;
     let programs = sources::programs(changes, repo, Some(head), limit)?;
     Ok(sources::built(targets, &programs)

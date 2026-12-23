@@ -28,10 +28,10 @@ can mean also owes the release roster.
   holds the role, every registry host that holds it is required.
 - A host whose roles cannot be read keeps its pairs, marked `roles unreadable`.
 
-A repository without a readable manifest, or with no directory at its configured
-path, narrows nothing, except that retired units never count. A path that cannot
-be read for another reason is an error, and the close is refused. With no host to
-require, the answer is `(hosts unnamed)`.
+A repository without a readable manifest, or with nothing at its configured path,
+narrows nothing, except that retired units never count. A path that holds
+something else, or cannot be read, is an error, and the close is refused. With no
+host to require, the answer is `(hosts unnamed)`.
 
 ## Proof
 
@@ -46,7 +46,7 @@ landings and:
   point takes its name from its package's `Cargo.toml` at the pinned commit: the
   `[[bin]]` of that file, else the package name for `src/main.rs`. With
   `autobins = false` an undeclared file is no program. A row counts only under
-  that name. With no directory at the configured path the name cannot be read, so
+  that name. With nothing at the configured path the name cannot be read, so
   every `bin:` pair stays, marked `program name unreadable` when a proof under the
   folder's name exists;
 - for a unit, its definition is current and its process proves it.
