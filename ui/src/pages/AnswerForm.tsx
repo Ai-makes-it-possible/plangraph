@@ -38,7 +38,13 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   const page = { options: filled.options, shown: item.shown, description: item.description }
   const change = (ids: string[], text: string) => answers.change(key, offered.filter((o) => ids.includes(o.id)), text)
   const blank = !filled.options.length && !filled.text.trim()
-  const locked = busy || status?.kind === "conflict"
+  // Typing needs a viewer who is known and may write.
+  const locked = !owner.mayType || busy || status?.kind === "conflict"
+  const closed = !owner.known
+    ? "Waiting for the service to say who is logged in."
+    : owner.failure === null || owner.failure === "refused"
+      ? "Only the owner can save answers"
+      : "Saving is not reachable now"
 
   const labels = (given: Pick<Answer, "options" | "text">) =>
     [given.options.map((id) => offered.find((o) => o.id === id)?.label ?? id).join(", "), given.text].filter(Boolean).join("; ")
@@ -165,7 +171,11 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
               className={`${FIELD} font-normal`}
             />
           </label>
-          {owner.canWrite ? (
+          {!owner.mayType ? (
+            <p data-testid="answer-reason" className="text-sm text-muted-foreground">
+              {closed}
+            </p>
+          ) : owner.canWrite ? (
             <div className="flex flex-wrap gap-2">
               {status?.kind === "conflict" ? (
                 <>
@@ -183,7 +193,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
               )}
             </div>
           ) : (
-            owner.known && <CopyAnswer owner={owner} blank={blank} text={`${key}\nOptions: ${filled.options.join(", ") || "none"}\n${filled.text}`} />
+            <CopyAnswer blank={blank} text={`${key}\nOptions: ${filled.options.join(", ") || "none"}\n${filled.text}`} />
           )}
         </>
       )}
@@ -191,8 +201,8 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   )
 }
 
-/** Where nothing can be saved, the answer can be taken along. */
-function CopyAnswer({ owner, blank, text }: { owner: Owner; blank: boolean; text: string }) {
+/** Where the service cannot be reached for now, the answer can be taken along. */
+function CopyAnswer({ blank, text }: { blank: boolean; text: string }) {
   const [copied, setCopied] = useState<{ text: string; done: boolean } | null>(null)
   const current = copied?.text === text ? copied : null
   const copy = async () => {
@@ -203,7 +213,7 @@ function CopyAnswer({ owner, blank, text }: { owner: Owner; blank: boolean; text
   return (
     <div className="flex flex-col gap-2">
       <p data-testid="answer-reason" className="text-sm text-muted-foreground">
-        {owner.failure === null || owner.failure === "refused" ? "Only the owner can save answers" : "Saving is not reachable now"}
+        Saving is not reachable now
       </p>
       <Button variant="outline" className="h-10 self-start" disabled={blank} onClick={copy}>
         Copy answer

@@ -320,31 +320,84 @@ test("the text of an item is text, never markup", async ({ app, page }) => {
   expect(await page.evaluate(() => (window as unknown as { hit?: number }).hit)).toBeUndefined()
 })
 
-test("a login that may not write gets no save button, but can copy the answer", async ({ app, page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+/** Nothing can be typed or chosen, and one sentence says why. */
+const closed = async (page: Page, why: string) => {
+  await expect(page.getByTestId("answer-reason")).toHaveText(why)
+  await expect(words(page)).toBeDisabled()
+  await expect(radio(page, "Green")).toBeDisabled()
+  await expect(button(page, "Save answer")).toHaveCount(0)
+  await expect(button(page, "Copy answer")).toHaveCount(0)
+  await page.keyboard.press("2")
+  await expect(radio(page, "Green")).not.toBeChecked()
+  expect(await page.evaluate(() => Object.keys(sessionStorage))).toEqual([])
+  expect(service.posts).toEqual([])
+}
+
+test("for a login that may not write the form is closed and says why", async ({ app, page }) => {
   service.canWrite = false
   service.login = "visitor"
   await view(app, page)
-  await expect(page.getByTestId("answer-reason")).toHaveText("Only the owner can save answers")
-  await expect(button(page, "Save answer")).toHaveCount(0)
+  await closed(page, "Only the owner can save answers")
+  await noSidewaysOverflow(page)
+  await touchTargets(page)
+})
+
+test("where the path does not answer the form is closed and says so", async ({ app, page }) => {
+  service.down = 404
+  await view(app, page)
+  await closed(page, "Saving is not reachable now")
+  await expect(count(page)).toHaveCount(0)
+})
+
+test("the form is closed until the service has said who is logged in", async ({ app, page }) => {
+  let release!: () => void
+  const gate = new Promise<void>((done) => (release = done))
+  await page.route("**/next/api/state", async (route) => {
+    await gate
+    await route.fallback()
+  })
+  await view(app, page)
+  await closed(page, "Waiting for the service to say who is logged in.")
+  release()
+  await expect(words(page)).toBeEnabled()
+  await expect(page.getByTestId("answer-reason")).toHaveCount(0)
+})
+
+test("a draft that was stored without a viewer is dropped", async ({ app, page }) => {
+  await page.addInitScript((key) => {
+    const draft = JSON.stringify({ options: [], text: "typed by nobody known", base: 0 })
+    sessionStorage.setItem(`plangraph-ui.answer:${key}`, draft)
+    sessionStorage.setItem(`plangraph-ui.answer:${JSON.stringify([null, key])}`, draft)
+  }, COLOUR)
+  await view(app, page)
+  await expect(words(page)).toBeEnabled()
+  await expect(words(page)).toHaveValue("")
+  expect(await page.evaluate(() => Object.keys(sessionStorage))).toEqual([])
+})
+
+test("when the service stops answering the answer can be copied", async ({ app, page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  await view(app, page)
   await radio(page, "Green").click()
   await words(page).fill("dark")
+  service.unread = 500
+  await focus(page)
+  await expect(page.getByTestId("answer-reason")).toHaveText("Saving is not reachable now")
+  await expect(button(page, "Save answer")).toHaveCount(0)
   await button(page, "Copy answer").click()
   await expect(page.getByText("Copied")).toBeVisible()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${COLOUR}\nOptions: green\ndark`)
   expect(service.posts).toEqual([])
 })
 
-test("where the path does not answer it says so; without a clipboard the text stands there", async ({ app, page }) => {
+test("without a clipboard the text to copy stands there", async ({ app, page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }))
-  service.down = 404
   await view(app, page)
-  await expect(page.getByTestId("answer-reason")).toHaveText("Saving is not reachable now")
-  await expect(button(page, "Save answer")).toHaveCount(0)
   await radio(page, "Green").click()
+  service.unread = 500
+  await focus(page)
   await button(page, "Copy answer").click()
   await expect(page.getByLabel("Copy this text")).toHaveValue(`${COLOUR}\nOptions: green\n`)
-  await expect(count(page)).toHaveCount(0)
   await noSidewaysOverflow(page)
   await touchTargets(page)
 })

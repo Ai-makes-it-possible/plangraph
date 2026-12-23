@@ -19,9 +19,8 @@ const groups = {
     { project: "secret", order: 2, hidden: true },
   ],
 }
-/** The order of the groups file, and the whole list that a save sends from it. */
+/** The order of the groups file. */
 const START = ["field-notes", "harbour", "alpha"]
-const WHOLE = ["field-notes", "secret", "harbour", "alpha", "paper-trail"]
 const SAVED = "Saved under your login, alex, 2030-01-02 10:00 UTC"
 
 let service: Stub
@@ -69,7 +68,8 @@ test("save by button, with hidden and finished projects in what is sent", async 
   await expect(button(page, "Move alpha down")).toBeDisabled()
   await up(page, "alpha")
   await up(page, "alpha")
-  expect(await names(page)).toEqual(["alpha", "field-notes", "harbour"])
+  await button(page, "Move field-notes down").click()
+  expect(await names(page)).toEqual(["alpha", "harbour", "field-notes"])
   // The mark of the groups file stays with the project wherever it is moved.
   await expect(page.locator('[data-project="field-notes"]').getByTestId("paused")).toHaveText("paused, waits for a part")
   await noSidewaysOverflow(page)
@@ -77,50 +77,50 @@ test("save by button, with hidden and finished projects in what is sent", async 
   await button(page, "Save").click()
   await expect(status(page)).toHaveText(SAVED)
   await expect(button(page, "Change order")).toBeVisible()
-  expect(await names(page)).toEqual(["alpha", "field-notes", "harbour"])
+  expect(await names(page)).toEqual(["alpha", "harbour", "field-notes"])
   expect(bodies()).toEqual([
-    { request_id: expect.any(String), order: ["alpha", ...WHOLE.filter((n) => n !== "alpha")], replaces: 0 },
+    { request_id: expect.any(String), order: ["alpha", "secret", "harbour", "field-notes", "paper-trail"], replaces: 0 },
   ])
   await expect(page.locator('[data-project="field-notes"]').getByTestId("paused")).toBeVisible()
   await expect(page.getByText(/approved|signed/i)).toHaveCount(0)
   await page.reload()
   await expect(status(page)).toHaveText(SAVED)
-  expect(await names(page)).toEqual(["alpha", "field-notes", "harbour"])
+  expect(await names(page)).toEqual(["alpha", "harbour", "field-notes"])
 })
 
 test("save by pointer on the handle", async ({ app, page }) => {
   await app.open()
   await edit(page)
-  const handle = page.locator('[data-project="alpha"]').getByTestId("drag")
+  const handle = page.locator('[data-project="harbour"]').getByTestId("drag")
   const from = (await handle.boundingBox())!
   const to = (await page.locator('[data-project="field-notes"]').boundingBox())!
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
   await page.mouse.down()
   await page.mouse.move(from.x + from.width / 2, to.y + to.height / 4, { steps: 12 })
   await page.mouse.up()
-  expect(await names(page)).toEqual(["alpha", "field-notes", "harbour"])
+  expect(await names(page)).toEqual(["harbour", "field-notes", "alpha"])
   // Once let go, the pointer moves nothing.
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2, { steps: 4 })
-  expect(await names(page)).toEqual(["alpha", "field-notes", "harbour"])
+  expect(await names(page)).toEqual(["harbour", "field-notes", "alpha"])
   await button(page, "Save").click()
   await expect(status(page)).toHaveText(SAVED)
-  expect(bodies()[0]!.order).toEqual(["alpha", "field-notes", "secret", "harbour", "paper-trail"])
+  expect(bodies()[0]!.order).toEqual(["harbour", "field-notes", "secret", "alpha", "paper-trail"])
 })
 
 test("save by keyboard alone", async ({ app, page }) => {
   await app.open()
   await button(page, "Change order").focus()
   await page.keyboard.press("Enter")
-  await button(page, "Move alpha up").focus()
+  await button(page, "Move field-notes down").focus()
   await page.keyboard.press("Enter")
   // The focus stays with the moved project.
-  await expect(button(page, "Move alpha up")).toBeFocused()
+  await expect(button(page, "Move field-notes down")).toBeFocused()
   await page.keyboard.press("Enter")
-  await expect(button(page, "Move alpha down")).toBeFocused()
+  await expect(button(page, "Move field-notes up")).toBeFocused()
   await button(page, "Save").focus()
   await page.keyboard.press("Enter")
   await expect(status(page)).toHaveText(SAVED)
-  expect(await names(page)).toEqual(["alpha", "field-notes", "harbour"])
+  expect(await names(page)).toEqual(["harbour", "alpha", "field-notes"])
 })
 
 test("Cancel drops the draft and sends nothing", async ({ app, page }) => {
@@ -244,10 +244,10 @@ test("an Undo of an order that was changed meanwhile undoes nothing", async ({ a
   service.saveElsewhere(["harbour", "alpha", "field-notes"])
   await app.open()
   await expect(button(page, "Undo")).toBeVisible()
-  service.saveElsewhere(["alpha", "field-notes", "harbour"])
+  service.saveElsewhere(["harbour", "field-notes", "alpha"])
   await button(page, "Undo").click()
   await expect(status(page)).toContainText("The order was changed meanwhile. Nothing was undone.")
-  await expect.poll(() => names(page)).toEqual(["alpha", "field-notes", "harbour"])
+  await expect.poll(() => names(page)).toEqual(["harbour", "field-notes", "alpha"])
 })
 
 test("another browser shows the new order after its next read", async ({ app, page, browser }) => {
@@ -387,7 +387,7 @@ test("a late confirmation does not replace a newer order", async ({ app, page })
   await expect.poll(() => names(page)).toEqual(["harbour", "alpha", "field-notes"])
 })
 
-test("while saving is not possible the draft stays; where the right to write ends it is hidden until it is back", async ({ app, page }) => {
+test("while saving is not possible the draft stays; where the right to write ends the edit is closed", async ({ app, page }) => {
   await page.clock.install()
   await app.open()
   await edit(page)
@@ -411,10 +411,8 @@ test("while saving is not possible the draft stays; where the right to write end
   // The page finds by itself that the owner is back.
   service.canWrite = true
   await page.clock.fastForward(61_000)
-  await expect(button(page, "Save")).toBeEnabled()
-  expect(await names(page)).toEqual(drafted)
-  await button(page, "Save").click()
-  await expect(status(page)).toHaveText(SAVED)
+  await expect(button(page, "Change order")).toBeEnabled()
+  await expect(page.getByTestId("move-up")).toHaveCount(0)
 })
 
 test("Cancel works while saving is not possible", async ({ app, page }) => {

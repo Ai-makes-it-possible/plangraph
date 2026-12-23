@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { dropStored, readStored, writeStored } from "@/lib/useStored"
 import { num, raw, str } from "./check"
-import { loadOwnerState, merge, viewerOf, type OwnerState, type Unread, type UndoRequest } from "./owner"
+import { loadOwnerState, type OwnerState, type Unread, type UndoRequest } from "./owner"
+import { keptUnder, Session, type Viewer } from "./viewer"
 
 const EVERY_MS = 60_000
 const UNDO = "plangraph-ui.undo"
 
 interface Undo {
   request: UndoRequest
-  /** The viewer who sent it. */
+  /** The login who sent it. */
   by: string
 }
 
@@ -22,69 +23,100 @@ function readUndo(): Undo | null {
   }
 }
 
+/** What one viewer sends and takes in with, from the action that starts it to its last reply. */
+export type Service = ReturnType<Session["service"]> & {
+  /** Keeps an undo for this viewer until its outcome is known. */
+  keepUndo: (request: UndoRequest) => void
+  dropUndo: (request: UndoRequest) => void
+}
+
 export interface Owner {
-  /** The last state that was read; null before the first one and once the login is not admitted. */
+  viewer: Viewer
+  /** The last state that was read for the viewer; null while none is known. */
   state: OwnerState | null
-  /** Who that state was read for; what is typed or saved on the page belongs to it. */
-  viewer: string | null
   /** Why the latest read failed; null when it worked. */
   failure: Unread | null
   /** A first read has come back. */
   known: boolean
   /** When the latest read that worked was started; null before one and for a viewer who may not write. */
   readAt: number | null
+  /** Saving is possible now. */
   canWrite: boolean
+  /** Typing is possible: the viewer is known and may write. */
+  mayType: boolean
   /** Reads anew; the state then held, or null when the read failed. */
   read: () => Promise<OwnerState | null>
   /** Stops the reads by time while something is being edited, as long as saving is possible. */
   hold: (on: boolean) => void
-  /** Takes in what the service has confirmed to `viewer`, ahead of the next read. */
-  note: (viewer: string | null, change: (state: OwnerState) => OwnerState) => void
+  service: () => Service
   /** The undo of this viewer that was sent and has no known outcome. */
   pendingUndo: UndoRequest | null
-  setPendingUndo: (request: UndoRequest | null) => void
 }
+
+type View = Pick<Owner, "viewer" | "state" | "failure" | "known" | "readAt">
 
 /** The state of the service, read at the start, every 60 seconds and when the window gets the focus. */
 export function useOwner(): Owner {
-  const held = useRef<OwnerState | null>(null)
-  const [view, setView] = useState<Pick<Owner, "state" | "failure" | "known" | "readAt">>({ state: null, failure: null, known: false, readAt: null })
+  const [session] = useState(() => new Session())
+  const [view, setView] = useState<View>({ viewer: session.viewer, state: null, failure: null, known: false, readAt: null })
   const started = useRef(0)
   const applied = useRef(0)
   const paused = useRef(false)
   const writable = useRef(false)
   // Kept in the tab, so that an undo without a known outcome is the same one after a reload.
   const [undo, setUndo] = useState(readUndo)
-  const setPendingUndo = useCallback((request: UndoRequest | null) => {
-    const by = held.current && viewerOf(held.current)
-    if (request && by) writeStored(UNDO, JSON.stringify({ ...request, by }))
-    else dropStored(UNDO)
-    setUndo(request && by ? { request, by } : null)
-  }, [])
+  const show = useCallback(
+    (over: Partial<View> = {}) =>
+      setView((old) => {
+        const next = { ...old, ...over, viewer: session.viewer, state: session.state }
+        return { ...next, readAt: session.state?.canWrite ? next.readAt : null }
+      }),
+    [session],
+  )
 
   const read = useCallback(async () => {
     const mine = ++started.current
     const at = Date.now()
     const result = await loadOwnerState()
     // A read that started before the one already shown says nothing new.
-    if (mine < applied.current) return result.ok ? held.current : null
+    if (mine < applied.current) return result.ok ? session.state : null
     applied.current = mine
-    if (result.ok) held.current = merge(held.current, result.data)
-    // A login that is not admitted keeps nothing of what was read for it.
-    else if (result.reason === "refused") held.current = null
+    if (result.ok) session.read(result.data)
+    else if (result.reason === "refused") session.end(session.viewer.n)
     writable.current = result.ok && result.data.canWrite
-    const readAt = (old: number | null) => (result.ok ? (result.data.canWrite ? at : null) : result.reason === "refused" ? null : old)
-    setView((old) => ({ state: held.current, failure: result.ok ? null : result.reason, known: true, readAt: readAt(old.readAt) }))
-    return result.ok ? held.current : null
-  }, [])
+    show({ failure: result.ok ? null : result.reason, known: true, ...(result.ok && { readAt: at }) })
+    return result.ok ? session.state : null
+  }, [session, show])
   const hold = useCallback((on: boolean) => {
     paused.current = on
   }, [])
-  const note = useCallback((viewer: string | null, change: (state: OwnerState) => OwnerState) => {
-    if (!held.current || viewerOf(held.current) !== viewer) return
-    held.current = change(held.current)
-    setView((old) => ({ ...old, state: held.current }))
-  }, [])
+  const service = useCallback((): Service => {
+    const by = keptUnder(session.viewer)
+    const sends = session.service(() => {
+      // A read under way may still answer for the viewer who just ended.
+      applied.current = ++started.current
+      writable.current = false
+      show()
+      void read()
+    })
+    return {
+      ...sends,
+      note: (change) => {
+        sends.note(change)
+        show()
+      },
+      keepUndo: (request) => {
+        if (!by) return
+        writeStored(UNDO, JSON.stringify({ ...request, by }))
+        setUndo({ request, by })
+      },
+      dropUndo: (request) => {
+        if (readUndo()?.request.request_id !== request.request_id) return
+        dropStored(UNDO)
+        setUndo(null)
+      },
+    }
+  }, [session, show, read])
 
   useEffect(() => {
     void read()
@@ -101,10 +133,10 @@ export function useOwner(): Owner {
   }, [read])
 
   const canWrite = view.failure === null && view.state?.canWrite === true
-  const viewer = view.state && viewerOf(view.state)
-  const pendingUndo = undo && undo.by === viewer ? undo.request : null
+  const mayType = keptUnder(view.viewer) !== null
+  const pendingUndo = undo && undo.by === keptUnder(view.viewer) ? undo.request : null
   return useMemo(
-    () => ({ ...view, viewer, canWrite, read, hold, note, pendingUndo, setPendingUndo }),
-    [view, viewer, canWrite, read, hold, note, pendingUndo, setPendingUndo],
+    () => ({ ...view, canWrite, mayType, read, hold, service, pendingUndo }),
+    [view, canWrite, mayType, read, hold, service, pendingUndo],
   )
 }

@@ -76,15 +76,9 @@ export async function loadOwnerState(get: Get = fetch): Promise<StateRead> {
   return !result.ok && refused ? { ok: false, reason: "refused" } : result
 }
 
-/** Who a state was read for: what one login saw or typed is not shown to another, nor after its right to write ends. */
-export const viewerOf = (state: OwnerState) => JSON.stringify([state.login, state.canWrite])
-
-/**
- * A read that shows a lower number than one already held is older than it and is ignored there.
- * Nothing held is kept for another viewer.
- */
+/** A read that shows a lower number than one already held is older than it and is ignored there; both are of one viewer. */
 export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
-  if (!held || viewerOf(held) !== viewerOf(read)) return read
+  if (!held) return read
   const older = read.order.seq < held.order.seq
   const answers = new Map(read.answers)
   for (const [key, answer] of held.answers) {
@@ -150,6 +144,10 @@ export interface Sending {
   pauseMs?: number
   /** The request was sent before and its outcome is not known. */
   unsure?: boolean
+  /** Once aborted, the request is not sent again. */
+  signal?: AbortSignal
+  /** Called for a reply of 401 or 403. */
+  onShut?: () => void
 }
 
 const REPEATS = 3
@@ -161,7 +159,7 @@ function inEffect(reply: Record<string, unknown>): InEffect | undefined {
   return { value: reply.value, login: str(reply.login), at: str(reply.at), seq, to: str(reply.to), delivery: delivery(reply.delivery) }
 }
 
-async function once(path: string, body: string, get: Get, unsure: boolean): Promise<Outcome> {
+async function once(path: string, body: string, get: Get, unsure: boolean, onShut?: () => void): Promise<Outcome> {
   let response: Response
   try {
     const headers = { "Content-Type": "application/json" }
@@ -170,6 +168,8 @@ async function once(path: string, body: string, get: Get, unsure: boolean): Prom
   } catch {
     return UNKNOWN
   }
+  const shut = response.status === 401 || response.status === 403
+  if (shut) onShut?.()
   const reply = raw(await response.json().catch(() => null))
   if (response.ok && reply.saved === true) {
     const [login, at, seq] = [str(reply.login), str(reply.at), num(reply.seq)]
@@ -177,7 +177,6 @@ async function once(path: string, body: string, get: Get, unsure: boolean): Prom
   }
   // After an unknown outcome only the service, which says `saved`, can tell that nothing was saved.
   // A login that is not admitted any more is told nothing about the earlier attempt.
-  const shut = response.status === 401 || response.status === 403
   if (reply.unknown === true || (unsure && (reply.saved !== false || shut))) return UNKNOWN
   const reason = str(reply.reason)
   if (response.status === 409 && reply.changed === true && isRaw(reply.question)) return { kind: "changed", question: reply.question }
@@ -187,15 +186,29 @@ async function once(path: string, body: string, get: Get, unsure: boolean): Prom
   return UNKNOWN
 }
 
+/** Resolves after `ms`, or at once when the signal is aborted; no timer stays behind. */
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((done) => {
+    if (signal?.aborted) return done()
+    const end = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", end)
+      done()
+    }
+    const timer = setTimeout(end, ms)
+    signal?.addEventListener("abort", end)
+  })
+
 /** Sends a request and repeats it unchanged, with its `request_id`, while the outcome is not known. */
-async function send(path: string, request: object, { get = fetch, onUnknown, pauseMs = 1000, unsure = false }: Sending): Promise<Outcome> {
+async function send(path: string, request: object, { get = fetch, onUnknown, onShut, signal, pauseMs = 1000, unsure = false }: Sending): Promise<Outcome> {
   const body = JSON.stringify(request)
   for (let attempt = 0; ; attempt++) {
-    const outcome = await once(path, body, get, unsure || attempt > 0)
+    if (signal?.aborted) return UNKNOWN
+    const outcome = await once(path, body, get, unsure || attempt > 0, onShut)
     if (outcome.kind !== "unknown") return outcome
     onUnknown?.()
     if (attempt === REPEATS) return outcome
-    await new Promise((done) => setTimeout(done, pauseMs))
+    await pause(pauseMs, signal)
   }
 }
 
