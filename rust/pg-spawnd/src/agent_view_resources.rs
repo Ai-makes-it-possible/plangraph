@@ -46,9 +46,13 @@ impl Configured {
     /// Read the registry that admission reads; a missing or broken one configures nothing.
     pub(super) fn read(home: &Path) -> Self {
         let config = set("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
+        Self::read_from(home, &config, set("PLANGRAPH_HOST_NAME"))
+    }
+
+    /// `read` with the configuration folder and the host name that the variables would give.
+    pub(super) fn read_from(home: &Path, config: &Path, name: Option<String>) -> Self {
         let registry = read(&config.join("plangraph/hosts.json")).unwrap_or_default();
-        let name =
-            set("PLANGRAPH_HOST_NAME").or_else(|| registry["self"].as_str().map(str::to_owned));
+        let name = name.or_else(|| registry["self"].as_str().map(str::to_owned));
         let row = name
             .as_deref()
             .and_then(|name| policy::host_row(&registry, name))

@@ -236,6 +236,10 @@ impl Drop for Measurement {
 }
 
 #[cfg(test)]
+#[path = "agent_view_places_tests.rs"]
+mod places_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
