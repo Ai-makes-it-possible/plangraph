@@ -43,8 +43,6 @@ struct Fixture {
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = pg_worker_core::git_test_support::command(repo)
-        // Every fixture commit lands before the rows the tests record.
-        .env("GIT_COMMITTER_DATE", "@50 +0000")
         .args(args)
         .output()
         .unwrap();
@@ -76,7 +74,8 @@ impl Fixture {
             (
                 "manual",
                 "[package]\nname = \"manual\"\nautobins = false\n\
-                 [[bin]]\nname = \"declared\"\npath = \"src/declared.rs\"\n",
+                 [[bin]]\nname = \"declared\"\npath = \"src/declared.rs\"\n\
+                 [[bin]]\nname = \"dotted\"\npath = \"./src/main.rs\"\n",
             ),
         ] {
             let directory = repo.join("rust").join(package);
@@ -128,11 +127,11 @@ impl Fixture {
     }
 }
 
-/// Deploy rows of the current release for these pairs.
+/// Deploy rows for these pairs.
 fn prove(request: &mut Value, pairs: &[(&str, &str)]) {
     request["rows"] = pairs
         .iter()
-        .map(|(host, unit)| json!([{"host": host, "unit": unit}, null]))
+        .map(|(host, unit)| json!({"host": host, "unit": unit}))
         .collect();
 }
 
@@ -355,5 +354,28 @@ fn an_entry_point_is_looked_up_under_the_name_its_package_gives_it() {
     // With autobins off, an undeclared file is no program.
     let mut request = fixture.request(&["bin:ignored"]);
     request["changes"] = json!([["A", "rust/manual/src/bin/ignored.rs"]]);
+    assert_eq!(fixture.missing(&request), Vec::<String>::new());
+    // A declared path is the same file with or without its leading `./`.
+    let mut request = fixture.request(&["bin:manual"]);
+    request["changes"] = json!([["A", "rust/manual/src/main.rs"]]);
+    request["named"] = json!([KEEPER]);
+    assert_eq!(fixture.missing(&request), pairs(KEEPER, &["bin:dotted"]));
+}
+
+#[test]
+fn a_parts_declared_host_holds_a_renamed_program_until_it_has_its_row() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request(&["bin:sample"]);
+    request["changes"] = json!([["A", "rust/sample/src/main.rs"]]);
+    request["parts"] = json!({"bin:sample": ["fixture-outside"]});
+    let program = "bin:pg-sample";
+    let mut rows = vec![(KEEPER, program), (BUILD, program), (WSL, program)];
+    prove(&mut request, &rows);
+    assert_eq!(
+        fixture.missing(&request),
+        pairs("fixture-outside", &[program])
+    );
+    rows.push(("fixture-outside", program));
+    prove(&mut request, &rows);
     assert_eq!(fixture.missing(&request), Vec::<String>::new());
 }

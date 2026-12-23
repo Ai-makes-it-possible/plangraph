@@ -11,7 +11,7 @@ import json, sys
 from plangraph.keeper.errors import Refused
 from plangraph.keeper.store_close import CloseMixin
 
-repo, head, merged = sys.argv[1:]
+repo, head, tip = sys.argv[1:]
 landed, named = 'a' * 40, 'b' * 40
 
 class Git:
@@ -27,8 +27,8 @@ class Store(CloseMixin):
         return Git()
     def _merge_project(self, item):
         return 'plangraph'
-    def _landing_floor(self, item):
-        return self.floor
+    def _landing_floor(self, item, shas=()):
+        return 201 if shas else self.floor
     def _frozen_release_coverage(self, item):
         receipt = ('r', self.ancestors, {'plangraph'}, self.health)
         return {'fixture-keeper': receipt, 'fixture-build': receipt}
@@ -59,10 +59,13 @@ program = ['rust/plangraph-cli/src/bin/plangraph.rs']
 out.append(store._deploy_pending(item, program, token))
 store.__dict__['_named_landings'] = {('plangraph:H', head): named}
 out.append(store._deploy_pending(item, program, token))
-# The pinned head landed after the keeper's row and before the build host's.
+# An unrelated commit moved the default tip past both rows.
 store.__dict__.pop('_named_landings')
-store.rows = [dict(row('keeper'), at=200), dict(row('build'), at=400)]
-out.append(store._deploy_pending(item, unit, (merged, frozenset([landed]), {})))
+store.rows = [row('keeper'), row('build')]
+out.append(store._deploy_pending(item, unit, (tip, frozenset([landed]), {})))
+# A head a GO named for this item and pin is one of its landings.
+store.__dict__['_go_heads'] = {('plangraph:H', tip): {named}}
+out.append(store._deploy_pending(dict(item, _close_head=tip), unit, (tip, frozenset([landed]), {})))
 try:
     store._deploy_pending(item, unit, ('0' * 40, frozenset([landed]), {}))
 except Refused as error:
@@ -72,21 +75,21 @@ print(json.dumps(out))
     let repo = fixture.root.path().join("repo");
     let commit = pg_worker_core::git_test_support::command(&repo)
         .env("GIT_COMMITTER_DATE", "@300 +0000")
-        .args(["commit", "-q", "--allow-empty", "-m", "bound by a GO"])
+        .args(["commit", "-q", "--allow-empty", "-m", "unrelated"])
         .output()
         .unwrap();
     assert!(commit.status.success(), "{commit:?}");
-    let merged = pg_worker_core::git_test_support::command(&repo)
+    let tip = pg_worker_core::git_test_support::command(&repo)
         .args(["rev-parse", "HEAD"])
         .output()
         .unwrap();
-    let merged = String::from_utf8(merged.stdout).unwrap();
+    let tip = String::from_utf8(tip.stdout).unwrap();
     let mut command = test_python::command();
     command
         .args(["-c", script])
         .arg(fixture.root.path().join("repo"))
         .arg(&fixture.head)
-        .arg(merged.trim())
+        .arg(tip.trim())
         .env("HOME", fixture.root.path())
         .env("PG_LANDING_HOSTS", fixture.root.path().join("hosts.json"))
         .env_remove("PG_HOST_ROLES")
@@ -113,7 +116,8 @@ print(json.dumps(out))
             [],
             // A named merge the release does not hold leaves the binary unproven.
             pairs("bin:plangraph", ""),
-            [format!("fixture-keeper:{unit}")],
+            [],
+            pairs(unit, ""),
             "evidence_unverified: deploy_policy_failed: CalledProcessError",
         ])
     );

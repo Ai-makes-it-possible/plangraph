@@ -29,9 +29,10 @@ units never count. With no host to require, the answer is `(hosts unnamed)`.
 ## Proof
 
 A pair is proven by a verified `deploy` row of the item's present epoch,
-recorded at or after its latest landing as the live check counts it and not
-before the pinned head was committed (a oneshot service needs its timer's row),
-or by that host's release receipt when it holds the item's landings and:
+recorded at or after its latest landing as the live check counts it (a head that
+a GO named for the item is one of its landings; a oneshot service needs its
+timer's row), or by that host's release receipt when it holds the item's
+landings and:
 
 - for `bin:NAME`, a binary of exactly that name is installed. An added entry
   point takes its name from its package's `Cargo.toml` at the pinned commit: the
@@ -47,11 +48,11 @@ reason, for example `host:unit (unit failed)`.
 
 An item that owes pairs and has all of them proven gets no further refusal from
 the aggregate receipt gate. That gate keeps its job for items without pairs. A
-`deploy-pending` run that times out or fails refuses the item as
-`deploy_policy_failed`, and the close page goes on. A Git read that fails or
-passes 30 seconds, or a pinned head without a commit time, is such a failure;
-in the aggregate gate it refuses as `deploy_manifest_unreadable`. Only a path
-the commit does not have counts as absent.
+`deploy-pending` or `host-sync-proof` run that times out or fails refuses the
+item as `deploy_policy_failed`, and the close page goes on. A Git read that
+fails or passes 30 seconds is such a failure; in the aggregate gate it refuses
+as `deploy_manifest_unreadable`. Only a path the commit does not have counts as
+absent.
 
 `host-sync --check-release` reports `unit_health` in the fleet read
 (`PLANGRAPH_RELEASE_ARTIFACT_RECEIPT=1`). Each manager call has a deadline of

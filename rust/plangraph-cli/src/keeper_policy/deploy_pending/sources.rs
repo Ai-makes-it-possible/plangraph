@@ -93,7 +93,7 @@ pub(super) fn programs(
             .map(str::to_owned)
             .or_else(|| cargo.package.map(|package| package.name));
         let declared = cargo.bin.into_iter().find(|bin| match &bin.path {
-            Some(path) => path == file,
+            Some(path) => Path::new(path.trim_start_matches("./")) == Path::new(file),
             None => bin.name == default,
         });
         let program = match declared {
@@ -127,7 +127,6 @@ pub(super) fn built<'a>(
 #[cfg(test)]
 mod tests {
     use super::super::owes;
-    use crate::deploy_manifest::stamp::commit_time_within;
     use pg_worker_core::git_test_support;
     use std::time::Duration;
 
@@ -153,7 +152,5 @@ mod tests {
             std::io::ErrorKind::TimedOut
         );
         assert!(!ask(&[], Duration::ZERO).unwrap());
-        let limit = Duration::from_secs(30);
-        assert!(commit_time_within(root.path(), &"0".repeat(40), limit).is_err());
     }
 }

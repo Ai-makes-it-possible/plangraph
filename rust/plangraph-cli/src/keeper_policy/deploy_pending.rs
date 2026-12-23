@@ -3,7 +3,7 @@ mod rows;
 mod sources;
 
 use super::HostScope;
-use crate::deploy_manifest::stamp::{commit_time_within, GIT_LIMIT};
+use crate::deploy_manifest::stamp::GIT_LIMIT;
 use crate::deploy_manifest::{on_roles, report, retired_unit, roles, Manifest, UnitEntry};
 use crate::host_sync::release::receipt_health::{Run, UnitHealth};
 use pg_worker_core::hosts::HostRegistry;
@@ -35,8 +35,8 @@ pub(super) struct Request {
     release: BTreeSet<String>,
     /// Hosts each unit's own landed part declares.
     parts: BTreeMap<String, BTreeSet<String>>,
-    /// The verified deploy rows as `[ref, time]`; the current release proof carries no time.
-    rows: Vec<(Value, Option<f64>)>,
+    /// Refs of the deploy rows the live check counts, and of the current release proof.
+    rows: Vec<Value>,
     /// The commits a release must hold to have delivered the item.
     landings: BTreeSet<String>,
     coverage: BTreeMap<String, Option<Receipt>>,
@@ -283,19 +283,18 @@ pub(super) fn owes(
 
 impl Request {
     /// The missing pairs, sorted, each with the reason a reader needs.
-    pub(super) fn missing(self) -> io::Result<Vec<String>> {
+    pub(super) fn missing(mut self) -> io::Result<Vec<String>> {
         let (repo, head) = (self.repo.as_deref(), self.head.as_deref());
         let manifest = sources::manifest(repo, head, GIT_LIMIT)?;
         let programs = sources::programs(&self.changes, repo, head, GIT_LIMIT)?;
         let targets = sources::built(&self.targets, &programs);
-        // A row from before the pinned head proves an earlier landing.
-        let landed = match repo.zip(head) {
-            Some((repo, head)) if self.rows.iter().any(|(_, at)| at.is_some()) => {
-                Some(commit_time_within(repo, head, GIT_LIMIT)?)
+        // A part declares hosts under its folder or file name; proofs carry the installed one.
+        for (target, hosts) in std::mem::take(&mut self.parts) {
+            for name in sources::built([&target], &programs) {
+                self.parts.entry(name).or_default().extend(hosts.clone());
             }
-            _ => None,
-        };
-        let proven = rows::proven(&self.rows, landed);
+        }
+        let proven = rows::proven(&self.rows);
         let mut gate = Gate {
             proven: BTreeSet::new(),
             roster: Roster::load(),

@@ -284,17 +284,3 @@ pub(crate) fn committed_blob_within(
 ) -> io::Result<Option<Vec<u8>>> {
     blob_from(Path::new("git"), repo, head, path, limit)
 }
-
-/// When `head` was committed, in seconds since the epoch.
-pub(crate) fn commit_time_within(
-    repo: &Path,
-    head: &str,
-    limit: std::time::Duration,
-) -> io::Result<i64> {
-    let args = ["log", "-1", "--format=%ct", head, "--"];
-    let text = git_within(Path::new("git"), repo, &args, limit)?;
-    std::str::from_utf8(&text)
-        .ok()
-        .and_then(|text| text.trim().parse().ok())
-        .ok_or_else(|| io::Error::other(format!("git log: no commit time for {head}")))
-}

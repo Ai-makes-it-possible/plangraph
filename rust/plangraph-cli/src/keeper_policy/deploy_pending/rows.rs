@@ -39,19 +39,8 @@ fn released(reference: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The pairs of the rows recorded since `landed`; a oneshot service counts beside its active timer.
-pub(super) fn proven(
-    rows: &[(Value, Option<f64>)],
-    landed: Option<i64>,
-) -> BTreeSet<(String, String)> {
-    let refs: Vec<&Value> = rows
-        .iter()
-        .filter(|(_, at)| {
-            at.zip(landed)
-                .is_none_or(|(at, landed)| at >= landed as f64)
-        })
-        .map(|(reference, _)| reference)
-        .collect();
+/// The pairs `refs` prove; a oneshot service counts beside its active timer.
+pub(super) fn proven(refs: &[Value]) -> BTreeSet<(String, String)> {
     let pair = |reference: &Value| {
         Some((
             reference["host"].as_str()?.to_owned(),
@@ -61,12 +50,9 @@ pub(super) fn proven(
     let active: BTreeSet<_> = refs
         .iter()
         .filter(|reference| reference["is_active"] == "active")
-        .filter_map(|reference| pair(reference))
+        .filter_map(&pair)
         .collect();
-    let mut proven: BTreeSet<_> = refs
-        .iter()
-        .flat_map(|reference| released(reference))
-        .collect();
+    let mut proven: BTreeSet<_> = refs.iter().flat_map(released).collect();
     for reference in refs {
         let Some((host, unit)) = pair(reference).filter(|_| reference["source"] != "host-sync")
         else {

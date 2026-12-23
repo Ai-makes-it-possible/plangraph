@@ -27,6 +27,7 @@ static PROOFS: MethodDef = method(c"native_delivery_proofs", delivery_proofs);
 impl Python {
     /// Bind the same evidence filter to the writer and its committed read views.
     pub(in super::super) fn bind_delivery_gate(&self) -> Result<()> {
+        self.bind_release_proof()?;
         let class = self
             .module("plangraph.keeper.store_waiver")?
             .attr("WaiverMixin")?;

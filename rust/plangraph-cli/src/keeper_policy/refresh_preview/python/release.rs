@@ -14,6 +14,7 @@ static RECORD: MethodDef = MethodDef {
     doc: ptr::null(),
 };
 static SNAPSHOT: MethodDef = method(c"native_release_snapshot", snapshot);
+static PROOF: MethodDef = method(c"native_release_proof", proof);
 
 impl Python {
     /// Collect fleet receipts through the native builder for both scheduled entry points.
@@ -23,6 +24,19 @@ impl Python {
             "_read_release_coverage",
             &self.scoped_callable(&SNAPSHOT, &none)?,
         )
+    }
+
+    /// Make a failed receipt proof refuse its own item, so the close page goes on.
+    pub(super) fn bind_release_proof(&self) -> Result<()> {
+        let waiver = self.module("plangraph.keeper.store_waiver")?;
+        let original = waiver.attr("host_sync_deploy_ref")?;
+        // A second bind finds the native callable, which is no Python function.
+        let inspect = self.module("inspect")?;
+        if inspect.method("isfunction", &[&original])?.truth()? {
+            let bound = self.scoped_callable(&PROOF, &original)?;
+            waiver.set("host_sync_deploy_ref", &bound)?;
+        }
+        Ok(())
     }
 
     pub(in super::super) fn release_gate<'py>(
@@ -46,6 +60,30 @@ impl Python {
 unsafe extern "C" fn snapshot(refresh: Raw, args: Raw) -> Raw {
     invoke(refresh, args, |py, _, args| {
         super::super::release::snapshot(py, &args.tuple_at(0)?).map(Some)
+    })
+}
+
+/// The receipt proof with a failed policy run turned into the item's refusal.
+unsafe extern "C" fn proof(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        // Looked up first: no module lookup runs while an error is pending.
+        let builtins = py.module("builtins")?;
+        let failures = [
+            py.module("subprocess")?.attr("SubprocessError")?,
+            builtins.attr("OSError")?,
+            builtins.attr("ValueError")?,
+        ];
+        if let Some(reference) = original.forward_keywords(&args, ptr::null_mut())? {
+            return Ok(Some(reference));
+        }
+        if !failures
+            .iter()
+            .any(|kind| unsafe { (py.0.error_matches)(kind.value) } != 0)
+        {
+            return Ok(None);
+        }
+        let reason = format!("deploy_policy_failed: {}", py.exception_summary()?);
+        super::delivery::refused(py, "evidence_unverified", &reason)
     })
 }
 
