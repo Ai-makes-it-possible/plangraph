@@ -13,41 +13,32 @@ const READ_CAP: u64 = 32 * 1024 * 1024;
 /// Records are kept by their writers, so a streak of rare runs is proven from a week of them.
 const RECORD_LOOKBACK: i64 = 7 * DAY;
 
-/// The failure that a structured line reports, whatever its exit status was.
-pub(in crate::oversight::checks) fn reported(row: &Value) -> Option<String> {
+/// The fixed words for a failure that a structured line reports, whatever its exit status was.
+/// Its error and reason texts may quote a child and are never returned.
+pub(in crate::oversight::checks) fn reported(row: &Value) -> Option<&'static str> {
     if row["dry_run"] == true {
         return None;
     }
-    let why = || row["reason"].as_str().unwrap_or("unspecified failure");
-    if let Some(error) = row["error"].as_str().filter(|error| !error.is_empty()) {
-        return Some(error.to_owned());
-    }
-    if row["error"] == true {
-        return Some(why().to_owned());
+    if row["error"] == true || row["error"].as_str().is_some_and(|error| !error.is_empty()) {
+        return Some("reported an error");
     }
     if row["decision"] == "refused" {
-        return blocker(row);
+        return blocked(row).then_some("reported a refusal");
     }
     if matches!(row["status"].as_str(), Some("refused" | "failed")) {
-        return Some(why().to_owned());
+        return Some("reported a failure");
     }
-    (row["alarm"] == true && row["freed_bytes"] == 0).then(|| "alarm without effect".into())
+    (row["alarm"] == true && row["freed_bytes"] == 0).then_some("alarm without effect")
 }
 
-/// The reason of a refusal that is more than the feeder's own limits doing their work.
-fn blocker(row: &Value) -> Option<String> {
+/// Whether a refusal is more than the feeder's own limits doing their work.
+fn blocked(row: &Value) -> bool {
     let listed = row["refusals"].as_array().into_iter().flatten();
     let first = row["reason"].as_str().filter(|reason| !reason.is_empty());
     let mut all: BTreeSet<&str> = listed.filter_map(Value::as_str).collect();
     all.extend(first);
-    if all.is_empty() {
-        return Some("unspecified failure".into());
-    }
     let routine = feeder_check::routine_codes(row, &all).unwrap_or_default();
-    let other = first
-        .filter(|reason| !routine.contains(reason))
-        .or_else(|| all.difference(&routine).next().copied());
-    other.map(str::to_owned)
+    all.is_empty() || all.difference(&routine).next().is_some()
 }
 
 /// This host's run records; a host that never ran the spawner has none, which is not a gap.
@@ -104,18 +95,27 @@ fn unread_since(root: &Path, cutoff: i64) -> bool {
         };
         let written = meta.modified().ok();
         let written = written.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+        // Only a file is read: opening a pipe would hang the check.
         written.is_none_or(|at| at.as_secs() as i64 > cutoff)
-            && std::fs::read(&path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .is_none_or(|row| !row.is_object())
+            && (!meta.is_file()
+                || std::fs::read(&path)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .is_none_or(|row| !row.is_object()))
     })
 }
 
-/// How one leg attempt or one whole run ended: a failure with its reason, a success, or neither.
-fn outcome<'a>(row: &'a Value, reason: Option<&'a str>) -> Option<Option<&'a str>> {
+/// How one leg attempt or one whole run ended: a failure with its result word and exit code,
+/// a success, or neither. The recorded reason may quote the child and is never read.
+fn outcome(row: &Value) -> Option<Option<String>> {
     match friction::failed_run(row) {
-        Some(true) => Some(Some(reason.unwrap_or("unspecified failure"))),
+        Some(true) => {
+            // A failed run has one of the fixed status words.
+            let status = row["status"].as_str().unwrap_or_default();
+            let code = row["exit_code"].as_i64().filter(|code| *code != 0);
+            let code = code.map_or_else(String::new, |code| format!(", exit code {code}"));
+            Some(Some(format!("result {status}{code}")))
+        }
         _ if row["status"] == "completed" => Some(None),
         _ => None,
     }
@@ -134,7 +134,7 @@ pub(super) fn spawner(ctx: &Context<'_>) -> (Vec<Run>, Option<String>, bool) {
     let mut undated = 0;
     for row in rows.iter().filter(|row| row["dry_run"] != true) {
         let attempts = row["attempts"].as_array().filter(|rows| !rows.is_empty());
-        let cause = outcome(row, friction::recorded_reason(row));
+        let cause = outcome(row);
         if cause.is_none() && attempts.is_none() {
             continue;
         }
@@ -156,32 +156,38 @@ pub(super) fn spawner(ctx: &Context<'_>) -> (Vec<Run>, Option<String>, bool) {
         if let Some(attempts) = attempts {
             let last = attempts.iter().rposition(|row| row["status"] != "skipped");
             for (index, attempt) in attempts.iter().enumerate() {
-                let reason = attempt["skip_reason"].as_str();
-                let reason = reason.or_else(|| friction::recorded_reason(row));
                 // A review without a verdict is stored as completed before the run is judged.
                 let unjudged = row["role"] == "review"
                     && attempt["status"] == "completed"
                     && (Some(index) != last || row["status"] != "completed");
                 let result = match unjudged {
-                    // A late cancel overwrites a run that had its verdict: it says nothing.
-                    true if Some(index) == last && row["status"] == "cancelled" => None,
-                    true => Some(Some("no_verdict: review did not return a verdict")),
-                    false => outcome(attempt, reason),
+                    // A late cancel overwrites a run that had its verdict: it says nothing,
+                    // unless the record says that the review gave none.
+                    true if Some(index) == last
+                        && row["status"] == "cancelled"
+                        && row["review_status"] != "no_verdict" =>
+                    {
+                        None
+                    }
+                    true => Some(Some(
+                        "no_verdict: review did not return a verdict".to_owned(),
+                    )),
+                    false => outcome(attempt),
                 };
                 if let (Some(leg), Some(cause)) = (attempt["leg"]["id"].as_str(), result) {
-                    route(leg, cause);
+                    route(leg, cause.as_deref());
                 }
             }
         } else if let (Some(leg), Some(cause)) = (
             row["chosen_leg"]["id"]
                 .as_str()
                 .or_else(|| row["plan"]["first_leg"]["id"].as_str()),
-            cause,
+            cause.as_ref(),
         ) {
-            route(leg, cause);
+            route(leg, cause.as_deref());
         }
         if let (Some(role), Some(cause)) = (role, cause) {
-            runs.push(Run::new(role, at, cause));
+            runs.push(Run::new(role, at, cause.as_deref()));
         }
     }
     if undated > 0 {
@@ -245,7 +251,7 @@ pub(super) fn feeder(ctx: &Context<'_>) -> (Vec<Run>, Option<String>) {
                 unreadable = 0;
             }
             if row["dry_run"] != true && at > ctx.now - RECORD_LOOKBACK {
-                runs.push(Run::new(super::FEEDER, at, reported(&row).as_deref()));
+                runs.push(Run::new(super::FEEDER, at, reported(&row)));
             }
         }
     }

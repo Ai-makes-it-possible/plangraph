@@ -186,6 +186,43 @@ fn a_program_that_only_the_older_receipt_lists_is_still_checked() {
     assert_eq!(seen.signals[0].evidence["released_head"], "older-build");
 }
 
+/// The warning names the build of the stale program, not the current head of the newer receipt.
+#[test]
+fn a_stale_program_of_the_older_receipt_is_warned_with_its_build_head() {
+    let home = installed();
+    let state = home.path().join(".local/state/plangraph");
+    let current = state.join("release-built-tree.json");
+    let stale: Value = serde_json::from_str(&std::fs::read_to_string(&current).unwrap()).unwrap();
+
+    let repo = home.path().join("code/plangraph");
+    publish(&repo, "two");
+    let two = ReleaseStamp::from_revision(&repo, "HEAD").unwrap();
+    let mut newer = stale.clone();
+    newer["build_head"] = json!(two.head);
+    newer["rust_tree"] = json!(two.rust_tree);
+    newer["binaries"]["pg-spawnd"]["release_stamp"] = json!(two.digest);
+    std::fs::write(&current, newer.to_string()).unwrap();
+
+    let mut older = stale.clone();
+    older["binaries"] = json!({"pg-keeper-backup": stale["binaries"]["pg-spawnd"]});
+    older["build_head"] = json!("older-build");
+    let keeper = crate::host_sync::release::stamp_path(&state, true).with_extension("json");
+    std::fs::write(&keeper, older.to_string()).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let file = std::fs::File::options().write(true).open(&keeper).unwrap();
+    file.set_modified(old).unwrap();
+    std::fs::write(
+        home.path().join(".local/bin/pg-keeper-backup"),
+        "program one",
+    )
+    .unwrap();
+
+    let seen = observe(home.path()).unwrap();
+    assert_eq!(seen.signals.len(), 1, "{:?}", seen.signals);
+    assert_eq!(seen.signals[0].subject, "older-than-main");
+    assert_eq!(seen.signals[0].evidence["installed_head"], "older-build");
+}
+
 #[test]
 fn an_unreadable_older_receipt_does_not_hide_a_replaced_program() {
     let home = installed();

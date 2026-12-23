@@ -53,18 +53,17 @@ that baseline produce `units.failed` findings.
 
 `units.service-failed` runs on every host every five minutes. It takes its
 units from `deploy/manifest.toml` and, for each one systemd holds as failed,
-sends `attended-impl` one urgent line with the unit's last error line: when the
+sends `attended-impl` one urgent line with systemd's result word and exit status
+for it, never a line that the unit printed: when the
 failure starts and once a day while it lasts, until the finding is
 acknowledged. A manifest entry's `owner` names the role that answers for it;
 every owner must be a recipient of this check.
 
-The check also covers failed sockets. The last error line is read from the
-failed invocation's journal; a unit without an invocation is reported as
-`no invocation recorded`. When systemd or the journal does not answer in time,
-the line says `cause not read` and the error follows once it can be read. The
-inventories of the two managers run beside each other, as do the journal reads,
-each unit with its own limit of 8 seconds. An error that has gone out keeps its
-daily rhythm when a later journal read fails. The time of the last line is part
+The check also covers failed sockets. When systemd does not answer in time, the
+line says `cause not read` and the result follows once it can be read. The
+inventories of the two managers run beside each other, as do the unit reads,
+each unit with its own limit of 8 seconds. A result that has gone out keeps its
+daily rhythm when a later read fails. The time of the last line is part
 of the finding's record: a unit that fails again after its finding closed starts
 fresh.
 
@@ -116,7 +115,9 @@ of the last 24 hours failed, there were at least four, and the failures began a
 day or more ago. A run that exits 0 counts as failed when a line of it reports an
 error or a refusal (`ALERT`, `ERROR`, `error:`, `BLOCKED`, `REFUSED`, or a JSON
 line with `error`, a refusing `decision` or `status`, or `alarm` with no freed
-byte). Dry runs and the feeder's routine refusals do not count as failures. A
+byte). A cause is made of systemd's or the run record's result word and exit
+number, or of fixed words such as `reported an error`: no finding or incident
+repeats a line that a service or a run printed, or a recorded reason. Dry runs and the feeder's routine refusals do not count as failures. A
 service whose timer is off, or that is inactive and not enabled, opens nothing.
 Each group is one finding for `attended-impl`. When an open item declares
 `Friction-Signature:` for the cause, or for `failed systemd unit NAME`, that item

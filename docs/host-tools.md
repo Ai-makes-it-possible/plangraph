@@ -540,8 +540,8 @@ both updated binaries on the service PATH. The liveness command delivers
 through the host-link watchdog outbox and retries pending events. Events
 with a permanent payload refusal move to `watchdog/rejected`. Use one
 coordinator timer for the fleet to avoid redundant SSH monitors. A failed pass
-names each undelivered alert with the exit code and last error line of
-`plangraph host-link-deliver`.
+names each undelivered alert with the exit code of
+`plangraph host-link-deliver`; its output is not repeated.
 
 ### Oversight handoff
 

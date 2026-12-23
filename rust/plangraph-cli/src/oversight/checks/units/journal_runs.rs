@@ -1,8 +1,10 @@
 //! The finished runs of the manifest services, from the journal and each run's result.
-use super::{monitored, properties, scope_label, systemctl, Context, Properties, Scope, Unit};
+use super::{
+    monitored, properties, result_cause, scope_label, systemctl, Context, Properties, Scope, Unit,
+};
 use crate::oversight::checks::always_failing::{records, Run, LOOKBACK};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// systemd's message ids of a unit that failed, and of one that started or ended well.
 const FAILED: [&str; 2] = [
@@ -14,10 +16,19 @@ const STARTED: &str = "39f53479d3a045ac8e11786248231fbf";
 /// A service that is still up this long after its start has started well; a younger one may
 /// be the next turn of a crash loop.
 const SETTLED: i64 = 600;
-/// Rows of one run that are kept: a whole key block and the lines around it.
-const TAIL: usize = 64;
 const FIELDS: &str = "--output-fields=MESSAGE,MESSAGE_ID,JOB_RESULT,USER_UNIT,UNIT,_SYSTEMD_UNIT,\
-_SYSTEMD_USER_UNIT,USER_INVOCATION_ID,INVOCATION_ID,_SYSTEMD_INVOCATION_ID,SYSLOG_IDENTIFIER";
+_SYSTEMD_USER_UNIT,USER_INVOCATION_ID,INVOCATION_ID,_SYSTEMD_INVOCATION_ID,SYSLOG_IDENTIFIER,\
+UNIT_RESULT,EXIT_STATUS";
+/// What a run that exits 0 is counted as when a line of it starts so.
+const REPORTS: [(&str, &str); 5] = [
+    ("ALERT ", ALERT),
+    ("ERROR ", "reported an error"),
+    ("error:", "reported an error"),
+    ("BLOCKED ", REFUSAL),
+    ("REFUSED ", REFUSAL),
+];
+const ALERT: &str = "reported an alert";
+const REFUSAL: &str = "reported a refusal";
 
 #[derive(Default)]
 pub(in crate::oversight::checks) struct Read {
@@ -34,9 +45,10 @@ struct Invocation {
     at: i64,
     ok: bool,
     started: Option<i64>,
-    failed: Option<String>,
-    reported: Option<String>,
-    said: VecDeque<String>,
+    failed: bool,
+    result: Option<String>,
+    status: Option<String>,
+    reported: Option<&'static str>,
 }
 
 fn manager(scope: Scope) -> &'static str {
@@ -67,8 +79,8 @@ fn journal_args(scope: Scope, services: &[&str]) -> Vec<String> {
     args
 }
 
-/// The line a program prints when it reports its own failure.
-fn own_report(line: &str) -> Option<String> {
+/// The fixed words for a failure that a line of the program reports; the line itself is dropped.
+fn own_report(line: &str) -> Option<&'static str> {
     if line.starts_with('{') {
         return serde_json::from_str::<Value>(line)
             .ok()
@@ -80,10 +92,10 @@ fn own_report(line: &str) -> Option<String> {
                 records::reported(&row)
             });
     }
-    ["ALERT ", "ERROR ", "error:", "BLOCKED ", "REFUSED "]
+    REPORTS
         .iter()
-        .any(|prefix| line.starts_with(prefix))
-        .then(|| line.to_owned())
+        .find(|(prefix, _)| line.starts_with(prefix))
+        .map(|(_, words)| *words)
 }
 
 /// The receipt of a cleanup that freed something and met no error answers its alert.
@@ -109,39 +121,22 @@ fn observe(runs: &mut BTreeMap<(String, String), Invocation>, row: &Value) -> Op
     let message = row["MESSAGE"].as_str().unwrap_or_default();
     if row["SYSLOG_IDENTIFIER"] == "systemd" {
         let id = row["MESSAGE_ID"].as_str().unwrap_or_default();
-        if FAILED.contains(&id) || row["JOB_RESULT"] == "failed" {
-            // The first failure message names the result of the process.
-            run.failed.get_or_insert_with(|| message.to_owned());
-        }
+        run.failed |= FAILED.contains(&id) || row["JOB_RESULT"] == "failed";
+        let word = |field: &str| row[field].as_str().map(str::to_owned);
+        run.result = word("UNIT_RESULT").or(run.result.take());
+        run.status = word("EXIT_STATUS").or(run.status.take());
         run.ok |= id == SUCCEEDED;
         if id == STARTED && row["JOB_RESULT"] != "failed" {
             run.started = Some(at);
         }
     } else if !message.is_empty() {
-        if run.said.len() == TAIL {
-            run.said.pop_front();
-        }
-        run.said.push_back(message.to_owned());
         if let Some(report) = own_report(message) {
             run.reported = Some(report);
-        } else if cleaned(message)
-            && run
-                .reported
-                .as_deref()
-                .is_some_and(|report| report.starts_with("ALERT "))
-        {
+        } else if cleaned(message) && run.reported == Some(ALERT) {
             run.reported = None;
         }
     }
     Some(())
-}
-
-/// The last line of what a run said. The rows are redacted as one text, so that a key over
-/// several of them leaves no line behind.
-fn last_words(said: VecDeque<String>) -> Option<String> {
-    let text = pg_worker_core::redact::redact(&Vec::from(said).join("\n"));
-    let mut lines = text.lines().rev().map(str::trim_end);
-    lines.find(|line| !line.is_empty()).map(str::to_owned)
 }
 
 /// Read one manager's services: their state now and their runs of the last 30 hours.
@@ -239,16 +234,13 @@ fn scope_runs(ctx: &Context<'_>, scope: Scope, units: &[Unit], read: &mut Read) 
             || run.started.is_some_and(|at| {
                 oneshot.contains(&unit) || (serving.contains(&unit) && ctx.now - at >= SETTLED)
             });
-        if !services.contains(&unit.as_str()) || !(ok || run.failed.is_some()) {
+        if !services.contains(&unit.as_str()) || !(ok || run.failed) {
             continue;
         }
-        let cause = match run.failed {
-            Some(failed) => Some(
-                run.reported
-                    .or_else(|| last_words(run.said))
-                    .unwrap_or(failed),
-            ),
-            None => run.reported,
+        let cause = if run.failed {
+            Some(result_cause(run.result.as_deref(), run.status.as_deref()))
+        } else {
+            run.reported.map(str::to_owned)
         };
         read.runs.push(Run::new(unit, run.at, cause.as_deref()));
     }

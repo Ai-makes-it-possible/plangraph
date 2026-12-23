@@ -1,14 +1,17 @@
 //! One alarm line per failed manifest unit, sent when it starts and daily while it lasts.
-use super::{failed_in_scope, monitored, scope_label, Context, Observation, Scope, Severity};
+use super::{
+    failed_in_scope, monitored, properties, result_cause, scope_label, Context, Observation, Scope,
+    Severity,
+};
 use crate::oversight::finding::{Remind, Signal};
 use crate::oversight::probe::Probe;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(in crate::oversight::checks) const ID: &str = "units.service-failed";
-/// The two commands that read one unit's cause end within this.
-const JOURNAL_LIMIT: Duration = Duration::from_secs(8);
+/// The command that reads one unit's result ends within this.
+const SHOW_LIMIT: Duration = Duration::from_secs(8);
 
 /// A failed unit: its subject, manager name, unit name and manager.
 type Failing<'a> = (String, &'static str, &'a str, Scope);
@@ -55,8 +58,8 @@ pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observ
     let mut signals = Vec::new();
     for (key, label, name, _) in &failing {
         let cause = causes.get(key);
-        let line = cause.map_or("cause not read", String::as_str);
-        let mut signal = Signal::new(key, Severity::Urgent, &format!("{name} failed: {line}"));
+        let said = cause.map_or("cause not read", String::as_str);
+        let mut signal = Signal::new(key, Severity::Urgent, &format!("{name} failed: {said}"));
         signal.remind = Some(cause.map_or(Remind::Partial, |_| Remind::Full));
         signal.evidence = json!({"unit": name, "scope": label});
         signals.push(signal);
@@ -75,7 +78,7 @@ fn causes(probe: &dyn Probe, failing: &[Failing<'_>]) -> BTreeMap<String, String
         let reads: Vec<_> = failing
             .iter()
             .map(|(key, _, name, scope)| {
-                threads.spawn(move || Some((key.clone(), last_error(probe, *scope, name)?)))
+                threads.spawn(move || Some((key.clone(), last_result(probe, *scope, name)?)))
             })
             .collect();
         reads
@@ -85,69 +88,25 @@ fn causes(probe: &dyn Probe, failing: &[Failing<'_>]) -> BTreeMap<String, String
     })
 }
 
-/// The last line of the failed invocation, the program's own before systemd's; `None` when
-/// systemd or the journal did not answer. Other invocations say nothing about this failure.
-fn last_error(probe: &dyn Probe, scope: Scope, unit: &str) -> Option<String> {
+/// systemd's result and exit status of the failed unit; `None` when systemd did not answer.
+fn last_result(probe: &dyn Probe, scope: Scope, unit: &str) -> Option<String> {
     let manager = match scope {
         Scope::User => "--user",
         Scope::System => "--system",
     };
-    let began = Instant::now();
-    let answer = |program, args: &[&str]| {
-        let left = JOURNAL_LIMIT.checked_sub(began.elapsed())?;
-        let output = probe.run_within(program, args, left).ok()?;
-        (output.code == Some(0)).then_some(output.stdout)
-    };
-    let show = [manager, "show", unit, "--property=InvocationID", "--value"];
-    let id = answer("systemctl", &show)?.trim().to_owned();
-    // Zeros stand for a unit that never ran.
-    let ran = id.len() == 32
-        && id.bytes().all(|b| b.is_ascii_hexdigit())
-        && id.bytes().any(|b| b != b'0');
-    if !ran {
-        return Some("no invocation recorded".into());
-    }
-    let [own, system, user] = [
-        "_SYSTEMD_INVOCATION_ID",
-        "INVOCATION_ID",
-        "USER_INVOCATION_ID",
-    ]
-    .map(|field| format!("{field}={id}"));
     let args = [
         manager,
-        &own,
-        "+",
-        &system,
-        "+",
-        &user,
-        "-n",
-        "30",
-        "--output=json",
-        "--output-fields=MESSAGE,SYSLOG_IDENTIFIER",
-        "--no-pager",
+        "show",
+        unit,
+        "--property=Result",
+        "--property=ExecMainStatus",
     ];
-    let rows: Vec<(bool, String)> = answer("journalctl", &args)?
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter_map(|row| {
-            let message = row["MESSAGE"].as_str()?.to_owned();
-            Some((row["SYSLOG_IDENTIFIER"] != "systemd", message))
-        })
-        .collect();
-    let program = rows.iter().any(|(own, _)| *own);
-    let said: Vec<_> = rows
-        .iter()
-        .filter(|(own, _)| *own == program)
-        .map(|(_, message)| message.as_str())
-        .collect();
-    // Redacted as one text, so that a key over several rows leaves no line behind.
-    let text = pg_worker_core::redact::redact(&said.join("\n"));
-    let line = text
-        .lines()
-        .rev()
-        .map(str::trim_end)
-        .find(|line| !line.is_empty());
-    Some(line.map_or_else(|| "no journal line".into(), str::to_owned))
+    let output = probe.run_within("systemctl", &args, SHOW_LIMIT).ok()?;
+    let state = properties(&output.stdout)
+        .ok()
+        .filter(|_| output.code == Some(0))?;
+    let field = |name| state.get(name).map(String::as_str);
+    Some(result_cause(field("Result"), field("ExecMainStatus")))
 }
 
 #[cfg(test)]

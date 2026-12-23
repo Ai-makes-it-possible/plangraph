@@ -104,7 +104,7 @@ fn observe(
 
 fn owner() -> Value {
     json!({"key":"plangraph:FIX-REVIEWS", "state":"open",
-        "description":"Friction-Signature: no_review_leg"})
+        "description":"Friction-Signature: failed systemd unit spawner:review"})
 }
 
 #[test]
@@ -119,12 +119,12 @@ fn a_day_of_refusals_opens_one_incident_and_a_success_ends_it() {
     let signal = &first.signals[0];
     assert_eq!(signal.evidence["unit"], "spawner:review");
     assert_eq!(signal.evidence["host"], "build");
-    assert_eq!(signal.evidence["cause"], "no_review_leg");
+    assert_eq!(signal.evidence["cause"], "result refused");
     assert_eq!(signal.window_count, Some(24));
     assert_eq!(keeper.posted.len(), 1);
     let (key, text) = &keeper.posted[0];
     assert_eq!(key, "plangraph:FIX-REVIEWS");
-    for part in ["spawner:review", "build", "no_review_leg", "24"] {
+    for part in ["spawner:review", "build", "result refused", "24"] {
         assert!(text.contains(part), "{part}: {text}");
     }
 
@@ -338,7 +338,7 @@ fn a_leg_that_only_ever_fails_over_is_named() {
         .iter()
         .map(|signal| (&signal.evidence["unit"], &signal.evidence["cause"]))
         .collect();
-    assert_eq!(units, [(&json!("route:leg-a"), &json!("no_credit"))]);
+    assert_eq!(units, [(&json!("route:leg-a"), &json!("result failed"))]);
 }
 
 /// Live feeder events: its own limits are its work, another refusal is a lasting failure.
@@ -375,7 +375,7 @@ fn a_clean_exit_that_reports_a_refusal_or_no_effect_is_a_failure() {
     let cause = |row: Value| records::reported(&row);
     assert_eq!(
         cause(json!({"alarm":true,"freed_bytes":0,"error":null})),
-        Some("alarm without effect".into())
+        Some("alarm without effect")
     );
     assert_eq!(
         cause(json!({"alarm":true,"freed_bytes":7,"error":null})),
@@ -383,11 +383,11 @@ fn a_clean_exit_that_reports_a_refusal_or_no_effect_is_a_failure() {
     );
     assert_eq!(
         cause(json!({"error":"publish refused"})),
-        Some("publish refused".into())
+        Some("reported an error")
     );
     assert_eq!(
         cause(json!({"decision":"refused","reason":"no_item"})),
-        Some("no_item".into())
+        Some("reported a refusal")
     );
     let routine =
         json!({"decision":"refused","reason":"ram","refusals":["ram"],"routine_reasons":["ram"]});
@@ -431,6 +431,70 @@ fn a_review_without_a_verdict_is_a_failure_of_its_leg() {
     assert_eq!(tried(&["leg-a"], "completed"), Vec::<String>::new());
     assert_eq!(tried(&["leg-a"], "failed"), ["route:leg-a"]);
     assert_eq!(tried(&["leg-a"], "cancelled"), Vec::<String>::new());
+}
+
+/// A cancel that lands after a review gave no verdict does not clear the failure of its leg.
+#[test]
+fn a_late_cancel_keeps_a_recorded_missing_verdict() {
+    let home = host(&[]);
+    let root = home.path().join(".local/state/plangraph/runs");
+    for hour in 0..=30 {
+        let dir = root.join(format!("run-{hour}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let row = json!({"run_id": format!("{hour}"), "role":"review", "status":"cancelled",
+            "review_status":"no_verdict", "ended": NOW - hour * HOUR,
+            "attempts": [{"leg":{"id":"leg-a"}, "status":"completed"}]});
+        std::fs::write(dir.join("record.json"), row.to_string()).unwrap();
+    }
+    let seen = pass(home.path(), &mut Keeper::default(), Value::Null, NOW);
+    let found: Vec<_> = seen
+        .signals
+        .iter()
+        .map(|signal| (&signal.evidence["unit"], &signal.evidence["cause"]))
+        .collect();
+    assert_eq!(found, [(&json!("route:leg-a"), &json!("no_verdict"))]);
+}
+
+/// The recorded reason of a run may be a line of its child: no finding or incident repeats it.
+#[test]
+fn a_recorded_reason_reaches_no_finding_and_no_incident() {
+    let home = host(&refused(NOW));
+    let mut keeper = Keeper {
+        items: vec![owner()],
+        ..Keeper::default()
+    };
+    let seen = pass(home.path(), &mut keeper, Value::Null, NOW);
+    let published = format!("{:?} {} {:?}", seen.signals, seen.data, keeper.posted);
+    assert_eq!(keeper.posted.len(), 1);
+    assert!(!published.contains("all legs refused"), "{published}");
+    assert!(!published.contains("no_review_leg"), "{published}");
+}
+
+/// A pipe in place of a record is named as unreadable and never opened.
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_a_record_does_not_hang_the_check() {
+    let home = host(&refused(NOW));
+    let dir = home.path().join(".local/state/plangraph/runs/pipe");
+    std::fs::create_dir_all(&dir).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.join("record.json"))
+        .status();
+    assert!(made.unwrap().success());
+    let path = home.path().to_owned();
+    let (done, seen) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let seen = observe(
+            &path,
+            &mut Keeper::default(),
+            Value::Null,
+            NOW,
+            FakeProbe::default(),
+        );
+        let _ = done.send(seen.blind);
+    });
+    let blind = seen.recv_timeout(std::time::Duration::from_secs(20));
+    assert!(blind.expect("the check hangs on the pipe").is_some());
 }
 
 /// A cause whose runs all left the window is not counted as if they were still there.

@@ -91,8 +91,9 @@ fn main_stamp(repo: &Path) -> Result<ReleaseStamp, String> {
     let head = head
         .filter(|_| output.status.success())
         .ok_or("main of the remote unreadable")?;
+    // The error quotes git's own output, which is not passed on.
     ReleaseStamp::from_revision(repo, head)
-        .map_err(|error| format!("main of the remote is not in the checkout: {error}"))
+        .map_err(|_| "main of the remote is not in the checkout".into())
 }
 
 fn warning(subject: &str, summary: &str, evidence: Value) -> Signal {

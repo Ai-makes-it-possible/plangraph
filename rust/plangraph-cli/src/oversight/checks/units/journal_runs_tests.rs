@@ -12,7 +12,7 @@ const SERVICE: &str = "pg-disk-hygiene.service";
 const TIMER: &str = "pg-disk-hygiene.timer";
 const QUERY: &str = "journalctl --user --since -30h --output=json --output-fields=MESSAGE,\
 MESSAGE_ID,JOB_RESULT,USER_UNIT,UNIT,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,USER_INVOCATION_ID,\
-INVOCATION_ID,_SYSTEMD_INVOCATION_ID,SYSLOG_IDENTIFIER --no-pager -q --all -u \
+INVOCATION_ID,_SYSTEMD_INVOCATION_ID,SYSLOG_IDENTIFIER,UNIT_RESULT,EXIT_STATUS --no-pager -q --all -u \
 pg-disk-hygiene.service";
 
 /// A pass of the always-failing check on a host that has nothing but what `probe` serves.
@@ -174,7 +174,7 @@ fn journal_rows_become_runs_with_their_reported_outcome() {
         [
             None,
             Some("alarm without effect".into()),
-            Some("cannot open the store".into())
+            Some("result not recorded".into())
         ]
     );
 }
@@ -220,21 +220,32 @@ fn a_report_is_read_from_what_the_run_says_at_its_end() {
     let read = observed("ActiveState=inactive\nType=oneshot", journal);
     let causes = causes(read);
     assert_eq!(causes[0], None, "{causes:?}");
-    assert!(causes[1]
-        .as_deref()
-        .unwrap()
-        .starts_with("keeper_principal"));
+    assert_eq!(causes[1].as_deref(), Some("reported a refusal"));
 }
 
-/// The last words of a failed run are read from all its rows: no line of a key is its cause.
+/// The cause of a failed run is what systemd recorded: no word that the run printed.
 #[test]
-fn a_key_that_a_failed_run_printed_is_no_part_of_its_cause() {
-    let begin = ["-----", "BEGIN TEST PRIVATE", " KEY-----"].concat();
-    let mut journal: Vec<_> = ["cannot sign", &begin, "invented", "tail"]
-        .iter()
-        .map(|message| said("a", message))
-        .collect();
-    journal.push(systemd("a", EXITED, "Failed with result 'exit-code'."));
+fn a_failed_run_is_named_by_its_result_and_exit_status() {
+    let failed = |id: &str, fields: Value| {
+        let mut row = json!({"MESSAGE":"Failed.", "SYSLOG_IDENTIFIER":"systemd"});
+        for (key, value) in fields.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        line(id, row)
+    };
+    let journal = vec![
+        said("a", "ERROR invented words of the child"),
+        failed("a", json!({"EXIT_STATUS":"3"})),
+        failed("a", json!({"UNIT_RESULT":"exit-code", "MESSAGE_ID":EXITED})),
+        said("b", "invented words of the child"),
+        failed("b", json!({"UNIT_RESULT":"invented", "MESSAGE_ID":EXITED})),
+    ];
     let causes = causes(observed("ActiveState=inactive\nType=oneshot", journal));
-    assert_eq!(causes, [Some("unspecified failure".into())]);
+    assert_eq!(
+        causes,
+        [
+            Some("result exit-code, exit status 3".into()),
+            Some("result not recorded".into())
+        ]
+    );
 }

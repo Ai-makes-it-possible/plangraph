@@ -60,17 +60,16 @@ fn sent(store: &Store, probe: FakeProbe, now: i64) -> Vec<String> {
     given(store, probe, now, Ok(()))
 }
 
-const READ: &str = "pg-merge-close.service failed: merge-close: keeper request timed out";
+const READ: &str = "pg-merge-close.service failed: result exit-code, exit status 1";
 const UNREAD: &str = "pg-merge-close.service failed: cause not read";
 const NONE: [&str; 0] = [];
-const SHOW: &str = "systemctl --user show pg-merge-close.service --property=InvocationID --value";
+const SHOW: &str =
+    "systemctl --user show pg-merge-close.service --property=Result --property=ExecMainStatus";
 
-/// The same host with a journal that does not answer.
+/// The same host with a manager that does not answer for the unit.
 fn unread() -> FakeProbe {
     let mut probe = probe();
-    probe
-        .commands
-        .retain(|query, _| !query.starts_with("journalctl"));
+    probe.commands.remove(SHOW);
     probe
 }
 
@@ -103,23 +102,19 @@ fn probe() -> FakeProbe {
             (0, String::new()),
         );
     }
-    let id = "0123456789abcdef0123456789abcdef";
     probe.commands.insert(
-        "systemctl --user show pg-merge-close.service --property=InvocationID --value".into(),
-        (0, format!("{id}\n")),
+        SHOW.into(),
+        (0, "Result=exit-code\nExecMainStatus=1\n".into()),
     );
     probe.commands.insert(
-        "systemctl --system show pganchor.socket --property=InvocationID --value".into(),
-        (0, format!("{}\n", "0".repeat(32))),
-    );
-    probe.commands.insert(
-        format!("journalctl --user _SYSTEMD_INVOCATION_ID={id} + INVOCATION_ID={id} + USER_INVOCATION_ID={id} -n 30 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager"),
-        (0, "{\"MESSAGE\":\"merge-close: keeper request timed out\",\"SYSLOG_IDENTIFIER\":\"plangraph\"}\n{\"MESSAGE\":\"Failed to start.\",\"SYSLOG_IDENTIFIER\":\"systemd\"}\n".into()),
+        "systemctl --system show pganchor.socket --property=Result --property=ExecMainStatus"
+            .into(),
+        (0, "Result=trigger-limit-hit\n".into()),
     );
     probe
 }
 
-/// Only manifest units alarm, with their own last line, once and then once a day.
+/// Only manifest units alarm, with their result, once and then once a day.
 #[test]
 fn a_failed_manifest_unit_alarms_at_the_start_and_once_a_day() {
     let probe = probe();
@@ -128,7 +123,7 @@ fn a_failed_manifest_unit_alarms_at_the_start_and_once_a_day() {
     let summaries: BTreeSet<_> = first.signals.iter().map(|s| s.summary.as_str()).collect();
     assert_eq!(
         summaries,
-        BTreeSet::from([READ, "pganchor.socket failed: no invocation recorded"])
+        BTreeSet::from([READ, "pganchor.socket failed: result trigger-limit-hit"])
     );
     let state = tempfile::tempdir().unwrap();
     let store = Store::new(state.path());
@@ -148,7 +143,7 @@ fn an_unread_cause_does_not_use_up_the_reminder() {
     assert_eq!(sent(&store, probe(), 1900), NONE);
 }
 
-/// A journal that stops answering after the cause went out starts no new alert.
+/// A manager that stops answering after the cause went out starts no new alert.
 #[test]
 fn a_delivered_cause_keeps_its_daily_rhythm() {
     let state = tempfile::tempdir().unwrap();
@@ -234,32 +229,7 @@ fn an_older_receipt_does_not_replace_a_newer_one() {
     }
 }
 
-/// The journal read gets what the invocation lookup left of the unit's 8 seconds.
-#[test]
-fn the_journal_read_gets_what_the_invocation_lookup_left() {
-    let mut slow = probe();
-    let journal = slow
-        .commands
-        .keys()
-        .find(|query| query.starts_with("journalctl"))
-        .unwrap()
-        .clone();
-    slow.slow.insert(SHOW.into(), Duration::from_secs(3));
-    slow.slow.insert(journal.clone(), Duration::from_secs(6));
-    let observation = run(&slow, 1000);
-    let mut signals = observation.signals.iter();
-    assert!(signals.any(|signal| signal.summary == UNREAD));
-    let limits = slow.limits.lock().unwrap();
-    let limit = |asked: &str| limits.iter().find(|(query, _)| query == asked).unwrap().1;
-    assert!(limit(SHOW) > Duration::from_secs(7) && limit(SHOW) <= Duration::from_secs(8));
-    assert!(
-        limit(&journal) <= Duration::from_secs(5),
-        "{:?}",
-        limit(&journal)
-    );
-}
-
-/// Slow inventories run beside each other, and a journal that hangs is ended at its own limit
+/// Slow inventories run beside each other, and a unit read that hangs is ended at its own limit
 /// without costing another unit's cause: one after another these reads would outlast the runner.
 #[test]
 fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
@@ -269,8 +239,9 @@ fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
         (0, "pg-merge-close.service loaded failed failed x\npg-oversight.service loaded failed failed y\n".into()),
     );
     slow.commands.insert(
-        "systemctl --user show pg-oversight.service --property=InvocationID --value".into(),
-        (0, format!("{}\n", "0".repeat(32))),
+        "systemctl --user show pg-oversight.service --property=Result --property=ExecMainStatus"
+            .into(),
+        (0, "Result=timeout\nExecMainStatus=0\n".into()),
     );
     for query in [
         "systemctl --user --failed --plain --no-legend --no-pager",
@@ -279,10 +250,7 @@ fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
     ] {
         slow.slow.insert(query.into(), Duration::from_secs(6));
     }
-    slow.slow.insert(
-        "systemctl --user show pg-merge-close.service --property=InvocationID --value".into(),
-        Duration::from_secs(60),
-    );
+    slow.slow.insert(SHOW.into(), Duration::from_secs(60));
     let began = Instant::now();
     let observation = run(&slow, 1000);
     assert!(began.elapsed() < Duration::from_secs(20));
@@ -295,8 +263,8 @@ fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
         summaries,
         BTreeSet::from([
             "pg-merge-close.service failed: cause not read",
-            "pg-oversight.service failed: no invocation recorded",
-            "pganchor.socket failed: no invocation recorded",
+            "pg-oversight.service failed: result timeout",
+            "pganchor.socket failed: result trigger-limit-hit",
         ])
     );
 }
@@ -314,27 +282,4 @@ fn every_manifest_owner_receives_the_unit_alarm() {
     for owner in owners {
         assert!(check.to.contains(owner), "{owner}");
     }
-}
-
-/// A key that the unit printed last, one row per line, is not its last words.
-#[test]
-fn a_key_in_the_last_rows_of_a_failed_unit_stays_hidden() {
-    let id = "0123456789abcdef0123456789abcdef";
-    let mut probe = probe();
-    let begin = ["-----", "BEGIN TEST PRIVATE", " KEY-----"].concat();
-    let journal: String = ["cannot sign with this key", &begin, "invented", "tail"]
-        .iter()
-        .map(|message| {
-            format!(
-                "{}\n",
-                json!({"MESSAGE":message, "SYSLOG_IDENTIFIER":"signer"})
-            )
-        })
-        .collect();
-    probe.commands.insert(
-        format!("journalctl --user _SYSTEMD_INVOCATION_ID={id} + INVOCATION_ID={id} + USER_INVOCATION_ID={id} -n 30 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager"),
-        (0, journal),
-    );
-    let line = last_error(&probe, Scope::User, "pg-merge-close.service").unwrap();
-    assert_eq!(line, "[REDACTED]");
 }
