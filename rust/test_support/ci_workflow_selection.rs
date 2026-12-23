@@ -32,6 +32,20 @@ pub fn selector(workflow: &str) -> String {
 
 /// Run the selector against a change small enough to take the affected tier.
 pub fn replay(selector: &str, cli: &Path, event: &str, head_ref: &str) -> BTreeMap<String, String> {
+    replay_with(selector, cli, event, head_ref, "guide.md", &[]).0
+}
+
+/// `replay` over a change of `file` with `env` added, also returning the script's stderr. `RUNS`
+/// answers the merge-group run listing of the head, with `@HEAD@` standing for that commit, and
+/// `CACHES` the cache listing of main; an unset one fails its call as an API error does.
+pub fn replay_with(
+    selector: &str,
+    cli: &Path,
+    event: &str,
+    head_ref: &str,
+    file: &str,
+    env: &[(&str, &str)],
+) -> (BTreeMap<String, String>, String) {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();
     let git = |args: &[&str]| {
@@ -45,9 +59,10 @@ pub fn replay(selector: &str, cli: &Path, event: &str, head_ref: &str) -> BTreeM
     git(&["init", "-qb", "main"]);
     git(&["commit", "--allow-empty", "-qm", "base"]);
     let base = git(&["rev-parse", "HEAD"]);
-    fs::write(root.join("guide.md"), "# Guide\n").unwrap();
-    git(&["add", "guide.md"]);
-    git(&["commit", "-qm", "docs"]);
+    fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+    fs::write(root.join(file), "# Guide\n").unwrap();
+    git(&["add", file]);
+    git(&["commit", "-qm", "change"]);
     let head = git(&["rev-parse", "HEAD"]);
 
     let shim = r#"
@@ -57,6 +72,17 @@ pub fn replay(selector: &str, cli: &Path, event: &str, head_ref: &str) -> BTreeM
           while [[ $# -gt 0 && "$1" != -- ]]; do shift; done
           shift
           command env -u GH_TOKEN "$POLICY" "$@"
+        }
+        gh() {
+          local runs="repos/fixture/repo/actions/workflows/tests.yml/runs?head_sha=$HEAD_SHA&event=merge_group&per_page=100"
+          local caches="repos/fixture/repo/actions/caches?ref=refs/heads/main&per_page=100"
+          if [[ $# -eq 2 && "$1" = api && "$2" = "$runs" && -n "${RUNS:-}" ]]; then
+            printf '%s' "$RUNS"
+          elif [[ $# -eq 3 && "$1" = api && "$2" = --paginate && "$3" = "$caches" && -n "${CACHES:-}" ]]; then
+            printf '%s' "$CACHES"
+          else
+            return 1
+          fi
         }
     "#;
     let script = selector
@@ -81,6 +107,13 @@ pub fn replay(selector: &str, cli: &Path, event: &str, head_ref: &str) -> BTreeM
         .env("PR_LABELS", "[]")
         .env("PR_ACTION", "synchronize")
         .env("REUSE_FULL", "false")
+        .env("GITHUB_REPOSITORY", "fixture/repo")
+        .env("GITHUB_REPOSITORY_ID", "77")
+        .env("RUNNER_TEMP", root)
+        .envs(
+            env.iter()
+                .map(|(name, value)| (name, value.replace("@HEAD@", &head))),
+        )
         .output()
         .unwrap();
     assert!(result.status.success(), "{event} {head_ref}: {result:?}");
@@ -93,7 +126,10 @@ pub fn replay(selector: &str, cli: &Path, event: &str, head_ref: &str) -> BTreeM
         })
         .collect();
     assert_eq!(outputs["base"], base, "{event}: {recorded}");
-    outputs
+    (
+        outputs,
+        String::from_utf8_lossy(&result.stderr).into_owned(),
+    )
 }
 
 /// A queue candidate needs every suite and fresh coverage for its own base; the fixture

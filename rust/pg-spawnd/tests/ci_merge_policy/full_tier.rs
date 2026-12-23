@@ -328,6 +328,7 @@ fn postgres_archive_limits_shards_to_integration_and_lifecycle_tests() {
         "--test keeper_priority_range",
         "--test host_link_bridge",
         "--test hand_run",
+        "--test keeper_decision_reads",
     ] {
         assert!(command.contains(argument), "{argument}: {command}");
     }

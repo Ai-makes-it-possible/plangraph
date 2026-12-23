@@ -62,11 +62,14 @@ fn ci_select_landing_evidence_only_skips_a_matching_push() {
          "description": format!("run 77 attempt 2 tree {tree}")}
     ]);
     write(root, "statuses.json", &statuses.to_string());
-    for (event, commit_tree, trusted, skip) in [
-        ("push", tree.as_str(), true, true),
-        ("push", other.as_str(), true, false),
-        ("pull_request", tree.as_str(), true, false),
-        ("push", tree.as_str(), false, false),
+    let held = json!({"actions_caches": [{"ref": "refs/heads/main", "key": "rust-key"}]});
+    write(root, "caches.json", &held.to_string());
+    for (event, commit_tree, trusted, cache_key, skip) in [
+        ("push", tree.as_str(), true, "rust-key", true),
+        ("push", tree.as_str(), true, "evicted-key", false),
+        ("push", other.as_str(), true, "rust-key", false),
+        ("pull_request", tree.as_str(), true, "rust-key", false),
+        ("push", tree.as_str(), false, "rust-key", false),
     ] {
         let mut args = vec![
             "--event",
@@ -75,6 +78,10 @@ fn ci_select_landing_evidence_only_skips_a_matching_push() {
             commit_tree,
             "--statuses",
             "statuses.json",
+            "--caches",
+            "caches.json",
+            "--cache-keys",
+            cache_key,
         ];
         if trusted {
             args.extend(["--land-creator-id", "12"]);

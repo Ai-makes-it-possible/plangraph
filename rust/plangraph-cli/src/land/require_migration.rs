@@ -34,7 +34,8 @@ pub fn check(
             "keeper schema rises to {version}: the pull request names MIGRATION {version}"
         )),
         Some(version) => Err(format!(
-            "keeper schema rises to {version}: the pull request body needs one line `MIGRATION {version}`, and the deploy is `plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE`, never a plain restart"
+            "keeper schema rises to {version}: the pull request body needs one line `MIGRATION {version}`, and the deploy is `{}`, never a plain restart",
+            super::keeper_schema::restart_command(version)
         )),
     }
 }

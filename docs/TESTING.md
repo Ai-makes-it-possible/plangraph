@@ -23,6 +23,8 @@ The hash records symlink targets as text and skips classification when the
 checkout identity cannot be established. For PostgreSQL selection, it calls the
 native source classifier with a deadline. When that helper is unavailable, only
 the explicit Keeper fixture paths are classified as PostgreSQL tests.
+The Rust Keeper targets that need the PostgreSQL fixtures, `keeper_decision_reads` among them, are
+listed by name in `.github/workflows/tests.yml`; `ci_merge_policy` checks that list.
 
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every
@@ -221,6 +223,9 @@ Nextest must report at least one case for each harness-free integration target.
 Fast checks use the same Cargo for listing and metadata, including on hosts
 whose login PATH omits the Cargo bin directory. Metadata resolves member globs
 and exclusions before the check reads the harness declarations.
+
+The suite-selection replay (`rust/test_support/ci_workflow_selection.rs`) runs the workflow's own selection step on a
+local history; `replay_with` also sets the changed file and the answer of the merge-group run listing.
 
 ## Preflight Rust target and sccache
 
@@ -518,6 +523,7 @@ Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
+Without nginx the plan page test of `live_page` prints a `SKIP nginx` line; on a GitHub-hosted runner it fails.
 The PostgreSQL shards select Keeper and Spawner integration tests from the
 archive and require the service DSN. The Spawner shard also selects the
 review-checkout lifecycle case and the worker-core work-copy regressions by

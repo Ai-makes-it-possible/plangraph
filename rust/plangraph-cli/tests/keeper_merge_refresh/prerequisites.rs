@@ -1,11 +1,8 @@
 //! Exercise spec prerequisites through the native daemon and regular authenticated routes.
-#[path = "prerequisites/fixture.rs"]
-mod fixture;
-#[path = "../../../test_support/keeper_postgres.rs"]
-mod keeper_postgres;
-
 #[path = "prerequisites/daemon.rs"]
 mod daemon;
+#[path = "prerequisites/fixture.rs"]
+mod fixture;
 #[path = "prerequisites/graph.rs"]
 mod graph;
 

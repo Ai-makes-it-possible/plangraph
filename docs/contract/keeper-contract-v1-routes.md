@@ -11,6 +11,13 @@ rehomed resolves to its new key on every route.
 
 Query parameters common to reads: `fmt=json|text`, `project=<name>`.
 
+The native daemon answers with `Connection: close` when request bytes may remain:
+a `POST` whose `Content-Length` bytes it did not all read (an unknown route, a
+wrong method, a failed authentication, a health probe, a missing or unreadable
+length, a body cut short) and any request with `Transfer-Encoding`. A client
+opens a new connection for its next request. It never reads a body sent with
+`Transfer-Encoding`: a `POST` that needs one answers `400 validation` at once.
+
 ## Reads (GET)
 
 ### `GET /v1/health`
@@ -371,6 +378,21 @@ evidence_unverified|bad_state`.
 Router. `{key, kind:"question"|"operator_task"}` for an `open` `lane`; sets
 `operator` true and the kind's default `wait`. `200 {key, kind, was:"lane"}`
 [SetKind]. `400 validation|bad_state`.
+
+### Deployment projection
+
+Show, ready and snapshot JSON may include `effective_state` and
+`depends_on_deployed`. Completed rows include versioned `deployment` metadata.
+The persisted lifecycle state remains `done`. An explicit deployed dependency
+names a key in the final ordinary dependency list and requires that key's
+effective state to be `deployed`.
+
+The native daemon implements `GET /v1/undeployed`. The contract lists it
+in `native_routes`, and the Rust contract suite checks its authentication,
+method and result. It accepts optional `project`, `host` and `unit` filters.
+Router and system roles see all projects. L1, worker and reviewer roles see
+their scoped projects. Returns `{items, pair_count, pairs, holds}`, with
+`items` counting distinct keys after filtering.
 
 ### `POST /v1/part_review_context`
 

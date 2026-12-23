@@ -31,7 +31,8 @@ Build `pg-disk-hygiene` with `cd rust && cargo build -p pg-worker-core --bin
 pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared `CARGO_TARGET_DIR`.
 
 `pg-disk-hygiene --repo PATH --root WORKTREES --pins PINS.json --dry-run`
-reports an alarm at 75% used or below 5 GiB available. At 80% used or below
+reports an alarm at 75% used or below 5 GiB available (each absolute limit counts up to
+half of the size of the filesystem). At 80% used or below
 10 GB available, `--apply`
 reclaims ignored `target/`, `rust/target/`, `node_modules/`, and nested
 `__pycache__/` / `.pytest_cache/` in registered clean worktrees
@@ -757,6 +758,26 @@ receipt before asking it to verify units and hooks. A docs-only revision can
 reuse that receipt when the release inputs still match. Candidate rollback
 uses the last saved installation progress if the primary journal is damaged.
 
+A candidate install compiles everything before the rollout snapshot. One build
+holds the marked host binaries and the Claude hook programs that the candidate's
+settings register; the receipt lists both, and activation only publishes. A
+build-host receipt without a hook program gets it built in the same stage. The
+candidate CLI refuses a staged set that lacks a registered hook program, names
+it and changes no file. A hook whose binary name a release mark gives to another
+package is refused the same way, naming both packages: a receipt records names
+only. These marks are those of the workspace members that `rust/Cargo.toml` lists
+at the release commit, each written as a folder name: a pattern such as `*` in
+its members or exclude list is refused, as is a member without a manifest, and a
+folder that is no member is not read. Each registered hook program also carries a
+`host-binaries` mark, so a controller installed earlier stages it too. A
+controller that cannot read a newer candidate's hook settings prints `WARN` and
+leaves that check to the candidate CLI.
+
+Each call of the candidate CLI has a time budget: 540 seconds for activation,
+120 seconds for planning, readback and owner lookup. A call that runs out of
+time names the step, the budget and, on Linux, the last child command seen
+under the candidate CLI.
+
 Release recovery and failure observations wait up to ten seconds for inbox
 contention. A timeout leaves the previous findings intact and reports the inbox
 error alongside the original release outcome.
@@ -789,3 +810,9 @@ For provisioning from another directory, pass `--project PATH` to
 `host-sync --install-env writer-test-postgres`. Deployment passes the selected
 checkout so provisioning can use its test interpreter. An explicit `PG_BIN`
 must identify a complete PostgreSQL 16 tool directory.
+
+## Branch cleanup credentials
+
+`plangraph lane-cleanup --apply` signs the land App's token itself, so a host needs no separate
+GitHub tool for it: the site config's `land_app.issuer` and the App's private key file (mode 0600,
+`land_app.key_file`). The dry run needs neither. Setup and refusals: [lane lifetime](lane-lifetime.md#the-land-app-token).

@@ -101,8 +101,9 @@ fn full_tier_needs_every_workflow_job() {
         needed,
         names
             .into_iter()
-            // readme-clean is an optional job, outside the required set (e9ba72555).
-            .filter(|name| *name != "ci-gate" && *name != "readme-clean")
+            // readme-clean is an optional job, outside the required set (e9ba72555). The policy
+            // publisher only saves later runs a build, so the gate never waits for it (D-7478).
+            .filter(|name| !["ci-gate", "readme-clean", "base-policy"].contains(name))
             .collect()
     );
     let browser = jobs

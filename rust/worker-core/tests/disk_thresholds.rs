@@ -62,6 +62,30 @@ fn percentage_thresholds_trigger_at_the_boundary_on_large_filesystems() {
 }
 
 #[test]
+fn a_filesystem_smaller_than_the_absolute_thresholds_alarms_at_half_its_size() {
+    let root = cache_fixture();
+    let total = 8_000_000_000;
+    assert_thresholds(
+        root.path(),
+        Thresholds::default().for_filesystem(total),
+        &[
+            (total * 85 / 100, false, false),
+            (total / 2, false, false),
+            (total / 2 - 1, true, true),
+        ],
+    );
+    let resume = 15 * 1024 * 1024 * 1024;
+    let held = |total| {
+        let limits = Thresholds::default().for_filesystem(total);
+        limits.held_until(resume, total).cleanup_free_bytes
+    };
+    assert_eq!(held(total), total / 2);
+    assert_eq!(held(60_000_000_000), resume);
+    // Admission releases the hold at the same mark, also below twice its size.
+    assert_eq!(held(24 << 30), resume);
+}
+
+#[test]
 fn absolute_threshold_boundaries_and_custom_configuration() {
     let root = cache_fixture();
     let alarm_floor = 5 * 1024 * 1024 * 1024;
