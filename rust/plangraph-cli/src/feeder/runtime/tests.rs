@@ -289,6 +289,7 @@ esac
             repo: dir.path().into(),
             state: dir.path().into(),
             host: "fixture-host".into(),
+            gate: None,
         };
         let facts: HostFacts = serde_json::from_value(json!({
             "host":"fixture-host","free_ram_bytes":12000000000u64,"free_disk_bytes":20000000000u64,

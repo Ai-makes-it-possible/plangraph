@@ -157,7 +157,7 @@ fn pass(
     record_end: impl FnMut(&Path) -> io::Result<()>,
     remove: Option<impl FnMut(&WorkCopy) -> io::Result<u64>>,
 ) -> Report {
-    let unrecorded = end_reviewed(rows, state, record_end);
+    let unrecorded = end_reviewed(rows, state, end, record_end);
     let mut report = reap_candidates(rows, roots, end, can_remove, remove);
     report.skipped.extend(unrecorded);
     report
@@ -168,6 +168,7 @@ fn pass(
 fn end_reviewed(
     rows: &mut [WorkCopy],
     state: Option<&Path>,
+    end: Instant,
     mut record_end: impl FnMut(&Path) -> io::Result<()>,
 ) -> Vec<String> {
     let Some(state) = state else {
@@ -177,6 +178,10 @@ fn end_reviewed(
     for row in rows.iter_mut().filter(|row| {
         row.present && row.state == CopyState::Live && row.kind == CheckoutKind::Review
     }) {
+        // The removal phase reports the used-up budget.
+        if Instant::now() >= end {
+            break;
+        }
         if !verdict_stored(row, state) {
             continue;
         }

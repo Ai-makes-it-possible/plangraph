@@ -163,11 +163,16 @@ fn a_review_copy_stays_live_when_its_end_cannot_be_recorded() {
     let mut rows = [fixture.copy(CheckoutKind::Review, "unrecorded", CopyState::Live)];
     fixture.record(&json!({"status":"completed","verdict":"fail",
         "review_checkout":rows[0].path}));
-    let skipped = end_reviewed(&mut rows, Some(&fixture.state), |_| {
-        Err(std::io::Error::other("registry unavailable"))
-    });
+    let refused = |_: &Path| Err(std::io::Error::other("registry unavailable"));
+    let later = Instant::now() + Duration::from_secs(60);
+    let skipped = end_reviewed(&mut rows, Some(&fixture.state), later, refused);
     assert_eq!(rows[0].state, CopyState::Live);
     assert!(skipped[0].ends_with("registry unavailable"), "{skipped:?}");
+    // A used-up budget records nothing more: the next pass does.
+    let spent = end_reviewed(&mut rows, Some(&fixture.state), Instant::now(), |_| {
+        panic!("recorded after the budget")
+    });
+    assert!(spent.is_empty() && rows[0].state == CopyState::Live);
 }
 
 #[test]
