@@ -68,10 +68,18 @@ fn request(ssh: &str, config: &Value, timeout: Duration) -> io::Result<(Command,
         "steps":[{"argv":argv,"env":env}]});
     Ok((command, Some(plan.to_string())))
 }
-/// Run the command for one host once, within `timeout`.
-pub(super) fn ask(host: &str, ssh: &str, config: &Value, timeout: Duration) -> (Value, Note) {
+/// Run the command for one host once, within `timeout`. The third value says how long it took
+/// until ssh had ended, without the wait for its messages after that.
+pub(super) fn ask(
+    host: &str,
+    ssh: &str,
+    config: &Value,
+    timeout: Duration,
+) -> (Value, Note, Duration) {
+    let start = Instant::now();
     let failed = |reason, event: &str, text: String| {
-        (unavailable(host, reason), Some((event.to_owned(), text)))
+        let note = Some((event.to_owned(), text));
+        (unavailable(host, reason), note, start.elapsed())
     };
     let (mut command, input) = match request(ssh, config, timeout) {
         Ok(request) => request,
@@ -104,10 +112,10 @@ pub(super) fn ask(host: &str, ssh: &str, config: &Value, timeout: Duration) -> (
         let result = stdout.read_to_end(&mut bytes);
         let _ = tx.send((result, bytes));
     });
-    let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
+                let ran = start.elapsed();
                 if !status.success() {
                     // 255 is the failure of ssh itself, other codes are the remote program's:
                     // 124 and 137 are what `timeout` there gives for a program it ended.
@@ -117,23 +125,24 @@ pub(super) fn ask(host: &str, ssh: &str, config: &Value, timeout: Duration) -> (
                         _ => "invalid_response",
                     };
                     let wait = timeout.saturating_sub(start.elapsed()).min(STDERR_WAIT);
-                    return failed(reason, &status.to_string(), stderr.text(wait));
+                    let note = Some((status.to_string(), stderr.text(wait)));
+                    return (unavailable(host, reason), note, ran);
                 }
                 let answer = match rx.recv_timeout(timeout.saturating_sub(start.elapsed())) {
                     Ok((Ok(_), bytes)) => dated(response(host, &bytes)),
                     _ => unavailable(host, "timeout"),
                 };
-                return (answer, None);
+                return (answer, None, ran);
             }
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return (unavailable(host, "invalid_response"), None);
+                return (unavailable(host, "invalid_response"), None, start.elapsed());
             }
             _ if start.elapsed() >= timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return (unavailable(host, "timeout"), None);
+                return (unavailable(host, "timeout"), None, start.elapsed());
             }
             _ => thread::sleep(Duration::from_millis(5)),
         }

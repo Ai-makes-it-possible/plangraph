@@ -338,6 +338,12 @@ fn an_ssh_that_fails_fast_is_asked_once_more_and_one_that_is_slow_is_not() {
             Value::Null,
         ),
         ("echo dropped >&2\nexit 255".into(), 2, json!("ssh_failed")),
+        // What counts is when ssh ended, not how long its messages were waited for after that.
+        (
+            format!("{second}\nsleep 2.6\nsleep 3 >/dev/null &\nexit 255"),
+            2,
+            Value::Null,
+        ),
         // A computer that is away lets the connection time out: it is asked once.
         ("sleep 4\nexit 255".into(), 1, json!("ssh_failed")),
         ("exit 1".into(), 1, json!("invalid_response")),

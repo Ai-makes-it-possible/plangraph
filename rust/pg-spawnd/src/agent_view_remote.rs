@@ -64,22 +64,21 @@ pub(super) fn dated(mut entry: Value) -> Value {
     entry
 }
 /// Ask one host for its local inventory over SSH, in the state directory configured for it. An
-/// ssh that fails at once is run a second time within what is left of the time limit; the
-/// journal gets one line: the last failure, or the first one when the second try did not fail.
+/// ssh that ends with its failure at once is run a second time within what is left of the time
+/// limit. A remote shell that itself returns 255 is asked again as well: the question only
+/// reads, so a second reading does no harm. The journal gets one line: the last failure, or the
+/// first one when the second try did not fail.
 pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
     let Some(ssh) = config["ssh"].as_str().filter(|s| !s.is_empty()) else {
         return unavailable(host, "no_route");
     };
     let start = Instant::now();
-    let (mut answer, mut note) = ask(host, ssh, config, timeout);
+    let (mut answer, mut note, ran) = ask(host, ssh, config, timeout);
     let left = timeout.saturating_sub(start.elapsed());
     // A guest counts its limit in whole seconds: less than one would be no limit.
-    if answer["reason"] == "ssh_failed"
-        && start.elapsed() < FAST_FAILURE
-        && left >= Duration::from_secs(1)
-    {
+    if answer["reason"] == "ssh_failed" && ran < FAST_FAILURE && left >= Duration::from_secs(1) {
         let first = note.take();
-        (answer, note) = ask(host, ssh, config, left);
+        (answer, note, _) = ask(host, ssh, config, left);
         if note.is_none() {
             let second = match answer["reason"].as_str() {
                 None => "answered".to_owned(),
