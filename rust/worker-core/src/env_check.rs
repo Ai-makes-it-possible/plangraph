@@ -138,7 +138,7 @@ pub fn find_cli(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
 /// The file names that satisfy `name`: the bare name, and on Windows, for a name
 /// without an extension, the name with each `PATHEXT` suffix (Windows' default list
 /// when the variable is unset or empty).
-fn cli_names(name: &str, windows: bool, pathext: Option<&str>) -> Vec<String> {
+pub(crate) fn cli_names(name: &str, windows: bool, pathext: Option<&str>) -> Vec<String> {
     let mut names = vec![name.to_owned()];
     if windows && Path::new(name).extension().is_none() {
         let suffixes = pathext
