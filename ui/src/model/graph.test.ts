@@ -27,7 +27,7 @@ const items = readPlan({
   items: [
     item("S1", "done", "STORE"),
     item("S2", "open", "INDEX", ["S1"]),
-    item("U1", "open", "SCREENS", ["S1", "S2"], { waits_on_operator: true }),
+    item("U1", "open", "SCREENS", ["S1", "S2"], { waits_on_operator: true, choices: { options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] } }),
     item("U2", "claimed", "SCREENS", ["S2"]),
     item("U3", "open", null, ["U1"]),
     item("U4", "cancelled", "SCREENS", ["S1"]),

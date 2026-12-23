@@ -34,7 +34,8 @@ and Rust input registry as inputs of the CLI, worker core, policy binary and sta
 - **Freeze** (`check_freeze`): the build opens with policy version, base and grant digest; the freeze must carry the same three
   and the same full selection.
 - **No train on a red main**: `build` asks `plangraph main-state` first and refuses with `main_red`, `main_pending`,
-  `state_unknown` or `ref_not_forward_only`.
+  `state_unknown` or `ref_not_forward_only`. A push whose suites its selection skipped, matrix jobs listed under their
+  `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a
@@ -232,6 +233,16 @@ head-bound grants. The collector leaves that field empty until a protected grant
 The offline fixtures for PRs #1303 and #1304 cache the Actions job rows, tested-tree statuses and
 workflow digests. Each snapshot stores the run, attempt and head once for its job rows. The fixtures
 preserve historical run conclusions independently of today's workflow and matrix pins.
+
+## Lane refs after a settlement
+
+Settlement deletes the landed parts' lane refs with `plangraph lane-cleanup --refs ... --apply`.
+Against a hosted repository that run authenticates as the
+[land App](lane-lifetime.md#the-land-app-token). Without the App's issuer and key it exits 2 and
+deletes nothing, and the cleanup step stays open. Set them, then run the settlement again; the daily
+run never closes the step. Settlement's own sweep still finds its holds and keeps the refs, then it
+releases them: the next daily run or a [sweep by hand](lane-lifetime.md#restore-and-retry) judges
+them again and deletes those that may still go.
 
 ## Replan after a train lands
 

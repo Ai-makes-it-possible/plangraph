@@ -6,6 +6,8 @@ import { orderRows, projectRows, reorder } from "./projects"
 const items = (project: string, ...states: string[]) =>
   states.map((state, i) => ({ project, id: `${i}`, key: `${project}:${i}`, state, priority: i }))
 
+const asked = { waits_on_operator: true, choices: { options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] } }
+
 const plan = readPlan({
   items: [
     ...items("alpha", "open", "claimed", "in_review", "done", "cancelled"),
@@ -13,8 +15,8 @@ const plan = readPlan({
     ...items("field-notes", "open"),
     ...items("finished", "done", "cancelled"),
     ...items("review-only", "in_review"),
-    { project: "alpha", id: "w", key: "alpha:w", state: "open", waits_on_operator: true },
-    { project: "alpha", id: "d", key: "alpha:d", state: "done", waits_on_operator: true },
+    { project: "alpha", id: "w", key: "alpha:w", state: "open", ...asked },
+    { project: "alpha", id: "d", key: "alpha:d", state: "done", ...asked },
   ],
 }).items
 

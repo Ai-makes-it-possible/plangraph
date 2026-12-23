@@ -15,7 +15,7 @@ const items = readPlan({
   items: [
     item("alpha", "A", "done"),
     item("alpha", "B", "open"),
-    item("alpha", "C", "open", ["alpha:A", "alpha:B", "alpha:B", "alpha:GONE"], { waits_on_operator: true }),
+    item("alpha", "C", "open", ["alpha:A", "alpha:B", "alpha:B", "alpha:GONE"], { waits_on_operator: true, choices: { options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] } }),
     item("field-notes", "N", "claimed", ["alpha:C"]),
   ],
 }).items
@@ -75,4 +75,12 @@ describe("evidence", () => {
     }).items
     expect(evidenceRows(deploy!.evidence)[0]!.parts).toEqual([{ text: "landed 0123456" }, { text: "on h1 at 0123456" }, { text: "on h2" }])
   })
+})
+
+test("a rule is in force and not waited for", () => {
+  const rows = readPlan({
+    items: [item("alpha", "RULE-1", "open", [], { kind: "decision" }), item("alpha", "X", "open", ["alpha:RULE-1", "alpha:Y"]), item("alpha", "Y", "open")],
+  }).items
+  const all = indexItems(rows)
+  expect(waitsFor(all.byKey.get("alpha:X")!, all).on.map((d) => d.key)).toEqual(["alpha:Y"])
 })

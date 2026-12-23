@@ -1,4 +1,5 @@
 //! Replay docs-only selection and the base-pinned verdict against real Git commits.
+use super::bindings::git;
 use super::{json, step_named, workflow};
 use pg_worker_core::executable_test_support::write_executable;
 use std::path::Path;
@@ -23,16 +24,6 @@ fn dispatch_selection(root: &Path, head: &str) -> std::process::Output {
         ])
         .output()
         .unwrap()
-}
-
-/// Build Git parents for a dispatch fixture and return the requested command's stdout.
-fn git(root: &Path, args: &[&str]) -> String {
-    let out = pg_worker_core::git_test_support::command(root)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
 /// Resolve from the dispatched merge, even after the main ref advances.
@@ -258,6 +249,13 @@ pub(super) fn replay() {
         std::fs::write(path, "docs\n").unwrap();
     }
     let docs = commit("docs only");
+    // D-7478: the decisions index is text; new-code-lang, which reads it, stays on the short route.
+    std::fs::create_dir_all(root.join("tools")).unwrap();
+    std::fs::write(root.join("tools/new_code_decisions_index.txt"), "index\n").unwrap();
+    let indexed = commit("decisions index");
+    std::fs::write(root.join("tools/new_code_allowlist.txt"), "allow\n").unwrap();
+    let allowlisted = commit("allowlist");
+    git(&["checkout", "--detach", &docs]);
     std::fs::write(root.join("code.rs"), "fn main() {}\n").unwrap();
     let rust = commit("mixed Rust");
     std::fs::remove_file(root.join("code.rs")).unwrap();
@@ -290,6 +288,9 @@ pub(super) fn replay() {
     for event in ["pull_request", "merge_group"] {
         for (base, head, docs_only) in [
             (&base, &docs, true),
+            (&base, &indexed, true),
+            (&docs, &indexed, true),
+            (&indexed, &allowlisted, false),
             (&base, &rust, false),
             (&base, &python, false),
             (&rust, &into_docs, false),
@@ -324,6 +325,9 @@ pub(super) fn replay() {
         let policy_jobs = ["scrub", "file-size", "new-code-lang", "changelog-docs"];
         for (base, head, claim, skipped_job, passes) in [
             (&base, &docs, &docs, None, true),
+            (&base, &indexed, &indexed, None, true),
+            (&base, &indexed, &indexed, Some("new-code-lang"), false),
+            (&indexed, &allowlisted, &allowlisted, None, false),
             (&base, &docs, &rust, None, false),
             (&base, &rust, &docs, None, false),
             (&base, &python, &python, None, false),

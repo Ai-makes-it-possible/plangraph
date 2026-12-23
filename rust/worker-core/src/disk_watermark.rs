@@ -93,39 +93,17 @@ fn allocated(
     room: &impl Fn() -> bool,
 ) -> io::Result<u64> {
     let mut seen = HashSet::new();
-    let mut pending = vec![path.to_path_buf()];
     let mut bytes = 0u64;
-    while let Some(candidate) = pending.pop() {
-        if !room() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "disk measurement budget exhausted",
-            ));
-        }
-        let meta = match fs::symlink_metadata(&candidate) {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
+    crate::cargo_size::walk(path, &|| room(), false, &mut |candidate, meta| {
         if meta.dev() != device
-            || (candidate != path && roots.contains_key(&candidate))
+            || (candidate != path && roots.contains_key(candidate))
             || ((meta.is_dir() || meta.nlink() > 1) && !seen.insert(meta.ino()))
         {
-            continue;
+            return false;
         }
         bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
-        if meta.is_dir() {
-            for entry in fs::read_dir(candidate)? {
-                if !room() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "disk measurement budget exhausted",
-                    ));
-                }
-                pending.push(entry?.path());
-            }
-        }
-    }
+        true
+    })?;
     Ok(bytes)
 }
 
@@ -220,13 +198,20 @@ pub(crate) fn record_sampled<'a>(
         }
     });
     let updated = serde_json::to_vec(&active)?;
+    let mut events = Vec::new();
     if stored
         .as_deref()
         .map_or(!active.is_empty(), |old| old != updated)
     {
-        crate::run::record_io::atomic_write_private(&file, &updated)?;
+        let budget = || crate::cargo_size::in_time(room);
+        match crate::run::record_io::atomic_write_private_checked(&file, &updated, &budget) {
+            // The crossing is still reported; only its record is late.
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                events.push(format!("watermark record not stored: {error}"));
+            }
+            written => written?,
+        }
     }
-    let mut events = Vec::new();
     for device in crossed {
         events.push(format!(
             "disk watermark 85% device={device} {}",
@@ -234,7 +219,7 @@ pub(crate) fn record_sampled<'a>(
         ));
     }
     if complete && !measured.is_empty() && measured.len() == roots.len() {
-        match crate::disk_growth::record(&state.join("disk-growth.json"), now, measured) {
+        match crate::disk_growth::record(&state.join("disk-growth.json"), now, measured, room) {
             Ok(mut growth) => events.append(&mut growth),
             Err(error) => events.push(format!("disk growth unavailable: {error}")),
         }
@@ -242,7 +227,9 @@ pub(crate) fn record_sampled<'a>(
     Ok(events)
 }
 
-/// Report watermark crossings only for filesystems included in this hygiene pass.
+/// Sample the configured hygiene roots whose filesystem this pass covers, add new crossings to
+/// the report, then store the sizes of the shared caches. One pass measures at a time, so an
+/// older walk never replaces a newer one.
 pub fn record_configured(
     state: &Path,
     worktrees: impl IntoIterator<Item = PathBuf>,
@@ -251,6 +238,19 @@ pub fn record_configured(
     report: &mut HygieneReport,
     room: impl Fn() -> bool,
 ) {
+    let lock = crate::run::record_io::ensure_private_dir(state)
+        .and_then(|()| crate::cargo_cache::try_exclusive_lease(&state.join("disk-measurement")));
+    let _measuring = match lock {
+        Ok(Some(lock)) => lock,
+        other => {
+            let reason = other.map_or_else(
+                |error| format!("disk watermark unavailable: {error}"),
+                |_| "disk not measured: another disk hygiene pass holds the lock".into(),
+            );
+            report.summary.skipped.push(reason);
+            return;
+        }
+    };
     let roots = configured_paths(worktrees, shared, scratch);
     let paths = roots.iter().map(PathBuf::as_path).filter(|path| {
         path.metadata()
@@ -258,8 +258,13 @@ pub fn record_configured(
     });
     match record_crossings(state, paths, &room, &report.kept) {
         Ok(events) => {
-            report.summary.alarm |= !events.is_empty();
             for event in events {
+                // A record refused past the budget is a skipped sample, not a disk alarm.
+                if event.ends_with(crate::cargo_size::OVERRUN) {
+                    report.summary.skipped.push(event);
+                    continue;
+                }
+                report.summary.alarm = true;
                 eprintln!("ALERT {event}");
                 report.summary.actions.push(event);
             }
@@ -268,6 +273,23 @@ pub fn record_configured(
             .summary
             .skipped
             .push(format!("disk watermark unavailable: {error}")),
+    }
+    if !room() {
+        let late = "disk samples past the measurement budget are not stored";
+        report.summary.skipped.push(late.into());
+    }
+    // Spawn admission reads these sizes instead of walking the shared caches itself. They come
+    // last, so that a large cache does not spend the budget of the samples above.
+    for cache in configured_paths([], shared, &[]) {
+        if !room() {
+            let ended = "cargo sizes not stored: disk measurement budget exhausted";
+            report.summary.skipped.push(ended.into());
+            break;
+        }
+        if let Err(error) = crate::cargo_size::publish(state, &cache, &room) {
+            let skipped = format!("{}: size not stored: {error}", cache.display());
+            report.summary.skipped.push(skipped);
+        }
     }
 }
 

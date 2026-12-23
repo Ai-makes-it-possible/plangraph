@@ -130,8 +130,7 @@ test("a reload keeps the draft, the pending answer, the pending undo and the not
   const undo = service.posts.at(-1)!.text
 
   await page.getByRole("link", { name: /^Questions/ }).filter({ visible: true }).click()
-  await page.getByRole("button", { name: /^Not ready to answer/ }).click()
-  await page.getByRole("link", { name: /old ladder/ }).click()
+  await page.getByRole("link", { name: /Which ladder do we buy/ }).click()
   await words(page).fill("not sent")
   expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([])
 
@@ -140,7 +139,7 @@ test("a reload keeps the draft, the pending answer, the pending undo and the not
   await expect(words(page)).toHaveValue("not sent")
   await expect.poll(() => service.posts.length).toBe(sent + 1)
   expect(service.posts.at(-1)!.text).toBe(answer)
-  await page.goto(page.url().replace("orchard:Q-OLD", COLOUR))
+  await page.goto(page.url().replace("orchard:Q-STALE", COLOUR))
   await expect(status(page)).toContainText("The question has changed.")
   await expect(title(page)).toHaveText("Which colour should the new signs have?")
   await page.getByRole("link", { name: /^Projects/ }).filter({ visible: true }).click()

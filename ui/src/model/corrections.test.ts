@@ -105,7 +105,8 @@ describe("point 3: the group of the unsorted", () => {
 })
 
 describe("point 5: who waits for the owner", () => {
-  const waiting = (state: string, extra = {}) => readPlan({ items: [item("W", state, "A", { waits_on_operator: true, ...extra })] }).items[0]!
+  const twoOptions = { options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }
+  const waiting = (state: string, extra = {}) => readPlan({ items: [item("W", state, "A", { waits_on_operator: true, choices: twoOptions, ...extra })] }).items[0]!
 
   test("only unfinished items that are no decision", () => {
     expect(waitsForOwner(waiting("open"))).toBe(true)

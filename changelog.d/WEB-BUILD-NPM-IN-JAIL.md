@@ -1,0 +1,1 @@
+- **WEB-BUILD-NPM-IN-JAIL:** `plangraph live-page publish` runs `npm ci` and `npm run build` inside `/usr/bin/bwrap`: the home folder and the state file are not there, only `npm ci` has the network, and without a working jail nothing is built.

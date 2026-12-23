@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { item, plan } from "./support/fixtures.ts"
+import { asked, item, plan } from "./support/fixtures.ts"
 import { painted } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, touchTargets, type App } from "./support/test.ts"
 
@@ -12,12 +12,12 @@ function files() {
   const names = [LONG, "Moorings", "Lanterns", "Weather and tides", "Rope walk", "Ferry times"]
   const items = names.flatMap((_, g) =>
     Array.from({ length: 7 }, (_, p) =>
-      item("harbour", `G${g}P${p}-1`, "open", `G${g}P${p}`, g ? [`G${g - 1}P${p}-1`] : [], p === 0 ? { waits_on_operator: true } : {}),
+      item("harbour", `G${g}P${p}-1`, "open", `G${g}P${p}`, g ? [`G${g - 1}P${p}-1`] : [], p === 0 ? asked : {}),
     ),
   )
   items.push(
     item("harbour", "G0P0", "open", "G0P0", [], { title: "Keep every record of the harbour in one place for good" }),
-    item("harbour", "RULE-1", "open", "G0P1", [], { waits_on_operator: true, kind: "decision" }),
+    item("harbour", "RULE-1", "open", "G0P1", [], { ...asked, kind: "decision" }),
     item("harbour", "UNSURE-1", "open", "G0P2"),
     // Waits for an item two columns away.
     item("harbour", "FAR-1", "open", "G3P0", ["G0P0-1"]),

@@ -1,0 +1,5 @@
+["plangraph lane-cleanup delete-gate"]
+documentation = "docs/lane-lifetime.md#authority-rollout-prerequisite"
+
+["plangraph lane-cleanup --apply land App token"]
+documentation = "docs/lane-lifetime.md#the-land-app-token"

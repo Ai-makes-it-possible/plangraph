@@ -392,25 +392,6 @@ def test_bad_disk_readiness_skips_host(field, bad):
     assert refused.host is None and 'malformed readiness' in refused.reason
 
 
-def test_cache_scan_ignores_vanished_build_artifacts(tmp_path, monkeypatch):
-    from plangraph.spawner import host_ready as h
-    def racing_walk(path, onerror):
-        onerror(FileNotFoundError('incremental directory was renamed'))
-        yield str(path), [], ['removed-during-build']
-    monkeypatch.setattr(h.os, 'walk', racing_walk)
-    assert h.cargo_target_size_gb(tmp_path) == 0
-
-
-def test_cache_scan_does_not_ignore_permission_errors(tmp_path, monkeypatch):
-    from plangraph.spawner import host_ready as h
-    def unreadable_walk(path, onerror):
-        onerror(PermissionError('cache unreadable'))
-        return iter(())
-    monkeypatch.setattr(h.os, 'walk', unreadable_walk)
-    with pytest.raises(PermissionError):
-        h.cargo_target_size_gb(tmp_path)
-
-
 @pytest.mark.parametrize('kind', ['inside', 'ancestor', 'home-link', 'source-link'])
 def test_cache_cleanup_rejects_source_paths(tmp_path, monkeypatch, kind):
     from types import SimpleNamespace

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { dropStored, readStored, storedKeys, writeStored } from "@/lib/useStored"
 import { decisionParts } from "@/model/decisionParts"
 import { isRaw, list, num, raw, str, strings, type Raw } from "./check"
-import { digest, noteAnswer, type Answer, type AnswerRequest } from "./owner"
+import { digest, noteAnswer, noteChanged, type Answer, type AnswerRequest } from "./owner"
 import type { Option } from "./plan"
 import type { Owner } from "./useOwner"
 import { keptUnder, partsOf, slotOf } from "./viewer"
@@ -22,6 +22,8 @@ export interface Draft {
   unsure: boolean
   /** The description on the page when "Save" was pressed. */
   description: string
+  /** The description on the page when the draft was begun. */
+  begun: string
   /** The service has said that the question changed; kept until a save is confirmed or the draft is dropped. */
   /** `differed`: a change brought another description. `hadText`: one so replaced had text of its own. */
   changed: { differed: boolean; hadText: boolean } | null
@@ -67,6 +69,7 @@ function readDraft(slot: string): Draft | null {
     request,
     unsure: value.unsure === true,
     description: String(value.description ?? ""),
+    begun: String(value.begun ?? ""),
     changed: isRaw(value.changed) ? { differed: value.changed.differed === true, hadText: value.changed.hadText === true } : null,
   }
 }
@@ -162,6 +165,8 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
       mark(now, { kind: "refused", reason: outcome.reason })
     } else if (outcome.kind === "changed") {
       learn(key, outcome.question)
+      service.note((state) => noteChanged(state, key))
+      void read()
       const differs = (str(outcome.question.description) ?? "") !== sent.description
       // A later change adds to what earlier ones told and takes nothing away.
       const changed = {
@@ -195,12 +200,12 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     status: (key: string) => kept.statuses.get(live(key)),
     busy: (key: string) => kept.busy.has(live(key)),
     /** A changed answer is a new request. */
-    change: (key: string, options: Option[], text: string) => {
+    change: (key: string, options: Option[], text: string, description: string) => {
       const own = slot(key)
       if (own === null) return
       const old = draftOf(key)
       const base = old?.base ?? owner.state?.answers.get(key)?.seq ?? 0
-      put(own, { options, text, base, request: null, unsure: false, description: "", changed: old?.changed ?? null })
+      put(own, { options, text, base, request: null, unsure: false, description: "", begun: old?.begun ?? description, changed: old?.changed ?? null })
       mark(live(key), null)
     },
     save: send,
