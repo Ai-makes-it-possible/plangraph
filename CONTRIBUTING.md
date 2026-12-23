@@ -124,7 +124,7 @@ affected preflight. Other refs refuse the flag. On a train push, a missing
 resolver commit and the invalid trailer.
 Private scrub words come from `PLANGRAPH_SCRUB_WORDS` or `~/.config/plangraph/scrub-words.txt`;
 when neither is present, public rules still run but scrub reports SKIP with a reason.
-A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID) or on a fixed public system path in the code (for example the path of PowerShell on Windows) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` that names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
+A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID) or on a fixed public system path in the code (for example the path of PowerShell on Windows) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` or `tools/split/manifest.toml`. The entry names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
 `PREFLIGHT_TOOLS_DIR` overrides tool paths in direct preflight runs.
 The revision controls `FILESIZE_REQUIRE_BASE`, `NEWCODE_BASE` and `CHANGELOG_BASE`
 are scoped to policy checks. Other families receive none of these controls,
@@ -183,6 +183,8 @@ other idle worktrees under the scanned roots for local removal. Configure
 `PG_PINS` and `PG_SWEEP_CLAIMS_READER="PYTHONPATH=/path/to/plangraph/src /path/to/plangraph/.venv/bin/python3 -m plangraph.keeper.cli sweep-claims"`; authority failures
 protect host state and cleanup errors never fail land. See [pg-reap](docs/pg-reap.md)
 and [lane lifetime](docs/lane-lifetime.md) (`plangraph lane-cleanup`, restore, retry).
+A push that only deletes branches passes `tools/hooks/pre-push` when
+`plangraph lane-cleanup delete-gate` allows every ref; the delete door is its one caller.
 
 ## CI selection and full-run reuse
 

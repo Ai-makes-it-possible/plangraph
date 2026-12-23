@@ -29,6 +29,7 @@ pub mod keeper_commit_map;
 pub mod keeper_commit_remap;
 pub mod keeper_define;
 pub mod keeper_deploy;
+pub mod keeper_deployment_schema;
 pub mod keeper_events;
 pub mod keeper_outbox;
 pub mod keeper_policy;

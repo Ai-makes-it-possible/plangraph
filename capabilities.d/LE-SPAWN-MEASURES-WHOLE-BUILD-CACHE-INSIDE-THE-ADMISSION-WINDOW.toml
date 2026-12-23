@@ -1,0 +1,2 @@
+["pg-spawnd host cargo-size"]
+documentation = "docs/operations/spawner-disk-admission.md#cargo-target-size"

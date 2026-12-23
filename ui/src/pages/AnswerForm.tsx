@@ -2,21 +2,19 @@ import { Check } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { Answer } from "@/data/owner"
-import type { Option } from "@/data/plan"
 import type { Answers, AnswerStatus } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
-import { savedUnder } from "@/lib/format"
+import { CHANGED_SINCE, savedUnder } from "@/lib/format"
 import { waitsForOwner } from "@/model/counts"
-import { answerable, unanswered, type Question } from "@/model/questions"
+import { answerable, marks, unanswered, type Question } from "@/model/questions"
 
 /** The most that the service takes. */
 const TEXT_MAX = 2000
-const DONE: Option = { id: "done", label: "Done", consequence: "" }
 const EMPTY: Pick<Answer, "options" | "text"> = { options: [], text: "" }
 const FIELD = "w-full rounded-lg border bg-card p-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
 
 export function AnswerForm({ question, owner, answers }: { question: Question; owner: Owner; answers: Answers }) {
-  const { item, parts } = question
+  const { item } = question
   const { key } = item
   const answer = owner.state?.answers.get(key)
   const draft = answers.draft(key)
@@ -24,19 +22,20 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   // A request kept from before the reload has no outcome yet.
   const status: AnswerStatus | undefined = answers.status(key) ?? (draft?.request ? { kind: "unconfirmed" } : undefined)
   const open = answerable(item)
+  // Why it is not asked, until he has said something.
+  const reason = answer ? null : question.later
   // An answer to the question as it is now leaves nothing to happen without one.
-  const otherwise = answer && !answer.itemChanged ? null : unanswered(question, answer ? null : owner.readAt)
-  const own = item.choices?.options ?? []
-  const task = item.kind === "operator_task" && !own.length
-  const offered = task ? [DONE] : own
-  const multiple = task || question.multiple
+  const otherwise = question.later || (answer && !answer.itemChanged) ? null : unanswered(question, answer ? null : owner.readAt)
+  // Only what is asked offers options; words are taken for all that is his.
+  const offered = waitsForOwner(item) ? item.choices!.options : []
+  const { multiple } = question
   const saved = answer && !answer.itemChanged ? answer : EMPTY
   // A choice counts only while the option reads as it did when it was chosen.
-  const reads = (o: Option) => draft?.options.some((d) => d.id === o.id && d.label === o.label && d.consequence === o.consequence)
+  const reads = (o: (typeof offered)[number]) => draft?.options.some((d) => d.id === o.id && d.label === o.label && d.consequence === o.consequence)
   const chosen = offered.filter((o) => (draft ? reads(o) : saved.options.includes(o.id)))
   const filled = { options: chosen.map((o) => o.id), text: draft?.text ?? saved.text }
   const page = { options: filled.options, shown: item.shown, description: item.description }
-  const change = (ids: string[], text: string) => answers.change(key, offered.filter((o) => ids.includes(o.id)), text)
+  const change = (ids: string[], text: string) => answers.change(key, offered.filter((o) => ids.includes(o.id)), text, item.description)
   const blank = !filled.options.length && !filled.text.trim()
   // Typing needs a viewer who is known and may write.
   const locked = !owner.mayType || busy || status?.kind === "conflict"
@@ -46,8 +45,10 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
       ? "Only the owner can save answers"
       : "Saving is not reachable now"
 
-  const labels = (given: Pick<Answer, "options" | "text">) =>
-    [given.options.map((id) => offered.find((o) => o.id === id)?.label ?? id).join(", "), given.text].filter(Boolean).join("; ")
+  // The service keeps the ids, not the words: once the question changed, a label is not what was chosen.
+  const word = (id: string) => item.choices?.options.find((o) => o.id === id)?.label ?? (id === "done" ? "Done" : id)
+  const labels = (given: Pick<Answer, "options" | "text" | "itemChanged">) =>
+    [given.options.map((id) => (given.itemChanged ? id : word(id))).join(", "), given.text].filter(Boolean).join("; ")
 
   const choose = (id: string) => {
     const has = filled.options.includes(id)
@@ -71,8 +72,10 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
 
   const words = () => {
     if (status?.kind === "conflict") {
-      const { answer: newer } = status
-      return `A newer answer is saved. ${savedUnder(newer.login, newer.at, owner.state?.login ?? null)}: ${labels(newer)}. Replace it with yours?`
+      // The reply does not say whether the question changed since; a later read of the state does.
+      const newer = answer?.seq === status.answer.seq ? answer : status.answer
+      const since = newer.itemChanged ? ` ${CHANGED_SINCE}` : ""
+      return `A newer answer is saved. ${savedUnder(newer.login, newer.at, owner.state?.login ?? null)}: ${labels(newer)}.${since} Replace it with yours?`
     }
     if (status?.kind === "saving") return "Saving…"
     if (status?.kind === "unconfirmed") return "Not confirmed yet"
@@ -81,7 +84,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
     if (draft?.changed) return null
     if (answer) return savedUnder(answer.login, answer.at, owner.state!.login)
     // The service tells only who may write which questions are answered.
-    return open && owner.state?.canWrite ? "Not answered yet" : null
+    return open && !question.later && owner.state?.canWrite ? "Not answered yet" : null
   }
 
   return (
@@ -91,7 +94,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
           {draft?.changed && <span className="block">The question has changed. Please read it again.</span>}
           {words()}
         </p>
-        {answer && !status && !draft?.changed && (
+        {answer && status?.kind !== "conflict" && (
           <>
             <p data-testid="your-answer" className="text-sm [overflow-wrap:anywhere]">
               Your answer: {labels(answer)}
@@ -103,7 +106,8 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
             )}
             {answer.itemChanged && (
               <p data-testid="changed" className="text-sm text-warn">
-                The question changed after your answer. You can answer it again below.
+                {CHANGED_SINCE}
+                {open && " You can answer it again below."}
               </p>
             )}
           </>
@@ -116,50 +120,61 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
             ? "This question is closed."
             : waitsForOwner(item)
               ? "This cannot be answered now."
-              : "This item does not wait for you."}
+              : question.later
+                ? `${question.later}.`
+                : "This item does not wait for you."}
         </p>
       ) : (
         <>
+          {reason && (
+            <p data-testid="later-reason" className="text-sm [overflow-wrap:anywhere]">
+              {reason}.
+            </p>
+          )}
           {otherwise && (
             <p data-testid="otherwise" className="text-sm [overflow-wrap:anywhere]">
               {otherwise.sentence}
             </p>
           )}
-          <fieldset disabled={locked} className="flex min-w-0 flex-col gap-2">
-            <legend className="sr-only">Your answer</legend>
-            {offered.map((option) => (
-              <label
-                key={option.id}
-                className="relative flex min-h-12 items-start gap-3 rounded-lg border bg-card p-3 has-checked:border-ring has-checked:bg-muted has-disabled:opacity-60 has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50"
-              >
-                <input
-                  type={multiple ? "checkbox" : "radio"}
-                  name={`answer-${key}`}
-                  checked={filled.options.includes(option.id)}
-                  onChange={() => choose(option.id)}
-                  className="peer absolute inset-0 size-full cursor-pointer opacity-0"
-                />
-                <span
-                  aria-hidden
-                  className={`mt-0.5 flex size-5 shrink-0 items-center justify-center border-2 text-transparent peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground ${multiple ? "rounded" : "rounded-full"}`}
+          {offered.length > 0 && (
+            <fieldset disabled={locked} className="flex min-w-0 flex-col gap-2">
+              <legend className="sr-only">Your answer</legend>
+              {offered.map((option) => (
+                <label
+                  key={option.id}
+                  className="relative flex min-h-12 items-start gap-3 rounded-lg border bg-card p-3 has-checked:border-ring has-checked:bg-muted has-disabled:opacity-60 has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50"
                 >
-                  <Check className="size-3.5" />
-                </span>
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  <span className="text-sm font-medium">{option.label}</span>
-                  {option.id === item.choices?.default && <span className="ml-2 rounded-full border px-1.5 text-xs text-muted-foreground">recommended</span>}
-                  {option.consequence && <span className="block text-sm text-muted-foreground">{option.consequence}</span>}
-                </span>
-              </label>
-            ))}
-            {!multiple && filled.options.length > 0 && (
-              <Button variant="ghost" className="h-10 self-start" onClick={() => change([], filled.text)}>
-                Clear choice
-              </Button>
-            )}
-          </fieldset>
-          {!item.choices?.default && parts.noDefault && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">No recommendation: {parts.noDefault}</p>}
-          {!offered.length && <p className="text-sm">No options were given. Answer in your own words.</p>}
+                  <input
+                    type={multiple ? "checkbox" : "radio"}
+                    name={`answer-${key}`}
+                    checked={filled.options.includes(option.id)}
+                    onChange={() => choose(option.id)}
+                    className="peer absolute inset-0 size-full cursor-pointer opacity-0"
+                  />
+                  <span
+                    aria-hidden
+                    className={`mt-0.5 flex size-5 shrink-0 items-center justify-center border-2 text-transparent peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground ${multiple ? "rounded" : "rounded-full"}`}
+                  >
+                    <Check className="size-3.5" />
+                  </span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    <span className="text-sm font-medium">{option.label}</span>
+                    {marks(question, option.id).map((mark) => (
+                      <span key={mark} data-testid="mark" className="ml-2 inline-block rounded-full border px-1.5 text-xs whitespace-nowrap text-muted-foreground">
+                        {mark}
+                      </span>
+                    ))}
+                    {option.consequence && <span className="block text-sm text-muted-foreground">{option.consequence}</span>}
+                  </span>
+                </label>
+              ))}
+              {!multiple && filled.options.length > 0 && (
+                <Button variant="ghost" className="h-10 self-start" onClick={() => change([], filled.text)}>
+                  Clear choice
+                </Button>
+              )}
+            </fieldset>
+          )}
           <label className="flex flex-col gap-1 text-sm font-medium">
             In your own words
             <textarea

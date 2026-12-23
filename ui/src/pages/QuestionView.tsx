@@ -4,13 +4,15 @@ import type { GroupsFile } from "@/data/groups"
 import type { PlanFile } from "@/data/plan"
 import type { Answers } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
-import { day, plural } from "@/lib/format"
+import { plural } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import type { ItemIndex } from "@/model/details"
+import { waitsForOwner } from "@/model/counts"
 import { jumpTo } from "@/model/jump"
-import { projectOf, type Question } from "@/model/questions"
+import { answerable, checked, projectOf, type Question } from "@/model/questions"
+import { textParts, type TextPart } from "@/model/steps"
 import { AnswerForm } from "./AnswerForm"
-import { age, Deadline } from "./questionWords"
+import { age, Checked, Deadline } from "./questionWords"
 import { References } from "./References"
 
 const IMPORTANT = 3
@@ -27,17 +29,27 @@ interface Props {
 }
 
 export function QuestionView({ question, index, plan, groups, owner, answers, now }: Props) {
-  const { item, parts, blocked, missing } = question
+  const { item, parts, blocked, unsaid } = question
   const here = { page: "questions", key: item.key } as const
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
   // A changed question is to be read again from its top, not from where "Save answer" is.
-  const changed = answers.draft(item.key)?.changed
+  const draft = answers.draft(item.key)
+  const changed = draft?.changed
   useEffect(() => {
     if (changed) heading.current?.parentElement?.scrollIntoView()
   }, [changed])
   // Text of its own that the description had before the change and no longer has.
   const removed = !parts.body && !!changed?.hadText
+  const check = checked(parts.live, now)
+  const holds = item.choices?.blocks
+  const text = textParts(parts.body)
+  const answer = owner.state?.answers.get(item.key)
+  // He reads it before he chooses; folded once it needs no answer, and where a change of it is to be shown.
+  const upfront = !!parts.body && waitsForOwner(item) && !(answer && !answer.itemChanged) && !changed?.differed
+  // Nothing is saved against a text that was not open since it changed: until a save, it cannot be folded.
+  const stale = (!!draft && draft.begun !== item.description) || !!answer?.itemChanged
+  const unread = !!changed?.differed || (answerable(item) && stale)
   return (
     <article data-testid="question-view" className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-3 py-4 sm:px-6 sm:py-8">
       <a href={hrefOf({ page: "questions", key: null })} className={`${LINK} flex min-h-10 items-center gap-1.5 self-start text-sm text-muted-foreground hover:underline`}>
@@ -51,46 +63,78 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
         </p>
         <h1 ref={heading} tabIndex={-1} className={`${LINK} text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl`}>{item.title || item.id}</h1>
-        {parts.live?.read && (
-          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            Checked {day(parts.live.at)} UTC, {parts.live.source}
-          </p>
-        )}
+        {check && <Checked check={check} />}
       </header>
 
-      {missing.length > 0 && item.state !== "done" && item.state !== "cancelled" && (
-        <p data-testid="not-ready" className="rounded-lg border border-dashed p-3 text-sm">
-          Not ready to answer: {missing.join(", ")}.
+      {unsaid.length > 0 && (
+        <p data-testid="unsaid" className="text-xs text-muted-foreground">
+          This question does not {either(unsaid)}.
         </p>
       )}
 
-      <section data-testid="blocks" className="flex flex-col gap-1.5">
-        <h2 className="text-sm font-semibold">Blocks {plural(blocked.length, "item")}</h2>
-        {blocked.length > 0 && (
-          <ul className="flex flex-col gap-1">
-            {blocked.slice(0, IMPORTANT).map((each) => (
-              <li key={each.key}>
-                <a href={hrefOf(jumpTo(each, groups, here))} className={`${LINK} flex min-h-10 items-center gap-2 border px-2.5 py-1 text-sm hover:bg-muted/60`}>
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{each.title || each.id}</span>
-                  <span className="ml-auto max-w-[40%] shrink-0 truncate font-mono text-[11px] text-muted-foreground">{each.key}</span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
-        {item.choices?.blocks && <p className="text-sm [overflow-wrap:anywhere]">It holds up: {item.choices.blocks}</p>}
-      </section>
+      {(blocked.length > 0 || holds) && (
+        <section data-testid="blocks" className="flex flex-col gap-1.5">
+          {blocked.length > 0 && (
+            <>
+              <h2 className="text-sm font-semibold">Blocks {plural(blocked.length, "item")}</h2>
+              <ul className="flex flex-col gap-1">
+                {blocked.slice(0, IMPORTANT).map((each) => (
+                  <li key={each.key}>
+                    <a href={hrefOf(jumpTo(each, groups, here))} className={`${LINK} flex min-h-10 items-center gap-2 border px-2.5 py-1 text-sm hover:bg-muted/60`}>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{each.title || each.id}</span>
+                      <span className="ml-auto max-w-[40%] shrink-0 truncate font-mono text-[11px] text-muted-foreground">{each.key}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {holds && <p className="text-sm [overflow-wrap:anywhere]">It holds up: {holds}</p>}
+        </section>
+      )}
+
+      {upfront && (
+        <section data-testid="question-text" className="flex flex-col gap-2">
+          <Text parts={text} />
+        </section>
+      )}
 
       <AnswerForm question={question} owner={owner} answers={answers} />
 
       <References question={question} index={index} plan={plan} groups={groups} />
 
-      {(parts.body || removed) && (
-        <details open={!!changed?.differed}>
-          <summary className={`${LINK} min-h-10 cursor-pointer py-2.5 text-sm font-semibold`}>Full description</summary>
-          <p className="mt-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{parts.body || "The description was removed."}</p>
+      {((parts.body && !upfront) || removed) && (
+        <details open={unread}>
+          <summary
+            onClick={unread ? (event) => event.preventDefault() : undefined}
+            className={`${LINK} min-h-10 ${unread ? "cursor-default" : "cursor-pointer"} py-2.5 text-sm font-semibold`}
+          >
+            Full description
+          </summary>
+          <div className="mt-2 flex flex-col gap-2">
+            {parts.body ? <Text parts={text} /> : <p className="text-sm">The description was removed.</p>}
+          </div>
         </details>
       )}
     </article>
+  )
+}
+
+/** "a, b or c" */
+const either = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} or ${words.at(-1)}` : words[0])
+
+function Text({ parts }: { parts: TextPart[] }) {
+  return parts.map((part, i) =>
+    "steps" in part ? (
+      <ol key={i} start={part.start} className="flex list-decimal flex-col gap-1 pl-8 text-sm [overflow-wrap:anywhere]">
+        {part.steps.map((step, n) => (
+          <li key={n}>{step}</li>
+        ))}
+      </ol>
+    ) : (
+      <p key={i} className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {part.text}
+      </p>
+    ),
   )
 }
