@@ -316,6 +316,28 @@ For the controller rollout retain at least 65 minutes and
 and workstation fallbacks. Require all-request p95 below 2,000 ms and no
 snapshot-build lock hold of 10 seconds or longer.
 
+## Decisions reads of a write request
+
+The native daemon reads the decisions document (`origin/main` of its repository) once per write
+request. It reads before it takes the request lock when the request names a D-id or holds a
+`close_on_decision` or an `add_evidence` of kind `decision` (`apply_ops` and its dry run,
+`add_evidence`, `close_on_decision` with a `batch_ref`, `close_merged`, `reopen`, `answer`,
+`withdraw_review`, `waive_second_family`); `submit` and any other batch read when a check first
+needs the document. A row that reaches `main` after that read is not seen by the request's checks.
+So before a request that used the document commits, the Keeper asks the remote for the head of
+`main` once more (`git ls-remote`). That question runs under the lock and has a limit of its own,
+5 seconds, whatever the read limit is; over it the request is rolled back and refused with
+`the decisions could not be checked, send it again`. When the head moved, nothing is committed:
+the document is read again outside the lock and the request runs again; after the third move it is
+refused with `the decisions changed three times while this request ran, send it again`. A head that
+cannot be read refuses like an unreadable origin. A request that did not use the document, and a
+dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
+is still committed, except over the cap on refusals, where none is written. A row that lands
+between this question and the commit itself is still not seen. A failed early read is not kept: the
+verb tries once more when it needs the document, which is then under the lock. Requests never share
+a document. Keep a batch to at most 20 ops; its author cuts a larger one before sending it (the
+Keeper itself refuses only above 500).
+
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch

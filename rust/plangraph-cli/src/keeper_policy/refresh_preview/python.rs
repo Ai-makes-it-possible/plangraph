@@ -5,6 +5,7 @@ mod batch;
 pub(super) mod budget_test;
 pub(super) mod claim;
 mod daemon;
+mod decision_reads;
 mod delivery;
 pub(super) mod deployment;
 mod deployment_graph;
