@@ -377,9 +377,14 @@ fn summary(data: &Value) -> String {
         true => "none".to_owned(),
         false => failed.join(", "),
     };
-    format!(
+    let line = format!(
         "agents-view: hosts read {read} of {}, rows {rows}, failed sources: {failed}",
         hosts.len()
+    );
+    // A name from a configuration may hold anything; the journal gets one line.
+    line.replace(
+        |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'),
+        "?",
     )
 }
 #[cfg(test)]

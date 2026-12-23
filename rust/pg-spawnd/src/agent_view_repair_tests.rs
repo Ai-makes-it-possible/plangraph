@@ -256,3 +256,20 @@ fn a_launched_session_is_one_row_with_the_state_of_its_job() {
     assert_eq!(states(&data), pairs(&rows), "{data}");
     cleanup(&home);
 }
+
+#[test]
+fn the_written_line_is_one_line_for_every_name() {
+    let failed = json!([{"source":"runs","reason":"denied"}]);
+    let data = json!({"hosts":[
+        {"host":"a\nb\r\tc\u{1b}[31m\u{2028}d","readable":true,"agents":[],
+            "failed_sources":failed}]});
+    let line = summary(&data);
+    assert!(
+        !line.contains(|c: char| c.is_control() || c == '\u{2028}'),
+        "{line:?}"
+    );
+    assert!(
+        line.ends_with("failed sources: a?b??c?[31m?d runs"),
+        "{line}"
+    );
+}
