@@ -12,7 +12,7 @@ mod switch;
 const NPM: &str = r#"#!/bin/sh
 root=$(dirname "$0")/..
 env > "$root/npm-env"
-nice > "$root/npm-nice"
+nice >> "$root/npm-nice"
 ls -A "$HOME" > "$root/npm-home-held"
 echo "$*" >> "$root/npm-calls"
 test -f broken && exit 1
