@@ -162,6 +162,7 @@ fn old_temporary_files_of_an_interrupted_copy_go_before_the_next_one() {
     let dump = names::dump_name(19200, 1_700_000_000);
     let stale = format!(".{dump}.1.part");
     let fresh = format!(".{dump}.2.part");
+    let released = format!(".{dump}.part");
     // old as well, and each only looks like a temporary file of a copy; the program never
     // writes a process id with a sign or a zero in front, and the last one is a single name
     // whose second line is that of the fresh file
@@ -174,10 +175,10 @@ fn old_temporary_files_of_an_interrupted_copy_go_before_the_next_one() {
         ".keeper-schema-seqX.dump.notes.part".to_owned(),
         format!(".keeper-schema-seq\n{fresh}"),
     ];
-    let all = [&stale, &fresh].into_iter().chain(&others);
+    let all = [&stale, &released, &fresh].into_iter().chain(&others);
     seed(&host, all.map(String::as_str), "left");
     let two_days_ago = SystemTime::now() - Duration::from_secs(2 * 86_400);
-    for name in others.iter().chain([&stale]) {
+    for name in others.iter().chain([&stale, &released]) {
         let file = fs::File::options()
             .write(true)
             .open(host.join(name))

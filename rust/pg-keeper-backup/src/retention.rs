@@ -65,7 +65,7 @@ pub fn plan(names_in_dir: &[String], days: usize) -> Vec<String> {
 }
 
 /// The names of the regular files in `dir`.
-fn files(dir: &Path) -> io::Result<Vec<String>> {
+pub(crate) fn files(dir: &Path) -> io::Result<Vec<String>> {
     let mut found = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;

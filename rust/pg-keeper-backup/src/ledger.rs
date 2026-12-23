@@ -108,6 +108,7 @@ pub fn read(dir: &Path) -> io::Result<String> {
 /// One dump record of the ledger.
 pub struct Record<'a> {
     pub at: u64,
+    pub sha256: &'a str,
     pub verified: &'a str,
     pub file: &'a str,
 }
@@ -120,17 +121,27 @@ pub fn records(text: &str) -> impl Iterator<Item = Record<'_>> {
         let [stamp, seq, size, sha256, verified, file] = fields[..] else {
             return None;
         };
-        let keyed =
-            seq.starts_with("seq=") && size.starts_with("size=") && sha256.starts_with("sha256=");
+        let keyed = seq.starts_with("seq=") && size.starts_with("size=");
         let verified = verified.strip_prefix("verified=")?;
         Some(Record {
             at: names::unix_secs(stamp).filter(|_| keyed)?,
+            sha256: sha256.strip_prefix("sha256=")?,
             verified,
             file: file
                 .strip_prefix("file=")
                 .filter(|f| names::is_record(verified, f))?,
         })
     })
+}
+
+/// The hosts that the copy lines of `file` name as holding it.
+pub fn holders<'a>(text: &'a str, file: &str) -> BTreeSet<&'a str> {
+    let end = format!(" file={file}\n");
+    text.split_inclusive('\n')
+        .filter(|line| line.ends_with(&end))
+        .filter_map(|line| line.split(' ').find_map(|f| f.strip_prefix("copied=")))
+        .flat_map(|hosts| hosts.split(','))
+        .collect()
 }
 
 /// The unix times of the dumps that passed their restore test.

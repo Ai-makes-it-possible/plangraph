@@ -65,7 +65,8 @@ fn dump_verify_runs_the_postgres_commands_and_prints_no_password() {
         .unwrap()
         .map(|e| e.unwrap().path())
         .collect();
-    assert_eq!(dumps.len(), 2, "{dumps:?}");
+    // the dump, the ledger and the run lock
+    assert_eq!(dumps.len(), 3, "{dumps:?}");
     for path in dumps {
         assert_eq!(
             std::fs::metadata(path).unwrap().permissions().mode() & 0o777,

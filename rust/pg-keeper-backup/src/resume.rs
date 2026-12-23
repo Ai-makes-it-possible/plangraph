@@ -1,94 +1,79 @@
-//! What a run that stopped left in the backup folder, looked at before a new dump is made.
+//! What earlier runs left in the backup folder, for a run that holds the run lock.
 
-use crate::pg::{LiveState, Pg};
-use crate::{check_dump, ledger, names, Verify};
+use crate::pg::Pg;
+use crate::{check_dump, copy, ledger, names, retention, Verify};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// The newest archive of the current Keeper state that has no whole ledger record, or still
-/// has the temporary file of a process that is gone: it is restore-tested, recorded, synced
-/// and returned, and the run goes on with it instead of dumping again. Temporary files of
-/// processes that are gone are removed, that of this archive only once its line is written.
+/// Remove every temporary file. With `verify`, take each plain dump, oldest first: one without
+/// a ledger line is restore-tested and recorded (one that fails is named and stays), and every
+/// tested one gets the copies that `registry` names and the ledger does not show. Returns the
+/// ledger as it was before, `None` when it cannot be read.
 pub(crate) fn left_over(
     pg: &dyn Pg,
     dir: &Path,
     schema: &str,
-    live: &LiveState,
     now: u64,
-    verify: &Verify,
-) -> Result<Option<ledger::Entry>, String> {
-    let text = match ledger::read(dir) {
-        Ok(text) => text,
-        // Without the ledger nothing is known to be unrecorded.
-        Err(error) => {
-            eprintln!("pg-keeper-backup: ledger: {error}");
-            return Ok(None);
+    verify: Option<&Verify>,
+    registry: Option<&Path>,
+) -> Result<Option<String>, String> {
+    let at_dir = |e: io::Error| format!("{}: {e}", dir.display());
+    let mut dumps = Vec::new();
+    for name in retention::files(dir).map_err(at_dir)? {
+        if names::is_part(&name) {
+            // A leftover that stays is no reason to lose this run's dump.
+            let _ = fs::remove_file(dir.join(name));
+        } else if let Some((seq, stamp)) = names::parse(&name) {
+            dumps.push((stamp.to_owned(), seq, name.clone()));
         }
-    };
-    let (last, dead) = scan(dir, live.seq).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let last = last.filter(|name| {
-        dead.iter().any(|(file, _)| file == name)
-            || !ledger::records(&text).any(|record| record.file == name)
-    });
-    let (mine, others): (Vec<_>, Vec<_>) = dead
-        .into_iter()
-        .partition(|(file, _)| last.as_ref() == Some(file));
-    for (_, part) in others {
-        let _ = fs::remove_file(part);
     }
-    let Some(file) = last else {
-        return Ok(None);
+    dumps.sort();
+    // Without the ledger nothing is known to be unrecorded.
+    let before = ledger::read(dir).inspect_err(|e| eprintln!("pg-keeper-backup: ledger: {e}"));
+    let before = before.ok();
+    let (Some(verify), Some(text)) = (verify, &before) else {
+        return Ok(before);
     };
-    let path = dir.join(&file);
-    let tables = Some(verify.tables.unwrap_or(live.tables));
-    let min_seq = verify.min_seq;
-    if let Err(error) = check_dump(pg, &path, &file, live.seq, schema, tables, min_seq) {
-        eprintln!("pg-keeper-backup: {file}: left unrecorded, dumping again: {error}");
-        return Ok(None);
-    }
-    let (sha256, size) = hashed(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let entry = ledger::Entry {
-        stamp: names::stamp(now),
-        seq: live.seq,
-        size,
-        sha256,
-        file,
-        verified: "yes",
-    };
-    ledger::append(dir, &entry)
-        .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
-    for (_, part) in mine {
-        let _ = fs::remove_file(part);
-    }
-    Ok(Some(entry))
-}
-
-/// A temporary file of a process that is gone, with the dump name it was written for.
-type Dead = (String, PathBuf);
-
-/// The newest plain dump name of state `seq`, and the dead temporary files.
-fn scan(dir: &Path, seq: u64) -> io::Result<(Option<String>, Vec<Dead>)> {
-    let (mut last, mut dead) = (None, Vec::new());
-    for found in fs::read_dir(dir)? {
-        let found = found?;
-        let name = found.file_name().into_string();
-        let (true, Ok(name)) = (found.file_type()?.is_file(), name) else {
-            continue;
-        };
-        if let Some((file, pid)) = names::part_of(&name) {
-            if !Path::new(&format!("/proc/{pid}")).exists() {
-                dead.push((file, found.path()));
+    for (_, seq, file) in dumps {
+        let record = ledger::records(text).filter(|r| r.file == file).last();
+        let (unrecorded, path) = (record.is_none(), dir.join(&file));
+        let (stamp, sha256) = match record {
+            Some(r) if r.verified == "yes" => (names::stamp(r.at), r.sha256.to_owned()),
+            Some(_) => continue,
+            None => {
+                let (tables, min_seq) = (verify.tables, verify.min_seq);
+                if let Err(error) = check_dump(pg, &path, &file, seq, schema, tables, min_seq) {
+                    eprintln!("pg-keeper-backup: {file}: left unrecorded: {error}");
+                    continue;
+                }
+                let (sha256, _) = hashed(&path).map_err(at_dir)?;
+                (names::stamp(now), sha256)
             }
-        } else if names::parse(&name).is_some_and(|(of, _)| of == seq) {
-            last = last.max(Some(name));
+        };
+        let size = fs::metadata(&path).map_err(at_dir)?.len();
+        let entry = ledger::Entry {
+            stamp,
+            seq,
+            size,
+            sha256,
+            file,
+            verified: "yes",
+        };
+        if unrecorded {
+            ledger::append(dir, &entry)
+                .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
+        }
+        if let Some(registry) = registry {
+            copy::to_hosts(registry, dir, &entry)
+                .map_err(|e| format!("ledger: {e}; copies not recorded"))?;
         }
     }
-    Ok((last, dead))
+    Ok(before)
 }
 
 /// The sha256 and size of a file that exists already.
-fn hashed(path: &Path) -> io::Result<(String, u64)> {
+pub(crate) fn hashed(path: &Path) -> io::Result<(String, u64)> {
     let mut out = ledger::Hashing::new(io::sink());
     io::copy(&mut fs::File::open(path)?, &mut out)?;
     out.finish()

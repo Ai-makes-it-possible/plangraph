@@ -129,14 +129,14 @@ fn send(place: &Place, source: &Path, file: &str, sha256: &str) -> Result<(), St
         ),
     )?;
     let old: Vec<String> = found(&old)
-        .filter(|name| names::part_of(name).is_some())
+        .filter(|name| names::is_part(name))
         .map(|name| format!("{dir}/{name}"))
         .collect();
     if !old.is_empty() {
         // A leftover that stays is no reason to lose this run's copy.
         let _ = remote(route, &format!("rm -f -- {}", old.join(" ")));
     }
-    let part = format!("{dir}/{}", names::part_name(file, std::process::id()));
+    let part = format!("{dir}/{}", names::part_name(file));
     let sent = (|| {
         let mut scp = Command::new("scp");
         scp.args(["-q", "-B", "-o", "ConnectTimeout=5", "--"])
@@ -184,9 +184,12 @@ pub struct Copies {
     holders: Vec<(String, Place)>,
 }
 
-/// Copy the verified dump of `entry` to every copy host, then record who has it. The reason
-/// for each failure goes to stderr; only a ledger line that cannot be written is an error.
+/// Copy the verified dump of `entry` to every copy host that the ledger does not show as
+/// holding it, then record who has it. The reason for each failure goes to stderr; only a
+/// ledger that cannot be read or written is an error.
 pub fn to_hosts(registry: &Path, dir: &Path, entry: &ledger::Entry) -> io::Result<Copies> {
+    let text = ledger::read(dir)?;
+    let held = ledger::holders(&text, &entry.file);
     let source = dir
         .canonicalize()
         .map(|dir| dir.join(&entry.file))
@@ -194,7 +197,7 @@ pub fn to_hosts(registry: &Path, dir: &Path, entry: &ledger::Entry) -> io::Resul
     let (mut holders, mut failed) = (Vec::new(), Vec::new());
     match HostRegistry::load(registry) {
         Ok(registry) => {
-            for host in hosts(&registry) {
+            for host in hosts(&registry).filter(|host| !held.contains(host.id.as_str())) {
                 let result = place(host).and_then(|place| {
                     send(&place, source.as_ref()?, &entry.file, &entry.sha256)?;
                     Ok(place)
@@ -226,7 +229,9 @@ pub fn to_hosts(registry: &Path, dir: &Path, entry: &ledger::Entry) -> io::Resul
         list(failed.iter().map(String::as_str).collect()),
         entry.file
     );
-    ledger::append_line(dir, &line)?;
+    if !holders.is_empty() || !failed.is_empty() {
+        ledger::append_line(dir, &line)?;
+    }
     Ok(Copies { line, holders })
 }
 

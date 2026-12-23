@@ -73,19 +73,21 @@ pub fn is_record(verified: &str, name: &str) -> bool {
     }
 }
 
-/// The temporary name under which process `pid` writes or copies the dump `file`.
-pub fn part_name(file: &str, pid: u32) -> String {
-    format!(".{file}.{pid}.part")
+/// The temporary name under which the dump `file` is written or copied.
+pub fn part_name(file: &str) -> String {
+    format!(".{file}.part")
 }
 
-/// The dump name and process id of a temporary name, only when the program writes exactly
-/// this text again for the parsed parts.
-pub fn part_of(name: &str) -> Option<(String, u32)> {
-    let rest = name.strip_prefix('.')?.strip_suffix(".part")?;
-    let (file, pid) = rest.rsplit_once('.')?;
-    let (seq, stamp) = parse(file)?;
-    let (file, pid) = (dump_name(seq, unix_secs(stamp)?), pid.parse().ok()?);
-    (part_name(&file, pid) == name).then_some((file, pid))
+/// Whether `name` is a temporary file of this program: exactly a [`part_name`] of a dump, or
+/// one with a number before `.part`, which an earlier head of this change wrote.
+pub fn is_part(name: &str) -> bool {
+    let rest = name.strip_prefix('.').and_then(|r| r.strip_suffix(".part"));
+    rest.is_some_and(|rest| {
+        let number = |n: &str| n.parse::<u32>().is_ok_and(|v| v.to_string() == n);
+        let numbered = rest.rsplit_once('.').filter(|(_, n)| number(n));
+        let file = numbered.map_or(rest, |(file, _)| file);
+        parse(file).and_then(|(seq, at)| Some(dump_name(seq, unix_secs(at)?) == file)) == Some(true)
+    })
 }
 
 fn parse_stem(stem: &str) -> Option<(u64, &str)> {

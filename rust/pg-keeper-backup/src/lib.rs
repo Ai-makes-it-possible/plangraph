@@ -22,6 +22,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 pub const KEEP: usize = 14;
+/// The file in the backup folder whose lock a dump run holds from its start to its end.
+pub const LOCK_NAME: &str = ".keeper-backup.lock";
 
 pub struct DumpOutcome {
     pub entry: ledger::Entry,
@@ -45,7 +47,7 @@ pub fn run_dump(
     now: u64,
     verify: Option<&Verify>,
 ) -> Result<DumpOutcome, String> {
-    let entry = publish_dump(pg, dir, schema, now, verify)?;
+    let entry = publish_dump(pg, dir, schema, now, verify, None)?;
     let pruned = prune_dumps(dir, &entry, keep).map_err(|e| e.to_string())?;
     Ok(DumpOutcome { entry, pruned })
 }
@@ -59,35 +61,32 @@ pub fn prune_dumps(dir: &Path, entry: &ledger::Entry, keep: usize) -> io::Result
     }
 }
 
-/// Dump, restore test, publish, ledger line. With `verify`, an archive that a stopped run
-/// left unrecorded is finished first and returned instead of a new dump. The dump is written
-/// to a `.part` file that is verified before it gets a name, so the name alone says what it is:
+/// Dump, restore test, publish, ledger line, for a caller that holds the lock on
+/// [`LOCK_NAME`]; what earlier runs left is taken up first. The dump is written to a `.part`
+/// file that is verified (with `verify`) before it gets a name, so the name alone says what it is:
 ///
 /// * passed: `<name>.dump`;
 /// * no verification asked: `<name>.skipped.dump`, which nothing counts as a backup;
 /// * failed: `<name>.dump.unverified`, a `verified=no` line, the oldest `.unverified` beyond
 ///   the cap pruned, verified dumps untouched, and the run fails.
 ///
-/// A name is given by hard link, which refuses to overwrite. The `.part` file stays when a
-/// published archive cannot be recorded, which marks that archive as unfinished.
+/// A name is given by hard link, which refuses to overwrite. An archive of this minute that
+/// holds the same bytes and had no ledger line when the run began is recorded as it is.
 pub fn publish_dump(
     pg: &dyn Pg,
     dir: &Path,
     schema: &str,
     now: u64,
     verify: Option<&Verify>,
+    registry: Option<&Path>,
 ) -> Result<ledger::Entry, String> {
     check_ident(schema)?;
     ensure_private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let before = resume::left_over(pg, dir, schema, now, verify, registry)?;
     let live = pg.live_state(schema)?;
     let seq = live.seq;
-    if let Some(verify) = verify {
-        if let Some(entry) = resume::left_over(pg, dir, schema, &live, now, verify)? {
-            return Ok(entry);
-        }
-    }
     let name = names::dump_name(seq, now);
-    let part = dir.join(names::part_name(&name, std::process::id()));
+    let part = dir.join(names::part_name(&name));
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -111,19 +110,12 @@ pub fn publish_dump(
             schema,
             verify,
             live.tables,
+            before.as_deref(),
         ),
         Err(error) => Err(error),
     };
-    let (entry, failure) = outcome.inspect_err(|_| {
-        let _ = fs::remove_file(&part);
-    })?;
-    // Until the line is durable, the `.part` file stays and marks the archive as unfinished.
-    fs::File::open(dir)
-        .and_then(|d| d.sync_all())
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
-    ledger::append(dir, &entry)
-        .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
     let _ = fs::remove_file(&part);
+    let (entry, failure) = outcome?;
     if let Some(error) = failure {
         // Quarantine only: verified backups are never pruned for a bad dump.
         let _ = retention::prune_unverified(dir);
@@ -137,7 +129,7 @@ pub fn publish_dump(
 
 type Published = (ledger::Entry, Option<String>);
 
-/// Restore-test the `.part` file (with `verify`) and give it its name; the caller records it.
+/// Restore-test the `.part` file (with `verify`), give it its name and record it.
 #[allow(clippy::too_many_arguments)]
 fn publish(
     pg: &dyn Pg,
@@ -150,6 +142,7 @@ fn publish(
     schema: &str,
     verify: Option<&Verify>,
     live_tables: usize,
+    before: Option<&str>,
 ) -> Result<Published, String> {
     fs::File::open(part)
         .and_then(|f| f.sync_all())
@@ -187,13 +180,22 @@ fn publish(
         file,
         verified,
     };
-    if target.exists() {
+    if !target.exists() {
+        fs::hard_link(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    } else if verified == "no"
+        || before.is_none_or(|text| ledger::records(text).any(|r| r.file == entry.file))
+        || !resume::hashed(&target).is_ok_and(|(sha256, _)| sha256 == entry.sha256)
+    {
         return Err(format!(
             "{}: a dump of seq {seq} already exists for this minute",
             target.display()
         ));
     }
-    fs::hard_link(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    ledger::append(dir, &entry)
+        .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
     Ok((entry, failure))
 }
 

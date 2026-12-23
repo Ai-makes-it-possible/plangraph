@@ -1,7 +1,10 @@
 use pg_keeper_backup::{
-    copy, docker::Docker, names, prune_dumps, publish_dump, restore_test, Verify, KEEP,
+    copy, docker::Docker, names, prune_dumps, publish_dump, restore_test, Verify, KEEP, LOCK_NAME,
 };
+use pg_worker_core::lockfile::{lock_private, LockError};
+use pg_worker_core::run::record_io::ensure_private_dir;
 use std::path::PathBuf;
+use std::time::Duration;
 
 const USAGE: &str = "usage: pg-keeper-backup dump --dir DIR [--verify] [--tables N] [--schema keeper] [--keep 14] [--image postgres:17] [--docker PATH] [--copy] [--hosts FILE]\n       \
 pg-keeper-backup restore-test --file DUMP [--schema keeper] [--tables N] [--image postgres:17]\n\
@@ -78,14 +81,22 @@ fn run() -> Result<String, String> {
     match cmd.as_str() {
         "dump" => {
             let dir = o.dir.ok_or("dump needs --dir")?;
+            ensure_private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let _lock = match lock_private(&dir.join(LOCK_NAME), Duration::from_secs(60)) {
+                Err(LockError::Timeout) => return Ok("another backup run is active".into()),
+                lock => lock.map_err(|e| format!("run lock: {e}"))?,
+            };
             let verify = o.verify.then_some(Verify {
                 tables: o.tables,
                 min_seq: names::MIN_SEQ,
             });
-            let entry = publish_dump(&pg, &dir, &o.schema, names::now_secs(), verify.as_ref())?;
+            let registry = o
+                .copy
+                .then(|| o.hosts.unwrap_or_else(copy::default_registry));
+            let (now, to) = (names::now_secs(), registry.as_deref());
+            let entry = publish_dump(&pg, &dir, &o.schema, now, verify.as_ref(), to)?;
             // Copies come before any pruning, so that a pruning error never stops one.
-            let copies = if o.copy && entry.verified == "yes" {
-                let registry = o.hosts.unwrap_or_else(copy::default_registry);
+            let copies = if let Some(registry) = registry.filter(|_| entry.verified == "yes") {
                 let copies = copy::to_hosts(&registry, &dir, &entry);
                 Some(copies.map_err(|e| format!("ledger: {e}; copies not recorded"))?)
             } else {

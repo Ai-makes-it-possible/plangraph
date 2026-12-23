@@ -1,112 +1,92 @@
-//! What a run that stopped left behind is finished before a new dump is made.
+//! One run at a time, and what earlier runs left behind is taken up first.
 
 #[path = "support/fleet.rs"]
 mod fleet;
 
 use fleet::{dumps, files, seed, text, Fleet, UNIT};
-use pg_keeper_backup::{ledger, names};
+use pg_keeper_backup::{ledger, names, LOCK_NAME};
 use std::fs;
-use std::process::Command;
 
 /// What the fake `pg_dump` writes.
 const DUMP: &str = "PGDMP seq=19200";
-/// The fake has no room for another archive.
-const FULL: (&str, &str) = ("FAKE_DOCKER_FULL", "1");
 
 /// A dump name of the current state, long before now.
-fn old() -> String {
-    names::dump_name(19200, 1_700_000_000)
+fn old(day: u64) -> String {
+    names::dump_name(19200, 1_700_000_000 + day * 86_400)
 }
 
-/// The id of a process that has ended.
-fn gone() -> u32 {
-    let mut child = Command::new("true").spawn().unwrap();
-    child.wait().unwrap();
-    child.id()
-}
-
-/// A ledger record of a passed restore test of `file`.
-fn record(file: &str) -> String {
-    format!("20261106T2000Z seq=19200 size=15 sha256=0 verified=yes file={file}\n")
-}
-
-/// The run finished the archive `name`, which now has `records`, and made no other dump.
-fn finished(fleet: &Fleet, name: &str, records: usize) {
+/// The files of the ledger's records, in its order.
+fn recorded(fleet: &Fleet) -> Vec<String> {
     let text = fleet.ledger();
-    let of_file = ledger::records(&text)
-        .filter(|r| r.file == name && r.verified == "yes")
-        .count();
-    assert_eq!(of_file, records, "{text}");
-    assert_eq!(dumps(&fleet.local), [name]);
-    for host in ["compact", "workstation"] {
-        assert_eq!(files(&fleet.host(host)), [name], "{host}");
-    }
+    ledger::records(&text).map(|r| r.file.to_owned()).collect()
 }
 
 #[test]
-fn an_archive_without_its_line_is_finished_instead_of_a_second_dump() {
-    // stopped after the link, and by a release that removed its temporary file
-    for linked in [true, false] {
-        let fleet = Fleet::new();
-        seed(&fleet.local, [old().as_str()], DUMP);
-        if linked {
-            let part = fleet.local.join(names::part_name(&old(), gone()));
-            fs::hard_link(fleet.local.join(old()), part).unwrap();
-        }
-        // of a process that runs, and of one that is gone before it published
-        let next = names::dump_name(19200, 1_700_086_400);
-        let live = names::part_name(&next, std::process::id());
-        let dead = names::part_name(&next, gone());
-        seed(&fleet.local, [live.as_str(), dead.as_str()], "cut");
-        let out = fleet.run_with(&UNIT, &[FULL]);
-        assert!(out.status.success(), "{}", text(&out));
-        finished(&fleet, &old(), 1);
-        let parts: Vec<_> = files(&fleet.local)
-            .into_iter()
-            .filter(|name| name.ends_with(".part"))
-            .collect();
-        assert_eq!(parts, [live], "{linked}");
-    }
-}
-
-#[test]
-fn after_a_ledger_sync_that_failed_the_retry_records_and_copies_again() {
+fn a_second_run_ends_with_a_message_while_another_holds_the_lock() {
     let fleet = Fleet::new();
-    let path = fleet.local.join(ledger::LEDGER_NAME);
-    fs::create_dir(&fleet.local).unwrap();
-    // it takes the line and refuses the sync
-    std::os::unix::fs::symlink("/dev/null", &path).unwrap();
+    seed(&fleet.local, [old(0).as_str()], DUMP);
+    let _held = pg_worker_core::lockfile::try_lock(&fleet.local.join(LOCK_NAME)).unwrap();
     let out = fleet.run_with(&UNIT, &[]);
-    assert!(!out.status.success(), "{}", text(&out));
-    assert!(text(&out).contains("ledger: "), "{}", text(&out));
-    let [name] = dumps(&fleet.local).try_into().unwrap();
-    // the line of the failed run can still be there
-    fs::remove_file(&path).unwrap();
-    fs::write(&path, record(&name)).unwrap();
-    let out = fleet.run_with(&UNIT, &[FULL]);
     assert!(out.status.success(), "{}", text(&out));
-    finished(&fleet, &name, 2);
-    assert!(!files(&fleet.local).iter().any(|n| n.ends_with(".part")));
+    assert!(text(&out).contains("another backup run is active"));
+    assert_eq!(files(&fleet.local), [LOCK_NAME.to_owned(), old(0)]);
 }
 
 #[test]
-fn an_archive_that_is_recorded_or_fails_the_test_or_had_none_is_left_as_it_is() {
-    for (file, bytes, before) in [
-        // too old to pass the restore test
-        (old(), "PGDMP seq=19100", String::new()),
-        (old(), DUMP, record(&old())),
-        (names::skipped(&old()), DUMP, String::new()),
-    ] {
-        let fleet = Fleet::new();
-        seed(&fleet.local, [file.as_str()], bytes);
-        fs::write(fleet.local.join(ledger::LEDGER_NAME), &before).unwrap();
-        let out = fleet.run_with(&UNIT, &[]);
-        assert!(out.status.success(), "{}", text(&out));
-        assert_eq!(fs::read_to_string(fleet.local.join(&file)).unwrap(), bytes);
-        // the run made its own dump, and only that one is recorded and copied
-        let added = fleet.ledger().strip_prefix(&before).unwrap().to_owned();
-        assert!(!added.contains(&file), "{added}");
-        let copied = files(&fleet.host("compact"));
-        assert!(copied.len() == 1 && copied[0] != file, "{copied:?}");
+fn unrecorded_dumps_are_all_taken_oldest_first_and_temporary_files_go() {
+    let fleet = Fleet::new();
+    // one too old to pass the restore test, and two of runs killed after the link
+    seed(&fleet.local, [old(0).as_str()], "PGDMP seq=19100");
+    seed(&fleet.local, [old(2).as_str(), old(1).as_str()], DUMP);
+    let released = fleet.local.join(names::part_name(&old(2)));
+    fs::hard_link(fleet.local.join(old(2)), released).unwrap();
+    seed(&fleet.local, [&*format!(".{}.123.part", old(3))], "cut");
+    let out = fleet.run_with(&UNIT, &[]);
+    assert!(out.status.success(), "{}", text(&out));
+    let named = format!("{}: left unrecorded", old(0));
+    assert!(text(&out).contains(&named), "{}", text(&out));
+    // then the run's own dump
+    let taken = recorded(&fleet);
+    assert_eq!((&taken[..2], taken.len()), (&[old(1), old(2)][..], 3));
+    assert!(!files(&fleet.local).iter().any(|n| n.ends_with(".part")));
+    for host in ["compact", "workstation"] {
+        assert_eq!(dumps(&fleet.host(host)), dumps(&fleet.local)[1..]);
+    }
+}
+
+#[test]
+fn a_recorded_dump_is_copied_to_the_hosts_that_the_ledger_shows_without_it() {
+    let fleet = Fleet::new();
+    // tested and recorded, as by a run that stopped before any copy
+    assert!(fleet.run_with(&["dump", "--verify"], &[]).status.success());
+    let made = dumps(&fleet.local);
+    // the next runs find no room for a dump of their own: what is missing is made up before
+    for away in ["compact", ""] {
+        let env = [("FAKE_DOCKER_FULL", "1"), ("FAKE_SSH_AWAY", away)];
+        let out = fleet.run_with(&UNIT, &env);
+        assert!(!out.status.success(), "{}", text(&out));
+        assert_eq!(files(&fleet.host("workstation")), made);
+    }
+    assert_eq!(files(&fleet.host("compact")), made);
+    let calls = fs::read_to_string(fleet.tmp.path().join("calls.log")).unwrap();
+    assert_eq!(calls.matches("scp workstation ").count(), 1, "{calls}");
+    assert_eq!(recorded(&fleet), made);
+}
+
+#[test]
+fn a_retry_in_the_same_minute_records_the_same_bytes_and_refuses_others() {
+    for args in [&["dump"][..], &UNIT[..]] {
+        for (bytes, same) in [(DUMP, true), ("other", false)] {
+            let fleet = Fleet::new();
+            let now = names::now_secs();
+            // every name that the dump of this minute or the next one may get
+            for name in [now, now + 60].map(|at| names::dump_name(19200, at)) {
+                seed(&fleet.local, [&*name, &*names::skipped(&name)], bytes);
+            }
+            let out = fleet.run_with(args, &[]);
+            assert_eq!(out.status.success(), same, "{}", text(&out));
+            assert_eq!(fleet.local.join(ledger::LEDGER_NAME).exists(), same);
+            assert!(same || text(&out).contains("already exists"));
+        }
     }
 }
