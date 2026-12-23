@@ -173,10 +173,13 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
             selected[5] = changed.iter().any(|path| selection::page_input(path));
         }
     }
-    // A merge group tests everything; the interface only when its own change reaches it.
+    // The interface follows the change itself, on a pull request and in a merge group, which
+    // otherwise tests everything.
+    let reaches = |paths: Option<&[String]>| paths.is_none_or(|paths| selection::select(paths)[6]);
     if full && args.get("event") == "merge_group" {
-        selected[6] =
-            range_paths(root, base, head).is_none_or(|paths| selection::select(&paths)[6]);
+        selected[6] = reaches(range_paths(root, base, head).as_deref());
+    } else if affected && args.get("event") == "pull_request" {
+        selected[6] = reaches(changed.as_deref());
     }
     let statuses: Vec<Value> = fs::read(args.get("statuses"))
         .ok()

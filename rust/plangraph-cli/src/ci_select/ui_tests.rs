@@ -1,8 +1,130 @@
 //! Selection and gate verdict of the interface's own checks.
 
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Component, Path, PathBuf},
+};
+
+use regex::Regex;
 use serde_json::{json, Value};
 
 use super::{gate, selection};
+
+/// Where the paths lead that the files below `folder` write as `..` strings and that leave ui/.
+/// A string is read from the file's folder, as an import or a URL, and from ui/, where the
+/// commands run. A string with a placeholder cannot be followed and is reported as written.
+fn leading_out(root: &Path, folder: &Path, found: &mut BTreeSet<String>) {
+    let quoted = Regex::new(r#"["'`](\.\.(?:/[^"'`\n]*)?)["'`]"#).unwrap();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if !["node_modules", "dist", "test-results", "playwright-report"].contains(&&*name) {
+                leading_out(root, &path, found);
+            }
+            continue;
+        }
+        if name == "package-lock.json" || name.ends_with(".md") {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+        let own = path.parent().unwrap().strip_prefix(root).unwrap();
+        for written in quoted.captures_iter(&text).map(|hit| hit[1].to_owned()) {
+            if written.contains("${") {
+                found.insert(written);
+                continue;
+            }
+            for (base, folders_count) in [(own, true), (Path::new("ui"), false)] {
+                let Some(target) = resolved(base, &written) else {
+                    continue;
+                };
+                let real = root.join(&target);
+                if !target.starts_with("ui") && (real.is_file() || folders_count && real.is_dir()) {
+                    found.insert(target.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+}
+
+/// The path below the repository that `written` names from `base`, if it stays inside.
+fn resolved(base: &Path, written: &str) -> Option<PathBuf> {
+    let mut path = base.to_path_buf();
+    for part in Path::new(written).components() {
+        match part {
+            Component::ParentDir => path.pop().then_some(())?,
+            part => path.push(part),
+        }
+    }
+    Some(path)
+}
+
+/// The checkout used by Cargo or by a remapped nextest archive.
+fn checkout() -> PathBuf {
+    std::env::current_dir()
+        .unwrap()
+        .ancestors()
+        .find(|folder| folder.join("rust/Cargo.toml").is_file())
+        .expect("CI selector test checkout")
+        .to_path_buf()
+}
+
+#[test]
+fn ci_select_ui_runs_for_every_file_that_ui_reads_outside_itself() {
+    let root = checkout();
+    let mut found = BTreeSet::new();
+    leading_out(&root, &root.join("ui"), &mut found);
+    assert!(!found.is_empty(), "the search of ui/ found no path at all");
+    let missing: Vec<_> = found
+        .iter()
+        .filter(|path| !selection::UI_FILES.contains(&path.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "add to UI_FILES in selection.rs: {missing:?}"
+    );
+    for path in selection::UI_FILES {
+        assert!(root.join(path).is_file(), "UI_FILES names no file: {path}");
+        assert!(select(&[path])[UI], "{path}");
+    }
+}
+
+#[test]
+fn ci_select_ui_search_follows_urls_imports_and_the_working_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for (path, text) in [
+        ("tools/list.txt", ""),
+        ("data/schema.json", ""),
+        ("vendor/lib.js", ""),
+        ("ui/own.ts", ""),
+        (
+            "ui/src/model/a.test.ts",
+            r#"new URL("../../../tools/list.txt", import.meta.url); import("../../own")
+               readFileSync('../data/schema.json'); join(x, "..", "y"); const up = "../nothing""#,
+        ),
+        (
+            "ui/vite.config.ts",
+            "alias: `../vendor/lib.js`, other: `../${name}.json`",
+        ),
+        ("ui/README.md", r#"see "../tools/list.txt""#),
+        ("ui/node_modules/x/index.js", r#"require("../../../data")"#),
+    ] {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    let mut found = BTreeSet::new();
+    leading_out(root, &root.join("ui"), &mut found);
+    let expected = [
+        "../${name}.json",
+        "data/schema.json",
+        "tools/list.txt",
+        "vendor/lib.js",
+    ];
+    assert_eq!(found, expected.map(str::to_owned).into());
+}
 
 /// The interface's place in a selection; the last place says "full".
 const UI: usize = 6;

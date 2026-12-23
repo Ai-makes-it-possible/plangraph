@@ -116,9 +116,16 @@ fn ci_select_selection_golden() {
             // These paths gained Rust coverage after the Python snapshot.
             expected[2] = true;
         }
-        // The interface's column stands before "full": set for a full row and for its workflow.
+        // The interface's column stands before "full": set for a full row, its workflow and the
+        // files its tests read.
+        let ui = matches!(
+            path.as_str(),
+            ".github/workflows/tests.yml"
+                | "src/plangraph/web/agents_schema.json"
+                | "tools/new_code_allowlist.txt"
+        );
         let mut row = expected.to_vec();
-        row.insert(6, expected[6] || path == ".github/workflows/tests.yml");
+        row.insert(6, expected[6] || ui);
         assert_eq!(
             selection::select(std::slice::from_ref(&path))[..],
             row[..],

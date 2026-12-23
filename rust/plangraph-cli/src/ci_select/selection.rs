@@ -11,16 +11,20 @@ use crate::deploy_manifest::scan::UNIT_EXTENSIONS;
 const PYTHON: [&str; 4] = ["src/", "tests/", "tools/", "vendor/"];
 static SKILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^skills/(?:.+\.md|[^/]+/evals/evals\.json)\z").unwrap());
-/// What the interface's job is made of besides ui/: its workflow and the box it runs npm in.
-const UI_JOB: [&str; 3] = [
+/// The files outside ui/ that run the interface's checks: what its job is made of, and what its
+/// tests read. A test searches ui/ for paths that lead out of it.
+pub(super) const UI_FILES: [&str; 6] = [
     ".github/workflows/tests.yml",
     "rust/plangraph-cli/src/live_page/web_jail.rs",
     "rust/plangraph-cli/src/live_page/web_ui_check.rs",
+    "rust/plangraph-cli/tests/owner_web/replies.json",
+    "src/plangraph/web/agents_schema.json",
+    "tools/new_code_allowlist.txt",
 ];
 
 /// Whether a change of this path runs the interface's checks.
 fn reaches_ui(path: &str) -> bool {
-    path.starts_with("ui/") || UI_JOB.contains(&path)
+    path.starts_with("ui/") || UI_FILES.contains(&path)
 }
 
 /// Whether the path is a source of the planner page, a browser test or pytest's configuration.

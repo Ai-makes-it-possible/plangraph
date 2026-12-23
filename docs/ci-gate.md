@@ -56,13 +56,13 @@ and this run left out, one line each:
 ### Interface checks
 
 The `ui` job runs the type check, unit tests, build and browser tests of `ui/`
-when a change touches `ui/`, `.github/workflows/tests.yml`, or the jail and
-command the job runs (`live_page/web_jail.rs` and `web_ui_check.rs` of
-`plangraph-cli`). A merge group selects it by the same paths; every other full
-selection runs it. `ci-gate` requires it whenever it is selected. Three files the
-tests read from outside `ui/` do not select it:
-`rust/plangraph-cli/tests/owner_web/replies.json`,
-`src/plangraph/web/agents_schema.json` and `tools/new_code_allowlist.txt`.
+when a change touches `ui/` or a file of the list `UI_FILES` in
+`ci_select/selection.rs`: `.github/workflows/tests.yml`, the jail and command the
+job runs, and the files the tests of `ui/` read outside it. A test of the
+selector searches `ui/` for paths that lead out and fails when the list lacks
+one; a change of `ui/` alone runs that test first in the merge queue. A pull
+request and a merge group select the job by the same paths; every other full
+selection runs it. `ci-gate` requires it whenever it is selected.
 
 `plangraph ci ui-check` checks the committed HEAD of a checkout. npm and the code
 of its packages run only in the bubblewrap jail of the live page's build: the

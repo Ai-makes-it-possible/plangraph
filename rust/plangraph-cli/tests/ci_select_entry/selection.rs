@@ -356,10 +356,10 @@ fn commit(root: &Path, path: &str) -> String {
     String::from_utf8(head.stdout).unwrap().trim().to_owned()
 }
 
-/// A merge group runs every suite, and the interface's checks only when its own change
-/// reaches them; every other full run runs them.
+/// A pull request and a merge group run the interface's checks when their change reaches them,
+/// though a merge group runs every other suite; every other full run runs them.
 #[test]
-fn ci_select_merge_group_runs_the_ui_checks_only_for_a_change_that_reaches_them() {
+fn ci_select_ui_follows_the_change_of_a_pull_request_and_of_a_merge_group() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("repo");
     fs::create_dir(&root).unwrap();
@@ -372,8 +372,13 @@ fn ci_select_merge_group_runs_the_ui_checks_only_for_a_change_that_reaches_them(
         ("rust/sample/src/lib.rs", "false"),
         ("docs/change.md", "false"),
         (".github/workflows/tests.yml", "true"),
+        ("tools/new_code_allowlist.txt", "true"),
+        ("src/plangraph/web/agents_schema.json", "true"),
+        ("rust/plangraph-cli/tests/owner_web/replies.json", "true"),
     ] {
         let head = commit(&root, path);
+        let pull = ["--event", "pull_request", "--base", &base, "--head", &head];
+        assert_eq!(select(&root, &pull)["ui"], ui, "{path}");
         let full = ["--full", "--base", &base, "--head", &head];
         let queued = select(&root, &[&full[..], &["--event", "merge_group"]].concat());
         assert_eq!(queued["ui"], ui, "{path}");
@@ -393,4 +398,13 @@ fn ci_select_merge_group_runs_the_ui_checks_only_for_a_change_that_reaches_them(
         &base,
     ];
     assert_eq!(select(&root, &args)["ui"], "true");
+    let pull = [
+        "--event",
+        "pull_request",
+        "--base",
+        &unread,
+        "--head",
+        &base,
+    ];
+    assert_eq!(select(&root, &pull)["ui"], "true");
 }
