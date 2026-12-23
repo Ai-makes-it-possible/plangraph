@@ -1,7 +1,7 @@
 use super::{jobs, needs, step_named, steps, workflow};
 use regex::Regex;
-use serde_json::json;
-use std::process::Command;
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, process::Command};
 
 /// The steps of the job browser that the interface's job takes as they are.
 const SHARED: [&str; 9] = [
@@ -45,6 +45,117 @@ fn the_ui_job_reuses_the_browser_steps_and_runs_npm_only_in_the_jail() {
     }
 }
 
+/// The steps that run the interface's packages and tests, in their order, and their commands.
+const RUNS: [(&str, &str); 2] = [
+    (
+        "Install the interface's packages",
+        r#""$PLANGRAPH_UI_CHECK" ci ui-check install"#,
+    ),
+    (
+        "Interface tests",
+        r#""$PLANGRAPH_UI_CHECK" ci ui-check test --shard ${{ matrix.shard }}/2"#,
+    ),
+];
+
+/// What a workflow lacks for the interface's tests to run in every shard and to count.
+fn gaps(wf: &Value) -> Vec<String> {
+    let ui = &wf["jobs"]["ui"];
+    let mut gaps = Vec::new();
+    if ui["strategy"]["matrix"] != json!({"shard": [1, 2]}) {
+        gaps.push("the shards are not 1 and 2".to_owned());
+    }
+    if !ui["continue-on-error"].is_null() {
+        gaps.push("the job may fail".to_owned());
+    }
+    let mut after = 0;
+    for (name, command) in RUNS {
+        let steps = steps(ui);
+        let Some(at) = steps.iter().position(|step| step["name"] == name) else {
+            gaps.push(format!("no step {name}"));
+            continue;
+        };
+        let step = steps[at];
+        if step["uses"] != "./.github/actions/bounded-step" || step["with"]["command"] != command {
+            gaps.push(format!("{name}: another command"));
+        }
+        if !step["if"].is_null() || !step["continue-on-error"].is_null() {
+            gaps.push(format!("{name}: may be skipped or may fail"));
+        }
+        if at < after {
+            gaps.push(format!("{name}: too early"));
+        }
+        after = at + 1;
+    }
+    if !needs(wf, "ci-gate").iter().any(|id| id == "ui") {
+        gaps.push("ci-gate does not wait for ui".to_owned());
+    }
+    let gate = step_named(
+        &wf["jobs"]["ci-gate"],
+        "Gate (jobs added beside the suites)",
+    );
+    let required = gate.filter(|step| step["continue-on-error"].is_null());
+    if !required
+        .and_then(|step| step["run"].as_str())
+        .is_some_and(|run| run.contains(r#"if [ "$UI" = true ]; then require ui; fi"#))
+    {
+        gaps.push("ci-gate does not require ui".to_owned());
+    }
+    gaps
+}
+
+/// Both shards install and test, neither step can be left out or fail unseen, and `ci-gate`
+/// requires the job. Each way of losing that is tried on a copy of the workflow.
+#[test]
+fn the_ui_job_installs_and_tests_in_both_shards_and_ci_gate_requires_it() {
+    let wf = workflow();
+    assert_eq!(gaps(&wf), Vec::<String>::new());
+    let step = |wf: &mut Value, name: &str| -> usize {
+        steps(&wf["jobs"]["ui"])
+            .iter()
+            .position(|step| step["name"] == name)
+            .unwrap()
+    };
+    let mut broken: Vec<(String, Value)> = Vec::new();
+    for (name, _) in RUNS {
+        let mut copy = wf.clone();
+        let at = step(&mut copy, name);
+        copy["jobs"]["ui"]["steps"]
+            .as_array_mut()
+            .unwrap()
+            .remove(at);
+        broken.push((format!("{name} deleted"), copy));
+        for (key, value) in [
+            ("if", json!("false")),
+            ("continue-on-error", json!(true)),
+            ("with", json!({"seconds": 1, "command": "true"})),
+        ] {
+            let mut copy = wf.clone();
+            let at = step(&mut copy, name);
+            copy["jobs"]["ui"]["steps"][at][key] = value;
+            broken.push((format!("{name} with {key}"), copy));
+        }
+    }
+    for shards in [json!([1]), json!([1, 2, 3])] {
+        let mut copy = wf.clone();
+        copy["jobs"]["ui"]["strategy"]["matrix"]["shard"] = shards.clone();
+        broken.push((format!("shards {shards}"), copy));
+    }
+    let mut copy = wf.clone();
+    copy["jobs"]["ui"]["continue-on-error"] = json!(true);
+    broken.push(("a job that may fail".into(), copy));
+    let mut copy = wf.clone();
+    let waited = copy["jobs"]["ci-gate"]["needs"].as_array_mut().unwrap();
+    waited.retain(|id| id != "ui");
+    broken.push(("ci-gate without the need".into(), copy));
+    let mut copy = wf.clone();
+    let steps = copy["jobs"]["ci-gate"]["steps"].as_array_mut().unwrap();
+    steps.retain(|step| step["name"] != "Gate (jobs added beside the suites)");
+    broken.push(("ci-gate without the requirement".into(), copy));
+    for (what, copy) in broken {
+        assert!(!gaps(&copy).is_empty(), "{what} passes");
+    }
+}
+
 /// The step for jobs beside the suites requires the job too: the base gate of the pull
 /// request that brings the job in does not know it.
 #[test]
@@ -79,6 +190,28 @@ fn the_gate_step_beside_the_suites_requires_a_selected_ui_job() {
                 .unwrap();
             let green = !selected || result == Some("success");
             assert_eq!(status.success(), green, "{selected} {result:?}");
+        }
+    }
+}
+
+/// The computed GO reads the job matrix, so each tier with the browser job names both shards.
+#[test]
+fn the_job_matrix_names_both_shards_of_the_ui_job() {
+    let wf = workflow();
+    let name = wf["jobs"]["ui"]["name"].as_str().unwrap();
+    let matrix: BTreeMap<String, BTreeMap<String, String>> =
+        toml::from_str(include_str!("../../../../deploy/ci-watch/matrix.toml")).unwrap();
+    let browser = "UI tests in headless Chromium";
+    let tiers: Vec<_> = matrix
+        .iter()
+        .filter(|(_, jobs)| jobs.contains_key(browser))
+        .collect();
+    assert_eq!(tiers.len(), 2, "the tiers with {browser}");
+    for (tier, jobs) in tiers {
+        for shard in ["1", "2"] {
+            let job = name.replace("${{ matrix.shard }}", shard);
+            let suite = jobs.get(&job).map(String::as_str);
+            assert_eq!(suite, Some("ui"), "{tier}: {job}");
         }
     }
 }
