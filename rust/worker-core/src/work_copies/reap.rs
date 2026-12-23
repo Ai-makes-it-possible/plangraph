@@ -112,14 +112,17 @@ fn record_removals(registry: &mut Registry, host: &str) -> io::Result<()> {
             // Asked again under the lock: a new checkout can stand at the path by now.
             let recorded = registry.reap_ended(host, &row.path, |fresh| {
                 let gone = removal_unrecorded(fresh);
-                gone.then_some(())
-                    .ok_or_else(|| io::Error::other("a checkout stands there again"))
+                gone.then_some(()).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotFound, "a checkout stands there again")
+                })
             });
-            if let Err(error) = recorded {
-                eprintln!(
+            match recorded {
+                // The row changed before the lock: its new holder keeps it.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => eprintln!(
                     "work-copy removal of {} not recorded: {error}",
                     row.path.display()
-                );
+                ),
+                other => other?,
             }
         }
     }

@@ -14,6 +14,9 @@ static STAGE: Mutex<&str> = Mutex::new("start");
 static FREED: AtomicU64 = AtomicU64::new(0);
 static CLAIMED: AtomicBool = AtomicBool::new(false);
 
+/// Time for the notice about a hung report before the process ends.
+const NOTICE: Duration = Duration::from_secs(1);
+
 /// Name the stage the pass is in.
 pub fn stage(name: &'static str) {
     *STAGE.lock().unwrap_or_else(PoisonError::into_inner) = name;
@@ -63,7 +66,7 @@ pub fn watch(state: PathBuf, started: Duration, end: Instant, grace: Duration) {
         std::thread::sleep((end + grace).saturating_duration_since(Instant::now()));
         let claimed = claim();
         let last = std::thread::spawn(move || {
-            std::thread::sleep(grace);
+            std::thread::sleep(if claimed { grace } else { grace + NOTICE });
             std::process::exit(0);
         });
         if claimed {
@@ -78,6 +81,9 @@ pub fn watch(state: PathBuf, started: Duration, end: Instant, grace: Duration) {
             }
             std::process::exit(0);
         }
+        // The report of the pass has the one row; when it hangs, the unit's log says so.
+        std::thread::sleep(grace);
+        eprintln!("ALERT disk hygiene hard stop: the report of the pass did not end");
         let _ = last.join();
     });
 }
@@ -96,4 +102,38 @@ fn stop_row(started: Duration) -> io::Result<serde_json::Value> {
     row["hard_stop"] = true.into();
     row["stage"] = (*STAGE.lock().unwrap_or_else(PoisonError::into_inner)).into();
     Ok(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pass has begun its report and hangs in it: the process ends and says so once.
+    #[test]
+    fn a_report_that_hangs_ends_with_a_notice() {
+        const CHILD: &str = "PG_HYGIENE_HUNG_REPORT_CHILD";
+        let name = std::thread::current().name().unwrap().to_owned();
+        if let Some(state) = std::env::var_os(CHILD).map(PathBuf::from) {
+            let second = Duration::from_secs(1);
+            begin_report();
+            watch(state, Duration::ZERO, Instant::now(), second);
+            loop {
+                std::thread::park();
+            }
+        }
+        let state = tempfile::tempdir().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", &name, "--nocapture"])
+            .env(CHILD, state.path());
+        let output = crate::host_command::capture(&mut child, Duration::from_secs(40)).unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let told = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            told.matches("ALERT disk hygiene hard stop").count(),
+            1,
+            "{told}"
+        );
+        assert!(!state.path().join("disk-hygiene.ndjson").exists());
+    }
 }
