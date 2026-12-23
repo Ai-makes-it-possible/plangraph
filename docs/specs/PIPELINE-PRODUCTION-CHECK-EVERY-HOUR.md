@@ -72,12 +72,12 @@ Slice S1, spawner: X1 to X3. Slice S2, probe and check: X4 to X11 and X15 (needs
 - X3. E1, changed. cargo target pipeline_smoke::a_run_folder_without_record_is_listed. Asserts B1's `unrecorded` list.
 - X4. E2, changed. cargo target oversight_pipeline::feeder_fails_on_bad_and_passes_on_good. Asserts B2's feeder subject over fixture result files.
 - X5. E2, changed. cargo target oversight_pipeline::spawn_fails_on_bad_and_passes_on_good. Asserts B2's spawn subject.
-- X6. E2, changed. cargo target oversight_pipeline::balance_fails_on_bad_and_passes_on_good. Asserts B2's balance subject: a busier winner with more CPU, memory or disk room passes; a dominated winner fails, an equal-score candidate with lower load passes, and so does an evaluated row with every computer refused.
+- X6. E2, changed. cargo target oversight_pipeline::balance_fails_on_bad_and_passes_on_good. Asserts B2's balance subject: a busier winner whose chooser score is not lower passes; an equal-score candidate with lower load and every factor at least the winner's passes; a dominated winner fails; an evaluated row with every computer refused fails.
 - X7. E2, changed. cargo target oversight_pipeline::records_fails_on_bad_and_passes_on_good. Asserts B2's records subject: a smoke output without the list fails.
 - X8. E2, changed. cargo target oversight_pipeline::release_fails_on_bad_and_passes_on_good. Asserts B2's release subject.
 - X9. E2, changed. cargo target oversight_pipeline::an_hour_old_failure_opens_one_incident_with_reason_and_owner. Asserts B3's single incident over two runs with a fake Keeper.
 - X10. E2, changed. cargo target oversight_pipeline::a_failing_sync_gives_one_alarm. Asserts B3's one finding naming computer, reason, installed and wanted, from a streak of 2.
-- X11. E3, changed. cargo target oversight_pipeline::probe_writes_a_result_when_a_step_dies. Asserts B4's result file.
+- X11. E3, changed. cargo target oversight_pipeline::probe_writes_a_result_when_a_step_dies. Asserts B4's result file, and that a probe which waits for a held smoke lock longer than its deadline still writes its result, the deadline counting from the moment it holds the lock and ending a run that exceeds it.
 - X15. E2, changed. cargo target plangraph-cli::feeder::runtime::placement_record::tests::an_evaluated_row_carries_tier_and_factors. Asserts B2's inputs: the dry row the judge reads holds tier and factors.
 - X12. E4, changed. cargo target host_sync_streak::two_failed_cycles_record_reason_installed_and_wanted. Asserts B5's streak record, against a failing fixture.
 - X13. E4, changed. cargo target host_sync_streak::success_clears_and_deferral_keeps_the_streak. Asserts B5's streak reset rule.
