@@ -1,7 +1,7 @@
 //! Attribute witnessed findings to measured item scopes.
 use super::*;
 use pg_worker_core::{
-    review_finding::{blocking_finding, finding_payload},
+    review_finding::{listed_path, reported, Reported},
     review_split::ReviewPart,
 };
 
@@ -87,65 +87,37 @@ fn affected<'a>(admission: &'a Admission, index: usize, part: &ReviewPart) -> BT
     result
 }
 
-/// Read an actual path/line citation. Ambiguous multiword prose needs a markup or scope cue.
-fn finding(line: &str, is_scoped_path: impl Fn(&str) -> bool) -> Option<Finding> {
-    let (severity, payload, explicit) = finding_payload(line)?;
-    let (path, line, description) = payload.match_indices(':').find_map(|(offset, _)| {
-        let (number, description) = payload[offset + 1..].split_once(char::is_whitespace)?;
-        let number: u64 = number.trim_end_matches('`').parse().ok()?;
-        let raw = &payload[..offset];
-        let path = raw.trim_matches('`');
-        if path.contains(char::is_whitespace)
-            && !explicit
-            && !raw.starts_with('`')
-            && !is_scoped_path(path)
-        {
-            return None;
-        }
-        Some((path, number, description))
-    })?;
-    let description = description
-        .trim()
-        .strip_prefix("- ")
-        .unwrap_or(description.trim());
-    (line > 0 && !description.is_empty() && pg_worker_core::review_split::valid_diff_path(path))
-        .then(|| Finding {
-            severity: severity.into(),
-            path: path.into(),
-            line,
-            description: description.into(),
-        })
-}
+/// Cited findings that name their exact owners.
+type Dissent = Vec<(Finding, BTreeSet<String>)>;
 
 /// Keep unresolvable dissent as a hold for its candidates and never derive a guessed negative.
+/// The last value is whether the answer still passes once its findings are counted.
 pub(super) fn attribution(
     admission: &Admission,
     index: usize,
-    part: &ReviewPart,
+    manifest: &ReviewManifest,
     answer: &str,
     verdict: &Value,
-) -> (Vec<(Finding, BTreeSet<String>)>, BTreeSet<String>) {
+) -> (Dissent, BTreeSet<String>, bool) {
+    let part = &manifest.parts[index];
+    let scoped = |path: &str| {
+        listed_path(manifest, path)
+            || admission.membership.contains_key(path)
+            || reader_edges(admission, index, path).next().is_some()
+    };
     let mut findings = Vec::new();
     let mut holds = BTreeSet::new();
     let mut blocking = false;
-    for line in unquoted_lines(answer) {
-        let Some(finding) = finding(line, |path| {
-            part.paths.iter().any(|scope| scope == path)
-                || admission.membership.contains_key(path)
-                || reader_edges(admission, index, path).next().is_some()
-        }) else {
-            if blocking_finding(line) {
-                blocking = true;
-                holds.extend(
-                    affected(admission, index, part)
-                        .into_iter()
-                        .map(str::to_owned),
-                );
-            }
+    for report in reported(answer, &scoped) {
+        blocking |= report.blocks();
+        let Reported::Cited(finding) = report else {
+            holds.extend(
+                affected(admission, index, part)
+                    .into_iter()
+                    .map(str::to_owned),
+            );
             continue;
         };
-        let is_blocking = finding.severity != "LOW";
-        blocking |= is_blocking;
         let (mut candidates, exact) =
             candidates(admission, index, &finding.path, Some(finding.line));
         let in_scope = part.paths.contains(&finding.path);
@@ -153,14 +125,15 @@ pub(super) fn attribution(
             candidates.extend(affected(admission, index, part));
         }
         let targets: BTreeSet<_> = candidates.into_iter().map(str::to_owned).collect();
-        if !in_scope || !exact || targets.len() != 1 || (is_blocking && verdict == "PASS") {
-            if is_blocking {
+        if !in_scope || !exact || targets.len() != 1 {
+            if finding.severity != "LOW" {
                 holds.extend(targets.iter().cloned());
             }
         } else {
             findings.push((finding, targets));
         }
     }
+    let passed = verdict == "PASS" && !blocking;
     if verdict != "PASS" && !blocking {
         holds.extend(
             affected(admission, index, part)
@@ -168,7 +141,7 @@ pub(super) fn attribution(
                 .map(str::to_owned),
         );
     }
-    (findings, holds)
+    (findings, holds, passed)
 }
 
 /// Compile each independently proven item request without dropping unrelated decisions.
@@ -181,6 +154,12 @@ pub(super) fn requests_for(
     membership_digest: &str,
     roster_digest: &str,
 ) -> Result<(Vec<Value>, BTreeMap<String, &'static str>), String> {
+    // One result per family and part: an attempt that blocks outlasts the family's passes there.
+    let blocked: BTreeSet<_> = votes
+        .iter()
+        .filter(|vote| !vote.pass)
+        .map(|vote| (vote.family.as_str(), vote.index))
+        .collect();
     let mut requests = Vec::new();
     let mut holds: BTreeMap<_, _> = admission
         .unmatched
@@ -225,8 +204,14 @@ pub(super) fn requests_for(
         let mut by_family = BTreeMap::<&str, Vec<&Vote>>::new();
         let mut coverage = BTreeMap::<usize, BTreeSet<&str>>::new();
         for vote in votes.iter().filter(|vote| applicable.contains(&vote.index)) {
-            // A dissent-only run for another item cannot be used as a PASS source.
-            if vote.outcome["verdict"] == "PASS" || has_dissent(vote) {
+            // A block names only the runs that block, so a later pass cannot change it. A PASS
+            // takes only runs that still pass with their findings counted.
+            let counts = if negative {
+                has_dissent(vote)
+            } else {
+                !blocked.contains(&(vote.family.as_str(), vote.index))
+            };
+            if counts {
                 by_family.entry(&vote.family).or_default().push(vote);
                 coverage.entry(vote.index).or_default().insert(&vote.family);
             }

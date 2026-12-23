@@ -1,5 +1,8 @@
 //! Join one list of split review seats: every attempt, ended or not, and slots being admitted.
-use pg_worker_core::review_split::{validate_review_join, ReviewManifest, ReviewPart, SeatVerdict};
+use pg_worker_core::review_split::{
+    evaluate_review_join, reusable_part_receipts, validate_review_join, ReviewHunk, ReviewManifest,
+    ReviewPart, SeatVerdict,
+};
 use serde_json::{json, Value};
 
 fn manifest() -> ReviewManifest {
@@ -68,8 +71,58 @@ fn every_attempt_of_one_family_and_part_is_counted() {
 }
 
 #[test]
-fn a_slot_being_admitted_keeps_full_coverage_pending() {
+fn a_queued_seat_keeps_full_coverage_pending() {
     let mut seats = covered();
-    seats.push(json!({"status":"queued","admitting":"opencode-go-subq-savant"}));
+    seats.push(json!({"status":"queued"}));
     assert_eq!(verdict(seats), SeatVerdict::Pending);
+}
+
+#[test]
+fn a_family_that_dissented_on_a_part_carries_no_pass_for_it_into_a_later_round() {
+    let mut old = manifest();
+    old.criteria_digest = "criteria".into();
+    for part in &mut old.parts {
+        part.dependency_digest = "callers".into();
+        part.hunks = vec![ReviewHunk {
+            paths: part.paths.clone(),
+            patch_start: 0,
+            patch_end: 1,
+            changed_lines: 1,
+        }];
+    }
+    let mut next = old.clone();
+    next.head = "c".repeat(40);
+    let answered = |run, index, answer| {
+        let mut seat = seat(run, index, answer);
+        seat["review_group"]["manifest_digest"] = json!(old.digest());
+        seat
+    };
+    let history = json!({"manifest":old,"seats":[
+        answered(1, 0, "VERDICT: PASS"),
+        answered(2, 0, "VERDICT: REQUEST_CHANGES"),
+        answered(3, 1, "VERDICT: PASS"),
+    ]});
+    let reused = reusable_part_receipts(&next, &history);
+    let runs: Vec<_> = reused.iter().map(|proof| proof["run_id"].clone()).collect();
+    assert_eq!(runs, [json!(format!("run-{:032x}", 3))]);
+}
+
+#[test]
+fn the_integration_witness_is_a_valid_passing_vote() {
+    let manifest = manifest();
+    let mut failed = seat(1, 1, "VERDICT: PASS");
+    failed["status"] = "failed".into();
+    failed["exit_code"] = 1.into();
+    let mut other = seat(2, 1, "VERDICT: REQUEST_CHANGES");
+    other["served_family"] = "deepseek".into();
+    other["chosen_leg"] = json!({"id":"opencode-go-deepseek-v4-flash","family":"deepseek"});
+    let seats = [
+        failed,
+        other,
+        seat(3, 1, "VERDICT: PASS"),
+        seat(4, 0, "VERDICT: PASS"),
+    ];
+    let join =
+        evaluate_review_join(&manifest, &manifest.head, &[], &seats, &[], &Value::Null, 1).unwrap();
+    assert_eq!(join.witness, Some(format!("run-{:032x}", 3)));
 }

@@ -169,7 +169,7 @@ fn split(
     exchange(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     let reply = exchange(
         json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
-        "name":"plangraph_agent_spawn","arguments":{"role":"review","prompt":"review","wait_seconds":95,
+        "name":"plangraph_agent_spawn","arguments":{"role":"review","prompt":"review","wait_seconds":95,"join_protocol":2,
             "writer_families":["openai"],"verbose":true,"card":{"item_key":"demo:REVIEW","item_keys":["demo:REVIEW","demo:PASS"],
             "estimate_tokens":1000,"review_parts":true,"required_review_pair":true,
             "review_checkout":checkout,"cwd":checkout,

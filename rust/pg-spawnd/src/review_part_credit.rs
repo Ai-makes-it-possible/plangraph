@@ -6,10 +6,11 @@ use crate::{
 use pg_worker_core::{
     host_command,
     lockfile::lock_private,
+    review_finding::Finding,
     review_split::{
         measure_review_patches_and_ownership, part_delivery_id, required_review_leg,
-        review_seat_count, unquoted_lines, ReviewManifest, ReviewOwnership, ReviewPathOwnership,
-        ReviewPlan, ReviewReaderEdge, REQUIRED_SEATS,
+        review_seat_count, ReviewManifest, ReviewOwnership, ReviewPathOwnership, ReviewPlan,
+        ReviewReaderEdge, REQUIRED_SEATS,
     },
     run::record_io::{atomic_write_private, ensure_private_dir},
 };
@@ -40,19 +41,13 @@ struct Binding {
     round: u64,
 }
 
-#[derive(Clone, Serialize)]
-struct Finding {
-    severity: String,
-    path: String,
-    line: u64,
-    description: String,
-}
-
 struct Vote {
     outcome: Value,
     findings: Vec<(Finding, BTreeSet<String>)>,
     holds: BTreeSet<String>,
     family: String,
+    /// The answer passes once its findings are counted.
+    pass: bool,
     index: usize,
     run: String,
     attempt: u64,
@@ -295,7 +290,8 @@ fn vote(
     let answer = outcome["answer"]
         .as_str()
         .ok_or("missing delivered source answer")?;
-    let (findings, holds) = attribution(admission, index, part, answer, &outcome["verdict"]);
+    let (findings, holds, pass) =
+        attribution(admission, index, manifest, answer, &outcome["verdict"]);
     let record_digest = sha256(&bytes);
     let delivery_digest = hash(&json!([
         scope["manifest_digest"],
@@ -310,6 +306,7 @@ fn vote(
         outcome,
         findings,
         holds,
+        pass,
         family: leg.family.into(),
         index,
         run,
@@ -321,6 +318,9 @@ fn vote(
 
 #[path = "review_part_credit_attribution.rs"]
 mod attribution;
+#[cfg(test)]
+#[path = "review_part_reader_tests.rs"]
+mod reader_tests;
 use attribution::{attribution, is_integration, owners, requests_for};
 
 /// Hash a compact serialization of an ordered record.

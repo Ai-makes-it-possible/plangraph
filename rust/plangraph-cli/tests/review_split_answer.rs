@@ -58,7 +58,7 @@ fn review(root: &Path, work: &Path, range: (&str, &str), reply: &Value) -> (Outp
     fs::write(&reply_path, reply.to_string()).unwrap();
     write_private_executable(
         bin.join("pg-spawnd"),
-        "#!/bin/sh\ncat >/dev/null\ncat \"$SPLIT_REPLY\"\n",
+        "#!/bin/sh\ncat >\"$SPLIT_REPLY.request\"\ncat \"$SPLIT_REPLY\"\n",
     );
     let path = std::env::join_paths(
         std::iter::once(bin.clone())
@@ -112,4 +112,7 @@ fn a_split_answer_with_an_open_seat_or_an_old_protocol_is_no_approval() {
 
     let (output, approved) = review(tmp.path(), &work, range, &full);
     assert!(approved && output.status.success(), "{output:?}");
+    let sent: Value =
+        serde_json::from_slice(&fs::read(tmp.path().join("reply.json.request")).unwrap()).unwrap();
+    assert_eq!(sent["join_protocol"], 2, "{sent}");
 }

@@ -1,4 +1,13 @@
 use super::*;
+use pg_worker_core::review_finding::read_line;
+
+/// Read one line as the reader does, with no path known beyond the given one.
+fn cited(line: &str, known: &str) -> Option<pg_worker_core::review_finding::Finding> {
+    match read_line(line, &|path: &str| path == known)? {
+        Reported::Cited(finding) => Some(finding),
+        Reported::Uncited => None,
+    }
+}
 
 #[test]
 fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
@@ -8,7 +17,7 @@ fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
         "  - __HIGH:__ `src/lib.rs:8` caller still uses the old contract",
         "2. HIGH src/lib.rs:8 caller still uses the old contract",
     ] {
-        let parsed = finding(line, |_| false).unwrap_or_else(|| panic!("{line}"));
+        let parsed = cited(line, "").unwrap_or_else(|| panic!("{line}"));
         assert_eq!(parsed.path, "src/lib.rs");
         assert_eq!(parsed.line, 8);
         assert_eq!(parsed.description, "caller still uses the old contract");
@@ -22,18 +31,15 @@ fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
         "HIGH priority note: see line:8 here",
         "HIGH priority note: see src/lib.rs:8 here",
     ] {
-        assert!(finding(line, |_| false).is_none(), "{line}");
-        assert!(!blocking_finding(line), "{line}");
+        assert!(read_line(line, &|_: &str| false).is_none(), "{line}");
     }
     for path in ["_build/x.rs", "a dir/lib.rs", "*literal.rs"] {
         let line = format!("FINDING: **HIGH:** {path}:8 - retains the literal path");
-        assert_eq!(finding(&line, |_| false).unwrap().path, path);
+        assert_eq!(cited(&line, "").unwrap().path, path);
         let line = format!("FINDING: HIGH:{path}:8 description");
-        assert_eq!(finding(&line, |_| false).unwrap().path, path);
+        assert_eq!(cited(&line, "").unwrap().path, path);
     }
-    let spaced = finding("HIGH a dir/lib.rs:8 description", |path| {
-        path == "a dir/lib.rs"
-    });
+    let spaced = cited("HIGH a dir/lib.rs:8 description", "a dir/lib.rs");
     assert_eq!(spaced.unwrap().path, "a dir/lib.rs");
 }
 
@@ -120,8 +126,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         ),
         ("FINDING: HIGH a.rs - missing line", "PASS", vec!["demo:A"]),
     ] {
-        let (findings, holds) =
-            attribution(&admission, 2, &manifest.parts[2], answer, &json!(verdict));
+        let (findings, holds, _) = attribution(&admission, 2, &manifest, answer, &json!(verdict));
         assert!(findings.is_empty(), "{answer}");
         assert_eq!(
             holds,
@@ -129,18 +134,18 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
             "{answer}"
         );
     }
-    let (findings, holds) = attribution(
+    let (findings, holds, _) = attribution(
         &admission,
         1,
-        &manifest.parts[1],
+        &manifest,
         "HIGH reader notes/caller.rs:19 - reader from another part",
         &json!("PASS"),
     );
     assert!(findings.is_empty() && holds.is_empty());
-    let (findings, holds) = attribution(
+    let (findings, holds, _) = attribution(
         &admission,
         2,
-        &manifest.parts[2],
+        &manifest,
         "HIGH: none\nMED: no issues\n- **HIGH:** none\nHIGH priority note: see line:8 here",
         &json!("PASS"),
     );
@@ -161,14 +166,10 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
     .into_iter()
     .enumerate()
     .map(|(n, (index, family, verdict, answer))| {
-        let (findings, holds) = attribution(
-            &admission,
-            index,
-            &manifest.parts[index],
-            answer,
-            &json!(verdict),
-        );
+        let (findings, holds, pass) =
+            attribution(&admission, index, &manifest, answer, &json!(verdict));
         Vote {
+            pass,
             outcome: json!({"verdict":verdict}),
             findings,
             holds,
@@ -193,7 +194,9 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
     .unwrap();
     assert!(holds.is_empty(), "{holds:?}");
     assert_eq!(requests[0]["key"], "demo:A");
-    assert_eq!(requests[0]["families"][1]["verdict"], "REQUEST_CHANGES");
+    // A block names only the families that block, so a later pass cannot change it.
+    assert_eq!(requests[0]["families"].as_array().unwrap().len(), 1);
+    assert_eq!(requests[0]["families"][0]["verdict"], "REQUEST_CHANGES");
     assert_eq!(requests[1]["key"], "demo:B");
     assert_eq!(requests[1]["families"][1]["family"], "deepseek");
     assert!(requests[1]["families"]
@@ -310,14 +313,10 @@ fn single_item(
             } else {
                 "REQUEST_CHANGES"
             });
-            let (findings, holds) = attribution(
-                &admission,
-                *index,
-                &manifest.parts[*index],
-                answer,
-                &verdict,
-            );
+            let (findings, holds, pass) =
+                attribution(&admission, *index, &manifest, answer, &verdict);
             Vote {
+                pass,
                 outcome: json!({"verdict":verdict}),
                 findings,
                 holds,
@@ -367,6 +366,17 @@ fn recorded_seat_count_keeps_dissent_and_missing_scopes_held() {
             assert_eq!(verdict, "REQUEST_CHANGES", "{severity} {rule:?}");
         }
     }
+    // A block names its blocking families only, so a spare that passes later changes nothing.
+    let one_blocks = [
+        (0, "muse", "FINDING: HIGH a.rs:1 - dissent"),
+        (1, "muse", ""),
+    ];
+    let mut later = one_blocks.to_vec();
+    later.extend([(0, "deepseek", ""), (1, "deepseek", "")]);
+    assert_eq!(
+        single_item(single, &one_blocks).0,
+        single_item(single, &later).0
+    );
     // The family minimum counts for a PASS only: one family's block goes out.
     let dissent = [(0, "muse", "FINDING: HIGH a.rs:1 - dissent")];
     let (requests, _) = single_item(pair, &dissent);

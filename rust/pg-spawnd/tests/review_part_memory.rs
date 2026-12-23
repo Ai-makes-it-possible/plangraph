@@ -151,6 +151,7 @@ fn large_split_daemon_reuses_one_prior_manifest() {
         json!({
             "name":"plangraph_agent_spawn",
             "arguments":{"role":"review","prompt":"review","wait_seconds":0,"verbose":true,
+                "join_protocol":2,
                 "card":{"review_parts":true,"required_review_pair":true,"review_checkout":repo,
                     "review_previous_head":previous,"review_criteria_digest":"fixture",
                     "diff_ref":{"repo":repo,"base":base,"head":head}}}

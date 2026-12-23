@@ -1,8 +1,7 @@
 //! Require independently served verdicts for every pinned manifest scope.
 use super::{ReviewManifest, SeatVerdict, CODEX_REVIEW_LEG};
-use crate::review_finding::with_findings;
-use crate::review_text::{completed_seat_verdict, record_answer, AnswerDecision};
-use crate::run::record::valid_run_id;
+use crate::review_finding::{listed_path, seat_decision};
+use crate::review_text::{record_answer, AnswerDecision};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -132,71 +131,16 @@ pub fn joined_part_verdict<'a>(
     if families.len() != required.len() || families.is_empty() {
         return Err("invalid split review range or required families".into());
     }
-    let (block, covered) = join_votes(manifest, expected_head, families.len(), votes, |family| {
+    let joined = join_votes(manifest, expected_head, families.len(), votes, |family| {
         families.contains(family)
     })?;
-    Ok(block.unwrap_or(if covered.len() == manifest.parts.len() {
-        SeatVerdict::Pass
-    } else {
-        SeatVerdict::Pending
-    }))
-}
-
-/// Check the run and scope binding shared by votes and guard rejections.
-fn scope_matches(manifest: &ReviewManifest, digest: &str, vote: &PartVote<'_>) -> bool {
-    vote.head == manifest.head
-        && vote.manifest_digest == digest
-        && valid_run_id(vote.run)
-        && manifest
-            .parts
-            .get(vote.index)
-            .is_some_and(|part| part.digest == vote.patch_digest)
-}
-
-/// Return any block and the scopes that enough distinct eligible families passed.
-fn join_votes<'a>(
-    manifest: &ReviewManifest,
-    expected_head: &str,
-    required: usize,
-    votes: impl IntoIterator<Item = PartVote<'a>>,
-    eligible: impl Fn(&str) -> bool,
-) -> Result<(Option<SeatVerdict>, BTreeSet<usize>), String> {
-    if expected_head != manifest.head || manifest.parts.len() < 2 {
-        return Err("invalid split review range or required families".into());
-    }
-    let digest = manifest.digest();
-    let mut runs = BTreeSet::new();
-    let mut matrix = BTreeMap::new();
-    for vote in votes {
-        if !scope_matches(manifest, &digest, &vote)
-            || !eligible(vote.family)
-            || !runs.insert(vote.run)
-        {
-            return Err("split review witness does not match a unique manifest slot".into());
-        }
-        // A family can hold several attempts at one scope. A block outlasts a pass.
-        let slot = matrix
-            .entry((vote.family, vote.index))
-            .or_insert(vote.verdict);
-        if *slot == SeatVerdict::Pass || vote.verdict == SeatVerdict::RequestChanges {
-            *slot = vote.verdict;
-        }
-    }
-    let mut coverage = vec![0; manifest.parts.len()];
-    for ((_, index), verdict) in &matrix {
-        if *verdict == SeatVerdict::Pass {
-            coverage[*index] += 1;
-        }
-    }
-    let covered: BTreeSet<_> = coverage
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, count)| (count >= required).then_some(index))
-        .collect();
-    let block = [SeatVerdict::RequestChanges, SeatVerdict::Fail]
-        .into_iter()
-        .find(|outcome| matrix.values().any(|verdict| verdict == outcome));
-    Ok((block, covered))
+    Ok(joined
+        .block
+        .unwrap_or(if joined.covered.len() == manifest.parts.len() {
+            SeatVerdict::Pass
+        } else {
+            SeatVerdict::Pending
+        }))
 }
 
 /// Evaluated witness and coverage state shared by spare dispatch and receipt validation.
@@ -207,6 +151,8 @@ pub struct ReviewJoin {
     pub passing_families: BTreeSet<String>,
     /// The actual witnessed run assigned to each validated manifest index.
     pub delivered: BTreeMap<String, usize>,
+    /// A valid passing vote of the integration scope, from a family that does not block it.
+    pub witness: Option<String>,
 }
 
 impl ReviewJoin {
@@ -286,10 +232,10 @@ pub fn evaluate_review_join<'a>(
             continue;
         }
         let text = record_answer(record).unwrap_or_default();
-        let Some(decision) = completed_seat_verdict(record, &text) else {
+        let scoped = |path: &str| listed_path(manifest, path);
+        let Some(decision) = seat_decision(record, &text, &scoped) else {
             continue;
         };
-        let decision = with_findings(decision, &text);
         let verdict = decision.verdict();
         if decision == AnswerDecision::GuardFailure {
             let scope = PartVote::from_record(record, "", verdict)
@@ -370,19 +316,36 @@ pub fn evaluate_review_join<'a>(
         .iter()
         .map(|vote| (vote.run.to_owned(), vote.index))
         .collect();
-    let (block, covered) = join_votes(manifest, head, count, votes, |_| true)?;
-    let verdict = block
+    let anchor = manifest
+        .parts
+        .iter()
+        .position(|part| part.name.as_deref() == Some("integration"));
+    let passes: Vec<_> = votes
+        .iter()
+        .filter(|vote| vote.verdict == SeatVerdict::Pass && Some(vote.index) == anchor)
+        .map(|vote| (vote.family, vote.run.to_owned()))
+        .collect();
+    let joined = join_votes(manifest, head, count, votes, |_| true)?;
+    let witness = passes.into_iter().find_map(|(family, run)| {
+        (joined.results.get(&(family, anchor?)) == Some(&SeatVerdict::Pass)).then_some(run)
+    });
+    let verdict = joined
+        .block
         .or(guard_failed.then_some(SeatVerdict::Fail))
         .or(pending.then_some(SeatVerdict::Pending))
-        .or((covered.len() == manifest.parts.len()).then_some(SeatVerdict::Pass));
+        .or((joined.covered.len() == manifest.parts.len()).then_some(SeatVerdict::Pass));
     Ok(ReviewJoin {
         verdict,
-        covered,
+        covered: joined.covered,
         passing_families,
         delivered,
+        witness,
     })
 }
 
+#[path = "review_part_matrix.rs"]
+mod matrix;
+use matrix::{join_votes, scope_matches};
 #[path = "review_part_receipt.rs"]
 mod receipt;
 use receipt::{codex_session_witnessed, prior_manifest};

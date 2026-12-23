@@ -169,7 +169,8 @@ pub fn dispatch_review_parts_typed(
     card["review_checkout"] = json!(checkout);
     let args = json!({
         "role":"review", "verbose":true, "card":card, "prompt":prompt,
-        "writer_families":writers, "wait_seconds":wait_seconds, "dry_run":dry
+        "writer_families":writers, "wait_seconds":wait_seconds, "dry_run":dry,
+        "join_protocol":REVIEW_JOIN_PROTOCOL
     });
     let response = dispatch(&args)?;
     let spoken = response["join_protocol"].as_u64().unwrap_or(1);

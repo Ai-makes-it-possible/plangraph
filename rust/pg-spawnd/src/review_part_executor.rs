@@ -26,7 +26,7 @@ const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
 use attempt::{inspect, needs_attempt};
-pub(crate) use attempt::{list_saved, refresh_seats};
+pub(crate) use attempt::{list_saved, lock_review, refresh_seats};
 #[path = "review_part_state.rs"]
 mod state_file;
 use state_file::Saved;

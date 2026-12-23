@@ -6,11 +6,11 @@ use crate::{
     placement::{parameter, Args},
 };
 use pg_worker_core::{
-    lockfile::try_lock,
+    lockfile::{lock_private, LockError, LockGuard},
     review_split::{digest, ReviewLimits, ReviewManifest, REQUIRED_LEGS},
 };
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 /// Name the attempt state one family slot keeps for a manifest and request.
 pub(super) fn slot_key(manifest: &str, leg: &Value, args: &Args, dry: bool) -> String {
@@ -43,8 +43,35 @@ fn listed(state: &Path, id: &str) -> Option<Value> {
     Some(record)
 }
 
+/// Let one dispatch of a review run at a time. Only its holder admits seats or publishes a result.
+/// The kernel lock ends with the process that holds it.
+pub(crate) fn lock_review(
+    state: &Path,
+    args: &Args,
+    budget: Duration,
+) -> Result<LockGuard, ToolError> {
+    let review = digest(
+        &serde_json::to_vec(&json!([
+            args.get("card"),
+            args.get("prompt"),
+            args.get("review_of"),
+            args.get("dry_run")
+        ]))
+        .expect("review identity serializes"),
+    );
+    let directory = state.join("review-parts");
+    std::fs::create_dir_all(&directory)
+        .map_err(|_| parameter("review part state directory unavailable"))?;
+    lock_private(&directory.join(format!("review-{review}.lock")), budget).map_err(|error| {
+        parameter(match error {
+            LockError::Timeout => "another dispatch of this review is running",
+            LockError::Io(_) => "review lock is unavailable",
+        })
+    })
+}
+
 /// Complete the route's seats with every saved attempt of this review, in whichever family slot it
-/// sits, and with one open entry for each slot another call is admitting.
+/// sits. The review lock keeps other calls from admitting seats while the list is read.
 pub(crate) fn list_saved(
     state: &Path,
     args: &Args,
@@ -54,18 +81,7 @@ pub(crate) fn list_saved(
     let directory = state.join("review-parts");
     for leg in REQUIRED_LEGS {
         let key = slot_key(&manifest.digest(), &json!(leg.id), args, false);
-        // The attempt file is read only under the lock: an admission saves it after locking.
-        let saved = match try_lock(&directory.join(format!("{key}.lock")))
-            .map_err(|_| parameter("review part lock unavailable"))?
-        {
-            Some(_lock) => {
-                Saved::load(&directory.join(format!("{key}.json")), manifest.parts.len())?
-            }
-            None => {
-                seats.push(json!({"status":"queued","admitting":leg.id}));
-                continue;
-            }
-        };
+        let saved = Saved::load(&directory.join(format!("{key}.json")), manifest.parts.len())?;
         for record in saved
             .attempts
             .iter()
@@ -216,6 +232,30 @@ pub(super) fn next_leg<'a>(
 mod tests {
     use super::*;
     use pg_worker_core::review_split::{plan_review_parts, MeasuredPatch};
+
+    /// A second call of one review gives up while the first holds it. Another review runs.
+    #[test]
+    fn a_held_review_refuses_a_second_dispatch_and_frees_on_drop() {
+        let state = tempfile::tempdir().unwrap();
+        let args = |prompt: &str| {
+            json!({"card":{},"prompt":prompt})
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+        let lock = |prompt| lock_review(state.path(), &args(prompt), Duration::from_millis(50));
+        let held = lock("one").unwrap_or_else(|_| panic!("free review"));
+        let Err(refused) = lock("one") else {
+            panic!("a held review was locked twice");
+        };
+        assert_eq!(
+            refused.into_error_data().message,
+            "another dispatch of this review is running"
+        );
+        assert!(lock("two").is_ok());
+        drop(held);
+        assert!(lock("one").is_ok());
+    }
 
     #[test]
     fn fixround_missing_part_verdict_advances_to_the_next_eligible_leg() {

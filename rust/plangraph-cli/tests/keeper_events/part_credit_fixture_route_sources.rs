@@ -1,7 +1,7 @@
 //! Check how the fixture's two owned paths roll up into Keeper family receipts.
 use pg_worker_core::review_split::REQUIRED_LEGS;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Compare the receipt with the exact contributing runs from the witnessed parts.
 pub(super) fn assert_receipt_sources(receipt: &Value, checked: &[Value]) {
@@ -13,7 +13,6 @@ pub(super) fn assert_receipt_sources(receipt: &Value, checked: &[Value]) {
     };
     let negative = item == "demo:REVIEW";
     let mut sources = BTreeMap::<_, Vec<_>>::new();
-    let mut dissenting = BTreeSet::new();
     for run in checked {
         let paths = run["part"]["paths"].as_array().unwrap();
         assert!(paths.iter().all(|path| matches!(
@@ -28,7 +27,8 @@ pub(super) fn assert_receipt_sources(receipt: &Value, checked: &[Value]) {
             .family;
         let applies = paths.is_empty() || paths.iter().any(|entry| entry == path);
         match run["verdict"].as_str().unwrap() {
-            "PASS" if applies => (),
+            // A block names only its blocking runs.
+            "PASS" if applies && !negative => (),
             "PASS" => continue,
             "REQUEST_CHANGES" => {
                 assert_eq!(family, "muse");
@@ -37,7 +37,6 @@ pub(super) fn assert_receipt_sources(receipt: &Value, checked: &[Value]) {
                 if !negative {
                     continue;
                 }
-                dissenting.insert(family);
             }
             verdict => panic!("unexpected routed fixture verdict: {verdict}"),
         }
@@ -47,11 +46,12 @@ pub(super) fn assert_receipt_sources(receipt: &Value, checked: &[Value]) {
             .push(run["run_id"].as_str().unwrap());
     }
 
-    assert_eq!(
-        sources.keys().copied().collect::<Vec<_>>(),
-        ["deepseek", "muse"]
-    );
-    assert_eq!(!dissenting.is_empty(), negative);
+    let expected: &[&str] = if negative {
+        &["muse"]
+    } else {
+        &["deepseek", "muse"]
+    };
+    assert_eq!(sources.keys().copied().collect::<Vec<_>>(), expected);
     let rows = receipt["families"].as_array().unwrap();
     assert_eq!(rows.len(), sources.len());
     for row in rows {
@@ -65,10 +65,8 @@ pub(super) fn assert_receipt_sources(receipt: &Value, checked: &[Value]) {
             json!(ids),
             "{item} {family} contributing runs"
         );
-        let disposition = if dissenting.contains(family) {
+        let disposition = if negative {
             "changes_requested"
-        } else if negative {
-            "recorded"
         } else {
             "passed"
         };
@@ -112,8 +110,7 @@ mod tests {
         })
         .collect();
         let receipt = json!({"key":"demo:REVIEW","families":[
-            {"family":"deepseek","source_run_ids":["run-d"],"disposition":"recorded"},
-            {"family":"muse","source_run_ids":["run-a","run-b","run-c"],"disposition":"changes_requested"}
+            {"family":"muse","source_run_ids":["run-b","run-c"],"disposition":"changes_requested"}
         ]});
         (receipt, checked)
     }
@@ -137,7 +134,7 @@ mod tests {
     #[should_panic(expected = "contributing runs")]
     fn mixed_receipt_rejects_an_omitted_dissent() {
         let (mut receipt, checked) = mixed_receipt();
-        receipt["families"][1]["source_run_ids"] = json!(["run-a", "run-b"]);
+        receipt["families"][0]["source_run_ids"] = json!(["run-b"]);
         assert_receipt_sources(&receipt, &checked);
     }
 
@@ -146,7 +143,7 @@ mod tests {
     #[should_panic(expected = "contributing runs")]
     fn mixed_receipt_rejects_a_foreign_family_run() {
         let (mut receipt, checked) = mixed_receipt();
-        receipt["families"][1]["source_run_ids"] = json!(["run-b", "run-c", "run-d"]);
+        receipt["families"][0]["source_run_ids"] = json!(["run-b", "run-c", "run-d"]);
         assert_receipt_sources(&receipt, &checked);
     }
 }

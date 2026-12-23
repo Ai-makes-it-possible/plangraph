@@ -1,6 +1,10 @@
 //! Convert a joined split review to the native writer's verdict and findings.
-use pg_worker_core::review_split::{compact_receipt, validate_review_join, SeatVerdict};
-use pg_worker_core::review_text::{completed_seat_verdict, record_answer};
+use pg_worker_core::review_finding::{listed_path, seat_decision};
+use pg_worker_core::review_split::{
+    compact_receipt, validate_review_join, ReviewManifest, SeatVerdict,
+};
+use pg_worker_core::review_text::record_answer;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
 
@@ -19,12 +23,15 @@ pub(crate) fn verdict(
     }
     let group = &hydrated;
     let joined = validate_review_join(group, head, writers)?;
+    let manifest = ReviewManifest::deserialize(&group["manifest"])
+        .map_err(|_| "split review manifest missing or malformed")?;
+    let scoped = |path: &str| listed_path(&manifest, path);
     let mut seats = Vec::new();
     let mut seen = BTreeSet::new();
     let mut merged = Vec::new();
     for record in group["seats"].as_array().into_iter().flatten() {
         let answer = record_answer(record).unwrap_or_default();
-        if completed_seat_verdict(record, &answer).is_none() {
+        if seat_decision(record, &answer, &scoped).is_none() {
             continue;
         }
         let paths: Vec<String> = serde_json::from_value(record["review_group"]["paths"].clone())

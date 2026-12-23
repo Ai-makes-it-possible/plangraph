@@ -194,15 +194,27 @@ for this implementation.
 Counted split review requires one serving family outside the writer families on
 each exact manifest scope. A card with `required_review_pair: true` requires two.
 The join and the per-item Keeper credit apply the same count, recorded on the
-joined run as `required_review_pair`. The supervisor returns one list of seats:
-the present route's and every saved attempt of the review, with one open entry
-for a slot another call is admitting. One function reads that list: a HIGH or
-MED finding of any ended seat blocks; otherwise the join is `PENDING` while a
+joined run as `required_review_pair`. One dispatch of a review runs at a time:
+the supervisor holds a kernel lock on the review until the result is published,
+and a second call that waited 60 seconds ends with `another dispatch of this
+review is running`. The supervisor returns one list of seats: the present
+route's and every saved attempt of the review. One function reads that list: a
+HIGH or MED finding of any ended seat blocks; otherwise the join is `PENDING` while a
 seat can still vote, `PASS` when every scope is covered, and `NOREVIEW` if not.
 While a seat can vote no item gets positive credit; run the review again to
-collect it. A block is published at once, also from one family of a pair. The
-answer carries `join_protocol` 2; `plangraph review` refuses an older
-supervisor, which left open seats out of its answer.
+collect it. A block is published at once, also from one family of a pair, and
+names only the blocking families.
+
+One reader takes findings from an answer for the join, the stored receipt and
+the Keeper credit: a finding names a file and line, or is a `FINDING:` line of
+HIGH or MED severity. A HIGH or MED finding makes the verdict
+`REQUEST_CHANGES` whatever the last line says. `HIGH: none`, `MED: N/A` and
+prose with a slash are no finding. A family that dissented on a scope carries
+no pass for it into a later round.
+
+The request and the answer carry `join_protocol` 2. The supervisor refuses an
+older client before any seat starts (`update plangraph on this computer`), and
+`plangraph review` refuses an older supervisor, which left open seats out.
 Different scopes may use different eligible reviewers from the
 [required review seat chain](routing.md#required-review-seat-chain).
 A witnessed negative verdict blocks approval even when a scope has enough passes. Guard

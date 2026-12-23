@@ -308,21 +308,68 @@ fn a_running_spare_is_a_review_even_when_the_route_has_no_verdict() {
     assert_eq!(joined["verdict"], "PENDING", "{joined}");
 }
 
+/// Wait until the first dispatch has its seats running.
+fn seats_running(review: &Review) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while review.running(PRIMARY).is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no seat started");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[test]
-fn a_slot_another_dispatcher_is_admitting_stays_pending() {
-    let mut review = Review::start();
-    review.dispatch(false, 2);
-    // The host admits four seats, so queued spares start once the primaries free theirs.
+fn two_dispatches_at_once_admit_one_seat_per_slot_and_give_one_result() {
+    let review = Review::start();
+    let first = review.begin(60);
+    seats_running(&review);
+    let second = review.begin(60);
+    std::thread::sleep(std::time::Duration::from_millis(500));
     review.release(PRIMARY, "pass");
-    review.release(SPARE, "fail");
-    review.wait_ended(PRIMARY);
-    review.wait_ended(SPARE);
-    let admitting = review.admit_spare_elsewhere();
-    let joined = review.dispatch(false, 60);
+    let (first, second) = (Review::finish(first), Review::finish(second));
+    assert_eq!(first["verdict"], "PASS", "{first}");
+    assert_eq!(second["verdict"], "PASS", "{second}");
+    let slots = review.saved_attempts();
+    assert_eq!(slots.len(), 3, "{slots:?}");
+    assert!(
+        slots.iter().all(|attempts| attempts.len() == 1),
+        "{slots:?}"
+    );
+}
+
+/// The review lock ends with the process that holds it, and the saved slots carry on.
+#[test]
+fn a_dispatch_after_a_killed_holder_goes_on_from_the_saved_slots() {
+    let mut review = Review::start();
+    let _lost = review.begin(60);
+    // Two changed files and the integration scope: all three seats of the first slot.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while review.saved_attempts().len() < 3 || review.running(PRIMARY).len() < 3 {
+        assert!(std::time::Instant::now() < deadline, "seats did not start");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let saved = review.saved_attempts();
+    review.restart();
+    // The next daemon is admitted at once and waits for the saved seats instead of new ones.
+    let joined = review.dispatch(false, 2);
     assert_eq!(joined["verdict"], "PENDING", "{joined}");
-    assert!(review.requests().is_empty(), "{joined}");
-    drop(admitting);
-    let joined = review.dispatch(false, 60);
-    assert_eq!(joined["verdict"], "PASS", "{joined}");
-    assert_eq!(passed_items(&review.requests()), [ITEMS[0].0, ITEMS[1].0]);
+    let now = review.saved_attempts();
+    assert!(
+        saved.iter().all(|slot| now.contains(slot)),
+        "{now:?} {joined}"
+    );
+}
+
+/// A client of the released version sends no protocol and is turned away before any seat.
+#[test]
+fn a_released_client_is_told_to_update_and_no_seat_starts() {
+    let mut review = Review::start();
+    let request = review.request(false, 5);
+    let reply = review.raw(request);
+    let message = reply["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("update plangraph on this computer"),
+        "{reply}"
+    );
+    assert!(review.saved_attempts().is_empty());
+    assert!(review.running(PRIMARY).is_empty());
 }

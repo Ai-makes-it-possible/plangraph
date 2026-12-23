@@ -2,7 +2,7 @@
 use crate::{
     errors::ToolError,
     placement::{parameter, Args},
-    review_part_executor::{list_saved, refresh_seats},
+    review_part_executor::{list_saved, lock_review, refresh_seats},
     review_part_scope::ScopePlan,
     review_split::SeatVerdict,
     runs::Runs,
@@ -22,6 +22,12 @@ pub(crate) fn dispatch(
     route: &Value,
 ) -> Result<Value, ToolError> {
     use pg_worker_core::review_split as core;
+    let spoken = args.get("join_protocol").and_then(Value::as_u64);
+    if spoken.unwrap_or(1) < core::REVIEW_JOIN_PROTOCOL {
+        return Err(parameter("update plangraph on this computer"));
+    }
+    // Held until the result is published, so no other call admits a seat this one does not see.
+    let _review = lock_review(state, args, std::time::Duration::from_secs(60))?;
     let deadline = std::time::Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
     let count = review_seat_count(&args["card"]);
     let seat_plans = repository_seat_plans(route, count).map_err(|error| {
@@ -188,12 +194,19 @@ pub(crate) fn dispatch(
         .map_err(parameter)?;
         Some(review)
     };
+    let anchor = match &verdict {
+        Some(review) => json!(review.witness),
+        None => json!(seats
+            .iter()
+            .find(|seat| seat["review_group"]["name"] == "integration")
+            .map(|seat| &seat["run_id"])),
+    };
     let mut result = json!({
         "seat_group": groups[0]["seat_group"],
         "join_protocol": pg_worker_core::review_split::REVIEW_JOIN_PROTOCOL,
         "required_review_pair":args["card"]["required_review_pair"] == true,
         "manifest_digest":groups[0]["manifest_digest"],
-        "receipt_run_id":seats.iter().find(|seat| seat["review_group"]["name"] == "integration").map(|seat| &seat["run_id"]),
+        "receipt_run_id":anchor,
         "status":"failed", "passed":false, "verdict":"FAIL",
         "reason":groups.iter().filter(|group| group["incomplete"] == true)
             .filter_map(|group| group["reason"].as_str())
