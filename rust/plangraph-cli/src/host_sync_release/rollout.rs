@@ -18,10 +18,7 @@ mod mirrors;
 #[path = "rollout_restore.rs"]
 pub(super) mod restore;
 pub(super) use health_checks::UnitBaseline;
-use health_checks::{binary_health, controller_probe, health, retry, spawn_health};
-#[path = "rollout_parent.rs"]
-mod parent;
-pub(super) use parent::{handoff_health, handoff_preflight};
+use health_checks::{binary_health, health, retry, spawn_health};
 #[path = "rollout_cli.rs"]
 mod cli;
 #[path = "rollout_markers.rs"]
@@ -143,13 +140,10 @@ impl Cycle<'_> {
         let repo = &config.repo;
         self.step = "binary-health";
         binary_health(repo, bin, names)?;
-        self.step = "controller-cli";
-        let whoami = controller_probe(repo, bin, names, &config.whoami)?;
-        let spawn = controller_probe(repo, bin, names, &config.spawn)?;
         self.step = "keeper-whoami";
-        retry(self.step, || health(repo, &whoami))?;
+        retry(self.step, || health(repo, &config.whoami))?;
         self.step = "dry-run-spawn";
-        retry(self.step, || spawn_health(repo, &spawn))?;
+        retry(self.step, || spawn_health(repo, &config.spawn))?;
         self.step = "failed-units-after";
         let newly_failed = failed_before.newly_failed(repo, |unit| {
             config
@@ -351,18 +345,17 @@ pub(super) fn legacy_receipt(
     xdg_config: Option<&Path>,
     sha: &str,
 ) -> bool {
-    policy_at(repo, &cli::policy_path(home, xdg_config)).is_some_and(|config| {
-        recovery_receipt(&receipt_path(&config.shared_dir(), sha, &config.host), sha)
-    })
-}
-
-/// The valid policy at `path`, when it names this checkout.
-fn policy_at(repo: &Path, path: &Path) -> Option<Config> {
-    let file = File::open(path).ok()?;
-    let config: Config = serde_json::from_reader(file).ok()?;
-    let repo = repo.canonicalize().ok()?;
-    let here = config.repo.canonicalize().is_ok_and(|path| path == repo);
-    (here && config.validate().is_ok()).then_some(config)
+    let Ok(config) = File::open(cli::policy_path(home, xdg_config))
+        .and_then(|file| serde_json::from_reader::<_, Config>(file).map_err(io::Error::other))
+    else {
+        return false;
+    };
+    let Ok(repo) = repo.canonicalize() else {
+        return false;
+    };
+    config.validate().is_ok()
+        && config.repo.canonicalize().is_ok_and(|path| path == repo)
+        && recovery_receipt(&receipt_path(&config.shared_dir(), sha, &config.host), sha)
 }
 
 /// Confirm publication when the shared receipt is readable and matches the journal's revision.

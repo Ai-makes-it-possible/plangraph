@@ -315,23 +315,6 @@ processes after restarting units with stale values. Profile findings have
 their own oversight entry so a healthy binary activation can proceed while
 an operator investigates a missing drive or an environment mismatch.
 
-#### Controller CLI readback
-
-A release that ships the controller CLI is complete only when its receipt
-records `plangraph`. After the install the CLI must answer
-`plangraph routing-policy required-seats` for a fixed request. A `whoami` or
-`spawn` probe that names `plangraph` runs the installed file; when the name
-resolves to another copy the cycle fails with step `controller-cli` and rolls
-back. A release that ships the spawner also has to record `pg-spawnd`.
-`--check-release` lists the digest of every installed binary.
-
-When the running CLI predates these checks, the new one makes them during
-activation, for the probes of the `host-sync.json` that the running `host-sync
-run` command names, and refuses when it cannot read that file. A configured
-interpreter that does not run is refused before anything changes, with step
-`interpreter` or, under such a CLI, while the release is prepared. The release
-is not marked bad.
-
 #### Clearing a rollout marker
 
 Run `plangraph host-sync --clear-bad REPO FULL_HEAD --reason "Verified probe recovery"`

@@ -156,10 +156,6 @@ impl Cycle<'_> {
             format!("probe candidate binaries in {}", bin.display()),
         );
         self.trace(
-            "PLAN controller-cli",
-            "require routing-policy required-seats from the installed plangraph, also for probes that name it",
-        );
-        self.trace(
             "PLAN keeper-whoami",
             format!(
                 "{} in {}",

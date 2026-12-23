@@ -1,6 +1,6 @@
 //! Gate a candidate revision and choose its activation source.
 use super::super::{object_id, refresh_main::fetch_main, rollout_handoff, unit_plan, ReleaseStamp};
-use super::health_checks::{failed_units, interpreter};
+use super::health_checks::failed_units;
 use super::{
     atomic, binary_dir, defer, git, markers, preview, readback, receipt, receipt_path, restore,
     state_path, Cycle, Gh,
@@ -226,8 +226,6 @@ impl Cycle<'_> {
                 ),
             }
         }
-        self.step = "interpreter";
-        interpreter(repo)?;
         self.step = "unit-preflight";
         let has_candidate =
             rollout_handoff::has_candidate(repo, &self.sha).map_err(|e| e.to_string())?;

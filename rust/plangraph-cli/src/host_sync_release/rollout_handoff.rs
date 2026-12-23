@@ -245,7 +245,6 @@ impl Candidate {
                 host: host.into(),
                 carryover,
                 profile,
-                parent_health: true,
             },
         )?;
         Ok(serde_json::from_value(value)?)
