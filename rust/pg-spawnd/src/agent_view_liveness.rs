@@ -156,16 +156,20 @@ fn recorded(record: &Value) -> Life {
     }
 }
 
+/// Whether the run or session behind `record` is over (`Dead`, not listed), alive or undecided.
 pub(super) fn life(source: Source, record: &Value, job: Option<&str>, roster: &Roster) -> Life {
     match source {
+        // The process decides, not the state word: a session between two passes says `done`
+        // and lives on. Where nothing proves a process, a job that says it is over is over.
+        Source::ClaudeJob => match roster.life(job, record["sessionId"].as_str()) {
+            Life::Unknown if ended(record) => Life::Dead,
+            life => life,
+        },
+        _ if ended(record) => Life::Dead,
         Source::Run | Source::Lane => recorded(record),
         Source::Session => match record["session_id"].as_str() {
             Some(session) => roster.life(record["job_id"].as_str(), Some(session)),
             None => recorded(record),
-        },
-        Source::ClaudeJob => match record["state"].as_str() {
-            Some("working" | "blocked") => roster.life(job, record["sessionId"].as_str()),
-            _ => Life::Unknown,
         },
     }
 }

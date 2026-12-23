@@ -93,3 +93,70 @@ fn only_the_one_read_says_that_the_configuration_is_missing() {
         failed("host-config", "missing")
     );
 }
+/// A session between two passes says `done` and lives on; one whose process has ended is gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_claude_job_is_listed_while_its_process_lives_whatever_its_state_says() {
+    let home = fixture();
+    empty_sources(&home);
+    let own = std::process::id();
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), own).unwrap();
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let ended = gone.id();
+    gone.wait().unwrap();
+    for (id, state) in [
+        ("between", "done"),
+        ("halted", "stopped"),
+        ("idling", "idle"),
+        ("asking", "blocked"),
+        ("over", "done"),
+        ("unlisted", "done"),
+        ("quiet", "idle"),
+    ] {
+        put(
+            &home,
+            &format!(".claude/jobs/{id}/state.json"),
+            json!({"state":state,"sessionId":format!("s-{id}"),"name":id}),
+        );
+    }
+    let listed = |data: &Value| -> Vec<(String, String)> {
+        let mut rows: Vec<_> = data["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| [&row["name"], &row["state"]].map(|v| v.as_str().unwrap().to_owned()))
+            .map(|[name, state]| (name, state))
+            .collect();
+        rows.sort();
+        rows
+    };
+    let pairs = |rows: &[(&str, &str)]| -> Vec<(String, String)> {
+        rows.iter()
+            .map(|(name, state)| (name.to_string(), state.to_string()))
+            .collect()
+    };
+    // Without a roster nothing proves a process: what says it is over stays away.
+    let data = local(&home, &home.join("state"), "local", 20.0);
+    let unproven = [
+        ("asking", "unknown"),
+        ("idling", "unknown"),
+        ("quiet", "unknown"),
+    ];
+    assert_eq!(listed(&data), pairs(&unproven));
+    let live = json!({"pid":own,"procStart":start.to_string()});
+    put(
+        &home,
+        ".claude/daemon/roster.json",
+        json!({"workers":{"between":live,"halted":live,"idling":live,"asking":live,
+            "over":{"pid":ended,"procStart":"1"}}}),
+    );
+    let data = local(&home, &home.join("state"), "local", 20.0);
+    let living = [
+        ("asking", "blocked"),
+        ("between", "waiting"),
+        ("halted", "waiting"),
+        ("idling", "idle"),
+    ];
+    assert_eq!(listed(&data), pairs(&living), "{data}");
+    cleanup(&home);
+}

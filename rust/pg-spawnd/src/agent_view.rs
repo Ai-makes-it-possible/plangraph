@@ -66,7 +66,7 @@ impl Inventory<'_> {
             Err(error) => return self.fail(source, &error),
         };
         // A mirror of another host's run is listed by the host that runs it.
-        if ended(&record) || pg_worker_core::run::review_signal::is_origin_copy(&record) {
+        if pg_worker_core::run::review_signal::is_origin_copy(&record) {
             return;
         }
         let job = path
@@ -106,6 +106,8 @@ impl Inventory<'_> {
             row["name"] = json!(job);
         }
         row["state"] = json!(match (life, row["state"].as_str()) {
+            // Only a Claude job is listed although it says it is over: its session waits.
+            (Life::Alive, _) if ended(&record) => "waiting",
             (Life::Alive, Some(state)) if state != "unknown" => state,
             (Life::Alive, _) => "running",
             _ => "unknown",
