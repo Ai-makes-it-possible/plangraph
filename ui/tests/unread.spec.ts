@@ -120,3 +120,57 @@ test("an answer whose change is not known gets the care of a changed one", async
   await page.getByRole("link", { name: "All questions" }).click()
   await expect(rowOf(page, COLOUR)).toContainText(UNCHECKED)
 })
+
+const readAgain = (page: Page) => page.evaluate(() => dispatchEvent(new Event("focus")))
+/** A save that meets a newer answer: "green". */
+async function conflict(app: { open: (hash: string) => Promise<void> }, page: Page) {
+  await open(app, page)
+  await words(page).fill("a dark one")
+  service.answerElsewhere(COLOUR, ["green"])
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText(": Green. Replace it with yours?")
+}
+
+test("a later reading that cannot read the answer ends the conflict with an older one", async ({ app, page }) => {
+  await conflict(app, page)
+  const seq = service.unreadableElsewhere(COLOUR)
+  await readAgain(page)
+  await expect(status(page)).toHaveText(UNREADABLE)
+  await expect(button(page, "Keep that answer")).toHaveCount(0)
+  await expect(button(page, "Replace it")).toHaveCount(0)
+  await page.getByRole("link", { name: "All questions" }).click()
+  await expect(rowOf(page, COLOUR)).toContainText(UNREADABLE)
+  await rowOf(page, COLOUR).getByRole("link").click()
+  await page.reload()
+  await expect(status(page)).toHaveText(UNREADABLE)
+  await expect(words(page)).toHaveValue("a dark one")
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText("Saved under your login")
+  expect(service.posts.map((p) => p.body.replaces)).toEqual([0, seq])
+})
+
+test("a later reading with a newer answer is what the conflict shows and replaces", async ({ app, page }) => {
+  await conflict(app, page)
+  const seq = service.answerElsewhere(COLOUR, ["blue"]).seq
+  await readAgain(page)
+  await expect(status(page)).toContainText(": Blue. Replace it with yours?")
+  await button(page, "Replace it").click()
+  await expect(yours(page)).toHaveText("Your answer: a dark one")
+  expect(service.posts.map((p) => p.body.replaces)).toEqual([0, seq])
+})
+
+test("a later reading that cannot read the order ends the conflict with an older one", async ({ app, page }) => {
+  await app.open("#/projects")
+  await button(page, "Change order").click()
+  service.saveElsewhere(["harbour"])
+  await button(page, "Save").click()
+  await expect(button(page, "Keep the newer order")).toBeVisible()
+  const seq = service.saveElsewhere(["harbour"])
+  service.orderUnreadable = true
+  await readAgain(page)
+  await expect(page.getByTestId("order-status")).toHaveText(ORDER_UNREADABLE)
+  await expect(button(page, "Keep the newer order")).toHaveCount(0)
+  await button(page, "Save").click()
+  await expect(page.getByTestId("order-status")).toContainText("Saved under your login")
+  expect(service.posts.at(-1)!.body.replaces).toBe(seq)
+})

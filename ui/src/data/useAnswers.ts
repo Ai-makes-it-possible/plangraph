@@ -39,7 +39,8 @@ export type AnswerStatus =
   | { kind: "saving" }
   | { kind: "unconfirmed" }
   | { kind: "refused"; reason: string }
-  | { kind: "conflict"; answer: Answer }
+  /** A newer answer than the one replaced is in effect; which one, the state of the owner says. */
+  | { kind: "conflict" }
 
 /** What is on the page when an answer is sent. */
 export interface Sent {
@@ -134,6 +135,19 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     return own === null ? undefined : drafts.get(own)
   }
 
+  /** The row in effect cannot be read: the next "Save answer" names its number and so replaces it. */
+  const replacesUnreadable = (key: string, draft: Draft, seq: number) => {
+    put(slot(key)!, { ...draft, base: seq, request: null, unsure: false })
+    mark(live(key), null)
+  }
+  // What the last reading says of an item wins over an older conflict.
+  useEffect(() => {
+    for (const [key, seq] of owner.state?.unreadable ?? []) {
+      const draft = draftOf(key)
+      if (draft && held.current.statuses.get(live(key))?.kind === "conflict") replacesUnreadable(key, draft, seq)
+    }
+  }, [owner.state, kept.statuses])
+
   const send = async (key: string, page?: Sent) => {
     const own = slot(key)
     const now = live(key)
@@ -160,10 +174,8 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     } else if (outcome.kind === "conflict") {
       const held = outcome.inEffect
       if (held?.unreadable) {
-        // The next "Save answer" names its number and so replaces it.
         service.note((state) => noteUnreadable(state, key, held.seq))
-        put(own, { ...draft, base: held.seq, request: null, unsure: false })
-        return mark(now, null)
+        return replacesUnreadable(key, draft, held.seq)
       }
       if (held?.login && held.at && held.seq !== request.replaces) {
         const { login, at, seq, to, delivery, itemChanged } = held
@@ -171,7 +183,7 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
         const newer = { options: strings(value.options), labels: strings(value.labels), text: String(value.text ?? ""), login, at, seq, to, delivery, itemChanged }
         service.note((state) => noteAnswer(state, key, newer))
         put(own, { ...sent, unsure: false })
-        return mark(now, { kind: "conflict", answer: newer })
+        return mark(now, { kind: "conflict" })
       }
       put(own, { ...draft, base: held?.seq ?? draft.base, request: null, unsure: false })
       mark(now, { kind: "refused", reason: outcome.reason })

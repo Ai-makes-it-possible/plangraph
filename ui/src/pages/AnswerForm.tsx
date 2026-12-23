@@ -23,6 +23,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   const busy = answers.busy(key)
   // A request kept from before the reload has no outcome yet.
   const status: AnswerStatus | undefined = answers.status(key) ?? (draft?.request ? { kind: "unconfirmed" } : undefined)
+  const newer = status?.kind === "conflict" ? answer : undefined
   const open = answerable(item)
   // Why it is not asked, until the owner has said something.
   const reason = answer || unreadable ? null : question.later
@@ -42,7 +43,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   const change = (ids: string[], text: string) => answers.change(key, offered.filter((o) => ids.includes(o.id)), text, item.description)
   const blank = !filled.options.length && !filled.text.trim()
   // Typing needs a viewer who is known and may write.
-  const locked = !owner.mayType || busy || status?.kind === "conflict"
+  const locked = !owner.mayType || busy || !!newer
   const closed = !owner.known
     ? "Waiting for the service to say who is logged in."
     : owner.failure === null || owner.failure === "refused"
@@ -70,18 +71,15 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   })
 
   const words = () => {
-    if (status?.kind === "conflict") {
-      // The reply does not say whether the question changed since; a later read of the state does.
-      const newer = answer?.seq === status.answer.seq ? answer : status.answer
+    if (newer) {
       const note = changeNote(newer.itemChanged)
       return `A newer answer is saved. ${savedUnder(newer.login, newer.at, owner.state?.login ?? null)}: ${chosenWords(newer)}.${note ? ` ${note}` : ""} Replace it with yours?`
     }
     if (status?.kind === "saving") return "Saving…"
     if (status?.kind === "unconfirmed") return "Not confirmed yet"
     if (status?.kind === "refused") return `Not saved: ${status.reason}`
-    if (unreadable) return UNREADABLE
     // An answer saved before the change is not one to the question shown now.
-    if (changed) return null
+    if (unreadable || changed) return null
     if (answer) return savedUnder(answer.login, answer.at, owner.state!.login)
     // The service tells only who may write which questions are answered.
     return open && !question.later && owner.state?.canWrite ? "Not answered yet" : null
@@ -92,9 +90,10 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
       <div className="flex flex-col gap-1">
         <p role="status" data-testid="answer-status" className="text-sm font-medium [overflow-wrap:anywhere] empty:hidden">
           {changed && <span className="block">The question has changed. Please read it again.</span>}
+          {unreadable && <span className="block">{UNREADABLE}</span>}
           {words()}
         </p>
-        {answer && status?.kind !== "conflict" && (
+        {answer && !newer && (
           <>
             <p data-testid="your-answer" className="text-sm [overflow-wrap:anywhere]">
               Your answer: {chosenWords(answer)}
@@ -193,9 +192,9 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
             </p>
           ) : owner.canWrite ? (
             <div className="flex flex-wrap gap-2">
-              {status?.kind === "conflict" ? (
+              {newer ? (
                 <>
-                  <Button className="h-10" onClick={() => answers.replace(key, status.answer, page)}>
+                  <Button className="h-10" onClick={() => answers.replace(key, newer, page)}>
                     Replace it
                   </Button>
                   <Button variant="outline" className="h-10" onClick={() => answers.keep(key)}>

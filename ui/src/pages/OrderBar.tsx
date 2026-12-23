@@ -1,6 +1,6 @@
 import { Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import type { Unread } from "@/data/owner"
+import type { Order, Unread } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
 import { savedUnder } from "@/lib/format"
 import type { OrderStatus, useOrderEdit } from "./useOrderEdit"
@@ -11,7 +11,7 @@ const NO_EDIT: Record<Unread, string> = {
   refused: "This login may not read the saved order, so it cannot be changed.",
 }
 
-function words(status: OrderStatus, viewer: string | null): string {
+function words(status: OrderStatus, order: Order | undefined, viewer: string | null): string {
   switch (status.kind) {
     case "saving":
       return "Saving…"
@@ -24,7 +24,7 @@ function words(status: OrderStatus, viewer: string | null): string {
     case "undoneUnread":
       return "The former order is saved, but the page could not read it back. Reload the page."
     case "conflict": {
-      const { login, at } = status.order
+      const { login, at } = order ?? {}
       return `A newer order is in force. ${login && at ? savedUnder(login, at, viewer) : ""}. Do you want to save your order anyway?`
     }
   }
@@ -36,7 +36,7 @@ export function OrderBar({ owner, edit, start }: { owner: Owner; edit: ReturnTyp
   const { draft, status, busy } = edit
   const order = state?.order
   const read = !draft && order && order.seq > 0 && order.login && order.at ? savedUnder(order.login, order.at, state.login) : null
-  const saved = !draft && order?.unreadable ? "A saved order is there, but this page cannot read it yet." : read
+  const saved = order?.unreadable ? "A saved order is there, but this page cannot read it yet." : read
   const reason = failure ? NO_EDIT[failure] : known && !canWrite ? "Only the owner can change the order." : null
   const unsendable = busy || !canWrite
   const why = reason && (
@@ -82,7 +82,7 @@ export function OrderBar({ owner, edit, start }: { owner: Owner; edit: ReturnTyp
         </div>
       )}
       <p role="status" data-testid="order-status" className="text-sm [overflow-wrap:anywhere] empty:hidden">
-        {status ? words(status, state?.login ?? null) : saved}
+        {status ? words(status, order, state?.login ?? null) : saved}
       </p>
       {!draft && why}
     </div>
