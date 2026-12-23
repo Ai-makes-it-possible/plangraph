@@ -40,6 +40,17 @@ pub struct SlotLeaseRecord {
     pub run_id: String,
     pub pid: u32,
     pub acquired_at: u64,
+    /// Process id namespace of `pid`; absent in the record of an older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid_ns: Option<u64>,
+}
+
+impl SlotLeaseRecord {
+    /// Written in another process id namespace: `pid` proves nothing to this process.
+    pub(crate) fn foreign(&self) -> bool {
+        self.pid_ns
+            .is_some_and(|ns| Some(ns) != crate::slots::pid_namespace())
+    }
 }
 
 #[derive(Debug)]
@@ -543,13 +554,13 @@ pub(crate) fn stale_reason(record: Option<&SlotLeaseRecord>, state: Option<&Path
     let Some(rec) = record else {
         return true;
     };
-    if !pid_alive(rec.pid) {
+    if !rec.foreign() && !pid_alive(rec.pid) {
         return true;
     }
     state.is_some_and(|s| run_terminal_or_missing(s, &rec.run_id))
 }
 
-/// Remove un-flocked lease files whose owner pid is dead or whose run record is terminal.
+/// Remove un-flocked lease files whose owner is gone or whose run record is terminal.
 pub fn reap_stale_leases(slots: &[PathBuf], state: Option<&Path>) -> io::Result<usize> {
     reap_stale_leases_with(slots, state, &|_| Ok(None))
 }
@@ -575,7 +586,10 @@ fn reap_stale_leases_with(
             continue;
         };
         let parsed = read_slot_record(&lease_path);
-        if stale_reason(parsed.as_ref(), state) {
+        // The lock is held here, so a holder in another process id namespace is gone too.
+        if parsed.as_ref().is_some_and(SlotLeaseRecord::foreign)
+            || stale_reason(parsed.as_ref(), state)
+        {
             match fs::remove_file(&lease_path) {
                 Ok(()) => reaped += 1,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -599,6 +613,7 @@ pub(crate) fn run_lease(
         run_id: run_id.to_owned(),
         pid: std::process::id(),
         acquired_at: unix_secs(),
+        pid_ns: crate::slots::pid_namespace(),
     };
     atomic_write_private(
         &lease_file,
@@ -731,6 +746,7 @@ fn lease_idle_slot(
             run_id: run_id.to_owned(),
             pid: std::process::id(),
             acquired_at: unix_secs(),
+            pid_ns: crate::slots::pid_namespace(),
         };
         let payload = serde_json::to_vec(&record).map_err(io::Error::other)?;
         atomic_write_private(&lease_file, &payload)?;

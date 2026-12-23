@@ -25,6 +25,8 @@ mod fallback;
 pub(crate) mod gate;
 #[path = "review_no_verdict.rs"]
 mod no_verdict;
+#[path = "review_observed.rs"]
+mod observed;
 #[path = "review_outcome.rs"]
 mod outcome;
 #[path = "review_part_report.rs"]
@@ -203,6 +205,7 @@ fn build_base_prompt(
     items: &[String],
     focus_text: Option<&str>,
     group: Option<&WriterGroup>,
+    observed: &observed::Observed,
 ) -> String {
     let mut lines = vec![
         format!("Review the changes in {base_sha}..{head_sha} carefully for correctness, regressions, and test integrity."),
@@ -219,6 +222,8 @@ fn build_base_prompt(
         [key] => lines.push(format!("Plan item: {key}")),
         keys => lines.push(format!("Plan items: {}", keys.join(" "))),
     }
+    lines.push(String::new());
+    lines.push(observed.section());
     if let Some(focus) = focus_text {
         let trimmed = focus.trim();
         if !trimmed.is_empty() {
@@ -287,7 +292,7 @@ fn review_group(
     resolved: &ResolvedRange,
     state_dir: Option<&Path>,
     work: &Path,
-    focus_text: Option<&str>,
+    (focus_text, observed): (Option<&str>, &observed::Observed),
     (writers, group): (&[String], Option<&WriterGroup>),
     reserve: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Vec<SeatOutcome>, String> {
@@ -346,6 +351,7 @@ fn review_group(
         &args.items,
         focus_text,
         group,
+        observed,
     );
     let measured = measure_diff_files(&resolved.repo_root, &resolved.base_sha, &resolved.head_sha)?;
     let tool_mode = first_leg["tool_mode"].as_str();
@@ -504,6 +510,18 @@ fn execute_range(
         None
     };
 
+    // One run of the changed tests serves every seat of this review.
+    let observed = if args.dry_run {
+        observed::Observed::preview(&resolved.head_sha)
+    } else {
+        observed::observe(
+            &resolved.repo_root,
+            &resolved.base_sha,
+            &resolved.head_sha,
+            args.state.as_deref(),
+        )
+    };
+
     if counted
         || pg_worker_core::review_split::needs_review_parts(
             &resolved.repo_root,
@@ -524,6 +542,7 @@ fn execute_range(
             &args.items,
             focus_text.as_deref(),
             None,
+            &observed,
         );
         let exclusions = family_exclusions(&families, &args.excluded_families);
         reserve()?;
@@ -550,7 +569,7 @@ fn execute_range(
             resolved,
             state_dir.as_deref(),
             tmp.path(),
-            focus_text.as_deref(),
+            (focus_text.as_deref(), &observed),
             (&families, None),
             reserve,
         )?;
@@ -564,7 +583,7 @@ fn execute_range(
                 resolved,
                 state_dir.as_deref(),
                 &dir,
-                focus_text.as_deref(),
+                (focus_text.as_deref(), &observed),
                 (&group.families, Some(group)),
                 reserve,
             )?);
@@ -735,12 +754,13 @@ mod tests {
             families: vec!["google".into()],
             commits: vec!["c1".into(), "c2".into()],
         };
-        let named = build_base_prompt("base", "head", &[], None, Some(&group));
+        let run = observed::Observed::preview("head");
+        let named = build_base_prompt("base", "head", &[], None, Some(&group), &run);
         assert!(
             named.contains("commits written by google: c1 c2"),
             "{named}"
         );
-        let plain = build_base_prompt("base", "head", &[], None, None);
+        let plain = build_base_prompt("base", "head", &[], None, None, &run);
         assert!(!plain.contains("commits written by"), "{plain}");
     }
 }

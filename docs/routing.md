@@ -481,6 +481,15 @@ For a registered-repository ref (`repo_id`, `base_sha`, `head_sha`) the Rust ser
 same trailers (`launch::with_head_writers`) and adds the families to `writer_families` before the
 launch adapter runs; an unreadable head refuses.
 
+### Reviewer session across rounds
+
+While a review run is monitored, the supervisor reads the reviewer's session id from the
+structured output of its harness and stores it on the run record, so that a later round can
+[continue that session](REVIEW-METHOD.md#the-second-round-continues-the-reviewers-session). A
+resumed command that does not report that session ends as a failed run with the reason
+`review_session_mismatch`; its answer is no verdict. A quota refusal or a passed deadline keeps
+its own reason.
+
 ## Own harness first (rule 3.53, D-6310)
 
 A model runs in the harness it is trained on: gpt in Codex (`codex`), gemini in agy, claude in

@@ -555,3 +555,9 @@ connections.
 
 The writer fixture regressions cover both bootstrap and service launch arguments,
 the private socket query, and readiness outcomes from the preflight command.
+
+## The detached HEAD audit tests
+
+`cargo test -p pg-hook --test prod_audit_detached` covers the detached audit that the Git hooks
+start. A test that reads a process from `/proc` counts both "not found" and "no such process" as an
+ended process: a process can end between the listing and the read.

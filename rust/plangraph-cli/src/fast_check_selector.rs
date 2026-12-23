@@ -126,15 +126,20 @@ fn affected_cargo_steps(
 
 /// Print affected Cargo argv for hosted CI, which owns its execution environment.
 pub(super) fn print_rust_test_plan(root: &Path, paths: &[String]) -> Result<()> {
-    let packages = packages(root, paths, true, false)?;
-    let references = affected_rust::references(root, paths)?;
-    let steps = affected_cargo_steps(root, paths, &references, &packages);
-    let commands = steps.into_iter().map(|step| step.args).collect::<Vec<_>>();
+    let commands = rust_test_plan(root, paths)?;
     println!(
         "{}",
         serde_json::to_string(&commands).map_err(|e| e.to_string())?
     );
     Ok(())
+}
+
+/// The Cargo argv of the test targets the changed `paths` of `root` affect.
+pub(crate) fn rust_test_plan(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>>> {
+    let packages = packages(root, paths, true, false)?;
+    let references = affected_rust::references(root, paths)?;
+    let steps = affected_cargo_steps(root, paths, &references, &packages);
+    Ok(steps.into_iter().map(|step| step.args).collect())
 }
 
 /// Project checkout selection into repository lint and test steps.

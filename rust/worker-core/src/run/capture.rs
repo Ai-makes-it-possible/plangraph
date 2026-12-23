@@ -2,6 +2,7 @@
 use super::{
     activity::is_activity,
     livelog::{LiveLog, LiveLogCfg},
+    review_session::SessionWitness,
     scrub::Scrubber,
     tail::{Keeper, RECENT, STDOUT_HEAD, STDOUT_TAIL},
 };
@@ -44,6 +45,7 @@ struct State {
     ts: Option<f64>,
     seq: u64,
     received_output: bool,
+    session: Option<SessionWitness>,
 }
 pub struct Capture {
     state: Mutex<State>,
@@ -99,6 +101,10 @@ impl State {
         if block.is_empty() {
             return;
         }
+        // Whole event lines, before the bounded stdout buffer discards its middle.
+        if let (0, Some(session)) = (index, self.session.as_mut()) {
+            session.feed(&block);
+        }
         let active = block.split_inclusive(['\n', '\r']).any(is_activity);
         let text = self.scrubber.scrub(&block);
         let final_text = |k: &Keeper| {
@@ -146,8 +152,18 @@ impl Capture {
                 ts: None,
                 seq: 0,
                 received_output: false,
+                session: None,
             }),
         }
+    }
+    /// Read the session announcement out of this attempt's stdout; set before the first byte.
+    pub(super) fn watch_session(&self, session: Option<SessionWitness>) {
+        self.state.lock().unwrap().session = session;
+    }
+    /// The announced session id or why there is none, and the session that was to be continued.
+    pub(super) fn session(&self) -> Option<(Result<String, &'static str>, Option<String>)> {
+        let state = self.state.lock().unwrap();
+        state.session.as_ref().map(SessionWitness::outcome)
     }
     pub fn feed(&self, stream: Stream, bytes: &[u8]) {
         let mut state = self.state.lock().unwrap();

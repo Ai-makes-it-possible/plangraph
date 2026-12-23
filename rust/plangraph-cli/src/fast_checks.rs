@@ -35,6 +35,7 @@ mod python;
 mod readiness;
 #[path = "fast_check_selector.rs"]
 mod selector;
+pub(crate) use selector::rust_test_plan;
 #[path = "fast_check_snapshot.rs"]
 mod snapshot;
 #[path = "fast_check_target.rs"]

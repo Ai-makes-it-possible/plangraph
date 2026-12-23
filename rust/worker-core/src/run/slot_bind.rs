@@ -25,7 +25,7 @@ use super::group::unit_name;
 mod restart;
 use crate::{
     hosts::Role,
-    slots::{self, ActiveSlot, SlotClass, SlotError, SlotTable, Ticket},
+    slots::{self, ActiveSlot, HolderLock, SlotClass, SlotError, SlotTable, Ticket},
 };
 pub use restart::{release_pre_exec, StartProof, Started};
 use std::{
@@ -74,6 +74,8 @@ pub(super) struct SlotBind {
     /// The `(pid, start_time)` each bound run's row is currently keyed by.
     keys: Mutex<HashMap<String, (u32, u64)>>,
     stale: Mutex<HashSet<String>>,
+    /// The ticket file this daemon keeps locked for each run it has claimed to start.
+    holders: Mutex<HashMap<String, HolderLock>>,
 }
 
 fn now_ms() -> u64 {
@@ -88,6 +90,7 @@ impl SlotBind {
             cfg,
             keys: Mutex::new(HashMap::new()),
             stale: Mutex::new(HashSet::new()),
+            holders: Mutex::new(HashMap::new()),
         })
     }
     fn owner(&self) -> (u32, u64) {
@@ -154,6 +157,23 @@ impl SlotBind {
             }
         }
     }
+    /// Keep the ticket file of `run_id` locked from before its first row until the run is
+    /// withdrawn, finished or handed over to its own process.
+    pub(super) fn hold(&self, run_id: &str) -> Result<(), BindError> {
+        let mut holders = self.holders.lock().unwrap();
+        if !holders.contains_key(run_id) {
+            let (pid, start) = self.owner();
+            let lock = slots::hold_ticket(&self.cfg.slots_dir, run_id, pid, start)
+                .map_err(|e| BindError::Dir(e.to_string()))?;
+            holders.insert(run_id.into(), lock);
+        }
+        Ok(())
+    }
+    fn let_go(&self, run_id: &str) {
+        if let Some(lock) = self.holders.lock().unwrap().remove(run_id) {
+            lock.release();
+        }
+    }
     /// Persist the pending entry of a run that waits in the local queue, under the role of the
     /// run (the role of the run record, which restart reconciliation compares).
     pub(super) fn pending(&self, run_id: &str, role: Option<Role>) -> Result<(), BindError> {
@@ -185,6 +205,7 @@ impl SlotBind {
         if let Err(error) = self.write_table(&mut stale, |_| ()) {
             eprintln!("slot ticket cleanup deferred for {run_id}: {error}");
         }
+        self.let_go(run_id);
     }
     fn write_table<R>(
         &self,
@@ -259,6 +280,14 @@ impl SlotBind {
                 .iter_mut()
                 .find(|s| s.run_id == run_id && (s.pid, s.start_time) == old);
             row.is_some_and(|row| {
+                // The row moves to the run process only once its ticket file names it: a row
+                // that names another process than its file is judged by the process id alone.
+                if let Some(lock) = self.holders.lock().unwrap().get_mut(run_id) {
+                    if let Err(error) = lock.hand_over(pid, start_time) {
+                        eprintln!("slot row of {run_id} stays with the daemon: {error}");
+                        return false;
+                    }
+                }
                 row.pid = pid;
                 row.start_time = start_time;
                 row.group = group.map(Into::into);
@@ -289,5 +318,6 @@ impl Drop for Reservation {
         if freed.unwrap_or(false) {
             let _ = slots::touch_wake(&self.bind.cfg.slots_dir);
         }
+        self.bind.let_go(&self.run_id);
     }
 }

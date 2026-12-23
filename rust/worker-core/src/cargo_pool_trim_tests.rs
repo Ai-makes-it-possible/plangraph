@@ -417,3 +417,43 @@ fn protected_project_cargo_pool_is_retained_in_apply_and_dry_run() {
             .any(|line| line.contains("protected project")));
     }
 }
+
+/// A lease written in another process id namespace is judged by the lock, never by its pid.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lease_of_another_process_id_namespace_lives_exactly_as_long_as_its_lock() {
+    use crate::cargo_pool::{lease_file_path, reap_stale_leases, SlotLeaseRecord};
+    let dir = tempfile::tempdir().unwrap();
+    let slot = dir.path().join("slot-1");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&slot).unwrap();
+    std::fs::create_dir_all(state.join("runs/outside")).unwrap();
+    std::fs::write(
+        state.join("runs/outside/record.json"),
+        r#"{"status":"running"}"#,
+    )
+    .unwrap();
+    let record = SlotLeaseRecord {
+        run_id: "outside".into(),
+        pid: u32::MAX / 2,
+        acquired_at: 1,
+        pid_ns: crate::slots::pid_namespace().map(|own| own + 1),
+    };
+    let path = lease_file_path(&slot).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    let lock = crate::cargo_cache::try_exclusive_lease(&slot)
+        .unwrap()
+        .unwrap();
+    assert!(hygiene_slot_leased(&slot, &state).unwrap());
+    assert_eq!(
+        reap_stale_leases(std::slice::from_ref(&slot), Some(&state)).unwrap(),
+        0
+    );
+    drop(lock);
+    assert!(!hygiene_slot_leased(&slot, &state).unwrap());
+    assert_eq!(
+        reap_stale_leases(std::slice::from_ref(&slot), Some(&state)).unwrap(),
+        1
+    );
+}

@@ -125,7 +125,7 @@ SEAT_LEG = "opencode-go-muse-ember" if PAIR else "mimo-v2.6-pro"
 SECOND_FAMILY = "deepseek" if MODE == "split_pair_capped" else "subq"
 SECOND_LEG = "opencode-go-deepseek-v4-flash" if MODE == "split_pair_capped" else "opencode-go-subq-savant"
 with LOG.open("a", encoding="utf-8") as fh:
-    fh.write(json.dumps({{"verb": verb, "writer_families": opts["writer_family"], "seat_family": SEAT_FAMILY, "diff_ref": card.get("diff_ref"), "item": card.get("item"), "item_keys": card.get("item_keys"), "cwd": opts.get("cwd"), "review_workspace": card.get("review_workspace"), "repository_review_required": card.get("repository_review_required"), "required_review_pair": card.get("required_review_pair"), "seats_requested": opts.get("seats", False)}}) + "\n")
+    fh.write(json.dumps({{"verb": verb, "writer_families": opts["writer_family"], "seat_family": SEAT_FAMILY, "diff_ref": card.get("diff_ref"), "item": card.get("item"), "item_keys": card.get("item_keys"), "cwd": opts.get("cwd"), "review_workspace": card.get("review_workspace"), "repository_review_required": card.get("repository_review_required"), "required_review_pair": card.get("required_review_pair"), "seats_requested": opts.get("seats", False), "prompt": Path(opts["prompt_file"]).read_text() if "prompt_file" in opts else None}}) + "\n")
 
 if verb == "route":
     # Budget for the review contract and one small patch while still forcing multiple patches to split.

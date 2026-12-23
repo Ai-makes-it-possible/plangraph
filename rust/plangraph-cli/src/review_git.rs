@@ -43,7 +43,8 @@ fn git_stdout(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-fn git_text(repo: &Path, args: &[&str]) -> Result<String, String> {
+/// The trimmed text one Git command prints.
+pub(super) fn git_text(repo: &Path, args: &[&str]) -> Result<String, String> {
     let bytes = git_stdout(repo, args)?;
     Ok(String::from_utf8_lossy(&bytes).trim().to_owned())
 }

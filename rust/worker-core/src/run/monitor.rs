@@ -189,6 +189,7 @@ fn attempt(
             scrubber: Scrubber::from_env_with_allowlist(&spec.env, &spec.allow_shas),
         }));
         capture = Some(c.clone());
+        c.watch_session(super::review_session::witness(record, &spec.args));
         let mut readers = Vec::new();
         if let Some(pipe) = g.child.stdout.take() {
             let c = c.clone();
@@ -291,6 +292,7 @@ fn attempt(
             }
         }
         c.flush_live();
+        deadline_reached |= super::review_session::settle(record, &c);
         (
             if deadline_reached {
                 1

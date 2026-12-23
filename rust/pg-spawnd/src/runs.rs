@@ -285,6 +285,15 @@ impl Runs {
             .unwrap()
             .extend(admission_fields.as_object().unwrap().clone());
         if role == "review" {
+            pg_worker_core::run::review_session::continue_round(
+                state,
+                (!dry).then_some(run_id),
+                host,
+                &args["card"],
+                leg,
+                &mut launch.argv,
+                &mut base,
+            );
             let requested = args["card"].get("expected_test");
             let receipt = crate::review_check_receipt::Attempt {
                 requested,

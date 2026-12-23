@@ -335,3 +335,40 @@ Checked result sealing uses the same Markdown field parser as the review
 evaluator. A scoped item receives passing credit only from witnessed PASS
 sources that cover its parts. A dissent for a different item is not a
 passing source.
+
+## Observed test run
+
+`plangraph review` runs the changed tests of the head once, before the first seat starts, and
+puts an `OBSERVED TEST RUN` section into the prompt of every seat and every part. The section
+names the head and one result:
+
+- `passed` or `failed`, followed by the summary lines and the names of failed tests;
+- `empty, no changed test`;
+- `unavailable`, with the reason; no test output is claimed;
+- `not run (preview)` for `--dry-run`.
+
+The changed tests are the Cargo test targets that the changed Rust files affect (the plan of
+`plangraph fast-checks --rust-test-plan`) and the changed `tests/**/test_*.py` files. Python runs
+with the interpreter the host registry names for the repository, otherwise `python3`.
+
+Nobody has reviewed these tests yet, so they run only inside `pg-jail`
+(`PG_JAIL_BIN`, otherwise the `pg-jail` beside `plangraph`), in a private detached checkout with
+its own build folder and a cleared environment. They may write only to that checkout and a scratch
+folder. `pg-jail` limits files, not the network. A host without `pg-jail` runs no test and reports
+`unavailable`. The run does not decide the verdict: the seats read it.
+
+Limits: the build starts from an empty folder and needs the crates already fetched on the host, and
+all test commands together have 30 minutes. Seats that `pg-spawnd` starts outside
+`plangraph review` do not receive this section yet.
+
+## The second round continues the reviewer's session
+
+The native harness reports a session id on its structured output. The supervisor stores it on the
+review run record as `review_session_id`. When a review request names the earlier run in
+`card.review_previous_run`, the supervisor resumes that session with the resume form of the
+harness, provided the earlier run is a finished review with the same model, host and checkout and
+the earlier head equals `review_base`. The new record says `resume: resumed` or
+`resume: unavailable` with `resume_reason`.
+
+A harness that does not print structured output gives no session id, so its next round starts a new
+session. `plangraph review` does not set `card.review_previous_run` yet.

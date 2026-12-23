@@ -1,0 +1,1 @@
+rust/worker-core/tests/sandboxed_caller.rs -> docs/worker-sandbox.md

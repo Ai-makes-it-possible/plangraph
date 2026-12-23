@@ -316,7 +316,12 @@ pub(crate) fn hygiene_slot_leased(slot: &Path, state: &Path) -> io::Result<bool>
         Err(error) => return Err(error),
     };
     let row = serde_json::from_slice::<SlotLeaseRecord>(&bytes).ok();
-    Ok(!stale_reason(row.as_ref(), Some(state)))
+    if stale_reason(row.as_ref(), Some(state)) {
+        return Ok(false);
+    }
+    // A holder in another process id namespace is alive only while it holds the lock.
+    let foreign = row.as_ref().is_some_and(SlotLeaseRecord::foreign);
+    Ok(!(foreign && crate::cargo_cache::try_exclusive_lease(slot)?.is_some()))
 }
 
 /// A size that cannot be measured is skipped and the run alarms: the totals it feeds are a lower

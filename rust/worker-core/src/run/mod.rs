@@ -27,6 +27,7 @@ pub mod record_file;
 pub mod record_io;
 mod resource;
 pub mod review_quota;
+pub mod review_session;
 pub mod review_signal;
 pub mod review_silence;
 pub mod roster;

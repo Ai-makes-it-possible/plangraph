@@ -76,6 +76,17 @@ impl Detached {
     /// Add a checkout of `head` (a commit present in `repo`) under the worktree lock.
     /// `label` names the producer in the directory name (`check-<random>-<label>`).
     pub fn add(repo: &Path, head: &str, label: &str) -> Result<Self, GitError> {
+        Self::add_with(repo, head, label, &[])
+    }
+
+    /// Like [`Detached::add`], but no Git hook starts. A relative `core.hooksPath` would
+    /// otherwise start a file of `head`, which nobody may have reviewed yet.
+    pub fn add_without_hooks(repo: &Path, head: &str, label: &str) -> Result<Self, GitError> {
+        Self::add_with(repo, head, label, &["-c", "core.hooksPath="])
+    }
+
+    /// Add the checkout with the leading Git `options`.
+    fn add_with(repo: &Path, head: &str, label: &str, options: &[&str]) -> Result<Self, GitError> {
         check_rev(head)?;
         let local = LocalEnv::discover(repo)?;
         let state = fast_check_state_dir(repo)?;
@@ -86,10 +97,8 @@ impl Detached {
             .tempdir_in(&state)?;
         let checkout = directory.path().to_string_lossy().into_owned();
         let _lock = mutation_lock(repo)?;
-        local.read(
-            repo,
-            &["worktree", "add", "--detach", "--", &checkout, head],
-        )?;
+        let add: [&str; 6] = ["worktree", "add", "--detach", "--", &checkout, head];
+        local.read(repo, &[options, &add].concat())?;
         Ok(Detached {
             repo: repo.to_path_buf(),
             directory,

@@ -490,6 +490,10 @@ integration test even when the test-reference lookup finds nothing. It starts
 the real launch adapter with the checkout-built policy CLI. See
 [CI gate](ci-gate.md) for the direct local invocation.
 
+`plangraph review` takes the same affected Rust plan for its
+[observed test run](REVIEW-METHOD.md#observed-test-run): the commands of
+`plangraph fast-checks --rust-test-plan` for the changed paths of the reviewed range.
+
 Fast checks replay each pytest node cited by a `Fails-at-Base` trailer in
 `origin/main..HEAD` once at the integration base. Invalid pins, malformed
 trailers, and failures that do not reproduce fail verification and identify
