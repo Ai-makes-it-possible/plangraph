@@ -36,6 +36,8 @@ struct Graph {
     skip: usize,
     other: Option<(&'static str, usize, Change)>,
     no_op: bool,
+    /// Writes left before the writer is gone: every later request is refused.
+    stop_after: Option<usize>,
 }
 
 impl Graph {
@@ -56,6 +58,9 @@ impl Graph {
     }
     fn reply(&mut self, headers: &str, request: &Value) -> (u16, String) {
         let query = request["query"].as_str().unwrap();
+        if self.stop_after == Some(0) {
+            return (403, "{}".into());
+        }
         if let Some((name, status, body)) = self.answer {
             if query.contains(name) {
                 if self.skip == 0 {
@@ -104,6 +109,7 @@ impl Graph {
             return (200, json!({ "commit": null }).to_string());
         }
         self.put(record, row);
+        self.stop_after = self.stop_after.map(|left| left - 1);
         let commit = json!({"graph_commit_id": self.head(), "created_at": 1,
             "graph_manifest_version": 1});
         (200, json!({ "commit": commit }).to_string())

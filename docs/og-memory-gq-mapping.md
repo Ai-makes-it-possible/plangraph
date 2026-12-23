@@ -68,8 +68,11 @@ A record without its `MemorySavedState`, or whose stored receipt names another
 412 or its answer was lost). `content_hash` covers everything a reader sees of
 the record: kind, content, actor, source and relations. A receipt of an earlier
 release names neither, so it confirms nothing: its record is unfinished until the
-same fact is remembered again, and its superseded flag stands. There is no
-migration, and the scan does not send an unchanged file again. Recall and the
+same fact is remembered again, and its superseded flag stands. Before such a
+history record is used again with other content, one state write binds its flag
+to the old content, so that a failed write cannot leave the flag on the new
+record. There is no migration step; the first scan after the upgrade reads every
+memory file again, which confirms this host's file facts. Recall and the
 outage copy do not show an unfinished record and return every other fact. Every
 write still sees it with its owner and content:
 an import by another actor than its non-empty one is `AwaitingUnfinishedRecord`, looked at again on
@@ -98,10 +101,12 @@ found. A reason never holds a server message or a stored value.
 ## Supersede and history
 A remember whose project and slug match a current fact with other content
 supersedes it; `og-memory` never deletes. Same kind: the earlier version is
-copied to the revision slug `<slug prefix>-rev-<8 letters a-p>` (sha256 of kind,
-content and source hash, at most 39 characters so redaction keeps it), its source
-path ending in ` revision-of:<slug of the original>`, through the two blocks
-above, then a third conditional `saveMemoryState` sets
+copied to the revision slug `<slug prefix>-rev-<8 letters a-p>` (sha256 of
+project, kind, slug, content and source hash, at most 39 characters so redaction
+keeps it) with every other field unchanged, through the two blocks above; the
+copy's receipt carries `revision_of` (project, kind, slug and version of the
+original). A released version left the key out of that hash: a copy under the old
+name is looked up once before a new one is written, then a third conditional `saveMemoryState` sets
 `superseded: true` on the copy with its own saved receipt, then the original
 identity is upserted. Changed kind: the earlier record keeps its identity and its
 state is flagged superseded; for an unfinished record that flag is its only state
@@ -113,10 +118,10 @@ then `Conflict`. The state half of one publication is not replayed. A revision
 copy is flagged before anything else is decided; a call that cannot flag it fails
 with `UnflaggedCopy`, the copy's slug and the cause. A copy that a stopped run
 left unflagged is looked for at its computed slug, before a remember or an import
-accepts the key as it is. It is flagged only when its source path names that key;
+accepts the key as it is. It is flagged only when its receipt names that key;
 otherwise the call writes nothing and fails with `UnprovenCopy` and both slugs,
-until the key that owns the record has settled it. A scan reads a file whose
-write failed again, also when it is back at its saved text. Recall
+until the key that owns the record has settled it. An import dry run takes the
+same decision and leaves out the write. Recall
 returns current facts; `--history true` adds the
 superseded ones. Code: `rust/og-memory/src/supersede.rs`.
 ## Claude auto-memory import and scan
@@ -131,5 +136,8 @@ directory's transcripts (`global` for the home directory). Same slug and hash is
 duplicate; changed content from the same actor supersedes; from another actor it
 is retained-blocked `ConflictingSource`, or `AwaitingUnfinishedRecord` while
 that actor's record has no saved state. The scan checkpoints a file only after a
-verified or duplicate outcome and is off until `og-memory sync-enable`.
+verified or duplicate outcome, takes the entry off disk before it imports the
+file again, and is off until `og-memory sync-enable`. `checkpoint.json` carries
+`format` 2; entries of the released bare map count as not seen. A released binary
+cannot read this form: remove the file when going back.
 Code: `rust/og-memory/src/{memory_file,claude_dir,import,sync}.rs`.

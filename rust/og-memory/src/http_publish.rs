@@ -88,7 +88,8 @@ impl Http {
             }
             (commit, saved_receipt)
         };
-        self.save_state(e, commit, &recall::bind_to(&saved_receipt, e))
+        let receipt = crate::io::marked(recall::bind_to(&saved_receipt, e), fact);
+        self.save_state(e, commit, &receipt)
             .map_err(|cause| partial(commit, cause))
     }
 

@@ -43,7 +43,7 @@ impl Transport for MockTransport {
         let receipt = Receipt(if self.omit_receipt {
             String::new()
         } else {
-            self.revision.to_string()
+            super::supersede::marked(self.revision.to_string(), v)
         });
         let e = v.envelope();
         if !self.omit_write {

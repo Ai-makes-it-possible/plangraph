@@ -181,6 +181,8 @@ pub struct Validated {
     envelope: Envelope,
     properties: BTreeMap<&'static str, String>,
     hub_edge: &'static str,
+    /// What the receipt of a revision copy has to say of its original.
+    pub(crate) revision_of: Option<serde_json::Value>,
 }
 impl Validated {
     pub fn envelope(&self) -> &Envelope {
@@ -279,6 +281,7 @@ pub fn validate(e: &Envelope, caps: &Capabilities) -> Result<Validated, Refusal>
         envelope: e.clone(),
         properties,
         hub_edge: mapping.1,
+        revision_of: None,
     })
 }
 

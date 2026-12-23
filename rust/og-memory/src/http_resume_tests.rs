@@ -2,6 +2,9 @@
 //! which receipt still counts, is read from it.
 use super::*;
 
+#[path = "http_sweep_tests.rs"]
+mod sweep;
+
 /// The graph answers the state write after `skip` others with `status`.
 fn refuse_state(graph: &Mutex<Graph>, skip: usize, status: u16) {
     let mut graph = graph.lock().unwrap();
@@ -210,58 +213,145 @@ fn a_left_copy_is_flagged_before_the_original_is_accepted_again() {
 }
 
 #[test]
-fn another_keys_copy_is_named_and_never_flagged() {
+fn an_unmarked_record_at_our_copys_name_is_named_and_never_flagged() {
     let graph = Arc::new(Mutex::new(Graph::default()));
     let mut memory = session(&graph);
     let one = remembered("same-first-twenty-six-chars-one", "One.");
-    let two = remembered("same-first-twenty-six-chars-two", "Two.");
+    let two = remembered("same-first-twenty-six-chars-two", "One.");
+    // The other key's copy stays unflagged under its own name.
     remember(&mut memory, &two).unwrap();
-    let copy = crate::io::revision_slug(&two);
     let mut changed = two.clone();
     changed.content = "Two, changed.".into();
     refuse_state(&graph, 1, 403);
     assert!(remember(&mut memory, &changed).is_err());
+    remember(&mut memory, &one).unwrap();
+    assert_eq!(memory.recall("plangraph").unwrap().saved.len(), 3);
+    // An ordinary fact at the very name a copy of ours would have.
+    let mut ordinary = one.clone();
+    ordinary.slug = crate::io::revision_slug(&one);
+    remember(&mut memory, &ordinary).unwrap();
     let current = seen(&mut memory);
     let commit = graph.lock().unwrap().commit;
     let named = format!(
-        "UnprovenCopy {{ slug: \"{}\", copy: \"{copy}\" }}",
-        one.slug
+        "UnprovenCopy {{ slug: \"{}\", copy: \"{}\" }}",
+        one.slug, ordinary.slug
     );
     assert_eq!(remember(&mut memory, &one), Err(named));
     assert_eq!(graph.lock().unwrap().commit, commit);
     assert_eq!(seen(&mut memory), current);
-    // Its own key settles it.
-    remember(&mut memory, &two).unwrap();
-    remember(&mut memory, &one).unwrap();
 }
 
 #[test]
-fn a_scan_reads_a_file_again_after_a_failed_update_even_at_its_saved_text() {
-    use crate::claude_dir::tests::{project, TempDir};
-    let root = TempDir::new("sync-left-copy");
-    let projects = root.0.join("projects");
-    let first = String::from_utf8(file("a.md", "First rule.").1).unwrap();
-    let dir = project(&projects, "/srv/code/plangraph", &[("a.md", &first)]);
-    let cfg = crate::sync::Config {
-        root: projects,
-        state: root.0.join("state"),
-        actor: "scanner@a".into(),
-        home: "/srv".into(),
-    };
-    std::fs::create_dir_all(&cfg.state).unwrap();
-    crate::sync::set_enabled(&cfg.state, true).unwrap();
+fn new_content_at_a_released_history_key_never_takes_its_flag() {
     let graph = Arc::new(Mutex::new(Graph::default()));
     let mut memory = session(&graph);
-    let caps = crate::http::capabilities();
-    let mut scan = |text: &str| {
-        std::fs::write(dir.join("memory/a.md"), text).unwrap();
-        crate::sync::run(&mut memory, &caps, &cfg, || 1000).unwrap();
-        bodies(&mut memory).0
+    let first = remembered("a", "A decision.");
+    let mut rule = first.clone();
+    rule.kind = "Rule".into();
+    remember(&mut memory, &first).unwrap();
+    remember(&mut memory, &rule).unwrap();
+    released(&graph);
+    // The state write that follows the new record fails.
+    let refused: Change = Box::new(|graph| graph.answer = Some(("saveMemoryState", 403, "{}")));
+    graph.lock().unwrap().other = Some(("insert MemoryRecord", 0, refused));
+    let mut next = first.clone();
+    next.content = "A new decision.".into();
+    assert!(remember(&mut memory, &next).is_err());
+    let records = graph.lock().unwrap().records.clone();
+    let theirs = [typed("project", "a.md", "Theirs.")];
+    let entries = import_as(&mut memory, "scanner@b", &theirs);
+    assert_eq!(reasons(&entries), [Some("AwaitingUnfinishedRecord")]);
+    assert_eq!(graph.lock().unwrap().records, records);
+}
+
+#[test]
+fn keys_with_one_prefix_keep_an_archive_each_with_the_original_path() {
+    let graph = Arc::new(Mutex::new(Graph::default()));
+    let mut memory = session(&graph);
+    let keys = ["one", "two"].map(|n| format!("same-first-twenty-six-chars-{n}"));
+    for slug in &keys {
+        let mut e = remembered(slug, "Same.");
+        remember(&mut memory, &e).unwrap();
+        e.content = "Changed.".into();
+        remember(&mut memory, &e).unwrap();
+    }
+    let history = memory.recall("plangraph").unwrap().superseded;
+    assert_eq!(history.len(), 2, "{history:?}");
+    for copy in &history {
+        assert_eq!(
+            (copy.content.as_str(), copy.source.path.as_str()),
+            ("Same.", "notes.md")
+        );
+    }
+    // The receipt of each copy names its original.
+    let graph = graph.lock().unwrap();
+    let mut named: Vec<_> = graph
+        .states
+        .iter()
+        .filter_map(|state| {
+            let receipt: Value = serde_json::from_str(state["receiptJson"].as_str()?).ok()?;
+            receipt["revision_of"]["slug"].as_str().map(str::to_owned)
+        })
+        .collect();
+    named.sort();
+    assert_eq!(named, keys);
+}
+
+#[test]
+fn a_copy_saved_under_the_released_name_is_not_written_again() {
+    let graph = Arc::new(Mutex::new(Graph::default()));
+    let mut memory = session(&graph);
+    let first = remembered("a", "A rule.");
+    remember(&mut memory, &first).unwrap();
+    let parts = ["Decision", "A rule.", "h1"].join("\0");
+    let suffix = &crate::memory_file::content_hash(parts.as_bytes())[..8];
+    let old = format!("a-rev-{suffix}");
+    let copy = {
+        let mut graph = graph.lock().unwrap();
+        let mut copy = graph.records[0].clone();
+        copy["slug"] = old.clone().into();
+        graph.put(true, copy.clone());
+        let mut state = graph.states[0].clone();
+        state["slug"] = old.clone().into();
+        state["superseded"] = json!(true);
+        graph.put(false, state);
+        copy
     };
-    assert_eq!(scan(&first).len(), 1);
-    // The update ends with the copy saved and not flagged.
-    refuse_state(&graph, 1, 403);
-    let second = String::from_utf8(file("a.md", "Second rule.").1).unwrap();
-    assert_eq!(scan(&second).len(), 2);
-    assert_eq!(scan(&first), std::slice::from_ref(&first));
+    released(&graph);
+    let mut next = first.clone();
+    next.content = "A changed rule.".into();
+    remember(&mut memory, &next).unwrap();
+    let graph = graph.lock().unwrap();
+    assert_eq!(graph.records.len(), 2);
+    assert!(graph.records.contains(&copy));
+}
+
+#[test]
+fn a_dry_run_and_a_write_answer_one_reading_alike() {
+    let graph = Arc::new(Mutex::new(Graph::default()));
+    let mut memory = session(&graph);
+    import(&mut memory, &[file("a.md", "A rule.")]);
+    let mut ordinary = memory.recall("plangraph").unwrap().saved.remove(0);
+    ordinary.slug = crate::io::revision_slug(&ordinary);
+    remember(&mut memory, &ordinary).unwrap();
+    let answers = [true, false].map(|dry_run| {
+        let entry = attempt(&mut memory, "A rule.", dry_run);
+        let reason = entry.reason.clone();
+        let mut manifest = crate::manifest::Manifest::new("import", "scanner@a", 0);
+        manifest.projects.push(crate::manifest::ProjectReport {
+            dir: "d".into(),
+            project: None,
+            entries: vec![entry],
+            excluded: vec![],
+        });
+        manifest.finish(1);
+        (reason, manifest.exit_code())
+    });
+    assert_eq!(answers[0], answers[1]);
+    assert!(answers[0]
+        .0
+        .as_deref()
+        .unwrap()
+        .starts_with("UnprovenCopy "));
+    assert_eq!(answers[0].1, 1);
 }

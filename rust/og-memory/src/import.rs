@@ -2,7 +2,7 @@
 //! writer (`Memory::remember`). Every input ends verified, duplicate or
 //! retained-blocked with a reason; originals are only read, never changed.
 use crate::{
-    io::{left_copy, refuse_old_rows, replaced, Error, Memory, Snapshot, Transport},
+    io::{choose, Choice, Error, Memory, Next, Snapshot, Transport},
     memory_file, validate, Capabilities, Envelope, Refusal, Source,
 };
 use serde::Serialize;
@@ -227,8 +227,25 @@ fn left(file: &str, e: &Envelope, held: Held) -> Entry {
     }
 }
 
+/// What a file comes to without a write.
+fn unwritten(file: &str, e: &Envelope, answer: Result<Choice<Held>, Error>) -> Entry {
+    let entry = |status| Entry::of(file, e, status);
+    match answer.and_then(|(copy, next)| Ok((copy, next?))) {
+        Err(error) => entry(Status::Blocked).with_reason(format!("{error:?}")),
+        Ok((_, Next::Held(why))) => left(file, e, why),
+        Ok((_, Next::Saved(receipt))) => Entry {
+            receipt: Some(receipt.0),
+            ..entry(Status::Verified)
+        },
+        Ok((copy, Next::Write(history))) => Entry {
+            supersedes: copy.is_some() || history.is_some(),
+            ..entry(Status::WouldWrite)
+        },
+    }
+}
+
 /// Classify against the current facts and, unless `dry_run`, write through
-/// `Memory::remember_unless`, which repeats the classification on the reading it
+/// `Memory::remember_unless`, which takes the same decision on the reading it
 /// writes from. A changed fact from the same actor supersedes the current one.
 pub fn apply<T: Transport>(
     m: &mut Memory<T>,
@@ -252,25 +269,10 @@ pub fn apply<T: Transport>(
                     return Entry::of(&file, &e, Status::Blocked).with_reason(reason.clone())
                 }
             };
-            let blocked = |error: Error| {
-                Entry::of(&file, &e, Status::Blocked).with_reason(format!("{error:?}"))
-            };
-            let copy = left_copy(snapshot, &e);
-            // A real write settles a left copy before it may leave the graph as it is.
-            if dry_run || matches!(copy, Ok(None)) {
-                if let Some(why) = held(snapshot, &e) {
-                    return left(&file, &e, why);
-                }
-            }
-            if dry_run {
-                let refused = |_| refuse_old_rows(snapshot, &e).map_err(Error::Refused);
-                if let Err(error) = copy.and_then(refused) {
-                    return blocked(error);
-                }
-                return Entry {
-                    supersedes: replaced(snapshot, &e).is_some(),
-                    ..Entry::of(&file, &e, Status::WouldWrite)
-                };
+            let answer = choose(snapshot, &e, held);
+            // A dry run leaves out the write; a real run does so when there is none.
+            if dry_run || matches!(answer, Ok((None, Ok(Next::Held(_))))) {
+                return unwritten(&file, &e, answer);
             }
             match m.remember_unless(plan.project, &e, caps, held) {
                 Ok(Ok((receipt, supersedes))) => Entry {

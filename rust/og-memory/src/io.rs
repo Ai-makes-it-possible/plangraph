@@ -16,8 +16,8 @@ use ledger::{BLOCKED_LIMIT, INVALID_SCOPE};
 pub use mock_transport::MockTransport;
 use readback::matching;
 pub use supersede::revision_slug;
-use supersede::{history, stands, Kept};
-pub(crate) use supersede::{left_copy, refuse_old_rows, replaced};
+pub(crate) use supersede::{choose, marked, Choice, Next};
+use supersede::{stands, Kept};
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Refused(Refusal),
@@ -284,22 +284,19 @@ impl<T: Transport> Memory<T> {
             // What this call still has to flag comes before anything is decided anew.
             let mut due = unflagged.take().filter(|c| stands(&before, c));
             let mut replacing = false;
-            // A copy left unflagged is settled before any early way out.
             if due.is_none() {
-                due = left_copy(&before, e)?;
-            }
-            if due.is_none() {
-                if let Some(why) = held(&before, e) {
-                    return Ok(Err(why));
+                let (copy, next) = choose(&before, e, held)?;
+                due = copy;
+                if due.is_none() {
+                    match next? {
+                        Next::Held(why) => return Ok(Err(why)),
+                        Next::Saved(r) => return Ok(Ok((r, superseded))),
+                        Next::Write(history) => {
+                            replacing = history.is_some();
+                            due = history;
+                        }
+                    }
                 }
-                // Enforce idempotence here, not in the transport: an equal fact (including
-                // its edges) skips the entire commit, including after unknown outcomes.
-                if let Some(r) = matching(&before, e) {
-                    return Ok(Ok((r, superseded)));
-                }
-                refuse_old_rows(&before, e).map_err(Error::Refused)?;
-                due = replaced(&before, e).map(|current| history(&current, e));
-                replacing = due.is_some();
             }
             if let Some(target) = due {
                 match self.keep(&before, target, e, caps, unflagged) {
@@ -315,6 +312,15 @@ impl<T: Transport> Memory<T> {
                     }
                     Err(error) => return Err(error),
                 }
+            }
+            match self.bind_over(&before, e) {
+                Ok(false) => {}
+                Ok(true) => continue,
+                Err(Error::Conflict) => {
+                    conflicts += 1;
+                    continue;
+                }
+                Err(error) => return Err(error),
             }
             match self.write(validated, &before.graph_commit) {
                 Ok(r) => return Ok(Ok((r, superseded || replacing))),

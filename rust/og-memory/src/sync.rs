@@ -3,8 +3,9 @@
 //! directory (`og-memory sync-enable`; `og-memory sync-disable` is the rollback).
 //!
 //! State files (all in the state directory, never next to the memory files):
-//! `lock` (one runner), `checkpoint.json` (input -> verified hash; advances only
-//! after a verified or duplicate outcome, dropped by a blocked one), `blocked.json` (retained-blocked inputs
+//! `lock` (one runner), `checkpoint.json` (format number; input -> verified hash,
+//! out while its import runs and back only after a verified or duplicate
+//! outcome), `blocked.json` (retained-blocked inputs
 //! with reason and attempts), `pending.json` (first time each unsaved input was
 //! seen, for lag), `status.json` (last run) and `last-manifest.json`.
 use crate::{
@@ -29,6 +30,16 @@ pub const PROJECT_MAP: &str = "project-map.json";
 pub const MAX_ATTEMPTS: u32 = 3;
 const SECRET_REFUSAL: &str = "RefusedSecret";
 const SECRET_POLICY: u8 = 1;
+const CHECKPOINT_FORMAT: u32 = 2;
+
+/// `checkpoint.json`. The released file is the bare map without a number: its
+/// entries count as not seen, so every file is read once more.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Checkpoint {
+    format: u32,
+    files: BTreeMap<String, String>,
+}
 
 pub struct Config {
     pub root: PathBuf,
@@ -81,16 +92,25 @@ fn read_json<T: Default + for<'de> Deserialize<'de>>(path: &Path) -> io::Result<
 
 impl State {
     pub fn load(dir: &Path) -> io::Result<Self> {
+        let saved: Checkpoint = read_json(&dir.join("checkpoint.json"))?;
         Ok(Self {
-            checkpoint: read_json(&dir.join("checkpoint.json"))?,
+            checkpoint: if saved.format == CHECKPOINT_FORMAT {
+                saved.files
+            } else {
+                BTreeMap::new()
+            },
             blocked: read_json(&dir.join("blocked.json"))?,
             pending: read_json(&dir.join("pending.json"))?,
         })
     }
     fn save(&self, dir: &Path) -> io::Result<()> {
-        write_json_atomic(&dir.join("checkpoint.json"), &self.checkpoint)?;
+        self.save_checkpoint(dir)?;
         write_json_atomic(&dir.join("blocked.json"), &self.blocked)?;
         write_json_atomic(&dir.join("pending.json"), &self.pending)
+    }
+    fn save_checkpoint(&self, dir: &Path) -> io::Result<()> {
+        let saved = serde_json::json!({"format":CHECKPOINT_FORMAT,"files":self.checkpoint});
+        write_json_atomic(&dir.join("checkpoint.json"), &saved)
     }
     /// Retained-blocked inputs of one project, for recall: (input, reason).
     pub fn retained(&self, project: &str) -> Vec<(String, String)> {
@@ -126,8 +146,6 @@ impl State {
             self.pending.remove(&key);
             return;
         }
-        // A failed update may have written part of itself: the old text is read again too.
-        self.checkpoint.remove(&key);
         let attempts = match self.blocked.get(&key) {
             // Waiting for another writer uses up no retry.
             _ if entry.reason.as_deref() == Some(crate::import::WAITING) => 0,
@@ -248,6 +266,15 @@ fn run_with_reader<T: Transport>(
         }
         if changed.is_empty() {
             continue;
+        }
+        // Gone from disk before the import: a run that ends inside it leaves no
+        // entry that would pass over what it half wrote.
+        let mut dropped = false;
+        for (key, _) in &keys {
+            dropped |= state.checkpoint.remove(key).is_some();
+        }
+        if dropped {
+            state.save_checkpoint(&cfg.state)?;
         }
         let entries = import_dir(Some(&mut *m), caps, &dir, &cfg.actor, &changed, false);
         for ((key, hash), entry) in keys.into_iter().zip(&entries) {

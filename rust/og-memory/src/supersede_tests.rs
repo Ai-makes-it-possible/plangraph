@@ -51,14 +51,13 @@ fn changed_kind_supersedes_the_earlier_record_in_place() {
 }
 #[test]
 fn interrupted_archive_resumes_without_duplicate_revisions() {
-    let (mut m, e, c) = setup();
+    let (_, e, c) = setup();
+    let mut m = Memory::new(NoSupersede(MockTransport::default()));
     m.remember(&e.project, &e, &c).unwrap();
-    // A crash after the revision copy and before its flag leaves the copy current.
-    let mut copy = e.clone();
-    copy.slug = super::revision_slug(&e);
-    copy.source.path += &format!(" revision-of:{}", e.slug);
-    m.remember(&copy.project, &copy, &c).unwrap();
+    // A stop after the revision copy and before its flag leaves the copy current.
     let next = second_version(&e);
+    assert!(m.remember(&next.project, &next, &c).is_err());
+    let mut m = Memory::new(m.transport.0);
     m.remember(&next.project, &next, &c).unwrap();
     let recall = m.recall("global").unwrap();
     assert_eq!((recall.saved.len(), recall.superseded.len()), (1, 1));
