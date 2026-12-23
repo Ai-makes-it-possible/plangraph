@@ -1,5 +1,8 @@
 # Rust host tools: disk hygiene
 
+See the [feeder placement report](feeder-decision-evidence.md#placement-report)
+and [attended shadow comparison](operations/oversight-inbox.md#feeder-shadow).
+
 The disk hygiene integration tests use temporary cleanup roots, a fixture process
 reader, and bounded subprocesses. The Cargo fixture signals readiness after
 naming its process leader and opening its build output. The fixture reader uses

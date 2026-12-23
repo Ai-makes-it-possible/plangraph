@@ -521,26 +521,19 @@ See [Keeper deployment](keeper-deploy.md) for the guarded restart, registry,
 smoke checks, and recovery when the candidate Keeper is unavailable. The smoke
 success message goes to stderr so the train receives the invocation ID on stdout.
 
-## Switching a feeder from shadow to live
+## Feeder dry-only hold
 
-Scheduled ticks run `plangraph feed --once --dry-run --record-shadow --live-facts` to
-record placement decisions. Use the shadow report to review placements and host coverage.
-After a healthy readback and rollout approval, add this user service drop-in
-to switch the existing timer to live ticks.
+Scheduled ticks run `plangraph feed --once --dry-run --record-shadow --live-facts`.
+Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`.
+Remove any override that replaces it with a launching invocation and reload the
+user manager with `systemctl --user daemon-reload`. The public command rejects
+launching invocations with `production_dry_only` before it records a tick.
+Enabling live launch requires a separate approved release.
 
-```ini
-[Service]
-ExecStart=
-ExecStart=%h/.local/bin/plangraph feed --once --live-facts
-```
-
-Run `systemctl --user daemon-reload` to apply the drop-in for the next tick.
 While `feeder.off` is present, host sync installs the dry-run feeder files and
 keeps the timer stopped and disabled. The release receipt and deployment scan
-report `owner_hold` after the timer is inactive and disabled. To restore
-scheduled shadow decisions, remove the drop-in and reload the user manager.
-If the hold is present, scheduled ticks resume after the owner lifts it and
-host sync enables and starts the timer.
+report `owner_hold` after the timer is inactive and disabled. When the owner
+lifts the switch, host sync can enable scheduled dry observations.
 
 ## Writer PostgreSQL test fixture
 
