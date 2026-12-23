@@ -1,6 +1,6 @@
 //! Read on its own host what each release unit says about itself.
-use crate::deploy_manifest::stamp::committed_blob;
-use crate::deploy_manifest::systemd::Properties;
+use crate::deploy_manifest::stamp::{committed_blob_within, GIT_LIMIT};
+use crate::deploy_manifest::systemd::{enabled, Properties};
 use crate::deploy_manifest::{Manifest, Scope, UnitEntry, MANIFEST_PATH};
 use crate::land::deploy_run::exit_micros;
 use pg_worker_core::host_command;
@@ -13,13 +13,19 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-const PROPERTIES: &str = "Id,LoadState,ActiveState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp";
+const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp";
 /// A hung manager must not stall the rollout or the fleet read that asks it.
 const MANAGER_DEADLINE: Duration = Duration::from_secs(3);
 
-/// Separate facts from one read of a unit; none of them stands in for another.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+/// Separate facts from one read of a unit; none of them stands in for another. The record only
+/// grows: earlier readers require `state` and `on`, and a reader takes every later field as optional.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub(crate) struct UnitHealth {
+    /// One word for earlier readers, to whom only `ok` proves anything.
+    state: String,
+    /// Enabled or running, the unit or its family timer.
+    on: bool,
     pub(crate) failed: bool,
     /// Whether the loaded definition is the release's; `None` when either cannot be read.
     pub(crate) current: Option<bool>,
@@ -56,7 +62,7 @@ fn show(systemctl: &Systemctl, scope: Scope, units: &[&str]) -> BTreeMap<String,
     if scope == Scope::User {
         argv.push("--user");
     }
-    argv.extend(["show", "-p", PROPERTIES, "--"]);
+    argv.extend(["show", "--timestamp=us+utc", "-p", PROPERTIES, "--"]);
     argv.extend(units);
     let Some(text) = systemctl(&argv) else {
         return BTreeMap::new();
@@ -69,9 +75,10 @@ fn show(systemctl: &Systemctl, scope: Scope, units: &[&str]) -> BTreeMap<String,
         .collect()
 }
 
-fn written(file: &Path) -> Option<u64> {
+/// When the file was written, in microseconds since the epoch.
+fn written(file: &Path) -> Option<i64> {
     let modified = fs::metadata(file).and_then(|meta| meta.modified()).ok()?;
-    Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs())
+    i64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_micros()).ok()
 }
 
 /// Whether the main process started after every one of `files` was written.
@@ -81,8 +88,7 @@ fn started_after(props: &Properties<'_>, files: &[&Path]) -> Option<bool> {
     for file in files {
         last = last.max(written(file)?);
     }
-    // systemd prints whole seconds, so a start in the writing's own second does not count.
-    Some(start > 0 && start as u64 / 1_000_000 > last)
+    Some(start > 0 && start >= last)
 }
 
 /// The program of `ExecStart`, as the manager resolved it.
@@ -108,10 +114,47 @@ struct Release<'a> {
     shown: BTreeMap<String, String>,
 }
 
+/// The timer of the same family that starts this service.
+fn companion(entry: &UnitEntry, unit: &str) -> Option<String> {
+    unit.strip_suffix(".service")
+        .map(|stem| format!("{stem}.timer"))
+        .filter(|timer| entry.files.contains(timer))
+}
+
+fn turned_on(props: &Properties<'_>) -> bool {
+    matches!(
+        props.get("ActiveState"),
+        Some("active" | "activating" | "reloading")
+    ) || props.get("UnitFileState").is_some_and(enabled)
+}
+
+fn released_state(failed: bool, current: Option<bool>, run: Run) -> &'static str {
+    match (failed, run, current) {
+        (true, ..) => "failed",
+        (_, Run::Missing, _) => "missing",
+        (_, _, None) | (_, Run::Unknown, _) => "unknown",
+        (_, _, Some(false)) => "stale",
+        (_, Run::Proven, _) => "ok",
+        (_, Run::Inactive, _) => "inactive",
+        (_, Run::TimerInactive, _) => "timer_inactive",
+        (_, Run::Pending | Run::OldProcess, _) => "not_run",
+    }
+}
+
 impl Release<'_> {
     fn health(&self, entry: &UnitEntry, unit: &str) -> UnitHealth {
+        let timer = companion(entry, unit);
+        let on = [Some(unit), timer.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|name| self.shown.get(name))
+            .any(|text| turned_on(&Properties::parse(text)));
         let Some(props) = self.shown.get(unit).map(|text| Properties::parse(text)) else {
-            return UnitHealth::default();
+            return UnitHealth {
+                state: released_state(false, None, Run::Unknown).into(),
+                on,
+                ..UnitHealth::default()
+            };
         };
         let fragment = props.get("FragmentPath").map(Path::new);
         let installed = fragment.and_then(|file| fs::read(file).ok());
@@ -124,11 +167,14 @@ impl Release<'_> {
             Some("not-found") => Run::Missing,
             _ => Run::Unknown,
         };
+        let failed = props.get("ActiveState") == Some("failed")
+            || props
+                .get("Result")
+                .is_some_and(|result| result != "success");
         UnitHealth {
-            failed: props.get("ActiveState") == Some("failed")
-                || props
-                    .get("Result")
-                    .is_some_and(|result| result != "success"),
+            state: released_state(failed, current, run).into(),
+            on,
+            failed,
             current,
             run,
         }
@@ -142,10 +188,7 @@ impl Release<'_> {
         fragment: Option<&Path>,
     ) -> Run {
         let active = |props: &Properties<'_>| props.get("ActiveState") == Some("active");
-        let timer = unit
-            .strip_suffix(".service")
-            .map(|stem| format!("{stem}.timer"))
-            .filter(|timer| entry.files.contains(timer));
+        let timer = companion(entry, unit);
         if let Some(timer) = &timer {
             if !self
                 .shown
@@ -188,7 +231,11 @@ pub(super) fn observe_host(repo: &Path, head: &str) -> BTreeMap<String, UnitHeal
 
 /// Observe the manifest's systemd units against their definitions at `head`.
 fn observe(repo: &Path, head: &str, systemctl: &Systemctl) -> BTreeMap<String, UnitHealth> {
-    let blob = |path: &str| committed_blob(repo, head, path).ok().flatten();
+    let blob = |path: &str| {
+        committed_blob_within(repo, head, path, GIT_LIMIT)
+            .ok()
+            .flatten()
+    };
     let Some(manifest) = blob(MANIFEST_PATH)
         .and_then(|bytes| Manifest::parse(std::str::from_utf8(&bytes).ok()?).ok())
     else {

@@ -1,4 +1,6 @@
 //! Exercise the release hooks through Keeper's existing automatic close transaction.
+mod answer;
+
 use super::{json, Object, Python};
 
 fn exercise_release_refusals(py: &Python) -> crate::keeper_policy::refresh_preview::Result<()> {
@@ -40,6 +42,7 @@ fn exercise_release_refusals(py: &Python) -> crate::keeper_policy::refresh_previ
 
 pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
     exercise_release_refusals(py).unwrap();
+    answer::exercise(py).unwrap();
     let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
     let without = |value: &Object<'py>| mock.call(&[], &[("return_value", value)]).unwrap();
     let builtins = py.module("builtins").unwrap();
@@ -193,7 +196,8 @@ pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
     item.method("pop", &[&py.text("_live_floor").unwrap()])
         .unwrap();
     let still = py.json(&json!(["two:pg-feeder.service"])).unwrap();
-    store.set("_deploy_pending", &without(&still)).unwrap();
+    let asked = without(&still);
+    store.set("_deploy_pending", &asked).unwrap();
     assert_eq!(
         attempt()["deployment_pending"]["missing"],
         json!([
@@ -201,6 +205,19 @@ pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
             "host_sync_release_receipt_unavailable: two"
         ])
     );
+    // The gate asks for pairs with the floor its live check was given.
+    let calls = asked.attr("call_args_list").unwrap();
+    let first = calls
+        .method("__getitem__", &[&py.int(0).unwrap()])
+        .unwrap()
+        .attr("args")
+        .unwrap()
+        .tuple_at(0)
+        .unwrap();
+    let floor = first
+        .method("__getitem__", &[&py.text("_live_floor").unwrap()])
+        .unwrap();
+    assert_eq!(floor.decode_json::<serde_json::Value>().unwrap(), json!(1));
     store.set("_deploy_pending", &without(&pages)).unwrap();
     // A retired unit owes no pair, so the gate keeps its job.
     let retired = py

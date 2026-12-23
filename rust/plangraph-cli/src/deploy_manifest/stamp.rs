@@ -239,3 +239,21 @@ pub(crate) fn committed_blob(repo: &Path, head: &str, path: &str) -> io::Result<
     }
     git_bytes(repo, &["cat-file", "blob", &id]).map(Some)
 }
+
+/// How long a caller that holds a lock or a close page waits for one Git read.
+pub(crate) const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The blob at `head:path`, `None` when there is none; a read past `limit` is an error.
+pub(crate) fn committed_blob_within(
+    repo: &Path,
+    head: &str,
+    path: &str,
+    limit: std::time::Duration,
+) -> io::Result<Option<Vec<u8>>> {
+    let mut git = Command::new("git");
+    git.arg("-C")
+        .arg(repo)
+        .args(["cat-file", "blob", &format!("{head}:{path}")]);
+    let output = pg_worker_core::host_command::capture(&mut git, limit)?;
+    Ok(output.status.success().then_some(output.stdout))
+}

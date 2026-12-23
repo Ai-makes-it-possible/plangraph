@@ -1,16 +1,18 @@
 //! Decide which `host:unit` pairs a merged item still lacks a deployment proof for.
+mod sources;
+
 use super::HostScope;
-use crate::deploy_manifest::stamp::committed_blob;
-use crate::deploy_manifest::{
-    on_roles, report, retired_unit, roles, Manifest, UnitEntry, MANIFEST_PATH,
-};
+use crate::deploy_manifest::stamp::GIT_LIMIT;
+use crate::deploy_manifest::{on_roles, report, retired_unit, roles, Manifest, UnitEntry};
 use crate::host_sync::release::receipt_health::{Run, UnitHealth};
 use pg_worker_core::hosts::HostRegistry;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 const UNNAMED: &str = "(hosts unnamed)";
@@ -25,6 +27,8 @@ type Receipt = (
 #[derive(Deserialize)]
 pub(super) struct Request {
     targets: BTreeSet<String>,
+    /// The item's landed changes, as paths or `[status, path]` pairs.
+    changes: Vec<Value>,
     named: BTreeSet<String>,
     /// Hosts of an aggregate host-sync proof.
     release: BTreeSet<String>,
@@ -139,6 +143,8 @@ fn is_member(entry: &UnitEntry, unit: &str) -> bool {
 }
 
 struct Gate {
+    /// Entry-point targets as Python names them, to the programs they build.
+    programs: sources::Programs,
     request: Request,
     roster: Option<Roster>,
     manifest: Option<Manifest>,
@@ -165,6 +171,15 @@ impl Gate {
         hosts
     }
 
+    /// Whether a row or part that says `recorded` speaks of `target`.
+    fn records(&self, recorded: &str, target: &str) -> bool {
+        recorded == target
+            || self
+                .programs
+                .get(recorded)
+                .is_some_and(|built| built.contains(target))
+    }
+
     /// The hosts that owe a proof of `target`.
     fn hosts(&self, target: &str, place: &Place) -> BTreeSet<String> {
         let request = &self.request;
@@ -180,7 +195,12 @@ impl Gate {
             request.named.clone()
         };
         if hosts.is_empty() {
-            hosts = request.parts.get(target).cloned().unwrap_or_default();
+            hosts = request
+                .parts
+                .iter()
+                .filter(|(unit, _)| self.records(unit, target))
+                .flat_map(|(_, hosts)| hosts.iter().cloned())
+                .collect();
         }
         let Place::Roles(wanted) = place else {
             // A target no role places is owed by the whole release roster.
@@ -215,7 +235,7 @@ impl Gate {
         // Failed is asked first: neither a release nor a deploy row outweighs it.
         if !health.is_some_and(|health| health.failed) {
             let proven = self.request.proven.iter().any(|(name, unit)| {
-                unit.as_str() == Some(target)
+                unit.as_str().is_some_and(|unit| self.records(unit, target))
                     && name.as_str().is_some_and(|name| self.id(name) == id)
             });
             let released = receipt.is_some_and(|(held, binaries, _)| {
@@ -258,31 +278,40 @@ fn state_text(health: &UnitHealth) -> Option<&'static str> {
     })
 }
 
-/// A manifest this binary cannot read narrows nothing.
-fn manifest_at(repo: Option<&Path>, head: Option<&str>) -> Option<Manifest> {
-    let bytes = committed_blob(repo?, head?, MANIFEST_PATH).ok().flatten()?;
-    Manifest::parse(std::str::from_utf8(&bytes).ok()?).ok()
-}
-
-/// Whether the manifest of main owes any of `targets` a proof.
-pub(super) fn owes(targets: &[String], repo: Option<&Path>, head: &str, own_repo: bool) -> bool {
-    let manifest = manifest_at(repo, Some(head));
-    targets
+/// Whether the manifest of main owes any of `targets` a proof; no target reads nothing.
+pub(super) fn owes(
+    targets: &[String],
+    changes: &[Value],
+    repo: Option<&Path>,
+    head: &str,
+    own_repo: bool,
+    limit: Duration,
+) -> io::Result<bool> {
+    if targets.is_empty() {
+        return Ok(false);
+    }
+    let manifest = sources::manifest(repo, Some(head), limit)?;
+    let programs = sources::programs(changes, repo, Some(head), limit)?;
+    Ok(sources::built(targets, &programs)
         .iter()
-        .any(|target| !matches!(place(manifest.as_ref(), target, own_repo), Place::Nowhere))
+        .any(|target| !matches!(place(manifest.as_ref(), target, own_repo), Place::Nowhere)))
 }
 
 impl Request {
     /// The missing pairs, sorted, each with the reason a reader needs.
-    pub(super) fn missing(self) -> Vec<String> {
-        let manifest = manifest_at(self.repo.as_deref(), self.head.as_deref());
+    pub(super) fn missing(self) -> io::Result<Vec<String>> {
+        let (repo, head) = (self.repo.as_deref(), self.head.as_deref());
+        let manifest = sources::manifest(repo, head, GIT_LIMIT)?;
+        let programs = sources::programs(&self.changes, repo, head, GIT_LIMIT)?;
+        let targets = sources::built(&self.targets, &programs);
         let gate = Gate {
+            programs,
             roster: Roster::load(),
             manifest,
             request: self,
         };
         let mut missing = BTreeSet::new();
-        for target in &gate.request.targets {
+        for target in &targets {
             let place = place(gate.manifest.as_ref(), target, gate.request.own_repo);
             if matches!(place, Place::Nowhere) {
                 continue;
@@ -305,6 +334,6 @@ impl Request {
                 });
             }
         }
-        missing.into_iter().collect()
+        Ok(missing.into_iter().collect())
     }
 }

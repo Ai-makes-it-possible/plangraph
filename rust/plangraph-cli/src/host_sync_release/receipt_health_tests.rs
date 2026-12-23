@@ -23,17 +23,17 @@ first_run = "check"
 "#;
 
 /// Installation time of every fragment, and systemd's spelling of times around it.
-const INSTALLED: u64 = 1_767_225_600;
+const INSTALLED: u64 = 1_767_225_600_000_000;
 const BEFORE: &str = "Wed 2025-12-31 23:59:00 UTC";
 const AFTER: &str = "Thu 2026-01-01 00:01:00 UTC";
 
-/// Date `file` as written at `seconds` after the epoch.
-fn date(file: &Path, seconds: u64) {
+/// Date `file` as written at `micros` after the epoch.
+fn date(file: &Path, micros: u64) {
     fs::File::options()
         .write(true)
         .open(file)
         .unwrap()
-        .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+        .set_modified(UNIX_EPOCH + Duration::from_micros(micros))
         .unwrap();
 }
 
@@ -46,10 +46,21 @@ struct Host {
 impl Host {
     fn answer(&self, argv: &[&str]) -> String {
         assert_eq!(argv[..3], ["env", "TZ=UTC", "systemctl"]);
+        let asked = argv.iter().position(|arg| *arg == "-p").unwrap();
+        let asked: Vec<_> = argv[asked + 1].split(',').collect();
         let blocks: Vec<_> = argv
             .iter()
             .filter_map(|arg| self.shown.iter().find(|(name, _)| name == arg))
-            .map(|(name, props)| format!("Id={name}\n{props}"))
+            .map(|(name, props)| {
+                format!("Id={name}\n{props}")
+                    .lines()
+                    .filter(|line| {
+                        line.split_once('=')
+                            .is_some_and(|(key, _)| asked.contains(&key))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
             .collect();
         blocks.join("\n\n")
     }
@@ -112,7 +123,9 @@ impl Host {
 
     fn health(&self, unit: &str) -> UnitHealth {
         let repo = self.root.path().join("repo");
-        observe(&repo, &self.head, &|argv| Some(self.answer(argv)))[unit]
+        observe(&repo, &self.head, &|argv| Some(self.answer(argv)))
+            .remove(unit)
+            .unwrap()
     }
 
     /// The facts of a unit that is current and did not fail.
@@ -142,6 +155,8 @@ fn a_timer_driven_service_is_proven_after_a_good_run_of_the_installed_definition
     host.show("job.service", &run(AFTER, "success", "inactive"));
     assert_eq!(host.run_of("job.service"), Run::Proven);
     assert_eq!(host.run_of("job.timer"), Run::Proven);
+    let released = host.health("job.service");
+    assert_eq!((released.state.as_str(), released.on), ("ok", true));
     host.show("job.service", &run(BEFORE, "success", "inactive"));
     assert_eq!(host.run_of("job.service"), Run::Pending);
     host.show("job.service", &run("", "success", "inactive"));
@@ -165,8 +180,17 @@ fn a_running_service_proves_nothing_until_it_started_after_definition_and_progra
     host.show("daemon.service", &service(BEFORE, &program));
     assert_eq!(host.run_of("daemon.service"), Run::OldProcess);
     host.show("daemon.service", &service(AFTER, &program));
-    date(&program, INSTALLED + 120);
+    date(&program, INSTALLED + 120_000_000);
     assert_eq!(host.run_of("daemon.service"), Run::OldProcess);
+    // To the microsecond: a start at the moment of the write or later is the new process.
+    host.show(
+        "daemon.service",
+        &service("Thu 2026-01-01 00:01:00.000002 UTC", &program),
+    );
+    for (written, run) in [(60_000_002, Run::Proven), (60_000_003, Run::OldProcess)] {
+        date(&program, INSTALLED + written);
+        assert_eq!(host.run_of("daemon.service"), run);
+    }
     fs::remove_file(&program).unwrap();
     assert_eq!(host.run_of("daemon.service"), Run::Unknown);
     host.show("daemon-alert.service", &run("", "success", "inactive"));

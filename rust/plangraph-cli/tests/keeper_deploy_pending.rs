@@ -2,6 +2,9 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[path = "keeper_deploy_pending/close.rs"]
+mod close;
+
 use serde_json::{json, Value};
 use std::{
     io::Write,
@@ -65,6 +68,14 @@ impl Fixture {
         let repo = root.path().join("repo");
         std::fs::create_dir_all(repo.join("deploy")).unwrap();
         std::fs::write(repo.join("deploy/manifest.toml"), MANIFEST).unwrap();
+        for (package, cargo) in [
+            ("plangraph-cli", include_str!("../Cargo.toml")),
+            ("sample", "[package]\nname = \"pg-sample\"\n"),
+        ] {
+            let directory = repo.join("rust").join(package);
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(directory.join("Cargo.toml"), cargo).unwrap();
+        }
         git(&repo, &["init", "-q", "-b", "main"]);
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "manifest"]);
@@ -86,7 +97,7 @@ impl Fixture {
     fn request(&self, targets: &[&str]) -> Value {
         json!({
             "targets": targets, "named": [], "release": [], "parts": {}, "proven": [],
-            "landings": ["landed"], "coverage": {},
+            "landings": ["landed"], "coverage": {}, "changes": [],
             "repo": self.root.path().join("repo"), "head": self.head, "own_repo": true,
         })
     }
@@ -278,100 +289,35 @@ fn naming_only_hosts_without_the_role_does_not_clear_a_deployed_unit() {
     assert_eq!(fixture.missing(&request), ["(hosts unnamed)"]);
 }
 
-/// Drive the Keeper's own call: evidence rows, release index, pinned scan and a failing policy.
 #[test]
-fn the_keeper_close_passes_rows_and_landings_and_refuses_a_failed_policy() {
+fn a_host_with_the_released_health_form_costs_only_its_own_unit_pairs() {
     let fixture = Fixture::new();
-    let script = r#"
-import json, os, subprocess, sys
-from plangraph.keeper.errors import Refused
-from plangraph.keeper.store_close import CloseMixin
-
-repo, head = sys.argv[1:]
-landed, named = 'a' * 40, 'b' * 40
-
-class Git:
-    def repo_path(self, project):
-        return repo
-
-class Store(CloseMixin):
-    ancestors = [landed]
-    health = {}
-    rows = []
-    def _adapter(self, name):
-        return Git()
-    def _merge_project(self, item):
-        return 'plangraph'
-    def _frozen_release_coverage(self, item):
-        receipt = ('r', self.ancestors, {'plangraph'}, self.health)
-        return {'fixture-keeper': receipt, 'fixture-build': receipt}
-    def _evidence(self, key):
-        return self.rows
-
-def deploy(**ref):
-    return {'kind': 'deploy', 'verified': True, 'ref': ref}
-
-item = {'key': 'plangraph:H', 'project': 'plangraph'}
-unit = ['deploy/systemd/plangraph-review-probe.service', 'rust/plangraph-cli/src/bin/plangraph.rs']
-token = (head, frozenset([landed]), {})
-store = Store()
-store.rows = [deploy(host='fixture-keeper', unit='plangraph-review-probe.service', is_active='inactive',
-                     type='oneshot', result='success')]
-out = [store._deploy_pending(item, unit, token)]
-store.rows.append(deploy(host='fixture-keeper', unit='plangraph-review-probe.timer', is_active='active'))
-out.append(store._deploy_pending(item, unit, token))
-store.health = {'plangraph-review-probe.service': {'failed': True, 'current': True, 'run': 'proven'}}
-out.append(store._deploy_pending(item, unit, token))
-store.health = {}
-store.__dict__['_named_landings'] = {('plangraph:H', head): named}
-out.append(store._deploy_pending(item, unit, token))
-
-def refusal():
-    try:
-        store._deploy_pending(item, unit, token)
-    except Refused as error:
-        return f'{error.code}: {error.msg}'
-
-def hang(args, **kwargs):
-    raise subprocess.TimeoutExpired(args, kwargs['timeout'])
-
-run, subprocess.run = subprocess.run, hang
-out.append(refusal())
-subprocess.run = run
-os.environ['PG_KEEPER_POLICY_BIN'] = '/bin/false'
-out.append(refusal())
-print(json.dumps(out))
-"#;
-    let mut command = test_python::command();
-    command
-        .args(["-c", script])
-        .arg(fixture.root.path().join("repo"))
-        .arg(&fixture.head)
-        .env("HOME", fixture.root.path())
-        .env("PG_LANDING_HOSTS", fixture.root.path().join("hosts.json"))
-        .env_remove("PG_HOST_ROLES")
-        .env_remove("XDG_CONFIG_HOME");
-    assert!(test_python::use_cargo_binary(&mut command, "plangraph"));
-    let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let probe = "fixture-keeper:plangraph-review-probe.service";
+    let unit = "pg-disk-hygiene.service";
+    let mut request = fixture.request(&[unit, "bin:plangraph"]);
+    request["coverage"] = receipts(facts("proven"));
+    request["coverage"][KEEPER][2][unit] = json!({"state": "ok", "on": true});
     assert_eq!(
-        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
-        json!([
-            [probe],
-            [],
-            [format!("{probe} (unit failed)")],
-            // A named merge the release does not hold leaves the binary unproven.
-            [
-                "fixture-build:bin:plangraph",
-                "fixture-keeper:bin:plangraph"
-            ],
-            "evidence_unverified: deploy_policy_failed: TimeoutExpired",
-            "evidence_unverified: deploy_policy_failed: CalledProcessError",
-        ])
+        fixture.missing(&request),
+        [format!("{KEEPER}:{unit} (unit health unknown)")]
     );
+}
+
+#[test]
+fn an_entry_point_is_looked_up_under_the_name_its_package_gives_it() {
+    let fixture = Fixture::new();
+    for (package, program) in [("plangraph-cli", "plangraph"), ("sample", "pg-sample")] {
+        let target = format!("bin:{package}");
+        let mut request = fixture.request(&[&target]);
+        request["changes"] = json!([["A", format!("rust/{package}/src/main.rs")]]);
+        request["coverage"] = receipts(facts("proven"));
+        for host in [KEEPER, BUILD, WSL] {
+            request["coverage"][host][1] = json!([program]);
+        }
+        assert_eq!(fixture.missing(&request), Vec::<String>::new());
+        request["coverage"][BUILD][1] = json!([package]);
+        assert_eq!(
+            fixture.missing(&request),
+            [format!("{BUILD}:bin:{program}")]
+        );
+    }
 }

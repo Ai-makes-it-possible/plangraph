@@ -15,8 +15,9 @@ def missing(unit, rows):
         def _frozen_release_coverage(self, item):
             return {}
         def _evidence(self, key):
-            return rows
-    return Store()._deploy_pending({'key': 'fixture:TICK', 'description': 'Deploy-Hosts: host-a'},
+            return [{'epoch': 1, 'at': 100, **row} for row in rows]
+    item = {'key': 'fixture:TICK', 'description': 'Deploy-Hosts: host-a', 'epoch': 1, '_live_floor': None}
+    return Store()._deploy_pending(item,
                                    [f'deploy/systemd/{unit}'], None)
 "#;
     let mut command = test_python::command();

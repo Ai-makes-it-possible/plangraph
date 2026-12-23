@@ -93,16 +93,17 @@ fn classify_with(response: &mut Value, held_feeder: impl Fn(&str) -> bool) {
     }
 }
 
-/// Whether a pair's notes show nothing but a unit that is off.
+/// Whether the pair carries a reading of its unit as inactive; anything unread is not off.
 fn off(pair: &str) -> bool {
-    pair.split_once(" (").is_none_or(|(_, notes)| {
-        notes.trim_end_matches(')').split("; ").all(|note| {
-            matches!(
-                note,
-                "roles unreadable" | "unit inactive" | "timer inactive"
-            )
-        })
-    })
+    let Some((_, notes)) = pair.split_once(" (") else {
+        return false;
+    };
+    let notes: Vec<_> = notes.trim_end_matches(')').split("; ").collect();
+    let inactive = |note: &&str| matches!(*note, "unit inactive" | "timer inactive");
+    notes.iter().any(inactive)
+        && notes
+            .iter()
+            .all(|note| inactive(note) || *note == "roles unreadable")
 }
 
 /// Whether a missing pair is covered by the owner hold in this deployment row.
@@ -140,9 +141,11 @@ fn deploy_scan_reports_the_feeder_owner_hold() {
         "listed": [{"key":"plangraph:MIXED"},{"key":"plangraph:HELD"},{"key":"plangraph:REMOTE"}],
         "deployment_pending": [
             {"key":"plangraph:MIXED", "missing":["PRIMARY:pg-feeder.timer (timer inactive)","reader:pg-snapshot-pull.timer","live_evidence_missing"]},
-            {"key":"plangraph:HELD", "missing":["fixture-local:pg-feeder.timer","primary:pg-feeder.service"]},
+            {"key":"plangraph:HELD", "missing":["fixture-local:pg-feeder.timer (unit inactive)","primary:pg-feeder.service (roles unreadable; timer inactive)"]},
             {"key":"plangraph:REMOTE", "missing":["reader:pg-feeder.timer"]},
             {"key":"plangraph:FAILED", "missing":["primary:pg-feeder.service (unit failed)"]},
+            // Nothing read says these are off.
+            {"key":"plangraph:UNKNOWN", "missing":["primary:pg-feeder.timer","primary:pg-feeder.service (roles unreadable)"]},
         ],
     });
     classify_at(&mut response, home.path(), &config);
@@ -157,6 +160,8 @@ fn deploy_scan_reports_the_feeder_owner_hold() {
     // A failed unit is a failure, whatever the hold says.
     assert!(rows[3].get("reason").is_none());
     assert!(rows[3].get("owner_holds").is_none());
+    assert!(rows[4].get("reason").is_none());
+    assert!(rows[4].get("owner_holds").is_none());
     assert!(rows[2].get("reason").is_none());
     assert!(rows[2].get("owner_holds").is_none());
     let mut text = String::new();

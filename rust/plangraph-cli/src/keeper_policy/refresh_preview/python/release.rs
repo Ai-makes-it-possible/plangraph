@@ -14,6 +14,7 @@ static RECORD: MethodDef = MethodDef {
     doc: ptr::null(),
 };
 static SNAPSHOT: MethodDef = method(c"native_release_snapshot", snapshot);
+static ANSWER: MethodDef = method(c"native_deploy_answer", answer);
 
 impl Python {
     /// Collect fleet receipts through the native builder for both scheduled entry points.
@@ -23,6 +24,23 @@ impl Python {
             "_read_release_coverage",
             &self.scoped_callable(&SNAPSHOT, &none)?,
         )
+    }
+
+    /// Answer a failed or timed-out policy run of this Store class as a refusal of its item.
+    pub(in super::super) fn bind_deploy_answer(&self, class: &Object<'_>) -> Result<()> {
+        let builtins = self.module("builtins")?;
+        let functools = self.module("functools")?;
+        let name = self.text("_deploy_pending")?;
+        let own = class.attr("__dict__")?.method("get", &[&name])?;
+        let wrapped = builtins.method("isinstance", &[&own, &functools.attr("partialmethod")?])?;
+        if wrapped.truth()? || !builtins.method("hasattr", &[class, &name])?.truth()? {
+            return Ok(());
+        }
+        let answer = self.scoped_callable(&ANSWER, &builtins.attr("None")?)?;
+        let original = class.attr("_deploy_pending")?;
+        let method = functools.method("partialmethod", &[&answer, &original])?;
+        builtins.method("setattr", &[class, &name, &method])?;
+        Ok(())
     }
 
     pub(in super::super) fn release_gate<'py>(
@@ -40,6 +58,41 @@ impl Python {
     ) -> Result<Object<'py>> {
         self.scoped_callable(&RECORD, &self.arguments(&[store, original])?)
     }
+}
+
+/// Run the Store's own pair query; which of its errors refuse the item is decided here.
+unsafe extern "C" fn answer(payload: Raw, args: Raw) -> Raw {
+    invoke(payload, args, |py, _, args| {
+        let count = unsafe { (py.0.tuple_size)(args.value) };
+        let original = args.tuple_at(1)?;
+        let mut forwarded = vec![args.tuple_at(0)?];
+        for index in 2..count {
+            forwarded.push(args.tuple_at(index)?);
+        }
+        let forwarded: Vec<_> = forwarded.iter().collect();
+        // Looked up before the call: no Python work is allowed while its error is pending.
+        let builtins = py.module("builtins")?;
+        let policy = [
+            py.module("subprocess")?.attr("SubprocessError")?,
+            builtins.attr("OSError")?,
+            builtins.attr("ValueError")?,
+        ];
+        if let Some(missing) = original.call_preserving_error(&forwarded, || Ok(()))? {
+            return Ok(Some(missing));
+        }
+        if !policy
+            .iter()
+            .any(|kind| unsafe { (py.0.error_matches)(kind.value) != 0 })
+        {
+            return Ok(None);
+        }
+        let failure = py.exception_summary()?;
+        super::delivery::refused(
+            py,
+            "evidence_unverified",
+            &format!("deploy_policy_failed: {failure}"),
+        )
+    })
 }
 
 /// Return the receipt index in the frozen Store's existing coverage format.
@@ -111,7 +164,8 @@ unsafe extern "C" fn gate(payload: Raw, args: Raw) -> Raw {
             None => "host_sync_release_pending".into(),
         };
         // The pairs decide: an item that owes some and lacks none gets nothing from this gate.
-        match pairs_proven(py, &store, &item, &project)? {
+        let since = args.tuple_at(1)?;
+        match pairs_proven(py, &store, &item, &since, &project)? {
             Some(true) => Ok(Some(original)),
             Some(false) => Ok(Some(py.text(&reason)?)),
             None => Ok(None),
@@ -124,6 +178,7 @@ fn pairs_proven(
     py: &Python,
     store: &Object<'_>,
     item: &Object<'_>,
+    since: &Object<'_>,
     project: &Value,
 ) -> Result<Option<bool>> {
     let Some(scan) = store
@@ -137,12 +192,14 @@ fn pairs_proven(
         .module("plangraph.keeper.evidence")?
         .method("deploy_targets", &[&changes])?
         .decode_json()?;
+    let builtins = py.module("builtins")?;
+    let landed: Vec<Value> = builtins.method("list", &[&changes])?.decode_json()?;
     let head: String = token.method("__getitem__", &[&py.int(0)?])?.decode_json()?;
     let name = project.as_str().unwrap_or_default();
     let adapter = store.method("_adapter", &[&py.text("git")?])?;
     let repo: Option<String> = if adapter.truth()? {
         let path = adapter.method("repo_path", &[&py.text(name)?])?;
-        let text = py.module("builtins")?.method("str", &[&path])?;
+        let text = builtins.method("str", &[&path])?;
         Some(text.decode_json()?)
     } else {
         None
@@ -151,12 +208,29 @@ fn pairs_proven(
         .method("__getitem__", &[&py.text("project")?])?
         .decode_json()?;
     let repo = repo.as_deref().map(std::path::Path::new);
-    if !crate::keeper_policy::deploy_pending::owes(&targets, repo, &head, own == *project) {
-        return Ok(Some(false));
+    let owed = crate::keeper_policy::deploy_pending::owes(
+        &targets,
+        &landed,
+        repo,
+        &head,
+        own == *project,
+        crate::deploy_manifest::stamp::GIT_LIMIT,
+    );
+    match owed {
+        Ok(true) => {}
+        Ok(false) => return Ok(Some(false)),
+        Err(error) => {
+            let reason = format!("deploy_manifest_unreadable: {error}");
+            super::delivery::refused(py, "evidence_unverified", &reason)?;
+            return Ok(None);
+        }
     }
+    // Deploy rows count against the floor the live check was given.
+    let floored = builtins.method("dict", &[item])?;
+    floored.method("__setitem__", &[&py.text("_live_floor")?, since])?;
     let Some(missing) = store
         .attr("_deploy_pending")?
-        .call_preserving_error(&[item, &changes, &token], || Ok(()))?
+        .call_preserving_error(&[&floored, &changes, &token], || Ok(()))?
     else {
         return Ok(None);
     };

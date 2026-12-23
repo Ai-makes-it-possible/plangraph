@@ -100,8 +100,21 @@ pub fn run(args: &[String]) -> i32 {
     }
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
-        Some("deploy-pending") => serde_json::from_reader::<_, deploy_pending::Request>(input)
-            .map(|request| json!(request.missing())),
+        Some("deploy-pending") => {
+            return match serde_json::from_reader::<_, deploy_pending::Request>(input)
+                .map_err(io::Error::other)
+                .and_then(deploy_pending::Request::missing)
+            {
+                Ok(missing) => {
+                    println!("{}", json!(missing));
+                    0
+                }
+                Err(error) => {
+                    eprintln!("keeper-policy deploy-pending: {error}");
+                    1
+                }
+            };
+        }
         Some("host-sync-proof") => serde_json::from_reader::<_, Deployment>(input)
             .map(|deployment| json!(deployment.proof())),
         Some("local-ref") => serde_json::from_reader(input).map(|input| local::reference(&input)),
