@@ -63,6 +63,36 @@ fn queue_canary_refuses_label_lists_unknown_slots_and_aliases() {
     .is_err());
 }
 
+/// One slot and one pool entry per approved label: three pass, nothing beyond them does.
+#[test]
+fn queue_admits_one_runner_per_approved_label() {
+    let (dell, ws, tower) = (LABEL, "plangraph-linux-ws", "plangraph-linux-tower");
+    let three = json!({"first": dell, "second": ws, "third": tower});
+    assert_eq!(canary_labels(&three.to_string()).unwrap().len(), 3);
+    for invalid in [
+        json!({"first": tower, "second": tower}),
+        json!({"first": "plangraph-linux-unknown"}),
+        json!({"first": dell, "second": ws, "third": tower, "fourth": tower}),
+    ] {
+        assert!(canary_labels(&invalid.to_string()).is_err(), "{invalid}");
+    }
+    let mut record = pool(true);
+    for (id, canary_job_id) in [(8, 124), (9, 125)] {
+        record.runners.push(Admitted {
+            id,
+            online: true,
+            canary_job_id,
+        });
+    }
+    assert_eq!(record.placement(42, 100), Ok(POOL));
+    record.runners.push(Admitted {
+        id: 10,
+        online: true,
+        canary_job_id: 126,
+    });
+    assert!(record.placement(42, 100).is_err());
+}
+
 #[derive(Default)]
 struct Fake {
     reads: HashMap<String, Value>,
@@ -167,6 +197,25 @@ fn queue_refresh_admits_only_authenticated_runner_ids() {
     assert!(refreshed.pool.runners.is_empty());
     assert_eq!(refreshed.unavailable, [7]);
     assert_eq!(api.runners[0]["labels"].as_array().unwrap().len(), 1);
+}
+
+/// `runner register` sets no default labels, and GitHub then answers `unknown` for the system.
+#[test]
+fn queue_refresh_reads_the_system_of_a_registration_without_default_labels() {
+    let labels = canary_labels(&json!({"first": LABEL}).to_string()).unwrap();
+    for (os, admitted) in [
+        (json!("unknown"), true),
+        (json!("Linux"), true),
+        (json!("Windows"), false),
+        (json!("macOS"), false),
+        (Value::Null, false),
+    ] {
+        let mut api = forge();
+        api.runners[0]["os"] = os.clone();
+        let observed = refresh(&mut api, 42, POOL, &labels, &[11], || 100).unwrap();
+        assert_eq!(observed.pool.runners.len(), usize::from(admitted), "{os}");
+        assert_eq!(observed.pool.placement(42, 100).is_ok(), admitted, "{os}");
+    }
 }
 
 /// Multi-label, wrong event, and incorrect runner readbacks never confer qualification.

@@ -127,6 +127,9 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   shards use the committed maps if present or hash sharding.
   Full runs use four shards per backend. Affected runs keep their smaller matrices
   where the hosted or Postgres job already uses three shards.
+  The Python shards start after the job that builds the shared release helper,
+  so a waiting shard holds no runner. Affected runs skip that job and run their
+  shards. After a failed helper the shards are skipped and ci-gate is red.
   The shared release helper stages its binary from the runner's Cargo target,
   using `rust/target` when the runner does not specify a target directory. The
   fleet helper exposes that checkout's CLI to the ready and train fixtures

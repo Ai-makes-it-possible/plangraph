@@ -1,0 +1,1 @@
+- **Items below old plain merges can close**: `repos.<project>.plain_merge_landing_until` lets a plain merge made at or before that commit land an item named only on a commit below it; reviews and live proof are still asked for. Default off (docs/site-config.md).
