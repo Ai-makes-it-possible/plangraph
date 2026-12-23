@@ -11,6 +11,56 @@ use crate::deploy_manifest::scan::UNIT_EXTENSIONS;
 const PYTHON: [&str; 4] = ["src/", "tests/", "tools/", "vendor/"];
 static SKILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^skills/(?:.+\.md|[^/]+/evals/evals\.json)\z").unwrap());
+/// Whether the path is a source of the planner page, a browser test or pytest's configuration.
+fn page_source(path: &str) -> bool {
+    [
+        "src/plangraph/web/",
+        "tests/browser/",
+        "vendor/",
+        "rust/plangraph-cli/src/live_page",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
+        || matches!(
+            path,
+            "src/plangraph/render.py" | "tests/conftest.py" | "pyproject.toml"
+        )
+}
+
+/// Whether the browser tests read the path, their fixtures and the renderer's imports included.
+/// The `tests/` entries are what `tests/conftest.py` imports, and its quarantine ledger.
+pub(super) fn page_input(path: &str) -> bool {
+    page_source(path)
+        || path.starts_with("src/plangraph/views")
+        || matches!(
+            path,
+            "src/plangraph/__init__.py"
+                | "src/plangraph/_loaded_identity.py"
+                | "src/plangraph/keeper/__init__.py"
+                | "src/plangraph/keeper/credential_guard.py"
+                | "src/plangraph/keeper/errors.py"
+                | "tests/_keeper_threads.py"
+                | "tests/_split_ci_environment.py"
+                | "tests/_stray_git_guard.py"
+                | "tests/keeper_util.py"
+                | "tests/pgtest_shm.py"
+                | "tests/win_skips.py"
+                | "tests/quarantine.json"
+                | "tests/fixtures/ui_snapshot.json"
+        )
+}
+
+/// Whether `tools/split/build_examples.py` can read the path while it writes `examples/`.
+pub(super) fn example_input(path: &str) -> bool {
+    ["examples/", "src/plangraph/"]
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+        || matches!(
+            path,
+            "tools/split/build_examples.py" | "configuration/opencode/providers.json"
+        )
+}
+
 /// Normalize path separators and redundant leading relative markers.
 fn normalize(path: &str) -> String {
     let path = path.replace('\\', "/");
@@ -71,13 +121,7 @@ pub(super) fn select(paths: &[String]) -> [bool; 7] {
 
     let mut chosen = [false; 7];
     for p in paths {
-        chosen[5] |= ["src/plangraph/web/", "tests/browser/", "vendor/"]
-            .iter()
-            .any(|prefix| p.starts_with(prefix))
-            || matches!(
-                p.as_str(),
-                "tests/conftest.py" | "pyproject.toml" | "src/plangraph/render.py"
-            );
+        chosen[5] |= page_source(&p);
         chosen[2] |= rust_input(&p);
         chosen[3] |= worker_input(&p);
         if SKILL.is_match(&p) {
