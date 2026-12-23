@@ -1,15 +1,76 @@
-path	write	budget	entry points	new or changed
-rust/plangraph-cli/src/keeper_policy.rs	write	650	Keeper migration and investigation CLI dispatch	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	760	installed Keeper native callback registration	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	650	authenticated server callback bridge	changed
-rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	460	native upgrade registry and version checks	new
-rust/plangraph-cli/src/land/keeper_schema.rs	write	430	protected migration version readback	changed
-rust/plangraph-cli/src/keeper_policy/investigation.rs	write	710	typed transaction and auth	new
-rust/plangraph-cli/src/keeper_policy/investigation/storage.rs	write	530	Keeper migration and immutable state	new
-rust/plangraph-cli/src/oversight/mod.rs	write	800	existing oversight command integration	changed
-rust/plangraph-cli/src/oversight/investigation.rs	write	575	loop and evaluator invocations	new
-rust/plangraph-cli/src/evidence/front_matter.rs	write	500	structured investigation link	changed
-rust/plangraph-cli/tests/keeper_investigation.rs	write	750	server, migration and replay tests	new
-docs/keeper-operations.md	write	950	authority and rollout procedure	changed
-src/plangraph/keeper/db_pg.py	write	800	replace migration transaction with one native runner call	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	620	pre-serve callback registration	changed
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1 E2	Keeper migration and investigation CLI dispatch; changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E1	installed Keeper native callback registration; changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1	authenticated server callback bridge; changed
+rust/plangraph-cli/src/keeper_policy/native_migrations.rs	write	yes	E2	define the investigation SQL step called by the shared executor; new
+rust/plangraph-cli/src/land/keeper_schema.rs	write	yes	E2	preserve predecessor's single combined registry reader for added step; changed
+rust/plangraph-cli/src/keeper_policy/investigation.rs	write	yes	E1	typed transaction and auth; new
+rust/plangraph-cli/src/keeper_policy/investigation/storage.rs	write	yes	E1	Keeper migration and immutable state; new
+rust/plangraph-cli/src/oversight/mod.rs	write	yes	E1	existing oversight command integration; changed
+rust/plangraph-cli/src/oversight/investigation.rs	write	yes	E1	loop and evaluator invocations; new
+rust/plangraph-cli/src/evidence/front_matter.rs	write	yes	E1	structured investigation link; changed
+rust/plangraph-cli/tests/keeper_investigation.rs	write	yes	E1 X1 X2 X3 X4 X13 X14	register the authorization fixture module and keep server, migration and replay tests; new
+docs/keeper-operations.md	write	yes	E2	authority and rollout procedure; changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	pre-serve callback registration; changed
+rust/plangraph-cli/src/keeper_restart.rs	write	yes	E2	adapt predecessor’s migration dispatch while preserving installed manager and scope; changed
+docs/landing-train.md	write	yes	E2	document the combined registry for protected deployment; changed
+docs/host-tools.md	write	yes	E1	document the investigation attempt and evaluator entry points; changed
+deploy/systemd/keeper-deploy.md	write	yes	E2	document the protected native migration and schema checks; changed
+capabilities.d/IMPROVE-INVESTIGATION-RECORD.toml	write	yes	E1	register the native migration and investigation commands; new at base (changed)
+changelog.d/improve-investigation-record.md	write	yes	E1	record migration and launcher rollout verification; new
+docs-map.d/954c0ffff084651bd7bbe4b4da39350f3163cc162f1d39bef5a67766976d34fd.map	write	yes	E1	rust/plangraph-cli/src/keeper_policy/native_migrations.rs -> docs/keeper-operations.md; new
+docs-map.d/92664ac752a0f57608c3380386d384da294a8a25a4ca07695cadfd3832f4615f.map	write	yes	E1	rust/plangraph-cli/src/keeper_policy/investigation.rs -> docs/keeper-operations.md; new
+docs-map.d/a9cd01daf72c9e3555a317f30880913418c1b36a413863616f41936e92e49569.map	write	yes	E1	rust/plangraph-cli/src/keeper_policy/investigation/storage.rs -> docs/keeper-operations.md; new
+docs-map.d/8745d84d4ae51a7cce578f6698e240f262c756afdb60855377fd7c2b6d758af7.map	write	yes	E1	rust/plangraph-cli/tests/keeper_investigation.rs -> docs/keeper-operations.md; new
+rust/plangraph-cli/src/keeper_policy/native_migrations/command.rs	write	yes	E2	migration CLI flags, baseline adapter, and runtime readback; new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/investigation_routes.rs	write	yes	E1	register exact authenticated routes before daemon construction; new
+rust/plangraph-cli/tests/keeper_native_migrations.rs	write	yes	E2 X5 X6 X7 X15 X16	exercise the protected migration contract; new
+rust/plangraph-cli/tests/cli.rs	write	yes	E2 X8	exercise native dry-run, apply, runtime check and restart ordering; changed
+docs/keeper-postgres.md	write	yes	E2	publish the native DSN interface and baseline versus managed schema scope; changed
+docs/RUNBOOK.md	write	yes	E2	initialize a fresh managed schema before router enrollment; changed
+docs/adr-exec-ownership.md	write	yes	E2	point the active migration step to the managed release path; changed
+tools/devstack.sh	write	yes	E3	switch keeper migration/start and share exact keeper process matching for status and stop; changed
+tools/pg-drill-local.sh	write	yes	E3	correct the existing devstack migration comments; changed
+docs-map.d/69021c2e0419fae99356adb44b83d4ddacef777e4531011a6772351fd397b36b.map	write	yes	E1	rust/plangraph-cli/src/keeper_policy/native_migrations/command.rs -> docs/keeper-postgres.md; new
+docs-map.d/cbbd344db35dbcdf40e13c240d72ca27e107b6d3a08cc3db58e3cd927f1c591a.map	write	yes	E1	rust/plangraph-cli/tests/keeper_native_migrations.rs -> docs/keeper-postgres.md; new
+CONTRIBUTING.md	write	yes	E3	point the existing devstack guidance at native migration and startup; changed
+rust/plangraph-cli/tests/keeper_investigation/authorization.rs	write	yes	E1 X9 X10 X11	installed-path fixtures; new
+docs-map.d/51cb55fc131fdff1053a9a75f71e957fb8fb0537a0205774178a49b5f39f1685.map	write	yes	E1	rust/plangraph-cli/tests/keeper_investigation/authorization.rs -> docs/keeper-operations.md; new
+rust/plangraph-cli/tests/devstack_keeper.rs	write	yes	E3 X12	installed-path fixtures; new
+docs-map.d/3597e66a2e40c908208a266972869c64e500940301a8454c7d9cf3ccd38f17ef.map	write	yes	E1	rust/plangraph-cli/tests/devstack_keeper.rs -> CONTRIBUTING.md; new
+configuration/keeper-native-migrations.toml	write	yes	E2	append the investigation version to the inherited contiguous manifest; new at base (changed)
+rust/plangraph-cli/src/keeper_merge_lock/migration.rs	write	yes	E2	reuse shared manifest runner, dispatch investigation SQL and preserve the lock alias; new at base (changed)
+rust/plangraph-cli/src/keeper_merge_lock.rs	write	yes	E2	expose the shared migration runner inside the crate; new at base (changed)
+rust/plangraph-cli/src/oversight/inbox.rs	read	yes	E1	existing reader
+src/plangraph/keeper/schema_pg.py	read	yes	E1	existing reader
+src/plangraph/keeper/auth.py	read	yes	E1	existing reader
+src/plangraph/keeper/store_support.py	read	yes	E1	existing reader
+src/plangraph/keeper/db_pg.py	read	yes	E1	existing reader
+src/plangraph/keeper/daemon.py	read	yes	E1	existing reader
+docs-map.d/unmapped.json	read	yes	E1	existing reader
+rust/worker-core/src/writer_docs_map_snapshot.rs	read	yes	E1	existing reader
+rust/worker-core/src/writer_docs_coverage.rs	read	yes	E1	existing reader
+deploy/systemd/plangraph-keeper.service	read	yes	E1	existing reader
+rust/plangraph-cli/tests/keeper_storage_schema.rs	read	yes	E1	existing reader
+docs-map.d/4b72a684897f52f7ee4eb207872be0970a579916c6dea9667b1219234aaa455c.map	read	yes	E1	existing reader
+docs-map.d/7bfd1a2eb66e0e55fe9a403bd340378ffc4122cc174ca48b09eb44d2403ba898.map	read	yes	E1	existing reader
+docs-map.d/f03d2d36358677dff3f19977a8f0fc844ede90fc1d953a8cc8afe06ac0029374.map	read	yes	E1	existing reader
+docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map	read	yes	E1	existing reader
+src/plangraph/keeper/api.py	read	yes	E1	existing reader
+src/plangraph/keeper/api_routes.py	read	yes	E1	existing reader
+src/plangraph/keeper/cli_admin.py	read	yes	E1	existing reader
+src/plangraph/keeper/config.py	read	yes	E1	existing reader
+src/plangraph/keeper/db.py	read	yes	E1	existing reader
+rust/plangraph-cli/src/keeper_policy/refresh_preview/installation.rs	read	yes	E1	existing reader
+docs-map.d/bc5b9136d1548106a0cce2dc2813cf64c788afe1967ac95be1220a57fdd777bd.map	read	yes	E1	existing reader
+src/plangraph/keeper/store.py	read	yes	E1	existing reader
+src/plangraph/keeper/store_tokens.py	read	yes	E1	existing reader
+src/plangraph/keeper/evidence_runs.py	read	yes	E1	existing reader
+src/plangraph/keeper/worker_policy.py	read	yes	E1	existing reader
+src/plangraph/keeper/schema_pg_baseline.py	read	yes	E1	existing reader
+docs/specs/LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH.md	read	yes	E1	existing reader
+docs/specs/LE-MERGE-LOCK-UNORDERED-STARVES-A-BATCH.tree.tsv	read	yes	E1	existing reader
+docs/specs/KEEPER-SECRETS-SEPARATE-ACCOUNT.md	read	yes	E1	existing reader
+docs/specs/KEEPER-SECRETS-SEPARATE-ACCOUNT.tree.tsv	read	yes	E1	existing reader
+docs/specs/KEEPER-REVERT-FALSE-CLOSE.md	read	yes	E1	existing reader
+docs/specs/KEEPER-REVERT-FALSE-CLOSE.tree.tsv	read	yes	E1	existing reader
