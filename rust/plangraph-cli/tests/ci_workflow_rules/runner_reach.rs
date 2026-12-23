@@ -50,10 +50,18 @@ pub(super) fn violation(workflow: &Value, job: &Value) -> Option<&'static str> {
     };
     let named = !events.is_empty() && events.iter().all(|e| RUNNER_TRIGGERS.contains(e));
     let hosted = hosted_labels();
+    // Another repository's workflow places its own jobs, so no trigger makes it checkable.
+    let local = job["uses"].as_str().is_some_and(|u| u.starts_with("./"));
+    if job.get("uses").is_some() && !local {
+        return Some("reusable workflow of another repository, its runner cannot be checked");
+    }
+    if !local && strings(&job["runs-on"]).is_empty() {
+        return Some("job names neither a runner nor a reusable workflow");
+    }
     // A called workflow of this repository is checked as a file of its own.
     let stays_hosted = match job["runs-on"].as_str() {
         Some(label) => hosted.is_match(label),
-        None => job["uses"].as_str().is_some_and(|u| u.starts_with("./")),
+        None => local,
     };
     if !named && !stays_hosted {
         return Some("self-hosted runner under a trigger that is not allowed");
@@ -206,7 +214,6 @@ fn pool_runners_are_unreachable_from_outside_pull_requests() {
             &tests["jobs"]["rust-lint"],
             &tests["jobs"]["rust-spike"],
             &generic,
-            &json!({"uses": "fixture/project/.github/workflows/run.yml@main"}),
         ] {
             assert_eq!(violation(&planted, job), Some(untrusted), "{trigger}");
         }
@@ -219,6 +226,26 @@ fn pool_runners_are_unreachable_from_outside_pull_requests() {
     ] {
         assert_eq!(violation(&json!({ "on": on }), &generic), Some(untrusted));
     }
+
+    // Another repository's workflow places its own jobs, so no trigger makes it checkable.
+    let external = "reusable workflow of another repository, its runner cannot be checked";
+    let unplaced = "job names neither a runner nor a reusable workflow";
+    let remote = json!("fixture/project/.github/workflows/run.yml@main");
+    for trigger in ["pull_request", "push", "workflow_run"] {
+        let on = json!({ "on": trigger });
+        for uses in [remote.clone(), json!(["./x.yml"]), Value::Null] {
+            let call = json!({ "uses": uses });
+            assert_eq!(violation(&on, &call), Some(external), "{trigger} {call}");
+        }
+        let local = json!({"uses": "./.github/workflows/x.yml"});
+        assert_eq!(violation(&on, &local), None, "{trigger}");
+        for job in [json!({"steps": []}), json!({"runs-on": []})] {
+            assert_eq!(violation(&on, &job), Some(unplaced), "{trigger} {job}");
+        }
+    }
+    let mut called = tests.clone();
+    called["jobs"]["rust-lint"] = json!({ "uses": remote });
+    refused(check_jobs(TESTS, &called), external, "/rust-lint");
 
     // A generic label reaches a self-hosted runner too.
     let literal = "self-hosted label reachable from a pull request";
