@@ -117,28 +117,42 @@ fn scp_target(route: &str, path: &str) -> String {
 }
 
 /// Put `source` on the host as `file`, through a temporary name that only this transfer has:
-/// `mktemp` refuses one that exists. Temporary files that an interrupted run left there more
-/// than a day ago are removed first.
+/// `mktemp` refuses one that exists, and an answer that is not such a name ends the copy.
+/// Temporary files that an interrupted run left there more than a day ago are removed before
+/// that, so that a full disk frees itself.
 fn send(place: &Place, source: &Path, file: &str, sha256: &str) -> Result<(), String> {
     let Place { route, dir } = place;
+    // A listing or removal that fails is no reason to lose this run's copy.
+    let listed = remote(
+        route,
+        &format!(
+            "find {dir}/ -maxdepth 1 -type f -name '.keeper-schema-seq*.part' \
+             -mmin +1440 -printf '%f\\0' || true"
+        ),
+    );
+    let old: Vec<String> = found(&listed.unwrap_or_default())
+        .filter(|name| names::part_of(name).is_some())
+        .map(|name| format!("{dir}/{name}"))
+        .collect();
+    if !old.is_empty() {
+        let _ = remote(route, &format!("rm -f -- {}", old.join(" ")));
+    }
     let random = names::RANDOM;
     let said = remote(
         route,
         &format!(
             "umask 077 && mkdir -p -- {dir} && chmod 700 -- {dir} && \
-             mktemp -- {dir}/.{file}.{random}.part && \
-             {{ find {dir}/ -maxdepth 1 -type f -name '.keeper-schema-seq*.part' \
-             -mmin +1440 -printf '%f\\0' || true; }}"
+             mktemp -- {dir}/.{file}.{random}.part"
         ),
     )?;
-    let (part, old) = said.split_once('\n').ok_or("no temporary file there")?;
-    let old: Vec<String> = found(old)
-        .filter(|name| names::part_of(name).is_some())
-        .map(|name| format!("{dir}/{name}"))
-        .collect();
-    if !old.is_empty() {
-        // A leftover that stays is no reason to lose this run's copy.
-        let _ = remote(route, &format!("rm -f -- {}", old.join(" ")));
+    // The path goes into command lines that move and delete, so nothing else passes.
+    let part = said.strip_suffix('\n').unwrap_or_default();
+    let own = part
+        .strip_prefix(&format!("{dir}/.{file}."))
+        .and_then(|rest| rest.strip_suffix(".part"))
+        .is_some_and(names::is_random);
+    if !own {
+        return Err("mktemp there did not answer with the temporary name of this copy".into());
     }
     let sent = (|| {
         let mut scp = Command::new("scp");

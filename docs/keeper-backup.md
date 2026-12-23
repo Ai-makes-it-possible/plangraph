@@ -13,7 +13,7 @@ A run holds a lock on `.keeper-backup.lock` in the backup folder; while another 
 2. runs `pg_dump -Fc -n keeper` in `docker run postgres:17`, streaming it into `.keeper-schema-seq<SEQ>-<YYYYMMDDTHHMMZ>.dump.part` (created `0600`, never world-readable) and fsyncs it;
 3. with `--verify`, runs the restore test on that `.part` file **before it has any retention-eligible name**;
 4. publishes the `.part` file by hard link, which refuses to overwrite: as `keeper-schema-seq<SEQ>-<stamp>.dump` when it passed, as `keeper-schema-seq<SEQ>-<stamp>.skipped.dump` when no restore test was asked, as `<name>.dump.unverified` when it failed. Only the first name counts as a backup: retention, copies and the alarm ignore the other two. A failed run exits non-zero and prunes **no verified dump**; only the newest 3 `.unverified` files are kept, for diagnosis;
-5. appends one line `<stamp> seq=<n> size=<bytes> sha256=<hex> verified=<yes|no|skipped> file=<name>` to `keeper-schema-ledger.txt` (mode `0600`; the ledger keeps its history when a dump is pruned). It first ends a line that an interrupted run left open, and readers take only whole lines with exactly one record, whose file name is one that its result can have. A line that cannot be written or synced ends the command with an error; an archive of the same minute with the same bytes that no earlier run recorded is taken as it is, with one line;
+5. appends one line `<stamp> seq=<n> size=<bytes> sha256=<hex> verified=<yes|no|skipped> file=<name>` to `keeper-schema-ledger.txt` (mode `0600`; the ledger keeps its history when a dump is pruned). It first ends a line that an interrupted run left open, and readers take only whole lines with exactly one record, whose file name is one that its result can have. A run starts by ending a last line that is a whole record and lacks only its newline, which then counts. A line that cannot be written or synced ends the command with an error; an archive of the same minute with the same bytes that no earlier run recorded is taken as it is, with one line;
 6. after a passed restore test and with `--copy`, [copies the dump](#copies-on-other-hosts) to the other hosts;
 7. after a passed restore test, applies [retention](#retention), first in the backup folder and then on each host that got this run's copy; a run without `--verify` removes no dump.
 
@@ -31,7 +31,7 @@ Only a run with `--copy` touches another host. The systemd unit passes it; a run
 
 For each host, in turn:
 
-1. the folder is created and set to mode `0700`, `mktemp` makes an empty file `.<name>.<10 random characters>.part` that only this transfer has, and the backup's own `.part` files older than one day are removed (only the names of this program);
+1. the backup's own `.part` files older than one day are removed (only the names of this program), so that a full disk frees itself; then the folder is created and set to mode `0700` and `mktemp` makes an empty file `.<name>.<10 random characters>.part` that only this transfer has. An answer that is not such a name ends this copy;
 2. `scp` writes the dump into that file, which is set to `0600`;
 3. the sha256 is read back on that host and compared with the ledger's;
 4. only then is the file renamed to its dump name; a failed or different copy is removed.

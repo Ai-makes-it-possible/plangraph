@@ -308,11 +308,11 @@ and
 `install -Dm644 deploy/systemd/pg-feeder.timer ~/.config/systemd/user/pg-feeder.timer`,
 then run `systemctl --user daemon-reload`. After a healthy readback and rollout
 approval, run `systemctl --user enable --now pg-feeder.timer`.
-After installing the units and before enabling the timer or removing
-`feeder.off`, run `plangraph feed --once --live-facts --readback`. Readback
+After installing the units and before enabling the timer, run
+`plangraph feed --once --live-facts --readback`. Readback
 ignores that switch, makes no claims, checks the Keeper principal for role
 `l1` or `worker`, and reports live Windows RAM probe failures even when cached
-RAM is usable. A healthy eligible tick prints `would_spawn`.
+RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for prerequisite holds, placement and start budgets. The [attended inbox](operations/oversight-inbox.md#feeder-shadow) shows shadow coverage.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer
@@ -370,11 +370,18 @@ candidate and its reason. It emits one `would start <n> keys:` line on stderr.
 The 30-minute `feeder/shadow.json` history retains decisions, notices and idle slots.
 `plangraph oversight run --check feeder.shadow` reports matches, shadow-only and
 actual-only placements, idle slots, and gaps in local placement evidence.
+Run the check on each feeder host.
+A tick with a `quota_stale`, `quota_booking_unreadable` or `windows_ram_live_probe`
+notice, whether it proposes work, idles or refuses, is recorded as `source_unavailable`,
+is not counted as evaluated and has no batch compared that no evaluated tick proposed.
 Live and recorded shadow ticks accumulate `notice_counts` by host and kind in
 `feeder/notices.json`. Readback leaves the totals untouched. The `feeder.notice`
 oversight check warns after 24 hours of repeated notices. A healthy tick or a gap
 over 30 minutes resets the streak while preserving its total.
-See [Switching a feeder from shadow to live](../deploy/systemd/README.md#switching-a-feeder-from-shadow-to-live).
+
+The initial Keeper ready request uses the configured [tick work budget](feeder-decision-evidence.md#tick-deadline).
+
+The public CLI enforces the production dry-only hold. Live rollout requires a separate operator-approved release.
 
 ## Windows task samples
 

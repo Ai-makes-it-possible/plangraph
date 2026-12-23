@@ -327,3 +327,32 @@ fn beta_regression_feeder_expired_owner() {
         1
     );
 }
+
+/// A recorded tick with a noticed source gap is a coverage gap, not an evaluation.
+#[test]
+fn feeder_shadow_reports_a_noticed_source_gap_as_a_failed_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shadow.json");
+    let now = 100_000;
+    for (host, kind) in [
+        ("fixture-a", "quota_stale"),
+        ("fixture-b", "windows_ram_live_probe"),
+    ] {
+        let row = serde_json::json!({"host":host,"decision":"would_spawn","notice_kinds":[kind]});
+        crate::feeder::shadow::record(&path, now, &row).unwrap();
+    }
+    let mut probe = FakeProbe::default();
+    probe.file(
+        format!("{HOME}/.local/state/plangraph/feeder/shadow.json"),
+        7,
+        now,
+        std::fs::read_to_string(path).unwrap(),
+    );
+    let observed = check("feeder.shadow", &probe, now, Value::Null);
+    assert_eq!(observed.data["evaluated"], 0);
+    assert_eq!(
+        observed.data["failed_ticks"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert!(!observed.complete);
+}

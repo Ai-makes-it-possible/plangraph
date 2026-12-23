@@ -12,6 +12,24 @@ pub(crate) const FILE: &str = "notices.json";
 const MAX_GAP: i64 = super::shadow::WINDOW_SECONDS;
 const ALARM_AGE: i64 = 24 * 60 * 60;
 
+/// What a tick notices without refusing. Variants are declared in the order of their names.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NoticeKind {
+    QuotaBookingUnreadable,
+    QuotaStale,
+    WindowsRamLiveProbe,
+}
+
+impl NoticeKind {
+    /// Whether the tick decided without one of its sources, so shadow evidence is incomplete.
+    pub(crate) fn source_gap(self) -> bool {
+        match self {
+            Self::QuotaBookingUnreadable | Self::QuotaStale | Self::WindowsRamLiveProbe => true,
+        }
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 pub(crate) struct Notice {
     pub count: u64,

@@ -87,7 +87,7 @@ pub fn spawn_grouped(
         .current_dir(spec.cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+        .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW | crate::priority::creation_flags());
     let mut child = cmd.spawn()?;
     let pid = child.id();
     let mut no_breakaway = false;

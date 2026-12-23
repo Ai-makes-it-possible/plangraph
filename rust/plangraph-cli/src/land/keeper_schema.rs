@@ -4,12 +4,13 @@
 //! keeper refuses a database behind its code. The GO must carry `MIGRATION <version>` and the deploy goes
 //! through `plangraph keeper-restart` (LE-KEEPER-SCHEMA-TRAIN-LANDS-WITHOUT-MIGRATION-FIELD).
 //!
-//! The registry is read by one reader, `registry_version` of `schema_pg.py` (a Python AST read that never
-//! executes the file), the same function the batch land gate calls, so the two gates cannot disagree about
-//! what the registry is. The binary carries its own copy of that file's text (compiled in, like the workflow
+//! The frozen registry is read by `registry_version` of `schema_pg.py` (a Python AST read that never
+//! executes the file). The retired batch land gate reads only that registry. The active gate also
+//! reads the additive native migration. The binary carries its own copy of the registry reader (like the workflow
 //! pin of `go_verify`) and runs only that function in an isolated interpreter, so it needs no checkout of
 //! `plangraph` on the Python path and never runs code of the revision under test.
 use super::git;
+use crate::keeper_deployment_schema as native;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -17,12 +18,22 @@ use std::process::{Command, Stdio};
 /// The file whose `MIGRATIONS` registry defines the version.
 pub const SCHEMA_PATH: &str = "src/plangraph/keeper/schema_pg.py";
 
+/// Give operators the restart command for the schema being installed.
+pub(super) fn restart_command(version: u32) -> &'static str {
+    if version == native::VERSION {
+        "plangraph keeper-restart --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE"
+    } else {
+        "plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE"
+    }
+}
+
 /// The text of that file as built into this binary; only its `registry_version` function is run.
 const READER_SOURCE: &str = include_str!("../../../../src/plangraph/keeper/schema_pg.py");
 
 /// Read the schema version shipped with this binary through the registry's own reader.
 pub(crate) fn compiled_version() -> Result<u32, String> {
     parse_latest(&|| crate::base_fresh::python_command(None), READER_SOURCE)
+        .map(|legacy| legacy.max(native::VERSION))
 }
 
 /// Reads `{"reader": <file text>, "text": <registry text>}` from stdin, runs `registry_version` of the first
@@ -76,8 +87,32 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
         return Ok(0);
     }
     let text = String::from_utf8_lossy(&git::bytes(repo, &["show", &spec])?).into_owned();
-    parse_latest(python, &text)
-        .map_err(|e| format!("keeper migration version is unreadable at {rev}: {e}"))
+    let legacy = parse_latest(python, &text)
+        .map_err(|e| format!("keeper migration version is unreadable at {rev}: {e}"))?;
+    let path = format!("{rev}:{}", native::PATH);
+    if !git::run(repo, None, &["cat-file", "-e", &path])?
+        .status
+        .success()
+    {
+        return Ok(legacy);
+    }
+    let content = git::bytes(repo, &["show", &path])?;
+    let version = std::str::from_utf8(&content)
+        .ok()
+        .and_then(|source| {
+            source
+                .lines()
+                .find_map(|line| line.strip_prefix("pub const VERSION: u32 = "))
+        })
+        .and_then(|value| value.strip_suffix(';'))
+        .and_then(|value| value.parse::<u32>().ok())
+        .ok_or_else(|| format!("native Keeper migration version is unreadable at {rev}"))?;
+    if version <= legacy {
+        return Err(format!(
+            "native Keeper migration version {version} overlaps the legacy registry at {rev}"
+        ));
+    }
+    Ok(version)
 }
 
 /// The head version when `head` is above `base`; `None` when it is equal. A lower head is an error.

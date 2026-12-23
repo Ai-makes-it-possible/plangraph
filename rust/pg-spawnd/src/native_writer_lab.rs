@@ -221,6 +221,7 @@ impl Host {
                 ro,
             },
         );
+        pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
         host_command::output(&mut command, Duration::from_secs(120))
             .map_err(|_| "lab held-out gate failed".to_owned())?;
         Ok(())

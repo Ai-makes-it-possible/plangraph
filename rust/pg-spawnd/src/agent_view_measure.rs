@@ -1,0 +1,261 @@
+//! The measurement of this computer as a process of its own under one time limit, so that a
+//! file system or a program that hangs costs neither the agent rows nor the answer of this
+//! computer. The measuring process leads a session of its own, and the collector ends every
+//! process of that session before it goes on, however the measurement ended.
+use super::agent_view_resources::{Configured, Sources, SECTIONS};
+use pg_worker_core::host_probe::{probe_load_optional, HostProbe};
+use serde_json::{json, Map, Value};
+use std::{
+    env,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{mpsc, Arc},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+/// What the whole measurement may take at most.
+const LIMIT: Duration = Duration::from_secs(3);
+
+/// The time of one measurement: never more than a quarter of what the caller of the collection
+/// gives one computer.
+fn budget() -> Duration {
+    LIMIT.min(super::agent_view_remote::time_limit() / 4)
+}
+
+/// Until when the collector reads a measurement of share `budget` started at `start`, and until
+/// when it waits for its session to end. The reading goes on past the measuring process's own
+/// end, and both waits stay within the share.
+fn collector_waits(start: Instant, budget: Duration) -> (Instant, Instant) {
+    (start + budget - budget / 12, start + budget)
+}
+
+/// The measuring process. It ends before `deadline`, milliseconds since the epoch, at which
+/// the collector stops waiting.
+pub(super) fn report(
+    home: &Path,
+    state: &Path,
+    deadline: &str,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let deadline = deadline.parse().map_err(|_| "invalid measure deadline")?;
+    let left = (UNIX_EPOCH + Duration::from_millis(deadline))
+        .duration_since(SystemTime::now())
+        .unwrap_or_default();
+    measure(
+        home.to_owned(),
+        state.to_owned(),
+        Instant::now() + left,
+        Configured::read,
+        || probe_load_optional("local", Path::new("/proc")).ok(),
+        out,
+    )
+}
+
+/// Read the registry and `/proc` once, then print each section as one line as soon as it is
+/// known. A section that hangs holds back only itself. The programs that the sections run are
+/// ended a third of the budget before `until`, and this returns a sixth before it.
+fn measure(
+    home: PathBuf,
+    state: PathBuf,
+    until: Instant,
+    registry: impl FnOnce(&Path) -> Configured + Send + 'static,
+    probe: impl FnOnce() -> Option<HostProbe> + Send + 'static,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let before = |part: u32| {
+        until
+            .checked_sub(budget() / part)
+            .unwrap_or_else(Instant::now)
+    };
+    let (commands, end) = (before(3), before(6));
+    let (sender, lines) = mpsc::channel();
+    thread::spawn(move || {
+        let from = Arc::new(Sources {
+            host: registry(&home),
+            probe: probe(),
+            home,
+            state,
+            until: commands,
+        });
+        for (name, section) in SECTIONS {
+            let (sender, from) = (sender.clone(), from.clone());
+            thread::spawn(move || {
+                let _ = sender.send(json!({name: section(&from)}));
+            });
+        }
+    });
+    let mut written = Ok(());
+    while let Ok(line) = lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        // A collector that is gone reads nothing more. The measurement still goes on to its
+        // own end, since only it ends the programs that its sections run.
+        written = written.and_then(|()| writeln!(out, "{line}").and_then(|()| out.flush()));
+    }
+    written.map_err(|error| error.to_string())
+}
+
+/// Let the child lead a new session: what it starts stays in it, in whatever process group.
+#[cfg(unix)]
+fn lead_session(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the child calls only setsid, a kernel operation, before exec.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(unix))]
+fn lead_session(_: &mut Command) {}
+
+/// A measurement under way.
+pub(super) struct Measurement {
+    lines: mpsc::Receiver<String>,
+    process: Option<Child>,
+    read_until: Instant,
+    until: Instant,
+}
+
+/// Start measuring this computer in a process of its own.
+pub(super) fn start(state: &Path) -> Measurement {
+    let budget = budget();
+    let (read_until, until) = collector_waits(Instant::now(), budget);
+    let deadline = (SystemTime::now() + budget)
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .to_string();
+    let mut process = env::current_exe()
+        .and_then(|program| {
+            let mut command = Command::new(program);
+            command
+                .args(["agents-view", "--measure", &deadline, "--state"])
+                .arg(state)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            lead_session(&mut command);
+            command.spawn()
+        })
+        .ok();
+    let (sender, lines) = mpsc::channel();
+    if let Some(stdout) = process.as_mut().and_then(|child| child.stdout.take()) {
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let _ = sender.send(line);
+            }
+        });
+    }
+    Measurement {
+        lines,
+        process,
+        read_until,
+        until,
+    }
+}
+
+impl Measurement {
+    /// The numbers that arrived within the time limit, waiting only for what is left of it;
+    /// what is late is null.
+    pub(super) fn finish(self) -> Value {
+        let mut found = Map::new();
+        while let Ok(line) = self
+            .lines
+            .recv_timeout(self.read_until.saturating_duration_since(Instant::now()))
+        {
+            if let Ok(Value::Object(section)) = serde_json::from_str(&line) {
+                found.extend(section);
+            }
+        }
+        super::agent_view_projection::resources(&Value::Object(found))
+    }
+}
+
+impl Drop for Measurement {
+    /// End the measuring process and everything it started, also when it has ended by itself.
+    fn drop(&mut self) {
+        let Some(mut process) = self.process.take() else {
+            return;
+        };
+        // Not yet reaped, the child holds its number, which is also that of its session.
+        #[cfg(target_os = "linux")]
+        let _ = pg_worker_core::run::group_member::end_session(process.id(), self.until);
+        // A process stuck in a file system call cannot be waited for.
+        let _ = process.kill();
+        let _ = process.try_wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The wait for the end of the session is part of the share, not added to it.
+    #[test]
+    fn the_wait_for_the_session_to_end_stays_within_the_share() {
+        let start = Instant::now();
+        for budget in [LIMIT, Duration::from_millis(250)] {
+            let (read, end) = collector_waits(start, budget);
+            assert_eq!(end, start + budget);
+            // The measuring process ends by itself a sixth of the share before its end.
+            assert!(start + budget - budget / 6 < read && read < end);
+        }
+    }
+
+    /// The clean-up gets only what is left of the share, and here that is next to nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ending_the_measurement_does_not_outlast_its_share() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 30 & sleep 30"]);
+        lead_session(&mut command);
+        let process = command.spawn().unwrap();
+        let session = process.id();
+        let measurement = Measurement {
+            lines: mpsc::channel().1,
+            process: Some(process),
+            read_until: Instant::now(),
+            until: Instant::now() + Duration::from_millis(5),
+        };
+        let start = Instant::now();
+        drop(measurement);
+        let took = start.elapsed();
+        // What the time did not allow is ended here.
+        let later = Instant::now() + Duration::from_secs(5);
+        pg_worker_core::run::group_member::end_session(session, later).unwrap();
+        assert!(took < Duration::from_millis(400), "{took:?}");
+    }
+
+    /// Every section works from the one reading of the registry and of `/proc`.
+    #[test]
+    fn one_measurement_reads_the_registry_and_proc_once() {
+        let home = tempfile::tempdir().unwrap();
+        let reads = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+        let (registry, probe) = (reads.clone(), reads.clone());
+        let mut printed = Vec::new();
+        measure(
+            home.path().to_owned(),
+            home.path().join("state"),
+            Instant::now() + LIMIT,
+            move |home| {
+                registry[0].fetch_add(1, Ordering::SeqCst);
+                Configured::read(home)
+            },
+            move || {
+                probe[1].fetch_add(1, Ordering::SeqCst);
+                None
+            },
+            &mut printed,
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(printed).unwrap().lines().count(), 4);
+        assert_eq!(reads[0].load(Ordering::SeqCst), 1);
+        assert_eq!(reads[1].load(Ordering::SeqCst), 1);
+    }
+}

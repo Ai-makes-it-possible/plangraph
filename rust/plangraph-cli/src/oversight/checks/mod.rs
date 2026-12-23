@@ -41,6 +41,7 @@ mod repo;
 mod repo_tests;
 mod retirement;
 pub(super) mod run_failures;
+mod run_priority;
 mod sessions;
 #[cfg(test)]
 mod sessions_tests;
@@ -90,6 +91,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     alpha::ID,
     retirement::ID,
     backup::ID,
+    run_priority::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -133,6 +135,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
         backup::ID => backup::evaluate(ctx),
+        run_priority::ID => run_priority::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         feeder_notice::ID => feeder_notice::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {

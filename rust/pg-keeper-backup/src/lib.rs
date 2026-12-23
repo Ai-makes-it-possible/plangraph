@@ -184,8 +184,8 @@ fn publish(
     // Read now, so that a line this run has written already counts.
     let unrecorded =
         ledger::read(dir).is_ok_and(|text| ledger::records(&text).all(|r| r.file != entry.file));
-    let taken = taken.contains(&entry.file);
-    if !target.exists() {
+    let (taken, there) = (taken.contains(&entry.file), target.exists());
+    if !there {
         fs::hard_link(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
     } else if verified == "no"
         || !(unrecorded || taken)
@@ -199,7 +199,8 @@ fn publish(
     fs::File::open(dir)
         .and_then(|d| d.sync_all())
         .map_err(|e| format!("{}: {e}", dir.display()))?;
-    if !taken {
+    // A line that was here without its file says nothing about the archive just linked.
+    if !(there && taken) {
         ledger::append(dir, &entry)
             .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
     }

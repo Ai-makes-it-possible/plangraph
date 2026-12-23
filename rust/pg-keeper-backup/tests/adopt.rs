@@ -175,3 +175,26 @@ fn a_retry_in_the_same_minute_records_the_same_bytes_once_and_refuses_others() {
         }
     }
 }
+
+#[test]
+fn an_unrecorded_dump_whose_record_lacks_only_its_newline_gets_no_second_record() {
+    let fleet = Fleet::new();
+    seed(&fleet.local, [old(1).as_str()], DUMP);
+    let mut hash = ledger::Hashing::new(std::io::sink());
+    hash.write_all(DUMP.as_bytes()).unwrap();
+    let (sha256, size) = hash.finish().unwrap();
+    let entry = ledger::Entry {
+        stamp: names::stamp(names::now_secs()),
+        seq: 19200,
+        size,
+        sha256,
+        file: old(1),
+        verified: "yes",
+    };
+    // the append stopped before the newline
+    fs::write(fleet.local.join(ledger::LEDGER_NAME), entry.line()).unwrap();
+    let out = fleet.run_with(&UNIT, &[("FAKE_DOCKER_FULL", "1")]);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert_eq!(recorded(&fleet), [old(1)]);
+    assert_eq!(files(&fleet.host("compact")), [old(1)]);
+}

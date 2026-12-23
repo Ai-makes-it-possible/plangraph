@@ -152,6 +152,12 @@ impl Candidate {
             .tempdir_in(state)?;
         let release = ReleaseStamp::from_revision(repo, head)?;
         let destination = directory.path();
+        // A newer candidate may register hooks this CLI cannot read; the candidate's plan judges.
+        let hooks = claude_hooks::required(repo, head, home).unwrap_or_else(|error| {
+            eprintln!("WARN cannot read the candidate's Claude hooks: {error}");
+            BTreeMap::new()
+        });
+        claude_hooks::refuse_shared_names(repo, head, keeper, &hooks)?;
         let receipt = if let Some(producer) = producer {
             producer.receipt.verify(&release)?;
             if producer.receipt.activated_head() != head {
@@ -159,31 +165,33 @@ impl Candidate {
                     "artifact producer is not on the candidate",
                 ));
             }
-            stage_files(
+            let mut receipt = stage_files(
                 producer.bin,
                 destination,
                 &release,
                 producer.receipt.binaries.keys().cloned(),
                 Some(&producer.receipt),
-            )?
+            )?;
+            let absent = claude_hooks::distinct(
+                hooks
+                    .into_values()
+                    .filter(|hook| !claude_hooks::records(&receipt, hook)),
+            )?;
+            if !absent.is_empty() {
+                let built = stage_build(repo, home, destination, &release, |_, _| Ok(absent))?;
+                receipt.binaries.extend(built.binaries);
+            }
+            receipt
         } else {
-            build::with_source_at(repo, head, |source| {
-                let cargo = cargo_path(home, env::var_os("PATH").as_deref());
-                let metadata = plan::workspace_metadata(source, &cargo)?;
-                let (binaries, arguments) =
+            stage_build(repo, home, destination, &release, |source, cargo| {
+                let metadata = plan::workspace_metadata(source, cargo)?;
+                let (marked, _) =
                     super::prepare(&metadata, keeper, plan::plan).map_err(io::Error::other)?;
+                let binaries =
+                    claude_hooks::distinct(marked.into_iter().chain(hooks.into_values()))?;
                 let names: Vec<_> = binaries.iter().map(|(_, name)| name.clone()).collect();
                 plan::check_installed(&metadata, &names, keeper).map_err(io::Error::other)?;
-                build::with_artifacts(repo, source, &cargo, &arguments, |artifacts| {
-                    build::verify_artifacts(artifacts, &binaries)?;
-                    stage_files(
-                        artifacts,
-                        destination,
-                        &release,
-                        names.into_iter().map(|name| executable(&name)),
-                        None,
-                    )
-                })
+                Ok(binaries)
             })?
         };
         let cli = executable("plangraph");
@@ -285,6 +293,31 @@ impl Candidate {
             )?,
         )
     }
+}
+
+/// Compile the selected programs of the pinned candidate into the private staging directory.
+fn stage_build(
+    repo: &Path,
+    home: &Path,
+    destination: &Path,
+    release: &ReleaseStamp,
+    select: impl FnOnce(&Path, &Path) -> io::Result<Vec<plan::Binary>>,
+) -> io::Result<ReleaseReceipt> {
+    build::with_source_at(repo, &release.head, |source| {
+        let cargo = cargo_path(home, env::var_os("PATH").as_deref());
+        let binaries = select(source, &cargo)?;
+        let arguments = plan::build_args(&binaries);
+        build::with_artifacts(repo, source, &cargo, &arguments, |artifacts| {
+            build::verify_artifacts(artifacts, &binaries)?;
+            stage_files(
+                artifacts,
+                destination,
+                release,
+                binaries.iter().map(|(_, name)| executable(name)),
+                None,
+            )
+        })
+    })
 }
 
 /// Build the unchanged artifact receipt format while replacing targets privately.

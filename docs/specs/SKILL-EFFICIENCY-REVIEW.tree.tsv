@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+AGENTS.md	write	yes	E2	changed
+rust/plangraph-cli/tests/handoff_form_skill.rs	write	yes	E2 X3	one trigger-and-path test beside the existing index test
+skills/efficiency-review/SKILL.md	write	yes	E1	new
+skills/efficiency-review/evals/evals.json	write	yes	E1 X1 X2	example evaluation and missing-data coverage (new)
+changelog.d/skill-efficiency-review.md	write	yes	E1	new
+skills/plangraph-oversight/SKILL.md	read	no	E1	read for the call path
+skills/skill-writer/SKILL.md	read	no	E1	read for the call path
+docs/throughput-telemetry.md	read	no	E1	read for the call path
+docs/weekly-five-numbers.md	read	no	E1	read for the call path
+rust/plangraph-cli/src/throughput/weekly.rs	read	no	E1	read for the call path
+docs/evidence/navigation/README.md	read	no	E1	read for the call path
+tests/test_skill_evals.py	read	no	E1	read for the call path
+tests/test_skills_roles.py	read	no	E1	read for the call path
+tests/test_skill_rules.py	read	no	E1	read for the call path
+tests/test_skill_rule_disposition.py	read	no	E1	read for the call path
+tools/skill-rules.py	read	no	E1	read for the call path

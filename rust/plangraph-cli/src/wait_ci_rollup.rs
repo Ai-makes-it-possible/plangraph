@@ -8,7 +8,7 @@
 use crate::wait::Outcome;
 use serde_json::{json, Value};
 
-const FAILED: [&str; 6] = [
+pub(crate) const FAILED: [&str; 6] = [
     "failure",
     "cancelled",
     "timed_out",

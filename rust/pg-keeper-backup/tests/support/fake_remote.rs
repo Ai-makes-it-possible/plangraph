@@ -2,7 +2,9 @@
 //! the command line here; `FAKE_SSH_AWAY` names a host that does not answer and
 //! `FAKE_SCP_BROKEN` one whose copies arrive cut short. `FAKE_SCP_THEN=block-ledger` puts a
 //! folder where the ledger was during a transfer. With `FAKE_SCP_MEET=FOLDER` two copies to one
-//! host both have their file open before either writes.
+//! host both have their file open before either writes. `FAKE_SSH_NO_ROOM=FOLDER` refuses
+//! `mktemp` while that folder holds a temporary file, and `FAKE_SSH_NOISE` names a host whose
+//! `mktemp` answer has a line in front.
 
 use super::log_call;
 use std::io::Write;
@@ -53,12 +55,31 @@ fn meet(host: &str) {
     }
 }
 
+fn mktemp(host: &str, command: &str) {
+    let part = |e: std::io::Result<std::fs::DirEntry>| {
+        e.unwrap().path().extension() == Some("part".as_ref())
+    };
+    let full = std::env::var("FAKE_SSH_NO_ROOM").is_ok_and(|folder| {
+        command.contains(&folder) && std::fs::read_dir(folder).is_ok_and(|mut all| all.any(part))
+    });
+    if full {
+        eprintln!("mktemp: No space left on device");
+        std::process::exit(1);
+    }
+    if is("FAKE_SSH_NOISE", host) {
+        println!("welcome");
+    }
+}
+
 /// `ssh [options] -- HOST COMMAND`.
 pub fn ssh(args: &[String]) -> ! {
     let at = args.iter().position(|a| a == "--").expect("--") + 1;
     let (host, command) = (&args[at], args[at + 1..].join(" "));
     log_call(&format!("ssh {host} {command}"));
     away(host);
+    if command.contains("mktemp") {
+        mktemp(host, &command);
+    }
     let status = Command::new("sh").args(["-c", &command]).status().unwrap();
     std::process::exit(status.code().unwrap_or(1));
 }

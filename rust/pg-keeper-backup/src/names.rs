@@ -81,15 +81,17 @@ pub fn part_name(file: &str) -> String {
 /// The `mktemp` template of the random part in the temporary name of a copy.
 pub const RANDOM: &str = "XXXXXXXXXX";
 
+/// Whether `text` can be what `mktemp` put in the place of [`RANDOM`].
+pub fn is_random(text: &str) -> bool {
+    text.len() == RANDOM.len() && text.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 /// The dump of a temporary file of this program: exactly a [`part_name`], or one with a token
 /// before `.part`, which is the random part of a copy or the number that an earlier head of
 /// this change wrote.
 pub fn part_of(name: &str) -> Option<&str> {
     let rest = name.strip_prefix('.')?.strip_suffix(".part")?;
-    let token = |t: &str| {
-        t.parse::<u32>().is_ok_and(|v| v.to_string() == t)
-            || t.len() == RANDOM.len() && t.bytes().all(|b| b.is_ascii_alphanumeric())
-    };
+    let token = |t: &str| t.parse::<u32>().is_ok_and(|v| v.to_string() == t) || is_random(t);
     let tokened = rest.rsplit_once('.').filter(|(_, t)| token(t));
     let file = tokened.map_or(rest, |(file, _)| file);
     let (seq, at) = parse(file)?;

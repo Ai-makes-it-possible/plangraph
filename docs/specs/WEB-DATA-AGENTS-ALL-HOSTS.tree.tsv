@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/agent_view.rs	write	yes	E1 E2	changed; collection, failed sources, remote merge and last good rows
+rust/pg-spawnd/src/agent_view_liveness.rs	write	yes	E1	new file; alive, dead or unknown per record
+rust/pg-spawnd/src/agent_view_projection.rs	write	yes	E1 E2	changed; data fields, staleness, projection of kept rows
+rust/pg-spawnd/src/agent_view_tests.rs	write	yes	E1 E2	changed; new tests and the new source contract
+rust/pg-spawnd/src/agent_view_projection_tests.rs	write	yes	E1	changed; row shape
+rust/pg-spawnd/src/agent_view_guard_tests.rs	write	yes	E1	changed; guard covers the new module
+rust/pg-spawnd/tests/agents_view_cli.rs	write	yes	E2	new file; schema against the real command output
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed; module declaration
+rust/pg-spawnd/src/session/mod.rs	write	yes	E1	changed; export row_is_live
+src/plangraph/web/agents_schema.json	write	yes	E1 E2 E3	changed; names every field, source and reason
+deploy/systemd/plangraph-agents-view.service	write	yes	E2	changed; collects the other hosts
+deploy/systemd/README.md	write	yes	E2	changed; unit row
+changelog.d/WEB-DATA-AGENTS-ALL-HOSTS.md	write	yes	E1 E2	new; behaviour and install step
+src/plangraph/web/page_agents.js	read	yes	E3	present consumer, unchanged
+src/plangraph/render.py	read	yes	E3	projects by the schema list fields, unchanged
+rust/pg-spawnd/src/session/restart/lifecycle.rs	read	yes	E1	the live session rule
+rust/worker-core/src/slots/liveness.rs	read	yes	E1	process and group probes

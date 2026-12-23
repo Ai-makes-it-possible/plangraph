@@ -114,11 +114,19 @@ parts that touch it, including replay commits and merge resolutions. The accepte
 each replayed part's item keys and `Deploy:` trailers. Hosts come from the `Deploy-Hosts:` of the
 part's items (`--declared`, item key to hosts), else the `Deploy:` trailers of its commits, and each must be
 authorized. `CMD HOST FAMILY` is the host install dry run. Exit 0 with no output passes.
+Keeper's deployment gate combines the host scopes of all parts that touch
+a newly added binary entry point, including edits from later parts.
 `MISSING binary|file|env|path NAME` identifies an absent prerequisite.
 `UNVERIFIED file NAME` blocks deployment when the probe cannot prove the file is present.
 The command prints `deploy: unit@host, ...` for
 the GO-REQ (only passing targets) and one `blocker` line per refused target; `--blockers-out` writes a
-`pg define` file with a blocker item for each. When a train raises the keeper Postgres schema version (`schema_pg.py MIGRATIONS`), the line also carries `MIGRATION <version>` and `keeper deploy: plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE, never a plain restart`, computed by the shared AST reader (`schema_pg.registry_version`) via `plangraph land-train keeper-schema`.
+`pg define` file with a blocker item for each. When a train raises the Keeper
+Postgres schema, the GO carries `MIGRATION <version>` and the matching
+`plangraph keeper-restart` command. The native deployment migration uses
+`keeper-restart --deployment-state --apply`. The schema reader checks the
+pinned legacy registry and the native migration source.
+
+Joined regression, replay and entry selector commands run at [build priority](operations/run-priority.md).
 
 The WSL cache guard system family also requires a root-owned, non-symlink
 executable without group or other write permission and a positive memory floor.
@@ -302,6 +310,9 @@ including timeouts, so replay uses Cargo's package and target identity.
 A cancelled or pending rerun leaves a preceding failed attempt in force.
 If an attempt failed before any job failed, replay records that attempt with
 an empty job list and checks earlier attempts for unresolved failures.
+
+The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
+answer that carries `errors` although `gh` exits non-zero for it.
 
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses
@@ -711,6 +722,10 @@ The Windows replay parser reads the candidate workflow's Windows Rust jobs in
 workflow order. It accepts literal Cargo test commands and rejects malformed
 arguments before the caller constructs a PowerShell invocation.
 The spawner command uses the worker-core parser for both Windows job layouts.
+
+Native Keeper migrations also raise the effective schema version reported by
+`plangraph land-train keeper-schema`. Put the exact `MIGRATION` declaration
+on the protected GO for the reviewed head.
 
 When installing the writer PostgreSQL test fixture, the host deployment step
 passes the landed checkout to the installer for its Python client probe.

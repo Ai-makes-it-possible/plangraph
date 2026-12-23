@@ -1,0 +1,16 @@
+[Unit]
+Description=Save the owner's answers and project order from the web page as keeper messages
+After=plangraph-keeper.service
+
+[Service]
+Type=simple
+# The socket lives here; the keeper proxy mounts this folder and owner-web.toml names it.
+StateDirectory=plangraph/owner-web
+StateDirectoryMode=0755
+ExecStart=%h/.local/bin/plangraph owner serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

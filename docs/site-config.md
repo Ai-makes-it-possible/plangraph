@@ -126,6 +126,13 @@ For `define --check`, the role profile supplies the same URL, token file and
 timeout to the preview command in the running Plangraph binary. The preview resolves definition files
 against the caller's directory, and it supports JSON output and unambiguous
 option abbreviations even when the configured checkout predates previews.
+On Unix, `show`, `ready`, `blocked`, `critical`, `alerts`, `digest`, and the
+local YAML admin verbs use the native client with the profile's configured
+Python and checkout. The embedded runtime uses UTF-8 under every locale.
+If the configured Python has no compatible shared library, these reads run
+through the profile's Python process with the legacy renderer and offline
+views. The launcher reports the compatibility reason on stderr. The native
+YAML verbs require a compatible shared library.
 
 ### Router evidence
 
@@ -211,7 +218,7 @@ a trusted absolute executable outside the checkout. The gate runs in a separate
 jail against the checked head. `writer_home` identifies a dedicated Codex
 directory with the approved provider's credentials and settings. Configure the
 same profile on the dispatch and target hosts. The target refuses a lab request
-when its local profile is disabled.
+when its local profile is disabled. The held-out gate runs at [build priority](operations/run-priority.md).
 Lab turns receive the writer's Cargo settings, admitted item keys and scrub-word
 path through the jail's environment.
 The jail also passes `PG_WRITER_LANGUAGE_BASE`, the pinned comparison base for

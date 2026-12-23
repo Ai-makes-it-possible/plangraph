@@ -1,6 +1,6 @@
 //! The ledger stays one record per line, and only whole records are read.
 
-use pg_keeper_backup::{ledger, names};
+use pg_keeper_backup::{docker::Docker, ledger, names, publish_dump};
 use std::process::Command;
 
 #[test]
@@ -134,4 +134,29 @@ fn a_ledger_line_that_cannot_be_written_ends_the_run_and_removes_nothing() {
         .filter(|e| names::parse(e.as_ref().unwrap().file_name().to_str().unwrap()).is_some())
         .count();
     assert_eq!(dumps, 21);
+}
+
+#[test]
+fn a_record_that_lacks_only_its_newline_is_not_written_again_by_a_retry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("backups");
+    let pg = Docker {
+        program: env!("CARGO_BIN_EXE_fake-docker").into(),
+        image: "postgres:17".into(),
+    };
+    let run = |at| publish_dump(&pg, &dir, "keeper", at, None, None).unwrap();
+    let first = run(1_794_000_000);
+    let path = dir.join(ledger::LEDGER_NAME);
+    let whole = std::fs::read_to_string(&path).unwrap();
+    // the append stopped before the newline
+    std::fs::write(&path, whole.trim_end()).unwrap();
+    assert_eq!(run(1_794_000_020).file, first.file);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), whole);
+    // without the file, the record is not about the archive that the retry publishes
+    std::fs::remove_file(dir.join(&first.file)).unwrap();
+    let other = whole.trim_end().replace(&first.sha256, "0");
+    std::fs::write(&path, other).unwrap();
+    run(1_794_000_040);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(ledger::records(&text).last().unwrap().sha256, first.sha256);
 }

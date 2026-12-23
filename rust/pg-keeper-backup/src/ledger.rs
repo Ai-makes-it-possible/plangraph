@@ -78,6 +78,27 @@ pub fn append(dir: &Path, entry: &Entry) -> io::Result<()> {
 
 /// [`append`] for a line that is already formatted.
 pub fn append_line(dir: &Path, line: &str) -> io::Result<()> {
+    write(dir, &format!("{line}\n"))
+}
+
+/// A last line that is a whole record and lacks only its newline: the append was cut there.
+/// It is ended, in `text` too, and so counts; returns its file. A record cut anywhere else
+/// stays none.
+pub(crate) fn end_cut_record(dir: &Path, text: &mut String) -> io::Result<Option<String>> {
+    if text.ends_with('\n') {
+        return Ok(None);
+    }
+    let last = format!("{}\n", text.rsplit('\n').next().unwrap_or_default());
+    let Some(file) = records(&last).next().map(|record| record.file.to_owned()) else {
+        return Ok(None);
+    };
+    write(dir, "")?;
+    text.push('\n');
+    Ok(Some(file))
+}
+
+/// Write `text` after the last line, which is ended first, and make it durable.
+fn write(dir: &Path, text: &str) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .create(true)
         .read(true)
@@ -91,7 +112,7 @@ pub fn append_line(dir: &Path, line: &str) -> io::Result<()> {
     }
     // A run that was interrupted may have left its line open.
     let ended = if last == *b"\n" { "" } else { "\n" };
-    file.write_all(format!("{ended}{line}\n").as_bytes())?;
+    file.write_all(format!("{ended}{text}").as_bytes())?;
     file.sync_all()?;
     File::open(dir)?.sync_all()
 }

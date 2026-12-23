@@ -194,6 +194,48 @@ fn two_transfers_of_one_dump_at_once_both_end_whole() {
     }
 }
 
+/// Set the file back past the day after which a temporary file is a leftover.
+fn age(path: &Path) {
+    let file = fs::File::options().write(true).open(path).unwrap();
+    let two_days_ago = SystemTime::now() - Duration::from_secs(2 * 86_400);
+    file.set_modified(two_days_ago).unwrap();
+}
+
+#[test]
+fn a_full_host_is_freed_of_old_temporary_files_before_a_new_one_is_made() {
+    let fleet = Fleet::new();
+    let host = fleet.host("compact");
+    let dump = names::dump_name(19200, 1_700_000_000);
+    let old = format!(".{dump}.a1B2c3D4e5.part");
+    seed(&host, [&*old], "left");
+    age(&host.join(&old));
+    let out = run(&fleet, &[("FAKE_SSH_NO_ROOM", host.to_str().unwrap())]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(files(&host), dumps(&fleet.local), "{}", text(&out));
+}
+
+#[test]
+fn an_answer_that_is_not_the_temporary_name_ends_that_copy() {
+    let fleet = Fleet::new();
+    let out = run(&fleet, &[("FAKE_SSH_NOISE", "compact")]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("compact: mktemp"), "{}", text(&out));
+    let calls = calls(&fleet);
+    let touched = |call: &&str| {
+        call.starts_with("scp compact ")
+            || call.starts_with("ssh compact ")
+                && ["mv -f", "rm -f", "chmod 600"]
+                    .iter()
+                    .any(|c| call.contains(c))
+    };
+    assert_eq!(calls.lines().find(touched), None, "{calls}");
+    let ledger = fleet.ledger();
+    assert!(
+        ledger.contains("copied=workstation failed=compact "),
+        "{ledger}"
+    );
+}
+
 #[test]
 fn old_temporary_files_of_an_interrupted_copy_go_before_the_next_one() {
     let fleet = Fleet::new();
@@ -219,13 +261,8 @@ fn old_temporary_files_of_an_interrupted_copy_go_before_the_next_one() {
         .into_iter()
         .chain(&others);
     seed(&host, all.map(String::as_str), "left");
-    let two_days_ago = SystemTime::now() - Duration::from_secs(2 * 86_400);
     for name in others.iter().chain([&stale, &released, &random]) {
-        let file = fs::File::options()
-            .write(true)
-            .open(host.join(name))
-            .unwrap();
-        file.set_modified(two_days_ago).unwrap();
+        age(&host.join(name));
     }
     // the transfer fails: what is left shows what the run removed before it
     let out = run(&fleet, &[("FAKE_SCP_BROKEN", "compact")]);

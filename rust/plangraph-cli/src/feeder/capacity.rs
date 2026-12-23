@@ -1,4 +1,4 @@
-use super::deadline::check_work;
+use super::deadline::check_source;
 use super::runtime::Options;
 use super::{canonical_host, same_host, windows_ram, writer_limit, Env, HostFacts, Policy, Run};
 use pg_worker_core::{cargo_pool, fleet_series::valid_host, host_probe, host_profile::HostProfile};
@@ -99,13 +99,13 @@ pub(super) fn sample(
     let version = std::fs::read_to_string(proc_root.join("version")).unwrap_or_default();
     let mut windows_error = None;
     let windows = if windows_ram::is_wsl(&version, env.get("WSL_INTEROP").map(String::as_str)) {
-        check_work()?;
+        check_source()?;
         let cached = if let Some(path) = env.get("PLANGRAPH_WINDOWS_RAM_SAMPLE").map(Path::new) {
             windows_ram::read_task_sample(path, observed_at, policy.facts_max_age_seconds)
         } else {
             let live = windows_ram::read_powershell(env)
                 .inspect_err(|why| windows_error = Some(why.clone()));
-            check_work()?;
+            check_source()?;
             windows_ram::read_with_cache(
                 || live,
                 state,

@@ -9,7 +9,8 @@ use std::path::Path;
 /// [`settle`] every temporary file. With `verify`, take each plain dump, oldest first: one
 /// without a ledger line is restore-tested and recorded (one that fails is named and stays),
 /// and every tested one gets the copies that the ledger does not show, from the registry and
-/// with the retention days of `copies`. Returns the dumps that this call named or recorded.
+/// with the retention days of `copies`. Returns the dumps that this call named or recorded,
+/// or whose cut record it ended.
 pub(crate) fn left_over(
     pg: &dyn Pg,
     dir: &Path,
@@ -21,8 +22,12 @@ pub(crate) fn left_over(
     let at_dir = |e: io::Error| format!("{}: {e}", dir.display());
     // Without the ledger nothing is known to be unrecorded or safe to delete.
     let text = ledger::read(dir).inspect_err(|e| eprintln!("pg-keeper-backup: ledger: {e}"));
-    let text = text.ok();
+    let mut text = text.ok();
     let (mut dumps, mut taken) = (Vec::new(), Vec::new());
+    if let Some(text) = &mut text {
+        let cut = ledger::end_cut_record(dir, text).map_err(|e| format!("ledger: {e}"))?;
+        taken.extend(cut);
+    }
     for name in retention::files(dir).map_err(at_dir)? {
         let file = match (names::part_of(&name), &text) {
             (None, _) => name.as_str(),
