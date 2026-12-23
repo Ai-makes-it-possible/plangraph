@@ -157,14 +157,25 @@ impl SlotBind {
             }
         }
     }
-    /// Keep the ticket file of `run_id` locked from before its first row until the run is
-    /// withdrawn or finished. [`SlotBind::launched`] leaves the file as it is.
+    /// Keep the ticket file of `run_id` locked from before its first row until the table that no
+    /// longer has its row is saved. [`SlotBind::launched`] leaves the file as it is.
     pub(super) fn hold(&self, run_id: &str) -> Result<(), BindError> {
+        // A new start of the id supersedes a withdrawal of it that is not saved yet.
+        self.stale.lock().unwrap().remove(run_id);
         let mut holders = self.holders.lock().unwrap();
         if !holders.contains_key(run_id) {
-            let (pid, start) = self.owner();
-            let lock = slots::hold_ticket(&self.cfg.slots_dir, run_id, pid, start)
-                .map_err(|e| BindError::Dir(e.to_string()))?;
+            let dir = &self.cfg.slots_dir;
+            // One locked file serves the runs of this owner, so a full queue costs one
+            // descriptor.
+            let shared = holders.values().next();
+            let lock = match shared.and_then(|held| held.share(dir, run_id).ok()) {
+                Some(lock) => lock,
+                None => {
+                    let (pid, start) = self.owner();
+                    slots::hold_ticket(dir, run_id, pid, start)
+                        .map_err(|e| BindError::Dir(e.to_string()))?
+                }
+            };
             holders.insert(run_id.into(), lock);
         }
         Ok(())
@@ -202,8 +213,6 @@ impl SlotBind {
     pub(super) fn withdraw(&self, run_id: &str) {
         let mut stale = self.stale.lock().unwrap();
         stale.insert(run_id.into());
-        // Released while the claim still keeps other owners off this id and its ticket file.
-        self.let_go(run_id);
         if let Err(error) = self.write_table(&mut stale, |_| ()) {
             eprintln!("slot ticket cleanup deferred for {run_id}: {error}");
         }
@@ -223,6 +232,9 @@ impl SlotBind {
         // The table only becomes durable after the closure returns.
         let owner = self.owner_value().to_string();
         for run_id in stale.drain() {
+            // The row is off the saved table. Release its ticket while the claim still keeps
+            // other owners off this id and its ticket file.
+            self.let_go(&run_id);
             if let Ok(dir) = super::record::run_dir(&self.cfg.slots_dir, &run_id) {
                 let claim = dir.join(CLAIM_FILE);
                 let ours = std::fs::read_to_string(&claim).ok().as_deref() == Some(owner.as_str());
@@ -308,7 +320,9 @@ impl Drop for Reservation {
         let freed = slots::with_table(&self.bind.cfg.slots_dir, LOCK_WAIT, |table| {
             slots::release(table, &self.run_id, pid, start)
         });
-        if freed.unwrap_or(false) {
+        // A row that could not be taken off the table keeps its ticket held.
+        let Ok(freed) = freed else { return };
+        if freed {
             let _ = slots::touch_wake(&self.bind.cfg.slots_dir);
         }
         self.bind.let_go(&self.run_id);

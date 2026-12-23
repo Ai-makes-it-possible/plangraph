@@ -1,7 +1,8 @@
 //! The ticket file of one queue or slot row: `<state>/runs/<run_id>/holder.json`.
 //!
 //! It names the process that queued the row and the process id namespace that process id belongs
-//! to, and that holder keeps an exclusive lock on it while it lives. A lock is seen across
+//! to, and that holder keeps an exclusive lock on it while it lives. The ticket files of one
+//! holder may be links to one locked file, so that its queue costs one descriptor. A lock is seen across
 //! process id namespaces and a process id is not: a caller in a sandbox learns from the lock
 //! whether a holder outside still lives, and the other way round. A record left locked by a
 //! holder that released nothing reads as dead; a released record says so, and its process id is
@@ -42,6 +43,19 @@ pub fn hold_ticket(
 }
 
 impl HolderLock {
+    /// Publish the same locked file as the ticket file of another run of this holder.
+    pub(crate) fn share(&self, state_dir: &Path, run_id: &str) -> io::Result<HolderLock> {
+        #[cfg(target_os = "linux")]
+        return Ok(HolderLock {
+            held: self.held.share(state_dir, run_id)?,
+        });
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (state_dir, run_id);
+            Ok(HolderLock {})
+        }
+    }
+
     /// The row left the table while its holder lives on: the free lock must not read as death.
     pub fn release(self) {
         #[cfg(target_os = "linux")]
@@ -62,6 +76,7 @@ mod linux {
         io::{self, Read},
         os::unix::fs::OpenOptionsExt,
         path::{Path, PathBuf},
+        sync::Arc,
     };
 
     const FILE: &str = "holder.json";
@@ -79,7 +94,7 @@ mod linux {
     pub(super) struct Held {
         path: PathBuf,
         record: Record,
-        _lock: lockfile::LockGuard,
+        lock: Arc<lockfile::LockGuard>,
     }
 
     fn record(pid: u32, start_time: u64, locked: bool) -> Record {
@@ -102,6 +117,26 @@ mod linux {
             .join(FILE))
     }
 
+    /// The ticket path of `run_id`, in a directory that exists, and a free name beside it.
+    fn staging(state_dir: &Path, run_id: &str) -> io::Result<(PathBuf, PathBuf)> {
+        let path = path(state_dir, run_id)?;
+        fs::create_dir_all(parent(&path))?;
+        let temp = path.with_extension(format!("{:016x}.tmp", rand::random::<u64>()));
+        Ok((path, temp))
+    }
+
+    fn parent(path: &Path) -> &Path {
+        path.parent()
+            .expect("a ticket file lies in a run directory")
+    }
+
+    /// Rename a staged ticket file into place and put the new name on disk before any row
+    /// refers to it.
+    fn publish(temp: &Path, path: &Path) -> io::Result<()> {
+        fs::rename(temp, path)?;
+        File::open(parent(path))?.sync_all()
+    }
+
     fn write(path: &Path, record: &Record) -> io::Result<()> {
         atomic_write_private(path, &serde_json::to_vec(record).map_err(io::Error::other)?)
     }
@@ -113,12 +148,7 @@ mod linux {
         pid: u32,
         start_time: u64,
     ) -> io::Result<Held> {
-        let path = path(state_dir, run_id)?;
-        fs::create_dir_all(
-            path.parent()
-                .expect("a ticket file lies in a run directory"),
-        )?;
-        let temp = path.with_extension(format!("{:016x}.tmp", rand::random::<u64>()));
+        let (path, temp) = staging(state_dir, run_id)?;
         let lock = lockfile::try_lock(&temp)
             .map_err(io::Error::other)?
             .ok_or_else(|| io::Error::other("a new ticket file is already locked"))?;
@@ -129,7 +159,7 @@ mod linux {
         )
         // On disk before any row refers to it: an empty file after a power loss reads unknown.
         .and_then(|()| File::open(&temp)?.sync_all())
-        .and_then(|()| fs::rename(&temp, &path));
+        .and_then(|()| publish(&temp, &path));
         if let Err(error) = published {
             let _ = fs::remove_file(&temp);
             return Err(error);
@@ -137,11 +167,26 @@ mod linux {
         Ok(Held {
             path,
             record,
-            _lock: lock,
+            lock: Arc::new(lock),
         })
     }
 
     impl Held {
+        /// Link the locked file under the ticket name of `run_id`.
+        pub(super) fn share(&self, state_dir: &Path, run_id: &str) -> io::Result<Held> {
+            let (path, temp) = staging(state_dir, run_id)?;
+            let published = fs::hard_link(&self.path, &temp).and_then(|()| publish(&temp, &path));
+            if let Err(error) = published {
+                let _ = fs::remove_file(&temp);
+                return Err(error);
+            }
+            Ok(Held {
+                path,
+                record: self.record,
+                lock: self.lock.clone(),
+            })
+        }
+
         pub(super) fn release(self) {
             if self.record.locked {
                 let released = Record {

@@ -109,6 +109,8 @@ fn a_detached_runtime_still_has_an_external_deadline() {
     until("the external one-second deadline", || {
         (!running(pid)).then_some(())
     });
+    // Ended processes leave nothing to kill: their ids may be somebody else's by now.
+    fs::remove_file(&pidfile).unwrap();
 }
 
 #[test]
@@ -261,6 +263,11 @@ fn the_count_of_runtimes_stalled_on_log_io_is_capped() {
     let mut expected = [&shas[..], &shas[..]].concat();
     expected.sort();
     assert_eq!(moved, expected);
+    until("the writers to end", || {
+        (!stalled.iter().any(|pid| running(*pid))).then_some(())
+    });
+    // Ended processes leave nothing to kill: their ids may be somebody else's by now.
+    fs::remove_file(&starts).unwrap();
 }
 
 #[test]

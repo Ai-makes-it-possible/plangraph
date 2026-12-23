@@ -165,7 +165,8 @@ A sandboxed caller sees other process ids than the callers outside, so a process
 not say whether the holder of a slot ticket or a Cargo slot lease lives.
 
 - A slot ticket keeps a locked file at `<state>/runs/<run_id>/holder.json`. A held lock means the
-  holder lives; a free lock on a record that still says `locked` means it was killed.
+  holder lives; a free lock on a record that still says `locked` means it was killed. The tickets
+  of one daemon are links to one locked file, so a queue of any depth costs it one descriptor.
 - A row that moved on to the started process leaves the file as it is. That process id is of the
   holder's namespace, so it is judged there and is unknown elsewhere.
 - A record from another process namespace that was released, or whose row moved on, is
