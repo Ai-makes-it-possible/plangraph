@@ -71,8 +71,8 @@ fn form_faults(path: &str, text: &str) -> Vec<String> {
             .split_once('=')
             .map_or(("", ""), |(key, value)| (key.trim(), value));
         let listed = matches!(key, "Environment" | "EnvironmentFile");
-        // In a unit systemd splits only these values into words; an env file is unquoted throughout.
-        if (!unit || listed || key.starts_with("Exec")) && scan(line, nginx).1 {
+        // Of the unit values only the description is free text, where an apostrophe is no quote.
+        if !(unit && key == "Description") && scan(line, nginx).1 {
             fault("a quoted string does not end on its line");
         }
         if !nginx && listed && value.trim().is_empty() {
@@ -120,6 +120,11 @@ fn a_line_that_ends_with_a_backslash_is_refused() {
 fn a_quoted_string_that_does_not_end_on_its_line_is_refused() {
     refused("systemd/x.service", "ExecStart=/bin/bash -c 'one", "quoted");
     refused("systemd/x.conf", "Environment=\"A=1", "quoted");
+    refused(
+        "systemd/x.service",
+        "UnsetEnvironment=\"PLANGRAPH_OUT",
+        "quoted",
+    );
     refused("systemd/x.env.example", "PLANGRAPH_OUT=\"/o", "quoted");
     refused(
         "nginx/x.conf.example",
