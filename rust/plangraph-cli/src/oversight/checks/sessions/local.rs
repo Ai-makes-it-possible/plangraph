@@ -219,7 +219,8 @@ fn tail_rows(ctx: &Context<'_>, path: &Path) -> Result<Vec<Value>, String> {
         return Ok(vec![]);
     };
     let start = meta.len.saturating_sub(TAIL);
-    let Some(chunk) = ctx.probe.file_chunk(path, Some(meta.id), start)? else {
+    let chunk = ctx.probe.file_chunk(path, Some(meta.id), start);
+    let Some(chunk) = chunk.map_err(|error| error.to_string())? else {
         return Ok(vec![]);
     };
     let text = if chunk.start > 0 {

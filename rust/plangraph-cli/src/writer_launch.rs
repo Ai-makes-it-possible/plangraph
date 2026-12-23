@@ -51,6 +51,7 @@ fn launch(env: &BTreeMap<String, String>, args: &[String]) -> Result<i32, String
         .arg(card_argument)
         .arg("--prompt-file")
         .arg(absolute(prompt)?)
+        .env_remove("PG_TOKEN_FILE")
         .envs(plangraph_cli::env::keeper_settings(env)?)
         .stdin(Stdio::null());
     for flag in ["--wait", "--leg"] {
@@ -58,6 +59,7 @@ fn launch(env: &BTreeMap<String, String>, args: &[String]) -> Result<i32, String
             command.args([flag, value]);
         }
     }
+    pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::AGENT);
     command
         .status()
         .map(|status| status.code().unwrap_or(1))

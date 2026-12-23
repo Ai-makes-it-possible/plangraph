@@ -35,6 +35,9 @@ use windows_hygiene::run;
 mod linux_pass;
 #[cfg(target_os = "linux")]
 use linux_pass::execute_with;
+#[cfg(target_os = "linux")]
+#[path = "pg_disk_hygiene/release.rs"]
+mod release;
 #[cfg(all(test, target_os = "linux"))]
 use pg_worker_core::{
     cargo_build_target::BuildRoot,
@@ -55,6 +58,7 @@ fn execute(
     let units = sweep_facts::systemd_user_dir()?;
     execute_with(
         args,
+        release::ReleasePolicy::configured(),
         state,
         &home,
         &units,
@@ -112,7 +116,11 @@ fn run() -> io::Result<()> {
         .or_else(|| pg_worker_core::cleanup_policy::site_state().ok())
         .ok_or_else(|| io::Error::other("HOME or --state required to write report"))?;
     let mut report = execute(&args, &state, &budget, started).unwrap_or_else(|error| {
-        let mut report = HygieneReport::new(started, !args.iter().any(|a| a == "--apply"));
+        let apply = args.iter().any(|arg| arg == "--apply")
+            && release::ReleasePolicy::configured()
+                .permits_delete(&state)
+                .unwrap_or(false);
+        let mut report = HygieneReport::new(started, !apply);
         report.summary.alarm = true;
         report.summary.error = Some(error.to_string());
         report
@@ -164,3 +172,7 @@ mod review_cache_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "pg_disk_hygiene/linux_pass_tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "pg_disk_hygiene/release_tests.rs"]
+mod release_tests;

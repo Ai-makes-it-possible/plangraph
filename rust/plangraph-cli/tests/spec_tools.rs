@@ -292,6 +292,9 @@ fn spec_render_rejects_invalid_rows_and_digests() {
     );
 }
 
+#[cfg(unix)]
+#[path = "spec_tools/batch_fixture.rs"]
+mod batch_fixture;
 #[path = "keeper_merge_refresh/prerequisites/fixture.rs"]
 mod prerequisite_fixture;
 

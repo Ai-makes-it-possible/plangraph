@@ -12,6 +12,15 @@ to = ["orchestrator", "overseer"]
 urgent = 2
 
 [[check]]
+id = "feeder.notice"
+signal = "a feeder notice kind repeats on the same host for 24 hours"
+algorithm = "threshold"
+period = 120
+hosts = ["worker"]
+dedup = "feeder.notice:<host>:<subject>"
+to = ["overseer"]
+
+[[check]]
 id = "oversight.blind"
 signal = "an evaluator failed, timed out or panicked"
 algorithm = "absence"
@@ -388,7 +397,16 @@ id = "feeder.shadow"
 signal = "30-minute comparison of shadow batches and actual writer placements"
 algorithm = "threshold"
 period = 120
-hosts = ["worker"]
-dedup = "feeder.shadow:<host>"
+hosts = ["keeper", "worker", "wsl"]
+dedup = "feeder.shadow:<host>:<subject>"
 to = ["overseer"]
-limit = 1
+limit = 2
+
+[[check]]
+id = "run.priority"
+signal = "processes of running runs above agent priority"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "run.priority:<host>:<subject>"
+to = ["overseer"]

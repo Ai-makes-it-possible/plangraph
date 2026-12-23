@@ -6,6 +6,7 @@ pub mod learn;
 pub mod ledger;
 mod readiness;
 mod reading;
+pub mod shadow;
 pub mod source;
 
 pub use decide::{decide, Choice, Policy, Refusal, Request, Reservation};

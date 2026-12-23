@@ -283,6 +283,7 @@ except (ConfigError, OSError, ValueError) as exc:
         for family in &self.excluded {
             cmd.args(["--writer-family", family]);
         }
+        pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::AGENT);
         let out = cmd
             .output()
             .map_err(|e| format!("train delta review spawn unavailable: {e}"))?;

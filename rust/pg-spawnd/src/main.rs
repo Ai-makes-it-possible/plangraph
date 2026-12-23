@@ -7,10 +7,16 @@ mod test_python;
 
 mod adapter;
 mod agent_view;
+mod agent_view_journal;
+mod agent_view_liveness;
+mod agent_view_measure;
 mod agent_view_projection;
+mod agent_view_remote;
+mod agent_view_resources;
 mod attempt_coverage;
 mod attempt_outcome;
 mod card_sandbox;
+mod checked_run_result;
 mod cli;
 mod cli_review;
 mod context_usage;
@@ -86,6 +92,8 @@ mod reconcile_time;
 mod reconcile_watch;
 mod records;
 mod records_ps;
+mod result_access;
+mod result_owner;
 mod review_artifacts;
 mod review_cargo;
 mod review_check_receipt;
@@ -94,6 +102,7 @@ mod review_check_receipt_tests;
 mod review_citation;
 mod review_health;
 mod review_part_cli;
+mod review_part_credit;
 mod review_part_executor;
 mod review_part_families;
 mod review_part_keeper;
@@ -134,6 +143,7 @@ use pg_worker_core::host_probe::probe;
 
 /// Dispatch the native spawner, its local tools, or the installed compatibility launcher.
 fn main() {
+    pg_worker_core::review_split::take_result_handle();
     let mut native_args = std::env::args_os().skip(1);
     if native_args.next().as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
         std::process::exit(pg_worker_core::host_projection_cli::run(native_args));

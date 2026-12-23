@@ -1,5 +1,6 @@
 //! Build and render the spec set for a Keeper key.
 
+mod batch;
 mod packet;
 pub(crate) mod prerequisite_git;
 mod prerequisite_report;
@@ -39,6 +40,9 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
             .parse::<u64>()
             .map_err(|_| "--hours requires a whole number".to_owned())
             .and_then(|hours| gate(env, serde_json::json!({"report_hours": hours}))),
+        [verb, check, keys @ ..] if verb == "batch" && check == "check" && !keys.is_empty() => {
+            batch::check(keys)
+        }
         [verb, flag, rev, file_flag, file]
             if verb == "prerequisites-report" && flag == "--rev" && file_flag == "--snapshot" =>
         {
@@ -49,7 +53,8 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
             "       plangraph spec render KEY [--strict] [--head SHA] [--round N] [--findings FILE]\n",
             "       plangraph spec claim PROJECT:KEY\n",
             "       plangraph spec starts [--hours N]\n",
-            "       plangraph spec prerequisites-report --rev REV --snapshot FILE"
+            "       plangraph spec prerequisites-report --rev REV --snapshot FILE\n",
+            "       plangraph spec batch check KEY..."
         )
         .into()),
     };

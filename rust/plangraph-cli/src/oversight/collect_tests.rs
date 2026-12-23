@@ -199,3 +199,41 @@ fn oversight_hops_through_the_configured_wsl_guest() {
         "{argv:?}"
     );
 }
+
+/// Coverage travels in a runner reply even when the remote inbox has no findings.
+#[test]
+fn healthy_remote_feeder_coverage_does_not_depend_on_findings() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("hosts.json"),
+        include_str!("../../../../docs/schemas/examples/hosts.example.json"),
+    )
+    .unwrap();
+    let store = Store::new(&dir.path().join("oversight"));
+    let targets = [Target {
+        id: "compact".into(),
+        route: None,
+        wsl: None,
+    }];
+    let now = 10_000;
+    let recent = serde_json::json!({"latest_at":now-5,"evaluated":1});
+    let reports = collect(&store, "overseer", now, &targets, |_, _| {
+        Ok(format!(
+            "RUNNER OK compact 2s\n[]\nFEEDER-SHADOW {recent}\n"
+        ))
+    })
+    .unwrap();
+    assert!(reports[0].findings.is_empty());
+    let coverage = super::collect::feeder_coverage(dir.path(), &reports, None, now);
+    assert!(
+        coverage.contains(&format!("FEEDER-SHADOW compact {recent}")),
+        "{coverage:?}"
+    );
+    assert!(coverage
+        .iter()
+        .any(|line| line == "FEEDER-SHADOW code missing or stale comparison"));
+    let coverage = super::collect::feeder_coverage(dir.path(), &reports, None, now + 1800);
+    assert!(coverage
+        .iter()
+        .any(|line| line == "FEEDER-SHADOW compact missing or stale comparison"));
+}

@@ -40,3 +40,47 @@ The 192.0.2.x placeholder addresses in `nginx.conf` fail closed (no real peer ma
 3. Check from each remote L1: MCP env `PG_URL=https://[DOMAIN]`,
    `PG_TOKEN_FILE=~/.config/plangraph/<name>.token` → `whoami` answers with its principal.
 4. PG-PROXY-CUTOVER: retire the legacy serve endpoint (`tailscale serve --https=<legacy-port> off`); remove the ssh relay forced command for `<site>-L1`.
+
+## The owner's write path (PG-ANSWER-UI, step PG-ANSWER-EDGE-LIVE)
+The same sidecar passes `/next/api/` to `pg-owner-web.service` over its unix socket (`docs/owner-web.md`).
+
+On this host, in this order:
+1. Find the user id under which the sidecar's nginx worker really runs on this host:
+   `docker top plangraph-keeper-proxy -eo pid,uid,cmd`, line `nginx: worker process`. With user remapping it is
+   neither the id inside the container nor the one of the example. `getent passwd <that id>` on the host must name
+   no account that can reach the socket folder.
+2. Write it as `proxy_uid` into `owner-web.toml`, with the other settings. The token file has mode 0600.
+3. Put the page's host in `nginx.conf` (`$http_host`), the same as `origin` in `owner-web.toml`.
+4. Start `pg-owner-web.service`; it creates the socket folder. A folder that docker creates first belongs to root.
+5. `docker compose -f deploy/keeper-proxy/docker-compose.yml up -d --force-recreate keeper-proxy`, with
+   `OWNER_WEB_SOCKET_DIR` set when `socket` is not in the default folder; then
+   `docker exec plangraph-keeper-proxy ls -l /run/owner-web` shows the socket. `nginx.conf` is mounted as a single
+   file, so a sidecar that already runs takes a changed one only when it is created again; do the same after every
+   later change of the file.
+
+Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
+- Send exactly `GET /next/api/state`, `POST /next/api/answer`, `POST /next/api/order` and `POST /next/api/undo`
+  to the sidecar (`https://keeper.example.invalid:8788`, the mutual TLS client of step PG-PROXY-VHOST), after the
+  login check with second factor. Keep the request's `Host`.
+- Remove any `Remote-User` the browser sends before the login check; set it only from the login check.
+- Answer 404 for every other path below `/next/api/`.
+- On the vhost of the keeper's address, answer 404 for every path below `/next/api/`.
+
+Live checks after the step. Each of these writes must be refused:
+1. without a login;
+2. with another login than `owner_login`;
+3. with a header `Remote-User` sent by the browser, without a login;
+4. by the keeper's address;
+5. by the clear-text port of the static page;
+6. with a foreign `Origin`;
+7. by a signed-in guest who sends a `Remote-User` header with the owner's name themselves. The guest is answered
+   as the guest: `GET /next/api/state` names the guest with `can_write: false`, and the write gets 403.
+
+Evidence that nothing was written is the keeper's raw message list, the same before and after:
+`GET /v1/messages?trace_id=owner-answer` and `GET /v1/messages?trace_id=owner-order` (past 1000 rows go on with
+`since=`). `plangraph owner answers` shows only the answers in effect and is no such evidence.
+
+The last check shows that the new routes answer, through the proxy and as the owner: `GET /next/api/state` returns
+200 with `can_write: true`. A sidecar with the old `nginx.conf` answers 404 there, and it refuses the writes above
+just the same. Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`. When
+a request fails and the service's journal says `closed a peer that is not the proxy`, `proxy_uid` is wrong.

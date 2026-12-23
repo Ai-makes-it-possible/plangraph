@@ -92,6 +92,7 @@ pub mod pathjail;
 pub mod placement_rule_bridge;
 pub mod placement_rule_store;
 pub mod placement_rules;
+pub mod priority;
 pub mod private_targets;
 pub mod probe;
 #[cfg(unix)]
@@ -161,6 +162,7 @@ pub mod workspace_launch;
 pub mod workspace_resolver;
 pub mod workspace_verify;
 pub mod worktree;
+pub mod writer_batch_input;
 pub mod writer_blob;
 mod writer_changelog;
 pub mod writer_cleanup;

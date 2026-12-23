@@ -1,5 +1,10 @@
 //! The release install plan: the host binaries every workspace crate marks in its Cargo metadata.
+#[path = "host_sync_plan_members.rs"]
+mod members;
+
+use crate::land::deploy_derive::Crates;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -94,6 +99,30 @@ pub(super) fn plan(metadata: &Value, with_optional: bool) -> Result<Vec<Binary>,
     plan.sort();
     plan.dedup();
     Ok(plan)
+}
+
+/// The programs that the release workspace members committed at `head` mark for this profile. It
+/// reads Git alone, so a consumer of a build host needs no cargo.
+pub(super) fn marked_at(repo: &Path, head: &str, with_optional: bool) -> io::Result<Vec<Binary>> {
+    let keys: &[&str] = if with_optional {
+        &[ALWAYS, OPTIONAL]
+    } else {
+        &[ALWAYS]
+    };
+    let mut marked = Vec::new();
+    for (dir, text) in members::manifests(repo, head)? {
+        let manifest = BTreeMap::from([(dir.clone(), text)]);
+        let package = Crates::parse(&manifest).dirs.remove(&dir).ok_or_else(|| {
+            io::Error::other(format!(
+                "release workspace member {dir} names no package at {head}"
+            ))
+        })?;
+        for key in keys {
+            let names = Crates::marks(&manifest, key).into_iter();
+            marked.extend(names.map(|name| (package.clone(), name)));
+        }
+    }
+    Ok(marked)
 }
 
 /// The cargo arguments that build `binaries`: every package and every binary by name.
@@ -289,6 +318,27 @@ mod tests {
         ));
         let error = plan(&metadata, false).unwrap_err();
         assert!(error.contains("pg-tpyo"), "{error}");
+    }
+
+    /// A controller installed before the hooks joined the stage builds only marked programs, so an
+    /// unmarked hook program would make its candidate refuse every activation.
+    #[test]
+    fn every_registered_hook_program_is_a_marked_host_binary() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let metadata = workspace_metadata(&repo, Path::new("cargo")).unwrap();
+        let marked = plan(&metadata, false).unwrap();
+        let manifest = crate::deploy_manifest::Manifest::load_from_repo(&repo).unwrap();
+        let settings = std::fs::read_to_string(repo.join(".claude/settings.json")).unwrap();
+        for (package, bin) in manifest
+            .claude_hook_binaries(&settings)
+            .unwrap()
+            .into_values()
+        {
+            assert!(
+                marked.contains(&(package.to_owned(), bin.to_owned())),
+                "{package}/{bin} not marked"
+            );
+        }
     }
 
     #[test]

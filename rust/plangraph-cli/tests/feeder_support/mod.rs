@@ -44,6 +44,8 @@ pub struct Host {
     pub registry: Arc<Mutex<Registry>>,
     pub files: BTreeMap<String, Vec<String>>,
     pub time_left_after: Option<usize>,
+    pub expire_after_first_claim: bool,
+    pub park_after_claim: Option<String>,
     pub fail_start: bool,
     pub start_uncertain: bool,
     pub fail_start_after: Option<usize>,
@@ -70,6 +72,8 @@ impl Host {
             registry: registry.clone(),
             files,
             time_left_after: None,
+            expire_after_first_claim: false,
+            park_after_claim: None,
             fail_start: false,
             start_uncertain: false,
             fail_start_after: None,
@@ -83,8 +87,21 @@ impl Host {
 }
 impl Launch for Host {
     fn time_left(&self) -> bool {
-        self.time_left_after
-            .is_none_or(|n| self.registry.lock().unwrap().started.len() < n)
+        let registry = self.registry.lock().unwrap();
+        (!self.expire_after_first_claim || registry.epochs.is_empty())
+            && self
+                .time_left_after
+                .is_none_or(|n| registry.started.len() < n)
+    }
+
+    fn parked(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        Ok(self
+            .park_after_claim
+            .as_ref()
+            .filter(|key| claims.contains_key(*key))
+            .map(|key| json!({"item_key":key,"owner":"fixture-owner","input_id":"decision"}))
+            .into_iter()
+            .collect())
     }
 
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError> {
@@ -206,13 +223,14 @@ impl Launch for Host {
     }
 }
 pub fn drive(ready: &Value, host: &mut Host, name: &str, batch: usize, dry: bool) -> Value {
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     tick(
         ready,
         &[],
         &facts(name),
         &policy(batch),
         "rules",
-        "/repo",
+        checkout.path().to_str().unwrap(),
         "/reviews",
         dry,
         host,
@@ -235,5 +253,66 @@ pub fn assert_disjoint(registry: &Registry) {
                 "{a} and {b} overlap: {claimed:?}"
             );
         }
+    }
+}
+
+/// Preserve the command test on hosts without the POSIX executable transport fixture.
+#[cfg(not(unix))]
+pub struct BatchKeeper {
+    home: tempfile::TempDir,
+    url: String,
+    worker: std::thread::JoinHandle<()>,
+}
+
+#[cfg(not(unix))]
+impl BatchKeeper {
+    /// Serve a test-owned, read-only Keeper snapshot.
+    pub fn new(requests: usize) -> Self {
+        use std::io::{BufRead, BufReader, Write};
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("fixture.env"), "").unwrap();
+        std::fs::write(home.path().join("token"), "fixture").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let snapshot = home.path().join("snapshot.json");
+        let worker = std::thread::spawn(move || {
+            for _ in 0..requests {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with("GET /v1/snapshot?fmt=json "));
+                while !line.trim().is_empty() {
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap() == 0 {
+                        break;
+                    }
+                }
+                let body = std::fs::read_to_string(&snapshot).unwrap();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        Self { home, url, worker }
+    }
+
+    /// Publish the snapshot revision the next invocation will read.
+    pub fn write(&self, name: &str, body: impl AsRef<[u8]>) {
+        std::fs::write(self.home.path().join(name), body).unwrap();
+    }
+
+    /// Invoke the production CLI against the fixture's Keeper.
+    pub fn command(&self) -> std::process::Command {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        command
+            .env("PLANGRAPH_ENV_FILE", self.home.path().join("fixture.env"))
+            .env("PG_URL", &self.url)
+            .env("PG_TOKEN_FILE", self.home.path().join("token"))
+            .env("NO_PROXY", "127.0.0.1");
+        command
+    }
+
+    /// Require the expected snapshot reads before dropping the fixture.
+    pub fn finish(self) {
+        self.worker.join().unwrap();
     }
 }

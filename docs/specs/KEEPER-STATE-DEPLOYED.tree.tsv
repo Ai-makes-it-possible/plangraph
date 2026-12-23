@@ -1,8 +1,22 @@
 path	disposition	required	row IDs	label
+capabilities.toml	write	yes	E1 E3 E4 E5	changed
 changelog.d/KEEPER-STATE-DEPLOYED.md	write	yes	E1	new
 deploy/systemd/README.md	write	yes	E5	changed
 deploy/systemd/plangraph-keeper.service	write	yes	E5	changed
-docs-map.d/<fragment>.map	write	yes	E1	new
+docs-map.d/0909b1880aab0b76ea7543ffe6254f3992b22d32fe9fcaca2d2323398a70fdf3.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/19a112cf095fa93595289388ab8d12a9994e05746822b90cbcd6c8728b93e157.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/436410249aba427c69ae749cf319523906b0da96f30ed7c7044fad840b7c2db3.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/5eb0dab4c2dea6b2223c076b13afd95b5b06627de013754704db135c37b030b5.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/7424be18ddef240c72485b6d355a299de559bb5953bb5208bd5e688d755bb724.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/b62d737caf63d9c03b73270f5e3c0fc207a33168f585200b2736aca802ad7e2d.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/b9c2790b44f4f9202df77264960bb7300d0c9af09537fffd0383b889f0b1a17a.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/bc15122b9a8e40121ef497b65b1b8c59015d7f756a9fcf486ccb27de61f11cd8.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/c79933c01a617f1381a71f0a5b4a7cf301a67ac3018c6a2a4c971cd921c75c5b.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/dffe31d4ddd5b047c5f382c4e8bea083cec52e76b31647242d28e3d1f9180782.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/e109ae459aff4666dcb02ee7c9597da414228d8e454da7888ffbdd1e82eed187.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/e6ad9f17dc5838a8666536593c38b492f7753040635ee378888afc790c07264a.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/e8d1d75ad07c6e8cea4bad4c60c3d1343a80a3ec3efaf7c3af11365cfa24aef1.map	write	yes	E1 E3 E4 E5	new
+docs-map.d/unmapped.json	write	yes	E1 E3 E4 E5	changed
 docs/KEEPER.md	write	yes	E3	changed
 docs/contract/keeper-contract-v1-routes.md	write	yes	E3	changed
 docs/contract/keeper-contract-v1.json	write	yes	E3	changed
@@ -10,55 +24,117 @@ docs/keeper-delivery-evidence.md	write	yes	E1	changed
 docs/keeper-operations.md	write	yes	E1 E4	changed
 docs/keeper-postgres.md	write	yes	E5	changed
 docs/landing-train.md	write	yes	E5	changed
+docs/site-config.md	write	yes	E3 E4	changed
+docs/specs/KEEPER-STATE-DEPLOYED.card.yaml	write	yes	E1 E3 E4 E5	new
+docs/specs/KEEPER-STATE-DEPLOYED.md	write	yes	E1 E3 E4 E5	new
+docs/specs/KEEPER-STATE-DEPLOYED.tree.tsv	write	yes	E1 E3 E4 E5	new
 rust/plangraph-cli/src/keeper_deploy.rs	write	yes	E5	changed
 rust/plangraph-cli/src/keeper_deployment_schema.rs	write	yes	E5	new
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1 E3 E4 E5	changed
 rust/plangraph-cli/src/keeper_policy/deploy_snapshot.rs	write	yes	E4	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	yes	E4	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs	write	yes	E1	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named.rs	write	yes	E1 X1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests.rs	write	yes	E1 X1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests/deploy_scope.rs	write	yes	E1 E3 E4 E5	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment.rs	write	yes	E4	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/admin.rs	write	yes	E5 X5	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/rehearsal.rs	write	yes	E5 X5	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/tests.rs	write	yes	E1 E3 E4 E5	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment_graph.rs	write	yes	E3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/installation.rs	write	yes	E1 E3 E4 E5	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E3	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs	write	yes	E1	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment.rs	write	yes	E4	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/read.rs	write	yes	E4 X4	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/record.rs	write	yes	E1 E3 E4 E5	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/tests.rs	write	yes	E1 E3 E4 E5	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/undeployed.rs	write	yes	E4 X4	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph.rs	write	yes	E3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/alerts.rs	write	yes	E1 E3 E4 E5	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/client.rs	write	yes	E3 X3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/write.rs	write	yes	E3 X3	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/named_close.rs	write	yes	E1	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs	write	yes	E1	changed native caller of the production receipt predicate
-rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	write	yes	E1	changed production receipt predicate for the authorized named path
-rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs	write	yes	E1	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/scope.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/startup.rs	write	yes	E1 E3 E4 E5	new
 rust/plangraph-cli/src/keeper_restart.rs	write	yes	E5	changed
+rust/plangraph-cli/src/land/deploy.rs	write	yes	E1 E3 E4 E5	changed
+rust/plangraph-cli/src/land/deploy_derive.rs	write	yes	E1 E3 E4 E5	changed
+rust/plangraph-cli/src/land/go_statement.rs	write	yes	E1 E3 E4 E5	changed
+rust/plangraph-cli/src/land/go_verify.rs	write	yes	E1 E3 E4 E5	changed
 rust/plangraph-cli/src/land/keeper_schema.rs	write	yes	E5	changed
+rust/plangraph-cli/src/land/mod.rs	write	yes	E1 E3 E4 E5	changed
+rust/plangraph-cli/src/land/require_migration.rs	write	yes	E5 X5	changed
 rust/plangraph-cli/src/lib.rs	write	yes	E5	changed
 rust/plangraph-cli/src/merge_close.rs	write	yes	E1 E4	changed
-rust/plangraph-cli/src/merge_close/daemon.rs	write	yes	E1	changed
+rust/plangraph-cli/src/merge_close/undeployed.rs	write	yes	E4 X4	new
+rust/plangraph-cli/src/site/keeper_as.rs	write	yes	E3 X3	changed
 rust/plangraph-cli/tests/keeper_merge_refresh.rs	write	yes	E1 X1 E3 X3	changed file, changed check X1, new Rust test verified_merge_closes_without_live_deploy_proof, changed check X3, new Rust test deployed_edge_gates_ready_and_claim
+rust/plangraph-cli/tests/keeper_merge_refresh/deployment.rs	write	yes	E1 E3 E4 E5	new
+rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native.rs	write	yes	E4 X4	new
+rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/client.rs	write	yes	E1 E3 E4 E5	new
+rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/close.rs	write	yes	E1 X1	new
+rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/migration.rs	write	yes	E5 X5	new
 rust/plangraph-cli/tests/keeper_storage_schema.rs	write	yes	E5 X5	changed file, changed check X5, new Rust test deployment_backfill_and_restore_preserve_legacy_rows
+rust/plangraph-cli/tests/keeper_storage_schema/deployment.rs	write	yes	E1 E3 E4 E5	new
 rust/plangraph-cli/tests/merge_close.rs	write	yes	E4 X4	changed file, changed check X4, new Rust test undeployed_view_uses_scoped_obligations
+rust/plangraph-cli/tests/merge_close_support/undeployed.rs	write	yes	E4 X4	new
+rust/plangraph-cli/tests/site_keeper.rs	write	yes	E3 X3	changed
+tools/split/scrub_ci.toml	write	yes	E1 E3 E4 E5	changed
 deploy/manifest.toml	read	yes	E1	base context
 deploy/systemd/pg-merge-close-continue.service	read	yes	E1	base context
 deploy/systemd/pg-merge-close-continue.timer	read	yes	E1	base context
 deploy/systemd/pg-merge-close.service	read	yes	E1	base context
 deploy/systemd/pg-merge-close.timer	read	yes	E1	base context
+docs/schemas/examples/hosts.example.json	read	yes	E1 E3 E4 E5	base context
 docs/specs/FEEDER-LIVE-ALL-HOSTS.md	read	yes	E1	base context
 docs/specs/KEEPER-REVERT-FALSE-CLOSE.md	read	yes	E1	base context
 docs/specs/KEEPER-STATE-DEPLOYED-SETTLEMENT.md	read	yes	E1	base context
 docs/specs/LE-DEPLOY-GUARD-CLOSED-UNBUILT.md	read	yes	E1	base context
 docs/specs/MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM.md	read	yes	E1	base context
+rust/pg-keeper-backup/src/main.rs	read	yes	E1 E3 E4 E5	base context
 rust/plangraph-cli/src/deploy_manifest/mod.rs	read	yes	E1	base context
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named.rs	read	yes	E1	base context
+rust/plangraph-cli/src/deploy_manifest/roles.rs	read	yes	E3 E4 E5	base context
+rust/plangraph-cli/src/deploy_manifest/unit_activation.rs	read	yes	E3 E4 E5	base context
+rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs	read	yes	E1	base context
 rust/plangraph-cli/src/merge_close/deploy_scan.rs	read	yes	E1	base context
+rust/test_support/keeper_postgres.rs	read	yes	E1 E3 E4 E5	base context
+rust/worker-core/src/executable_test_support.rs	read	yes	X5	base context
+rust/worker-core/src/hosts.rs	read	yes	E1 E3 E4 E5	base context
+rust/worker-core/src/test_postgres.rs	read	yes	E3 E4 E5	base context
+rust/worker-core/tests/executable_fixtures.rs	read	yes	X5	base context
+rust/worker-core/tests/executable_fixtures/copies.rs	read	yes	X5	base context
+skills/attended-implementer/references/landing.md	read	yes	E1 E3 E4 E5	base context
+src/plangraph/keeper/api.py	read	yes	E1 E3 E4 E5	base context
 src/plangraph/keeper/api_routes.py	read	yes	E1	base context
+src/plangraph/keeper/auth.py	read	yes	E1 E3 E4 E5	base context
+src/plangraph/keeper/cli.py	read	yes	E1 E3 E4 E5	base context
+src/plangraph/keeper/cli_admin.py	read	yes	E1 E3 E4 E5	base context
+src/plangraph/keeper/cli_local.py	read	yes	E1 E3 E4 E5	base context
+src/plangraph/keeper/cli_verbs.py	read	yes	E1 E3 E4 E5	base context
+src/plangraph/keeper/db.py	read	yes	E3 E4 E5	base context
+src/plangraph/keeper/db_pg.py	read	yes	E1 E3 E4 E5	base context
 src/plangraph/keeper/events.py	read	yes	E1	base context
+src/plangraph/keeper/evidence.py	read	yes	E1 E3 E4 E5	base context
+src/plangraph/keeper/evidence_decisions.py	read	yes	E1 E3 E4 E5	base context
+src/plangraph/keeper/evidence_pr.py	read	yes	E1 E3 E4 E5	base context
+src/plangraph/keeper/evidence_types.py	read	yes	E1 E3 E4 E5	base context
+src/plangraph/keeper/fmt.py	read	yes	E3 E4 E5	base context
+src/plangraph/keeper/importer.py	read	yes	E1 E3 E4 E5	base context
 src/plangraph/keeper/schema_pg.py	read	yes	E1	base context
 src/plangraph/keeper/schema_pg_baseline.py	read	yes	E1	base context
 src/plangraph/keeper/snapshot_filter.py	read	yes	E1	base context
+src/plangraph/keeper/store.py	read	yes	E3 E4 E5	base context
 src/plangraph/keeper/store_close.py	read	yes	E1	base context
 src/plangraph/keeper/store_context.py	read	yes	E1	base context
 src/plangraph/keeper/store_create.py	read	yes	E1	base context
 src/plangraph/keeper/store_ops.py	read	yes	E1	base context
 src/plangraph/keeper/store_read.py	read	yes	E1	base context
+src/plangraph/keeper/store_rehome.py	read	yes	E1 E3 E4 E5	base context
 src/plangraph/keeper/store_review.py	read	yes	E1	base context
 src/plangraph/keeper/store_verbs.py	read	yes	E1	base context
 src/plangraph/keeper/store_waiver.py	read	yes	E1	base context
 src/plangraph/keeper/store_worker_helpers.py	read	yes	E1	base context
+src/plangraph/views.py	read	yes	E1 E3 E4 E5	base context
+tests/contract/contract_harness.py	read	yes	E1 E3 E4 E5	base context
+tests/contract/test_contract_file.py	read	yes	E1 E3 E4 E5	base context
+tests/contract/test_zz_coverage.py	read	yes	E1 E3 E4 E5	base context

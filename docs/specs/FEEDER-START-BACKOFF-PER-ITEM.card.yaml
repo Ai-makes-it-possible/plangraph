@@ -2,7 +2,7 @@
   "project": "plangraph",
   "cards": {
     "FEEDER-START-BACKOFF-PER-ITEM": {
-      "outcome": "Bound repeated feeder starts per Keeper item across hosts and stop at the approved failure threshold with one incident.",
+      "outcome": "Bound feeder starts of one Keeper item to two per rolling hour across hosts, delay failures by 10, 30 and 90 minutes and stop at the third consecutive failed start with one incident; capacity refusals use no start, and a changed Keeper tuple, a new spec revision on main or a router release frees the item.",
       "read_set": [
         "AGENTS.md",
         "deploy/systemd/pg-feeder.service",
@@ -19,7 +19,6 @@
         "rust/plangraph-cli/src/feeder/run.rs",
         "rust/plangraph-cli/src/feeder/runtime/state.rs",
         "rust/plangraph-cli/src/feeder/selection.rs",
-        "rust/plangraph-cli/src/feeder/shadow.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/reconcile.rs",
@@ -33,7 +32,6 @@
         "src/plangraph/keeper/store_create.py",
         "src/plangraph/keeper/store_support.py",
         "src/plangraph/keeper/worker_policy.py",
-        "rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs",
         "rust/plangraph-cli/tests/feeder_alarm.rs",
         "rust/plangraph-cli/tests/feeder_safety.rs",
         "rust/plangraph-cli/tests/feeder_two_host_simulation.rs",
@@ -56,7 +54,21 @@
         "docs/writer-feeder.md",
         "changelog.d/FEEDER-START-BACKOFF-PER-ITEM.md",
         "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
-        "rust/plangraph-cli/tests/feeder_safety_support/mod.rs"
+        "rust/plangraph-cli/tests/feeder_safety_support/mod.rs",
+        "rust/plangraph-cli/src/feeder/backoff.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/feeder_backoff/policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/feeder_backoff/ops.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/feeder_backoff/input.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/feeder_backoff.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/feeder_backoff/journal.rs",
+        "rust/plangraph-cli/tests/feeder_transport/backoff.rs",
+        "docs/feeder-decision-evidence.md",
+        "docs-map.d/9c0b94e709bf80fea1c50683c49aa721d8cfff2232eb5340869a1c5204733823.map",
+        "rust/plangraph-cli/src/feeder/shadow.rs",
+        "rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs",
+        "rust/plangraph-cli/src/feeder/adapters/tests.rs",
+        "rust/plangraph-cli/src/feeder/backoff/tests.rs",
+        "docs-map.d/0e2838fb0ddaa28fa3fd409606301c1e27f7e565a270fe1249fab9d348549483.map"
       ],
       "exports": [
         "feed --once",

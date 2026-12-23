@@ -122,7 +122,8 @@ fn launch(
         }
     } else {
         // The writer's lane guard asks the Keeper this command is configured with.
-        cmd.envs(crate::env::keeper_settings(env)?);
+        cmd.env_remove("PG_TOKEN_FILE")
+            .envs(crate::env::keeper_settings(env)?);
         if !native {
             cmd.arg("--cwd").arg(repo);
         }

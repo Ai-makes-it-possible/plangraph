@@ -10,3 +10,22 @@ rust/plangraph-cli/src/feeder/windows_ram.rs	write	yes	E1 E2	observed
 rust/plangraph-cli/tests/feeder.rs	write	yes	E1 E2	observed
 rust/worker-core/src/host_command.rs	read	yes	E1 E2	observed
 rust/worker-core/src/host_probe.rs	read	yes	E1 E2	observed
+capabilities.toml	write	yes	E1 E2	D-7462 follow-up
+changelog.d/FEEDER-LIVE-ALL-HOSTS-4.md	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/feeder/notices.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/feeder/runtime/command.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/oversight/checks/feeder_notice.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/oversight/checks/feeder_schedule_tests.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/tests/feeder_dry_decision.rs	write	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/tests/feeder_transport.rs	write	yes	E1 E2	D-7462 follow-up
+docs-map.d/bf3185396133e3443771ea4236f1f7156fc017d5fc9a1b8a47ed553ad272755e.map	write	yes	E1 E2	D-7462 follow-up
+docs-map.d/62f23770b4b2447ccde9ee28e84b31b134702244b13a770b4c565ae6f3c27b6f.map	write	yes	E1 E2	D-7462 follow-up
+docs/specs/FEEDER-WSL-RAM-AND-CPU-PRESSURE.md	write	yes	E1 E2	D-7462 follow-up
+docs/specs/FEEDER-WSL-RAM-AND-CPU-PRESSURE.card.yaml	write	yes	E1 E2	D-7462 follow-up
+docs/specs/FEEDER-WSL-RAM-AND-CPU-PRESSURE.tree.tsv	write	yes	E1 E2	D-7462 follow-up
+deploy/systemd/README.md	read	yes	E1 E2	D-7462 follow-up
+rust/plangraph-cli/tests/feeder_safety_support/mod.rs	write	yes	E1 E2	D-7462 follow-up
+docs/host-tools.md	write	yes	E1 E2	D-7462 follow-up
+changelog.d/FEEDER-LIVE-ALL-HOSTS-5.md	write	yes	E1 E2	D-7462 follow-up

@@ -11,6 +11,13 @@ rehomed resolves to its new key on every route.
 
 Query parameters common to reads: `fmt=json|text`, `project=<name>`.
 
+The native daemon answers with `Connection: close` when request bytes may remain:
+a `POST` whose `Content-Length` bytes it did not all read (an unknown route, a
+wrong method, a failed authentication, a health probe, a missing or unreadable
+length, a body cut short) and any request with `Transfer-Encoding`. A client
+opens a new connection for its next request. It never reads a body sent with
+`Transfer-Encoding`: a `POST` that needs one answers `400 validation` at once.
+
 ## Reads (GET)
 
 ### `GET /v1/health`
@@ -124,6 +131,15 @@ Router (all projects) or l1 (own projects; another project is `403`). Query
 `project`, `stale_days` (positive integer, default 3). Default text.
 `fmt=json`: `{now, stale_days, projects:[{project, missing[], stale_groups[],
 stubs[],...}], totals{}}` [AuditMeta]. Errors: `400` for a bad `stale_days`.
+
+### `GET /v1/review_receipts`
+
+`GET /v1/review_receipts` reads admitted seat outcomes and exact head acceptances
+for a bounded UTC interval (`since` and `until` in Unix seconds). All-project
+`router`, `spawner`, and `system` credentials may read it. The first passing
+seat of a two-seat round appears as a seat outcome. The head appears when its
+round closes or a prepared train verifies a passing seat for every item on the
+part head. A response that reaches its receipt limit reports incomplete coverage.
 
 ## Writes (POST, JSON object body)
 
@@ -371,3 +387,48 @@ keys}}}`, the recorded claims of the caller's projects (router: all).
 Phase-worker tokens get `403`. A claim that the gate refuses replies
 `409 needs_spec` or `409 unknown`. Served by the native daemon; see
 [the spec gate](../spec-tools.md#require-a-spec-on-main-before-a-claim).
+
+### Deployment projection
+
+Show, ready and snapshot JSON may include `effective_state` and
+`depends_on_deployed`. Completed rows include versioned `deployment` metadata.
+The persisted lifecycle state remains `done`. An explicit deployed dependency
+names a key in the final ordinary dependency list and requires that key's
+effective state to be `deployed`.
+
+The native daemon implements `GET /v1/undeployed`. The contract lists it
+in `native_routes`, and the Rust contract suite checks its authentication,
+method and result. It accepts optional `project`, `host` and `unit` filters.
+Router and system roles see all projects. L1, worker and reviewer roles see
+their scoped projects. Returns `{items, pair_count, pairs, holds}`, with
+`items` counting distinct keys after filtering.
+
+### `POST /v1/part_review_context`
+
+The configured split-review dispatcher submits `{key}` for its own project.
+The route returns `{key, epoch, round, head}` for the item's current review
+round and verified submitted head. Capture this binding before assigning the
+review seats.
+
+### `POST /v1/part_review_reconcile`
+
+The scoped dispatcher submits the version 1 item binding, manifest, membership
+and roster digests, with sorted family rows and their delivery and source
+proofs. The Keeper native ready hook verifies the matching protected dispatcher
+publication and the binding under the existing item write lock. A scoped
+negative takes precedence. Keeper stores the outcome and exact receipt
+atomically. An identical retry returns that receipt. A different payload for
+the same delivery identity is refused as a conflict.
+
+The response includes the item binding, each canonical family's delivery ID,
+persisted run contributors and disposition. Positive acceptance includes its
+head, timestamp and contributing run IDs.
+
+### `POST /v1/part_review_receipts`
+
+An all-project router, spawner or system principal submits `{project, since,
+until}` with an exclusive upper bound and a window of at most 31 days. The
+response includes the versioned window, source revision, completeness, count
+and durable receipt references, plus a digest of the window. A bounded window
+containing legacy outcomes whose family proof is unavailable is marked
+incomplete. The legacy receipt read retains its existing response shape.

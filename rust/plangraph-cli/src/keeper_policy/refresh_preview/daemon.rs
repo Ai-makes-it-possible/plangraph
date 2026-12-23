@@ -25,6 +25,8 @@ use std::{
 pub(super) struct Settings {
     config: PathBuf,
     cursor_state: PathBuf,
+    #[serde(default)]
+    ready_file: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -44,10 +46,12 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
         let mut settings = BTreeMap::new();
         let (pairs, remainder) = args.as_chunks::<2>();
         for pair in pairs {
-            if !matches!(pair[0].as_str(), "--config" | "--cursor-state" | "--python")
-                || settings
-                    .insert(pair[0].as_str(), PathBuf::from(&pair[1]))
-                    .is_some()
+            if !matches!(
+                pair[0].as_str(),
+                "--config" | "--cursor-state" | "--python" | "--ready-file"
+            ) || settings
+                .insert(pair[0].as_str(), PathBuf::from(&pair[1]))
+                .is_some()
             {
                 return Err("invalid Keeper daemon arguments".into());
             }
@@ -57,6 +61,7 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
         }
         let python = settings.remove("--python");
         let settings = Settings {
+            ready_file: settings.remove("--ready-file"),
             config: settings
                 .remove("--config")
                 .ok_or("Keeper daemon requires --config")?,
@@ -70,10 +75,12 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
         let py = Python::new(&installation::shared_library(&executable)?, &executable)?;
         installation::validate_prefix(&py, &py.module("sys")?, &executable)?;
         py.bind_claim_landings()?;
+        py.bind_deployment()?;
         let config = py.module("plangraph.keeper.config")?.method(
             "load_config",
             &[&py.text(&settings.config.to_string_lossy())?],
         )?;
+        super::deployment::verify_startup(&py, &settings.config)?;
         let settings = py.json(&settings)?;
         py.run_daemon(&config, &settings)
     })();

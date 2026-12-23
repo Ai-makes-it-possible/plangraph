@@ -1,5 +1,8 @@
 # Rust host tools: disk hygiene
 
+See the [feeder placement report](feeder-decision-evidence.md#placement-report)
+and [attended shadow comparison](operations/oversight-inbox.md#feeder-shadow).
+
 The disk hygiene integration tests use temporary cleanup roots, a fixture process
 reader, and bounded subprocesses. The Cargo fixture signals readiness after
 naming its process leader and opening its build output. The fixture reader uses
@@ -20,11 +23,16 @@ well-known include files that match its system protoc and repeat the check.
 Temporal builds use the SDK's vendored descriptor compiler. Verify the worker
 build during the Dell push-gate probe with its normal shared Cargo target.
 
+Standalone `plangraph-cli` and `pg-spawnd` builds both preserve JSON object
+order when serializing part-credit generations. The outbox checks those
+bytes against the producer's stored digests before replay.
+
 Build `pg-disk-hygiene` with `cd rust && cargo build -p pg-worker-core --bin
 pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared `CARGO_TARGET_DIR`.
 
 `pg-disk-hygiene --repo PATH --root WORKTREES --pins PINS.json --dry-run`
-reports an alarm at 75% used or below 5 GiB available. At 80% used or below
+reports an alarm at 75% used or below 5 GiB available (each absolute limit counts up to
+half of the size of the filesystem). At 80% used or below
 10 GB available, `--apply`
 reclaims ignored `target/`, `rust/target/`, `node_modules/`, and nested
 `__pycache__/` / `.pytest_cache/` in registered clean worktrees
@@ -111,7 +119,7 @@ post-run trimming removes the oldest idle incremental sessions and stale
 `build/<crate>-<hash>` variants, keeping the newest compile unit and run unit per crate and profile.
 It stops at the cap. Candidates must be idle over one hour; recent, unknown and sole variants survive.
 `pg-disk-hygiene --repo` also checks the main checkout's own `rust/target` once
-idle for an hour, identified by Cargo's `CACHEDIR.TAG` or `.rustc_info.json`.
+idle for 24 hours, identified by Cargo's `CACHEDIR.TAG` or `.rustc_info.json`.
 The cap triggers reclamation. Protected artifacts may keep usage above it.
 When the configured target moves, hygiene also checks the original
 `~/.cache/plangraph/cargo-target` and its pool with the same per-slot leases.
@@ -119,87 +127,51 @@ The timer checks each candidate's owning path against process references and
 rechecks protection under its lease immediately before removal. A live build
 protects its own target while unrelated idle candidates can be reclaimed.
 Discovery checks marked `preflight-cargo-*` targets beside the configured
-shared target and marked `pg-affected-*` directories under scratch. The
-`pg-affected-*` family and its contents require the selector's marker and
-in-directory `.lease` before removal, even at the generic scratch age.
+shared target and recognizable test directories under scratch. The selector's in-directory
+lease protects active affected-test runs.
 The keep report can include active Cargo allocations beyond the shallow cache scan.
 The cleanup CLI tests plant an idle cache in a separate writer checkout and
 verify that a fixture run reclaims its own idle target while leaving the
 inherited writer root untouched.
-Linux may hide cwds of non-dumpable user services even from their owner. Install
-`pg-process-cwds` root-owned at `/usr/local/libexec/pg-process-cwds` with only
-`cap_sys_ptrace=ep` (operator installation: `install -o root -g root -m 0755`
-then `setcap cap_sys_ptrace=ep`). This read-only helper accepts no arguments for
-cwd discovery and `--references` for reaper process paths. On Linux,
-`--hygiene-references` reports a version-1 JSON object with `cwds`, `open_paths`
-and `cargo_targets`. Each field contains absolute paths as byte arrays. The
-helper selects only the two Cargo target settings from process environments and
-emits only the resolved paths. It never starts children.
-`PG_PROCESS_CWD_READER` can select an absolute path to an equivalent authoritative
-reader. The legacy modes return `[absolute_cwd_paths, build_running_boolean]`.
-Host release installs stage the same build of `pg-process-cwds` and
-`pg-disk-hygiene` in the user binary directory, with both artifact digests in
-the release receipt. From an installed checkout on `origin/main`, an operator
-with access to the approved privileged commands can enroll the host by running
-`host-sync --promote-process-reader "$PWD"`. The publisher verifies the release
-receipt, stages the privileged artifact, applies its capability and verifies the
-staged digest, ownership, mode, capability and inventory response before replacing
-the installed reader atomically. Hosts with a privileged copy refresh it during
-`host-sync --install-release`. If a privileged staging step fails before the
-swap, the release activates with the existing reader. Host-sync logs
-`RELEASE STAGED process reader head=<sha> awaiting owner promotion` and opens
-one oversight finding for the host. Run `host-sync --promote-process-reader "$PWD"`
-from the landed checkout to finish promotion. Host-sync clears the finding
-when it verifies the promoted reader. Swap and post-swap verification failures still
-fail the install. Release readback reports `process_reader_current`
-after checking the artifact, ownership, mode, capability and versioned inventory
-response. Landed deployment readback checks a current reader's published digest
-against the landed release receipt. A staged reader reports `false` while the
-user binaries remain current.
-Verify both legacy modes and the new mode before enabling hygiene. The helper
-serves as the fallback after denied direct access and is authoritative in
-reader mode. If direct access and the reader fail, hygiene can still use readable
-process evidence for owner-private paths when all unreadable processes lack
-the ability to bypass that privacy. The fallback counts unreadable processes
-owned by the hygiene user in `skipped`. The inventory ignores exited
-processes whose parent has yet to reap their PID. Cleanup still checks readable
-references, leases, run ownership, and age. An incomplete inventory that cannot
-prove a path idle keeps the path. Apply reports a reader fault as a failed invocation
-and includes the named cause in the report and any associated pressure alert.
-Inspect the dry run after installing the bridge and binary, then enable apply.
+Linux disk hygiene, target trimming, worktree sweeping and reaping share the
+same observable process inventory. Any readable cwd, executable, descriptor, mapped file or Cargo
+allocation keeps its tree. The report records unreadable tasks by PID and
+process name in `unreadable_processes`, with the total in
+`unreadable_process_count`. The service rechecks process evidence, leases, pins
+and run ownership at removal. Kernel threads and exited tasks have no live
+references.
 
-### Single-user process inventory
-
-On Linux hosts where one service UID owns the agent workloads on the cleanup
-roots, set `PG_PROCESS_INVENTORY=own-user` in the environment loaded by
-`pg-disk-hygiene.service`, such as `disk-hygiene.env`. The normal direct scan
-and working privileged reader take precedence. If they are unavailable, disk
-hygiene reads its user's live process paths and keeps any readable cwd or file
-reference from another UID. A referenced candidate reports `busy`. An
-unreadable live process belonging to the service UID still stops cleanup.
-For a visible foreign reference with inaccessible metadata, the inventory
-keeps the reported name and any host alias it can resolve, including after
-the referenced file was deleted. This includes aliases under a symlinked
-path to the work mount.
-
-This setting relies on the host keeping workloads that use the cleanup roots
-under the service UID. Linux can hide paths held by other UIDs. The report
-includes an advisory in `skipped` when this inventory is used. Pressure and
-zero-progress alarms still use the measured disk readings.
-
-The process reader skips kernel threads and exited tasks. Live userspace
-processes still require the evidence appropriate to the configured inventory.
+Host-sync installs `pg-process-cwds` with the other user binaries. Its
+`--hygiene-references` reply preserves absolute paths as byte arrays in the
+version 1 JSON object. The legacy cwd and `--references` modes provide paths,
+the build flag and the count of unreadable processes. Each unreadable PID
+leaves the observations from other PIDs usable. A failure to read the proc
+filesystem or decode an explicitly configured helper response still prevents
+cleanup that needs this evidence. `PG_PROCESS_CWD_READER` can select an
+equivalent absolute path for explicit reader mode.
 
 ### Temporary filesystem quota cleanup
 
-The periodic hygiene pass checks top-level temporary entries owned by the
-service UID. The minimum age is six hours for `pg-*`, `memgraph-*`,
-`native-writer-e2e-*` and `alphafix-*`, and 24 hours for `tmp.*` and `run-*`.
-The age applies to the entry and its contents. Existing lease-aware rules
-continue to cover selector scratch and recognized Cargo targets. Hygiene
-checks literal `/tmp` even when writer and test `TMPDIR` points to a work disk.
-These periodic age rules also reclaim a user's share when a tmpfs quota fills
-ahead of its filesystem-wide free-space floor.
+Hygiene checks the account's temporary directory and literal `/tmp`. Test layouts
+under `pg-affected-*`, `pgtest-*`, `pytest-*`, `.tmp*` and `tmp*` can be reclaimed
+when the tree has a recognizable producer artifact or pytest layout. Legacy
+scratch families include `pg-*`, `memgraph-*`, `native-writer-e2e-*`,
+`alphafix-*`, `tmp.*` and `run-*`. A legacy entry that also matches a test
+family needs the test layout. The scratch walk keeps Git repositories,
+including nested ones. Selector scratch with a lease must pass the producer's
+lease checks. Every scheduled
+removal has a 24-hour minimum idle window, measured across the removal tree.
+The built-in project protections include `basic-analysis`.
+
+### Host deletion release
+
+The first Linux pass writes `disk-hygiene-delete-preview.json` in the state
+directory. It lists paths and estimated bytes in descending size order, and
+the ordinary report gives the total as `would_free_bytes`. Review the list
+before setting `PG_DISK_HYGIENE_DELETE=1` in the host's
+`disk-hygiene-service.env`. Deletion requires this setting, an existing preview
+and the unit's `--apply`. A normal preview exits zero and routes any disk
+pressure alerts for the affected mounts.
 
 Every invocation with a usable state destination replaces
 `~/.local/state/plangraph/disk-hygiene.json` and appends `disk-hygiene.ndjson`.
@@ -208,7 +180,10 @@ stale healthy reports. `--state DIR` overrides the destination. An unwritable
 state directory is a hard error. `--apply --dry-run` is refused.
 The report lists active remote receipts and local runs with no checkout in
 `skipped`. A pathless local run still protects its own run directory.
-An unreadable or malformed local record stops cleanup.
+A missing run record is counted in `missing_run_records` and its directory stays,
+including any delivery marker. Symlinked run directories contribute their live
+records, and dangling run-directory links are reported as missing records. An unreadable or malformed existing record
+stops cleanup.
 Per-run Cargo targets inside a pool participate in the existing idle sweep.
 A live run, a lease, readable process references or a young target keeps the
 target. The pool's warm slots keep their existing capacity policy.
@@ -219,8 +194,9 @@ in the target, the target stays for the next idle sweep. Recognized legacy
 `fc-*` targets directly under the configured Plangraph cache and the legacy
 home cache are eligible after 24 hours idle even
 when the disk is above its cleanup floor. The synchronous post-run cap pass
-defers shared-target eviction while any build runs on the host or a process
-references the target. [Shared-cache busy check](../rust/worker-core/src/disk_runtime.rs#L406-L413).
+defers shared-target eviction when a readable process name identifies a build
+tool, even if its paths are unreadable, or when a process references the target.
+[Shared-cache busy check](../rust/worker-core/src/disk_runtime.rs#L295).
 Removing a disposable target leaves its sibling lock file in place so clients
 that opened it continue to coordinate on the same inode.
 
@@ -239,8 +215,9 @@ well as the configured spelling. A protected Git owner keeps linked worktrees
 at other locations. A protected repository in a run record keeps its per-run
 Cargo target after the run ends. Invalid site protection data blocks cleanup.
 
-The hand-writer reaper requires the site list for both clones and Cargo
-caches. See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+The hand-writer reaper requires the site list and at least one observed process
+working directory for both clones and Cargo caches.
+See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
 Ended-run process cleanup uses this policy to reject protected enrollment roots
 and candidate paths. See [ended run processes](operations/worker-disks.md#ended-run-processes).
 
@@ -474,7 +451,7 @@ After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
 refreshes both projections and installs role-scoped user units during release
-activation. `host-sync --check-release` verifies and reports manifest unit
+activation. It installs the `plangraph` binary used by the live-page gate and publisher. `host-sync --check-release` reports manifest unit
 members and explicit unit copies. After a registry-only edit,
 run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
 Host sync, Oversight, and the flow snapshot share the deploy role resolver.
@@ -546,18 +523,19 @@ coordinator timer for the fleet to avoid redundant SSH monitors.
 
 ### Oversight handoff
 
-The keeper host's oversight timer runs the regular checks every minute.
-See the [oversight inbox guide](operations/oversight-inbox.md) for the
-check schedule, fleet collection, acknowledgements and failed-unit baseline.
+The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md)
+covers schedules, collection, acknowledgements and the failed-unit baseline.
+On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
+counters and warns when a current host and notice kind spans 24 hours. See the
+[feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,
 missing or invalid [full host-suite receipts](spawner-seats.md#full-host-suite-evidence-for-integration), and failed user units.
 The check groups failures by normalized reason over 24 hours. Failed units stay visible until recovery.
 An unreadable source produces a blind finding.
-Unreadable native run records and quota windows report partial coverage while
-readable entries still contribute evidence. Missing session measurements also
-report partial coverage, so the inbox retains findings without a fresh reading.
+Unreadable native runs or quota windows report partial coverage while readable entries
+contribute evidence. Missing session measurements preserve findings without a fresh reading.
 The Claude census reads job state and transcripts from `CLAUDE_CONFIG_DIR`
 when it is set, defaulting to `~/.claude`.
 Unresolved forge comparisons and individual unit errors also leave their
@@ -566,8 +544,7 @@ the remaining heads or units.
 Keeper health checks the endpoint's status and compares schema versions when
 the response supplies an applied version. The quota hold check reads
 `quota-pause` from the configured spawner state directory.
-The repository checks use `PG_REPO` or the checkout
-under `~/code/plangraph`, independent of the service's working directory.
+Repository checks use `PG_REPO` or `~/code/plangraph` independently of the service directory.
 
 The keeper host's `ci.variables` check reads the GitHub Actions repository
 variable names for the checkout's `origin` every 30 minutes. The oversight
@@ -612,6 +589,11 @@ policy is queued for native recheck on its owning worker. Without a local
 owner, the finding links to a durable review request for manual dispatch.
 A green PR remains pending while the forge computes mergeability.
 
+`plangraph pull-requests` reads acceptance receipts with the code of the `pr.ready` check. It also reads the approval
+files `approval-<sha>.txt` in the folder `reviews` of the common Git directory. An unreadable record does not end it.
+`oversight/timers.toml` lists `plangraph-pull-requests.timer`,
+so `timer.failed` and `timer.late` cover it.
+
 The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
@@ -632,6 +614,9 @@ finished wait exceeds ten minutes, or the last hour's wait time exceeds build
 time. For long active waits it includes the waiting runs, lock holders and
 available local CPU, RAM and disk readings. Queue reads expire inactive
 records after seven days and preserve usable samples alongside unreadable rows.
+
+The `run.priority` oversight check lists processes of running runs above agent priority
+([run priority](operations/run-priority.md)).
 
 The scheduled oversight observer runs independently of the Keeper service
 check. Friction sources have independent deadlines and an unreadable source
@@ -736,6 +721,12 @@ the drive policies, and the configured writer cap. An eligible build drive
 also supplies the default Cargo target. Host sync preserves other assignments
 and verifies the environment of any active service it restarts.
 
+Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
+`PLANGRAPH_WORKTREE_DRIVE_POLICY`, `PLANGRAPH_WORKTREE_MOUNT_SELECTION` and
+`PLANGRAPH_DISK_MIN_FREE_PERCENT`. The agent inventory's unit and an SSH
+session do not carry them. A collector with none of them reads these names, and
+no other, from `systemctl --user show-environment`.
+
 `plangraph host-profile drift PROFILE` checks the generated files, active
 services, and drive floors. A missing WSL mount finding names its logon task.
 Host sync records these findings in the oversight inbox so each distinct drift
@@ -765,8 +756,55 @@ receipt before asking it to verify units and hooks. A docs-only revision can
 reuse that receipt when the release inputs still match. Candidate rollback
 uses the last saved installation progress if the primary journal is damaged.
 
+A candidate install compiles everything before the rollout snapshot. One build
+holds the marked host binaries and the Claude hook programs that the candidate's
+settings register; the receipt lists both, and activation only publishes. A
+build-host receipt without a hook program gets it built in the same stage. The
+candidate CLI refuses a staged set that lacks a registered hook program, names
+it and changes no file. A hook whose binary name a release mark gives to another
+package is refused the same way, naming both packages: a receipt records names
+only. These marks are those of the workspace members that `rust/Cargo.toml` lists
+at the release commit, each written as a folder name: a pattern such as `*` in
+its members or exclude list is refused, as is a member without a manifest, and a
+folder that is no member is not read. Each registered hook program also carries a
+`host-binaries` mark, so a controller installed earlier stages it too. A
+controller that cannot read a newer candidate's hook settings prints `WARN` and
+leaves that check to the candidate CLI.
+
+Each call of the candidate CLI has a time budget: 540 seconds for activation,
+120 seconds for planning, readback and owner lookup. A call that runs out of
+time names the step, the budget and, on Linux, the last child command seen
+under the candidate CLI.
+
 Release recovery and failure observations wait up to ten seconds for inbox
 contention. A timeout leaves the previous findings intact and reports the inbox
 error alongside the original release outcome.
 
 See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).
+
+On Unix, the released `plangraph` binary includes `plangraph owner serve`, built with `hyper`,
+`hyper-util` and `http-body-util`; see [owner web](owner-web.md).
+
+## Writer PostgreSQL test readiness
+
+The worker-only fixture uses PostgreSQL 16 server tools and the test checkout's
+Python and psycopg. In the Plangraph checkout, run
+`plangraph host-sync --install-env writer-test-postgres` as the writer account
+after the site package provisioner installs the tools. The manifest then
+activates `plangraph-writer-test-postgres.service`.
+
+Run `pg-host-readiness --project PATH --registry FILE --state DIR --json` on
+the actual writer host. Use the current Plangraph checkout for `PATH`, the
+registry at `~/.config/plangraph/hosts.json` for `FILE`, and the state directory
+at `~/.local/state/plangraph` for `DIR`. The `postgres_test_fixture` field
+contains a fixed category such as `present`, `missing_tools`, or `connection_failed`. Fixture
+availability is independent of general host readiness and does not affect the
+JSON `ok` field. The registry binds the
+observation to its `self` host. If the periodic sampler publishes only legacy
+fields, rerun this command on the destination immediately before ranking
+fixture-required work.
+
+For provisioning from another directory, pass `--project PATH` to
+`host-sync --install-env writer-test-postgres`. Deployment passes the selected
+checkout so provisioning can use its test interpreter. An explicit `PG_BIN`
+must identify a complete PostgreSQL 16 tool directory.

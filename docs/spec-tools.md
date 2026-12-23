@@ -87,6 +87,25 @@ the number of recorded claims (`starts`) and their keys. The records are Keeper'
 `audit_log` rows with action `spec_gate`: item key, word, mode, actor and time.
 A noticed claim is recorded with its lease, a refused one before the refusal.
 
+## Check a proposed spec batch
+
+Run `plangraph spec batch check KEY...` in the configured origin checkout.
+Supply bare item IDs or qualified `plangraph:KEY` values. The command checks the
+pinned `refs/remotes/origin/main` tree and every open pull request for the exact
+`docs/specs/<KEY>.md` path. Deletions and rename sources also occupy the slot.
+A clear result exits zero. A collision or unavailable Git or GitHub evidence exits
+nonzero and names the path, pull request, or failed check.
+
+The attended kit's `mkspecbatch.sh` and any retry that starts a writer must run
+this check after refreshing `origin/main` and before creating a writer checkout
+or starting a seat. Pass the full proposed list, surface the refusal, and abort
+the entire launch on nonzero. Each new attempt takes a fresh observation.
+Concurrent batches can both pass before either publishes a pull request.
+
+A clear result also requires matching head and base revisions in the pull list
+and post-file readback, an explicit open state in the readback, and a file list
+below the API cap whose length matches the reported changed-file count.
+
 ## Declare dispatch prerequisites
 
 New scaffolds contain a top-level card `prerequisites` list and a

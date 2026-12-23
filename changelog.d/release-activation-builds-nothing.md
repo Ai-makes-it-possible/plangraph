@@ -1,0 +1,1 @@
+A candidate host release now compiles the Claude hook programs in its one build before the rollout snapshot, so activation never waits for a build and a staged set without a registered hook is refused by name. A candidate call that runs out of time names the step, its budget and the last child command.

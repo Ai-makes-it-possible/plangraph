@@ -219,6 +219,46 @@ fn a_hand_writer_with_a_keeper_address_and_no_token_file_starts_nothing() {
     }
 }
 
+/// Without `PG_URL` nothing is handed on: an exported token file path stops at the launcher.
+#[test]
+fn an_exported_token_file_does_not_reach_the_spawner_without_a_keeper_address() {
+    for (verb, extra) in [
+        (vec!["spawn-writer"], json!({"item_key":"demo:BARE"})),
+        (
+            vec!["launch", "writer"],
+            json!({"base_ref":"main", "item_keys":["demo:BARE"]}),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        write_executable(
+            at("spawner"),
+            "#!/bin/sh\nprintf '%s' \"${PG_TOKEN_FILE-unset}\" > \"$FIXTURE_STARTED\"\n",
+        );
+        fs::create_dir(at("repo")).unwrap();
+        fs::write(at("prompt"), "Plan item: demo:BARE\n").unwrap();
+        let mut card = json!({"repo":at("repo"), "run_kind":"native-codex"});
+        card.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        fs::write(at("card.json"), card.to_string()).unwrap();
+        let result = plangraph(dir.path())
+            .env("PG_TOKEN_FILE", at("token"))
+            .env("PG_SPAWND_PYTHON", at("spawner"))
+            .env("FIXTURE_STARTED", at("started"))
+            .args(&verb)
+            .arg("--card")
+            .arg(at("card.json"))
+            .arg("--prompt-file")
+            .arg(at("prompt"))
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{verb:?}: {result:?}");
+        let inherited = fs::read_to_string(at("started")).unwrap();
+        assert_eq!(inherited, "unset", "{verb:?}");
+    }
+}
+
 /// Only a writer launch reads the env file: an unreadable one stops nothing else.
 #[test]
 fn only_a_writer_launch_needs_a_readable_env_file() {

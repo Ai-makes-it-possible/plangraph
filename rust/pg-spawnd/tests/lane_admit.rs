@@ -41,6 +41,10 @@ fn lane_admit_with(
     card: Value,
     configure: impl FnOnce(&mut Command),
 ) -> Result<Value, String> {
+    let checkout = card
+        .get("repo")
+        .is_none()
+        .then(pg_worker_core::git_test_support::main_checkout);
     let mut command = Command::new(binary::spawnd());
     local_lane_environment(&mut command)
         .args(["lane-admit", "--state"])
@@ -48,6 +52,9 @@ fn lane_admit_with(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(checkout) = &checkout {
+        command.current_dir(checkout.path());
+    }
     configure(&mut command);
     let mut child = command.spawn().unwrap();
     child
@@ -119,12 +126,13 @@ fn typed(items: Value) -> String {
 #[test]
 fn the_verb_admits_free_keys_into_the_card_and_refuses_held_ones_naming_the_run() {
     let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
     write_run(
         state.path(),
         "run-held",
         &json!({"status":"running","role":"implement","item_key":"demo:HELD"}),
     );
-    let card = json!({"run_kind":"native-codex","repo":"/r","lane_admitted":false});
+    let card = json!({"run_kind":"native-codex","repo":repo.path(),"lane_admitted":false});
     let admitted = lane_admit(state.path(), "### demo:FREE | t\nWhy: x\n", card.clone()).unwrap();
     assert_eq!(admitted["item_keys"], json!(["demo:FREE"]));
     assert_eq!(admitted["lane_admitted"], true);
@@ -275,14 +283,14 @@ except (SpawnRefused, ValueError) as exc:
 #[test]
 fn native_spawn_refuses_card_only_held_key_naming_the_lane_before_any_run() {
     let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
     write_run(
         state.path(),
         "run-held",
         &json!({"status":"running","role":"implement","item_key":"demo:HELD"}),
     );
     // The brief names no held key: only the card's batch members carry demo:HELD.
-    let card =
-        json!({"run_kind":"native-codex","repo":"/r","item_keys":["demo:OTHER","demo:HELD"]});
+    let card = json!({"run_kind":"native-codex","repo":repo.path(),"item_keys":["demo:OTHER","demo:HELD"]});
     let text = native_spawn(state.path(), "### demo:OTHER | free\nWhy: x\n", &card);
     assert!(
         text.contains("demo:HELD is held by live lane run-held"),
@@ -307,7 +315,8 @@ fn native_spawn_admits_on_its_own_hosts_state_only() {
         &json!({"status":"running","role":"implement","item_key":"demo:HELD"}),
     );
     let target = tempfile::tempdir().unwrap();
-    let card = json!({"run_kind":"native-codex","repo":"/r","item_key":"demo:HELD"});
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let card = json!({"run_kind":"native-codex","repo":repo.path(),"item_key":"demo:HELD"});
     let text = native_spawn(target.path(), "### demo:HELD | t\n", &card);
     let card: Value = serde_json::from_str(text.strip_prefix("ADMITTED ").expect(&text)).unwrap();
     assert_eq!(card["item_keys"], json!(["demo:HELD"]));
@@ -334,9 +343,10 @@ fn unsupported_dry_run_creates_no_claim_and_no_run() {
     // A keyed dry run over malformed run state stops at the dry-run refusal, before the
     // admission reads the state, and creates nothing.
     let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
     write_run(state.path(), "run-odd", &json!({"role":"implement"}));
     let before = tree(state.path());
-    let card = json!({"run_kind":"native-codex","repo":"/r","item_key":"demo:HELD"});
+    let card = json!({"run_kind":"native-codex","repo":repo.path(),"item_key":"demo:HELD"});
     let text = native_spawn_with(
         state.path(),
         "### demo:HELD | t\n",
@@ -351,6 +361,7 @@ fn unsupported_dry_run_creates_no_claim_and_no_run() {
 fn a_refused_launch_option_never_reaches_admission_on_any_door() {
     // The state is malformed: an admitted request would be refused as lane_unreadable.
     let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
     write_run(state.path(), "run-odd", &json!({"role":"implement"}));
     let before = tree(state.path());
     for (extra, expected) in [
@@ -361,7 +372,7 @@ fn a_refused_launch_option_never_reaches_admission_on_any_door() {
         ),
         (json!({"effort":"xhigh"}), "effort_needs_decision"),
     ] {
-        let mut card = json!({"run_kind":"native-codex","repo":"/r","item_key":"demo:K"});
+        let mut card = json!({"run_kind":"native-codex","repo":repo.path(),"item_key":"demo:K"});
         card.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
@@ -379,7 +390,8 @@ fn a_refused_launch_option_never_reaches_admission_on_any_door() {
 #[test]
 fn a_valid_near_limit_card_stays_admissible_after_the_keys_are_attached() {
     let state = tempfile::tempdir().unwrap();
-    let mut card = json!({"run_kind":"native-codex","repo":"/r","note":""});
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let mut card = json!({"run_kind":"native-codex","repo":repo.path(),"note":""});
     let base = card.to_string().len();
     card["note"] = json!("x".repeat(24000 - base - 4));
     assert!(card.to_string().len() <= 24000);
@@ -428,8 +440,9 @@ except (SpawnRefused, ValueError) as exc:
 #[test]
 fn a_queued_native_launch_publishes_its_admitted_keys_and_a_second_dispatch_meets_them() {
     let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
     // The key only the brief names: the queue record must carry it, not just the card's key.
-    let card = json!({"run_kind":"native-codex","repo":"/r","item_key":"demo:CARD"});
+    let card = json!({"run_kind":"native-codex","repo":repo.path(),"item_key":"demo:CARD"});
     let text = open_queue(
         state.path(),
         "### demo:BRIEFONLY | t\nWhy: x\n",
@@ -466,9 +479,10 @@ fn a_queued_native_launch_publishes_its_admitted_keys_and_a_second_dispatch_meet
 #[test]
 fn a_native_request_with_invalid_options_is_refused_at_the_queue_before_any_run_state_is_read() {
     let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
     write_run(state.path(), "run-odd", &json!({"role":"implement"}));
     let before = tree(state.path());
-    let card = json!({"run_kind":"native-codex","repo":"/r","item_key":"demo:K"});
+    let card = json!({"run_kind":"native-codex","repo":repo.path(),"item_key":"demo:K"});
     for (options, expected) in [
         (
             json!({"role":"review"}),

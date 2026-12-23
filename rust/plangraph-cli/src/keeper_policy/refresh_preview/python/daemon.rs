@@ -129,7 +129,20 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         let data = py.arguments(&[&server, &settings, &original, &failure])?;
         refresh.set("control", &py.scoped_callable(&CONTROL, &data)?)?;
         super::reconcile::install(py, &server)?;
+        super::feeder_backoff::install(py)?;
+        super::part_reconcile::install(py, &server, &raw)?;
         super::request_rss::install(py)?;
+        let settings: Value = settings.decode_json()?;
+        if let Some(path) = settings["ready_file"].as_str() {
+            let (host, port): (String, u16) = server.attr("server_address")?.decode_json()?;
+            let bytes =
+                serde_json::to_vec(&json!({"host":host,"port":port})).map_err(|e| e.to_string())?;
+            pg_worker_core::run::record_io::atomic_write_private(
+                std::path::Path::new(path),
+                &bytes,
+            )
+            .map_err(|e| e.to_string())?;
+        }
         eprintln!("{}", crate::keeper_policy::NATIVE_REFRESH_READY);
         Ok(Some(py.module("builtins")?.attr("None")?))
     })
