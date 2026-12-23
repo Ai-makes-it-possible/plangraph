@@ -324,7 +324,7 @@ impl Thresholds {
     }
 
     /// The floors of a filesystem where none is stated: below 64 GB a built-in byte figure is
-    /// at most a tenth of its size. The host pass and the graph copy both take theirs here.
+    /// at most a tenth of its size.
     pub fn built_in_for(total: u64) -> Self {
         let mut bytes = Self::default();
         if total < 64_000_000_000 {
