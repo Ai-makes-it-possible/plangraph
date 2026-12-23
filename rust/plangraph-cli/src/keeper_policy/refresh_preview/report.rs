@@ -287,7 +287,6 @@ fn refusal_gate(reason: &str) -> &'static str {
         (_, SPEC_ONLY_LANDING) => SPEC_ONLY_LANDING,
         (_, "deploy_pending") => "deployment_pending",
         (_, "owner_hold") => "owner_hold",
-        (_, "role_not_applicable") => "role_not_applicable",
         (_, "live_evidence_missing" | "no_deploy_reason_empty") => "live_evidence",
         (_, "deploy_scan_not_warm" | "deploy_scan_unreadable") => "deploy_snapshot",
         _ => "listed",
@@ -304,7 +303,7 @@ mod tests {
     fn report_classifies_each_missing_pair_on_a_mixed_row() {
         let report = json!({
             "would_close": [],
-            "listed": [{"key":"demo:A", "reason":"evidence_unverified: role_not_applicable: fixture"}],
+            "listed": [{"key":"demo:A", "reason":"evidence_unverified: owner_hold: fixture"}],
             "deployment_pending": [{
                 "key":"demo:B",
                 "missing":["fixture:pg-feeder.timer","remote:pg-snapshot-pull.timer","live_evidence_missing"],
@@ -313,7 +312,7 @@ mod tests {
         });
         let mut proposals = Proposals::default();
         proposals.add(&report).unwrap();
-        assert_eq!(proposals.dispositions[0]["gate"], "role_not_applicable");
+        assert_eq!(proposals.dispositions[0]["gate"], "owner_hold");
         for (row, disposition, gate) in [
             (1, "owner_hold", "owner_hold"),
             (2, "deployment_pending", "deployment_pending"),
