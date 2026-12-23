@@ -198,8 +198,13 @@ fn message(error: ToolError) -> String {
 
 /// Run unaffected legacy commands with their existing streams and exit status.
 fn compat(args: &[OsString]) -> Result<i32, String> {
-    adapter::command(command(args) == Some("spawn"))
-        .map_err(message)?
+    let verb = command(args);
+    let mut legacy = adapter::command(verb == Some("spawn")).map_err(message)?;
+    // These verbs start seats or runs themselves; `spawn` is already in the agent class.
+    if matches!(verb, Some("recheck" | "probe")) {
+        legacy = pg_worker_core::priority::agent(legacy);
+    }
+    legacy
         .args(args)
         .status()
         .map(|status| status.code().unwrap_or(1))

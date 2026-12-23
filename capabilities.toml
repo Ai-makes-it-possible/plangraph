@@ -343,6 +343,12 @@ documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
 ["plangraph feed windows-ram-sample"]
 documentation = "docs/writer-feeder.md#windows-task-samples"
 
+["plangraph feed placement-report"]
+documentation = "docs/feeder-decision-evidence.md#placement-report"
+
+["plangraph oversight inbox --json --coverage"]
+documentation = "docs/operations/oversight-inbox.md#feeder-shadow"
+
 ["plangraph oversight run --check feeder.shadow"]
 documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
 
@@ -510,3 +516,6 @@ documentation = "docs/fleet-sync.md#production-checkout-guard-and-audit"
 
 ["plangraph live-page publish --page"]
 documentation = "deploy/README.md#local-graph-libraries"
+
+["plangraph oversight run --check run.priority"]
+documentation = "docs/operations/run-priority.md"

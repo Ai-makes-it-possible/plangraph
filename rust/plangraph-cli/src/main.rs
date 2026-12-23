@@ -25,6 +25,16 @@ fn run() -> i32 {
     if args.first().is_some_and(|arg| arg == "live-page") {
         return plangraph_cli::live_page::run(&args[1..]);
     }
+
+    // Verbs that build or test: their whole process tree runs at build priority. A computer that
+    // GitHub starts for one job has no other work, and its tests need a parent at normal priority.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("affected-test-run" | "ci" | "fast-checks" | "test-vacuity")
+    ) && std::env::var_os("RUNNER_ENVIRONMENT").is_none_or(|runner| runner != "github-hosted")
+    {
+        pg_worker_core::priority::enter(pg_worker_core::priority::Class::BUILD);
+    }
     if let [keeper, define, compat, flags @ ..] = args.as_slice() {
         if keeper == "keeper" && define == "define" && compat == "--compat-preview" {
             return plangraph_cli::keeper_define::run_compat(flags);
@@ -310,6 +320,10 @@ fn run() -> i32 {
             }
         };
     }
+    #[cfg(unix)]
+    if args.first().is_some_and(|arg| arg == "owner") {
+        return plangraph_cli::owner_web::run(&home, &effective, &args[1..]);
+    }
     if args.first().is_some_and(|arg| arg == "spec") {
         return plangraph_cli::spec::run(&effective, &args[1..]);
     }
@@ -435,7 +449,7 @@ fn run() -> i32 {
         ["setup", "check", "--component", name] => (setup::Mode::Check, Some(*name)),
         _ => {
             eprintln!(
-                "usage: plangraph setup apply [--component NAME] [--dry-run] | setup check [--component NAME] | env check | base-fresh <repo> | batch audit --manifest FILE | batch-merge-check FACTS.json | ci-watch [--dry-run] [--keeper] | baseline --keeper-only [--since RFC3339] | slices define FILE | keeper events [--since SEQ] [--limit N] | state wait --role ROLE [--once] | land-timeline | land-train | main-state | lane-cleanup | merge-close [--count | --repos] [--project NAME] | merge-close (--dry-run | --apply) --key KEY [--decision D-NNNN] | review-pack HEAD INDEX_ID COMPONENT PATH... | test-vacuity [--mutation] BASE HEAD TEST_FILE -- COMMAND [ARG...] | review inspect-run STATE RUN_ID | review --repo <path> --head <sha> [--base origin/main] [--item <key>] [--focus <file>] | rust-build env [CARGO_POOL_PRIMARY] | runner plan|install|check | feed --once [--dry-run] | fleet-msg <ack|status|unanswered> | flow-snapshot [--json] [--out PATH] | pull-requests [--json] [--out PATH] | throughput | five-numbers REPO EVIDENCE_DIR | keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE | quota [--db PATH] | wait-pid (--pid PID | --pid-file PATH) [--expect SUBSTR] [--check | --timeout SECS] | host-sync [--data-dir PATH] [--bin-dir PATH] | host-run [--host ID] CHECKOUT CMD... | host-profile (check|env|drift) PROFILE | keeper --as ROLE ARGS... | resume-digest --role ROLE [...] | doctor site [--limit N] | host-link-deliver | install-router-liveness TARGET CONFIG | evidence <check|index> [EVIDENCE_DIR] | handoff-form check <handoff.md> | lessons search <terms...> [--limit N] | lessons seen <key> --note <text> | skill <fit|check> SOURCE PROJECT NAME | --version"
+                "usage: plangraph setup apply [--component NAME] [--dry-run] | setup check [--component NAME] | env check | base-fresh <repo> | batch audit --manifest FILE | batch-merge-check FACTS.json | ci-watch [--dry-run] [--keeper] | baseline --keeper-only [--since RFC3339] | slices define FILE | keeper events [--since SEQ] [--limit N] | state wait --role ROLE [--once] | land-timeline | land-train | main-state | lane-cleanup | merge-close [--count | --repos] [--project NAME] | merge-close (--dry-run | --apply) --key KEY [--decision D-NNNN] | review-pack HEAD INDEX_ID COMPONENT PATH... | test-vacuity [--mutation] BASE HEAD TEST_FILE -- COMMAND [ARG...] | review inspect-run STATE RUN_ID | review --repo <path> --head <sha> [--base origin/main] [--item <key>] [--focus <file>] | rust-build env [CARGO_POOL_PRIMARY] | runner plan|install|check | feed --once [--dry-run] | fleet-msg <ack|status|unanswered> | flow-snapshot [--json] [--out PATH] | pull-requests [--json] [--out PATH] | throughput | five-numbers REPO EVIDENCE_DIR | keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE | quota [--db PATH] | wait-pid (--pid PID | --pid-file PATH) [--expect SUBSTR] [--check | --timeout SECS] | host-sync [--data-dir PATH] [--bin-dir PATH] | host-run [--host ID] CHECKOUT CMD... | host-profile (check|env|drift) PROFILE | keeper --as ROLE ARGS... | resume-digest --role ROLE [...] | doctor site [--limit N] | host-link-deliver | install-router-liveness TARGET CONFIG | evidence <check|index> [EVIDENCE_DIR] | handoff-form check <handoff.md> | owner <serve|answers|order> | lessons search <terms...> [--limit N] | lessons seen <key> --note <text> | skill <fit|check> SOURCE PROJECT NAME | --version"
             );
             return 2;
         }

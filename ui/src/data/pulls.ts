@@ -1,4 +1,4 @@
-import { isRaw, need, num, str, strings, table } from "./check"
+import { isRaw, need, num, raw, str, strings, table } from "./check"
 
 export const WAITS_FOR = [
   "in_queue",
@@ -24,6 +24,14 @@ export interface PullRequest {
   waitsFor: WaitsFor
   detail: string | null
   queuePosition: number | null
+  /** The publisher could not read all of its items. */
+  itemsIncomplete: boolean
+}
+
+/** A warning about the whole file. */
+export interface PullsWarning {
+  code: string
+  count: number | null
 }
 
 export interface PullsFile {
@@ -32,6 +40,7 @@ export interface PullsFile {
   lastGoodAt: string | null
   error: string | null
   pullRequests: PullRequest[]
+  warnings: PullsWarning[]
   /** Entries that are skipped because they cannot be used. */
   unreadable: number
 }
@@ -50,6 +59,8 @@ export function readPulls(value: unknown): PullsFile {
   if (file.schema !== 1) throw new Error("unknown schema")
   const repository = str(file.repository)
   let unreadable = 0
+  const warnings = table(file.warnings).map(raw)
+  const incomplete = new Set(warnings.filter((w) => w.code === "incomplete_items").map((w) => num(w.number)))
   const pullRequests = table(file.pull_requests).flatMap((p) => {
     const number = isRaw(p) ? num(p.number) : null
     if (!isRaw(p) || number === null) {
@@ -67,6 +78,7 @@ export function readPulls(value: unknown): PullsFile {
       waitsFor: WAITS_FOR.find((w) => w === p.waits_for) ?? "unknown",
       detail: str(p.detail) ?? (num(p.detail) === null ? null : String(p.detail)),
       queuePosition: num(p.queue_position),
+      itemsIncomplete: incomplete.has(number),
     }
   })
   return {
@@ -75,6 +87,10 @@ export function readPulls(value: unknown): PullsFile {
     lastGoodAt: str(file.last_good_at),
     error: str(file.error),
     pullRequests,
+    warnings: warnings.flatMap((w) => {
+      const code = str(w.code)
+      return code && code !== "incomplete_items" ? [{ code, count: num(w.count) }] : []
+    }),
     unreadable,
   }
 }

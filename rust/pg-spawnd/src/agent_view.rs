@@ -1,6 +1,6 @@
 //! File-only local inventory and bounded SSH collection. Never starts agent runtimes.
 use super::agent_view_liveness::{ended, life, Life, Roster, Source};
-use super::agent_view_projection::{mark_stale, project, project_view};
+use super::agent_view_projection::{complete, mark_stale, project, project_view};
 use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
 use serde_json::{json, Value};
 use std::{
@@ -198,11 +198,17 @@ fn scrub_words(home: &Path) -> PathBuf {
         .or_else(|| pg_worker_core::writer_publish::default_scrub_words(Some(home)))
         .expect("an explicit home determines the default word list")
 }
-fn clock() -> Result<f64, String> {
+pub(super) fn clock() -> Result<f64, String> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs_f64())
         .map_err(|e| e.to_string())
+}
+/// `seconds` since the epoch in the collector's timestamp shape, to the whole second.
+pub(super) fn stamp(seconds: f64) -> Result<String, String> {
+    let time = chrono::DateTime::from_timestamp(seconds as i64, 0);
+    let time = time.ok_or("system clock out of range")?;
+    Ok(time.format("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 /// Publication step: the stored inventory is projected and masked again with the *current*
 /// private-word list and the secret redactor, so an older file never bypasses either.
@@ -215,8 +221,10 @@ fn publish(home: &Path, words: &Path, out: &mut dyn Write) -> Result<(), String>
     let mut view = project_view(&stored);
     mark_stale(&mut view, clock()?);
     super::agent_view_projection::mask_words(&mut view, words);
+    complete(&mut view);
     writeln!(out, "{view}").map_err(|e| e.to_string())
 }
+/// `agents-view`: collect, mask and print or store the inventory, or publish the stored one.
 pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), String> {
     if args.first().is_some_and(|s| s == "--help" || s == "-h") {
         return writeln!(
@@ -227,15 +235,27 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     }
     let mut seen = HashSet::new();
     let mut state_flag = None;
+    let mut measure_until = None;
     let mut words = args.iter();
     while let Some(arg) = words.next() {
-        if !["--json", "--write", "--local", "--publish", "--state"].contains(&arg.as_str())
+        if ![
+            "--json",
+            "--write",
+            "--local",
+            "--publish",
+            "--state",
+            "--measure",
+        ]
+        .contains(&arg.as_str())
             || !seen.insert(arg.as_str())
         {
             return Err("unknown or duplicate flag".into());
         }
         if arg == "--state" {
             state_flag = Some(words.next().ok_or("missing --state value")?.as_str());
+        }
+        if arg == "--measure" {
+            measure_until = Some(words.next().ok_or("missing --measure value")?);
         }
     }
     if seen.contains("--publish") && args.len() > 1 {
@@ -249,6 +269,9 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         return publish(&home, &scrub_words(&home), out);
     }
     let state = crate::state::resolve_state(state_flag, |key| std::env::var_os(key))?;
+    if let Some(deadline) = measure_until {
+        return super::agent_view_measure::report(&home, &state, deadline, out);
+    }
     let host = std::env::var("HOSTNAME")
         .or_else(|_| fs::read_to_string("/etc/hostname").map(|s| s.trim().to_owned()))
         .or_else(|_| std::env::var("COMPUTERNAME"))
@@ -258,26 +281,34 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/overflow-hosts.json"));
     let me = Computer::read(&config, host);
+    // The measurement runs while the rows are collected, here and on the other hosts.
+    let measurement = super::agent_view_measure::start(&state);
     let mut hosts = vec![local(&home, &state, &me.name, now)];
-    // Only a run that lists the configured hosts reads the configuration, once.
-    let listed = if !seen.contains("--local") {
-        Some(configured_hosts(&config, &me))
-    } else {
-        seen.contains("--write")
-            .then(|| local_run_hosts(&config, &me))
-    };
+    let listed = std::thread::scope(|scope| {
+        // Only a run that lists the configured hosts reads the configuration, once.
+        let others = scope.spawn(|| {
+            if !seen.contains("--local") {
+                Some(configured_hosts(&config, &me))
+            } else {
+                seen.contains("--write")
+                    .then(|| local_run_hosts(&config, &me))
+            }
+        });
+        hosts[0]["resources"] = measurement.finish();
+        hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
+        others
+            .join()
+            .map_err(|_| "host collection failed".to_owned())
+    })?;
     let missing = matches!(listed, Some(None));
     hosts.extend(listed.flatten().into_iter().flatten());
-    let stamp = chrono::DateTime::from_timestamp(now as i64, 0)
-        .ok_or("system clock out of range")?
-        .format("%Y-%m-%dT%H:%M:%SZ")
-        .to_string();
+    let started = stamp(now)?;
     for entry in hosts.iter_mut().filter(|entry| entry["readable"] == true) {
-        entry["collected_at"] = json!(stamp);
+        entry["collected_at"] = json!(started);
     }
     let words = scrub_words(&home);
     let stored = home.join(".local/state/plangraph/agents-view.json");
-    let mut data = json!({"generated_at":stamp,"hosts":hosts});
+    let mut data = json!({"generated_at":started,"hosts":hosts});
     super::agent_view_projection::mask_words(&mut data, &words);
     let previous = read(&stored).unwrap_or_default();
     let broken_config = keep_hosts(&mut data, &previous, missing, &me);
@@ -285,14 +316,14 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         carry(&mut data, &previous);
     }
     mark_stale(&mut data, now);
+    // Whatever is derived from a row or a host is derived first; the mask comes last.
+    let mut data = project_view(&data);
     super::agent_view_projection::mask_words(&mut data, &words);
+    complete(&mut data);
     if seen.contains("--write") {
         fs::create_dir_all(home.join(".local/state/plangraph")).map_err(|e| e.to_string())?;
-        pg_worker_core::run::record_io::atomic_write_private(
-            &stored,
-            project_view(&data).to_string().as_bytes(),
-        )
-        .map_err(|e| e.to_string())?;
+        pg_worker_core::run::record_io::atomic_write_private(&stored, data.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
     }
     writeln!(
         out,

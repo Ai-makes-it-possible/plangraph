@@ -1,2 +1,3 @@
 - **WEB-NEXT-PULL-REQUESTS:** The Pull requests page lists the open pull requests grouped by the reason they wait, those that need a person first, with links to the pull request and its items, its age and the time of the data; it says when the list could not be updated.
 - **WEB-NEXT-PULL-REQUESTS:** Times with an offset are converted to UTC and ordered by the moment they name.
+- **WEB-NEXT-PULL-REQUESTS:** The page says the place in the queue once, and says when not all items of a pull request or not all run records could be read.

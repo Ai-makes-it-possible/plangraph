@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "candidate_hooks.rs"]
+mod candidate_hooks;
+
 pub(super) const PATH: &str = ".local/share/hooks/fixture-bin";
 
 /// Add a hook only to the target revision, with a Git shim observing the checkout update.

@@ -22,7 +22,10 @@ The batch brief. Decisions taken by the writer:
 - This computer is listed under the name the registry `hosts.json` beside the hosts file gives it (`self`), else under its host name, and a hosts-file entry or earlier row that means it is not listed a second time.
 - A process that has exited and is not reaped (state `Z` in `/proc`) is dead.
 - A host configured with `state_dir` is read there with `pg-spawnd agents-view --state`.
+- A host with `wsl_distro` is reached as the status probes reach it: `wsl.exe --exec` (with the entry's `env.PATH`) starts `pg-spawnd steps`, which gets the directory, the environment file, the state directory and the time limit as a JSON plan on stdin. `/usr/bin/timeout` in front of the step runner ends the whole guest side at the caller's time, and the step runs `/proc/self/exe` with the entry's `env.PATH` set again after the environment file, so that file makes it neither another copy nor other tools. Any other host gets one shell line, which has no such limit. A distribution or guest PATH that `host_command::wsl_exec` refuses, such as a PATH with a space, starts no ssh and gives `invalid_response`.
+- `ssh_failed` is only the exit code 255 of ssh or an ssh that does not start. A remote program that ends with 124 or 137, the codes of `timeout` for a program it ended, gives `timeout`, with any other error code `invalid_response`. The journal of the collector gets the host and the last line of stderr, taken after the whole text is redacted and cut to 300 characters; when stderr is longer than the 64 KiB kept, it gets the exit code only. The file and the page never hold it.
 - A broken host configuration keeps the hosts of the last written file with their rows: `readable: false`, `stale: true` and the failed source `host-config`. Without an earlier file it is one `unknown` entry naming that source. A configuration that is gone while the last written file names other hosts counts as broken, with the source word `missing`; only without such a host does a missing file mean there are none (to remove them all, write `{"hosts":{}}`).
+- The word list and the secret redactor mask last, after everything derived from a row or a host is derived. A private project is masked in `project`, and no part of its key is kept in `item`: where a rule matches the whole key or its project, or the value already holds a mask, the whole value is the mask. `project` is derived from the item once; a later projection keeps it beside a masked item, so a public name stays and a private one stays the mask.
 - Mirrors of another host's run (`is_origin_copy`) are left to the host that runs them.
 - Row fields added by this item are listed in the schema's `data_fields`, apart from `fields`: the frozen Python renderer and its tests compare the `fields` set exactly, so the old page is unchanged.
 
@@ -46,6 +49,8 @@ E1. `rust/pg-spawnd/src/agent_view.rs::local` collects one host. E2. `rust/pg-sp
 - `agent_view::tests::a_silent_host_keeps_its_last_rows_with_their_time_and_its_reason` (E2, new).
 - `agents_view_cli::the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data` (E2, new, drives the built command).
 - `agent_view::tests::repairs` and `agents_view_remote_cli` (roster form, exited process, remote `state_dir`, broken host configuration).
+- `agents_view_route_cli` (the ssh arguments with and without `wsl_distro`, the answer through the real step runner, the guest's time limit and program, both reasons and the journal line).
+- `agents_view_mask_cli` (no masked name in the printed, stored or published inventory).
 
 ## Non-goals
 
@@ -54,3 +59,29 @@ The new web interface; serving the files; interactive sessions that have no job 
 ## Acceptance
 
 The card's `check_cmd` passes. On the controller the three hosts are listed, a host that is switched off shows its reason with `collected_at`, and ended runs are gone.
+
+## Hardware numbers per computer
+
+Second part of the item, for the page "Now". Every host entry carries `host_id` (the value of `host`), `last_contact_at` and `resources`, in the collected output, the stored file and the `--publish` output:
+
+`resources: {cores, memory_gb, disk_gb: {used, allowed, total}, places: {used, allowed}}`
+
+Each host measures itself, so the numbers of another host are what that host's own `pg-spawnd` answered. A number that cannot be measured or looked up is `null`, never 0. Memory and disk are GiB with one decimal.
+
+| Number | `used` | `allowed` |
+|---|---|---|
+| `cores` | one-minute load | CPUs times `HostProfile::placement_cpu_threshold`, the cutoff of the check dispatcher |
+| `memory_gb` | total minus available | total minus the registry's `caps.mem_floor_mb` |
+| `disk_gb` (the work drive of the next writer) | total minus free | total minus what writer admission keeps free there: the drive's byte floor and free percentage, at least the 5 GiB start floor |
+| `places` | fleet writer places counted by `native-writer-policy capacity` | the limit of `native-writer-policy places` on the profile of `host-profile` |
+
+- Places are the fleet places. Writers of a project listed in `project_writer_places` count against that project's own limit and are not shown.
+- The drive is chosen by `work_disks::next_writer_drive`, which runs the selection of writer admission and takes no round-robin turn. It reads the drive variables of admission (`work_disks::DRIVE_VARIABLES`). The inventory's unit and an SSH session do not carry them, so a process with none of them takes exactly these names from `systemctl --user show-environment`, and prints none of their values. Where the user manager holds none or cannot be asked, it takes the list that the host profile generates. Settings that stand only in the environment file of the spawner's own unit are not read, since that file may hold secrets; the documented place for them is the user manager's environment. Without a drive list it is the filesystem of the state directory. Where admission refuses every drive, a mounted one is shown with `used` above `allowed`; a drive that is not there gives `null`. The build drive, which admission checks apart, is not part of this number.
+- Without a registry row there is no cores or memory limit (`null`). The place limit is `null` without a registry, a row for this host or a trusted product checkout.
+- Places are counted as admission counts them, without finishing or writing any run record. `places.used` is 0 where the state folder has no runs folder, as admission counts it, and `null` where the state folder is missing or its runs cannot be listed.
+- The measurement runs in a process of its own with 3 seconds in all, and never more than a quarter of `PLANGRAPH_AGENTS_TIMEOUT_S`, which the collector passes to the other hosts. It runs while the rows are collected, here and on the other hosts. What is late is `null`, also when a file system or a program hangs. The measuring process leads a session of its own, and before the collector prints it ends every process of that session, also when the measuring process has already ended. The wait for that end is part of the same time, and so is each scan of `/proc` for the session: a process that the scan has not reached when the time is used up, also because the agent rows alone took longer, is left behind. The share may be exceeded by the time of one listing of `/proc` (a few milliseconds). A collector that is killed changes nothing for the measurement: it goes on to its own end within the share, and ends its programs before that. It reads the registry and `/proc` once. No released `pg-spawnd` measures at all, so there is no older release with a fixed 3-second measurement.
+- While one computer has not yet the newest checkout, its core limit can differ from the others'; this is accepted.
+- `last_contact_at` is the time at which the last answer of the host arrived, in whole seconds. An answer whose agent sources cannot be read still counts. A silent host keeps its last numbers and their time.
+- `stale` and `collected_at` belong to the agent rows. The age of `resources` is that of `last_contact_at`; old rows mark or drop nothing of them.
+- The inventory applies the place rule and the host-profile lookup in Rust, also offered as `native-writer-policy places` and `host-profile`. Writer admission still runs its own two bodies in `overflow.py`: `writer_places` and `native_writer_profile`. The two Python bodies are replaced by the calls in a small later change, when the new binary is on every host. A checkout moves a few minutes before its binary is built, and an older binary refuses both verbs. Until then `writer_places_parity` holds both sides to the same answers.
+- Tests: `agents_view_resources_cli` (limits below the machine, equality with admission, unknown numbers, silent and answering hosts, publication), `agents_view_disk_cli` (the admission drive, its variables, refused and missing drives), `agents_view_measure_cli` (time limits, surviving processes, arrival time, unknown places, untouched records, stale rows), `writer_places_parity` (the Python bodies and the verbs on the same inputs) and the `native_writer_policy` unit tests.

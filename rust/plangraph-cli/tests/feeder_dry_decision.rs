@@ -483,16 +483,15 @@ fn live_tick_can_launch_after_the_windows_probe_fails() {
     let feeder = Feeder::new(HOST);
     write_private_executable(feeder.at("bin/powershell.exe"), "#!/bin/sh\nexit 1\n");
     let output = feeder
-        .feed_command()
+        .mechanical_command(&["--live-facts"])
         .env("WSL_INTEROP", "fixture")
         .env(
             "FIXTURE_RECEIPT",
             r#"{"status":"queued","run_id":"run-fixture"}"#,
         )
-        .arg("--live-facts")
         .output()
         .unwrap();
-    let row: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = feeder_safety_support::tick_row(&output);
     assert!(output.status.success(), "{row}");
     assert_eq!(row["decision"], "pending", "{row}");
     assert_eq!(row["notice_counts"]["windows_ram_live_probe"], 1, "{row}");

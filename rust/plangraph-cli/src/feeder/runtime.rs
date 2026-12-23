@@ -1,14 +1,18 @@
 //! Thin I/O adapter. No selection logic belongs here; these calls can become activities.
 use super::adapters::{Adapters, Env, Keeper, Transport};
-use super::deadline::{check_work, Deadlines};
-use super::{capacity, sources, *};
+use super::deadline::{check_source, source_deadline, Deadlines, DEADLINE};
+use super::notices::NoticeKind;
+use super::{backoff, capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
 use std::fs;
 
 mod capacity_line;
 use capacity_line::capacity_line;
 mod command;
-pub use command::run;
+#[cfg(test)]
+use command::options;
+pub use command::{run, run_mechanical_tick};
+mod placement_record;
 mod state;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -33,58 +37,6 @@ pub(super) struct Options {
     local_quota: sources::LocalQuota,
     landing_backlog: fn(&Path, &Env, Option<usize>) -> backlog::Backlog,
 }
-fn options(home: &Path, args: &[String]) -> Result<Options, String> {
-    let mut o = Options {
-        dry: false,
-        readback: false,
-        record_shadow: false,
-        started: None,
-        live: false,
-        policy: "deploy/feeder/policy.toml".into(),
-        facts: home.join(".config/plangraph/feeder-facts.json"),
-        rules: "deploy/feeder/house-rules.md".into(),
-        repo: std::env::current_dir().map_err(|_| "cwd unavailable")?,
-        proc: "/proc".into(),
-        open_psi: capacity::open_psi,
-        clock: || chrono::Utc::now().timestamp(),
-        disk_usage: pg_worker_core::disk_runtime::disk_usage,
-        local_quota: super::adapters::quota_snapshots,
-        landing_backlog: backlog::sample,
-    };
-    let mut once = false;
-    let mut explicit_facts = false;
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--once" => once = true,
-            "--dry-run" => o.dry = true,
-            "--readback" => o.readback = true,
-            "--record-shadow" => o.record_shadow = true,
-            "--live-facts" => o.live = true,
-            "--policy" | "--facts" | "--house-rules" | "--repo" => {
-                let value = PathBuf::from(args.next().ok_or("option requires a path")?);
-                match arg.as_str() { "--policy" => o.policy=value, "--facts" => { o.facts=value; explicit_facts = true; },
-                    "--house-rules" => o.rules=value, _ => o.repo=value }
-            }
-            _ => return Err("usage: plangraph feed --once [--dry-run [--record-shadow] | --readback] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
-        }
-    }
-    if !once {
-        return Err("feed requires --once; use the systemd timer for repetition".into());
-    }
-    if o.live && explicit_facts {
-        return Err("--live-facts and --facts are mutually exclusive".into());
-    }
-    if !o.repo.is_absolute() {
-        return Err("repo must be an absolute checkout path".into());
-    }
-    o.dry |= o.readback;
-    if o.record_shadow && (!o.dry || o.readback) {
-        return Err("--record-shadow requires --dry-run".into());
-    }
-    Ok(o)
-}
-
 /// Load the configured feeder policy for both launches and manual proposals.
 pub(super) fn load_policy(path: &Path) -> Result<Policy, String> {
     toml::from_str(&fs::read_to_string(path).map_err(|_| "policy unreadable")?)
@@ -113,13 +65,14 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
     if let Some(host) = host {
         if sources::non_writer_host(home, host, &policy)? {
             return Ok(json!({"decision":"excluded","reason":"non_writer_host",
-                             "host":host,"refusals":[]}));
+                             "host":canonical_host(host, &policy),"refusals":[]}));
         }
     }
     let keeper = Keeper { env };
-    let ready = super::form::ready(&keeper)?;
+    let mut ready = super::form::ready(&keeper)?;
     validate_ready(&ready)?;
-    let running = sources::runs(env, &o.repo, &ready, state, home, o.dry || off)?;
+    let (running, snapshot) = sources::runs(env, &o.repo, &ready, state, home, o.dry || off)?;
+    let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
     let (admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
     let mut row = decide(
         home,
@@ -137,6 +90,11 @@ fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, 
         let mut skipped = row["skipped"].as_array().cloned().unwrap_or_default();
         skipped.extend(no_spec);
         row["skipped"] = json!(skipped);
+    }
+    if !parked.is_empty() {
+        let mut all = row["parked"].as_array().cloned().unwrap_or_default();
+        all.extend(parked);
+        row["parked"] = json!(all);
     }
     Ok(row)
 }
@@ -190,6 +148,7 @@ fn decide(
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
+    facts.host = canonical_host(&facts.host, &policy);
     let bookings = quota::booked::active_limits(home, env, now);
     let best_fresh = accounts
         .iter()
@@ -216,11 +175,28 @@ fn decide(
         facts.kill_switch = false;
     }
     if let Some(keeper) = keeper {
-        facts.fleet = attempts::read(keeper, &facts.host, &policy, now);
-        check_work()?;
+        facts.fleet = attempts::read(keeper, &facts.host, &policy, now)?;
+        check_source()?;
     }
+    // Every ready item reports its budget, a family-paused one included.
+    let keys: Vec<String> = ready["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["key"].as_str().map(str::to_owned))
+        .collect();
     let mut filtered = ready.clone();
     let family_skips = attempts::skip_barren(&mut filtered, &facts.fleet);
+    // Dry and live ticks judge the start budget from the same Keeper projection.
+    let budget = match keeper.map(backoff::inspect) {
+        Some(Err(error)) if error == DEADLINE => return Err(error),
+        budget => budget,
+    };
+    check_source()?;
+    let budget_skips = match &budget {
+        Some(Ok(view)) => backoff::filter(&mut filtered, view),
+        _ => Vec::new(),
+    };
     let ready = &filtered;
     let candidate = pick_batch(ready, running, &policy);
     let eligible = !candidate.is_empty();
@@ -243,7 +219,7 @@ fn decide(
     let mut notices = BTreeMap::new();
     if let Some(error) = windows_error {
         notices.insert(
-            "windows_ram_live_probe",
+            NoticeKind::WindowsRamLiveProbe,
             format!("windows_ram_live_probe: {error}"),
         );
     }
@@ -255,7 +231,7 @@ fn decide(
                 .is_none_or(|q| !(0.0..=100.0).contains(&q)))
     {
         notices.insert(
-            "quota_stale",
+            NoticeKind::QuotaStale,
             stale_quota.unwrap_or_else(|| {
                 if incomplete_quota {
                     "quota_stale: incomplete Codex account observations".into()
@@ -267,7 +243,7 @@ fn decide(
     }
     if let Err(error) = bookings {
         notices.insert(
-            "quota_booking_unreadable",
+            NoticeKind::QuotaBookingUnreadable,
             format!("quota_booking_unreadable: {error}"),
         );
     }
@@ -298,16 +274,29 @@ fn decide(
                         reasons.push(format!("keeper_principal:{name}:{role}"));
                     }
                 }
+                Err(error) if error == DEADLINE => return Err(error),
                 Err(error) => reasons.push(format!("keeper_principal_unavailable: {error}")),
             }
         }
     }
-    check_work()?;
+    if let Some(Err(error)) = &budget {
+        reasons.push(format!("feeder_backoff_unavailable: {error}"));
+    }
+    check_source()?;
     let backlog = (o.landing_backlog)(&o.repo, env, policy.landing_backlog_max);
     if let Some(reason) = &backlog.refusal {
         reasons.push(reason.clone());
     }
+    let placement = placement_record::read(home, env, now, Some(running), &policy);
+    match placement["winner"].as_str() {
+        Some(winner) if !same_host(winner, &facts.host, &policy) => {
+            reasons.push("another_host_ranked_first".into());
+        }
+        None if placement["evaluated"] == true => reasons.push("shared_placement_refused".into()),
+        _ => (),
+    }
     let decorate = |mut row: Value| {
+        placement_record::attach(&mut row, &placement);
         if kill_switch_ignored {
             row["kill_switch_ignored"] = json!(true);
         }
@@ -326,16 +315,24 @@ fn decide(
             "provider_limit_until": booked_until,
             "landing_backlog": backlog,
         });
-        if !family_skips.is_empty() {
+        if let Some(Ok(view)) = &budget {
+            row["backoff"] = backoff::report(&keys, view, &row);
+        }
+        if !family_skips.is_empty() || !budget_skips.is_empty() {
             let mut skipped = row["skipped"].as_array().cloned().unwrap_or_default();
             skipped.extend(family_skips);
+            skipped.extend(budget_skips);
             row["skipped"] = json!(skipped);
         }
         if o.live && !o.dry && !off {
             let ready = || {
                 let implementations = ready["items"].as_array().map_or(0, Vec::len);
                 let reviews = keeper
-                    .and_then(|keeper| keeper.call("snapshot?fmt=json", None).ok())
+                    .and_then(|keeper| {
+                        keeper
+                            .call_before("snapshot?fmt=json", None, source_deadline())
+                            .ok()
+                    })
                     .map_or(0, |snapshot| super::pool::ready_reviews(&snapshot, running));
                 implementations + reviews
             };

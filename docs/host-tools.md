@@ -1,5 +1,8 @@
 # Rust host tools: disk hygiene
 
+See the [feeder placement report](feeder-decision-evidence.md#placement-report)
+and [attended shadow comparison](operations/oversight-inbox.md#feeder-shadow).
+
 The disk hygiene integration tests use temporary cleanup roots, a fixture process
 reader, and bounded subprocesses. The Cargo fixture signals readiness after
 naming its process leader and opening its build output. The fixture reader uses
@@ -28,7 +31,8 @@ Build `pg-disk-hygiene` with `cd rust && cargo build -p pg-worker-core --bin
 pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared `CARGO_TARGET_DIR`.
 
 `pg-disk-hygiene --repo PATH --root WORKTREES --pins PINS.json --dry-run`
-reports an alarm at 75% used or below 5 GiB available. At 80% used or below
+reports an alarm at 75% used or below 5 GiB available (each absolute limit counts up to
+half of the size of the filesystem). At 80% used or below
 10 GB available, `--apply`
 reclaims ignored `target/`, `rust/target/`, `node_modules/`, and nested
 `__pycache__/` / `.pytest_cache/` in registered clean worktrees
@@ -611,6 +615,9 @@ time. For long active waits it includes the waiting runs, lock holders and
 available local CPU, RAM and disk readings. Queue reads expire inactive
 records after seven days and preserve usable samples alongside unreadable rows.
 
+The `run.priority` oversight check lists processes of running runs above agent priority
+([run priority](operations/run-priority.md)).
+
 The scheduled oversight observer runs independently of the Keeper service
 check. Friction sources have independent deadlines and an unreadable source
 adds a blind report alongside the available evidence. A missing tracking
@@ -714,6 +721,12 @@ the drive policies, and the configured writer cap. An eligible build drive
 also supplies the default Cargo target. Host sync preserves other assignments
 and verifies the environment of any active service it restarts.
 
+Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
+`PLANGRAPH_WORKTREE_DRIVE_POLICY`, `PLANGRAPH_WORKTREE_MOUNT_SELECTION` and
+`PLANGRAPH_DISK_MIN_FREE_PERCENT`. The agent inventory's unit and an SSH
+session do not carry them. A collector with none of them reads these names, and
+no other, from `systemctl --user show-environment`.
+
 `plangraph host-profile drift PROFILE` checks the generated files, active
 services, and drive floors. A missing WSL mount finding names its logon task.
 Host sync records these findings in the oversight inbox so each distinct drift
@@ -743,11 +756,34 @@ receipt before asking it to verify units and hooks. A docs-only revision can
 reuse that receipt when the release inputs still match. Candidate rollback
 uses the last saved installation progress if the primary journal is damaged.
 
+A candidate install compiles everything before the rollout snapshot. One build
+holds the marked host binaries and the Claude hook programs that the candidate's
+settings register; the receipt lists both, and activation only publishes. A
+build-host receipt without a hook program gets it built in the same stage. The
+candidate CLI refuses a staged set that lacks a registered hook program, names
+it and changes no file. A hook whose binary name a release mark gives to another
+package is refused the same way, naming both packages: a receipt records names
+only. These marks are those of the workspace members that `rust/Cargo.toml` lists
+at the release commit, each written as a folder name: a pattern such as `*` in
+its members or exclude list is refused, as is a member without a manifest, and a
+folder that is no member is not read. Each registered hook program also carries a
+`host-binaries` mark, so a controller installed earlier stages it too. A
+controller that cannot read a newer candidate's hook settings prints `WARN` and
+leaves that check to the candidate CLI.
+
+Each call of the candidate CLI has a time budget: 540 seconds for activation,
+120 seconds for planning, readback and owner lookup. A call that runs out of
+time names the step, the budget and, on Linux, the last child command seen
+under the candidate CLI.
+
 Release recovery and failure observations wait up to ten seconds for inbox
 contention. A timeout leaves the previous findings intact and reports the inbox
 error alongside the original release outcome.
 
 See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).
+
+On Unix, the released `plangraph` binary includes `plangraph owner serve`, built with `hyper`,
+`hyper-util` and `http-body-util`; see [owner web](owner-web.md).
 
 ## Writer PostgreSQL test readiness
 

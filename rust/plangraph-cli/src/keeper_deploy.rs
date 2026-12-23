@@ -366,3 +366,26 @@ fn load(config: &Path) -> Result<Deploy, String> {
         .map_err(|error| format!("Keeper deployment configuration: {error}"))?;
     serde_json::from_reader(file).map_err(|error| error.to_string())
 }
+
+/// Verify the new invocation's native startup signal after the protected migration.
+#[cfg(unix)]
+pub fn verify_migration_startup() -> Result<(), String> {
+    let deadline = Instant::now() + STEP_LIMIT;
+    let started = startup::invocation(STEP_LIMIT)?
+        .ok_or("Keeper migration startup did not report an invocation")?;
+    loop {
+        match startup::verify(&started, deadline) {
+            Ok(()) => return Ok(()),
+            Err(reason) if Instant::now() >= deadline => return Err(reason),
+            Err(_) => {
+                if startup::invocation(deadline.saturating_duration_since(Instant::now()))?
+                    .as_deref()
+                    != Some(started.as_str())
+                {
+                    return Err("Keeper invocation changed before migration startup smoke".into());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+}

@@ -298,7 +298,6 @@ describe("hosts", () => {
     expect(cards.map((c) => [c.host, c.load.cpu])).toEqual([
       ["alpha", "5 %"],
       ["beta", null],
-      ["beta-1", "5 %"],
     ])
   })
 

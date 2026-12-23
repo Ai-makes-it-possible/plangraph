@@ -2,6 +2,8 @@
 use crate::writer_control::STOPPED;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+#[path = "native_writer_blocked.rs"]
+pub(crate) mod blocked;
 #[path = "native_writer_flow.rs"]
 mod flow;
 use flow::writer_attempt;
@@ -52,6 +54,14 @@ pub(crate) trait Driver {
     /// Report staged or unstaged tracked changes in the writer worktree.
     fn tracked_changes(&mut self) -> Result<bool, String> {
         Ok(false)
+    }
+    /// Verify clean tracked and untracked source state for a no-diff reply.
+    fn clean_source(&mut self) -> Result<bool, String> {
+        Err("writer does not support source verification".into())
+    }
+    /// Locate the private review artifact root for this writer run.
+    fn blocked_artifact_root<'a>(&'a self, record: &'a Value) -> Option<&'a std::path::Path> {
+        record["review_dir"].as_str().map(std::path::Path::new)
     }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String>;
     /// Preserve a terminal writer head and hand it to alpha intake.
@@ -345,7 +355,22 @@ fn finish(
         Err((code, why)) => (code, Some(why)),
     };
     // Even a failed writer may have committed; retain the last observable head.
-    if let Ok(head) = driver.head() {
+    let observed_head = driver.head();
+    if record["terminal_outcome"] == "blocked_no_diff"
+        && (reason.as_deref() != Some("blocked_no_diff")
+            || !observed_head
+                .as_ref()
+                .is_ok_and(|head| record["base_sha"] == *head))
+    {
+        let fields = record.as_object_mut().unwrap();
+        fields.remove("terminal_outcome");
+        fields.remove("blocked_inputs");
+        fields.remove("result");
+        if reason.as_deref() == Some("blocked_no_diff") {
+            reason = Some("could not confirm the blocked reply stayed at its base".into());
+        }
+    }
+    if let Ok(head) = observed_head {
         if exit == 0 && record["final_head"] != head {
             exit = 7;
             reason = Some("HEAD changed after review".into());
@@ -549,7 +574,9 @@ pub(crate) const RESUME_REOPEN_FIELDS: &[&str] = &[
 /// Reopen an ended run by clearing the previous outcome, including any supervisor error.
 pub(crate) fn clear_ended(record: &mut Value, fields: &[&str]) {
     if let Some(map) = record.as_object_mut() {
-        map.remove("error");
+        for field in ["error", "terminal_outcome", "blocked_inputs"] {
+            map.remove(field);
+        }
         for key in fields {
             map.remove(*key);
         }
