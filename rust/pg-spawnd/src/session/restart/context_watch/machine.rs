@@ -25,30 +25,39 @@ use std::{
 const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 const LIST_COMMAND: &str = "claude agents --json --all";
 
-/// Whether every element is a session row. A list with anything else is no session list.
+/// Whether every element is a session row: one that names a session and says whether it runs
+/// (`status` for an interactive session, `state` for a background one). A list with anything
+/// else is no session list: a row that cannot be judged would pass for a dead session.
 pub(in crate::session::restart) fn session_rows(rows: &[Value]) -> bool {
-    rows.iter().all(|row| {
-        ["sessionId", "id", "name"]
-            .iter()
+    let says = |row: &Value, keys: &[&str]| {
+        keys.iter()
             .any(|key| row[*key].as_str().is_some_and(|s| !s.is_empty()))
-    })
+    };
+    rows.iter()
+        .all(|row| says(row, &["sessionId", "id", "name"]) && says(row, &["status", "state"]))
 }
 
-/// Refuse a daemon roster that exists but is not one. No file means no daemon and no workers.
-pub(in crate::session::restart) fn check_daemon_roster(path: &Path) -> io::Result<()> {
+/// The worker map of the daemon roster, refused when the file exists but is not one or a worker
+/// names no process. No file means no daemon and no workers.
+pub(in crate::session::restart) fn check_daemon_roster(path: &Path) -> io::Result<Value> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Value::Null),
         Err(error) => {
             return Err(io::Error::other(format!(
                 "daemon roster unreadable: {error}"
             )))
         }
     };
+    let named = |worker: &Value| worker["pid"].as_i64().is_some_and(|pid| pid > 0);
     serde_json::from_slice::<Value>(&bytes)
         .ok()
-        .filter(|doc| doc.is_object() && doc.get("workers").is_none_or(Value::is_object))
-        .map(|_| ())
+        .map(|mut doc| doc["workers"].take())
+        .filter(|workers| {
+            workers
+                .as_object()
+                .is_some_and(|all| all.values().all(named))
+        })
         .ok_or_else(|| io::Error::other("daemon roster malformed"))
 }
 

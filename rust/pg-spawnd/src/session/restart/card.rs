@@ -20,15 +20,17 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
     let args = &request.args;
     let cwd = Path::new(&args.cwd);
     let absolute = |s: &str| absolute(cwd, &paths.home, s);
-    if args.checked_pair {
-        let named = |key: &str| {
+    if let Some(digests) = args.option("checked-pair") {
+        let (card, handoff) = digests.split_once(',').unwrap_or_default();
+        // Read at this attempt: a file rewritten since it was judged starts nothing.
+        let named = |key: &str, want: &str| {
             let path = args.option(key).filter(|s| !s.is_empty()).map(absolute);
-            path.filter(|p| p.is_file())
-                .ok_or_else(|| format!("checked pair: no readable --{key}"))
+            path.filter(|p| p.is_file() && sha256_of(p).as_deref() == Some(want))
+                .ok_or_else(|| format!("checked pair: --{key} unreadable or changed since judged"))
         };
         return Ok(Some(Card {
-            path: named("card")?,
-            handoff: named("handoff")?,
+            path: named("card", card)?,
+            handoff: named("handoff", handoff)?,
         }));
     }
     let ready = ready_marker(&request.spec, paths);

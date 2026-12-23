@@ -3,11 +3,18 @@
 
 use super::{
     decide::{decide, Action},
+    machine::{check_daemon_roster, session_rows},
     pass,
     tests::{apply, row, Fleet, Site, NEW, OLD},
 };
+use crate::session::restart::{lifecycle::sha256_hex, shutdown::pre_shutdown};
 use serde_json::{json, Value};
-use std::{cell::RefCell, collections::BTreeMap, collections::BTreeSet, fs};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs,
+    path::Path,
+};
 
 const OTHER: &str = "33333333-3333-3333-3333-333333333333";
 
@@ -29,7 +36,8 @@ fn stops(fleet: &Fleet, sid: &str) -> usize {
     fleet.calls.borrow().iter().filter(|c| **c == call).count()
 }
 
-/// The launcher is given the judged card, so it cannot pick a newer one.
+/// The launcher is given the judged card, so it cannot pick a newer one, and the digests of
+/// the bytes that were judged, so it starts from no others.
 #[test]
 fn a_recycle_hands_the_launcher_the_pair_it_judged() {
     let site = Site::new();
@@ -37,9 +45,122 @@ fn a_recycle_hands_the_launcher_the_pair_it_judged() {
     let report = pass(&fleet, &site.watch(&[]), &apply());
     assert_eq!(report.code, 0, "{:?}", report.lines);
     let card = site.dir.path().join(format!("{OLD}-handoff.card.md"));
-    let want = format!("--card {} --checked-pair", card.display());
+    let digest = |path: &Path| sha256_hex(&fs::read(path).unwrap());
+    let want = format!(
+        "--card {} --checked-pair {},{}",
+        card.display(),
+        digest(&card),
+        digest(&site.dir.path().join(format!("{OLD}-handoff.md")))
+    );
     let calls = fleet.calls.borrow();
     assert!(calls.iter().any(|c| c.contains(&want)), "{calls:?}");
+}
+
+/// A required role without a session, ready to be started from its restart record.
+fn missing(site: &Site, role: &str) {
+    site.spec(role, json!({"handoff": site.ready(OLD)}));
+    let record = site.ctx.state.join(format!("launch/{role}.restart.md"));
+    fs::write(record, "Brief.\n").unwrap();
+}
+
+/// A roster that cannot be read or says too little, and a launch stamp that cannot be written:
+/// nothing is started and the pass fails.
+#[test]
+fn an_unreadable_or_incomplete_roster_starts_nothing_and_fails_the_pass() {
+    // The last read before a respawn's launch fails; the next pass need not wait.
+    let respawn = |reads| {
+        let site = Site::new();
+        missing(&site, "build");
+        let mut fleet = Fleet {
+            roster_reads_left: Some(RefCell::new(reads)),
+            clock: RefCell::new(3000.0),
+            ..Fleet::default()
+        };
+        let watch = site.watch(&["build"]);
+        let report = pass(&fleet, &watch, &apply());
+        let first = (report.code, fleet.launches());
+        fleet.roster_reads_left = None;
+        pass(&fleet, &watch, &apply());
+        (first, fleet.launches())
+    };
+    assert_eq!(respawn(2), ((1, 0), 1), "before the launch");
+    // The launch stands on that read; a roster that fails after it fails the pass, no retry.
+    assert_eq!(respawn(3).0, (1, 1), "after the launch");
+
+    // The successor step of a recycle cannot read the roster.
+    let site = Site::new();
+    let mut fleet = ready_build(&site);
+    fleet.roster_reads_left = Some(RefCell::new(1));
+    let report = pass(&fleet, &site.watch(&[]), &apply());
+    assert_eq!((report.code, fleet.launches()), (1, 0), "recycle");
+
+    // Nor can it write the role's launch stamp.
+    let site = Site::new();
+    let fleet = ready_build(&site);
+    fs::create_dir_all(site.ctx.state.join("role-locks/build.last.json")).unwrap();
+    let report = pass(&fleet, &site.watch(&[]), &apply());
+    assert_eq!((report.code, fleet.launches()), (1, 0), "stamp");
+
+    // A duplicate is not taken for stopped without a roster.
+    let site = Site::new();
+    site.spec("build", json!({}));
+    let at = |id: &str, name: &str, started: u64| {
+        let mut row = row(id, name);
+        row["startedAt"] = json!(started);
+        row["cwd"] = json!(site.dir.path());
+        row
+    };
+    let fleet = Fleet {
+        rows: RefCell::new(vec![
+            at(OLD, "build-0001", 1_000_000),
+            at(NEW, "build-0002", 2_000_000),
+        ]),
+        roster_reads_left: Some(RefCell::new(1)),
+        ..Fleet::default()
+    };
+    assert_eq!(pass(&fleet, &site.watch(&[]), &apply()).code, 1, "retire");
+
+    // A row that does not say whether it runs, and a worker without a process.
+    assert!(!session_rows(&[json!({"sessionId": "s", "name": "n"})]));
+    let daemon = site.dir.path().join("roster.json");
+    for text in [r#"{"workers":{"w":null}}"#, r#"{"workers":{"w":{}}}"#, "{}"] {
+        fs::write(&daemon, text).unwrap();
+        assert!(check_daemon_roster(&daemon).is_err(), "{text}");
+    }
+
+    // The daemon stop hook reports the roles it could not hand off.
+    let fleet = Fleet {
+        roster_fault: true,
+        ..Fleet::default()
+    };
+    let handed = pre_shutdown(&fleet, &site.ctx, &["build".to_owned()]);
+    assert!(matches!(&handed[..], [(_, Err(_))]), "{handed:?}");
+}
+
+/// What one look sees of another role is kept, for when its computer goes silent before the
+/// pass comes to it.
+#[test]
+fn a_role_seen_elsewhere_is_not_started_after_that_host_goes_silent() {
+    let site = Site::new();
+    missing(&site, "alpha");
+    missing(&site, "build");
+    let there = vec![row(NEW, "build-0001")];
+    let fleet = Fleet {
+        later: RefCell::new(VecDeque::from([
+            vec![("box-b", Ok(Vec::new()))],
+            vec![("box-b", Ok(there))],
+            vec![("box-b", Err((false, "ssh failed")))],
+        ])),
+        clock: RefCell::new(3000.0),
+        ..Fleet::default()
+    };
+    pass(&fleet, &site.watch(&["alpha", "build"]), &apply());
+    let calls = fleet.calls.borrow();
+    assert!(
+        !calls.iter().any(|c| c.contains("session build ")),
+        "{calls:?}"
+    );
+    assert_eq!(fleet.launches(), 1, "{calls:?}");
 }
 
 /// A session of the same role in another checkout is not part of a duplicate.

@@ -121,6 +121,36 @@ fn programs_are_counted_in_fixed_groups_without_their_names_or_arguments() {
     }
 }
 
+/// Unreadable rows, hidden processes and a missing total counter mark the processor figures.
+#[test]
+fn incomplete_cpu_coverage_is_marked() {
+    let host = tempfile::tempdir().unwrap();
+    process(host.path(), 1, "systemd", 0, 1);
+    process(host.path(), 10, "rustc", 100, 500);
+    let whole = reading(host.path(), 1000, 1000, 50, "");
+    let mark = |now: &Counters| {
+        let rates = rates(Some(&whole), now);
+        serde_json::to_value(rates).unwrap()["cpu_partial"].clone()
+    };
+    let again = |uptime| reading(host.path(), uptime, 2000, 60, "");
+    assert!(mark(&again(1060)).is_null());
+    // A row that cannot be read: here its stat is a folder.
+    fs::create_dir_all(host.path().join("11/stat")).unwrap();
+    assert!(mark(&again(1120)).is_string());
+    fs::remove_dir_all(host.path().join("11")).unwrap();
+    // A process that ended between the listing and the read is not missing.
+    fs::create_dir_all(host.path().join("12")).unwrap();
+    assert!(mark(&again(1180)).is_null());
+    // A `/proc` that shows no process 1 hides other users' processes.
+    fs::remove_dir_all(host.path().join("1")).unwrap();
+    assert!(mark(&again(1240)).is_string());
+    process(host.path(), 1, "systemd", 0, 1);
+    // No total processor counter.
+    let mut blind = again(1300);
+    blind.busy_ticks = None;
+    assert!(mark(&blind).is_string());
+}
+
 /// Restarts are asked for exactly the configured units.
 #[test]
 fn only_exact_unit_names_are_configured() {

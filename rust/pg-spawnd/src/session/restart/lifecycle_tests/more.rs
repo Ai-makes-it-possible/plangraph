@@ -107,7 +107,7 @@ fn the_newest_live_session_retires_older_ones_except_attended_only_or_unlisted_r
         ]
     };
     let host = Fake::new(pair(), vec![], vec![]);
-    let out = retire_older(&host, &ctx(dir.path()), &roles);
+    let out = retire_older(&host, &ctx(dir.path()), &roles).unwrap();
     assert_eq!(
         out,
         vec![Retirement {
@@ -119,17 +119,23 @@ fn the_newest_live_session_retires_older_ones_except_attended_only_or_unlisted_r
     assert_eq!(stops(&host), [format!("claude stop {}", &OLD[..8])]);
     let mut host = Fake::new(pair(), vec![], vec![]);
     host.attended = vec![OLD];
-    assert!(retire_older(&host, &ctx(dir.path()), &roles).is_empty());
+    assert!(retire_older(&host, &ctx(dir.path()), &roles)
+        .unwrap()
+        .is_empty());
     assert!(stops(&host).is_empty());
     let host = Fake::new(pair(), vec![], vec![]);
     host.turns.borrow_mut().retain(|t| t != NEW1);
-    assert!(retire_older(&host, &ctx(dir.path()), &roles).is_empty());
+    assert!(retire_older(&host, &ctx(dir.path()), &roles)
+        .unwrap()
+        .is_empty());
     let lone = Fake::new(
         vec![row(OLD, "routing-0001", Some("working"), 1)],
         vec![],
         vec![],
     );
-    assert!(retire_older(&lone, &ctx(dir.path()), &roles).is_empty());
+    assert!(retire_older(&lone, &ctx(dir.path()), &roles)
+        .unwrap()
+        .is_empty());
     let other = Fake::new(
         vec![
             row(OLD, "review-0001", Some("working"), 1),
@@ -138,7 +144,9 @@ fn the_newest_live_session_retires_older_ones_except_attended_only_or_unlisted_r
         vec![],
         vec![],
     );
-    assert!(retire_older(&other, &ctx(dir.path()), &roles).is_empty());
+    assert!(retire_older(&other, &ctx(dir.path()), &roles)
+        .unwrap()
+        .is_empty());
     assert!(stops(&other).is_empty());
 }
 
@@ -154,7 +162,9 @@ fn retirement_skips_a_role_whose_start_order_is_unknown_or_contradicts_the_count
         vec![],
         vec![],
     );
-    assert!(retire_older(&host, &ctx(dir.path()), &roles).is_empty());
+    assert!(retire_older(&host, &ctx(dir.path()), &roles)
+        .unwrap()
+        .is_empty());
     assert!(!host
         .calls
         .borrow()
@@ -169,7 +179,9 @@ fn retirement_skips_a_role_whose_start_order_is_unknown_or_contradicts_the_count
         vec![],
         vec![],
     );
-    assert!(retire_older(&host, &ctx(dir.path()), &roles).is_empty());
+    assert!(retire_older(&host, &ctx(dir.path()), &roles)
+        .unwrap()
+        .is_empty());
     assert!(host.calls.borrow().is_empty());
 }
 
@@ -186,7 +198,7 @@ fn a_session_that_stays_live_after_the_stop_is_a_failure_and_an_interactive_one_
         vec![],
     );
     host.unstoppable = vec![OLD];
-    let out = retire_older(&host, &ctx(dir.path()), &roles);
+    let out = retire_older(&host, &ctx(dir.path()), &roles).unwrap();
     assert_eq!(out[0].retired, Vec::<String>::new());
     assert_eq!(out[0].failed, vec![OLD.to_owned()]);
     let host = Fake::new(
@@ -197,7 +209,9 @@ fn a_session_that_stays_live_after_the_stop_is_a_failure_and_an_interactive_one_
         vec![],
         vec![],
     );
-    assert!(retire_older(&host, &ctx(dir.path()), &roles).is_empty());
+    assert!(retire_older(&host, &ctx(dir.path()), &roles)
+        .unwrap()
+        .is_empty());
     assert!(host.calls.borrow().is_empty());
 }
 

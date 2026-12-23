@@ -68,10 +68,12 @@ scheduled baseline, prints a `HOST-LOAD` line and changes no stored reading, sch
 The view holds, for each host, the tasks started per second, the processors each group kept
 busy, the units that restarted and how often, and the number of restarting units.
 `unattributed` is CPU time that no listed process accounts for, mostly work that started and
-ended between two readings, and the processes of other users where `/proc` hides them. A measure
-that could not be read is listed under `unavailable` with the reason. A first reading, a reboot
-and a counter that went back make a measure unavailable for that interval; they never show as a
-spike.
+ended between two readings. `cpu_partial` marks a host whose processor figures do not cover all
+CPU use, with the reason: a process row could not be read, `/proc` hides the processes of other
+users, or the total CPU counter could not be read or went back. Without that total there is no
+`unattributed` figure. A measure that could not be read is listed under `unavailable` with the
+reason. A first reading, a reboot and a counter that went back make a measure unavailable for
+that interval; they never show as a spike.
 
 Two findings exist. `host.load:<host>:churn` opens when a host starts 20 tasks a second or more
 in two readings running. `host.load:<host>:restarts:<scope>/<unit>` opens when a unit restarted

@@ -30,17 +30,41 @@ const UNKNOWN_OUTCOME_S: f64 = 600.0;
 
 /// The ready step's view of the machine, with its alerts held back so that one fact is told
 /// once although the pass runs every few minutes.
-struct Held<'a> {
+pub(super) struct Held<'a> {
     host: &'a dyn WatchHost,
     alerts: RefCell<Vec<String>>,
     /// When set, the only sessions the step is shown.
     only: Option<[String; 2]>,
+    /// Why the latest roster read failed, if it did: a step that ends so has not seen this
+    /// computer.
+    blind: RefCell<Option<String>>,
+}
+
+impl<'a> Held<'a> {
+    /// A step on `host`, shown `only` these sessions when given.
+    pub(super) fn new(host: &'a dyn WatchHost, only: Option<[String; 2]>) -> Self {
+        Self {
+            host,
+            only,
+            alerts: RefCell::default(),
+            blind: RefCell::default(),
+        }
+    }
+
+    /// Why the step could not see this computer at its latest look.
+    pub(super) fn blind(&self) -> Option<String> {
+        let why = self.blind.borrow();
+        why.as_ref()
+            .map(|why| format!("agents roster unreadable: {why}"))
+    }
 }
 
 impl Host for Held<'_> {
     /// The roster of the machine.
     fn roster(&self) -> io::Result<Vec<Value>> {
-        let mut rows = self.host.roster()?;
+        let rows = self.host.roster();
+        *self.blind.borrow_mut() = rows.as_ref().err().map(ToString::to_string);
+        let mut rows = rows?;
         if let Some(only) = &self.only {
             rows.retain(|row| only.iter().any(|id| id == session_id(row)));
         }
@@ -122,22 +146,21 @@ pub(super) fn successor_of<'a>(
 }
 
 /// Stop this row, the older of it and its successor. The retirement is shown only the two, so
-/// a session of the role in another checkout is never stopped with them.
+/// a session of the role in another checkout is never stopped with them. False when a stop did
+/// not take; Err when the roster cannot be read.
 pub(super) fn retire_pair(
     host: &dyn WatchHost,
     watch: &Watch<'_>,
     row: &Value,
     successor: &Value,
-) -> bool {
-    let pair = Held {
-        host,
-        alerts: RefCell::default(),
-        only: Some([row, successor].map(|r| session_id(r).to_owned())),
-    };
+) -> Result<bool, String> {
+    let only = Some([row, successor].map(|r| session_id(r).to_owned()));
+    let pair = Held::new(host, only);
     let role = [spec_for(&watch.ctx.state, row).0];
-    retire_older(&pair, watch.ctx, &role)
-        .iter()
-        .all(|retired| retired.failed.is_empty())
+    let retired = retire_older(&pair, watch.ctx, &role)
+        .map_err(|error| format!("agents roster unreadable: {error}"))?;
+    pair.blind()
+        .map_or_else(|| Ok(retired.iter().all(|r| r.failed.is_empty())), Err)
 }
 
 /// A confirmed successor whose predecessor would not stop: try the stop again. `Ok(true)` when
@@ -183,7 +206,8 @@ pub(super) fn retry_stop(
     if host.attended(sid, window) {
         return Ok(true);
     }
-    let stopped = stop_verified(host, sid);
+    let step = Held::new(host, None);
+    let stopped = stop_verified(&step, sid);
     record["stop_status"] = json!(if stopped { "stopped" } else { "failed" });
     if let Err(error) = write_json(&path, &record) {
         eprintln!("context-watchdog: recycle record write failed: {error}");
@@ -191,7 +215,7 @@ pub(super) fn retry_stop(
     if !stopped {
         stop_failed(host, seen, name, sid);
     }
-    Ok(true)
+    step.blind().map_or(Ok(true), Err)
 }
 
 /// Tell once that an old session would not stop.
@@ -202,8 +226,8 @@ pub(super) fn stop_failed(host: &dyn WatchHost, seen: &mut Seen, name: &str, sid
     seen.once(host, &format!("{name}|{sid}|stop"), &line);
 }
 
-/// Recycle one ready session and return the line to print. Err is a fault of this computer
-/// met after the launch; the stop stays pending.
+/// Recycle one ready session and return the line to print. Err is a fault of this computer:
+/// its roster, its role lock or a launch record. A stop that was due stays pending.
 pub(super) fn recycle(
     host: &dyn WatchHost,
     watch: &Watch<'_>,
@@ -240,15 +264,11 @@ pub(super) fn recycle(
     if let Err(error) = write_json(&path, &record) {
         let line = format!("{name}: recycle record write failed: {error}; no launch");
         seen.once(host, &format!("{name}|{sid}|record"), &line);
-        return Ok(line);
+        return Err(line);
     }
-    let held = Held {
-        host,
-        alerts: RefCell::default(),
-        only: None,
-    };
+    let held = Held::new(host, None);
     let outcome = successor::run_checked(&held, watch.ctx, &marker_path, checked);
-    let mut fault = None;
+    let mut fault = held.blind().map(|why| format!("{name}: {why}"));
     for alert in held.alerts.into_inner() {
         // The stop's key is the one the retry of a later pass uses: one fact, one alert.
         let key = if alert.contains("still live after the stop") {
@@ -282,6 +302,11 @@ pub(super) fn recycle(
         Outcome::Failed(why) => {
             record["status"] = json!("failed");
             format!("{name}: recycle failed, the session was not stopped: {why}")
+        }
+        Outcome::Fault(why) => {
+            record["status"] = json!("failed");
+            fault = Some(format!("{name}: {why}"));
+            String::new()
         }
     };
     if let Err(error) = write_json(&path, &record) {

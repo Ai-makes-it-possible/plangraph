@@ -19,6 +19,7 @@ fn counters(uptime: f64, created: u64, rustc_ticks: u64, restarts: u64) -> Count
             ticks: rustc_ticks,
             group: "build".into(),
         }]),
+        processes_partial: false,
         restarts: Some(BTreeMap::from([("user/poller.service".into(), restarts)])),
         restarts_error: None,
     }

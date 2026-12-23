@@ -3,7 +3,7 @@ use crate::session::restart::lifecycle::{row_is_live, Ctx, Host};
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -19,6 +19,8 @@ pub(super) type Answer = Result<Vec<Value>, (bool, &'static str)>;
 pub(super) struct Fleet {
     pub rows: RefCell<Vec<Value>>,
     pub others: Vec<(&'static str, Answer)>,
+    /// Answers of the other computers for the next looks, ahead of `others`.
+    pub later: RefCell<VecDeque<Vec<(&'static str, Answer)>>>,
     pub tokens: BTreeMap<&'static str, u64>,
     pub idle: BTreeMap<&'static str, f64>,
     pub card_refusal: Option<&'static str>,
@@ -126,8 +128,10 @@ impl WatchHost for Fleet {
             Err((false, why)) => HostView::Unreachable((*why).to_owned()),
             Err((true, why)) => HostView::Unverifiable((*why).to_owned()),
         };
-        Ok(self
-            .others
+        let next = self.later.borrow_mut().pop_front();
+        Ok(next
+            .as_ref()
+            .unwrap_or(&self.others)
             .iter()
             .map(|(n, a)| ((*n).to_owned(), view(a)))
             .collect())

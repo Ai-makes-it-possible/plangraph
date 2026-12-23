@@ -209,7 +209,7 @@ fn session(
             if skipped_at_cap {
                 skip_alert(host, seen, name, sid, why);
             }
-            if !act::retire_pair(host, watch, row, successor) {
+            if !act::retire_pair(host, watch, row, successor)? {
                 act::stop_failed(host, seen, name, sid);
             }
         }

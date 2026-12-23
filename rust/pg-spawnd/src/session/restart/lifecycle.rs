@@ -402,10 +402,12 @@ pub fn launch(
     ]);
     // The caller judged this card with the handoff: the launcher takes the two and no other.
     if let Some(card) = spec["checked_card"].as_str() {
+        let digests = spec["checked_digests"].as_str().unwrap_or_default();
         argv.extend([
             "--card".into(),
             card.to_owned(),
             "--checked-pair".to_owned(),
+            digests.to_owned(),
         ]);
     }
     for (flag, key) in [("--host", "host"), ("--mcp", "mcp")] {
@@ -472,13 +474,16 @@ fn promote_pending(state: &Path, role: &str, id: &str) {
 }
 
 /// Starts the role and proves it ran; a start that is not proven in time is stopped
-/// and retried once. Returns the proven session id, or why none was.
+/// and retried once. Returns the proven session id, or why none was. `seen` is the roster the
+/// caller has just read to prove the role free: a session it does not list is a start of this
+/// call, so no launch ever stands on a roster that was not read.
 pub fn start_role(
     host: &dyn Host,
     ctx: &Ctx,
     role: &str,
     spec: &Value,
     handoff: &Path,
+    seen: &[Value],
 ) -> Result<String, String> {
     let mut last = String::new();
     // Sessions of the role live before the first launch; any other id that shows up later
@@ -492,10 +497,7 @@ pub fn start_role(
             .map(|r| session_id(r).to_owned())
             .collect()
     };
-    let before = match host.roster() {
-        Ok(rows) => live_ids(&rows, record(ctx).as_deref()),
-        Err(_) => Vec::new(),
-    };
+    let before = live_ids(seen, record(ctx).as_deref());
     // A launcher refusal is deterministic: the retry starts from the handoff alone.
     let mut minimal = false;
     for attempt in 0..2 {

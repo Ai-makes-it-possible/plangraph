@@ -51,18 +51,42 @@ fn launch(s: &Sandbox) -> Command {
     command
 }
 
-/// A checked pair is taken as given, although a newer card of the role exists.
+/// A checked pair is taken as given, although a newer card of the role exists, and only while
+/// both files hold the bytes of the digests.
 fn check_pinned_pair(launcher: &Launcher) {
     let s = sandbox(launcher);
     fs::write(s.path("prompt"), "Brief.\n").unwrap();
-    let out = launch(&s)
-        .arg("--card")
-        .arg(s.path(OLD).with_extension("card.md"))
-        .arg("--handoff")
-        .arg(s.path(OLD))
-        .arg("--checked-pair")
-        .output()
-        .unwrap();
+    let card = s.path(OLD).with_extension("card.md");
+    let sha = |path: &std::path::Path| {
+        Sha256::digest(fs::read(path).unwrap())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    let digests = format!("{},{}", sha(&card), sha(&s.path(OLD)));
+    let pinned = |s: &Sandbox| {
+        launch(s)
+            .arg("--card")
+            .arg(&card)
+            .arg("--handoff")
+            .arg(s.path(OLD))
+            .arg("--checked-pair")
+            .arg(&digests)
+            .output()
+            .unwrap()
+    };
+    // A later `ready` rewrites a file in place: nothing starts from it.
+    for path in [&card, &s.path(OLD)] {
+        let judged = fs::read(path).unwrap();
+        fs::write(path, "# rewritten after it was checked\n").unwrap();
+        let out = pinned(&s);
+        assert_ne!(out.status.code(), Some(0), "{}", path.display());
+        let error = s.normalize(&out.stderr);
+        assert!(error.contains("changed since judged"), "{error}");
+        assert!(!s.path("child.json").exists(), "{error}");
+        fs::write(path, judged).unwrap();
+    }
+    let out = pinned(&s);
     assert_eq!(out.status.code(), Some(0), "{}", s.normalize(&out.stderr));
     let child = s.json("child.json");
     let prompt = child["argv"].as_array().unwrap().last().unwrap().clone();

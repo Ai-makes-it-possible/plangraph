@@ -163,15 +163,19 @@ each separately. A host that does not answer within its time limit is unknown: i
 neither dead nor recovered, the reachable sessions are decided as usual, one alert is written
 for that host and outage, and the pass exits 0. A host that answers with something unreadable is
 treated the same, and alerted at the third pass; so is an enabled host without an SSH route.
-A fault of this computer (its roster, its daemon roster, its policy, its records or an SSH
-that cannot be run) makes the pass exit 1.
+A fault of this computer (its roster, its daemon roster, its policy, a role lock, a launch
+stamp, the pass's own records or an SSH that cannot be run) starts nothing more and makes the
+pass exit 1. The roster counts as unreadable when a row names no session or has neither `status`
+nor `state`, or when the daemon roster is there but is not a map of workers that each name a
+process. `pre-shutdown` then writes no handoff and `retire` stops no session; both exit 1.
 
 For a session of this computer the pass:
 
 - recycles it when its ready marker names a fresh handoff and card pair, through the same
   successor step as the `ready` command, and refuses with a hint when the pair does not hold.
-  The launcher is given that pair (`--checked-pair`) and picks no other; nothing is launched
-  when the marker or either file changed since it was judged.
+  The launcher is given that pair with both digests
+  (`--checked-pair <card-sha256>,<handoff-sha256>`), picks no other and checks them at every
+  attempt; nothing is launched when the marker or either file changed since it was judged.
   When the router's marker names no card, the card judged is the lowest-numbered
   `routing-<number>.card.md` in the router's `status` directory;
 - judges it on its own launch record and the context caps it was launched with;

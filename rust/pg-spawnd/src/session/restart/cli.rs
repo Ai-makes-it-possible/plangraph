@@ -5,7 +5,7 @@ use super::{
         self,
         machine::{check_daemon_roster, session_rows},
     },
-    lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
+    lifecycle::{row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
     retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
     stalled,
@@ -14,6 +14,7 @@ use super::{
 use crate::session::{agent_roster, paths::var, process};
 use serde_json::Value;
 use std::{
+    cell::RefCell,
     fs,
     io::{self, BufRead},
     path::{Path, PathBuf},
@@ -38,6 +39,8 @@ pub(super) struct Machine {
     pub(super) ops: PathBuf,
     /// This computer's fleet host name.
     pub(super) local: String,
+    /// The daemon's workers as of the latest roster read.
+    workers: RefCell<Value>,
 }
 
 impl Machine {
@@ -46,27 +49,24 @@ impl Machine {
         var("CLAUDE_DAEMON_ROSTER")
             .map_or_else(|| self.config.join("daemon/roster.json"), PathBuf::from)
     }
-
-    /// The daemon's current session-to-worker mapping.
-    fn workers(&self) -> Value {
-        read_json(&self.daemon_roster()).map_or(Value::Null, |mut row| row["workers"].take())
-    }
 }
 
 impl Host for Machine {
     /// The sessions of this computer. A daemon roster that is there but cannot be read fails
     /// the call: every background session would otherwise look dead.
     fn roster(&self) -> io::Result<Vec<Value>> {
-        check_daemon_roster(&self.daemon_roster())?;
         let rows = agent_roster()?;
         if !session_rows(&rows) {
             return Err(io::Error::other("agents roster holds no session rows"));
         }
+        // Read after the rows, so a worker started meanwhile is not missed, and kept: `live`
+        // judges the rows against this one checked copy.
+        *self.workers.borrow_mut() = check_daemon_roster(&self.daemon_roster())?;
         Ok(rows)
     }
 
     fn live(&self, row: &Value) -> bool {
-        row_is_live(row, &self.workers(), &process_start)
+        row_is_live(row, &self.workers.borrow(), &process_start)
     }
 
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)> {
@@ -257,6 +257,7 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
         state,
         ops: ops.to_owned(),
         local,
+        workers: RefCell::default(),
     };
     match args.first().map(String::as_str) {
         Some("watch-stalled") => {
@@ -272,7 +273,8 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
                 }
             };
             let result = required_roles(watchdog_ops.as_deref().unwrap_or(ops)).and_then(|roles| {
-                let workers = host.workers();
+                let workers =
+                    check_daemon_roster(&host.daemon_roster()).map_err(|e| e.to_string())?;
                 stalled::check(&host, &ctx, &host.config, &roles, |row| {
                     worker_is_live(row, &workers, &process_start)
                 })
@@ -299,7 +301,7 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
                     println!("session-lifecycle: skipped: {why}");
                     0
                 }
-                Outcome::Failed(why) => {
+                Outcome::Failed(why) | Outcome::Fault(why) => {
                     eprintln!("session-lifecycle: failed: {why}");
                     1
                 }
@@ -348,7 +350,14 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
                 }
             };
             let mut failed = false;
-            for r in retire::retire_older(&host, &ctx, &roles) {
+            let retired = match retire::retire_older(&host, &ctx, &roles) {
+                Ok(retired) => retired,
+                Err(error) => {
+                    host.alert(&format!("retire: agents roster unreadable: {error}"));
+                    return 1;
+                }
+            };
+            for r in retired {
                 println!(
                     "session-lifecycle: {}: retired {}",
                     r.role,

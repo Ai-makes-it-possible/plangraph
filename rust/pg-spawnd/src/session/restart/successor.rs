@@ -17,6 +17,9 @@ pub enum Outcome {
     Skipped(String),
     /// A launch was needed and failed; one alert was raised.
     Failed(String),
+    /// This computer's role lock or launch stamp cannot be used: nothing was launched and one
+    /// alert was raised.
+    Fault(String),
 }
 
 fn resolved(base: &Path, value: &Value) -> Option<PathBuf> {
@@ -131,20 +134,19 @@ fn start(host: &dyn Host, ctx: &Ctx, marker_path: &Path, checked: Option<&Checke
         Err(LockError::Busy) => {
             return Outcome::Skipped("another launcher holds the role lock".to_owned())
         }
-        Err(LockError::Io(e)) => return fail(host, &role, format!("role lock unusable: {e}")),
+        Err(LockError::Io(e)) => return fault(host, &role, format!("role lock unusable: {e}")),
     };
     // An operator stop that raced this ready keeps the role down.
     if role_stopped(&ctx.state, &role) {
         return Outcome::Skipped("role deliberately stopped".to_owned());
     }
     // Under the lock the roster is read again: a launcher that held it before may have started one.
-    match host.roster() {
-        Ok(rows) => {
-            if let Some(other) = other_live(host, &rows, &ctx.state, &role, sid) {
-                return Outcome::Skipped(format!("live session {} of {role}", session_id(other)));
-            }
-        }
+    let rows = match host.roster() {
+        Ok(rows) => rows,
         Err(e) => return fail(host, &role, format!("agents roster unreadable: {e}")),
+    };
+    if let Some(other) = other_live(host, &rows, &ctx.state, &role, sid) {
+        return Outcome::Skipped(format!("live session {} of {role}", session_id(other)));
     }
     if let Err(reason) = host.handoff_check() {
         return fail(host, &role, reason);
@@ -154,13 +156,18 @@ fn start(host: &dyn Host, ctx: &Ctx, marker_path: &Path, checked: Option<&Checke
             return Outcome::Skipped("the ready pair changed after it was checked".to_owned());
         }
         spec["checked_card"] = serde_json::json!(checked.card);
+        // The launcher reads both again at every attempt.
+        spec["checked_digests"] = serde_json::json!(format!(
+            "{},{}",
+            checked.card_sha256, checked.handoff_sha256
+        ));
     }
     match claim_stamp(&ctx.state, &role, &handoff, host.now()) {
         Ok(None) => {}
         Ok(Some(reason)) => return Outcome::Skipped(reason),
-        Err(fault) => return fail(host, &role, fault),
+        Err(why) => return fault(host, &role, why),
     }
-    match start_role(host, ctx, &role, &spec, &handoff) {
+    match start_role(host, ctx, &role, &spec, &handoff, &rows) {
         Ok(id) => {
             // The ready session has handed the role over; the watchdog stops it too, but a
             // session that stays live (an interactive one) is reported.
@@ -182,4 +189,10 @@ fn start(host: &dyn Host, ctx: &Ctx, marker_path: &Path, checked: Option<&Checke
 fn fail(host: &dyn Host, who: &str, reason: String) -> Outcome {
     host.alert(&format!("ready successor {who}: {reason}"));
     Outcome::Failed(reason)
+}
+
+/// Like `fail`, for a fault of this computer.
+fn fault(host: &dyn Host, who: &str, reason: String) -> Outcome {
+    host.alert(&format!("ready successor {who}: {reason}"));
+    Outcome::Fault(reason)
 }

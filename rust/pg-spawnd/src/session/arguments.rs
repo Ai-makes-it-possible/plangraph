@@ -23,8 +23,6 @@ pub(super) struct Arguments {
     pub dry: bool,
     pub respawn: bool,
     pub oom: bool,
-    /// Restart from exactly `--card` and `--handoff`, which the caller has checked.
-    pub checked_pair: bool,
     pub guard: Option<Caps>,
     options: HashMap<String, String>,
 }
@@ -33,18 +31,18 @@ impl Arguments {
     pub fn parse(raw: Vec<String>) -> Result<Self, ParseError> {
         let mut pos = Vec::new();
         let mut options = HashMap::new();
-        let (mut dry, mut respawn, mut oom, mut checked_pair) = (false, false, false, false);
+        let (mut dry, mut respawn, mut oom) = (false, false, false);
         let mut iter = raw.iter().cloned().enumerate().peekable();
         while let Some((index, arg)) = iter.next() {
             match arg.as_str() {
                 "--dry-run" => dry = true,
                 "--respawn" => respawn = true,
                 "--oom-protect" => oom = true,
-                "--checked-pair" => checked_pair = true,
                 _ => {
                     let key = arg.strip_prefix("--").filter(|key| {
                         METADATA.contains(key)
-                            || ["mcp", "parent", "ctx-guard", "session"].contains(key)
+                            || ["mcp", "parent", "ctx-guard", "session", "checked-pair"]
+                                .contains(key)
                     });
                     match (key, iter.peek()) {
                         (Some(key), Some(_)) => {
@@ -79,7 +77,6 @@ impl Arguments {
             dry,
             respawn,
             oom,
-            checked_pair,
             guard,
             options,
         })
@@ -93,7 +90,7 @@ impl Arguments {
 pub(super) const USAGE: &str = r#"fleet-launch — the standard background Claude launch, plus a launch spec for the recycle watchdog (P1.1).
 
     fleet-launch <role> <cwd> <model> <effort> <prompt-file> [--mcp <cfg>] [--handoff <path>] [--parent <role>] [--oom-protect] [--ctx-guard N,M] [--respawn] [--dry-run]
-    With --respawn, --checked-pair restarts from exactly --card and --handoff (the watchdog's checked pair).
+    With --respawn, --checked-pair <card-sha256>,<handoff-sha256> restarts from exactly --card and --handoff while both still hold the bytes the watchdog checked.
 
 Runs `claude --bg` in <cwd> with the fixed fleet flags (strict MCP config, remote-control name, bypassPermissions,
 terse style, lean profile ops/fleet-settings.json, unused tools disallowed; AskUserQuestion only for the router) and

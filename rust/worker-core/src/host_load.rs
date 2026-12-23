@@ -32,6 +32,9 @@ pub struct Counters {
     /// User, nice and system ticks of all processors since boot.
     pub busy_ticks: Option<u64>,
     pub processes: Option<Vec<Process>>,
+    /// Rows are missing from `processes`: one could not be read, or other users' are hidden.
+    #[serde(default)]
+    pub processes_partial: bool,
     /// Automatic restarts per unit since its counter was last cleared.
     pub restarts: Option<BTreeMap<String, u64>>,
     pub restarts_error: Option<String>,
@@ -44,6 +47,9 @@ pub struct Rates {
     pub creations_per_s: Option<f64>,
     /// Processors kept busy by each program group.
     pub cpu_cores: Option<BTreeMap<String, f64>>,
+    /// Why `cpu_cores` does not cover all CPU use; absent when it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_partial: Option<String>,
     /// Restarts of each unit that restarted between the readings.
     pub restarts: Option<BTreeMap<String, u64>>,
     pub unavailable: BTreeMap<String, String>,
@@ -86,18 +92,37 @@ fn process(pid: u32, line: &str) -> Option<Process> {
     })
 }
 
-/// Every readable process below `proc_root`; one that ended meanwhile is left out.
-fn processes(proc_root: &Path) -> Option<Vec<Process>> {
+/// Whether a read failed because the process ended meanwhile (`ESRCH` is 3).
+fn ended(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(3)
+}
+
+/// Every readable process below `proc_root`, and whether rows are missing. One that ended
+/// meanwhile is not missing. A restricted `/proc` lists other users' processes as unreadable
+/// or not at all; process 1 is such a process.
+fn processes(proc_root: &Path) -> Option<(Vec<Process>, bool)> {
     let entries = fs::read_dir(proc_root).ok()?;
-    Some(
-        entries
-            .flatten()
-            .filter_map(|entry| {
-                let pid = entry.file_name().to_str()?.parse().ok()?;
-                process(pid, &fs::read_to_string(entry.path().join("stat")).ok()?)
-            })
-            .collect(),
-    )
+    let mut partial = fs::read(proc_root.join("1/stat")).is_err();
+    let mut rows = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            partial = true;
+            continue;
+        };
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse().ok()) else {
+            continue;
+        };
+        // A program name need not be UTF-8.
+        match fs::read(entry.path().join("stat")) {
+            Ok(line) => match process(pid, &String::from_utf8_lossy(&line)) {
+                Some(row) => rows.push(row),
+                None => partial = true,
+            },
+            Err(error) if ended(&error) => {}
+            Err(_) => partial = true,
+        }
+    }
+    Some((rows, partial))
 }
 
 /// Read the counters below `proc_root`. `restarts` is what the service manager answered.
@@ -118,13 +143,15 @@ pub fn collect(
                 .saturating_add(fields.next()??),
         )
     });
+    let (processes, processes_partial) = processes(proc_root).unzip();
     Counters {
         boot_id: read("sys/kernel/random/boot_id").map(|id| id.trim().to_owned()),
         uptime_s: read("uptime").and_then(|text| text.split_whitespace().next()?.parse().ok()),
         ticks_per_s,
         created: line("processes ").and_then(|n| n.trim().parse().ok()),
         busy_ticks,
-        processes: processes(proc_root),
+        processes,
+        processes_partial: processes_partial.unwrap_or_default(),
         restarts_error: restarts.as_ref().err().cloned(),
         restarts: restarts.ok(),
     }
@@ -336,6 +363,15 @@ pub fn rates(before: Option<&Counters>, now: &Counters) -> Rates {
         rates
             .unavailable
             .insert(GROUPS.into(), "process times not readable".into());
+    } else {
+        let total = before.busy_ticks.zip(now.busy_ticks);
+        rates.cpu_partial = if before.processes_partial || now.processes_partial {
+            Some("some process rows could not be read".into())
+        } else if total.is_none_or(|(then, at)| at < then) {
+            Some("total CPU counter not readable".into())
+        } else {
+            None
+        };
     }
     match before.restarts.as_ref().zip(now.restarts.as_ref()) {
         Some((then, at)) => {

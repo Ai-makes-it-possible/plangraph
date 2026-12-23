@@ -1,10 +1,10 @@
 //! A required role with no live session is started again from its restart record. Absence
 //! is only ever proven for this computer: a role placed elsewhere is not ours to start.
 
-use super::{notes::Seen, HostView, Watch, WatchHost};
+use super::{act::Held, notes::Seen, HostView, Watch, WatchHost};
 use crate::session::restart::lifecycle::{
-    claim_stamp, in_role, launch_spec, lock_role, read_json, role_stopped, spec_host_is_local,
-    start_role, write_json, LockError,
+    claim_stamp, in_role, launch_spec, lock_role, read_json, release_stamp, role_stopped,
+    spec_host_is_local, start_role, write_json, LockError,
 };
 use serde_json::{json, Value};
 use std::{
@@ -112,7 +112,7 @@ fn newest_handoff(state: &Path, role: &str, spec: &Value, restart: &str) -> Opti
 
 /// Why a respawn did not happen.
 enum Refused {
-    /// This computer cannot be observed: the pass ends.
+    /// This computer cannot be observed or its records not written: the pass ends.
     Local(String),
     /// The role could not be started: one alert.
     Launch(String),
@@ -131,7 +131,7 @@ fn respawn(
     let _lock = match lock_role(&ctx.state, role) {
         Ok(lock) => lock,
         Err(LockError::Busy) => return Ok(None),
-        Err(LockError::Io(e)) => return Err(Refused::Launch(format!("role lock unusable: {e}"))),
+        Err(LockError::Io(e)) => return Err(Refused::Local(format!("role lock unusable: {e}"))),
     };
     // Under the lock everything that proves the absence is read once more.
     if role_stopped(&ctx.state, role) {
@@ -143,18 +143,18 @@ fn respawn(
     };
     let rows = roster()?;
     let views = host.other_hosts().map_err(Refused::Local)?;
-    if live(host, watch, role, &rows, &views)
-        || last_place_unknown(&places(&ctx.state), role, &views)
-    {
-        // A session seen only now is remembered where it is, for when that host goes silent.
-        let seen = note_places(host, watch, &rows, &views);
-        write_json(&places_path(&ctx.state), &seen)
-            .map_err(|e| Refused::Local(format!("role places not stored: {e}")))?;
+    // Everything this look saw is remembered, of every required role: a computer may go silent
+    // before the pass comes to the role that runs there.
+    let seen = note_places(host, watch, &rows, &views);
+    write_json(&places_path(&ctx.state), &seen)
+        .map_err(|e| Refused::Local(format!("role places not stored: {e}")))?;
+    if live(host, watch, role, &rows, &views) || last_place_unknown(&seen, role, &views) {
         return Ok(None);
     }
     host.handoff_check().map_err(Refused::Launch)?;
     // The check takes a while and an ordinary launch takes no role lock: look here once more.
-    if live(host, watch, role, &roster()?, &[]) {
+    let rows = roster()?;
+    if live(host, watch, role, &rows, &[]) {
         return Ok(None);
     }
     match claim_stamp(&ctx.state, role, handoff, host.now()) {
@@ -164,11 +164,20 @@ fn respawn(
     }
     let mut doc = read_json(stamps).unwrap_or_else(|| json!({}));
     doc[role] = json!(host.now());
-    write_json(stamps, &doc)
-        .map_err(|e| Refused::Launch(format!("respawn record unwritable: {e}; no launch")))?;
-    start_role(host, ctx, role, spec, handoff)
+    if let Err(e) = write_json(stamps, &doc) {
+        release_stamp(&ctx.state, role);
+        return Err(Refused::Local(format!(
+            "respawn record unwritable: {e}; no launch"
+        )));
+    }
+    let step = Held::new(host, None);
+    // A roster that fails after the launch is a fault of this computer, as any other is.
+    start_role(&step, ctx, role, spec, handoff, &rows)
         .map(Some)
-        .map_err(Refused::Launch)
+        .map_err(|why| match step.blind() {
+            Some(_) => Refused::Local(why),
+            None => Refused::Launch(why),
+        })
 }
 
 /// Look at every required role and add the lines to print. Err is a fault of this computer.
@@ -185,9 +194,8 @@ pub(super) fn recover(
     let stamps = state.join("context-watchdog.respawns.json");
     let places = note_places(host, watch, rows, views);
     if apply {
-        if let Err(error) = write_json(&places_path(state), &places) {
-            eprintln!("context-watchdog: role places not stored: {error}");
-        }
+        write_json(&places_path(state), &places)
+            .map_err(|e| format!("role places not stored: {e}"))?;
     }
     for role in &watch.roles {
         let spec = launch_spec(state, role);

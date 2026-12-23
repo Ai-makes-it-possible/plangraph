@@ -131,7 +131,18 @@ pub fn pre_shutdown(
     ctx: &Ctx,
     roles: &[String],
 ) -> Vec<(String, Result<PathBuf, String>)> {
-    let rows = host.roster().unwrap_or_default();
+    // No list of sessions is not "no session": every role is reported as not handed off.
+    let rows = match host.roster() {
+        Ok(rows) => rows,
+        Err(e) => {
+            let why = format!("agents roster unreadable: {e}");
+            host.alert(&format!("pre-shutdown: {why}; no handoff written"));
+            return roles
+                .iter()
+                .map(|role| (role.clone(), Err(why.clone())))
+                .collect();
+        }
+    };
     let mut out = Vec::new();
     for role in roles {
         let record =
@@ -268,15 +279,15 @@ pub fn boot_resume(host: &dyn Host, ctx: &Ctx, role: &str, boot_id: &str) -> Res
     if resumed_this_boot(&ctx.state, role, &record, boot_id) {
         return Resume::Skipped("already resumed once this boot".to_owned());
     }
-    match host.roster() {
+    let fresh = match host.roster() {
         Ok(rows) if other_live(host, &rows, &ctx.state, role, "").is_some() => {
             return Resume::Skipped("a live session of the role exists".to_owned());
         }
-        Ok(_) => {}
+        Ok(rows) => rows,
         Err(e) => {
             return Resume::Failed(alert(host, role, format!("agents roster unreadable: {e}")));
         }
-    }
+    };
     if let Err(reason) = host.handoff_check() {
         return Resume::Failed(alert(host, role, reason));
     }
@@ -303,7 +314,7 @@ pub fn boot_resume(host: &dyn Host, ctx: &Ctx, role: &str, boot_id: &str) -> Res
             format!("boot record unwritable: {e}; no launch"),
         ));
     }
-    match start_role(host, ctx, role, &spec, &handoff) {
+    match start_role(host, ctx, role, &spec, &handoff, &fresh) {
         Ok(id) => Resume::Started(id),
         Err(reason) => Resume::Failed(alert(
             host,
