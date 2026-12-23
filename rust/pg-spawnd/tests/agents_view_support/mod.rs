@@ -196,3 +196,17 @@ pub fn await_mark(mark: &Path, seen: &Path) -> String {
         seen.display()
     )
 }
+
+/// The running processes that have `home` as their home.
+pub fn processes_of(home: &Path) -> Vec<i32> {
+    let marker = format!("HOME={}", home.display()).into_bytes();
+    fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| {
+            let pid: i32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
+            let environment = fs::read(format!("/proc/{pid}/environ")).ok()?;
+            let ours = environment.split(|b| *b == 0).any(|value| value == marker);
+            ours.then_some(pid)
+        })
+        .collect()
+}

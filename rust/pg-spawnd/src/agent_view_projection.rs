@@ -26,23 +26,29 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
             .collect::<Result<Vec<_>, _>>()
             .ok()
     });
-    let word_spans = |text: &str| {
+    // `key` says that the text is an item key: it begins with its project, and a rule may name
+    // the whole key or the project alone. Both readings are matched and what either covers is
+    // masked; the project is a prefix, so its positions are those in the whole key.
+    let word_spans = |text: &str, key: bool| {
+        let project = text.split_once(':').filter(|_| key).map(|parts| parts.0);
         let mut spans = Vec::new();
         for (regex, token) in patterns.as_ref().into_iter().flatten() {
-            for hit in regex.find_iter(text) {
-                if *token
-                    && (text[..hit.start()]
-                        .chars()
-                        .next_back()
-                        .is_some_and(char::is_alphanumeric)
-                        || text[hit.end()..]
+            for part in std::iter::once(text).chain(project) {
+                for hit in regex.find_iter(part) {
+                    if *token
+                        && (part[..hit.start()]
                             .chars()
-                            .next()
-                            .is_some_and(char::is_alphanumeric))
-                {
-                    continue;
+                            .next_back()
+                            .is_some_and(char::is_alphanumeric)
+                            || part[hit.end()..]
+                                .chars()
+                                .next()
+                                .is_some_and(char::is_alphanumeric))
+                    {
+                        continue;
+                    }
+                    spans.push((hit.start(), hit.end()));
                 }
-                spans.push((hit.start(), hit.end()));
             }
         }
         spans.sort_unstable();
@@ -66,11 +72,11 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
     // Both policies read the original text. When a secret and a private word are both
     // present their spans cannot be combined from the redactor's output, so the whole
     // string is withheld rather than letting one replacement break the other's match.
-    let mask = |text: &str| {
+    let mask = |text: &str, key: bool| {
         let redacted = pg_worker_core::redact::redact(text);
-        let own = word_spans(text);
+        let own = word_spans(text, key);
         if own.is_empty() {
-            let spans = word_spans(&redacted);
+            let spans = word_spans(&redacted, key);
             apply(&redacted, spans)
         } else if redacted == text {
             apply(text, own)
@@ -84,7 +90,7 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
             continue;
         }
         if let Some(name) = host["host"].as_str() {
-            host["host"] = json!(mask(name));
+            host["host"] = json!(mask(name, false));
         }
         for row in host["agents"].as_array_mut().into_iter().flatten() {
             for (key, value) in row
@@ -93,14 +99,7 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
                 .flat_map(|row| row.iter_mut())
             {
                 if let Some(text) = value.as_str() {
-                    let masked = match text.split_once(':') {
-                        // An item key begins with its project: a private one is masked there too.
-                        Some((project, rest)) if key == "item" && mask(project) != project => {
-                            mask(&format!("{}:{rest}", mask(project)))
-                        }
-                        _ => mask(text),
-                    };
-                    *value = json!(masked);
+                    *value = json!(mask(text, key == "item"));
                 }
             }
         }

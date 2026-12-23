@@ -105,8 +105,13 @@ fn request(ssh: &str, config: &Value, timeout: Duration) -> io::Result<(Command,
     // The step is the program of the step runner itself, whatever PATH the environment file sets.
     let mut argv = vec!["/proc/self/exe", "agents-view", "--json", "--local"];
     argv.extend(state.into_iter().flat_map(|state| ["--state", state]));
+    let mut env = json!({"PLANGRAPH_AGENTS_TIMEOUT_S":waits});
+    // Set again after the environment file: the tools of the measurement are the entry's.
+    if let Some(path) = path {
+        env["PATH"] = json!(path);
+    }
     let plan = json!({"cwd":src,"env_file":env_file,"host_env_defaults":path.is_some(),
-        "steps":[{"argv":argv,"env":{"PLANGRAPH_AGENTS_TIMEOUT_S":waits}}]});
+        "steps":[{"argv":argv,"env":env}]});
     Ok((command, Some(plan.to_string())))
 }
 /// Ask one host for its local inventory over SSH, in the state directory configured for it.

@@ -9,6 +9,8 @@ use std::{fs, path::Path};
 use support::{command, finished, put};
 
 const NAME: &str = "private-project";
+/// The part of the item key behind the project.
+const SUFFIX: &str = "confidential-item";
 const STORED: &str = ".local/state/plangraph/agents-view.json";
 
 /// Run `agents-view` with `flags` in `home`; returns what it printed.
@@ -23,13 +25,52 @@ fn view(home: &Path, flags: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// The word list names the project by a pattern that does not match the whole item key.
+/// A pattern may name the project alone or the whole item key: what one of them covers is
+/// shown nowhere.
 #[test]
-fn a_private_project_stays_masked_in_every_field_of_local_and_remote_rows() {
+fn what_a_rule_covers_of_a_private_item_is_in_no_form_of_the_inventory() {
+    let project = format!("re:^{NAME}$");
+    let key = format!("re:^{NAME}:{SUFFIX}$");
+    for (rules, shown, gone) in [
+        (vec![&project, &key], "[redacted]", vec![NAME, SUFFIX]),
+        (vec![&project], "[redacted]:confidential-item", vec![NAME]),
+        (vec![&key], "[redacted]", vec![SUFFIX]),
+    ] {
+        let words: String = rules.iter().map(|rule| format!("{rule}\n")).collect();
+        for (form, text) in forms(&words) {
+            for name in &gone {
+                assert!(!text.contains(name), "{words}{form}: {text}");
+            }
+            let data: Value = serde_json::from_str(&text).unwrap();
+            let rows: Vec<_> = data["hosts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|host| host["agents"].as_array().unwrap())
+                .collect();
+            let names: Vec<_> = rows.iter().map(|row| &row["name"]).collect();
+            assert_eq!(
+                names,
+                ["run-local", "run-kept", "run-far", "run-far"],
+                "{words}{form}"
+            );
+            for row in rows {
+                assert_eq!(row["item"], shown, "{words}{form}: {row}");
+                if gone.contains(&NAME) {
+                    assert_ne!(row["project"], NAME, "{words}{form}: {row}");
+                }
+            }
+        }
+    }
+}
+
+/// What the collector prints, stores and publishes for a local row, a kept row and the rows of
+/// a POSIX and a WSL host, all of one item, under the word list `words`.
+fn forms(words: &str) -> [(&'static str, String); 3] {
     let home = tempfile::tempdir().unwrap();
     let path = home.path();
-    let item = format!("{NAME}:ITEM");
-    put(path, "words.txt", format!("re:^{NAME}$\n"));
+    let item = format!("{NAME}:{SUFFIX}");
+    put(path, "words.txt", words);
     put(
         path,
         "state/runs/run-local/record.json",
@@ -66,28 +107,9 @@ fn a_private_project_stays_masked_in_every_field_of_local_and_remote_rows() {
     let printed = view(path, &["--json", "--write"]);
     let stored = fs::read_to_string(path.join(STORED)).unwrap();
     let published = view(path, &["--publish"]);
-    for (form, text) in [
-        ("printed", &printed),
-        ("stored", &stored),
-        ("published", &published),
-    ] {
-        assert!(!text.contains(NAME), "{form}: {text}");
-        let data: Value = serde_json::from_str(text).unwrap();
-        let rows: Vec<_> = data["hosts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|host| host["agents"].as_array().unwrap())
-            .collect();
-        let names: Vec<_> = rows.iter().map(|row| &row["name"]).collect();
-        assert_eq!(
-            names,
-            ["run-local", "run-kept", "run-far", "run-far"],
-            "{form}"
-        );
-        for row in rows {
-            assert_eq!(row["item"], "[redacted]:ITEM", "{form}: {row}");
-            assert_eq!(row["project"], "[redacted]", "{form}: {row}");
-        }
-    }
+    [
+        ("printed", printed),
+        ("stored", stored),
+        ("published", published),
+    ]
 }

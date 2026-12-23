@@ -3,7 +3,13 @@
 mod agents_view_support;
 use agents_view_support::*;
 use serde_json::{json, Value};
-use std::{fs, os::unix::ffi::OsStrExt, process::Command};
+use std::{
+    fs,
+    io::Write,
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
 
 /// Put a pipe without a writer at `path`: opening it blocks like a hung file system.
 fn hang(path: &std::path::Path) {
@@ -261,4 +267,54 @@ fn one_measurement_reads_the_registry_once() {
     for name in ["cores", "memory_gb", "places"] {
         assert!(resources[name]["allowed"].is_number(), "{name}: {data}");
     }
+}
+
+/// A collector that is killed, as by the time limit of a WSL guest, leaves its measurement to
+/// end by itself, and with it the programs that the measurement runs.
+#[test]
+fn a_killed_collector_leaves_no_process_after_the_share() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    computer(path, "box-a", "");
+    // The core count waits at the host profile until the collector is gone, and then has its
+    // line for a reader that is no more.
+    let gate = path.join("checkout/configuration/hosts/box-a.toml");
+    hang(&gate);
+    let drive = drive(path, "drive");
+    let search = mounted(path, &[&drive]);
+    hanging(path, "mountpoint", "");
+    let mut run = command(path, &search);
+    run.args(["agents-view", "--json", "--local"])
+        .env("PLANGRAPH_WORKTREE_MOUNTS", &drive)
+        // A share of two seconds.
+        .env("PLANGRAPH_AGENTS_TIMEOUT_S", "8")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let started = Instant::now();
+    let mut collector = run.spawn().unwrap();
+    let pids = path.join("pids");
+    while fs::read_to_string(&pids).map_or(0, |text| text.lines().count()) < 2 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "no program hangs"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    collector.kill().unwrap();
+    collector.wait().unwrap();
+    // Whoever still waits for the profile gets it now.
+    let mut profile = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&gate)
+        .expect("the measurement waits for the profile");
+    profile.write_all(b"host = \"box-a\"\n").unwrap();
+    drop(profile);
+    std::thread::sleep(Duration::from_millis(2500).saturating_sub(started.elapsed()));
+    let left = processes_of(path);
+    for pid in &left {
+        // SAFETY: a signal to a process of this test's own computer.
+        unsafe { libc::kill(*pid, libc::SIGKILL) };
+    }
+    assert!(left.is_empty(), "{left:?}");
 }

@@ -313,7 +313,7 @@ pub(super) fn noisy(
         Scope::User => "--user",
         Scope::System => "--system",
     };
-    let mut messages = Vec::new();
+    let mut counts = BTreeMap::<String, i64>::new();
     probe.lines(
         "journalctl",
         &[
@@ -330,20 +330,15 @@ pub(super) fn noisy(
         ],
         &mut |row| {
             let row: Value = serde_json::from_str(row).map_err(std::io::Error::other)?;
-            messages.extend(row["MESSAGE"].as_str().map(str::to_owned));
+            if let Some(message) = row["MESSAGE"].as_str() {
+                let normalized = normalize(message);
+                if !normalized.is_empty() {
+                    *counts.entry(normalized).or_default() += 1;
+                }
+            }
             Ok(())
         },
     )?;
-    // Redacted as one text: a line of a key stays secret under a header in an earlier message.
-    let text = pg_worker_core::redact::redact(&messages.join("\n\u{1e}\n"));
-    let mut counts = BTreeMap::<String, i64>::new();
-    for normalized in text
-        .split('\u{1e}')
-        .map(normalize)
-        .filter(|n| !n.is_empty())
-    {
-        *counts.entry(normalized).or_default() += 1;
-    }
     Ok(counts
         .into_iter()
         .filter(|(_, count)| *count >= limit)
@@ -371,7 +366,8 @@ fn normalize(line: &str) -> String {
         regex::Regex::new(r"(?i)\b[0-9a-f]{8,}(?:-[0-9a-f]{4,})*\b|\d+")
             .expect("fixed normalization pattern")
     });
-    IDS.replace_all(line, "")
+    let text = pg_worker_core::redact::redact(line);
+    IDS.replace_all(&text, "")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

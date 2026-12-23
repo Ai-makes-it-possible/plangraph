@@ -10,7 +10,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use support::{command, finished, put};
+use support::{command, drive, finished, processes_of, put};
 
 /// Run the collector in `home`, whose `ssh` is `script`, against the one host `entry`.
 /// Returns the printed inventory and what the collector wrote to its journal.
@@ -91,7 +91,8 @@ fn a_host_behind_windows_is_asked_through_the_step_runner_of_its_wsl_distributio
         json!({"cwd":"/srv/tree of it/src","env_file":"/srv/worker/plangraph.env",
             "host_env_defaults":true,"steps":[{
                 "argv":["/proc/self/exe","agents-view","--json","--local","--state","/srv/worker state"],
-                "env":{"PLANGRAPH_AGENTS_TIMEOUT_S":"7"}}]})
+                "env":{"PLANGRAPH_AGENTS_TIMEOUT_S":"7",
+                    "PATH":"/srv/worker/.local/bin:/usr/bin:/bin"}}]})
     );
 }
 
@@ -152,29 +153,30 @@ fn the_step_runs_the_program_of_the_step_runner_whatever_the_environment_file_se
         "pg-spawnd",
         &format!("#!/bin/sh\n[ $# -gt 0 ] || exit 0\nprintf '%s' '{answer}'\n"),
     );
+    // The measurement asks `mountpoint` about the drive: each PATH has one that leaves a mark.
+    for (bin, mark) in [(far.join("bin"), "entry-tool"), (old.clone(), "file-tool")] {
+        let body = format!(
+            "#!/bin/sh\n[ $# -gt 0 ] || exit 0\n: > '{}'\n",
+            far.join(mark).display()
+        );
+        write_ready_script(&bin, "mountpoint", &body);
+    }
+    let drive = drive(&far, "drive");
     put(
         &far,
         "plangraph.env",
-        format!("PATH={}:/usr/bin:/bin\n", old.display()),
+        format!(
+            "PATH={}:/usr/bin:/bin\nPLANGRAPH_WORKTREE_MOUNTS={}\n",
+            old.display(),
+            drive.display()
+        ),
     );
     entry["env_file"] = json!(far.join("plangraph.env"));
     let (view, journal) = collect(&home.path().join("near"), &script, &entry, &[]);
     let agents = &view["hosts"][1]["agents"];
     assert_eq!(agents[0]["name"], "run-far", "{view} {journal}");
-}
-
-/// The processes that have `far` as their home.
-fn of_the_guest(far: &Path) -> Vec<i32> {
-    let home = format!("HOME={}", far.display()).into_bytes();
-    fs::read_dir("/proc")
-        .unwrap()
-        .filter_map(|entry| {
-            let pid: i32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
-            let environment = fs::read(format!("/proc/{pid}/environ")).ok()?;
-            let ours = environment.split(|b| *b == 0).any(|value| value == home);
-            ours.then_some(pid)
-        })
-        .collect()
+    assert!(far.join("entry-tool").exists(), "{view} {journal}");
+    assert!(!far.join("file-tool").exists(), "{view}");
 }
 
 /// A guest that hangs before `agents-view`, on its environment file, or in it, on a record.
@@ -196,10 +198,10 @@ fn a_hanging_guest_leaves_no_process_after_the_time_limit() {
         let (view, _) = collect_within(&near, "2", &script, &entry, &[]);
         assert_eq!(view["hosts"][1]["reason"], "timeout", "{hang} {view}");
         let until = Instant::now() + Duration::from_secs(5);
-        let mut left = of_the_guest(&far);
+        let mut left = processes_of(&far);
         while !left.is_empty() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
-            left = of_the_guest(&far);
+            left = processes_of(&far);
         }
         for pid in &left {
             // SAFETY: a signal to a process of this test's own guest.

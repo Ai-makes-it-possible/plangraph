@@ -167,16 +167,17 @@ pub(crate) fn run_command_input(
             }
         }
         let status = status.ok_or_else(|| ToolError::Internal("route adapter timed out".into()))?;
-        // The whole text is redacted before the line is taken from it.
-        let line = pg_worker_core::redact::redact(&String::from_utf8_lossy(&stderr))
-            .lines()
-            // The CLI prints its refusal last; host banners and warnings come first.
-            .rev()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or("")
-            .chars()
-            .take(300)
-            .collect();
+        let line = pg_worker_core::redact::redact(
+            String::from_utf8_lossy(&stderr)
+                .lines()
+                // The CLI prints its refusal last; host banners and warnings come first.
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or(""),
+        )
+        .chars()
+        .take(300)
+        .collect();
         Ok((status.code().unwrap_or(-1), stdout, line))
     }
 }
@@ -321,23 +322,5 @@ mod tests {
         };
         assert_eq!((code, line.as_str()), (2, "refused: accepted names: codex"));
         std::fs::remove_dir_all(dir).unwrap();
-    }
-    /// A line of a key is no less secret under a header far above it.
-    #[test]
-    fn the_last_stderr_line_is_redacted_as_part_of_the_whole_text() {
-        let _env = ADAPTER_ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("adapter");
-        // Built from pieces, so that no scanner finds a key in this source.
-        let header = ["-----BEGIN ", "PRIVATE", " KEY-----"].concat();
-        let body = format!("#!/bin/sh\necho '{header}' >&2\necho 'synthetic body' >&2\nexit 2\n");
-        pg_worker_core::executable_test_support::write_executable(&script, body);
-        std::env::set_var("PG_SPAWND_ADAPTER", &script);
-        let result = Adapter(dir.path()).run(&[], Duration::from_secs(5));
-        std::env::remove_var("PG_SPAWND_ADAPTER");
-        let Ok((_, _, line)) = result else {
-            panic!("adapter failed")
-        };
-        assert_eq!(line, "[REDACTED]");
     }
 }

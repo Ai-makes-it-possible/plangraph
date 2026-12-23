@@ -86,12 +86,13 @@ fn measure(
             });
         }
     });
+    let mut written = Ok(());
     while let Ok(line) = lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        writeln!(out, "{line}")
-            .and_then(|()| out.flush())
-            .map_err(|error| error.to_string())?;
+        // A collector that is gone reads nothing more. The measurement still goes on to its
+        // own end, since only it ends the programs that its sections run.
+        written = written.and_then(|()| writeln!(out, "{line}").and_then(|()| out.flush()));
     }
-    Ok(())
+    written.map_err(|error| error.to_string())
 }
 
 /// Let the child lead a new session: what it starts stays in it, in whatever process group.
