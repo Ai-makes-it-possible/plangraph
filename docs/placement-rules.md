@@ -1,7 +1,7 @@
 # Placement rule loader (R8B A)
 
-The same crate also holds `ci_base_policy`, the policy program that CI takes from the
-base commit; see [the prebuilt policy binary](ci-base-policy.md).
+The same crate also holds `ci_base_policy`, which fetches the base commit's prebuilt policy
+binary for CI and checks its origin and SHA-256; see [the prebuilt policy binary](ci-base-policy.md).
 
 ## Python spawn overflow (HOST-RUN-CAPS slice 2)
 
