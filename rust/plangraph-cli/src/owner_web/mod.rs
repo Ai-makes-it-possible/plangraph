@@ -155,7 +155,13 @@ fn print_answers(keeper: &Keeper, flags: &Flags) -> Result<(), Failure> {
                 return all_read(std::slice::from_ref(row));
             }
             let said = match store::replaced_by(keeper, take)? {
-                Some(newer) => format!("message {take} was replaced by {newer}; take that one"),
+                Some(newer) => match unreadable.iter().find(|row| row["seq"] == newer) {
+                    Some(row) => format!(
+                        "message {take} was replaced by {}",
+                        store::unreadable_line(row)
+                    ),
+                    None => format!("message {take} was replaced by {newer}; take that one"),
+                },
                 None => format!("message {take} is not an answer in effect"),
             };
             return Err(Failure::Refused(said));

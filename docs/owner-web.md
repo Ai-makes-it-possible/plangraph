@@ -38,7 +38,7 @@ An order without a saved one has `seq` 0, `login` and `at` null and the configur
 | --- | --- | --- |
 | 400, 408, 413, 422 | `{saved: false, reason}` | The request or the item does not take this write. |
 | 401, 403, 404, 405 | `{saved: false, reason}` | Not allowed. |
-| 409 | `{saved: false, reason, value, login, at, seq, to, delivery}` | Another value is in effect; the fields show it. With none in effect `value` is null and `seq` 0. For an answer it also says `item_changed`, unless the keeper cannot say within 1 second. A row the service cannot read gives `value: null`, its `seq` and `unreadable: true`. |
+| 409 | `{saved: false, reason, value, login, at, seq, to, delivery}` | Another value is in effect; the fields show it. With none in effect `value` is null and `seq` 0. For an answer it also says `item_changed`, unless the keeper cannot say in time (at most 1 second). A row the service cannot read gives `value: null`, its `seq` and `unreadable: true`. |
 | 409 | `{saved: false, reason: "request_id was used for something else"}` | |
 | 409 | `{saved: false, changed: true, reason, question: {title, description, choices}}` | The question differs from `shown`; show this one and ask again. Nothing was written. |
 | 502 | `{saved: false, reason}` | The keeper refused. |
@@ -80,7 +80,7 @@ Each chosen option is printed with its stored words (`chosen <id>: <label>`, in 
 the addressee. `delivery` is `confirmed` once the addressee has acknowledged the message, by `owner answers --take` or by
 `fleet-msg ack`; it means nothing else. When `item_changed` is true,
 read the item again before acting. `--take` of an answer that a newer one replaced is refused and names the
-answer to take. The decision row and the close of the item stay a step of the receiver
+answer to take, or names the newer row as one that cannot be read. The decision row and the close of the item stay a step of the receiver
 (D-1013).
 
 ## A row that cannot be read

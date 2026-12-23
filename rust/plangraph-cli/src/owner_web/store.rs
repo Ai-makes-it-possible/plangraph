@@ -21,6 +21,8 @@ const BODY_MAX: usize = 4096;
 const PAGE: usize = 1000;
 /// The time a 409 spends at most on asking whether the item changed.
 const ASK_CHANGE: Duration = Duration::from_secs(1);
+/// Of the time for the work, what the last look-up of a request and its reply keep for themselves.
+const REPLY_RESERVE: Duration = Duration::from_secs(1);
 
 pub(super) enum Action {
     State,
@@ -642,8 +644,10 @@ impl Session<'_> {
             .and_then(|row| Some((&row.key, row.body.asked()?)));
         // The 409 is known by now, so this may not delay it: left out when the keeper cannot say.
         if let Some((key, then)) = asked {
-            let limit = self.deadline.min(Instant::now() + ASK_CHANGE);
-            if let Ok(items) = self.items(limit) {
+            let last = self.deadline.checked_sub(REPLY_RESERVE);
+            let limit = last.map(|last| last.min(Instant::now() + ASK_CHANGE));
+            // With no time left before the reserve, `items` asks nothing.
+            if let Some(Ok(items)) = limit.map(|limit| self.items(limit)) {
                 body["item_changed"] = json!(items.get(key) != Some(&then));
             }
         }

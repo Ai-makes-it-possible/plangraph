@@ -72,11 +72,12 @@ fn a_row_no_program_knows_is_named_and_hides_the_older_answer() {
     assert_eq!(named(&web, &["answers", "--take", "2"], "#2 demo:ASK"), "");
     let output = owner(&web, &["answers", "--take", "1"]);
     let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.stdout.is_empty(), "{output:?}");
     assert!(
-        said.contains("message 1 was replaced by 2; take that one"),
-        "{said}"
+        !output.status.success() && output.stdout.is_empty(),
+        "{output:?}"
     );
+    assert!(said.contains(&format!("#2 demo:ASK: {SAID}")), "{said}");
+    assert!(!said.contains("take that one"), "{said}");
 }
 
 #[test]
@@ -188,6 +189,25 @@ fn a_slow_keeper_does_not_delay_the_409() {
         "{body}"
     );
     assert!(body.get("item_changed").is_none(), "{body}");
+}
+
+#[test]
+fn the_question_whether_it_changed_leaves_time_for_the_409() {
+    let web = answered();
+    {
+        let mut keeper = web.keeper();
+        // Of the 15 seconds 14 are for the keeper; this read leaves less than the reserve.
+        keeper.show_delay = Some(Duration::from_millis(13_200));
+        keeper.snapshot_delay = Some(Duration::from_secs(6));
+    }
+    let (status, body) = web.answer(2, "demo:ASK", &["b"], "", 0);
+    assert_eq!(
+        (status, &body["value"]["options"]),
+        (409, &json!(["a"])),
+        "{body}"
+    );
+    assert!(body.get("item_changed").is_none(), "{body}");
+    assert_eq!(web.keeper().snapshots, 0);
 }
 
 #[test]

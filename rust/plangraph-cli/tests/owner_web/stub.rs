@@ -40,8 +40,10 @@ pub struct Keeper {
     pub aliases: BTreeMap<String, String>,
     pub posts: usize,
     pub fault: Option<Fault>,
-    /// `snapshot` is answered only after this long.
+    /// `snapshot` and `show` are answered only after this long.
     pub snapshot_delay: Option<Duration>,
+    pub show_delay: Option<Duration>,
+    pub snapshots: usize,
     /// `messages` ignores the message id it is asked for.
     pub blind: bool,
     /// The parked rows arrive right after the next lookup of a message id.
@@ -190,6 +192,7 @@ impl Keeper {
             }
             "/v1/ack_message" => found(json!({})),
             "/v1/snapshot" => {
+                self.snapshots += 1;
                 found(json!({"items": self.items.values().collect::<Vec<_>>(), "aliases": {}}))
             }
             _ => Some((404, json!({"error": "not_found", "msg": "unknown path"}))),
@@ -244,7 +247,11 @@ pub fn answer_keeper(stream: TcpStream, keeper: &Mutex<Keeper>) {
         let mut keeper = keeper.lock().unwrap();
         let reply = keeper.reply(path, &query, body);
         let held = std::mem::take(&mut keeper.append_held);
-        let delay = keeper.snapshot_delay.filter(|_| path == "/v1/snapshot");
+        let delay = match path {
+            "/v1/snapshot" => keeper.snapshot_delay,
+            "/v1/show" => keeper.show_delay,
+            _ => None,
+        };
         (reply, std::mem::take(&mut keeper.hold), held, delay)
     };
     if let Some(delay) = delay {
