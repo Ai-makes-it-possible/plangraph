@@ -246,6 +246,7 @@ fn candidate_request_rejects_relative_home() {
         head: "fixture-head".into(),
         rust_tree: "fixture-tree".into(),
         manifest_sha256: "fixture-manifest".into(),
+        deploy_tree: "fixture-deploy".into(),
         digest: "fixture-release".into(),
     };
     let result = Request::new(

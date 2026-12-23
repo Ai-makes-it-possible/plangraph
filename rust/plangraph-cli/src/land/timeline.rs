@@ -26,6 +26,11 @@ impl Stage {
     }
 }
 
+/// Where this user's stage rows live.
+pub fn ledger(home: &Path) -> std::path::PathBuf {
+    home.join(".local/state/plangraph/land-timeline.jsonl")
+}
+
 pub fn append(path: &Path, stage: &Stage) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -179,7 +184,7 @@ pub fn render(r: &Report) -> Vec<String> {
 const USAGE: &str = "usage:\n  plangraph land-timeline record --subject S --head H --stage NAME --host HOST --start EPOCH --end EPOCH --result R\n  plangraph land-timeline report [--last N]\n  plangraph land-timeline report --experiment-end YYYY-MM-DD --facts FILE";
 
 pub fn run(home: &Path, args: &[String]) -> i32 {
-    let ledger = home.join(".local/state/plangraph/land-timeline.jsonl");
+    let ledger = ledger(home);
     let Some((cmd, rest)) = args.split_first() else {
         eprintln!("{USAGE}");
         return 2;

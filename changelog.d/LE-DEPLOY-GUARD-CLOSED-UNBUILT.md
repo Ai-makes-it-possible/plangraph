@@ -1,2 +1,3 @@
 - Show deployment debt age in deploy-status and preserve the landing deadline across failed host samples.
 `plangraph land-train queue-admit` previews, and with `--apply` queues, a reviewed pull request only while the deployment guard passes for the tip of main. The resume digests and the daily landing report now count deployment debt per host and name a host without a current observation.
+The attended session queues only with `land-train queue-admit`; its preview writes nothing and an applied admission appends a landing timeline row. A deployment exception now names a `host`, and `deploy-status` observations pin the `deploy/` tree, so a unit-only change makes them outdated.

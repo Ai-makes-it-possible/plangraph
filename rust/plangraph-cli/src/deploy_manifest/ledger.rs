@@ -1,6 +1,6 @@
 //! The host deployment snapshot shared by status and fleet consumers.
 use super::live::{Entry, Live};
-use super::stamp::ReleaseStamp;
+use super::stamp::{sha256_bytes, ReleaseStamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{fs, io, path::Path};
@@ -22,7 +22,10 @@ impl From<&ReleaseStamp> for Pins {
     fn from(release: &ReleaseStamp) -> Self {
         Self {
             manifest_sha256: release.manifest_sha256.clone(),
-            release_stamp: release.digest.clone(),
+            // A unit-only change keeps the artifact digest, so the observation also pins `deploy/`.
+            release_stamp: sha256_bytes(
+                format!("{}\n{}", release.digest, release.deploy_tree).as_bytes(),
+            ),
         }
     }
 }
@@ -86,7 +89,14 @@ impl Ledger {
                 .all(|row| !row.entry.key.is_empty() && keys.insert(&row.entry.key))
     }
 
-    pub(crate) fn write(mut self, path: &Path) -> io::Result<Self> {
+    pub(crate) fn write(self, path: &Path) -> io::Result<Self> {
+        let ledger = self.carried(path)?;
+        crate::atomic::write(path, &serde_json::to_vec(&ledger)?)?;
+        Ok(ledger)
+    }
+
+    /// This sample with the pending ages of the one at `path`, which stays as it is.
+    pub(crate) fn carried(mut self, path: &Path) -> io::Result<Self> {
         if let Ok(previous) = Self::read(path) {
             if previous.host == self.host {
                 if previous.written_at > self.written_at {
@@ -95,7 +105,6 @@ impl Ledger {
                 self.keep_pending_since(&previous);
             }
         }
-        crate::atomic::write(path, &serde_json::to_vec(&self)?)?;
         Ok(self)
     }
 

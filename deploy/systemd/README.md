@@ -45,7 +45,8 @@ Both forms of `plangraph resume-digest` and the daily landing report count the
 same debt from the fleet ledger cache, per host: `deploy-not-live 3 (build 2, wsl
 1)`. A host without a current observation makes the total unknown and is named
 with its cause, for example `deploy-not-live unknown (build 2, wsl observation
-stale)`. The daily report carries the total as `deploy_not_live` and the hosts as
+stale)`. The causes are a missing, stale or outdated observation, `ledger unreadable`
+and `sample failed:` with the first line of the reason. The daily report carries the total as `deploy_not_live` and the hosts as
 `deploy_not_live_hosts`.
 
 ## 1. Files

@@ -46,7 +46,8 @@ impl Inputs {
     }
 }
 
-/// Ask the fleet now for queue admission; `record` keeps the returned ledgers for cache readers.
+/// Ask the fleet now for queue admission. With `record` each host writes its sample and the
+/// returned ledgers are kept for cache readers; without it nothing is written.
 pub(super) fn admit(
     home: &Path,
     repo: &Path,
@@ -56,12 +57,17 @@ pub(super) fn admit(
 ) -> Result<Vec<String>, String> {
     let inputs = Inputs::load(home, repo, revision, flags)?;
     let now = || chrono::Utc::now().timestamp();
+    let remote: &dyn Remote = if record {
+        &fleet::Processes
+    } else {
+        &fleet::Preview
+    };
     let (result, outcomes) = ask(
         &inputs.registry,
         &inputs.pins,
         &inputs.exceptions,
         &now,
-        &fleet::Processes,
+        remote,
     )?;
     if record {
         cache(&inputs.directory, &outcomes);

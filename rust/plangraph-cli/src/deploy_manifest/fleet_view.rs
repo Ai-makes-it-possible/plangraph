@@ -1,9 +1,9 @@
 //! Classify one revision-pinned ledger per expected host.
 use super::ledger::{Ledger, Pins};
 use pg_worker_core::hosts::{HostEntry, HostRegistry};
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
+use pg_worker_core::redact;
+use std::collections::{BTreeMap, BTreeSet};
+use std::{fs, io, path::Path};
 
 pub const LEDGER_MAX_AGE_SECONDS: i64 = 3600;
 
@@ -47,25 +47,23 @@ pub struct FleetView<'a> {
 
 impl HostView<'_> {
     /// Entries this host has pending, or why it cannot be counted.
-    pub(crate) fn not_live(&self) -> Result<usize, &'static str> {
+    pub(crate) fn not_live(&self) -> Result<usize, String> {
+        if let Some(reason) = self.ledger.and_then(|ledger| ledger.reason.as_deref()) {
+            let cause = reason.lines().next().unwrap_or("no cause given");
+            return Err(format!("sample failed: {}", redact::redact(cause)));
+        }
         match (self.class, self.ledger) {
             (Classification::Counted, Some(ledger)) => Ok(ledger
                 .rows
                 .iter()
                 .filter(|row| row.entry.state.pending())
                 .count()),
-            (Classification::Stale, _) => Err("observation stale"),
-            (Classification::Outdated, _) => Err("observation outdated"),
-            (Classification::Counted | Classification::Missing, _) => Err("observation missing"),
+            (Classification::Stale, _) => Err("observation stale".into()),
+            (Classification::Outdated, _) => Err("observation outdated".into()),
+            (Classification::Counted | Classification::Missing, _) => {
+                Err("observation missing".into())
+            }
         }
-    }
-}
-
-impl FleetView<'_> {
-    pub fn not_live(&self) -> Option<usize> {
-        self.hosts.iter().try_fold(0, |total, host| {
-            host.not_live().ok().map(|count| total + count)
-        })
     }
 }
 
@@ -131,6 +129,7 @@ pub fn fleet_view<'a>(
     Ok(FleetView { hosts })
 }
 
+/// Each expected host's debt; a host whose ledger cannot be read is named, the others counted.
 pub(crate) fn directory_debt(
     directory: &Path,
     registry: &HostRegistry,
@@ -138,7 +137,12 @@ pub(crate) fn directory_debt(
     pins: &Pins,
     now: i64,
 ) -> Option<super::report::Debt> {
-    let records = directory_records(directory, registry, repo_id)?;
+    let (records, unreadable) = match read_directory(directory, registry, repo_id) {
+        Ok(read) => read,
+        // Nothing has been sampled yet.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Default::default(),
+        Err(_) => return None,
+    };
     let candidates: Vec<_> = records
         .iter()
         .map(|(name, ledger)| Candidate { name, ledger })
@@ -147,36 +151,57 @@ pub(crate) fn directory_debt(
     Some(
         view.hosts
             .iter()
-            .map(|host| (host.host.clone(), host.not_live()))
+            .map(|host| {
+                let debt = if unreadable.contains(&host.host) {
+                    Err("ledger unreadable".into())
+                } else {
+                    host.not_live()
+                };
+                (host.host.clone(), debt)
+            })
             .collect(),
     )
 }
 
-/// Read ledger candidates for the deterministic fleet view.
+/// Read ledger candidates for the deterministic fleet view; `None` when an expected host's
+/// ledger cannot be read.
 pub(crate) fn directory_records(
     directory: &Path,
     registry: &HostRegistry,
     repo_id: &str,
 ) -> Option<Vec<(String, Ledger)>> {
+    read_directory(directory, registry, repo_id)
+        .ok()
+        .filter(|(_, unreadable)| unreadable.is_empty())
+        .map(|(records, _)| records)
+}
+
+/// The readable ledgers, and the expected hosts whose own ledger file cannot be read.
+type Directory = (Vec<(String, Ledger)>, BTreeSet<String>);
+
+fn read_directory(
+    directory: &Path,
+    registry: &HostRegistry,
+    repo_id: &str,
+) -> io::Result<Directory> {
     let mut records = Vec::new();
-    for entry in fs::read_dir(directory).ok()? {
-        let path = entry.ok()?.path();
-        if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
-            let name = path.file_name()?.to_str()?.to_owned();
-            match Ledger::read(&path) {
-                Ok(ledger) => records.push((name, ledger)),
-                Err(_)
-                    if path
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .and_then(|id| registry.resolve(id))
-                        .is_some_and(|host| deploy_host(host, repo_id)) =>
-                {
-                    return None
-                }
-                Err(_) => {}
-            }
+    let mut unreadable = BTreeSet::new();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let name = path.file_name().and_then(|name| name.to_str());
+        match (name, Ledger::read(&path)) {
+            (Some(name), Ok(ledger)) => records.push((name.to_owned(), ledger)),
+            _ => unreadable.extend(
+                path.file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .and_then(|id| registry.resolve(id))
+                    .filter(|host| deploy_host(host, repo_id))
+                    .map(|host| host.id.clone()),
+            ),
         }
     }
-    Some(records)
+    Ok((records, unreadable))
 }

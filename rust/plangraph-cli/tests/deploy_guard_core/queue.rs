@@ -28,25 +28,35 @@ struct Fleet {
 impl Fleet {
     /// One host that runs the release of `repo`, and a pull request on its head of main.
     fn new(exception_until: Option<&str>) -> Self {
+        Self::with(exception_until.map(|until| ("fixture", until)), false)
+    }
+
+    /// `exception` names its host and last day; `unit` adds a manifest unit that stays inactive.
+    fn with(exception: Option<(&str, &str)>, unit: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         let repo = home.join("repo");
         fs::create_dir_all(repo.join("deploy")).unwrap();
         fs::create_dir_all(repo.join("rust/fixture-tool")).unwrap();
-        fs::write(
-            repo.join("deploy/manifest.toml"),
-            "[[binary]]\npackage = 'fixture-tool'\nbin = 'fixture-tool'\nhosts = ['worker']\nfirst_run = 'fixture-tool --version'\n",
-        )
-        .unwrap();
+        let mut manifest = "[[binary]]\npackage = 'fixture-tool'\nbin = 'fixture-tool'\nhosts = ['worker']\nfirst_run = 'fixture-tool --version'\n".to_owned();
+        if unit {
+            manifest += "[[unit]]\nname = 'probe'\nfiles = ['probe.service']\nhosts = ['worker']\nfirst_run = 'probe'\n";
+            let service = "[Service]\nExecStart=/bin/true\n";
+            fs::create_dir_all(repo.join("deploy/systemd")).unwrap();
+            fs::write(repo.join("deploy/systemd/probe.service"), service).unwrap();
+            fs::create_dir_all(home.join("installed")).unwrap();
+            fs::write(home.join("installed/probe.service"), service).unwrap();
+        }
+        fs::write(repo.join("deploy/manifest.toml"), manifest).unwrap();
         fs::write(
             repo.join("rust/fixture-tool/Cargo.toml"),
             "[package]\nname = 'fixture-tool'\n[package.metadata.plangraph]\nhost-binaries = ['fixture-tool']\n",
         )
         .unwrap();
-        if let Some(until) = exception_until {
+        if let Some((host, until)) = exception {
             fs::write(
                 repo.join("deploy/exceptions.toml"),
-                format!("[[exception]]\nentry = '{ENTRY}'\nuntil = '{until}'\ndecision = 'D-1'\nreason = 'fixture'\n"),
+                format!("[[exception]]\nhost = '{host}'\nentry = '{ENTRY}'\nuntil = '{until}'\ndecision = 'D-1'\nreason = 'fixture'\n"),
             )
             .unwrap();
         }
@@ -97,15 +107,26 @@ impl Fleet {
             fleet.tool().with_file_name("plangraph"),
         )
         .unwrap();
+        if unit {
+            write_executable(
+                fleet.tool().with_file_name("systemctl"),
+                "#!/bin/sh\nprintf '%s\\n' LoadState=loaded NeedDaemonReload=no \"FragmentPath=$HOME/installed/probe.service\" ActiveState=inactive\n",
+            );
+        }
         fs::create_dir_all(home.join("forge")).unwrap();
         fleet.pull("pull.json", HEAD, &fleet.base);
-        fleet.answer(
+        fleet.entry(7, HEAD);
+        fleet
+    }
+
+    /// What the forge answers to an enqueue.
+    fn entry(&self, number: u64, head: &str) {
+        self.answer(
             "entry.json",
             json!({"data": {"enqueuePullRequest": {"mergeQueueEntry": {
                 "id": "MQE_1", "position": 2,
-                "pullRequest": {"number": 7, "headRefOid": HEAD}}}}}),
+                "pullRequest": {"number": number, "headRefOid": head}}}}}),
         );
-        fleet
     }
 
     fn repo(&self) -> PathBuf {
@@ -190,6 +211,11 @@ impl Fleet {
     }
 
     fn admit(&self, extra: &[&str]) -> (Option<i32>, String) {
+        self.admit_pr(7, extra)
+    }
+
+    fn admit_pr(&self, number: u64, extra: &[&str]) -> (Option<i32>, String) {
+        let number = number.to_string();
         let repo = self.repo();
         let ledgers = self.root.path().join("center-ledgers");
         let mut args = vec![
@@ -198,7 +224,7 @@ impl Fleet {
             "--repo",
             repo.to_str().unwrap(),
             "--pr",
-            "7",
+            &number,
             "--head",
             HEAD,
             "--base",
@@ -219,22 +245,40 @@ impl Fleet {
         fs::read_to_string(self.root.path().join("forge/enqueued")).unwrap_or_default()
     }
 
-    /// The installed program disappears after `age` seconds of being recorded as not live.
-    fn overdue(&self) {
+    fn state(&self, relative: &str) -> PathBuf {
+        self.root
+            .path()
+            .join(".local/state/plangraph")
+            .join(relative)
+    }
+
+    /// Sample this host and record the entry `key` as not live for more than a day.
+    fn age(&self, key: &str) {
         let status = self.run(&["deploy-status", "--json"]);
         assert!(status.status.success(), "{status:?}");
         let mut ledger: Value = serde_json::from_slice(&status.stdout).unwrap();
-        fs::remove_file(self.tool()).unwrap();
-        ledger["rows"][0]["state"] = json!("stale");
-        ledger["rows"][0]["not_live_since"] =
-            json!(ledger["written_at"].as_i64().unwrap() - 86_401);
+        let since = ledger["written_at"].as_i64().unwrap() - 86_401;
+        let row = ledger["rows"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["key"] == key)
+            .unwrap();
+        if row["state"] == "live" {
+            row["state"] = json!("stale");
+        }
+        row["not_live_since"] = json!(since);
         fs::write(
-            self.root
-                .path()
-                .join(".local/state/plangraph/deploy-ledgers/fixture.json"),
+            self.state("deploy-ledgers/fixture.json"),
             ledger.to_string(),
         )
         .unwrap();
+    }
+
+    /// The installed program disappears after a day of being recorded as not live.
+    fn overdue(&self) {
+        self.age(ENTRY);
+        fs::remove_file(self.tool()).unwrap();
     }
 }
 
@@ -246,6 +290,11 @@ fn queue_admission_binds_head_and_overdue_deployment() {
     assert!(said.contains("QUEUE-PREVIEW PR #7"), "{said}");
     assert_eq!(fleet.enqueued(), "");
     assert!(!fleet.root.path().join("center-ledgers").exists());
+    assert!(
+        !fleet.state("deploy-ledgers").exists(),
+        "a preview wrote a ledger"
+    );
+    assert!(!fleet.state("land-timeline.jsonl").exists());
 
     let (code, said) = fleet.admit(&["--apply"]);
     assert_eq!(code, Some(0), "{said}");
@@ -253,7 +302,74 @@ fn queue_admission_binds_head_and_overdue_deployment() {
         said.contains("QUEUED PR #7") && said.contains("position 2"),
         "{said}"
     );
-    assert!(fleet.enqueued().contains(&format!("head={HEAD}")));
+    // The mutation itself carries the reviewed head, not only its variables.
+    let sent = fleet.enqueued();
+    assert!(sent.contains("expectedHeadOid:$head"), "{sent}");
+    assert!(sent.contains(&format!("head={HEAD}")), "{sent}");
+    let timeline = fs::read_to_string(fleet.state("land-timeline.jsonl")).unwrap();
+    let stage: Value = serde_json::from_str(timeline.trim()).unwrap();
+    assert_eq!(
+        [
+            &stage["subject"],
+            &stage["head"],
+            &stage["stage"],
+            &stage["result"]
+        ],
+        ["pr-7", HEAD, "queue_admit", "queued"]
+    );
+}
+
+#[test]
+fn an_independent_and_a_train_pull_request_pass_the_same_admission() {
+    let fleet = Fleet::new(None);
+    // The second number stands for an aggregate train: admission binds both alike.
+    for number in [7, 8] {
+        fleet.entry(number, HEAD);
+        let (code, said) = fleet.admit_pr(number, &["--apply"]);
+        assert_eq!(code, Some(0), "{said}");
+        assert!(said.contains(&format!("QUEUED PR #{number} ")), "{said}");
+    }
+}
+
+#[test]
+fn a_queue_readback_without_the_entry_of_this_head_is_refused() {
+    let fleet = Fleet::new(None);
+    let refused = || {
+        let (code, said) = fleet.admit(&["--apply"]);
+        assert_eq!(code, Some(3), "{said}");
+        assert!(
+            said.contains("returned no queue entry for this head"),
+            "{said}"
+        );
+    };
+    fleet.answer(
+        "entry.json",
+        json!({"data": {"enqueuePullRequest": {"mergeQueueEntry": null}}}),
+    );
+    refused();
+    fleet.entry(8, HEAD);
+    refused();
+    fleet.entry(7, &"2".repeat(40));
+    refused();
+    assert!(!fleet.state("land-timeline.jsonl").exists());
+}
+
+#[test]
+fn a_queued_pull_request_is_reported_only_for_main() {
+    let fleet = Fleet::new(None);
+    for (branch, code) in [("main", 0), ("release", 3)] {
+        fleet.answer(
+            "pull.json",
+            json!({"data": {"repository": {"pullRequest": {
+                "id": "PR_1", "state": "OPEN", "isDraft": false, "headRefOid": HEAD,
+                "baseRefName": branch, "baseRef": {"target": {"oid": "3".repeat(40)}},
+                "mergeQueueEntry": {"id": "MQE_1", "position": 1}}}}}),
+        );
+        let (exit, said) = fleet.admit(&["--apply"]);
+        assert_eq!(exit, Some(code), "{branch}: {said}");
+        assert_eq!(said.contains("ALREADY-QUEUED"), code == 0, "{said}");
+    }
+    assert_eq!(fleet.enqueued(), "");
 }
 
 #[test]
@@ -274,23 +390,30 @@ fn a_moved_head_or_base_is_refused_before_any_write() {
     let (code, said) = fleet.admit(&["--apply"]);
     assert_eq!(code, Some(3), "{said}");
     assert!(said.contains("not at the reviewed head"), "{said}");
+    // So does main.
+    fleet.pull("pull.json", HEAD, &fleet.base);
+    fleet.pull("next.json", HEAD, &other);
+    let (code, said) = fleet.admit(&["--apply"]);
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("not main at"), "{said}");
     assert_eq!(fleet.enqueued(), "");
 }
 
 #[test]
 fn an_overdue_entry_refuses_admission_unless_a_dated_exception_covers_it() {
-    for (until, admitted) in [
+    for (exception, admitted) in [
         (None, false),
-        (Some("2001-01-01"), false),
-        (Some("2999-01-01"), true),
+        (Some(("fixture", "2001-01-01")), false),
+        (Some(("another-host", "2999-01-01")), false),
+        (Some(("fixture", "2999-01-01")), true),
     ] {
-        let fleet = Fleet::new(until);
+        let fleet = Fleet::with(exception, false);
         fleet.overdue();
         let (code, said) = fleet.admit(&["--apply"]);
         assert_eq!(
             code,
             Some(if admitted { 0 } else { 3 }),
-            "{until:?}: {said}"
+            "{exception:?}: {said}"
         );
         assert_eq!(!fleet.enqueued().is_empty(), admitted, "{said}");
         if !admitted {
@@ -319,5 +442,49 @@ fn a_host_that_does_not_answer_or_runs_another_release_is_named_with_its_cause()
     let (code, said) = fleet.admit(&["--apply"]);
     assert_eq!(code, Some(3), "{said}");
     assert!(said.contains("deploy_refresh_failed: fixture:"), "{said}");
+    assert_eq!(fleet.enqueued(), "");
+}
+
+#[test]
+fn an_inactive_unit_older_than_a_day_refuses_admission() {
+    let fleet = Fleet::with(None, true);
+    let (code, said) = fleet.admit(&[]);
+    assert_eq!(
+        code,
+        Some(0),
+        "a young unit debt is within the limit: {said}"
+    );
+    fleet.age("unit:probe");
+    let status = fleet.run(&["deploy-status"]);
+    let text = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        text.contains("unit:probe Inactive probe.service is inactive (not live for 8640"),
+        "{text}"
+    );
+    let (code, said) = fleet.admit(&["--apply"]);
+    assert_eq!(code, Some(3), "{said}");
+    assert!(
+        said.contains("deploy_not_live: fixture unit:probe: not live for"),
+        "{said}"
+    );
+    assert_eq!(fleet.enqueued(), "");
+}
+
+#[test]
+fn a_host_behind_a_unit_only_change_is_refused() {
+    let fleet = Fleet::with(None, true);
+    fs::write(
+        fleet.repo().join("deploy/systemd/probe.service"),
+        "[Service]\nExecStart=/bin/false\n",
+    )
+    .unwrap();
+    fleet.git(&["add", "deploy"]);
+    fleet.git(&["commit", "-qm", "only a unit changes"]);
+    let (code, said) = fleet.admit(&["--apply"]);
+    assert_eq!(code, Some(3), "{said}");
+    assert!(
+        said.contains("deploy_refresh_failed: fixture: ledger pins differ"),
+        "{said}"
+    );
     assert_eq!(fleet.enqueued(), "");
 }

@@ -1,6 +1,6 @@
 //! `plangraph land-train queue-admit`: queue one reviewed pull request only while the deployment
 //! guard passes for the revision of main it would replace. It previews unless `--apply` is given.
-use super::{deploy_guard, git};
+use super::{deploy_guard, git, timeline};
 use crate::ci_watch::github;
 use pg_worker_core::{host_command, redact};
 use serde_json::Value;
@@ -80,17 +80,19 @@ impl Candidate {
                 self.head
             ));
         }
-        if let Some(position) = pull["mergeQueueEntry"]["position"].as_u64() {
-            return Ok(Pull::Queued(position));
-        }
         let tip = &pull["baseRef"]["target"]["oid"];
-        if pull["baseRefName"] != "main" || *tip != self.base.as_str() {
+        let queued = pull["mergeQueueEntry"]["position"].as_u64();
+        // A queued pull request may sit behind a main that has moved, but only main counts.
+        if pull["baseRefName"] != "main" || (queued.is_none() && *tip != self.base.as_str()) {
             return Err(format!(
                 "PR #{pr} targets {} at {}, not main at {}",
                 text(&pull["baseRefName"]),
                 text(tip),
                 self.base
             ));
+        }
+        if let Some(position) = queued {
+            return Ok(Pull::Queued(position));
         }
         pull["id"]
             .as_str()
@@ -102,6 +104,22 @@ impl Candidate {
         format!(
             "ALREADY-QUEUED PR #{} head {} is at position {position} of the merge queue",
             self.pr, self.head
+        )
+    }
+
+    /// Append the queue status to the landing stage ledger.
+    fn record(&self, home: &Path, started: i64) -> Result<(), String> {
+        timeline::append(
+            &timeline::ledger(home),
+            &timeline::Stage {
+                subject: format!("pr-{}", self.pr),
+                head: self.head.clone(),
+                stage: "queue_admit".into(),
+                host: "github".into(),
+                start: started,
+                end: chrono::Utc::now().timestamp(),
+                result: "queued".into(),
+            },
         )
     }
 
@@ -183,6 +201,7 @@ pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, Strin
     if let Pull::Queued(position) = candidate.read()? {
         return Ok(vec![candidate.queued(position)]);
     }
+    let started = chrono::Utc::now().timestamp();
     // A preview records nothing; an applied admission keeps the ledgers it was judged by.
     let mut lines = deploy_guard::admit(home, &repo, &candidate.base, &flags, apply)
         .map_err(|refusals| format!("queue admission refused:\n{refusals}"))?;
@@ -194,9 +213,15 @@ pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, Strin
         return Ok(lines);
     }
     // Asking the hosts takes time: the pull request and main are read again before the write.
-    lines.push(match candidate.read()? {
-        Pull::Queued(position) => candidate.queued(position),
-        Pull::Ready(node) => candidate.enqueue(&node)?,
-    });
+    match candidate.read()? {
+        Pull::Queued(position) => lines.push(candidate.queued(position)),
+        Pull::Ready(node) => {
+            lines.push(candidate.enqueue(&node)?);
+            // The pull request is queued by now, so a failed record is reported, not refused.
+            if let Err(error) = candidate.record(home, started) {
+                lines.push(format!("queue status not recorded: {error}"));
+            }
+        }
+    }
     Ok(lines)
 }

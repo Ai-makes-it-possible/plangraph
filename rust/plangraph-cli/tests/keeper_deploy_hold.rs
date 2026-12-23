@@ -1,4 +1,4 @@
-//! A unit that a decision holds off counts as satisfied only by a verified hold of that exact pair.
+//! A decision hold is verified for one exact pair only, and it has no effect on merge-to-done.
 use chrono::NaiveDate;
 use pg_worker_core::hosts::HostRegistry;
 use plangraph_cli::keeper_policy::deploy_hold::{lookup, Disposition, Snapshot, VerifiedHold};
@@ -84,26 +84,11 @@ impl Fixture {
         );
     }
 
-    /// Publish `rows` to origin; the decisions checkout does not fetch them by itself.
-    fn publish(&self, rows: &str) {
-        self.decide_without_fetch(rows);
-        let origin = self.path("origin.git");
-        git(
-            &self.path("author"),
-            &["push", "-q", origin.to_str().unwrap(), "main"],
-        );
-    }
-
-    /// The missing pairs of one unit, and what the command said beside them.
-    fn missing(&self, health: Value) -> (Vec<String>, String) {
-        let coverage = if health.is_null() {
-            json!({})
-        } else {
-            json!({KEEPER: [["landed"], [], {UNIT: health}]})
-        };
+    /// The pairs one unit still misses, as the merge-close gate asks for them.
+    fn missing(&self) -> Vec<String> {
         let request = json!({
             "targets": [UNIT], "named": [], "release": [], "parts": {}, "proven": [],
-            "landings": ["landed"], "coverage": coverage, "changes": [],
+            "landings": ["landed"], "coverage": {}, "changes": [],
             "repo": null, "head": null, "own_repo": true,
         });
         let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
@@ -121,83 +106,19 @@ impl Fixture {
         write!(child.stdin.take().unwrap(), "{request}").unwrap();
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success(), "{output:?}");
-        (
-            serde_json::from_slice(&output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
-        )
-    }
-}
-
-fn off() -> Value {
-    json!({"state": "timer_inactive", "on": false, "failed": false, "current": true,
-        "run": "timer_inactive"})
-}
-
-/// The pairs that stay missing; the fixture has no manifest, so every release host owes the unit.
-fn both() -> Vec<String> {
-    [BUILD, KEEPER]
-        .map(|host| format!("{host}:{UNIT}"))
-        .to_vec()
-}
-
-fn holds() -> String {
-    row(
-        7010,
-        &format!(
-            "Probe timer stays off. Deploy-Hold: host=keeper-alias unit={UNIT}; \
-             Deploy-Hold: host={BUILD} unit={UNIT}"
-        ),
-    )
-}
-
-#[test]
-fn a_verified_hold_satisfies_the_close_gate_and_names_its_decision() {
-    let fixture = Fixture::new(&holds());
-    let (missing, said) = fixture.missing(Value::Null);
-    assert_eq!(missing, Vec::<String>::new(), "{said}");
-    for host in [KEEPER, BUILD] {
-        assert!(
-            said.contains(&format!("{host}:{UNIT} is held off by D-7010")),
-            "{said}"
-        );
-    }
-    // Without the row the unit still waits for its deployment.
-    let bare = Fixture::new(&row(
-        7010,
-        &format!("Keep {UNIT} off until further notice."),
-    ));
-    assert_eq!(bare.missing(Value::Null).0, both());
-    // A row that names another unit holds nothing.
-    let other = Fixture::new(&row(
-        7010,
-        &format!("Deploy-Hold: host={KEEPER} unit=pg-feeder.service"),
-    ));
-    assert_eq!(other.missing(Value::Null).0, both());
-}
-
-#[test]
-fn a_hold_ends_when_the_unit_is_turned_on_or_failed() {
-    let fixture = Fixture::new(&holds());
-    assert_eq!(fixture.missing(off()).0, Vec::<String>::new());
-    for (field, note) in [("on", "timer inactive"), ("failed", "unit failed")] {
-        let mut health = off();
-        health[field] = json!(true);
-        assert_eq!(
-            fixture.missing(health).0,
-            [format!("{KEEPER}:{UNIT} ({note})")]
-        );
+        serde_json::from_slice(&output.stdout).unwrap()
     }
 }
 
 #[test]
-fn a_withdrawal_at_origin_or_an_unreachable_origin_gives_no_hold() {
-    let fixture = Fixture::new(&holds());
-    fixture.publish(&(holds() + &row(7020, "Supersedes D-7010.")));
-    assert_eq!(fixture.missing(Value::Null).0, both());
-
-    let fixture = Fixture::new(&holds());
-    std::fs::rename(fixture.path("origin.git"), fixture.path("gone.git")).unwrap();
-    assert_eq!(fixture.missing(Value::Null).0, both());
+fn a_decision_hold_does_not_clear_the_merge_close_gate() {
+    let held =
+        format!("Deploy-Hold: host={KEEPER} unit={UNIT}; Deploy-Hold: host={BUILD} unit={UNIT}");
+    let fixture = Fixture::new(&row(7010, &held));
+    assert_eq!(
+        fixture.missing(),
+        [BUILD, KEEPER].map(|host| format!("{host}:{UNIT}"))
+    );
 }
 
 fn registry() -> HostRegistry {
@@ -209,10 +130,18 @@ fn registry() -> HostRegistry {
         .unwrap()
 }
 
+fn book(rows: &str) -> String {
+    format!("| id | project | decision | by | why |\n|---|---|---|---|---|\n{rows}")
+}
+
 fn read(rows: &str, host: &str, unit: &str) -> Disposition {
+    read_text(&book(rows), host, unit)
+}
+
+fn read_text(text: &str, host: &str, unit: &str) -> Disposition {
     let snapshot = Snapshot {
         revision: "pinned".into(),
-        text: rows.into(),
+        text: text.into(),
     };
     let today = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
     lookup(Some(&snapshot), &registry(), host, unit, today)
@@ -244,6 +173,7 @@ fn decision_hold_binds_exact_pair_and_never_proves_live() {
         "Withdraws D-4 and D-10.",
         "replaces D-10",
         "corrects D-4, D-010",
+        "supersedes D-10.",
     ] {
         assert!(!held(&(active.clone() + &row(11, later))), "{later}");
     }
@@ -251,6 +181,8 @@ fn decision_hold_binds_exact_pair_and_never_proves_live() {
     // Only a later number retires, and a later number that only cites the hold leaves it.
     assert!(held(&(active.clone() + &row(9, "supersedes D-10"))));
     assert!(held(&(active.clone() + &row(11, "D-10 stays as planned"))));
+    // A longer token is another name, not this decision.
+    assert!(held(&(active.clone() + &row(11, "supersedes D-10A"))));
     assert!(!held(
         &(active.clone() + &row(10, "another row of this number"))
     ));
@@ -258,6 +190,9 @@ fn decision_hold_binds_exact_pair_and_never_proves_live() {
     for cell in [
         format!("Hold {UNIT} off on {KEEPER}."),
         format!("Write it as `Deploy-Hold: host={KEEPER} unit={UNIT}`."),
+        format!("Write it as ``Deploy-Hold: host={KEEPER} unit={UNIT};``."),
+        format!("Write it as ``a ` b Deploy-Hold: host={KEEPER} unit={UNIT};``."),
+        format!("An open span `Deploy-Hold: host={KEEPER} unit={UNIT};"),
         format!("The form is \"Deploy-Hold: host={KEEPER} unit={UNIT}\""),
         format!("X-Deploy-Hold: host={KEEPER} unit={UNIT}"),
         format!("Deploy-Hold: host={KEEPER} unit={UNIT} until 2026-01-01"),
@@ -273,6 +208,23 @@ fn decision_hold_binds_exact_pair_and_never_proves_live() {
         10,
         &format!("The keeper's timer: Deploy-Hold: host={KEEPER} unit={UNIT} Waives: a:b")
     )));
+    assert!(held(&row(
+        10,
+        &format!("Keep `unit` off. Deploy-Hold: host={KEEPER} unit={UNIT}")
+    )));
+    // A row counts only under a decision table header with the same number of columns.
+    let text = |text: String| matches!(read_text(&text, KEEPER, UNIT), Disposition::Held(_));
+    assert!(!text(active.clone()));
+    assert!(!text(format!("| id | name |\n|---|---|\n{active}")));
+    assert!(!text(book(&format!(
+        "| D-10 | plangraph | {field} | operator |\n"
+    ))));
+    assert!(!text(book(&format!(
+        "| D-10 | plangraph | {field} | operator | why | extra |\n"
+    ))));
+    assert!(!text(
+        "| id | project | decision | decision | why |\n".to_owned() + &active
+    ));
     // A field outside the decision cell carries no authority.
     assert!(!held(&format!(
         "| D-10 | plangraph | off | operator | {field} |\n"
@@ -289,10 +241,14 @@ fn decision_hold_and_local_owner_hold_have_distinct_readback() {
     let retired = "pg-land-train-tick.service";
     let rows = row(10, &format!("Deploy-Hold: host={KEEPER} unit={retired}"));
     assert_eq!(read(&rows, KEEPER, retired), Disposition::NotHeld);
-    // A hold marker on the host is local state and supplies no decision authority.
-    let fixture = Fixture::new(&row(10, "No hold here."));
-    let config = fixture.path(".config/plangraph");
+    // The feeder's local owner hold is host state and supplies no decision authority.
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
     std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("review-probe.hold"), "held").unwrap();
-    assert_eq!(fixture.missing(Value::Null).0, both());
+    std::fs::write(config.join("feeder.off"), "").unwrap();
+    assert!(pg_worker_core::host_launch::feeder_off(home.path()));
+    assert_eq!(
+        read(&row(10, "No hold here."), KEEPER, "pg-feeder.service"),
+        Disposition::NotHeld
+    );
 }

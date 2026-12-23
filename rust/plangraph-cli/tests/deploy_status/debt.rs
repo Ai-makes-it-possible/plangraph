@@ -79,3 +79,40 @@ fn inventory_debt_agrees_with_status_and_daily_digest() {
         json!({"code": 1, "silent": "observation missing"})
     );
 }
+
+fn line(fixture: &Fixture, expected: &str) {
+    for digest in [
+        fixture.digest(),
+        text(fixture, &["resume-digest", "--role", "w"], ""),
+    ] {
+        assert!(digest.contains(expected), "{expected}: {digest}");
+    }
+}
+
+#[test]
+fn a_host_without_a_usable_observation_keeps_its_name_and_cause() {
+    let fixture = Fixture::new();
+    // No ledger directory yet.
+    line(
+        &fixture,
+        "deploy-not-live unknown (code observation missing)\n",
+    );
+
+    let mut registry: Value =
+        serde_json::from_slice(&std::fs::read(&fixture.registry).unwrap()).unwrap();
+    let mut broken = registry["hosts"][0].clone();
+    broken["id"] = json!("broken");
+    broken["aliases"] = json!([]);
+    registry["hosts"].as_array_mut().unwrap().push(broken);
+    std::fs::write(&fixture.registry, registry.to_string()).unwrap();
+    text(&fixture, &["deploy-status", "--json"], "");
+    std::fs::write(fixture.ledger_path().with_file_name("broken.json"), "{").unwrap();
+    line(
+        &fixture,
+        "deploy-not-live unknown (broken ledger unreadable, code 1)\n",
+    );
+
+    std::fs::write(fixture.repo.join("deploy/manifest.toml"), "# edited\n").unwrap();
+    text(&fixture, &["deploy-status", "--json"], "");
+    line(&fixture, "code sample failed: deploy/manifest.toml");
+}

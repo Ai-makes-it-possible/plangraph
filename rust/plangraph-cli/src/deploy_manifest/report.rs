@@ -181,6 +181,11 @@ fn sample(repo: &Path, home: &Path, config: &Path) -> Result<(Pins, Vec<Row>), S
 
 /// Publish one atomic sample for the canonical local registry host.
 pub fn status_full(home: &Path) -> Result<Ledger, String> {
+    observe(home, true)
+}
+
+/// Sample this host; without `record` the ledger on disk and its directory stay as they are.
+fn observe(home: &Path, record: bool) -> Result<Ledger, String> {
     let config = config(home);
     let registry = HostRegistry::load(&config.join("hosts.json"))
         .map_err(|error| format!("hosts.json: {error}"))?;
@@ -189,10 +194,14 @@ pub fn status_full(home: &Path) -> Result<Ledger, String> {
         .repo(REPO)
         .ok_or("local host registry has no plangraph checkout")?;
     let directory = ledger_dir(home);
-    fs::create_dir_all(&directory).map_err(|error| format!("deploy-ledgers: {error}"))?;
     let path = directory.join(format!("{}.json", host.id));
-    let _lock = crate::atomic::lock(&path)
-        .map_err(|error| format!("deploy ledger for {}: {error}", host.id))?;
+    let failed = |error: std::io::Error| format!("deploy ledger for {}: {error}", host.id);
+    let _lock = if record {
+        fs::create_dir_all(&directory).map_err(|error| format!("deploy-ledgers: {error}"))?;
+        Some(crate::atomic::lock(&path).map_err(failed)?)
+    } else {
+        None
+    };
     let mut ledger = Ledger {
         schema: 1,
         host: host.id.clone(),
@@ -209,13 +218,15 @@ pub fn status_full(home: &Path) -> Result<Ledger, String> {
         Err(reason) => ledger.reason = Some(reason),
     }
     ledger.written_at = now();
-    ledger
-        .write(&path)
-        .map_err(|error| format!("deploy ledger for {}: {error}", host.id))
+    if record {
+        ledger.write(&path).map_err(failed)
+    } else {
+        ledger.carried(&path).map_err(failed)
+    }
 }
 
 /// Entries not live per expected host, or why a host has no observation to count.
-pub(crate) type Debt = BTreeMap<String, Result<usize, &'static str>>;
+pub(crate) type Debt = BTreeMap<String, Result<usize, String>>;
 
 /// The fleet's debt for the local deployment checkout, optionally matching a report repo.
 pub(crate) fn fleet_debt(repo: Option<&str>) -> Option<Debt> {
@@ -235,8 +246,9 @@ pub(crate) fn fleet_debt(repo: Option<&str>) -> Option<Debt> {
 
 /// The fleet's total, known only when every expected host was observed.
 pub(crate) fn total(debt: &Debt) -> Option<usize> {
-    debt.values()
-        .try_fold(0, |total, host| host.ok().map(|count| total + count))
+    debt.values().try_fold(0, |total, host| {
+        host.as_ref().ok().map(|count| total + count)
+    })
 }
 
 pub fn digest_line() -> String {
@@ -272,16 +284,19 @@ fn count_line(count: Option<usize>) -> String {
 
 /// `deploy-status` writes this host's ledger and prints its rows; `--json` prints the written
 /// ledger as one JSON line instead, which is what the fleet form reads from every host.
+/// `--json --no-record` prints the same ledger and writes nothing, for a queue preview.
 pub fn run(home: &Path, args: &[String]) -> i32 {
-    let json = match args {
-        [] => false,
-        [flag] if flag == "--json" => true,
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let (json, record) = match args[..] {
+        [] => (false, true),
+        ["--json"] => (true, true),
+        ["--json", "--no-record"] => (true, false),
         _ => {
-            eprintln!("usage: plangraph deploy-status [--json]");
+            eprintln!("usage: plangraph deploy-status [--json [--no-record]]");
             return 2;
         }
     };
-    match status_full(home) {
+    match observe(home, record) {
         Ok(ledger) if json => match serde_json::to_string(&ledger) {
             Ok(line) => {
                 println!("{line}");

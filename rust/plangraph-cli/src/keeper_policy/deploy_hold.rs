@@ -2,25 +2,17 @@
 //!
 //! A hold is a named field in the decision cell of an active decision row, ended by `;` or by the
 //! end of the cell: `Deploy-Hold: host=<id or alias> unit=<unit file> [until=YYYY-MM-DD]`.
-//! Prose gives no hold, and a hold is not a deployment proof.
+//! Prose gives no hold, and a hold is not a deployment proof. The caller supplies the snapshot;
+//! this reader fetches and writes nothing and has no effect on merge-to-done.
 use crate::deploy_manifest::retired_unit;
 use chrono::NaiveDate;
-use pg_worker_core::{host_command, hosts::HostRegistry};
+use pg_worker_core::hosts::HostRegistry;
 use regex::Regex;
-use serde_json::Value;
 use std::{
-    cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
-    io::{self, Read},
-    path::{Path, PathBuf},
-    process::Command,
+    ops::Range,
     sync::OnceLock,
-    time::Duration,
 };
-
-/// Keeper gives the whole gate fifteen seconds.
-const FETCH_LIMIT: Duration = Duration::from_secs(8);
-const READ_LIMIT: Duration = Duration::from_secs(3);
 
 /// The decisions document at one revision of its origin's main branch.
 pub struct Snapshot {
@@ -57,27 +49,51 @@ fn regex(cell: &'static OnceLock<Regex>, form: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(form).expect("a fixed expression"))
 }
 
-/// Decision rows outside fenced code, as their number and decision cell.
-fn rows(text: &str) -> Vec<(u64, &str)> {
+struct Row<'a> {
+    id: u64,
+    cell: &'a str,
+    /// Whether a decision table header with this many columns stands above the row.
+    tabled: bool,
+}
+
+/// Decision rows outside fenced and indented code, read as the Keeper's decision book reads them.
+fn rows(text: &str) -> Vec<Row<'_>> {
     let mut fenced = false;
-    text.lines()
-        .filter_map(|line| {
-            let body = line.trim_start_matches(' ');
-            if line.len() - body.len() <= 3 && (body.starts_with("```") || body.starts_with("~~~"))
-            {
-                fenced = !fenced;
-            }
-            if fenced {
-                return None;
-            }
-            let (id, _) = line.strip_prefix("| D-")?.split_once(" |")?;
-            Some((id.parse().ok()?, line.split('|').nth(3)?.trim()))
-        })
-        .collect()
+    let mut columns = None;
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let body = line.trim_start_matches(' ');
+        let indent = line.len() - body.len();
+        if indent <= 3 && (body.starts_with("```") || body.starts_with("~~~")) {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced || indent >= 4 || line.starts_with('\t') {
+            continue;
+        }
+        let cells: Vec<_> = line.trim().trim_matches('|').split('|').collect();
+        let names: Vec<_> = cells.iter().map(|c| c.trim().to_lowercase()).collect();
+        if names.len() >= 3 && names[2] == "decision" {
+            let unique = names.iter().collect::<BTreeSet<_>>().len() == names.len();
+            columns = unique.then_some(names.len());
+        }
+        let number = line
+            .strip_prefix("| D-")
+            .and_then(|rest| rest.split_once(" |"))
+            .and_then(|(id, _)| id.parse().ok());
+        if let Some(id) = number {
+            rows.push(Row {
+                id,
+                cell: line.split('|').nth(3).map_or("", str::trim),
+                tabled: columns == Some(cells.len()),
+            });
+        }
+    }
+    rows
 }
 
 /// The decisions a later row supersedes, corrects, withdraws or replaces.
-fn retired(rows: &[(u64, &str)]) -> BTreeSet<u64> {
+fn retired(rows: &[Row<'_>]) -> BTreeSet<u64> {
     static OWN: OnceLock<Regex> = OnceLock::new();
     static LATER: OnceLock<Regex> = OnceLock::new();
     static ID: OnceLock<Regex> = OnceLock::new();
@@ -87,11 +103,11 @@ fn retired(rows: &[(u64, &str)]) -> BTreeSet<u64> {
     );
     let later = regex(
         &LATER,
-        r"(?i)\b(?:supersedes|corrects|withdraws|replaces)\s+(D-[0-9]+(?:(?:\s*(?:,\s*and|,|and|&|/|\+))\s*D-[0-9]+)*)",
+        r"(?i)\b(?:supersedes|corrects|withdraws|replaces)\s+(D-[0-9]+\b(?:(?:\s*(?:,\s*and|,|and|&|/|\+))\s*D-[0-9]+\b)*)",
     );
     let number = regex(&ID, r"[0-9]+");
     let mut retired = BTreeSet::new();
-    for &(id, cell) in rows {
+    for &Row { id, cell, .. } in rows {
         if let Some(found) = own.captures(cell) {
             if found[1].parse().is_ok_and(|newer: u64| newer > id) {
                 retired.insert(id);
@@ -109,16 +125,39 @@ fn retired(rows: &[(u64, &str)]) -> BTreeSet<u64> {
     retired
 }
 
+/// Code spans of one cell: a run of backticks ends at the next run of the same length, and a
+/// run without a partner quotes the rest of the cell.
+fn code_spans(cell: &str) -> Vec<Range<usize>> {
+    static RUN: OnceLock<Regex> = OnceLock::new();
+    let runs: Vec<_> = regex(&RUN, "`+").find_iter(cell).collect();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while let Some(open) = runs.get(at) {
+        let Some(skip) = runs[at + 1..]
+            .iter()
+            .position(|run| run.len() == open.len())
+        else {
+            spans.push(open.start()..cell.len());
+            break;
+        };
+        spans.push(open.start()..runs[at + 1 + skip].end());
+        at += skip + 2;
+    }
+    spans
+}
+
 /// The readable `Deploy-Hold:` fields of one cell; a quoted or malformed one holds nothing.
 fn fields(cell: &str) -> Vec<Field> {
     static QUOTED: OnceLock<Regex> = OnceLock::new();
     static NAME: OnceLock<Regex> = OnceLock::new();
     static END: OnceLock<Regex> = OnceLock::new();
-    let quoted: Vec<_> = regex(&QUOTED, r#"`[^`]*`|"[^"]*"|(?:\A|\W)('[^']*')"#)
-        .captures_iter(cell)
-        .filter_map(|found| found.get(1).or_else(|| found.get(0)))
-        .map(|found| found.range())
-        .collect();
+    let mut quoted = code_spans(cell);
+    quoted.extend(
+        regex(&QUOTED, r#""[^"]*"|(?:\A|\W)('[^']*')"#)
+            .captures_iter(cell)
+            .filter_map(|found| found.get(1).or_else(|| found.get(0)))
+            .map(|found| found.range()),
+    );
     let end = regex(&END, r";|·|(?:\A|[\s(])[A-Za-z-]+:(?:\s|\z)");
     regex(&NAME, r"(?i)(?:\A|[^\w-])(deploy-hold\s*:)")
         .captures_iter(cell)
@@ -168,13 +207,17 @@ pub fn lookup(
     let rows = rows(&snapshot.text);
     let retired = retired(&rows);
     let mut count = BTreeMap::<u64, usize>::new();
-    for (id, _) in &rows {
-        *count.entry(*id).or_default() += 1;
+    for row in &rows {
+        *count.entry(row.id).or_default() += 1;
     }
     rows.iter()
         // A number that two rows carry is not one decision.
-        .filter(|(id, _)| !retired.contains(id) && count[id] == 1)
-        .flat_map(|&(id, cell)| fields(cell).into_iter().map(move |field| (id, field)))
+        .filter(|row| row.tabled && !retired.contains(&row.id) && count[&row.id] == 1)
+        .flat_map(|row| {
+            fields(row.cell)
+                .into_iter()
+                .map(move |field| (row.id, field))
+        })
         .filter(|(_, field)| {
             field.unit == unit
                 && field.until.is_none_or(|last| today <= last)
@@ -192,112 +235,4 @@ pub fn lookup(
                 until: field.until,
             })
         })
-}
-
-fn git(directory: &Path, args: &[&str], limit: Duration) -> io::Result<String> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(directory).args(args);
-    let mut text = String::new();
-    host_command::output_file(&mut command, limit, |mut file| {
-        file.read_to_string(&mut text).map(drop)
-    })?;
-    Ok(text)
-}
-
-impl Snapshot {
-    /// Read `file` as origin's main holds it, never the checkout; `fetch` asks origin first.
-    pub fn read(file: &Path, fetch: bool) -> io::Result<Self> {
-        let file = file.canonicalize()?;
-        let parent = file
-            .parent()
-            .ok_or_else(|| io::Error::other("the decisions file has no directory"))?;
-        let root = git(parent, &["rev-parse", "--show-toplevel"], READ_LIMIT)?;
-        let root = Path::new(root.trim_end());
-        let relative = file
-            .strip_prefix(root)
-            .ok()
-            .and_then(Path::to_str)
-            .ok_or_else(|| io::Error::other("the decisions file is outside its repository"))?;
-        if fetch {
-            git(
-                root,
-                &[
-                    "fetch",
-                    "--quiet",
-                    "origin",
-                    "+refs/heads/main:refs/remotes/origin/main",
-                ],
-                FETCH_LIMIT,
-            )?;
-        }
-        let revision = git(
-            root,
-            &["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
-            READ_LIMIT,
-        )?
-        .trim_end()
-        .to_owned();
-        let text = git(
-            root,
-            &["cat-file", "blob", &format!("{revision}:{relative}")],
-            READ_LIMIT,
-        )?;
-        Ok(Self { revision, text })
-    }
-}
-
-/// `decisions_file` of the Keeper config, the document Keeper verifies decisions against.
-fn decisions_file() -> Option<PathBuf> {
-    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-    let config = set("PG_CONFIG").map(PathBuf::from).or_else(|| {
-        set("HOME").map(|home| PathBuf::from(home).join(".local/share/plangraph/keeper.json"))
-    })?;
-    let config: Value = serde_json::from_slice(&std::fs::read(config).ok()?).ok()?;
-    config["decisions_file"].as_str().map(PathBuf::from)
-}
-
-/// The holds one close check consults. Origin is asked only when the last fetched snapshot
-/// already holds a missing pair, so that a withdrawal counts and other checks use no network.
-#[derive(Default)]
-pub(super) struct CloseHolds {
-    file: OnceCell<Option<PathBuf>>,
-    fetched: OnceCell<Option<Snapshot>>,
-    asked: OnceCell<Option<Snapshot>>,
-}
-
-impl CloseHolds {
-    /// Whether a verified hold covers the pair; the decision that does is named on stderr.
-    pub(super) fn covers(&self, registry: &HostRegistry, host: &str, unit: &str) -> bool {
-        if unit.starts_with("bin:") {
-            return false;
-        }
-        let Some(file) = self.file.get_or_init(decisions_file) else {
-            return false;
-        };
-        let today = chrono::Utc::now().date_naive();
-        let held = |cell: &OnceCell<Option<Snapshot>>, fetch| {
-            let snapshot = cell.get_or_init(|| {
-                Snapshot::read(file, fetch)
-                    .map_err(|error| {
-                        eprintln!("keeper-policy deploy-pending: no hold applies, the decisions cannot be read: {error}");
-                    })
-                    .ok()
-            });
-            match lookup(snapshot.as_ref(), registry, host, unit, today) {
-                Disposition::Held(hold) => Some(hold),
-                Disposition::NotHeld | Disposition::Unavailable => None,
-            }
-        };
-        let Some(hold) = held(&self.fetched, false).and_then(|_| held(&self.asked, true)) else {
-            return false;
-        };
-        let until = hold
-            .until
-            .map_or_else(String::new, |day| format!(" until {day}"));
-        eprintln!(
-            "keeper-policy deploy-pending: {host}:{unit} is held off by {}{until} (decisions at {})",
-            hold.decision, hold.revision
-        );
-        true
-    }
 }
