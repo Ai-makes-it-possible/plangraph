@@ -148,3 +148,26 @@ alert path.
 A failed launcher call includes its argument vector as a JSON array and the
 last six nonblank stderr lines in the lifecycle alert. The argument boundaries
 are preserved when paths contain spaces.
+
+## Messages the successor must see
+
+`plangraph resume-digest --role <role>` ends with `== Carried messages`: what other sessions sent to
+the predecessor, each with sender, time, a message id and the full text (secret-shaped parts
+redacted).
+
+A later answer is no proof that a message was handled. So every message since the predecessor's
+card is listed, also one that a turn followed, and the line says so: treat it as possibly done and
+act so that doing it twice is harmless. The card's time is the earlier of the time in its header and
+the file's time; without a card every message is listed. A message from before the card is listed
+when no turn took it: it did not reach the input of a turn that began an answer afterwards.
+
+The predecessor is the newest numbered session of the role in the launch records that is older than
+the one asking. While it still runs on this computer (the successor step stops it once the successor
+has answered), the digest waits up to 30 seconds so that what reaches it until then is read, and
+says so when it did not stop. It does not wait when the asking session is not yet in the launch
+records, or the session list or daemon roster cannot be read; run the digest again in that case.
+When the predecessor never answered (a start that was given up), the session before it is read too,
+up to five. Transcripts are only read. The `enqueue` rows of the transcript are the messages. The
+part is limited to 64 KiB, filled from the newest message, and then says how many earlier ones
+there are and in which file. When there is no predecessor, or its transcript is not on this
+computer, a note says so.
