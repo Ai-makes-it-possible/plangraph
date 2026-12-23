@@ -401,3 +401,14 @@ hosts = ["worker"]
 dedup = "feeder.shadow:<host>"
 to = ["overseer"]
 limit = 1
+
+[[check]]
+id = "keeper.backup"
+signal = "seconds since the newest verified keeper dump on each host that holds one, or since a host was last read"
+algorithm = "absence"
+period = 1800
+hosts = ["keeper"]
+dedup = "keeper.backup:<host>:<subject>"
+to = ["overseer"]
+clear_after = 1
+limit = 93600

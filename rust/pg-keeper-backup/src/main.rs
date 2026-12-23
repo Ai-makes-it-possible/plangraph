@@ -1,7 +1,7 @@
-use pg_keeper_backup::{docker::Docker, names, restore_test, run_dump, Verify, KEEP};
+use pg_keeper_backup::{copy, docker::Docker, names, restore_test, run_dump, Verify, KEEP};
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: pg-keeper-backup dump --dir DIR [--verify] [--tables N] [--schema keeper] [--keep 14] [--image postgres:17] [--docker PATH]\n       \
+const USAGE: &str = "usage: pg-keeper-backup dump --dir DIR [--verify] [--tables N] [--schema keeper] [--keep 14] [--image postgres:17] [--docker PATH] [--hosts FILE]\n       \
 pg-keeper-backup restore-test --file DUMP [--schema keeper] [--tables N] [--image postgres:17]\n\
 The connection comes from the libpq environment variables (see docs/keeper-backup.md).";
 
@@ -14,6 +14,7 @@ struct Opts {
     image: String,
     verify: bool,
     docker: String,
+    hosts: Option<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -26,6 +27,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         image: "postgres:17".into(),
         verify: false,
         docker: "docker".into(),
+        hosts: None,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -43,6 +45,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--file" => o.file = Some(value.into()),
             "--schema" => o.schema = value.clone(),
             "--docker" => o.docker = value.clone(),
+            "--hosts" => o.hosts = Some(value.into()),
             "--image" => o.image = value.clone(),
             "--keep" => o.keep = number(value)?.max(1),
             "--tables" => o.tables = Some(number(value)?),
@@ -75,11 +78,15 @@ fn run() -> Result<String, String> {
                 names::now_secs(),
                 verify.as_ref(),
             )?;
-            Ok(format!(
-                "{}\npruned {}",
-                done.entry.line(),
-                done.pruned.len()
-            ))
+            let mut report = format!("{}\npruned {}", done.entry.line(), done.pruned.len());
+            let setting = std::env::var(copy::HOSTS_SETTING).unwrap_or_default();
+            let hosts = copy::host_names(&setting);
+            if done.entry.verified == "yes" && !hosts.is_empty() {
+                let registry = o.hosts.unwrap_or_else(copy::default_registry);
+                let line = copy::to_hosts(&registry, &hosts, &dir, &done.entry, o.keep);
+                report = format!("{report}\n{line}");
+            }
+            Ok(report)
         }
         "restore-test" => {
             let file = o.file.ok_or("restore-test needs --file")?;

@@ -1,10 +1,12 @@
 //! Scheduled keeper schema dump with retention, a ledger and a restore test.
 //!
 //! `dump` writes `keeper-schema-seq<SEQ>-<stamp>.dump` (mode 0600), appends one ledger
-//! line (seq, size, sha256), then (after the optional restore test) keeps the newest N dumps. `restore-test` refuses any
+//! line (seq, size, sha256). A dump that passed its restore test is followed by retention
+//! ([`retention`]) and by copies to the other hosts ([`copy`]). `restore-test` refuses any
 //! dump below [`names::MIN_SEQ`] (D-5796), lists the dump and loads it into a scratch
 //! database, which is dropped again. The live schema is only ever read.
 
+pub mod copy;
 pub mod docker;
 pub mod ledger;
 pub mod names;
@@ -12,6 +14,7 @@ pub mod pg;
 pub mod retention;
 
 use pg::{check_ident, count_tables, Pg};
+use pg_worker_core::run::record_io::ensure_private_dir;
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
@@ -48,7 +51,7 @@ pub fn run_dump(
     verify: Option<&Verify>,
 ) -> Result<DumpOutcome, String> {
     check_ident(schema)?;
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    ensure_private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let live = pg.live_state(schema)?;
     let seq = live.seq;
     let name = names::dump_name(seq, now);
@@ -83,13 +86,18 @@ pub fn run_dump(
     let (entry, failure) = outcome?;
     if let Some(error) = failure {
         // Quarantine only: verified backups are never pruned for a bad dump.
-        let _ = retention::prune(dir, usize::MAX);
+        let _ = retention::prune_unverified(dir);
         return Err(format!(
             "restore test failed, dump kept as {}: {error}",
             entry.file
         ));
     }
-    let pruned = retention::prune(dir, keep).map_err(|e| e.to_string())?;
+    let pruned = if entry.verified == "yes" {
+        retention::prune(dir, keep)
+    } else {
+        retention::prune_unverified(dir)
+    }
+    .map_err(|e| e.to_string())?;
     Ok(DumpOutcome { entry, pruned })
 }
 

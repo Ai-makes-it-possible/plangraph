@@ -343,6 +343,9 @@ documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
 ["plangraph feed windows-ram-sample"]
 documentation = "docs/writer-feeder.md#windows-task-samples"
 
+["plangraph oversight run --check keeper.backup"]
+documentation = "docs/keeper-backup.md#alarms"
+
 ["plangraph oversight run --check feeder.shadow"]
 documentation = "docs/writer-feeder.md#scheduled-shadow-decisions"
 

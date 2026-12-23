@@ -1,5 +1,5 @@
 [Unit]
-Description=Dump the keeper schema (pg_dump 17 in docker), keep the newest 14, test the restore
+Description=Dump the keeper schema (pg_dump 17 in docker), test the restore, copy it to the other hosts
 
 [Service]
 Type=oneshot

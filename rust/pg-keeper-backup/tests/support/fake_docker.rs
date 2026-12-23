@@ -1,8 +1,11 @@
 //! A stand-in for `docker run postgres:17 <tool> ...` used by the CLI tests. It logs the
 //! arguments, emulates the few tools the backup calls, and leaks `PGPASSWORD` into
-//! stderr when told to, the way a real client error message could.
+//! stderr when told to, the way a real client error message could. Started under the name
+//! `ssh` or `scp` it stands in for that program ([`fake_remote`]).
 
 use std::io::Write;
+
+mod fake_remote;
 
 const FIRST_DECISION: &str = "D-9001\tfixture ruling\\nsecond line\t[\"demo:A\"]";
 const SECOND_DECISION: &str = "D-9002\tanother fixture ruling\t[]";
@@ -17,6 +20,15 @@ fn decision_copy(rows: &[&str]) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let name = std::env::args().next().unwrap_or_default();
+    match std::path::Path::new(&name)
+        .file_name()
+        .and_then(|n| n.to_str())
+    {
+        Some("ssh") => fake_remote::ssh(&args),
+        Some("scp") => fake_remote::scp(&args),
+        _ => {}
+    }
     if let Ok(path) = std::env::var("FAKE_DOCKER_LOG") {
         let mut log = std::fs::OpenOptions::new()
             .create(true)

@@ -53,3 +53,18 @@ pub fn parse(name: &str) -> Option<(u64, &str)> {
     }
     Some((seq.parse().ok()?, stamp))
 }
+
+/// Unix seconds of a `YYYYMMDDTHHMMZ` stamp, or `None` for a date that does not exist.
+pub fn unix_secs(stamp: &str) -> Option<u64> {
+    let part = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (part(0..4)?, part(4..6)?, part(6..8)?);
+    let (hour, minute) = (part(9..11)?, part(11..13)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
+        return None;
+    }
+    let year = year - i64::from(month <= 2);
+    let (era, yoe) = (year.div_euclid(400), year.rem_euclid(400));
+    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    u64::try_from(days * 86_400 + hour * 3_600 + minute * 60).ok()
+}

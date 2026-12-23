@@ -177,7 +177,8 @@ fn retention_deletes_the_fifteenth_oldest_and_keeps_fourteen() {
     let fake = Fake::new(19200);
     let mut first = String::new();
     for day in 0..15u64 {
-        let out = run_dump(&fake, dir.path(), "keeper", 14, NOW + day * 86_400, None).unwrap();
+        let at = NOW + day * 86_400;
+        let out = run_dump(&fake, dir.path(), "keeper", 14, at, Some(&VERIFY)).unwrap();
         if day == 0 {
             first = out.entry.file.clone();
         }
@@ -210,7 +211,8 @@ fn retention_plan_orders_by_stamp_then_seq_and_ignores_foreign_names() {
     ]);
     assert_eq!(retention::plan(&all, 2), vec![dump_at(19109, 0)]);
     assert!(retention::plan(&all, 3).is_empty());
-    assert!(retention::plan(&all, 0).len() == 3);
+    // the newest dump of a week stays without any daily one
+    assert_eq!(retention::plan(&all, 0).len(), 2);
 }
 
 #[test]

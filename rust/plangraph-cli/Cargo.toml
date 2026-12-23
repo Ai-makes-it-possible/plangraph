@@ -31,6 +31,7 @@ gix = { version = "0.90", default-features = false, features = ["revision", "sha
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+pg-keeper-backup = { path = "../pg-keeper-backup" }
 postgres = "0.19"
 
 [[bin]]

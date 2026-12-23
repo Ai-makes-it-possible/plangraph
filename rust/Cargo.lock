@@ -2659,6 +2659,7 @@ dependencies = [
  "og-memory",
  "pg-ctx",
  "pg-hook",
+ "pg-keeper-backup",
  "pg-session-resume",
  "pg-worker-core",
  "postgres",
