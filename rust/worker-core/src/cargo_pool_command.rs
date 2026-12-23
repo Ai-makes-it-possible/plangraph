@@ -1,6 +1,7 @@
 //! Build resources shared by commands using a Cargo target pool.
 use crate::cargo_build_target::native_directory;
 use crate::cargo_cache::try_exclusive_lease;
+use crate::priority::Class;
 use crate::rust_build::BuildMode;
 use std::{fs, io, path::Path, process::Command};
 
@@ -47,6 +48,18 @@ pub fn configure_build_command(
     job_limit: Option<usize>,
     mode: BuildMode,
 ) -> io::Result<()> {
+    configure_build_command_at(command, primary, cores, job_limit, mode, Class::BUILD)
+}
+
+/// [`configure_build_command`] at a chosen priority.
+pub fn configure_build_command_at(
+    command: &mut Command,
+    primary: &Path,
+    cores: usize,
+    job_limit: Option<usize>,
+    mode: BuildMode,
+    class: Class,
+) -> io::Result<()> {
     let busy = busy_slots(primary)?;
     let settings = crate::rust_build::RustBuild::current();
     let mut jobs = settings.jobs(cores, busy);
@@ -57,19 +70,6 @@ pub fn configure_build_command(
         BuildMode::Writer => settings.apply(command, jobs),
         BuildMode::Suite => settings.apply_suite(command, jobs),
     }
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::process::CommandExt;
-        // SAFETY: the child only changes its own priority using async-signal-safe libc calls.
-        unsafe {
-            command.pre_exec(|| {
-                let priority = libc::getpriority(libc::PRIO_PROCESS, 0).max(10);
-                if libc::setpriority(libc::PRIO_PROCESS, 0, priority) == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-    }
+    crate::priority::apply(command, class);
     Ok(())
 }
