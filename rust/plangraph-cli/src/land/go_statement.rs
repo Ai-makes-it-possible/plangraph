@@ -11,7 +11,7 @@ use std::{
 };
 
 /// Extract the single GO from a decision cell, including dated and numbered rulings.
-pub(super) fn statement(cell: &str) -> Option<&str> {
+pub(crate) fn statement(cell: &str) -> Option<&str> {
     ruling(cell).1
 }
 

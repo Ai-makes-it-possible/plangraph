@@ -7,8 +7,8 @@ use pg_worker_core::hosts::HostRegistry;
 use serde::{Deserialize, Serialize};
 mod admin;
 mod rehearsal;
-pub(crate) use admin::migrate;
 pub(super) use admin::verify_startup;
+pub(crate) use admin::{migrate, migrate_revert_close};
 pub(crate) use rehearsal::rehearse;
 use std::{
     collections::{BTreeMap, BTreeSet},

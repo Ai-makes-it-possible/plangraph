@@ -1,0 +1,5 @@
+["plangraph keeper --as router revert-close"]
+documentation = "docs/keeper-operations.md#take-back-a-false-close"
+
+["plangraph keeper-restart --revert-close"]
+documentation = "docs/keeper-postgres.md#native-close-reversal-schema"

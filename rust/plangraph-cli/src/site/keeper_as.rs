@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+mod revert_close;
 mod router_write;
+pub(super) use revert_close::revert_close;
 pub(super) use router_write::evidence;
 
 pub const TIMEOUT_EXIT: i32 = 124;
@@ -202,7 +204,7 @@ pub fn plan(
 fn deployment_verb(args: &[String]) -> bool {
     deployment_read_verb(args)
         || matches!(client_verb(args).0, [admin, verb, ..]
-            if admin == "admin" && matches!(verb.as_str(), "import" | "export"))
+            if admin == "admin" && matches!(verb.as_str(), "import" | "export" | "verify"))
 }
 
 /// Identify reads that can safely run through the compatibility client.

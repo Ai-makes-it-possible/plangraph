@@ -6,11 +6,11 @@
 //!
 //! The frozen registry is read by `registry_version` of `schema_pg.py` (a Python AST read that never
 //! executes the file). The retired batch land gate reads only that registry. The active gate also
-//! reads the additive native migration. The binary carries its own copy of the registry reader (like the workflow
+//! reads the additive native migrations. The binary carries its own copy of the registry reader (like the workflow
 //! pin of `go_verify`) and runs only that function in an isolated interpreter, so it needs no checkout of
 //! `plangraph` on the Python path and never runs code of the revision under test.
 use super::git;
-use crate::keeper_deployment_schema as native;
+use crate::{keeper_deployment_schema as deployment, keeper_revert_schema as revert};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -20,7 +20,9 @@ pub const SCHEMA_PATH: &str = "src/plangraph/keeper/schema_pg.py";
 
 /// Give operators the restart command for the schema being installed.
 pub(super) fn restart_command(version: u32) -> &'static str {
-    if version == native::VERSION {
+    if version == revert::VERSION {
+        "plangraph keeper-restart --revert-close --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE"
+    } else if version == deployment::VERSION {
         "plangraph keeper-restart --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE"
     } else {
         "plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE"
@@ -33,7 +35,7 @@ const READER_SOURCE: &str = include_str!("../../../../src/plangraph/keeper/schem
 /// Read the schema version shipped with this binary through the registry's own reader.
 pub(crate) fn compiled_version() -> Result<u32, String> {
     parse_latest(&|| crate::base_fresh::python_command(None), READER_SOURCE)
-        .map(|legacy| legacy.max(native::VERSION))
+        .map(|legacy| legacy.max(deployment::VERSION).max(revert::VERSION))
 }
 
 /// Reads `{"reader": <file text>, "text": <registry text>}` from stdin, runs `registry_version` of the first
@@ -89,15 +91,31 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
     let text = String::from_utf8_lossy(&git::bytes(repo, &["show", &spec])?).into_owned();
     let legacy = parse_latest(python, &text)
         .map_err(|e| format!("keeper migration version is unreadable at {rev}: {e}"))?;
-    let path = format!("{rev}:{}", native::PATH);
+    let mut effective = legacy;
+    for path in [deployment::PATH, revert::PATH] {
+        if let Some(version) = native_at(repo, rev, path)? {
+            if version <= legacy {
+                return Err(format!(
+                    "native Keeper migration version {version} overlaps the legacy registry at {rev}"
+                ));
+            }
+            effective = effective.max(version);
+        }
+    }
+    Ok(effective)
+}
+
+/// The `VERSION` constant of a native migration file, `None` when `rev` has no such file.
+fn native_at(repo: &Path, rev: &str, path: &str) -> Result<Option<u32>, String> {
+    let path = format!("{rev}:{path}");
     if !git::run(repo, None, &["cat-file", "-e", &path])?
         .status
         .success()
     {
-        return Ok(legacy);
+        return Ok(None);
     }
     let content = git::bytes(repo, &["show", &path])?;
-    let version = std::str::from_utf8(&content)
+    std::str::from_utf8(&content)
         .ok()
         .and_then(|source| {
             source
@@ -106,13 +124,8 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
         })
         .and_then(|value| value.strip_suffix(';'))
         .and_then(|value| value.parse::<u32>().ok())
-        .ok_or_else(|| format!("native Keeper migration version is unreadable at {rev}"))?;
-    if version <= legacy {
-        return Err(format!(
-            "native Keeper migration version {version} overlaps the legacy registry at {rev}"
-        ));
-    }
-    Ok(version)
+        .map(Some)
+        .ok_or_else(|| format!("native Keeper migration version is unreadable at {rev}"))
 }
 
 /// The head version when `head` is above `base`; `None` when it is equal. A lower head is an error.

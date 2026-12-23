@@ -294,3 +294,21 @@ The rehearsal reports the median default ready call on the original graph
 before and after binding the native read path. It also times both unbounded
 ready reads used to compute the dependency-ready delta and reports the
 10 percent comparison when the fixture contains 6000 items.
+
+### Native close reversal schema
+
+Migration 31 lets a locked key accept one `close_reverted` event while its row
+is `done`, and `pgk_locked` then counts only closing events newer than that
+reversal. It adds no table and needs no new grant.
+
+```text
+plangraph keeper-restart --revert-close --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE
+```
+
+The preconditions are those of the deployment migration: protected GO with
+`MIGRATION 31`, quiesced Keeper, merge-close hold, verified backup and a
+separate DDL DSN. A second run reports `already_installed`. `--rollback` in
+place of `--apply` restores the preceding predicate and triggers and removes
+the ledger row. It refuses, naming the keys, while a reverted key has no later
+close or cancellation, because the old predicate would lock that open item
+again. The events stay in the log.

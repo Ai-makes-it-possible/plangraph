@@ -85,6 +85,7 @@ mod prior_ci;
 #[cfg(unix)]
 pub(crate) use go_statement::migration_declaration;
 pub use go_statement::run_cli as go_statement_cli;
+pub(crate) use go_statement::statement as go_ruling;
 #[cfg(test)]
 mod go_statement_tests;
 pub mod go_verify;

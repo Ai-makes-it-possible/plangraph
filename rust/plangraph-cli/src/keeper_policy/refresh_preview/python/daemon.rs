@@ -113,6 +113,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         let data = py.arguments(&[&server, &settings, &original, &failure])?;
         refresh.set("control", &py.scoped_callable(&CONTROL, &data)?)?;
         super::reconcile::install(py, &server)?;
+        super::revert_close::install(py)?;
         super::part_reconcile::install(py, &server, &raw)?;
         super::request_rss::install(py)?;
         let settings: Value = settings.decode_json()?;

@@ -27,6 +27,11 @@ fn candidate_native_migration_raises_landing_schema() {
     git(&["commit", "-qm", "native migration"]);
     assert_eq!(at(path, &legacy, &super::test_python::command), Ok(29));
     assert_eq!(at(path, "HEAD", &super::test_python::command), Ok(30));
+    let revert = "rust/plangraph-cli/src/keeper_revert_schema.rs";
+    fs::write(path.join(revert), "pub const VERSION: u32 = 31;\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "close reversal migration"]);
+    assert_eq!(at(path, "HEAD", &super::test_python::command), Ok(31));
 }
 
 /// A backup of the preceding schema restores the same legacy rows and event sequence.

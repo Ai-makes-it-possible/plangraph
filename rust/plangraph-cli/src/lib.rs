@@ -33,6 +33,7 @@ pub mod keeper_deployment_schema;
 pub mod keeper_events;
 pub mod keeper_outbox;
 pub mod keeper_policy;
+pub mod keeper_revert_schema;
 pub mod land;
 pub mod landing;
 mod landing_ci;

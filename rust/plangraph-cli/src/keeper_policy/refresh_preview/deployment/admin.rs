@@ -19,7 +19,55 @@ pub(super) fn migration_dsn<'py>(
     )
 }
 
-/// Validate the protected GO and install the native schema under the existing Keeper locks.
+/// One native schema step and what its protected administration needs.
+struct Step {
+    version: u32,
+    name: &'static str,
+    path: &'static str,
+    source: &'static [u8],
+    install: &'static str,
+    /// Table rights of the runtime role; `{role}` is its quoted name.
+    grants: Option<&'static str>,
+    down: Option<Down>,
+}
+
+/// How to take a step out again.
+struct Down {
+    uninstall: &'static str,
+    /// Keys that keep the step in place, as one text value or null.
+    blockers: &'static str,
+}
+
+const DEPLOYMENT: Step = Step {
+    version: crate::keeper_deployment_schema::VERSION,
+    name: "native_deployment_state",
+    path: crate::keeper_deployment_schema::PATH,
+    source: include_bytes!("../../../keeper_deployment_schema.rs"),
+    install: crate::keeper_deployment_schema::INSTALL,
+    grants: Some(
+        "GRANT SELECT ON keeper_current_deployment TO {role};
+         GRANT SELECT,INSERT,UPDATE ON keeper_deployment TO {role};
+         GRANT SELECT,INSERT ON keeper_deployment_audit TO {role};
+         GRANT SELECT,INSERT,UPDATE,DELETE ON keeper_deployed_edges TO {role};
+         GRANT USAGE ON SEQUENCE keeper_deployment_audit_id_seq TO {role}",
+    ),
+    down: None,
+};
+
+const REVERT_CLOSE: Step = Step {
+    version: crate::keeper_revert_schema::VERSION,
+    name: "native_close_revert",
+    path: crate::keeper_revert_schema::PATH,
+    source: include_bytes!("../../../keeper_revert_schema.rs"),
+    install: crate::keeper_revert_schema::INSTALL,
+    grants: None,
+    down: Some(Down {
+        uninstall: crate::keeper_revert_schema::UNINSTALL,
+        blockers: crate::keeper_revert_schema::ROLLBACK_BLOCKERS,
+    }),
+};
+
+/// Install the deployment state step.
 pub(crate) fn migrate(
     config: &Path,
     dsn_file: &Path,
@@ -27,10 +75,40 @@ pub(crate) fn migrate(
     go: &[String],
     backup: &Path,
 ) -> refresh::Result<serde_json::Value> {
-    use crate::{
-        keeper_deployment_schema::{INSTALL, VERSION},
-        land::git,
-    };
+    run(&DEPLOYMENT, false, config, dsn_file, checkout, go, backup)
+}
+
+/// Install the close reversal step, or take it out again.
+pub(crate) fn migrate_revert_close(
+    rollback: bool,
+    config: &Path,
+    dsn_file: &Path,
+    checkout: &Path,
+    go: &[String],
+    backup: &Path,
+) -> refresh::Result<serde_json::Value> {
+    run(
+        &REVERT_CLOSE,
+        rollback,
+        config,
+        dsn_file,
+        checkout,
+        go,
+        backup,
+    )
+}
+
+/// Validate the protected GO and change the native schema under the existing Keeper locks.
+fn run(
+    step: &Step,
+    rollback: bool,
+    config: &Path,
+    dsn_file: &Path,
+    checkout: &Path,
+    go: &[String],
+    backup: &Path,
+) -> refresh::Result<serde_json::Value> {
+    use crate::land::git;
     use serde_json::{json, Value};
     let [decision, pr, slug, head] = go else {
         return Err("expected decision, PR, repository, GO head".into());
@@ -43,14 +121,9 @@ pub(crate) fn migrate(
             "candidate checkout must be protected main containing the reviewed GO head".into(),
         );
     }
-    let tracked = crate::deploy_manifest::stamp::committed_blob(
-        checkout,
-        &main,
-        crate::keeper_deployment_schema::PATH,
-    )
-    .map_err(|_| "cannot read the migration source at protected main")?;
-    if tracked.as_deref() != Some(include_bytes!("../../../keeper_deployment_schema.rs").as_slice())
-    {
+    let tracked = crate::deploy_manifest::stamp::committed_blob(checkout, &main, step.path)
+        .map_err(|_| "cannot read the migration source at protected main")?;
+    if tracked.as_deref() != Some(step.source) {
         return Err("candidate Keeper binary and protected migration source differ".into());
     }
     if !git::out(
@@ -88,7 +161,7 @@ pub(crate) fn migrate(
         let cell = fields
             .get("decision")
             .ok_or("migration GO must identify one protected decision")?;
-        crate::land::migration_declaration(cell, slug, pr, head, VERSION)
+        crate::land::migration_declaration(cell, slug, pr, head, step.version)
     })?;
     let db = py.module("plangraph.keeper.db")?;
     let opts = cfg.attr("db_options")?;
@@ -147,16 +220,36 @@ pub(crate) fn migrate(
             }
         }
         let before = scalar("SELECT COALESCE(MAX(seq),0) FROM events")?;
-        let version = scalar("SELECT COALESCE(MAX(version),0) FROM schema_migrations")?;
-        if version == VERSION {
-            return Ok(
-                json!({"migration":VERSION,"outcome":"already_installed","event_seq":before}),
-            );
+        let version = scalar("SELECT COALESCE(MAX(version),0) FROM schema_migrations")?
+            .as_u64()
+            .ok_or("invalid Keeper schema version")?;
+        let wanted = u64::from(step.version);
+        let answer =
+            |outcome| Ok(json!({"migration":step.version,"outcome":outcome,"event_seq":before}));
+        if !rollback && version >= wanted {
+            return answer("already_installed");
         }
-        if version != VERSION - 1 {
-            return Err(
-                "native migration requires a Keeper at the preceding schema version".into(),
-            );
+        if rollback && version < wanted {
+            return answer("not_installed");
+        }
+        if version != wanted - u64::from(!rollback) {
+            return Err(if rollback {
+                "a later migration is installed; roll that one back first".into()
+            } else {
+                "native migration requires a Keeper at the preceding schema version".into()
+            });
+        }
+        let down = match &step.down {
+            _ if !rollback => None,
+            Some(down) => Some(down),
+            None => return Err("this migration has no rollback".into()),
+        };
+        if let Some(down) = down {
+            if let Value::String(keys) = scalar(down.blockers)? {
+                return Err(format!(
+                    "rollback refused: reverted items would lock again; close them first: {keys}"
+                ));
+            }
         }
         let output = backup_database(&py, &admin, &schema, backup)?;
         let seq = before
@@ -170,22 +263,29 @@ pub(crate) fn migrate(
         }) {
             return Err("verified backup does not match the Keeper event high-water mark".into());
         }
-        command(INSTALL)?;
-        let role = format!("\"{}\"", role.replace('"', "\"\""));
-        command(&format!(
-            "GRANT SELECT ON keeper_current_deployment TO {role};
-             GRANT SELECT,INSERT,UPDATE ON keeper_deployment TO {role};
-             GRANT SELECT,INSERT ON keeper_deployment_audit TO {role};
-             GRANT SELECT,INSERT,UPDATE,DELETE ON keeper_deployed_edges TO {role};
-             GRANT USAGE ON SEQUENCE keeper_deployment_audit_id_seq TO {role}"
-        ))?;
-        command(&format!("INSERT INTO schema_migrations (version,name,applied_at) VALUES
-            ({VERSION},'native_deployment_state',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))"))?;
+        if let Some(down) = down {
+            command(down.uninstall)?;
+            command(&format!(
+                "DELETE FROM schema_migrations WHERE version={wanted}"
+            ))?;
+        } else {
+            command(step.install)?;
+            if let Some(grants) = step.grants {
+                let role = format!("\"{}\"", role.replace('"', "\"\""));
+                command(&grants.replace("{role}", &role))?;
+            }
+            command(&format!(
+                "INSERT INTO schema_migrations (version,name,applied_at) VALUES
+                ({wanted},'{}',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))",
+                step.name
+            ))?;
+        }
         if scalar("SELECT COALESCE(MAX(seq),0) FROM events")? != before {
             return Err("Keeper event high-water mark changed during migration".into());
         }
+        let outcome = if rollback { "rolled_back" } else { "installed" };
         Ok(
-            json!({"migration":VERSION,"outcome":"installed","event_seq":before,"backup":output.trim()}),
+            json!({"migration":step.version,"outcome":outcome,"event_seq":before,"backup":output.trim()}),
         )
     })();
     if result.is_ok() {

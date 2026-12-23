@@ -616,3 +616,49 @@ on exact replay. Retryable delivery failures remain pending for their item.
 The native service also accepts `--ready-file PATH` and writes the bound host
 and port after its authenticated routes are installed. Bind port zero to
 let the operating system allocate a fixture port without a handoff race.
+
+## Take back a false close
+
+Use `revert-close` when an item stands on `done` although its delivery does not
+exist, for example when only its specification reached `main` (D-7320). Record
+the decision first, then take one item or a tab-separated list back:
+
+```bash
+plangraph keeper --as router revert-close demo:ITEM D-101 --reason "only the spec landed"
+plangraph keeper --as router revert-close --from reverts.tsv   # KEY<TAB>D-NNN<TAB>REASON
+```
+
+The list sends one request per line, prints `KEY<TAB>reverted`, `already open`,
+`refused` or `unknown` with the detail, continues after a refusal and exits 1 when
+a line was not reverted. `unknown` means no answer arrived; running the list again
+is safe. The route needs migration 31
+(`plangraph keeper-restart --revert-close --apply ...`, with a `MIGRATION 31` GO);
+`--rollback` takes it out again and refuses while a reverted item has not been
+closed or cancelled.
+
+The item loses claim, lease, worker and review round. Events, reviews and
+evidence stay; evidence of the closed epoch does not count for the next close. A
+key is locked only while its newest closing event is newer than its newest
+`close_reverted`. The automatic close counts a landing only when it is newer
+than the revert, or when a GO row with a higher decision number than any on file
+at the revert names its commit head. A router `close_merged` with a GO row is
+not restricted.
+
+A reverted item whose `Plan-Item` commit is already on main still carries the
+merged-work hint: `ready` lists it only with `include_merged=1`, and its claim
+needs `force_stale` with a reason.
+
+Reports built from event history (`done_at`, the weekly closed count, the change
+log) still show the earlier close. A Keeper program without the native hooks
+keeps running on migration 31: it still treats the reverted key as locked, so it
+refuses claims and does not close it, lists it as `ready`, and its
+`admin verify` reports `unknown_event_type` and a cache mismatch for it.
+
+## Read commit aliases for a landing rehearsal
+
+For a repository whose Git history was rewritten, the Rust landing commands
+can read the project's recorded commit aliases from the Keeper PostgreSQL
+schema selected by PG_SCHEMA and PG_DSN. The read uses a read-only transaction
+and returns an identity mapping when the schema has no alias table. A removed
+commit or a conflicting or cyclic alias cannot prove a candidate's identity.
+The live closure and approval paths still require the literal candidate head.

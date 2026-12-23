@@ -1,4 +1,6 @@
 //! Persist exact per-item receipts and the review transition in Keeper's writer transaction.
+pub(super) use super::super::transaction::call;
+use super::super::transaction::write;
 use super::{proved, refused, Object, Python, Result};
 use crate::keeper_outbox::part_credit::{digest, Request, Verdict, VERB};
 use serde_json::{json, Value};
@@ -39,34 +41,9 @@ pub(super) fn apply<'py>(
         };
         Some(prepared)
     };
-    let none = py.module("builtins")?.attr("None")?;
-    let abort = py.module("builtins")?.attr("RuntimeError")?;
-    let fallback = py.arguments(&[&abort, &abort.call(&[], &[])?, &none])?;
-    let transaction = store.method("_write", &[])?;
-    let exit = transaction.attr("__exit__")?;
-    if transaction
-        .attr("__enter__")?
-        .call_preserving_error(&[], || Ok(()))?
-        .is_none()
-    {
-        return Ok(None);
-    }
-    match decision(py, store, principal, request, root, prepared.as_ref()) {
-        Ok(Some(reply)) => {
-            if exit
-                .call_preserving_error(&[&none, &none, &none], || Ok(()))?
-                .is_none()
-            {
-                return Ok(None);
-            }
-            Ok(Some(reply))
-        }
-        Ok(None) => py.unwind_error(&exit, &fallback),
-        Err(error) => {
-            py.rollback(&exit, &fallback);
-            Err(error)
-        }
-    }
+    write(py, store, || {
+        decision(py, store, principal, request, root, prepared.as_ref())
+    })
 }
 
 /// Warm the slow evidence verifiers before taking the Keeper writer fence.
@@ -238,15 +215,6 @@ fn check_binding(
         return Ok(false);
     }
     Ok(true)
-}
-
-/// Invoke an existing guard while allowing the HTTP layer to preserve its refusal.
-pub(super) fn call<'py>(
-    store: &Object<'py>,
-    name: &str,
-    args: &[&Object<'py>],
-) -> Result<Option<Object<'py>>> {
-    store.attr(name)?.call_preserving_error(args, || Ok(()))
 }
 
 /// Look up a B-tree-keyed durable receipt without re-running a state transition.

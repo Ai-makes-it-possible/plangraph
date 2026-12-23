@@ -21,9 +21,11 @@ mod reconcile;
 pub(super) mod reconcile_tests;
 mod release;
 pub(super) mod request_rss;
+mod revert_close;
 mod spec_prerequisites;
 mod startup;
 mod trace;
+mod transaction;
 mod unread_body;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};

@@ -145,15 +145,21 @@ impl Keeper {
     fn start(&mut self) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         self.python_env(&mut command);
+        command
+            .args(["keeper-policy", "serve-merge-refresh", "--config"])
+            .arg(&self.config)
+            .arg("--cursor-state")
+            .arg(self.root.path().join("cursor.json"))
+            .arg("--python")
+            .arg(test_python::command().get_program());
+        self.spawn(command);
+    }
+
+    /// Run a daemon command and wait for its health route.
+    fn spawn(&mut self, mut command: Command) {
         let log = self.root.path().join("daemon.log");
         self.child = Some(
             command
-                .args(["keeper-policy", "serve-merge-refresh", "--config"])
-                .arg(&self.config)
-                .arg("--cursor-state")
-                .arg(self.root.path().join("cursor.json"))
-                .arg("--python")
-                .arg(test_python::command().get_program())
                 .stdout(Stdio::null())
                 .stderr(fs::File::create(&log).unwrap())
                 .spawn()
@@ -266,6 +272,7 @@ fn undeployed_view_uses_scoped_obligations_contract_declaration() {
         ("POST", "/v1/part_review_context"),
         ("POST", "/v1/part_review_reconcile"),
         ("POST", "/v1/part_review_receipts"),
+        ("POST", "/v1/revert_close"),
     ] {
         assert!(native
             .iter()
@@ -282,7 +289,7 @@ fn undeployed_view_uses_scoped_obligations_contract_declaration() {
             }
         }
     }
-    assert_eq!(native.len(), 4);
+    assert_eq!(native.len(), 5);
     assert_eq!(
         shared
             .iter()
@@ -290,7 +297,7 @@ fn undeployed_view_uses_scoped_obligations_contract_declaration() {
             .map(route_key)
             .collect::<BTreeSet<_>>()
             .len(),
-        49
+        50
     );
 }
 
@@ -659,6 +666,8 @@ fn deployed_edge_gates_ready_and_claim_through_native_verbs() {
 
 #[path = "native/migration.rs"]
 mod migration;
+#[path = "native/revert_close.rs"]
+mod revert_close;
 #[path = "native/unread_body.rs"]
 mod unread_body;
 

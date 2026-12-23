@@ -986,13 +986,13 @@ PostgreSQL database for the duration of each fixture command. They set
 The [local check evidence fixture](keeper-operations.md#local-check-evidence)
 exercises binary selection independently of PostgreSQL.
 
-## Read commit aliases for a landing rehearsal
+## Revert a false close
 
-For a repository whose Git history was rewritten, the Rust landing commands
-can read the project's recorded commit aliases from the Keeper PostgreSQL
-schema selected by PG_SCHEMA and PG_DSN. The read uses a read-only transaction
-and returns an identity mapping when the schema has no alias table. A removed
-commit or a conflicting or cyclic alias cannot prove a candidate's identity.
-The live closure and approval paths still require the literal candidate head.
+`plangraph keeper --as router revert-close KEY D-NNN --reason TEXT`
+(`POST /v1/revert_close`, router only) takes a `done` item back to `open` at the
+next epoch, whatever closed it. The `close_reverted` event records the close it
+takes back; history stays, and a newer close locks the key again. Dependants are
+blocked again, and the automatic close needs a newer landing or a newer GO row.
+Use and limits: [Take back a false close](keeper-operations.md#take-back-a-false-close).
 
 Part-credit delivery preserves each item's independent receipt across retries.

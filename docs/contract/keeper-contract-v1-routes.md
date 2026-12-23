@@ -420,3 +420,16 @@ response includes the versioned window, source revision, completeness, count
 and durable receipt references, plus a digest of the window. A bounded window
 containing legacy outcomes whose family proof is unavailable is marked
 incomplete. The legacy receipt read retains its existing response shape.
+
+### `POST /v1/revert_close`
+
+The router submits `{key, decision_id, reason}` to take back the close of a
+`done` item. The decision must be in the decisions file, as for `reopen`, and
+the reason has 1 to 500 characters. Keeper appends `close_reverted` with the
+reason, decision, principal and the sequence number of the close, and sets the
+item to `open` at the next epoch with no claim, lease, worker or review round.
+The reply is `{key, state: "open", epoch, close_seq, decision_id, already:
+false}`. Repeating the same decision and reason answers `{key, state, already:
+true}` and writes nothing. An item that is not `done` is refused `bad_state`
+with its state, an unknown key `not_found`, and a Keeper without migration 31
+`unavailable`.

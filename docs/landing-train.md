@@ -123,8 +123,9 @@ the GO-REQ (only passing targets) and one `blocker` line per refused target; `--
 `pg define` file with a blocker item for each. When a train raises the Keeper
 Postgres schema, the GO carries `MIGRATION <version>` and the matching
 `plangraph keeper-restart` command. The native deployment migration uses
-`keeper-restart --deployment-state --apply`. The schema reader checks the
-pinned legacy registry and the native migration source.
+`keeper-restart --deployment-state --apply`, the close reversal migration
+`keeper-restart --revert-close --apply`. The schema reader checks the
+pinned legacy registry and the native migration sources.
 
 The WSL cache guard system family also requires a root-owned, non-symlink
 executable without group or other write permission and a positive memory floor.
@@ -349,7 +350,7 @@ skipped.
 For a rewritten project, set `PG_SCHEMA` and `PG_DSN` in the environment of
 `land-train finish`, `land-train go-collect`, and `land-train keeper-schema --slug OWNER/NAME`.
 The commands read the project's
-[recorded commit aliases](KEEPER.md#read-commit-aliases-for-a-landing-rehearsal) to match recorded
+[recorded commit aliases](keeper-operations.md#read-commit-aliases-for-a-landing-rehearsal) to match recorded
 GO heads for rehearsal. The collector keeps the literal head in the evidence,
 and live approval requires that head to match the candidate exactly. Finish
 and keeper-schema also resolve the local Git range. Finish queries hosted CI

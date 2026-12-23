@@ -88,7 +88,8 @@ fn http_error_body(
     diagnostic: String,
 ) -> Result<Value, String> {
     let code = body["error"].as_str().unwrap_or("");
-    if route == "land" && (300..500).contains(&status) && !code.is_empty() {
+    if matches!(route, "land" | "revert_close") && (300..500).contains(&status) && !code.is_empty()
+    {
         if let Some(message) = body["msg"].as_str().filter(|msg| !msg.trim().is_empty()) {
             let message = scrubbed_message(message);
             return Err(format!(

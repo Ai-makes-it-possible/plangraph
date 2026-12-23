@@ -59,7 +59,7 @@ impl Python {
                 class.set(name, &descriptor.call(&[&gate], &[])?)?;
             }
         }
-        Ok(())
+        self.bind_revert_close()
     }
 
     /// Inspect each distinct landing once before the frozen close takes the writer lock.

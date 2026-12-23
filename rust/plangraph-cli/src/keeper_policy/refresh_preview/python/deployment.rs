@@ -26,6 +26,7 @@ impl Python {
     pub(in super::super) fn deployment_client(&self, args: &[String]) -> Result<i32> {
         read::install_text(self)?;
         super::deployment_graph::install_client(self, args)?;
+        self.bind_revert_close()?;
         let cli = self.module("plangraph.keeper.cli")?;
         match cli
             .attr("main")?
