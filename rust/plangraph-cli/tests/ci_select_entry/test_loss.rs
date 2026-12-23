@@ -193,6 +193,111 @@ fn select_names_the_merge_that_drops_a_restoration() {
     assert_eq!(notices(root, &base, &merge), [line(SUITE, "early", &merge)]);
 }
 
+/// A side that brought the test back wins over a later removal on the side that did not.
+#[test]
+fn select_names_the_merge_that_drops_a_restoration_after_a_second_removal() {
+    let temp = repo();
+    let root = temp.path();
+    let base = git(root, &["rev-parse", "main"]);
+    write(root, SUITE, &tests(&["keep"]));
+    commit(root, "delete, shared by both sides");
+    git(root, &["checkout", "-qb", "side"]);
+    write(root, SUITE, &tests(&["keep", "early"]));
+    commit(root, "restore and keep");
+    git(root, &["checkout", "-q", "part"]);
+    write(root, SUITE, &tests(&["keep", "early"]));
+    commit(root, "restore");
+    write(root, SUITE, &tests(&["keep"]));
+    commit(root, "delete again");
+    git(root, &["merge", "-q", "--no-ff", "--no-commit", "side"]);
+    write(root, SUITE, &tests(&["keep"]));
+    let merge = commit(root, "take the side without its restoration");
+    assert_eq!(notices(root, &base, &merge), [line(SUITE, "early", &merge)]);
+}
+
+/// A side that cannot have brought the test back is not read.
+#[test]
+fn select_does_not_read_a_side_that_restored_nothing() {
+    let temp = repo();
+    let root = temp.path();
+    let base = git(root, &["rev-parse", "main"]);
+    git(root, &["checkout", "-qb", "side"]);
+    write(root, SUITE, "fn also broken(\n");
+    commit(root, "an unreadable side");
+    git(root, &["checkout", "-q", "part"]);
+    write(root, SUITE, &tests(&["keep"]));
+    let lost = commit(root, "delete");
+    git(
+        root,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "--no-commit",
+            "-s",
+            "ours",
+            "side",
+        ],
+    );
+    let merge = commit(root, "merge the side, keep this tree");
+    assert_eq!(notices(root, &base, &merge), [line(SUITE, "early", &lost)]);
+}
+
+/// A side with a history of its own restored nothing and hides no loss.
+#[test]
+fn select_names_the_removal_beside_an_unrelated_side() {
+    let temp = repo();
+    let root = temp.path();
+    let base = git(root, &["rev-parse", "main"]);
+    write(root, SUITE, &tests(&["keep"]));
+    let lost = commit(root, "delete");
+    git(root, &["checkout", "-q", "--orphan", "side"]);
+    git(root, &["rm", "-rqf", "."]);
+    write(root, "src/own.txt", "own\n");
+    commit(root, "a history of its own");
+    git(root, &["checkout", "-q", "part"]);
+    git(
+        root,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "--allow-unrelated-histories",
+            "-m",
+            "take it",
+            "side",
+        ],
+    );
+    let merge = git(root, &["rev-parse", "HEAD"]);
+    assert_eq!(notices(root, &base, &merge), [line(SUITE, "early", &lost)]);
+}
+
+/// A rename main made reaches the pull request by a merge and moves the identities with it.
+#[test]
+fn select_follows_a_rename_that_main_made() {
+    let moved = "rust/demo/tests/moved.rs";
+    for (part, lost) in [
+        (&["keep", "early", "added"][..], None),
+        (&["keep"][..], Some("early")),
+    ] {
+        let temp = repo();
+        let root = temp.path();
+        write(root, SUITE, &tests(part));
+        let changed = commit(root, "change the suite under its old name");
+        git(root, &["checkout", "-q", "main"]);
+        git(root, &["mv", SUITE, moved]);
+        let base = commit(root, "main renames the suite");
+        git(root, &["checkout", "-q", "part"]);
+        git(root, &["merge", "-q", "--no-ff", "-m", "take main", "main"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        let expected: Vec<_> = lost
+            .map(|name| line(moved, name, &changed))
+            .into_iter()
+            .collect();
+        assert_eq!(notices(root, &base, &head), expected, "{part:?}");
+    }
+}
+
 /// A test the head has at its merge-base path under its name is there, whatever file a rename
 /// carried the old content to.
 #[test]

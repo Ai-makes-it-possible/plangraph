@@ -103,14 +103,15 @@ TEST-DROP rust/demo/tests/suite.rs::module::name dropped by <full commit id>
 The commit is the last one on the head's history that removed the test, which can be a
 merge of `main` or a conflict resolution. A merge whose first parent still held the test is
 named itself, even when another side had removed it earlier. So is a merge that leaves out
-the test a parent had restored after its removal. A test keeps its identity when
-Git pairs its file with a renamed one. A test of the same name in another file, or at a path
-that file was renamed away from, does not replace it; the path it had at the merge base still
-counts. Kept and restored tests print nothing. Paths are read literally, and the line escapes
-colons and control characters of a path with a backslash. The names come from the reader
-behind `pg-spawnd test-inventory`, so a test a macro generates is not seen. When history or
-a needed file cannot be read, or the checkout is shallow, or there is more than one merge
-base, the notice is the single line `TEST-DROP unavailable: <reason>`.
+a test one parent holds and the history the parents share lacks: that parent had restored
+it. A test keeps its identity when Git pairs its file with a renamed one, also when `main`
+made the rename and the pull request took it by a merge. A test of the same name in another
+file, or at a path that file was renamed away from, does not replace it; the path it had at
+the merge base still counts. Kept and restored tests print nothing. Paths are read literally,
+and the line escapes colons and control characters of a path with a backslash. The names come
+from the reader behind `pg-spawnd test-inventory`, so a test a macro generates is not seen.
+When history or a needed file cannot be read, or the checkout is shallow, or there is more
+than one merge base, the notice is the single line `TEST-DROP unavailable: <reason>`.
 
 The notice changes neither the selection, the workflow outputs nor the exit code.
 `plangraph ci reuse-full` prints it too, after it has accepted a proof, when

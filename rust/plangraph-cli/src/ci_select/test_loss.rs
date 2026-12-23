@@ -1,6 +1,7 @@
 //! The TEST-DROP notice: Rust tests a pull request has at its merge base with main and lacks at
 //! its head, each with the commit that removed it. It warns on stderr and decides nothing.
-use pg_worker_core::{git::git_bytes, rust_test_inventory};
+use pg_worker_core::git::{git_bytes, GitError};
+use pg_worker_core::rust_test_inventory;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
@@ -25,8 +26,9 @@ pub(super) fn report(root: &Path, base: &str, head: &str) {
 
 struct Repository<'r> {
     root: &'r Path,
-    /// Per commit of the range: a renamed path to the path it has at the merge base.
-    origins: HashMap<String, HashMap<String, String>>,
+    merge_base: String,
+    /// Per commit: a renamed path to the path it has at the merge base.
+    origins: RefCell<HashMap<String, Rc<HashMap<String, String>>>>,
     parents: HashMap<String, Vec<String>>,
     names: RefCell<HashMap<String, Rc<Vec<String>>>>,
 }
@@ -115,16 +117,34 @@ impl Repository<'_> {
         Ok(names)
     }
 
+    /// A commit's renamed paths against the merge base. The walk fills in the commits of the
+    /// range; an older one is compared with the merge base itself.
+    fn renames(&self, commit: &str) -> Result<Rc<HashMap<String, String>>, String> {
+        if let Some(found) = self.origins.borrow().get(commit) {
+            return Ok(found.clone());
+        }
+        let renames: HashMap<_, _> = self
+            .changes(&self.merge_base, commit)?
+            .into_iter()
+            .filter(|(status, ..)| *status == b'R')
+            .map(|(_, first, path)| (path, first))
+            .collect();
+        let renames = Rc::new(renames);
+        self.origins
+            .borrow_mut()
+            .insert(commit.to_owned(), renames.clone());
+        Ok(renames)
+    }
+
     /// Whether a commit holds a test under its first path or any name it was renamed to.
     fn present(&self, commit: &str, (origin, name): &Identity) -> Result<bool, String> {
-        let renames = self.origins.get(commit);
+        let renames = self.renames(commit)?;
         let mut paths: Vec<&str> = renames
-            .into_iter()
-            .flatten()
+            .iter()
             .filter(|(_, first)| *first == origin)
             .map(|(path, _)| path.as_str())
             .collect();
-        if renames.is_none_or(|renames| renames.get(origin).is_none_or(|first| first == origin)) {
+        if renames.get(origin).is_none_or(|first| first == origin) {
             paths.push(origin);
         }
         for path in paths {
@@ -135,24 +155,27 @@ impl Repository<'_> {
         Ok(false)
     }
 
-    /// Whether the history of `commit` inside the range holds `ancestor`.
-    fn descends(&self, commit: &str, ancestor: &str) -> bool {
-        let (mut queue, mut seen) = (vec![commit], BTreeSet::new());
-        while let Some(next) = queue.pop() {
-            if next == ancestor {
-                return true;
-            }
-            if seen.insert(next) {
-                let parents = self.parents.get(next).into_iter().flatten();
-                queue.extend(parents.map(String::as_str));
+    /// Whether `side` brought the test back: it holds it and the history it shares with
+    /// `lacking` does not. A side whose shared history holds the test is not read.
+    fn restores(&self, lacking: &str, side: &str, test: &Identity) -> Result<bool, String> {
+        let shared = ["--no-replace-objects", "merge-base", "--all", lacking, side];
+        let shared = match git_bytes(self.root, &shared) {
+            Ok(out) => String::from_utf8_lossy(&out).into_owned(),
+            // The two histories have no commit in common.
+            Err(GitError::Failed { code: Some(1), .. }) => String::new(),
+            Err(error) => return Err(error.to_string()),
+        };
+        for commit in shared.split_whitespace() {
+            if self.present(commit, test)? {
+                return Ok(false);
             }
         }
-        false
+        self.present(side, test)
     }
 
     /// The last commit on the head's lineage where the test went from present to absent.
     /// `commit` lacks the test. It removed it when its first parent holds it, or when another
-    /// parent restored it after an earlier removal; otherwise that removal stands.
+    /// parent had brought it back after an earlier removal; otherwise that removal stands.
     fn dropped_by(
         &self,
         commit: &str,
@@ -163,25 +186,25 @@ impl Repository<'_> {
             return Ok(None);
         }
         let parents = self.parents.get(commit).cloned().unwrap_or_default();
-        let (mut holders, mut lacking) = (Vec::new(), Vec::new());
+        let mut held = false;
         for (side, parent) in parents.iter().enumerate() {
             if self.present(parent, test)? {
                 if side == 0 {
                     return Ok(Some(commit.to_owned()));
                 }
-                holders.push(parent);
+                held = true;
             } else if self.parents.contains_key(parent) {
-                lacking.push(parent);
+                if let Some(found) = self.dropped_by(parent, test, seen)? {
+                    for other in parents.iter().filter(|other| *other != parent) {
+                        if self.restores(parent, other, test)? {
+                            return Ok(Some(commit.to_owned()));
+                        }
+                    }
+                    return Ok(Some(found));
+                }
             }
         }
-        for parent in lacking {
-            if let Some(found) = self.dropped_by(parent, test, seen)? {
-                // A side that holds the test and descends from that removal restored it.
-                let restored = holders.iter().any(|side| self.descends(side, &found));
-                return Ok(Some(if restored { commit.to_owned() } else { found }));
-            }
-        }
-        Ok((!holders.is_empty()).then(|| commit.to_owned()))
+        Ok(held.then(|| commit.to_owned()))
     }
 }
 
@@ -189,7 +212,8 @@ impl Repository<'_> {
 fn losses(root: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
     let mut repo = Repository {
         root,
-        origins: HashMap::new(),
+        merge_base: String::new(),
+        origins: RefCell::default(),
         parents: HashMap::new(),
         names: RefCell::default(),
     };
@@ -203,6 +227,7 @@ fn losses(root: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
         return Err("the pull request has no single merge base".into());
     };
     let merge_base = merge_base.to_owned();
+    repo.merge_base.clone_from(&merge_base);
     // Only files that differ between the two ends can have lost a test.
     let mut candidates = BTreeSet::new();
     for (status, old, _) in repo.changes(&merge_base, &head)? {
@@ -230,24 +255,27 @@ fn losses(root: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
         // The first parent's paths win; the other sides add the renames they alone know.
         let mut origins = HashMap::new();
         for parent in parents.iter().rev() {
-            origins.extend(repo.origins.get(parent).cloned().unwrap_or_default());
+            let known = repo.renames(parent)?;
+            origins.extend(
+                known
+                    .iter()
+                    .map(|(path, first)| (path.clone(), first.clone())),
+            );
         }
         for parent in &parents {
+            let known = repo.renames(parent)?;
             for (status, old, new) in repo.changes(parent, &commit)? {
                 if status == b'R' {
-                    let first = repo
-                        .origins
-                        .get(parent)
-                        .and_then(|renames| renames.get(&old))
-                        .unwrap_or(&old)
-                        .clone();
+                    let first = known.get(&old).unwrap_or(&old).clone();
                     // The old path no longer stands for the renamed file.
                     origins.remove(&old);
                     origins.insert(new, first);
                 }
             }
         }
-        repo.origins.insert(commit.clone(), origins);
+        repo.origins
+            .borrow_mut()
+            .insert(commit.clone(), Rc::new(origins));
         repo.parents.insert(commit, parents);
     }
     let mut lines = Vec::new();

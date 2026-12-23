@@ -375,6 +375,11 @@ answer one real failure.
    Chromium with `playwright install --with-deps` under a 285 s bounded step and
    exits 124 on a cache miss (UI tests in headless Chromium, 16 failed attempts
    in four days); restore the browser from the cache or the runner image.
+9. A fixture that runs `plangraph ci select` for a pull request removes
+   `GITHUB_STEP_SUMMARY` from the child or points it into the fixture. The command
+   appends the jobs the run skips to that file, so an inherited one puts fixture
+   output into the summary of the run that is testing it. Example:
+   plangraph-cli/tests/ci_select_entry/tree_guards.rs.
 
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
