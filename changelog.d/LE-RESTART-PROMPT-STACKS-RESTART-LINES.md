@@ -1,0 +1,1 @@
+- **LE-RESTART-PROMPT-STACKS-RESTART-LINES:** a restart prompt now holds exactly one restart line, also after several restarts in a row. `pg-spawnd session-lifecycle restart-prompt` renders it for callers such as a context watchdog.

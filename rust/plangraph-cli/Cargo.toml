@@ -5,7 +5,7 @@ edition = "2021"
 default-run = "plangraph"
 
 [package.metadata.plangraph]
-host-binaries = ["plangraph"]
+host-binaries = ["plangraph", "handoff-check"]
 
 [dependencies]
 og-memory = { path = "../og-memory" }

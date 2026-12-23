@@ -2,6 +2,7 @@
 //! handoff and card; this starts the role from them directly, proves the start and
 //! alerts once when it cannot. The watchdog stays the safety net behind it.
 
+use super::late_notes;
 use super::lifecycle::{
     claim_stamp, launch_spec, lock_role, other_live, own_role, read_json, role_stopped, session_id,
     sha256_of, start_role, stop_verified, Ctx, Host, LockError,
@@ -116,6 +117,11 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     }
     if let Err(reason) = claim_stamp(&ctx.state, &role, &handoff, host.now()) {
         return Outcome::Skipped(reason);
+    }
+    if let Err(error) = late_notes::after_ready(&marker, &handoff) {
+        host.alert(&format!(
+            "ready successor {role}: late notes not written: {error}"
+        ));
     }
     match start_role(host, ctx, &role, &spec, &handoff) {
         Ok(id) => {

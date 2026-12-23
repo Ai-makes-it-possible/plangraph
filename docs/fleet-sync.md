@@ -215,6 +215,10 @@ receipt gates.
 When every tool already resolves on `PATH`, `host-sync` prints `OK <tool>: ...`
 and performs no filesystem writes.
 
+`handoff-check` is a binary of the release ([the card check](handoff-check.md)). Once
+`<bin>/handoff-check` is that binary, `host-sync` repoints a link to the router checkout's script
+that comes earlier on `PATH` (`LINKED`), and fails on any other executable that shadows it.
+
 When any tool is missing from `PATH`, `host-sync` resolves the target bin
 directory (`--bin-dir` or `$HOME/.local/bin`) and checks that it appears on
 `PATH`, locates the private data checkout (`--data-dir`, `PG_DATA_DIR`, or the

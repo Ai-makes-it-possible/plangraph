@@ -285,3 +285,74 @@ fn a_future_dated_attended_marker_counts_as_attended_for_a_stop_and_stays() {
     assert!(crate::session::is_attended_for_stop(&marker, 1800, now));
     assert!(marker.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn an_edit_after_ready_reaches_the_successors_digest_through_the_late_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = setup(dir.path());
+    let work = dir.path().join("work");
+    let edited = "snapshot body\nthe release failed, roll it back\n";
+    fs::write(work.join("h.md"), edited).unwrap();
+    let host = Fake::new(
+        vec![row(OLD, "routing-0001", Some("working"), 1)],
+        vec![NEW1],
+        vec![],
+    );
+    assert_eq!(
+        successor::run(&host, &ctx(dir.path()), &marker),
+        Outcome::Started(NEW1.to_owned())
+    );
+    let digest = || {
+        plangraph_cli::site::late_notes::section(&dir.path().join("state"), dir.path(), "routing")
+            .join("\n")
+    };
+    let page = digest();
+    assert!(
+        page.contains("+ the release failed, roll it back"),
+        "{page}"
+    );
+    // Notes about an older ready snapshot are not shown after the next ready replaced it.
+    fs::write(work.join("h.ready-snapshot.md"), edited).unwrap();
+    assert_eq!(digest(), "");
+}
+
+#[test]
+fn restart_prompt_restarts_twice_without_stacking_legacy_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path());
+    let prompt = dir.path().join("work/prompt.md");
+    let restart = dir.path().join("state/launch/routing.restart.md");
+    let host = Fake::new(vec![], vec![NEW1, NEW2, NEW1], vec![]);
+    let launch = |source: &Path, handoff: &str| {
+        let spec = json!({"model": "m", "effort": "e", "prompt_file": source, "cwd": "/work"});
+        super::super::lifecycle::launch(
+            &host,
+            &ctx(dir.path()),
+            "routing",
+            &spec,
+            Path::new(handoff),
+            false,
+        )
+        .unwrap();
+        fs::read_to_string(&restart).unwrap()
+    };
+    let current = |handoff: &str| {
+        format!("Restart from handoff {handoff}. Run `plangraph resume-digest --role routing` first.\n\nRole: x\r\n")
+    };
+    // The directive shares its paragraph with the role text.
+    fs::write(
+        &prompt,
+        "Restart from handoff /a.md. Run `resume-digest` first.\r\nRole: x\r\n",
+    )
+    .unwrap();
+    assert_eq!(launch(&prompt, "/b.md"), current("/b.md"));
+    // Two stacked directives, then the generated prompt as the next source.
+    fs::write(
+        &prompt,
+        "Restart from handoff /b.md.\r\n\r\nRestart from handoff /a.md.\r\nRole: x\r\n",
+    )
+    .unwrap();
+    assert_eq!(launch(&prompt, "/c.md"), current("/c.md"));
+    assert_eq!(launch(&restart, "/d.md"), current("/d.md"));
+}

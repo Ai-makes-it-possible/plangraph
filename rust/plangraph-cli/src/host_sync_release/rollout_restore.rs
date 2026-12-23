@@ -228,7 +228,19 @@ impl Snapshot {
             if Path::new(name).file_name() != Some(OsStr::new(name)) {
                 return Err("invalid candidate binary name".into());
             }
-            paths.push(bin.join(name));
+            let path = bin.join(name);
+            match crate::host_sync::checker::router_link(&path) {
+                // The release replaces this link; a rollback puts it back.
+                Some(link) if !self.files.iter().any(|b| b.target == path) => {
+                    self.files.push(FileBackup {
+                        target: path,
+                        copy: None,
+                        link: Some(link),
+                    });
+                }
+                Some(_) => {}
+                None => paths.push(path),
+            }
         }
         self.capture_paths(&paths)
     }

@@ -1,0 +1,1 @@
+- **HANDOFF-IN-FLIGHT-LINES-VERIFIED:** `handoff-check` refuses a card whose `## In flight` line names a dead pid, a run that is not running, or a log that is missing or ends in an error, and quotes the line. A line that names another computer is checked there; one that does not answer is unknown, not dead.

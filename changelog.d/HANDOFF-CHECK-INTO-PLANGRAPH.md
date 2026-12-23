@@ -1,0 +1,1 @@
+- **HANDOFF-CHECK-INTO-PLANGRAPH:** `handoff-check` is now a Rust binary of the release, so the context guard's `ready` step works on a computer without the router data checkout. A release replaces the old link to the router script instead of refusing to publish over it, and `--check-card-json` gives the reasons to a watchdog.

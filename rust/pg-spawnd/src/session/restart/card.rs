@@ -1,4 +1,4 @@
-use super::{handoff_paths, lifecycle::sha256_of};
+use super::{handoff_paths, late_notes, lifecycle::sha256_of};
 use crate::session::{
     paths::{read_text, resolve, var, Paths},
     policy, role_of, Request,
@@ -129,6 +129,11 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
         let selected = marked("card").as_ref() == Some(&path) || card == path;
         if selected && matches(&handoff_snapshot, "handoff_sha256") && matches(&card, "card_sha256")
         {
+            if !args.dry {
+                if let Err(error) = late_notes::after_ready(&ready, &handoff_snapshot) {
+                    eprintln!("fleet-launch: warning: late notes not written: {error}");
+                }
+            }
             return Ok(Some(Card {
                 path: card,
                 handoff: handoff_snapshot,

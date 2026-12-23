@@ -130,6 +130,9 @@ routes carry `wsl_distro` and `env.PATH`. The PATH is a colon-separated list of
 absolute guest directories, using letters, digits and `_./+-`. Include the
 guest's user tool directory and system tool directories.
 
+The [handoff card check](handoff-check.md) asks these computers over the same route. It judges
+session and process liveness with `pg_worker_core::session_live`, which `pg-spawnd` shares.
+
 ## Operator view: local Rust rule source
 
 `placement_rule_store::RuleSource` accepts a configured env-file path (or None),

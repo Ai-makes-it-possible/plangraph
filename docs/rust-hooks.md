@@ -361,6 +361,7 @@ Regular pull requests run the [repository guards](ci-gate.md#pr-repository-guard
 Classified docs-only heads use the native changelog and spec skill-link checks on both workflow events.
 
 The ready test fixtures generate their handoff with the checkout-built Rust CLI.
+One of them runs `ready` with the checkout-built `handoff-check` as the only checker on `PATH`.
 The Rust integration test runs the hook directly with an isolated tool path.
 The fleet helper supplies `PLANGRAPH_CI_BIN` to pytest. Local pytest can receive
 that executable or build it from the checkout with Cargo.

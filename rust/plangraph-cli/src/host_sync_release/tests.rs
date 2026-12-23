@@ -67,3 +67,47 @@ fn fleet_artifact_receipt_does_not_probe_process_inventory() {
     assert_eq!(reader_readback(false, unavailable).unwrap(), (None, None));
     assert!(reader_readback(true, unavailable).is_err());
 }
+
+/// A host that linked the router checkout's checker has a link where the release publishes
+/// its own: the rollout records it for the rollback instead of refusing the whole release.
+#[cfg(unix)]
+#[test]
+fn a_router_checker_link_is_recorded_before_the_release_replaces_it() {
+    let root = tempfile::tempdir().unwrap();
+    let script = root.path().join("data/router/bin/handoff-check");
+    fs::create_dir_all(script.parent().unwrap()).unwrap();
+    fs::write(&script, "#!/bin/sh\n").unwrap();
+    let bin = root.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(&script, bin.join("handoff-check")).unwrap();
+    let mut snapshot = rollout::restore::Snapshot::start_release(
+        &root.path().join("pending"),
+        root.path(),
+        root.path(),
+        false,
+        "base",
+        "candidate",
+        None,
+    )
+    .unwrap();
+    snapshot
+        .capture_binaries(&bin, &["handoff-check".to_owned()])
+        .unwrap();
+    let journal = serde_json::to_value(&snapshot).unwrap();
+    let kept = journal["files"].as_array().unwrap().last().unwrap();
+    assert_eq!(kept["link"], json!(script), "{journal}");
+
+    let source = root.path().join("source");
+    fs::write(&source, b"native checker").unwrap();
+    build::publish(&source, &bin.join("handoff-check"), None).unwrap();
+    assert!(fs::symlink_metadata(bin.join("handoff-check"))
+        .unwrap()
+        .is_file());
+    assert_eq!(fs::read_to_string(&script).unwrap(), "#!/bin/sh\n");
+
+    // Any other link in a release path stays refused.
+    std::os::unix::fs::symlink(root.path().join("elsewhere"), bin.join("other")).unwrap();
+    assert!(snapshot
+        .capture_binaries(&bin, &["other".to_owned()])
+        .is_err());
+}

@@ -1,0 +1,1 @@
+- **HANDOFF-READY-SNAPSHOT:** a restart that starts from the ready snapshot writes what the session changed afterwards to `<stem>.late-notes.md` next to the handoff, and `plangraph resume-digest` shows it to the successor.

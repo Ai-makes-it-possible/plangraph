@@ -3,6 +3,8 @@
 //! The successor step of `ready` and the boot resume both start a role through `start_role`.
 
 use crate::session::role_of;
+pub use pg_worker_core::session_live::row_is_live;
+pub(super) use pg_worker_core::session_live::worker_is_live;
 use regex::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -65,55 +67,6 @@ static STARTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^fleet-launch: started ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$")
         .unwrap()
 });
-
-/// One definition of "this `claude agents --json` row is a live session" (the fleet's
-/// `fleet_hosts.is_live_row`): an interactive row carries `status` and needs a live process;
-/// a background row carries `state` only, and the daemon keeps its record after the worker
-/// died, so it is live only when the daemon roster has a running worker for it. `workers` is
-/// the daemon roster's worker map; `start_of` reads the start time of a process id.
-pub fn row_is_live(row: &Value, workers: &Value, start_of: &dyn Fn(i64) -> Option<String>) -> bool {
-    if row["status"].as_str().is_some_and(|s| !s.is_empty()) {
-        return row["state"] != "done" && worker_is_live(row, workers, start_of);
-    }
-    if !matches!(row["state"].as_str(), Some("working" | "blocked")) {
-        return false;
-    }
-    worker_is_live(row, workers, start_of)
-}
-
-/// Verify a session's process identity against the daemon roster or its interactive row.
-pub(super) fn worker_is_live(
-    row: &Value,
-    workers: &Value,
-    start_of: &dyn Fn(i64) -> Option<String>,
-) -> bool {
-    let by_id = row["id"].as_str().and_then(|id| workers.get(id));
-    let worker = by_id.or_else(|| {
-        let sid = row["sessionId"].as_str()?;
-        workers
-            .as_object()?
-            .values()
-            .find(|w| w["sessionId"] == sid)
-    });
-    let process = match worker {
-        Some(worker) => worker,
-        None if row["status"]
-            .as_str()
-            .is_some_and(|status| !status.is_empty()) =>
-        {
-            row
-        }
-        None => return false,
-    };
-    let Some(pid) = process["pid"].as_i64().filter(|pid| *pid > 0) else {
-        return false;
-    };
-    match (start_of(pid), process["procStart"].as_str()) {
-        (None, _) => false,
-        (Some(_), None | Some("")) => true,
-        (Some(found), Some(recorded)) => found == recorded,
-    }
-}
 
 /// Whether `row` belongs to `role`: by its counter name (a resumed or renamed session keeps
 /// the `<role>-NNNN` prefix) or as the session the role's launch record names.
@@ -290,25 +243,15 @@ pub fn release_stamp(state: &Path, role: &str) {
     let _ = fs::remove_file(state.join("role-locks").join(format!("{role}.last.json")));
 }
 
-/// The prompt a restart starts from: the launch spec's prompt file without an earlier
-/// restart line, behind a fresh one naming `handoff`.
+/// The prompt a restart starts from: the body of the launch spec's prompt file behind the
+/// one restart line naming `handoff`.
 fn restart_prompt(role: &str, spec: &Value, handoff: &Path, minimal: bool) -> String {
     let original = spec["prompt_file"]
         .as_str()
         .filter(|_| !minimal)
         .and_then(|p| fs::read_to_string(p).ok())
         .unwrap_or_default();
-    let body = if original.starts_with("Restart from handoff ") {
-        original.split_once('\n').map_or("", |(_, rest)| rest)
-    } else {
-        original.as_str()
-    };
-    let body = body.strip_prefix('\n').unwrap_or(body);
-    format!(
-        "Restart from handoff {}. Run `plangraph resume-digest --role {}` first.\n\n{body}",
-        handoff.display(),
-        crate::session::paths::shell_quote(role)
-    )
+    super::prompt::render(role, handoff, &original)
 }
 
 /// Stops a session: `claude stop` takes the short job id, the first eight characters.

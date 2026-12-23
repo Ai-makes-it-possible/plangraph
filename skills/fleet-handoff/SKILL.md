@@ -3,9 +3,8 @@ name: fleet-handoff
 description: Use when the context guard prints HANDOFF-NOW or HARD-CAP, or before an L1/L2 session stops. Writes the full handoff file plus the fixed status card next to it, checks the card with handoff-check, then runs the guard's ready step.
 ---
 
-Source `router/config` in the router data checkout. Resolve
-`bin/handoff-check` under `ROUTER_HOME`. It writes to `FLEET_WORKLOG` when
-set and otherwise uses the fleet state worklog documented by the wrapper.
+`handoff-check` is on `PATH` on every fleet host (`docs/handoff-check.md`). It writes to
+`FLEET_WORKLOG` when set and otherwise to `~/.local/state/fleet/worklog.jsonl`.
 
 # Fleet handoff (every L1/L2)
 
@@ -57,7 +56,7 @@ set and otherwise uses the fleet state worklog documented by the wrapper.
 `## Done` lists everything finished since your previous card: one line each, UTC stamp, id, evidence. Write `-` for the sha only when nothing was committed.
 `## Traps` records a capacity limit with its measured cause and the keeper item that fixes it.
 
-3. Run `$ROUTER_HOME/bin/handoff-check <card> --log`. On exit 1 it prints one reason per line: fix the card and rerun until it exits 0. `--log` adds the new Done lines to `FLEET_WORKLOG`, each once.
+3. Run `handoff-check <card> --log`. On exit 1 it prints one reason per line: fix the card and rerun until it exits 0. `--log` adds the new Done lines to `FLEET_WORKLOG`, each once.
 4. Then run the guard's `ready` step with the absolute command from the HANDOFF-NOW or HARD-CAP line: `python3 <absolute-guard-path> ready <handoff-path>` (copy it from the message; the guard path differs per install). Never run the hook wrapper (`ctx_guard_session.py`): it has no ready step and exits 2. `ready` exits 0 only after it wrote the marker; on any other exit fix what it names and rerun. The watchdog relaunches you only from a fresh handoff plus card and alerts routing when a session at its cap has no marker.
 5. Close out as your brief says (for example CARD-READY or RECYCLE-READY with the paths) and stop. Start no new work.
 

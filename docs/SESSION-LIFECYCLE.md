@@ -121,6 +121,15 @@ Run `plangraph handoff-form template` to print a valid starting handoff. Replace
 title and fill the applicable sections before marking the handoff ready.
 The checker treats a code fence in a list item as a code block when reading headings.
 
+### Late notes
+
+A restart can start from the snapshot pair that `ready` saved (`<stem>.ready-snapshot.md`). When
+the session changed its handoff or card after `ready`, the restart writes the changed lines to
+`<stem>.late-notes.md` next to the original handoff (`+` new, `-` gone) and removes that file when
+nothing changed. `plangraph resume-digest --role <role>` shows it under `== Late notes after ready`
+(at most 40 lines). Notes about an earlier snapshot are not shown after the next `ready`. A note
+that cannot be written is reported and does not stop the restart.
+
 ## Controller startup and shutdown
 
 `pg-fleet-lifecycle.service` runs `pg-spawnd session-lifecycle boot-resume` after
@@ -148,3 +157,35 @@ alert path.
 A failed launcher call includes its argument vector as a JSON array and the
 last six nonblank stderr lines in the lifecycle alert. The argument boundaries
 are preserved when paths contain spaces.
+
+## Restart prompt
+
+A restarted session gets exactly one restart line, `Restart from handoff <path>. Run
+`plangraph resume-digest --role <role>` first.`, a blank line and the body of the source prompt.
+Every leading blank line, earlier restart line and generated `Model:`/`Effort:`/`Caps:` preamble
+behind such a line is removed; from the first other line on, the text is kept as it is.
+
+```
+pg-spawnd session-lifecycle restart-prompt --role ROLE --handoff PATH [--original PATH | --minimal] --output PATH
+```
+
+This is the same renderer for a caller outside `pg-spawnd`, such as a context watchdog. Without
+`--original`, or with `--minimal`, the body is empty. A missing or unreadable source prompt fails
+with `original_missing` or `original_unreadable` (exit 1) and `--minimal` with `--original` is a
+usage error (exit 2). The output is replaced in one step, so a failure leaves the old file.
+
+## Messages the predecessor did not take
+
+`plangraph resume-digest --role <role>` ends with `== Carried messages`: the messages other
+sessions sent to the predecessor that no turn of it took, each with sender, time, a message id and
+the full text (secret-shaped parts redacted). So a message that arrived as the session stopped is
+not lost.
+
+The predecessor is the newest numbered session of the role in the launch records that is older than
+the one asking. When it never answered (a start that was given up), the session before it is read
+too, up to five. Transcripts are only read. The `enqueue` rows of the transcript are the messages.
+A message counts as taken when it reached the input of a turn and an answer that began after that
+exists; more blocks of an answer already under way do not count. The card's time plays no part: a
+message no turn took cannot be in the card. The part is limited to 64 KiB and then says how many
+more there are and in which file. When there is no predecessor, or its transcript is not on this
+computer, a note says so.

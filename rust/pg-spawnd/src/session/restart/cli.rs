@@ -1,5 +1,6 @@
-//! `pg-spawnd session-lifecycle successor <ready marker>|pre-shutdown|boot-resume|retire`.
+//! `pg-spawnd session-lifecycle successor <ready marker>|pre-shutdown|boot-resume|retire|restart-prompt`.
 
+use super::prompt;
 use super::{
     lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
     retire,
@@ -8,6 +9,7 @@ use super::{
     successor::{self, Outcome},
 };
 use crate::session::{agent_roster, paths::var, process};
+use pg_worker_core::session_live::start_time_of;
 use serde_json::Value;
 use std::{
     fs,
@@ -18,13 +20,11 @@ use std::{
 };
 
 const USAGE: &str =
-    "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled";
+    "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled | restart-prompt";
 
 /// Field 22 of /proc/<pid>/stat, the process start time the daemon roster records.
 fn process_start(pid: i64) -> Option<String> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, after_name) = stat.rsplit_once(')')?;
-    after_name.split_whitespace().nth(19).map(str::to_owned)
+    start_time_of(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
 struct Machine {
@@ -199,6 +199,13 @@ fn boot_id() -> String {
 }
 
 pub fn main(args: &[String], ops: &Path) -> i32 {
+    // Rendering a prompt needs neither the fleet state nor the daemon.
+    if args
+        .first()
+        .is_some_and(|command| command == "restart-prompt")
+    {
+        return prompt::command(&args[1..]);
+    }
     let home = std::env::home_dir().unwrap_or_default();
     let state =
         var("ROUTING_STATE_DIR").map_or_else(|| home.join(".local/state/routing"), PathBuf::from);

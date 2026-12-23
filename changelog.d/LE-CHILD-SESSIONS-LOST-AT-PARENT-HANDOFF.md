@@ -1,0 +1,1 @@
+- **LE-CHILD-SESSIONS-LOST-AT-PARENT-HANDOFF:** `handoff-check` refuses a card that leaves out a live child session or spawner run of its role, or that is written while a subagent of the session runs. `plangraph resume-digest` lists the live children for the successor.

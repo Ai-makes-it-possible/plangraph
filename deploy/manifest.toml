@@ -417,6 +417,12 @@ first_run = "plangraph env check prints the key count"
 
 [[binary]]
 package = "plangraph-cli"
+bin = "handoff-check"
+hosts = ["all"]
+first_run = "handoff-check --version prints its version; the context guard's ready step finds it on PATH"
+
+[[binary]]
+package = "plangraph-cli"
 bin = "host-sync"
 hosts = ["all"]
 first_run = "host-sync with no arguments reports OK for each fleet tool"
