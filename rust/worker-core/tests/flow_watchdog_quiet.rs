@@ -35,6 +35,14 @@ fn unstamped(line: &str) -> &str {
     assert!(times.contains(" noticed_at="), "{line}");
     head
 }
+/// The same alert queued by another run: everything but the times of that run.
+fn same_alert(a: &Value, b: &Value) {
+    assert_eq!(unstamped(message(a)), unstamped(message(b)));
+    assert_eq!(
+        (&a["active"], &a["recipient"]),
+        (&b["active"], &b["recipient"])
+    );
+}
 fn invoke(dir: &Path, snapshot: &Value) -> std::process::Output {
     let input = dir.join("input.json");
     fs::write(&input, snapshot.to_string()).unwrap();
@@ -142,7 +150,7 @@ fn idle_or_live_own_run_clears_identity_and_recovery_allows_first_or_repeat_aler
         assert_eq!(found.len(), before.len() + 1);
         assert!(unstamped(line(&found[before.len()..])).ends_with("last_ended_run=\"run-last\""));
         if already_alerted {
-            assert_eq!(found[0], found[1]); // Unchanged quiet period can re-alert after recovery.
+            same_alert(&found[0], &found[1]); // Unchanged quiet period can re-alert after recovery.
         }
         assert_eq!(pass(dir.path(), &snapshot()), found);
     }
@@ -318,7 +326,7 @@ fn invalid_snapshots_preserve_quiet_identity_until_an_observed_recovery() {
         assert_eq!(pass(dir.path(), &recovered), found);
         let next = pass(dir.path(), &snapshot());
         assert_eq!(next.len(), 3);
-        assert_eq!(next[2], first[0]);
+        same_alert(&next[2], &first[0]);
     }
 }
 #[test]

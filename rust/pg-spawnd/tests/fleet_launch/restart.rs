@@ -51,7 +51,31 @@ fn launch(s: &Sandbox) -> Command {
     command
 }
 
+/// A checked pair is taken as given, although a newer card of the role exists.
+fn check_pinned_pair(launcher: &Launcher) {
+    let s = sandbox(launcher);
+    fs::write(s.path("prompt"), "Brief.\n").unwrap();
+    let out = launch(&s)
+        .arg("--card")
+        .arg(s.path(OLD).with_extension("card.md"))
+        .arg("--handoff")
+        .arg(s.path(OLD))
+        .arg("--checked-pair")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", s.normalize(&out.stderr));
+    let child = s.json("child.json");
+    let prompt = child["argv"].as_array().unwrap().last().unwrap().clone();
+    let prompt = prompt.as_str().unwrap();
+    let old = s.path(OLD).display().to_string();
+    assert!(
+        prompt.starts_with(&format!("Restart from handoff {old}.")),
+        "{prompt}"
+    );
+}
+
 pub fn check(launcher: &Launcher) {
+    check_pinned_pair(launcher);
     let s = sandbox(launcher);
     let supplied = format!(
         "Restart from handoff `{}`. Use --ctx-guard 550000,600000.\nOld brief text.\n",

@@ -60,7 +60,21 @@ fn fewer_usable_legs_than_the_floor_alerts_once_with_both_times() {
         leg("fixture/one", 7200, 429, Some(3600)),
         leg("fixture/two", 600, 503, Some(1800)),
     ]);
+    // Without the list of watched legs the two observed ones are not taken for all of them.
+    let mut unnamed = s.clone();
+    unnamed.as_object_mut().unwrap().remove("leg_keys");
+    assert_eq!(tick(&unnamed, dir.path()), Vec::<String>::new());
+
+    let before = chrono::Utc::now().timestamp();
     let lines = tick(&s, dir.path());
+    let after = chrono::Utc::now().timestamp();
+    let noticed = lines[0].split_once(" noticed_at=").expect(&lines[0]).1;
+    let noticed = chrono::DateTime::parse_from_rfc3339(noticed).unwrap();
+    assert!(
+        (before..=after).contains(&noticed.timestamp()),
+        "noticed_at is the time of the run: {}",
+        lines[0]
+    );
     assert_eq!(lines.len(), 1, "{lines:?}");
     let expected = "FLOW-WATCHDOG: leg-floor usable=1 floor=2 \
         down=\"fixture/one\",\"fixture/two\" stalled_at=2026-12-23T09:50:00Z noticed_at=";

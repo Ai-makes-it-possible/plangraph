@@ -197,10 +197,12 @@ fn leg_state(env: &BTreeMap<String, String>, started: u64) -> Result<Value, Stri
         let mut rows = reader
             .query((leg, started))
             .map_err(|_| "leg-state observations unavailable")?;
+        let mut count = 0;
         while let Some(row) = rows
             .next()
             .map_err(|_| "leg-state observation unreadable")?
         {
+            count += 1;
             let row: rusqlite::Result<Value> = (|| {
                 Ok(json!({"leg":row.get::<_, String>(0)?,
                     "account":row.get::<_, Option<String>>(1)?,
@@ -209,6 +211,10 @@ fn leg_state(env: &BTreeMap<String, String>, started: u64) -> Result<Value, Stri
                     "reset_at":row.get::<_, Option<f64>>(5)?,"source":row.get::<_, String>(6)?}))
             })();
             output.push(row.map_err(|_| "malformed leg-state observation")?);
+        }
+        // A cut list would decide from an arbitrary part of the scopes.
+        if count == 1000 {
+            return Err("leg-state observations hit their read limit".into());
         }
     }
     Ok(json!(output))

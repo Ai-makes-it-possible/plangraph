@@ -25,6 +25,11 @@ pub(super) struct Fleet {
     pub silent_inbox: bool,
     pub roster_fault: bool,
     pub unstoppable: bool,
+    pub attended: bool,
+    /// The roster fails once a session was told to stop.
+    pub fail_after_stop: bool,
+    /// When set, how many more roster reads answer.
+    pub roster_reads_left: Option<RefCell<usize>>,
     pub calls: RefCell<Vec<String>>,
     pub alerts: RefCell<Vec<String>>,
     pub told: RefCell<Vec<String>>,
@@ -42,7 +47,18 @@ impl Fleet {
 impl Host for Fleet {
     /// The made-up rows of this computer.
     fn roster(&self) -> io::Result<Vec<Value>> {
-        if self.roster_fault {
+        let spent = self.roster_reads_left.as_ref().is_some_and(|left| {
+            let mut left = left.borrow_mut();
+            let spent = *left == 0;
+            *left = left.saturating_sub(1);
+            spent
+        });
+        let stopped = self
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c.starts_with("claude stop"));
+        if self.roster_fault || spent || self.fail_after_stop && stopped {
             return Err(io::Error::other("no roster"));
         }
         Ok(self.rows.borrow().clone())
@@ -75,6 +91,10 @@ impl Host for Fleet {
             }
         }
         Ok((0, String::new()))
+    }
+    /// The made-up attended mark.
+    fn attended(&self, _id: &str, _window_s: u64) -> bool {
+        self.attended
     }
     /// Every successor shows a turn.
     fn assistant_turn(&self, _id: &str) -> bool {

@@ -4,8 +4,9 @@
 //! never ran a turn) is never the source.
 
 use super::lifecycle::{
-    claim_stamp, in_role, launch_spec, lock_role, other_live, read_json, role_stopped, session_id,
-    spec_host_is_local, start_role, started_at, write_json, Ctx, Host, LockError,
+    claim_stamp, in_role, launch_spec, lock_role, other_live, read_json, release_stamp,
+    role_stopped, session_id, spec_host_is_local, start_role, started_at, write_json, Ctx, Host,
+    LockError,
 };
 use chrono::DateTime;
 use serde_json::{json, Value};
@@ -162,16 +163,29 @@ pub enum Resume {
     Failed(String),
 }
 
-/// Whether this boot already resumed the role and no daemon stop took it down since: a
-/// shutdown pair written after the boot record shows the role was alive at a later stop.
+/// The time of the role's newest shutdown pair: it names the daemon stop that collected it.
+fn last_stop(state: &Path, role: &str) -> Option<f64> {
+    read_json(&pair_record(state, role)).and_then(|p| p["ts"].as_f64())
+}
+
+/// Whether a daemon stop collected the role after this boot record was written. The record
+/// names the stop it saw, so a clock set back hides no later one; a record without the name
+/// (an earlier release) has only its time.
+fn stopped_since(state: &Path, role: &str, resumed: &Value) -> bool {
+    let Some(stop) = last_stop(state, role) else {
+        return false;
+    };
+    match resumed.get("stop") {
+        Some(seen) => seen.as_f64() != Some(stop),
+        None => resumed["ts"].as_f64().is_some_and(|at| stop > at),
+    }
+}
+
+/// Whether this boot already resumed the role and no daemon stop took it down since.
 fn resumed_this_boot(state: &Path, role: &str, record: &Path, boot_id: &str) -> bool {
     read_json(record)
         .filter(|r| r["boot_id"] == boot_id)
-        .is_some_and(|resumed| {
-            let stop = read_json(&pair_record(state, role)).and_then(|p| p["ts"].as_f64());
-            let at = resumed["ts"].as_f64();
-            !stop.zip(at).is_some_and(|(stop, at)| stop > at)
-        })
+        .is_some_and(|resumed| !stopped_since(state, role, &resumed))
 }
 
 /// Starts `role` from its newest real session once per `boot_id` and once per daemon stop
@@ -266,13 +280,21 @@ pub fn boot_resume(host: &dyn Host, ctx: &Ctx, role: &str, boot_id: &str) -> Res
     if let Err(reason) = host.handoff_check() {
         return Resume::Failed(alert(host, role, reason));
     }
-    if let Err(reason) = claim_stamp(&ctx.state, role, &handoff, host.now()) {
-        return Resume::Skipped(reason);
+    // A daemon stop since the last resume ended what that launch started: its quiet window,
+    // kept for the same handoff, must not keep the role down.
+    if read_json(&record).is_some_and(|resumed| stopped_since(&ctx.state, role, &resumed)) {
+        release_stamp(&ctx.state, role);
+    }
+    match claim_stamp(&ctx.state, role, &handoff, host.now()) {
+        Ok(None) => {}
+        Ok(Some(reason)) => return Resume::Skipped(reason),
+        Err(fault) => return Resume::Failed(alert(host, role, fault)),
     }
     // Durable before the side effect: a crash after the launch must not launch again at boot.
     let marked = write_json(
         &record,
-        &json!({"boot_id": boot_id, "ts": host.now(), "from": session_id(real)}),
+        &json!({"boot_id": boot_id, "ts": host.now(), "from": session_id(real),
+            "stop": last_stop(&ctx.state, role)}),
     );
     if let Err(e) = marked {
         return Resume::Failed(alert(

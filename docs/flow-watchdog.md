@@ -106,14 +106,15 @@ without a reset time, observed within the last hour. A failed probe of a leg tha
 and a booking that a later probe retired do not count. A leg that was never observed counts as
 usable. The line names the down legs:
 `FLOW-WATCHDOG: leg-floor usable=1 floor=2 down="A","B"`. It is queued once and ends when
-enough legs are usable again; a snapshot without `leg_state` ends nothing.
+enough legs are usable again; a snapshot without `leg_state` or `leg_keys` raises and ends
+nothing.
 
 ## Times on an alert
 
 Every `FLOW-WATCHDOG:` line ends with `stalled_at=<time> noticed_at=<time>` in UTC.
 `noticed_at` is when the watchdog queued the line. Where the input measures how long the stall
 has lasted (ages of items and reviews, idle writers and sessions, quiet transcripts, a checkout
-behind main, a deleted working directory, the leg floor) `stalled_at` is that start. Every other
+behind main, the leg floor) `stalled_at` is that start. Every other
 rule has no measured start, and `stalled_at` is the time the snapshot was collected. The
 `TURN-BUDGET` line keeps its exact form.
 

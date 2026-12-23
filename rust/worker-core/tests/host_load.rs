@@ -1,6 +1,6 @@
 //! Load counters of a computer and the rates between two readings, on a made-up `/proc`.
 
-use pg_worker_core::host_load::{collect, parse_restarts, rates, Counters};
+use pg_worker_core::host_load::{collect, configured_units, parse_restarts, rates, Counters};
 use std::{collections::BTreeMap, fs, path::Path};
 
 /// One process line of `/proc/<pid>/stat`: name, user and system ticks and start tick.
@@ -109,10 +109,38 @@ fn programs_are_counted_in_fixed_groups_without_their_names_or_arguments() {
         (4, "git"),
     ] {
         process(host.path(), pid, name, 1_000, 1);
+        let arguments = "secret-tool\0--secret-argument\0";
+        fs::write(host.path().join(pid.to_string()).join("cmdline"), arguments).unwrap();
     }
     let load = rates(Some(&first), &reading(host.path(), 110, 4_000, 2, ""));
     let groups: Vec<String> = load.cpu_cores.unwrap().into_keys().collect();
     assert_eq!(groups, ["agent", "git", "other", "python", "unattributed"]);
-    let sent = serde_json::to_string(&first).unwrap();
-    assert!(!sent.contains("secret-tool"), "{sent}");
+    for reading in [&first, &reading(host.path(), 120, 4_000, 3, "")] {
+        let sent = serde_json::to_string(reading).unwrap();
+        assert!(!sent.contains("secret"), "{sent}");
+    }
+}
+
+/// Restarts are asked for exactly the configured units.
+#[test]
+fn only_exact_unit_names_are_configured() {
+    let [user, system] = configured_units(
+        "version = 1\nsystemd_user_units = [\"poller.service\"]\nwindows_process_channel = \"off\"\n",
+    )
+    .unwrap();
+    assert_eq!((user, system), (vec!["poller.service".to_owned()], vec![]));
+    assert_eq!(
+        configured_units("version = 1\n").unwrap(),
+        [Vec::<String>::new(), Vec::new()]
+    );
+    for refused in [
+        "version = 2\n",
+        "version = 1\nsystemd_user_units = [\"*.service\"]\n",
+        "version = 1\nsystemd_system_units = [\"a.service\", \"a.service\"]\n",
+        "version = 1\nsystemd_user_units = [\"--all\"]\n",
+        "version = 1\nunits = []\n",
+        "version = 1\nwindows_process_channel = \"all\"\n",
+    ] {
+        assert!(configured_units(refused).is_err(), "{refused}");
+    }
 }

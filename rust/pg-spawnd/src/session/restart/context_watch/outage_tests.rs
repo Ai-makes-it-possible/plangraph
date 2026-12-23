@@ -138,6 +138,13 @@ fn a_session_that_will_not_stop_is_told_once_and_gets_no_second_successor() {
         pass(&fleet, &watch, &apply());
         *fleet.clock.borrow_mut() += 300.0;
     }
+    let calls = fleet.calls.borrow();
+    let tried = calls
+        .iter()
+        .filter(|c| c.starts_with("claude stop"))
+        .count();
+    assert_eq!(tried, 3, "{calls:?}");
+    drop(calls);
     assert_eq!(fleet.launches(), 1, "{:?}", fleet.calls.borrow());
     let alerts: Vec<String> = fleet.alerts.borrow().clone();
     let stop = alerts.iter().filter(|a| a.contains("stop")).count();

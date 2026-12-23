@@ -20,9 +20,11 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "host_load_tests.rs"]
 mod tests;
 
-pub(super) const ID: &str = "host.load";
+pub(in crate::oversight) const ID: &str = "host.load";
 const CREATIONS_PER_S: f64 = 20.0;
-const RESTARTS_PER_PASS: u64 = 2;
+const RESTARTS_PER_PASS: u64 = 3;
+/// A reading this long after the last one did not watch a window: no pattern runs across it.
+const GAP_S: f64 = 600.0;
 
 /// What one pass keeps of a host for the next.
 #[derive(Default, Deserialize, Serialize)]
@@ -30,7 +32,7 @@ struct Kept {
     counters: Option<Counters>,
     /// Keys whose pattern showed in the last reading.
     hot: BTreeSet<String>,
-    /// Keys reported in the last pass that could measure them.
+    /// Keys reported and not yet cleared by a complete pass.
     warned: BTreeSet<String>,
 }
 
@@ -62,12 +64,25 @@ fn patterns(host: &str, rates: &Rates) -> BTreeMap<String, String> {
     found
 }
 
-/// The measure a finding key rests on.
-fn measure(key: &str) -> &'static str {
-    if key.ends_with(":churn") {
-        "creations"
-    } else {
-        "restarts"
+/// Whether this pass measured what an open finding rests on.
+fn measured(key: &str, before: Option<&Counters>, now: &Counters, rates: &Rates) -> bool {
+    if rates.seconds.is_none() {
+        return false;
+    }
+    let Some((_, unit)) = key.split_once(":restarts:") else {
+        return !rates.unavailable.contains_key("creations");
+    };
+    let Some((then, at)) = before
+        .and_then(|c| c.restarts.as_ref())
+        .zip(now.restarts.as_ref())
+    else {
+        return false;
+    };
+    match (then.get(unit), at.get(unit)) {
+        (Some(then), Some(at)) => at >= then,
+        // Gone from both readings with every manager answering: no longer configured.
+        (None, None) => !rates.unavailable.contains_key("restarts"),
+        _ => false,
     }
 }
 
@@ -75,45 +90,60 @@ fn measure(key: &str) -> &'static str {
 fn observe(prior: &Value, readings: Vec<(String, Option<Counters>)>) -> Observation {
     let mut earlier: BTreeMap<String, Kept> =
         serde_json::from_value(prior["state"].clone()).unwrap_or_default();
-    let (mut view, mut state) = (serde_json::Map::new(), BTreeMap::new());
+    let (mut view, mut state) = (serde_json::Map::new(), BTreeMap::<String, Kept>::new());
     let (mut signals, mut silent, mut complete) = (Vec::new(), Vec::new(), true);
+    let mut quiet = Vec::new();
     for (host, reading) in readings {
         let mut kept = earlier.remove(&host).unwrap_or_default();
         let Some(now) = reading else {
             view.insert(host.clone(), json!({"unavailable": {"host": "no reading"}}));
             complete = false;
             silent.push(host.clone());
+            // A missed window: the next reading is a new baseline.
+            kept.counters = None;
+            kept.hot.clear();
             state.insert(host, kept);
             continue;
         };
-        let rates = rates(kept.counters.as_ref(), &now);
+        let before = kept.counters.take();
+        let rates = rates(before.as_ref(), &now);
+        if rates.seconds.is_some_and(|seconds| seconds > GAP_S) {
+            kept.hot.clear();
+        }
         let found = patterns(&host, &rates);
-        for (key, summary) in found.iter().filter(|(key, _)| kept.hot.contains(*key)) {
+        // A warning needs two readings running; an open one holds while its pattern shows.
+        for (key, summary) in &found {
+            if !kept.hot.contains(key) && !kept.warned.contains(key) {
+                continue;
+            }
             let mut signal = Signal::new(&host, Severity::Warn, summary);
             signal.key = Some(key.clone());
             signal.evidence = json!({"host": host, "rates": rates});
             signals.push(signal);
+            kept.warned.insert(key.clone());
         }
         // An open warning whose measure is missing now is neither confirmed nor cleared.
-        let unmeasured: BTreeSet<String> = kept
-            .warned
-            .iter()
-            .filter(|key| rates.unavailable.contains_key(measure(key)))
-            .cloned()
-            .collect();
-        complete &= unmeasured.is_empty();
-        kept.warned = found
-            .keys()
-            .filter(|key| kept.hot.contains(*key))
-            .cloned()
-            .chain(unmeasured)
-            .collect();
+        for key in kept.warned.iter().filter(|key| !found.contains_key(*key)) {
+            if measured(key, before.as_ref(), &now, &rates) {
+                quiet.push((host.clone(), key.clone()));
+            } else {
+                complete = false;
+            }
+        }
         kept.hot = found.into_keys().collect();
         kept.counters = Some(now);
         let mut row = json!(rates);
         row["restarting_units"] = json!(rates.restarts.as_ref().map(BTreeMap::len));
         view.insert(host.clone(), row);
         state.insert(host, kept);
+    }
+    // The inbox clears only on a complete pass, so a quiet warning is remembered until one.
+    if complete {
+        for (host, key) in quiet {
+            if let Some(kept) = state.get_mut(&host) {
+                kept.warned.remove(&key);
+            }
+        }
     }
     Observation {
         signals,

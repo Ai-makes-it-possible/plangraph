@@ -109,6 +109,52 @@ fn an_unreachable_host_leaves_the_pass_at_exit_0_and_a_local_fault_fails_it() {
         "{inbox}"
     );
 
+    // A daemon roster that is no roster is a local fault, not a fleet of dead sessions.
+    let roster = root.join("claude/daemon/roster.json");
+    let workers = fs::read(&roster).unwrap();
+    fs::write(&roster, "{torn").unwrap();
+    assert_eq!(watchdog(root, &["--apply"]).status.code(), Some(1));
+    fs::write(&roster, workers).unwrap();
+
     script(&root.join("bin"), "claude", "exit 1");
     assert_eq!(watchdog(root, &["--apply"]).status.code(), Some(1));
+}
+
+/// The answer of the other computer, as the installed command reads it.
+#[test]
+fn a_role_live_on_the_other_computer_is_not_respawned_and_a_bad_answer_is_unknown() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    site(root);
+    let write = |path: &str, text: String| fs::write(root.join(path), text).unwrap();
+    write("ops/required-roles.json", json!(["helper"]).to_string());
+    let spec = json!({"model": "sonnet", "effort": "high", "prompt_file": "brief.md",
+        "cwd": root, "handoff": root.join("handoff.md")});
+    write("state/launch/helper.json", spec.to_string());
+    write("state/launch/helper.restart.md", "Brief.\n".into());
+    let answer = |rows: &str| {
+        script(&root.join("bin"), "ssh", &format!("echo '{rows}'"));
+        let out = watchdog(root, &[]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    let live = r#"[{"sessionId":"s","name":"helper-0001","state":"working"}]"#;
+    let text = answer(live);
+    assert!(!text.contains("helper: RESPAWN"), "{text}");
+    assert!(!text.contains("hosts unknown"), "{text}");
+    let text = answer("[]");
+    assert!(text.contains("helper: RESPAWN"), "{text}");
+    // No session list: unknown, so a role last seen there would stay unstarted.
+    let text = answer("[null]");
+    assert!(text.contains("hosts unknown"), "{text}");
+    let hosts = json!({"hosts": [{"name": "box-a", "ssh": "box-a"}, {"name": "box-b"}]});
+    write("ops/fleet-launch-policy.json", hosts.to_string());
+    let text = answer("[]");
+    assert!(text.contains("hosts unknown"), "{text}");
+
+    // A dry run tells nobody, even about an unusable role list.
+    write("ops/required-roles.json", "{".into());
+    assert_eq!(watchdog(root, &[]).status.code(), Some(1));
+    assert!(!root.join("state/inbox/L0.md").exists());
 }

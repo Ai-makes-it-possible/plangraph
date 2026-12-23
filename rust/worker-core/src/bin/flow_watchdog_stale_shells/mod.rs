@@ -65,7 +65,8 @@ impl StaleProcess {
             age,
         } = self;
         Alert {
-            since: Some(super::rules::clock().saturating_sub(age as u64)),
+            // The process age says when the shell started, not when its directory went.
+            since: None,
             active: format!("deleted-cwd-shell pid={pid} start_ticks={start}"),
             message: format!(
                 "deleted-cwd-shell pid={pid} shell={name} age_seconds={}",

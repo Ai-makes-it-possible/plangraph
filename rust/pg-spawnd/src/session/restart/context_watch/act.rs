@@ -3,7 +3,7 @@
 //! (`successor::run`), so both paths start a role the same way.
 
 use super::{
-    decide::{complete, spec_for},
+    decide::{complete, spec_for, Decision},
     notes::Seen,
     Watch, WatchHost,
 };
@@ -13,6 +13,7 @@ use crate::session::{
         lifecycle::{
             counter_of, read_json, session_id, started_at, stop_verified, write_json, Host,
         },
+        retire::retire_older,
         successor::{self, Outcome},
     },
     role_of,
@@ -32,12 +33,18 @@ const UNKNOWN_OUTCOME_S: f64 = 600.0;
 struct Held<'a> {
     host: &'a dyn WatchHost,
     alerts: RefCell<Vec<String>>,
+    /// When set, the only sessions the step is shown.
+    only: Option<[String; 2]>,
 }
 
 impl Host for Held<'_> {
     /// The roster of the machine.
     fn roster(&self) -> io::Result<Vec<Value>> {
-        self.host.roster()
+        let mut rows = self.host.roster()?;
+        if let Some(only) = &self.only {
+            rows.retain(|row| only.iter().any(|id| id == session_id(row)));
+        }
+        Ok(rows)
     }
     /// Liveness as the machine judges it.
     fn live(&self, row: &Value) -> bool {
@@ -114,28 +121,67 @@ pub(super) fn successor_of<'a>(
         .max_by(|a, b| started_at(a).total_cmp(&started_at(b)))
 }
 
-/// A confirmed successor whose predecessor would not stop: try the stop again. True when
-/// the row was such a predecessor, whatever came of it.
+/// Stop this row, the older of it and its successor. The retirement is shown only the two, so
+/// a session of the role in another checkout is never stopped with them.
+pub(super) fn retire_pair(
+    host: &dyn WatchHost,
+    watch: &Watch<'_>,
+    row: &Value,
+    successor: &Value,
+) -> bool {
+    let pair = Held {
+        host,
+        alerts: RefCell::default(),
+        only: Some([row, successor].map(|r| session_id(r).to_owned())),
+    };
+    let role = [spec_for(&watch.ctx.state, row).0];
+    retire_older(&pair, watch.ctx, &role)
+        .iter()
+        .all(|retired| retired.failed.is_empty())
+}
+
+/// A confirmed successor whose predecessor would not stop: try the stop again. `Ok(true)` when
+/// the row was such a predecessor, whatever came of it; Err when this computer's roster cannot
+/// be read, so nothing is stopped.
 pub(super) fn retry_stop(
     host: &dyn WatchHost,
     watch: &Watch<'_>,
     seen: &mut Seen,
     name: &str,
-    sid: &str,
-    live: &[&Value],
-) -> bool {
+    row: &Value,
+) -> Result<bool, String> {
+    let sid = session_id(row);
     let path = record_path(watch, sid);
     let Some(mut record) = read_json(&path).filter(|r| {
         r["status"] == "confirmed" && r["replacement"].is_string() && r["stop_status"] != "stopped"
     }) else {
-        return false;
+        return Ok(false);
     };
     let successor = record["replacement"].as_str().unwrap_or_default();
-    if !live.iter().any(|row| session_id(row) == successor) {
+    // The pass's list is older and may hold one session only: look again right before a stop.
+    let rows = host
+        .roster()
+        .map_err(|e| format!("agents roster unreadable: {e}"))?;
+    if !rows
+        .iter()
+        .any(|row| session_id(row) == successor && host.live(row))
+    {
+        // A marker written after the failed cutover starts a new recycle.
+        let marker = read_json(&watch.guard.join(format!("{sid}.ready.json")));
+        if marker.is_some_and(|m| m["ts"] != record["marker_ts"]) {
+            return Ok(false);
+        }
         let line =
             format!("{name}: confirmed replacement no longer live; old session kept running");
         seen.once(host, &format!("{name}|{sid}|gone"), &line);
-        return true;
+        return Ok(true);
+    }
+    let window = spec_for(&watch.ctx.state, row)
+        .1
+        .and_then(|spec| spec["attended_window_s"].as_u64())
+        .unwrap_or(1800);
+    if host.attended(sid, window) {
+        return Ok(true);
     }
     let stopped = stop_verified(host, sid);
     record["stop_status"] = json!(if stopped { "stopped" } else { "failed" });
@@ -145,37 +191,46 @@ pub(super) fn retry_stop(
     if !stopped {
         stop_failed(host, seen, name, sid);
     }
-    true
+    Ok(true)
 }
 
 /// Tell once that an old session would not stop.
-fn stop_failed(host: &dyn WatchHost, seen: &mut Seen, name: &str, sid: &str) {
+pub(super) fn stop_failed(host: &dyn WatchHost, seen: &mut Seen, name: &str, sid: &str) {
     let line = format!(
         "{name}: stop failed; the replacement keeps running -> stop the old session by hand"
     );
     seen.once(host, &format!("{name}|{sid}|stop"), &line);
 }
 
-/// Recycle one ready session and return the line to print.
+/// Recycle one ready session and return the line to print. Err is a fault of this computer
+/// met after the launch; the stop stays pending.
 pub(super) fn recycle(
     host: &dyn WatchHost,
     watch: &Watch<'_>,
     seen: &mut Seen,
     name: &str,
     sid: &str,
-) -> String {
+    decision: &Decision,
+) -> Result<String, String> {
+    let Some(checked) = &decision.checked else {
+        return Ok(format!("{name}: WAIT no checked pair; no launch"));
+    };
     let marker_path = watch.guard.join(format!("{sid}.ready.json"));
     let marker_ts = read_json(&marker_path).map_or(Value::Null, |m| m["ts"].clone());
     let path = record_path(watch, sid);
     let prior = read_json(&path).filter(|r| r["old_sid"] == sid && r["marker_ts"] == marker_ts);
     if let Some(prior) = prior {
         if prior["status"] == "confirmed" {
-            return format!("{name}: WAIT marker already recorded; no second launch");
+            return Ok(format!(
+                "{name}: WAIT marker already recorded; no second launch"
+            ));
         }
         if prior["status"] == "launching" {
             let age = host.now() - prior["attempt_ts"].as_f64().unwrap_or_else(|| host.now());
             if age < UNKNOWN_OUTCOME_S {
-                return format!("{name}: WAIT a launch is under way; no second launch");
+                return Ok(format!(
+                    "{name}: WAIT a launch is under way; no second launch"
+                ));
             }
         }
     }
@@ -185,13 +240,15 @@ pub(super) fn recycle(
     if let Err(error) = write_json(&path, &record) {
         let line = format!("{name}: recycle record write failed: {error}; no launch");
         seen.once(host, &format!("{name}|{sid}|record"), &line);
-        return line;
+        return Ok(line);
     }
     let held = Held {
         host,
         alerts: RefCell::default(),
+        only: None,
     };
-    let outcome = successor::run(&held, watch.ctx, &marker_path);
+    let outcome = successor::run_checked(&held, watch.ctx, &marker_path, checked);
+    let mut fault = None;
     for alert in held.alerts.into_inner() {
         // The stop's key is the one the retry of a later pass uses: one fact, one alert.
         let key = if alert.contains("still live after the stop") {
@@ -203,9 +260,16 @@ pub(super) fn recycle(
     }
     let line = match outcome {
         Outcome::Started(successor) => {
-            let old_live = host
-                .roster()
-                .is_ok_and(|rows| rows.iter().any(|r| session_id(r) == sid && host.live(r)));
+            // An unreadable roster proves no stop: it stays pending and the fault is raised.
+            let old_live = match host.roster() {
+                Ok(rows) => rows.iter().any(|r| session_id(r) == sid && host.live(r)),
+                Err(error) => {
+                    fault = Some(format!(
+                        "{name}: successor {successor} started; agents roster unreadable: {error}"
+                    ));
+                    true
+                }
+            };
             record["status"] = json!("confirmed");
             record["replacement"] = json!(successor);
             record["stop_status"] = json!(if old_live { "failed" } else { "stopped" });
@@ -223,5 +287,5 @@ pub(super) fn recycle(
     if let Err(error) = write_json(&path, &record) {
         eprintln!("context-watchdog: recycle record write failed: {error}");
     }
-    line
+    fault.map_or(Ok(line), Err)
 }

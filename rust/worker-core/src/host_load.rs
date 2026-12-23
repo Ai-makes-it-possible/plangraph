@@ -142,25 +142,86 @@ pub fn parse_restarts(scope: &str, text: &str) -> BTreeMap<String, u64> {
         .collect()
 }
 
-/// The longest the service manager may take to answer.
+/// The longest one service manager may take to answer: both together stay inside the time the
+/// caller of `pg-spawnd host-load` allows.
 #[cfg(target_os = "linux")]
-const SYSTEMCTL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const SYSTEMCTL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Restart counts of the loaded services of both service managers. An answer of only one of
-/// them is not passed off as complete.
+/// `host-load.toml`: the units this computer reports restarts for.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnitFile {
+    version: u32,
+    #[serde(default)]
+    systemd_user_units: Vec<String>,
+    #[serde(default)]
+    systemd_system_units: Vec<String>,
+    #[serde(default)]
+    windows_services: Vec<String>,
+    windows_process_channel: Option<String>,
+}
+
+/// The user and system units of a `host-load.toml` text. Only exact names count: a pattern, a
+/// repeated name or an unknown key makes the file invalid.
+pub fn configured_units(text: &str) -> Result<[Vec<String>; 2], String> {
+    let invalid = || "host-load.toml is invalid".to_owned();
+    let file: UnitFile = toml::from_str(text).map_err(|_| invalid())?;
+    let exact = |names: &[String]| {
+        let distinct: std::collections::BTreeSet<&String> = names.iter().collect();
+        distinct.len() == names.len()
+            && names.iter().all(|name| {
+                !name.is_empty() && !name.starts_with('-') && !name.contains(['*', '?', '['])
+            })
+    };
+    let lists = [
+        &file.systemd_user_units,
+        &file.systemd_system_units,
+        &file.windows_services,
+    ];
+    let channel = file.windows_process_channel.as_deref().unwrap_or("off");
+    if file.version != 1
+        || !lists.into_iter().all(|names| exact(names))
+        || !["off", "security", "sysmon"].contains(&channel)
+    {
+        return Err(invalid());
+    }
+    Ok([file.systemd_user_units, file.systemd_system_units])
+}
+
+/// The units configured for this computer; without the file there are none.
 #[cfg(target_os = "linux")]
-fn unit_restarts() -> Result<BTreeMap<String, u64>, String> {
-    let mut counts = BTreeMap::new();
-    for (scope, flag) in [("user", Some("--user")), ("system", None)] {
+fn local_units() -> Result<[Vec<String>; 2], String> {
+    let home = std::env::home_dir().unwrap_or_default();
+    let path = crate::host_projection::config_dir(&home).join("host-load.toml");
+    match fs::read_to_string(path) {
+        Ok(text) => configured_units(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(_) => Err("host-load.toml is unreadable".into()),
+    }
+}
+
+/// Restart counts of the configured units, and why a service manager that was asked gave none.
+#[cfg(target_os = "linux")]
+fn unit_restarts(units: &[Vec<String>; 2]) -> (BTreeMap<String, u64>, Option<String>) {
+    let (mut counts, mut failed) = (BTreeMap::new(), None);
+    for ((scope, flag), names) in [("user", Some("--user")), ("system", None)]
+        .into_iter()
+        .zip(units)
+    {
+        if names.is_empty() {
+            continue;
+        }
         let mut command = std::process::Command::new("systemctl");
         command
             .args(flag)
-            .args(["show", "--property=Id", "--property=NRestarts", "*.service"]);
-        let out = crate::host_command::output(&mut command, SYSTEMCTL_TIMEOUT)
-            .map_err(|_| format!("{scope} service manager did not answer"))?;
-        counts.extend(parse_restarts(scope, &String::from_utf8_lossy(&out)));
+            .args(["show", "--property=Id", "--property=NRestarts", "--"])
+            .args(names);
+        match crate::host_command::output(&mut command, SYSTEMCTL_TIMEOUT) {
+            Ok(out) => counts.extend(parse_restarts(scope, &String::from_utf8_lossy(&out))),
+            Err(_) => failed = Some(format!("{scope} service manager did not answer")),
+        }
     }
-    Ok(counts)
+    (counts, failed)
 }
 
 /// The counters of this computer.
@@ -169,11 +230,20 @@ pub fn local() -> Counters {
     {
         // SAFETY: sysconf reads a constant of the running kernel.
         let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-        collect(
+        let (restarts, partial) = match local_units() {
+            Ok(units) => match unit_restarts(&units) {
+                (counts, Some(why)) if counts.is_empty() => (Err(why), None),
+                (counts, failed) => (Ok(counts), failed),
+            },
+            Err(why) => (Err(why), None),
+        };
+        let mut counters = collect(
             Path::new("/proc"),
             u64::try_from(ticks).unwrap_or(0),
-            unit_restarts(),
-        )
+            restarts,
+        );
+        counters.restarts_error = counters.restarts_error.or(partial);
+        counters
     }
     #[cfg(not(target_os = "linux"))]
     Counters {
@@ -204,10 +274,13 @@ fn cpu_cores(before: &Counters, now: &Counters, seconds: f64) -> Option<BTreeMap
             None => 0,
         };
         if used > 0 {
-            *ticks.entry(process.group.clone()).or_default() += used;
+            let sum = ticks.entry(process.group.clone()).or_default();
+            *sum = sum.saturating_add(used);
         }
     }
-    let listed: u64 = ticks.values().sum();
+    let listed = ticks
+        .values()
+        .fold(0u64, |sum, used| sum.saturating_add(*used));
     if let Some((all, then)) = now.busy_ticks.zip(before.busy_ticks) {
         if all >= then {
             ticks.insert(UNATTRIBUTED.to_owned(), (all - then).saturating_sub(listed));
@@ -272,6 +345,14 @@ pub fn rates(before: Option<&Counters>, now: &Counters) -> Rates {
                 (delta > 0).then(|| (unit.clone(), delta))
             });
             rates.restarts = Some(restarted.collect());
+            // One service manager of the two did not answer: what the other said stands.
+            if let Some(why) = now
+                .restarts_error
+                .as_ref()
+                .or(before.restarts_error.as_ref())
+            {
+                rates.unavailable.insert(RESTARTS.into(), why.clone());
+            }
         }
         None => {
             let why = now

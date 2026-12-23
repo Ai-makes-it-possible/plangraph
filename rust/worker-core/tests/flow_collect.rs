@@ -189,3 +189,12 @@ fn disk_read_failure_does_not_discard_git_ancestry() {
         "disk observation for vm: fixture disk unavailable"
     );
 }
+
+/// The watched legs reach the snapshot, so a leg that was never observed is still counted.
+#[test]
+fn the_watched_legs_are_published_with_their_observations() {
+    let mut input = readings();
+    input["leg_keys"] = json!(["fixture/one", "fixture/two"]);
+    let snapshot = assemble(&input).unwrap().snapshot;
+    assert_eq!(snapshot["leg_keys"], json!(["fixture/one", "fixture/two"]));
+}

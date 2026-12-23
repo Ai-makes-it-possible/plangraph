@@ -20,6 +20,17 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
     let args = &request.args;
     let cwd = Path::new(&args.cwd);
     let absolute = |s: &str| absolute(cwd, &paths.home, s);
+    if args.checked_pair {
+        let named = |key: &str| {
+            let path = args.option(key).filter(|s| !s.is_empty()).map(absolute);
+            path.filter(|p| p.is_file())
+                .ok_or_else(|| format!("checked pair: no readable --{key}"))
+        };
+        return Ok(Some(Card {
+            path: named("card")?,
+            handoff: named("handoff")?,
+        }));
+    }
     let ready = ready_marker(&request.spec, paths);
     let mut candidates = BTreeMap::new();
     let mut directories = BTreeSet::from([cwd.join("status")]);

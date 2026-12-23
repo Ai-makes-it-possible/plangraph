@@ -65,7 +65,7 @@ pub(super) fn since(s: &Snapshot, at: u64) -> Option<u64> {
     hours
         .into_iter()
         .flatten()
-        .map(|hours| at.saturating_sub((hours * 3600.0) as u64))
+        .map(|hours| at.saturating_sub((hours * 3600.0).round() as u64))
         .min()
 }
 

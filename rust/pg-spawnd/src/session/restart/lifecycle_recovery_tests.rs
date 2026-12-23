@@ -116,3 +116,42 @@ fn a_role_that_a_later_daemon_stop_took_down_is_resumed_again_in_the_same_boot()
     );
     assert_eq!(host.launches(), 2);
 }
+
+/// Two daemon stops within one minute write the same handoff name, and the clock may be set
+/// back between a resume and the next stop. The later stop still resumes the role.
+#[test]
+fn a_second_stop_within_a_minute_or_after_a_clock_set_back_still_resumes() {
+    for step in [20.0, -7200.0] {
+        let dir = tempfile::tempdir().unwrap();
+        setup(dir.path());
+        let ctx = ctx(dir.path());
+        let host = Fake::new(
+            vec![row(OLD, "routing-0001", Some("stopped"), 1)],
+            vec![NEW1, NEW2],
+            vec![],
+        );
+        let stop = || {
+            host.rows
+                .borrow_mut()
+                .iter_mut()
+                .for_each(|r| r["state"] = json!("stopped"));
+        };
+        // 99_960 starts a minute. The first stop leaves a pair, the boot resumes from it.
+        *host.clock.borrow_mut() = 99_960.0;
+        host.rows.borrow_mut()[0]["state"] = json!("working");
+        pre_shutdown(&host, &ctx, &roles());
+        stop();
+        assert_eq!(
+            boot_resume(&host, &ctx, "routing", "boot-a"),
+            Resume::Started(NEW1.to_owned())
+        );
+        *host.clock.borrow_mut() = 99_960.0 + step;
+        pre_shutdown(&host, &ctx, &roles());
+        stop();
+        assert_eq!(
+            boot_resume(&host, &ctx, "routing", "boot-a"),
+            Resume::Started(NEW2.to_owned()),
+            "step {step}"
+        );
+    }
+}

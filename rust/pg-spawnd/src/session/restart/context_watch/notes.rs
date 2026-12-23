@@ -5,7 +5,7 @@ use super::{
     decide::{Action, Decision},
     HostView, Watch, WatchHost,
 };
-use crate::session::restart::lifecycle::{read_json, sha256_of, write_json};
+use crate::session::restart::lifecycle::{read_json, write_json};
 use serde_json::{json, Map, Value};
 use std::{io, path::PathBuf};
 
@@ -79,8 +79,8 @@ pub(super) fn ready_ack(
     sid: &str,
     decision: &Decision,
 ) -> bool {
-    let marker = watch.guard.join(format!("{sid}.ready.json"));
-    let Some(identity) = (!sid.is_empty()).then(|| sha256_of(&marker)).flatten() else {
+    // The hash of the marker the decision read: a marker replaced since keeps its own receipt.
+    let Some(identity) = decision.marker.as_deref().filter(|_| !sid.is_empty()) else {
         return false;
     };
     let action = match decision.action {
@@ -134,16 +134,21 @@ pub(super) fn outages(
     let prior = read_json(&path)
         .and_then(|doc| doc.as_object().cloned())
         .unwrap_or_default();
-    let mut now = Map::new();
+    // A record ends only with the host's own session list: one left out of this pass stays.
+    let mut now = prior.clone();
     let mut due = Vec::new();
     for (name, view) in views {
         let (kind, why, after) = match view {
-            HostView::Rows(_) => continue,
+            HostView::Rows(_) => {
+                now.remove(name);
+                continue;
+            }
             HostView::Unreachable(why) => ("unreachable", why, 1),
             HostView::Unverifiable(why) => ("unverifiable", why, UNVERIFIABLE_PASSES),
         };
         let mut entry = prior
             .get(name)
+            .filter(|entry| entry.is_object())
             .cloned()
             .unwrap_or_else(|| json!({"since": host.now() as u64, "passes": 0, "told": false}));
         let passes = entry["passes"].as_u64().unwrap_or(0).saturating_add(1);

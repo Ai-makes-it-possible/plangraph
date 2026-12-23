@@ -14,7 +14,7 @@ const ACTIVE: &str = "leg-floor";
 pub(super) struct Legs {
     #[serde(default)]
     leg_state: Option<Vec<Observation>>,
-    /// The watched legs; without the list they are the legs that were observed.
+    /// The watched legs. Without the list the floor cannot be judged.
     #[serde(default)]
     leg_keys: Vec<String>,
     #[serde(default)]
@@ -45,21 +45,23 @@ impl Observation {
 impl Legs {
     /// Whether this snapshot leaves the standing alert `line` undecided.
     pub(super) fn retains(&self, line: &str) -> bool {
-        line == ACTIVE && self.leg_state.is_none()
+        line == ACTIVE && (self.leg_state.is_none() || self.leg_keys.is_empty())
     }
 
     /// One alert while the usable legs are below the floor. A leg is down when every scope
-    /// observed for it is down; a leg never observed counts as usable.
+    /// observed for it is down; a leg never observed counts as usable. A snapshot that does not
+    /// name the watched legs (an older collector) is not judged: the legs it happens to list
+    /// are not all there are.
     pub(super) fn alert(&self, at: u64) -> Option<Alert> {
         let rows = self.leg_state.as_ref()?;
+        if self.leg_keys.is_empty() {
+            return None;
+        }
         let mut scopes = BTreeMap::<&str, Vec<&Observation>>::new();
         for row in rows {
             scopes.entry(&row.leg).or_default().push(row);
         }
-        let watched: BTreeSet<&str> = match self.leg_keys.as_slice() {
-            [] => scopes.keys().copied().collect(),
-            keys => keys.iter().map(String::as_str).collect(),
-        };
+        let watched: BTreeSet<&str> = self.leg_keys.iter().map(String::as_str).collect();
         let mut down = Vec::new();
         for leg in &watched {
             let Some(rows) = scopes.get(leg) else {

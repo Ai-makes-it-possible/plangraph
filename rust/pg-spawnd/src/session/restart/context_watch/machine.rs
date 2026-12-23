@@ -25,18 +25,46 @@ use std::{
 const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 const LIST_COMMAND: &str = "claude agents --json --all";
 
-/// Ask one computer for its sessions. SSH's own failure and silence are "unreachable";
-/// every other failure is a computer that answers without a session list.
-fn list(destination: &str) -> HostView {
-    let mut command = match host_command::ssh(destination) {
-        Ok(command) => command,
-        Err(error) => return HostView::Unverifiable(error.to_string()),
+/// Whether every element is a session row. A list with anything else is no session list.
+pub(in crate::session::restart) fn session_rows(rows: &[Value]) -> bool {
+    rows.iter().all(|row| {
+        ["sessionId", "id", "name"]
+            .iter()
+            .any(|key| row[*key].as_str().is_some_and(|s| !s.is_empty()))
+    })
+}
+
+/// Refuse a daemon roster that exists but is not one. No file means no daemon and no workers.
+pub(in crate::session::restart) fn check_daemon_roster(path: &Path) -> io::Result<()> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(io::Error::other(format!(
+                "daemon roster unreadable: {error}"
+            )))
+        }
     };
+    serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .filter(|doc| doc.is_object() && doc.get("workers").is_none_or(Value::is_object))
+        .map(|_| ())
+        .ok_or_else(|| io::Error::other("daemon roster malformed"))
+}
+
+/// Ask one computer for its sessions. SSH's own failure and silence are "unreachable";
+/// every other answer without a session list is "unverifiable". Err is a fault of this
+/// computer: SSH could not be run here, which says nothing about the other one.
+fn list(destination: &str) -> Result<HostView, String> {
+    let fault = |error: &dyn std::fmt::Display| format!("ssh could not be run here: {error}");
+    let mut command = host_command::ssh(destination).map_err(|error| fault(&error))?;
     command.arg(format!("bash -lc {}", shell_quote(LIST_COMMAND)));
-    match process::capture(&mut command, None, LIST_TIMEOUT) {
+    Ok(match process::capture(&mut command, None, LIST_TIMEOUT) {
         Ok(out) if out.status.success() => serde_json::from_slice::<Vec<Value>>(&out.stdout)
+            .ok()
+            .filter(|rows| session_rows(rows))
             .map_or_else(
-                |_| HostView::Unverifiable("no session list in the answer".into()),
+                || HostView::Unverifiable("no session list in the answer".into()),
                 HostView::Rows,
             ),
         Ok(out) if out.status.code() == Some(255) => HostView::Unreachable("ssh failed".into()),
@@ -44,8 +72,8 @@ fn list(destination: &str) -> HostView {
         Err(error) if error.kind() == io::ErrorKind::TimedOut => {
             HostView::Unreachable("no answer in time".into())
         }
-        Err(error) => HostView::Unverifiable(error.to_string()),
-    }
+        Err(error) => return Err(fault(&error)),
+    })
 }
 
 impl Machine {
@@ -75,27 +103,33 @@ impl WatchHost for Machine {
     fn other_hosts(&self) -> Result<Vec<(String, HostView)>, String> {
         let policy = crate::host_policy::load(Some(&self.ops.join(FILENAME)))?;
         let local = &self.local;
-        let others: Vec<(String, String)> = crate::host_policy::hosts(policy.as_ref())
+        // A host without an SSH route stays in the list as unknown: left out, a role last seen
+        // there would count as absent.
+        let others = crate::host_policy::hosts(policy.as_ref())
             .filter(|row| row["enabled"].as_bool().unwrap_or(true))
             .filter_map(|row| {
                 let name = row["name"].as_str()?;
-                let ssh = row["ssh"].as_str().filter(|s| !s.is_empty())?;
-                (!name_is_local(local, name)).then(|| (name.to_owned(), ssh.to_owned()))
-            })
-            .collect();
-        let asked: Vec<_> = others
+                let ssh = row["ssh"].as_str().filter(|s| !s.is_empty());
+                (!name_is_local(local, name)).then(|| (name.to_owned(), ssh.map(str::to_owned)))
+            });
+        let mut asked = Vec::new();
+        for (name, ssh) in others {
+            let reader = ssh
+                .map(|ssh| thread::Builder::new().spawn(move || list(&ssh)))
+                .transpose()
+                .map_err(|error| format!("no thread to ask {name}: {error}"))?;
+            asked.push((name, reader));
+        }
+        asked
             .into_iter()
-            .map(|(name, ssh)| (name, thread::spawn(move || list(&ssh))))
-            .collect();
-        Ok(asked
-            .into_iter()
-            .map(|(name, answer)| {
-                let view = answer
-                    .join()
-                    .unwrap_or_else(|_| HostView::Unverifiable("reader failed".into()));
-                (name, view)
+            .map(|(name, reader)| {
+                let view = match reader {
+                    Some(reader) => reader.join().map_err(|_| "a host reader failed")??,
+                    None => HostView::Unverifiable("no SSH route in the launch policy".into()),
+                };
+                Ok((name, view))
             })
-            .collect())
+            .collect()
     }
 
     /// The context fill its transcript shows.
@@ -128,12 +162,14 @@ impl WatchHost for Machine {
     /// Append one line to the inbox of the role.
     fn tell_session(&self, role: &str, session_id: &str, line: &str) -> io::Result<()> {
         let home = std::env::home_dir().unwrap_or_default();
-        let base = var("XDG_STATE_HOME").map_or_else(|| home.join(".local/state"), PathBuf::from);
+        // Where the inbox's reader looks.
+        let base =
+            var("FLEET_STATE_DIR").map_or_else(|| home.join(".local/state/fleet"), PathBuf::from);
         let role = if role.is_empty() { session_id } else { role };
         if !crate::session::paths::basename(role) {
             return Err(io::Error::other("role is not a file name"));
         }
-        let path = base.join("fleet/inbox").join(format!("{role}.jsonl"));
+        let path = base.join("inbox").join(format!("{role}.jsonl"));
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -183,7 +219,12 @@ pub(in crate::session::restart) fn main(
     let roles = match roles {
         Ok(roles) => roles,
         Err(error) => {
-            machine.alert(&error);
+            // A dry run tells nobody.
+            if opts.apply {
+                machine.alert(&error);
+            } else {
+                eprintln!("context-watchdog: {error}");
+            }
             return 1;
         }
     };

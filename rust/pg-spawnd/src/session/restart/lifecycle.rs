@@ -186,13 +186,15 @@ pub fn row_role(row: &Value) -> &str {
 }
 
 pub fn sha256_of(path: &Path) -> Option<String> {
-    let bytes = fs::read(path).ok()?;
-    Some(
-        Sha256::digest(bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
-    )
+    fs::read(path).ok().map(|bytes| sha256_hex(&bytes))
+}
+
+/// The lowercase SHA-256 of bytes already read.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub fn read_json(path: &Path) -> Option<Value> {
@@ -270,20 +272,28 @@ pub fn lock_role(state: &Path, role: &str) -> Result<RoleLock, LockError> {
     Ok(RoleLock(file))
 }
 
-/// Claims the role's launch stamp (the watchdog's `<role>.last.json`): None when this
-/// handoff was launched from a moment ago, else the stamp is written.
-pub fn claim_stamp(state: &Path, role: &str, handoff: &Path, now: f64) -> Result<(), String> {
+/// Claims the role's launch stamp (the watchdog's `<role>.last.json`). `Ok(None)` once the
+/// stamp is written, `Ok(Some(why))` when this handoff was launched from a moment ago, and Err
+/// when the stamp cannot be written: a fault to report, not a launch that happened.
+pub fn claim_stamp(
+    state: &Path,
+    role: &str,
+    handoff: &Path,
+    now: f64,
+) -> Result<Option<String>, String> {
     let path = state.join("role-locks").join(format!("{role}.last.json"));
     if let Some(last) = read_json(&path) {
         let age = now - last["ts"].as_f64().unwrap_or(f64::NEG_INFINITY);
         if last["handoff"].as_str() == handoff.to_str() && (0.0..QUIET_S).contains(&age) {
-            return Err(format!(
+            return Ok(Some(format!(
                 "role launched from this handoff {age:.0} s ago; no second launch"
-            ));
+            )));
         }
     }
     let doc = json!({"handoff": handoff, "ts": now, "name": role});
-    write_json(&path, &doc).map_err(|e| format!("role launch stamp unwritable: {e}; no launch"))
+    write_json(&path, &doc)
+        .map(|()| None)
+        .map_err(|e| format!("role launch stamp unwritable: {e}; no launch"))
 }
 
 pub fn release_stamp(state: &Path, role: &str) {
@@ -390,6 +400,14 @@ pub fn launch(
         "--handoff".to_owned(),
         handoff.display().to_string(),
     ]);
+    // The caller judged this card with the handoff: the launcher takes the two and no other.
+    if let Some(card) = spec["checked_card"].as_str() {
+        argv.extend([
+            "--card".into(),
+            card.to_owned(),
+            "--checked-pair".to_owned(),
+        ]);
+    }
     for (flag, key) in [("--host", "host"), ("--mcp", "mcp")] {
         if let Some(value) = spec[key].as_str().filter(|v| !v.is_empty()) {
             argv.extend([flag.to_owned(), value.to_owned()]);

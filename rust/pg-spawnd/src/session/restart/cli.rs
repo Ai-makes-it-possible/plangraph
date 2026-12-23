@@ -1,7 +1,10 @@
 //! `pg-spawnd session-lifecycle successor <ready marker>|pre-shutdown|boot-resume|retire`.
 
 use super::{
-    context_watch,
+    context_watch::{
+        self,
+        machine::{check_daemon_roster, session_rows},
+    },
     lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
     retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
@@ -38,17 +41,28 @@ pub(super) struct Machine {
 }
 
 impl Machine {
+    /// The file of the daemon's current session-to-worker mapping.
+    fn daemon_roster(&self) -> PathBuf {
+        var("CLAUDE_DAEMON_ROSTER")
+            .map_or_else(|| self.config.join("daemon/roster.json"), PathBuf::from)
+    }
+
     /// The daemon's current session-to-worker mapping.
     fn workers(&self) -> Value {
-        let roster = var("CLAUDE_DAEMON_ROSTER")
-            .map_or_else(|| self.config.join("daemon/roster.json"), PathBuf::from);
-        read_json(&roster).map_or(Value::Null, |mut row| row["workers"].take())
+        read_json(&self.daemon_roster()).map_or(Value::Null, |mut row| row["workers"].take())
     }
 }
 
 impl Host for Machine {
+    /// The sessions of this computer. A daemon roster that is there but cannot be read fails
+    /// the call: every background session would otherwise look dead.
     fn roster(&self) -> io::Result<Vec<Value>> {
-        agent_roster()
+        check_daemon_roster(&self.daemon_roster())?;
+        let rows = agent_roster()?;
+        if !session_rows(&rows) {
+            return Err(io::Error::other("agents roster holds no session rows"));
+        }
+        Ok(rows)
     }
 
     fn live(&self, row: &Value) -> bool {
@@ -146,6 +160,13 @@ impl Machine {
             var("CTX_WATCHDOG_INBOX").map_or_else(|| self.state.join("inbox/L0.md"), PathBuf::from);
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
+        }
+        // An outage alert carries its id: one already in the inbox was stored before the pass
+        // could record that, so it is not told again.
+        if let Some(at) = line.find("[outage ") {
+            if fs::read_to_string(&path).is_ok_and(|inbox| inbox.contains(&line[at..])) {
+                return true;
+            }
         }
         let entry = format!("{} session-lifecycle: {line}\n", self.now() as i64);
         let stored = fs::OpenOptions::new()

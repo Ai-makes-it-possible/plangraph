@@ -18,7 +18,7 @@ pub(super) const WINDOW_S: f64 = 1800.0;
 
 /// A row of another computer counts as live unless it says that it ended. Its processes
 /// cannot be checked from here, so doubt means live: no second session is started.
-fn remote_live(row: &Value) -> bool {
+pub(super) fn remote_live(row: &Value) -> bool {
     row["status"].as_str().is_some_and(|s| !s.is_empty()) && row["state"] != "done"
         || matches!(row["state"].as_str(), Some("working" | "blocked"))
 }
@@ -26,7 +26,12 @@ fn remote_live(row: &Value) -> bool {
 /// Where each required role was last seen on another computer. A role whose last place went
 /// silent is unknown, not absent.
 fn places(state: &Path) -> Value {
-    read_json(&state.join("context-watchdog.places.json")).unwrap_or_else(|| json!({}))
+    read_json(&places_path(state)).unwrap_or_else(|| json!({}))
+}
+
+/// The file that holds where each role was last seen.
+fn places_path(state: &Path) -> PathBuf {
+    state.join("context-watchdog.places.json")
 }
 
 /// Remember on which computer each live role was seen.
@@ -85,7 +90,8 @@ fn newest_handoff(state: &Path, role: &str, spec: &Value, restart: &str) -> Opti
         .lines()
         .next()
         .and_then(|line| line.strip_prefix("Restart from handoff "))
-        .and_then(|rest| rest.split(". ").next())
+        // The path may itself hold ". ": it ends where the sentence about the digest starts.
+        .map(|rest| rest.split_once(". Run `").map_or(rest, |(path, _)| path))
         .map(|path| path.trim_end_matches('.').to_owned());
     let pair = read_json(&state.join("boot-resume").join(format!("{role}.pair.json")));
     [
@@ -104,7 +110,15 @@ fn newest_handoff(state: &Path, role: &str, spec: &Value, restart: &str) -> Opti
     .map(|(_, path)| path)
 }
 
-/// Start the role; Err holds why it did not start.
+/// Why a respawn did not happen.
+enum Refused {
+    /// This computer cannot be observed: the pass ends.
+    Local(String),
+    /// The role could not be started: one alert.
+    Launch(String),
+}
+
+/// Start the role. `Ok(None)` when it is not, or no longer, missing.
 fn respawn(
     host: &dyn WatchHost,
     watch: &Watch<'_>,
@@ -112,37 +126,52 @@ fn respawn(
     spec: &Value,
     handoff: &Path,
     stamps: &Path,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Refused> {
     let ctx = watch.ctx;
     let _lock = match lock_role(&ctx.state, role) {
         Ok(lock) => lock,
         Err(LockError::Busy) => return Ok(None),
-        Err(LockError::Io(e)) => return Err(format!("role lock unusable: {e}")),
+        Err(LockError::Io(e)) => return Err(Refused::Launch(format!("role lock unusable: {e}"))),
     };
     // Under the lock everything that proves the absence is read once more.
     if role_stopped(&ctx.state, role) {
         return Ok(None);
     }
-    let rows = host
-        .roster()
-        .map_err(|e| format!("agents roster unreadable: {e}"))?;
-    let views = host.other_hosts()?;
+    let roster = || {
+        host.roster()
+            .map_err(|e| Refused::Local(format!("agents roster unreadable: {e}")))
+    };
+    let rows = roster()?;
+    let views = host.other_hosts().map_err(Refused::Local)?;
     if live(host, watch, role, &rows, &views)
         || last_place_unknown(&places(&ctx.state), role, &views)
     {
+        // A session seen only now is remembered where it is, for when that host goes silent.
+        let seen = note_places(host, watch, &rows, &views);
+        write_json(&places_path(&ctx.state), &seen)
+            .map_err(|e| Refused::Local(format!("role places not stored: {e}")))?;
         return Ok(None);
     }
-    host.handoff_check()?;
-    if claim_stamp(&ctx.state, role, handoff, host.now()).is_err() {
+    host.handoff_check().map_err(Refused::Launch)?;
+    // The check takes a while and an ordinary launch takes no role lock: look here once more.
+    if live(host, watch, role, &roster()?, &[]) {
         return Ok(None);
+    }
+    match claim_stamp(&ctx.state, role, handoff, host.now()) {
+        Ok(None) => {}
+        Ok(Some(_)) => return Ok(None),
+        Err(fault) => return Err(Refused::Local(fault)),
     }
     let mut doc = read_json(stamps).unwrap_or_else(|| json!({}));
     doc[role] = json!(host.now());
-    write_json(stamps, &doc).map_err(|e| format!("respawn record unwritable: {e}; no launch"))?;
-    start_role(host, ctx, role, spec, handoff).map(Some)
+    write_json(stamps, &doc)
+        .map_err(|e| Refused::Launch(format!("respawn record unwritable: {e}; no launch")))?;
+    start_role(host, ctx, role, spec, handoff)
+        .map(Some)
+        .map_err(Refused::Launch)
 }
 
-/// Look at every required role and return the lines to print.
+/// Look at every required role and add the lines to print. Err is a fault of this computer.
 pub(super) fn recover(
     host: &dyn WatchHost,
     watch: &Watch<'_>,
@@ -150,13 +179,13 @@ pub(super) fn recover(
     rows: &[Value],
     views: &[(String, HostView)],
     apply: bool,
-) -> Vec<String> {
+    lines: &mut Vec<String>,
+) -> Result<(), String> {
     let state = &watch.ctx.state;
     let stamps = state.join("context-watchdog.respawns.json");
-    let mut lines = Vec::new();
     let places = note_places(host, watch, rows, views);
     if apply {
-        if let Err(error) = write_json(&state.join("context-watchdog.places.json"), &places) {
+        if let Err(error) = write_json(&places_path(state), &places) {
             eprintln!("context-watchdog: role places not stored: {error}");
         }
     }
@@ -207,12 +236,16 @@ pub(super) fn recover(
         match respawn(host, watch, role, &spec, &handoff, &stamps) {
             Ok(Some(id)) => lines.push(format!("{role}: respawned, session {id}")),
             Ok(None) => {}
-            Err(why) => {
+            Err(Refused::Launch(why)) => {
                 let line = format!("required role {role}: respawn from {from} failed: {why}");
                 lines.push(format!("{role}: ALERT ({line})"));
                 host.deliver(&line);
             }
+            Err(Refused::Local(why)) => {
+                host.deliver(&format!("required role {role}: not respawned: {why}"));
+                return Err(why);
+            }
         }
     }
-    lines
+    Ok(())
 }

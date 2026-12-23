@@ -133,3 +133,58 @@ fn a_counter_reset_or_reboot_makes_no_spike() {
     );
     assert!(keys(&after).is_empty() && !after.complete);
 }
+
+/// The poller's window `n` with `per_window` restarts.
+fn poller(n: u64, per_window: u64) -> Vec<(String, Option<Counters>)> {
+    let uptime = 1000.0 + 60.0 * n as f64;
+    let reading = counters(uptime, 100 + 60 * n, 60 * n, per_window * n);
+    vec![("poller".into(), Some(reading))]
+}
+
+/// Three restarts in each of two windows that were both watched.
+#[test]
+fn two_restarts_or_a_missed_window_open_no_warning() {
+    let mut state = Value::Null;
+    for n in 0..3 {
+        let pass = observe(&state, poller(n, 2));
+        assert!(keys(&pass).is_empty());
+        state = pass.data;
+    }
+    let mut state = observe(&Value::Null, poller(0, 3)).data;
+    state = observe(&state, poller(1, 3)).data;
+    state = observe(&state, vec![("poller".into(), None)]).data;
+    let back = observe(&state, poller(3, 3));
+    assert!(keys(&back).is_empty(), "the gap was not watched");
+    let next = observe(&back.data, poller(4, 3));
+    assert!(keys(&next).is_empty(), "one window after the gap");
+    // So is a reading that came far too late.
+    let late = observe(&next.data, poller(40, 3));
+    assert!(keys(&late).is_empty());
+}
+
+/// A counter that went back says nothing, also after another host delayed the clearing.
+#[test]
+fn an_open_restart_warning_outlives_a_reset_counter_and_another_hosts_outage() {
+    let mut state = Value::Null;
+    for n in 0..3 {
+        state = observe(&state, readings(n)).data;
+    }
+    let mut reset = readings(3);
+    reset[1].1.as_mut().unwrap().restarts =
+        Some(BTreeMap::from([("user/poller.service".into(), 0)]));
+    assert!(!observe(&state, reset).complete);
+
+    // Quiet poller while the builder is silent: not cleared yet, so it is still owed evidence.
+    let quiet = |n: u64| {
+        let mut rows = readings(n);
+        rows[1].1 = Some(counters(1000.0 + 60.0 * n as f64, 100 + 2_400, 60 * n, 6));
+        rows
+    };
+    let mut first = quiet(3);
+    first[0].1 = None;
+    let first = observe(&state, first);
+    assert!(!first.complete);
+    let mut second = quiet(4);
+    second[1].1.as_mut().unwrap().restarts = None;
+    assert!(!observe(&first.data, second).complete);
+}

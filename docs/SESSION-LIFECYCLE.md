@@ -162,20 +162,27 @@ The pass reads the sessions of this computer and of every enabled host in the la
 each separately. A host that does not answer within its time limit is unknown: its sessions are
 neither dead nor recovered, the reachable sessions are decided as usual, one alert is written
 for that host and outage, and the pass exits 0. A host that answers with something unreadable is
-treated the same, and alerted at the third pass. A fault of this computer (its roster, its
-policy or its records) makes the pass exit 1.
+treated the same, and alerted at the third pass; so is an enabled host without an SSH route.
+A fault of this computer (its roster, its daemon roster, its policy, its records or an SSH
+that cannot be run) makes the pass exit 1.
 
 For a session of this computer the pass:
 
 - recycles it when its ready marker names a fresh handoff and card pair, through the same
   successor step as the `ready` command, and refuses with a hint when the pair does not hold.
+  The launcher is given that pair (`--checked-pair`) and picks no other; nothing is launched
+  when the marker or either file changed since it was judged.
   When the router's marker names no card, the card judged is the lowest-numbered
   `routing-<number>.card.md` in the router's `status` directory;
+- judges it on its own launch record and the context caps it was launched with;
+- stops an older duplicate only when the younger session runs in the same checkout;
 - alerts when it is idle for 30 minutes after a hard-cap warning without a ready marker, or
   reached a cap without a launch record;
 - leaves attended sessions, deliberately stopped roles, sessions with live children and
   sessions under the handoff cap alone;
-- retries the stop of an old session whose successor was confirmed.
+- retries the stop of an old session whose successor was confirmed, while that successor is
+  still live and nobody is attending the old one. When the successor is gone, a newer ready
+  marker starts a new recycle.
 
 A required role without a live session on any host is started again from its restart record,
 at most once in 30 minutes. A role stopped on purpose stays stopped. A missing restart record

@@ -52,7 +52,41 @@ pub fn verified_handoff(marker: &Value) -> Result<PathBuf, String> {
     Err(problems.join("; "))
 }
 
+/// The ready marker and pair a caller has judged. The successor starts from exactly these
+/// bytes, or not at all.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Checked {
+    pub marker_sha256: String,
+    pub handoff: PathBuf,
+    pub handoff_sha256: String,
+    pub card: PathBuf,
+    pub card_sha256: String,
+}
+
+impl Checked {
+    /// Whether the marker, handoff and card still hold the bytes that were judged.
+    fn unchanged(&self, marker_path: &Path) -> bool {
+        [
+            (marker_path, &self.marker_sha256),
+            (&self.handoff, &self.handoff_sha256),
+            (&self.card, &self.card_sha256),
+        ]
+        .into_iter()
+        .all(|(path, want)| sha256_of(path).as_ref() == Some(want))
+    }
+}
+
 pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
+    start(host, ctx, marker_path, None)
+}
+
+/// The successor step for a caller that judged the pair itself (the context watchdog).
+pub fn run_checked(host: &dyn Host, ctx: &Ctx, marker_path: &Path, checked: &Checked) -> Outcome {
+    start(host, ctx, marker_path, Some(checked))
+}
+
+/// Start the successor of the session that wrote the ready marker.
+fn start(host: &dyn Host, ctx: &Ctx, marker_path: &Path, checked: Option<&Checked>) -> Outcome {
     let Some(marker) = read_json(marker_path) else {
         return Outcome::Skipped("ready marker unreadable".to_owned());
     };
@@ -71,7 +105,8 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     if let Some(other) = other_live(host, &rows, &ctx.state, &role, sid) {
         return Outcome::Skipped(format!("live session {} of {role}", session_id(other)));
     }
-    let handoff = match verified_handoff(&marker) {
+    let verified = checked.map_or_else(|| verified_handoff(&marker), |c| Ok(c.handoff.clone()));
+    let handoff = match verified {
         Ok(path) => path,
         Err(why) => {
             return fail(
@@ -81,7 +116,7 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
             )
         }
     };
-    let Some(spec) = launch_spec(&ctx.state, &role) else {
+    let Some(mut spec) = launch_spec(&ctx.state, &role) else {
         return fail(
             host,
             &role,
@@ -114,8 +149,16 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     if let Err(reason) = host.handoff_check() {
         return fail(host, &role, reason);
     }
-    if let Err(reason) = claim_stamp(&ctx.state, &role, &handoff, host.now()) {
-        return Outcome::Skipped(reason);
+    if let Some(checked) = checked {
+        if !checked.unchanged(marker_path) {
+            return Outcome::Skipped("the ready pair changed after it was checked".to_owned());
+        }
+        spec["checked_card"] = serde_json::json!(checked.card);
+    }
+    match claim_stamp(&ctx.state, &role, &handoff, host.now()) {
+        Ok(None) => {}
+        Ok(Some(reason)) => return Outcome::Skipped(reason),
+        Err(fault) => return fail(host, &role, fault),
     }
     match start_role(host, ctx, &role, &spec, &handoff) {
         Ok(id) => {

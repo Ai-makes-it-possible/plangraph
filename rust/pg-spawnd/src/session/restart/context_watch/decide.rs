@@ -1,11 +1,17 @@
 //! What the pass does with one session: the decision table of the context watchdog. It
 //! reads files only; nothing here launches, stops or writes.
 
-use super::{Watch, WatchHost};
+use super::{
+    ready::{check_pair, router_card, Marker},
+    Watch, WatchHost,
+};
 use crate::session::{
-    paths::resolve,
+    paths::{basename, resolve},
     policy,
-    restart::lifecycle::{read_json, role_stopped, session_id, sha256_of},
+    restart::{
+        lifecycle::{read_json, role_stopped, session_id},
+        successor::Checked,
+    },
     role_of,
 };
 use serde_json::Value;
@@ -17,7 +23,6 @@ use std::{
 
 /// The role that relaunches like every other one but has its own card and kind rules.
 const ROUTER: &str = "routing";
-const CARD_MAX_LINES: usize = 40;
 /// A session idle this long after a hard-cap warning of this age is reported.
 const IDLE_MIN: u64 = 30;
 
@@ -35,6 +40,10 @@ pub(super) struct Decision {
     pub action: Action,
     pub why: String,
     pub handoff: Option<PathBuf>,
+    /// Hash of the ready marker this decision read, if the session has one.
+    pub marker: Option<String>,
+    /// For a recycle: the marker and pair exactly as they were judged.
+    pub checked: Option<Checked>,
     pub reason: &'static str,
     /// The cap this context fill reached: "hard", "handoff" or "".
     pub level: &'static str,
@@ -52,6 +61,8 @@ impl Decision {
             action,
             why: why.into(),
             handoff: None,
+            marker: None,
+            checked: None,
             reason,
             level,
         }
@@ -104,9 +115,20 @@ pub(super) fn spec_for(state: &Path, row: &Value) -> (String, Option<Value>) {
     }
 }
 
-/// The ready marker of a session.
-fn marker(guard: &Path, sid: &str) -> Option<Value> {
-    read_json(&guard.join(format!("{sid}.ready.json"))).filter(Value::is_object)
+/// The launch record of exactly this session: the role's, unless that names another session
+/// (numbered writers share it); then the session's own record, if it has one.
+fn own_record(state: &Path, spec: Option<&Value>, row: &Value) -> Option<Value> {
+    let sid = session_id(row);
+    let spec = spec?;
+    if spec["session_id"]
+        .as_str()
+        .is_none_or(|s| s.is_empty() || s == sid)
+    {
+        return Some(spec.clone());
+    }
+    let name = row["name"].as_str().filter(|name| basename(name))?;
+    policy::load(&state.join("launch/sessions").join(format!("{name}.json")))
+        .filter(|record| record["session_id"] == sid)
 }
 
 /// When the session was launched, as the later of its record and its roster start.
@@ -119,99 +141,6 @@ fn launched_at(spec: Option<&Value>, row: &Value) -> Option<f64> {
     .flatten()
     .filter(|t| t.is_finite())
     .reduce(f64::max)
-}
-
-/// None when the marker names a fresh handoff and card pair, else the reason it is refused.
-fn pair_problem(host: &dyn WatchHost, ready: &Value, launched: Option<f64>) -> Option<String> {
-    let Some(launched) = launched else {
-        return Some("launch time unknown".into());
-    };
-    let Some(ts) = ready["ts"].as_f64().filter(|t| t.is_finite()) else {
-        return Some("ready marker time unknown".into());
-    };
-    if ts < launched {
-        return Some("ready marker older than launch (ignored)".into());
-    }
-    for key in [
-        "handoff",
-        "cwd",
-        "card",
-        "handoff_snapshot",
-        "card_snapshot",
-    ] {
-        if ready.get(key).is_some_and(|v| !v.is_string()) {
-            return Some(format!("ready marker {key} must be a string"));
-        }
-    }
-    let text = |key: &str| ready[key].as_str().filter(|s| !s.is_empty());
-    let base = PathBuf::from(text("cwd").unwrap_or("/"));
-    let absolute = |s: &str| base.join(s);
-    let mut handoff = absolute(text("handoff")?);
-    let mut card = text("card").map_or_else(|| handoff.with_extension("card.md"), absolute);
-    // A marker with a snapshot pair is judged on the pair as it was at ready.
-    for (key, snapshot) in [("handoff", "handoff_snapshot"), ("card", "card_snapshot")] {
-        let Some(path) = text(snapshot) else {
-            continue;
-        };
-        if ready.get(format!("{key}_sha256")).is_none() {
-            return Some(format!("{key} snapshot has no {key}_sha256: rerun ready"));
-        }
-        *(if key == "handoff" {
-            &mut handoff
-        } else {
-            &mut card
-        }) = absolute(path);
-    }
-    if fs::metadata(&handoff).map_or(true, |m| !m.is_file()) {
-        return Some(if text("handoff_snapshot").is_some() {
-            "handoff snapshot missing/unreadable".into()
-        } else {
-            "handoff missing/unreadable".into()
-        });
-    }
-    let Ok(body) = fs::read(&card) else {
-        return Some(format!("no card ({})", card.display()));
-    };
-    for (key, path) in [("handoff", &handoff), ("card", &card)] {
-        let recorded = ready.get(format!("{key}_sha256"));
-        if recorded.is_some_and(|want| sha256_of(path).as_deref() != want.as_str()) {
-            return Some("edited after ready: rerun ready".into());
-        }
-    }
-    let lines = String::from_utf8_lossy(&body);
-    if lines.lines().all(|line| line.trim().is_empty()) {
-        return Some(format!("card empty ({})", card.display()));
-    }
-    let count = lines.lines().count();
-    if count > CARD_MAX_LINES {
-        return Some(format!(
-            "card has {count} lines > {CARD_MAX_LINES} ({})",
-            card.display()
-        ));
-    }
-    host.card_problem(&card)
-        .map(|why| format!("card format: {why} ({})", card.display()))
-}
-
-/// The router's card when its ready marker names none: its standing card, the one with the
-/// lowest number among `routing-<number>.card.md` in the status directory. Without one it is
-/// the directory itself, which the pair check refuses as no card.
-fn router_card(router: &Path) -> PathBuf {
-    let status = router.join("status");
-    fs::read_dir(&status)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            let number = name
-                .strip_prefix(ROUTER)?
-                .strip_prefix('-')?
-                .strip_suffix(".card.md")?;
-            Some((number.parse::<u64>().ok()?, name))
-        })
-        .min()
-        .map_or_else(|| status.clone(), |(_, name)| status.join(name))
 }
 
 /// The handoff a recycle starts from: the snapshot when the marker names one.
@@ -229,13 +158,31 @@ pub(super) fn decide(
     row: &Value,
     live_roles: &BTreeSet<String>,
 ) -> Decision {
+    let marker = Marker::read(&watch.guard, session_id(row));
+    let mut decision = table(host, watch, row, live_roles, marker.as_ref());
+    decision.marker = marker.map(|m| m.sha256);
+    decision
+}
+
+/// The decision table behind `decide`, on the marker as read once.
+fn table(
+    host: &dyn WatchHost,
+    watch: &Watch<'_>,
+    row: &Value,
+    live_roles: &BTreeSet<String>,
+    marker: Option<&Marker>,
+) -> Decision {
     use Action::{Alert, Nothing, Recycle, Skip};
     let sid = session_id(row);
     let name_role = role_of(row["name"].as_str().unwrap_or_default());
-    let caps = policy::select_caps(watch.policy.as_ref(), name_role, None);
+    let (role, spec) = spec_for(&watch.ctx.state, row);
+    let own = own_record(&watch.ctx.state, spec.as_ref(), row);
+    // The caps the session was launched with bind it, whatever the policy says now.
+    let launched_caps = own.as_ref().and_then(|s| s.get("launched_caps"));
+    let caps = policy::select_caps(watch.policy.as_ref(), name_role, launched_caps);
     let (handoff_at, hard) = (caps.caps.handoff, caps.caps.hard);
     let tokens = host.context_tokens(sid);
-    let ready = marker(&watch.guard, sid);
+    let ready = marker.map(|m| &m.doc);
     let attended = ready.is_none()
         && crate::session::is_attended_for_stop(
             &watch.guard.join(format!("{sid}.attended.json")),
@@ -258,7 +205,6 @@ pub(super) fn decide(
     }
     let k = tokens / 1000;
     let kind = row["kind"].as_str().unwrap_or_default();
-    let (role, spec) = spec_for(&watch.ctx.state, row);
     if name_role != ROUTER && kind != "background" && (ready.is_none() || spec.is_none()) {
         let why = format!("not a local background session ({kind}) at ctx {k}k");
         return Decision::new(Skip, why, "", level);
@@ -287,24 +233,26 @@ pub(super) fn decide(
         let why = format!("live children {}", children.join(","));
         return Decision::new(Skip, why, "", level);
     }
-    if let Some(mut ready) = ready.filter(|r| r["handoff"].as_str().is_some_and(|s| !s.is_empty()))
-    {
-        let handoff = ready_handoff(&ready);
-        if router && ready["card"].as_str().is_none_or(str::is_empty) {
-            ready["card"] = serde_json::json!(router_card(&watch.router));
-        }
-        if let Some(problem) = pair_problem(host, &ready, launched_at(Some(&spec), row)) {
-            let reason = if router {
-                "router-pair-problem"
-            } else {
-                "pair-problem"
-            };
-            return Decision::new(Alert, problem, reason, level);
-        }
+    let named = |m: &&Marker| m.doc["handoff"].as_str().is_some_and(|s| !s.is_empty());
+    if let Some(marker) = marker.filter(named) {
+        let handoff = ready_handoff(&marker.doc);
+        let standing = router.then(|| router_card(watch, ROUTER));
+        let checked = match check_pair(host, marker, standing, launched_at(own.as_ref(), row)) {
+            Ok(checked) => checked,
+            Err(problem) => {
+                let reason = if router {
+                    "router-pair-problem"
+                } else {
+                    "pair-problem"
+                };
+                return Decision::new(Alert, problem, reason, level);
+            }
+        };
         let who = if router { "router " } else { "" };
         let why = format!("{who}ctx {k}k, ready marker + fresh handoff/card");
         let mut decision = Decision::new(Recycle, why, "", level);
         decision.handoff = handoff;
+        decision.checked = Some(checked);
         return decision;
     }
     if router {

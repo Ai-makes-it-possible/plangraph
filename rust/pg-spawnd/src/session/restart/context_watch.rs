@@ -11,16 +11,16 @@ pub(super) mod machine;
 mod notes;
 #[cfg(test)]
 mod outage_tests;
+mod ready;
 mod recover;
 #[cfg(test)]
 mod respawn_tests;
 #[cfg(test)]
+mod safety_tests;
+#[cfg(test)]
 mod tests;
 
-use super::{
-    lifecycle::{lock_role, session_id, Ctx, Host, LockError},
-    retire::retire_older,
-};
+use super::lifecycle::{lock_role, session_id, Ctx, Host, LockError};
 use crate::session::role_of;
 use decide::Action;
 use notes::Seen;
@@ -148,17 +148,19 @@ fn run(
     let live_roles: BTreeSet<String> = live
         .iter()
         .copied()
-        .chain(other_rows.flatten())
+        .chain(other_rows.flatten().filter(|row| recover::remote_live(row)))
         .map(|row| role_of(row["name"].as_str().unwrap_or_default()).to_owned())
         .collect();
     let mut seen = Seen::load(watch);
+    let mut outcome = Ok(());
     if opts.only_session.is_none() {
-        lines.extend(recover::recover(
-            host, watch, &mut seen, &rows, &views, opts.apply,
-        ));
+        outcome = recover::recover(host, watch, &mut seen, &rows, &views, opts.apply, lines);
     }
     for row in &live {
-        session(
+        if outcome.is_err() {
+            break;
+        }
+        outcome = session(
             host,
             watch,
             &mut seen,
@@ -169,10 +171,11 @@ fn run(
             lines,
         );
     }
+    // What was already told is kept, whatever fault ended the pass.
     if opts.apply {
         seen.save().map_err(|e| format!("alert record: {e}"))?;
     }
-    Ok(())
+    outcome
 }
 
 /// Decide one live session of this computer and act on the decision.
@@ -186,15 +189,15 @@ fn session(
     live_roles: &BTreeSet<String>,
     apply: bool,
     lines: &mut Vec<String>,
-) {
+) -> Result<(), String> {
     let name = decide::name_of(row);
     let sid = session_id(row);
     let decision = decide::decide(host, watch, row, live_roles);
     let acknowledged = apply && notes::ready_ack(host, watch, seen, name, sid, &decision);
     let dry = if apply { "" } else { " [dry-run]" };
     let why = &decision.why;
-    if apply && act::retry_stop(host, watch, seen, name, sid, live) {
-        return;
+    if apply && act::retry_stop(host, watch, seen, name, row)? {
+        return Ok(());
     }
     let skipped_at_cap = decision.action == Action::Skip && decision.level == "hard";
     if let Some(successor) = act::successor_of(watch, row, live) {
@@ -206,16 +209,13 @@ fn session(
             if skipped_at_cap {
                 skip_alert(host, seen, name, sid, why);
             }
-            let role = [decide::spec_for(&watch.ctx.state, row).0];
-            for retired in retire_older(host, watch.ctx, &role) {
-                if !retired.failed.is_empty() {
-                    let line = format!("{name}: stop failed; the replacement {by} keeps running -> stop the old session by hand");
-                    seen.once(host, &format!("{name}|{sid}|stop"), &line);
-                }
+            if !act::retire_pair(host, watch, row, successor) {
+                act::stop_failed(host, seen, name, sid);
             }
         }
-        return;
+        return Ok(());
     }
+    let recycle = decision.action == Action::Recycle;
     match decision.action {
         Action::Nothing if why.is_empty() => {}
         Action::Skip if why.is_empty() => {}
@@ -234,14 +234,15 @@ fn session(
             }
         }
         Action::Recycle => {
-            let handoff = decision.handoff.unwrap_or_default();
+            let handoff = decision.handoff.clone().unwrap_or_default();
             let handoff = handoff.display();
             lines.push(format!("{name}: RECYCLE ({why}) handoff={handoff}{dry}"));
-            if apply {
-                lines.push(act::recycle(host, watch, seen, name, sid));
-            }
         }
     }
+    if apply && recycle {
+        lines.push(act::recycle(host, watch, seen, name, sid, &decision)?);
+    }
+    Ok(())
 }
 
 /// A session at the hard cap that the pass may not touch is told once.
