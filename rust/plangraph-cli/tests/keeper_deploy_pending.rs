@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::{
     io::Write,
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 const MANIFEST: &str = include_str!("../../../deploy/manifest.toml");
@@ -119,6 +119,12 @@ impl Fixture {
     }
 
     fn missing(&self, request: &Value) -> Vec<String> {
+        let output = self.run(request);
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn run(&self, request: &Value) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .args(["keeper-policy", "deploy-pending"])
             .env("HOME", self.root.path())
@@ -131,9 +137,7 @@ impl Fixture {
             .spawn()
             .unwrap();
         write!(child.stdin.take().unwrap(), "{request}").unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        serde_json::from_slice(&output.stdout).unwrap()
+        child.wait_with_output().unwrap()
     }
 }
 
@@ -305,6 +309,34 @@ fn a_repository_that_is_not_there_has_no_manifest_and_narrows_nothing() {
         fixture.missing(&request),
         pairs(KEEPER, &["bin:sample", "gone.service"])
     );
+}
+
+#[test]
+fn without_the_checkout_a_unit_can_be_proven_and_a_program_stays_owed() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request(&["gone.service", "bin:sample"]);
+    request["changes"] = json!([["A", "rust/sample/src/main.rs"]]);
+    request["named"] = json!([KEEPER]);
+    request["repo"] = json!(fixture.root.path().join("absent"));
+    // The package builds `pg-sample`, so a row under the folder's name is another program's.
+    prove(
+        &mut request,
+        &[(KEEPER, "bin:sample"), (KEEPER, "gone.service")],
+    );
+    assert_eq!(
+        fixture.missing(&request),
+        [format!("{KEEPER}:bin:sample (program name unreadable)")]
+    );
+}
+
+#[test]
+fn a_repository_path_that_cannot_be_read_is_refused() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request(&["gone.service"]);
+    // A path below a regular file fails with another error than a path that is not there.
+    request["repo"] = json!(fixture.root.path().join("hosts.json/repo"));
+    let output = fixture.run(&request);
+    assert!(!output.status.success(), "{output:?}");
 }
 
 #[test]

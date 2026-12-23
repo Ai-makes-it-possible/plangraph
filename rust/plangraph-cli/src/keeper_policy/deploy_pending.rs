@@ -281,11 +281,25 @@ pub(super) fn owes(
         .any(|target| !matches!(place(manifest.as_ref(), target, own_repo), Place::Nowhere)))
 }
 
+/// The repository when something is at its path; only a path that is not there means none.
+fn present(repo: Option<&Path>) -> io::Result<Option<&Path>> {
+    let Some(path) = repo else {
+        return Ok(None);
+    };
+    match std::fs::metadata(path) {
+        Ok(_) => Ok(Some(path)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 impl Request {
     /// The missing pairs, sorted, each with the reason a reader needs.
     pub(super) fn missing(mut self) -> io::Result<Vec<String>> {
-        // No directory means nothing to read; a failed read of a present repository stays an error.
-        let repo = self.repo.as_deref().filter(|path| path.is_dir());
+        let configured = self.repo.as_deref();
+        let repo = present(configured)?;
+        // Without the checkout no Cargo.toml names a program, so a proof may be another program's.
+        let unnamed = configured.is_some() && repo.is_none();
         let head = self.head.as_deref();
         let manifest = sources::manifest(repo, head, GIT_LIMIT)?;
         let programs = sources::programs(&self.changes, repo, head, GIT_LIMIT)?;
@@ -327,8 +341,12 @@ impl Request {
                 missing.insert(UNNAMED.to_owned());
             }
             for host in hosts {
-                let Some(mut reasons) = gate.gap(&host, target) else {
-                    continue;
+                let mut reasons = match gate.gap(&host, target) {
+                    Some(reasons) => reasons,
+                    None if unnamed && target.starts_with("bin:") => {
+                        vec!["program name unreadable".into()]
+                    }
+                    None => continue,
                 };
                 if matches!(place, Place::Roles(_)) && gate.roles(&host).is_none() {
                     reasons.insert(0, "roles unreadable".into());
