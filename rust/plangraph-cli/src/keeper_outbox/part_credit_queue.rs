@@ -17,15 +17,12 @@ impl Queue {
         let mut needed = Vec::new();
         for request in requests {
             let id = request.receipt_id();
-            let body = serde_json::to_value(&request)?;
+            let body = serde_json::to_value(request)?;
             if let Some(entry) = existing.get(&id) {
-                if entry.verb != VERB || !same_content(&entry.body, &request) {
-                    return Err(io::Error::other(format!(
-                        "reconciliation identity already has different evidence: {id} queued {} \
-                         and now offered {}",
-                        evidence(&entry.body),
-                        evidence(&body)
-                    )));
+                if entry.verb != VERB || entry.body != body {
+                    return Err(io::Error::other(
+                        "reconciliation identity already has different evidence",
+                    ));
                 }
             } else {
                 needed.push(Entry {
@@ -80,34 +77,6 @@ impl Queue {
     }
 }
 
-/// The same findings and source runs keep the queued request and its receipt, also when a later
-/// coverage rule or another item's vote gave the publication other membership and roster digests.
-fn same_content(queued: &Value, next: &Request) -> bool {
-    serde_json::from_value::<Request>(queued.clone()).is_ok_and(|queued| {
-        queued.manifest_digest == next.manifest_digest && queued.families == next.families
-    })
-}
-
-/// Name one side of a conflict by its manifest, findings and source runs.
-fn evidence(body: &Value) -> String {
-    let families: Vec<_> = body["families"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|row| {
-            format!(
-                "{} {} findings {} runs {}",
-                row["family"], row["verdict"], row["findings_digest"], row["source_run_ids"]
-            )
-        })
-        .collect();
-    format!(
-        "[manifest {}; {}]",
-        body["manifest_digest"],
-        families.join("; ")
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,59 +94,6 @@ mod tests {
             roster_digest: "c".repeat(64),
             membership_digest: "d".repeat(64),
             families: Vec::new(),
-        }
-    }
-
-    /// The same content keeps its receipt; other findings or source runs are a named conflict.
-    #[test]
-    fn part_credit_queue_refuses_other_evidence_under_a_settled_identity() {
-        use crate::keeper_outbox::part_credit::{Family, Verdict};
-        let family = |run: &str, digest: &str| Family {
-            family: "muse".into(),
-            verdict: Verdict::RequestChanges,
-            findings: Vec::new(),
-            findings_digest: digest.repeat(64),
-            delivery_id: "f".repeat(64),
-            source_run_ids: vec![run.into()],
-            source_proofs: Vec::new(),
-        };
-        let root = tempfile::tempdir().unwrap();
-        let queue = Queue::open_bound(&root.path().join("part"), "test").unwrap();
-        let mut block = request("demo:BLOCKED");
-        block.families = vec![family("run-first", "e")];
-        let ids = queue.enqueue_parts(vec![block.clone()]).unwrap();
-        let receipt = json!({"id":ids[0],"result":"ok","reply":{"key":"demo:BLOCKED"}});
-        let settle = |_: &Entry| Ok(receipt.clone());
-        assert_eq!(queue.deliver_part(&ids[0], settle).unwrap(), receipt);
-
-        let mut same = block.clone();
-        same.roster_digest = "1".repeat(64);
-        same.membership_digest = "2".repeat(64);
-        assert_eq!(queue.enqueue_parts(vec![same]).unwrap(), ids);
-        let again = queue.deliver_part(&ids[0], |_| panic!("settled item redelivered"));
-        assert_eq!(again.unwrap(), receipt);
-
-        // A spare that ends later adds a blocking family or a run: that is other evidence.
-        let mut grown = block.clone();
-        let mut other_family = family("run-spare", "e");
-        other_family.family = "subq".into();
-        grown.families[0]
-            .source_run_ids
-            .push("run-spare-hedge".into());
-        grown.families.push(other_family);
-        assert!(queue.enqueue_parts(vec![grown]).is_err());
-
-        for other in [family("run-later", "e"), family("run-first", "9")] {
-            let mut changed = block.clone();
-            changed.families = vec![other.clone()];
-            let error = queue.enqueue_parts(vec![changed]).unwrap_err().to_string();
-            for named in [
-                "run-first",
-                &other.source_run_ids[0],
-                &other.findings_digest,
-            ] {
-                assert!(error.contains(named), "{named}: {error}");
-            }
         }
     }
 

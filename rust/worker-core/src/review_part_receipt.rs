@@ -1,9 +1,6 @@
-use super::matrix::family_parts;
-use super::required_review_leg;
 use super::{validate_review_join, PartVote, ReviewManifest, SeatVerdict};
-use crate::review_finding::{answer_decision, seat_decision};
 use crate::review_split::{self, ReviewPart, CODEX_REVIEW_MODEL};
-use crate::review_text::{record_answer, AnswerDecision};
+use crate::review_text::{classify_answer, completed_seat_verdict, record_answer, AnswerDecision};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -11,7 +8,7 @@ use serde_json::Value;
 pub fn compact_receipt(group: &Value) -> Value {
     let seats: Vec<_> = group["seats"].as_array().into_iter().flatten().map(|seat| {
         let text = record_answer(seat).unwrap_or_default();
-        let answer_verdict = match answer_decision(seat, &text) {
+        let answer_verdict = match classify_answer(seat, &text) {
             Some(AnswerDecision::Review(verdict)) => verdict.as_str(),
             // Preserve the original apparent pass so the stored guard still explains the FAIL.
             Some(AnswerDecision::GuardFailure) => "PASS",
@@ -215,15 +212,16 @@ pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Va
         return Vec::new();
     }
     let digest = previous.digest();
-    let mut decided = Vec::new();
+    let mut reused = Vec::new();
     for record in prior["seats"].as_array().into_iter().flatten() {
         if record["review_group"]["manifest_digest"] != digest {
             continue;
         }
         let text = record_answer(record).unwrap_or_default();
-        let Some(decision) = seat_decision(record, &text) else {
+        if completed_seat_verdict(record, &text) != Some(AnswerDecision::Review(SeatVerdict::Pass))
+        {
             continue;
-        };
+        }
         let Some(index) = record["review_group"]["index"]
             .as_u64()
             .and_then(|index| usize::try_from(index).ok())
@@ -231,26 +229,7 @@ pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Va
         else {
             continue;
         };
-        let family = record["chosen_leg"]["id"]
-            .as_str()
-            .and_then(required_review_leg)
-            .map_or_else(|| record["served_family"].as_str(), |leg| Some(leg.family));
-        decided.push((record, (family, index), decision));
-    }
-    // A family that dissented on a part carries no pass for it into a later round.
-    let results = family_parts(
-        decided
-            .iter()
-            .map(|(_, part, decision)| (*part, decision.verdict())),
-    );
-    let mut reused = Vec::new();
-    for (record, part, decision) in decided {
-        if decision != AnswerDecision::Review(SeatVerdict::Pass)
-            || results.get(&part) != Some(&SeatVerdict::Pass)
-        {
-            continue;
-        }
-        let Some(older) = previous.parts.get(part.1) else {
+        let Some(older) = previous.parts.get(index) else {
             continue;
         };
         if older.hunks.is_empty() || older.dependency_digest.is_empty() {

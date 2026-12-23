@@ -18,7 +18,7 @@ The batch brief. Decisions taken by the writer:
 - All open pull requests are read by one paged GraphQL query (25 per page) with the head, `mergeable`, draft, labels, review decision, the newest 100 commit messages (for `items`; with more commits the items of the body are added and `warnings` names the pull request, `{"code":"incomplete_items","number":n}`) and the status rollup of exactly that head; checks past 100 are read for up to 25 heads per request, and of an answer with `errors` only the heads an error path names (or that are null) lose their checks, unless an error has no such path. 60 open pull requests need at most 10 requests.
 - Each row also carries `mergeable` (boolean or null), `labels` and `review_decision`.
 - A review is complete by the two existing rules: an exact-head ACCEPT receipt that the accept gate still counts (`ready.rs`), or a passing stored approval of the head or an ancestor (`review_gate.rs`) with one reviewer family outside the writers (D-7449) and at most 300 changed lines after it.
-- `finding_open` needs a REQUEST_CHANGES of exactly this head and no exact-head acceptance. An answer that lists a HIGH or MED counts as REQUEST_CHANGES whatever its verdict line says. Its count is the distinct HIGH and MED lines of the seat answers, or null when no answer is stored.
+- `finding_open` needs a REQUEST_CHANGES of exactly this head and no exact-head acceptance. Its count is the distinct HIGH and MED lines of the seat answers, or null when no answer is stored.
 - The queue place is read by GraphQL through the existing `gh` client, every page of it; an answer without the expected form is an error, never an empty queue (a branch without a merge queue included).
 - Checks are all check runs and commit statuses of the head; per name the newest report counts, whatever its kind. Check runs are ordered among themselves by the creation of their check suite, within one suite a run without a start as the newest, else by start, last by `databaseId` (0 when missing); against a commit status a run stands at its completion, else start, else suite creation time. A second attempt in an earlier suite that starts after a later suite is not covered.
 - While `mergeable` is still being computed the reason is decided from the rest and the row says `mergeable: null`.
@@ -35,7 +35,7 @@ E1. `rust/plangraph-cli/src/main.rs` verb `pull-requests` into `pull_requests::r
 
 ## Reuse
 
-`rust/plangraph-cli/src/ci_watch/github.rs::Gh`; `oversight/checks/ready.rs` receipts; `review_gate.rs` check; `review_part_report.rs` findings; `wait_ci_rollup.rs` failed conclusions; `rust/worker-core/src/review_finding.rs::seat_decision`; `atomic::stage_replacement`. The queries are in `pull_requests_github.rs`, the stored reviews in `pull_requests_reviews.rs`.
+`rust/plangraph-cli/src/ci_watch/github.rs::Gh`; `oversight/checks/ready.rs` receipts; `review_gate.rs` check; `review_part_report.rs` findings; `wait_ci_rollup.rs` failed conclusions; `rust/worker-core/src/review_text.rs::completed_seat_verdict`; `atomic::stage_replacement`. The queries are in `pull_requests_github.rs`, the stored reviews in `pull_requests_reviews.rs`.
 
 ## Tests
 

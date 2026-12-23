@@ -26,16 +26,13 @@ pub(super) fn matches(proof: &Value, requests: &[Request]) -> io::Result<bool> {
     };
     let roster_digest = digest(&serde_json::to_vec(roster)?);
     let membership_digest = digest(&serde_json::to_vec(membership)?);
-    let mut scope = vec![
-        membership["repository"].clone(),
-        json!(manifest.base),
-        json!(manifest.head),
-        json!(manifest_digest),
-        json!(roster_digest),
-    ];
-    // The coverage rule, where the producer recorded one.
-    scope.extend(membership.get("coverage").cloned());
-    let identity = digest(&serde_json::to_vec(&scope)?);
+    let identity = digest(&serde_json::to_vec(&json!([
+        membership["repository"],
+        manifest.base,
+        manifest.head,
+        manifest_digest,
+        roster_digest,
+    ]))?);
     if proof["key"] != identity
         || membership["version"] != 1
         || membership["base"] != manifest.base
@@ -51,6 +48,7 @@ pub(super) fn matches(proof: &Value, requests: &[Request]) -> io::Result<bool> {
     }
     let prior: Option<ReviewManifest> = serde_json::from_value(proof["reuse_manifest"].clone())?;
     let mut sources = BTreeMap::new();
+    let mut slots = std::collections::BTreeSet::new();
     for (row, result) in roster.iter().zip(results) {
         let Some(index) = row["index"]
             .as_u64()
@@ -120,6 +118,7 @@ pub(super) fn matches(proof: &Value, requests: &[Request]) -> io::Result<bool> {
                 Some("PASS" | "REQUEST_CHANGES" | "FAIL")
             )
             || result["head"].as_str() != referenced_head.as_deref()
+            || !slots.insert((row["family"].as_str(), index))
             || result["version"] != 1
             || result["run_id"] != run
             || result["attempt"] != row["attempt_id"]

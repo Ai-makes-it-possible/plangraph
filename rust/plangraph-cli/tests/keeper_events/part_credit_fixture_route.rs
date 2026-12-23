@@ -1,8 +1,5 @@
 //! Drive the real split-review producer and Keeper against disposable services.
 use super::fixture::{copy_runtime, fixture_base, git, Keeper};
-use review_gateway::{gateway, Gateway};
-#[path = "../../../test_support/review_gateway.rs"]
-mod review_gateway;
 #[path = "../../../test_support/review_registry.rs"]
 mod review_registry;
 #[path = "part_credit_fixture_route_sources.rs"]
@@ -17,8 +14,14 @@ use std::{
     ffi::OsString,
     fs,
     io::{BufRead, BufReader, Write},
+    net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -27,6 +30,79 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+struct Gateway {
+    url: String,
+    done: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for Gateway {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let result = worker.join();
+            if !thread::panicking() {
+                result.expect("gateway witness fixture failed");
+            }
+        }
+    }
+}
+
+/// Serve response-side telemetry for the exact request tags used by the review owner.
+fn gateway(state: PathBuf) -> Gateway {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let done = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::clone(&done);
+    let worker = thread::spawn(move || {
+        while !stopped.load(Ordering::Acquire) {
+            let (mut stream, _) = match listener.accept() {
+                Ok(socket) => socket,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                Err(error) => panic!("gateway accept: {error}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = String::new();
+            let mut reader = BufReader::new(&mut stream);
+            reader.read_line(&mut request).unwrap();
+            let target = request.split_ascii_whitespace().nth(1).unwrap_or("");
+            let reply = target.split_once("sessionTag=").and_then(|(_, query)| {
+                let tag = query.split('&').next()?;
+                let (run, _) = tag.strip_prefix("plangraph-")?.split_once("-job-")?;
+                if !pg_worker_core::run::record::valid_run_id(run) {
+                    return None;
+                }
+                let record: Value = serde_json::from_slice(&fs::read(state.join("runs").join(run).join("record.json")).ok()?).ok()?;
+                let attempt = record["attempts"].as_array()?.last()?;
+                let model = attempt["leg"]["model"].as_str()?;
+                Some(json!([{"sessionTag":tag,"model":model,"status":200,"finishReason":"stop"}]))
+            }).unwrap_or_else(|| json!([]));
+            let bytes = serde_json::to_vec(&reply).unwrap();
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                    break;
+                }
+            }
+            drop(reader);
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+            stream.write_all(&bytes).unwrap();
+        }
+    });
+    Gateway {
+        url,
+        done,
+        worker: Some(worker),
     }
 }
 
@@ -169,7 +245,7 @@ fn split(
     exchange(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     let reply = exchange(
         json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
-        "name":"plangraph_agent_spawn","arguments":{"role":"review","prompt":"review","wait_seconds":95,"join_protocol":2,
+        "name":"plangraph_agent_spawn","arguments":{"role":"review","prompt":"review","wait_seconds":95,
             "writer_families":["openai"],"verbose":true,"card":{"item_key":"demo:REVIEW","item_keys":["demo:REVIEW","demo:PASS"],
             "estimate_tokens":1000,"review_parts":true,"required_review_pair":true,
             "review_checkout":checkout,"cwd":checkout,

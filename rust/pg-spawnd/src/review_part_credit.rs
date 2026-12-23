@@ -6,11 +6,10 @@ use crate::{
 use pg_worker_core::{
     host_command,
     lockfile::lock_private,
-    review_finding::Finding,
     review_split::{
         measure_review_patches_and_ownership, part_delivery_id, required_review_leg,
-        review_seat_count, ReviewManifest, ReviewOwnership, ReviewPathOwnership, ReviewPlan,
-        ReviewReaderEdge, REQUIRED_SEATS,
+        review_seat_count, unquoted_lines, ReviewManifest, ReviewOwnership, ReviewPathOwnership,
+        ReviewPlan, ReviewReaderEdge,
     },
     run::record_io::{atomic_write_private, ensure_private_dir},
 };
@@ -41,13 +40,19 @@ struct Binding {
     round: u64,
 }
 
+#[derive(Clone, Serialize)]
+struct Finding {
+    severity: String,
+    path: String,
+    line: u64,
+    description: String,
+}
+
 struct Vote {
     outcome: Value,
     findings: Vec<(Finding, BTreeSet<String>)>,
     holds: BTreeSet<String>,
     family: String,
-    /// The answer passes once its findings are counted.
-    pass: bool,
     index: usize,
     run: String,
     attempt: u64,
@@ -135,9 +140,7 @@ pub(crate) fn publish(
     let manifest: ReviewManifest = serde_json::from_value(group["manifest"].clone())
         .map_err(|_| "invalid part review manifest")?;
     let manifest_digest = manifest.digest();
-    // A partly covered review credits its covered items. One without any vote publishes nothing.
-    let voiceless = delivered.is_empty() && group["verdict"] == "NOREVIEW";
-    if group["manifest_digest"] != manifest_digest || voiceless {
+    if group["manifest_digest"] != manifest_digest || group["verdict"] == "NOREVIEW" {
         return Err("split review did not deliver a bound verdict".into());
     }
     let seats = group["seats"]
@@ -157,34 +160,24 @@ pub(crate) fn publish(
     let roster = votes.iter().map(|row| json!({"family":row.family,"index":row.index+1,"run_id":row.run,
         "attempt_id":row.attempt,"record_digest":row.record_digest,"delivery_digest":row.delivery_digest}))
         .collect::<Vec<_>>();
-    let mut membership = json!({"version":1,"repository":admission.repository,"base":manifest.base,
+    let membership = json!({"version":1,"repository":admission.repository,"base":manifest.base,
         "head":manifest.head,"manifest_digest":manifest_digest,"paths":admission.membership,
         "integration":admission.integration,
         "bindings":admission.bindings});
     let roster_digest = hash(&roster)?;
-    let mut scope = vec![
-        json!(admission.repository),
-        json!(manifest.base),
-        json!(manifest.head),
-        json!(manifest_digest),
-        json!(roster_digest),
-    ];
-    let rule = (
-        review_seat_count(group),
-        pg_worker_core::review_completion::outstanding(seats),
-    );
-    // A final pair publication keeps the identity it had before the rule was recorded.
-    if rule != (REQUIRED_SEATS, false) {
-        membership["coverage"] = json!({"families":rule.0,"open":rule.1});
-        scope.push(membership["coverage"].clone());
-    }
     let membership_digest = hash(&membership)?;
-    let identity = hash(&scope)?;
+    let identity = hash(&json!([
+        admission.repository,
+        manifest.base,
+        manifest.head,
+        manifest_digest,
+        roster_digest
+    ]))?;
     let (requests, holds) = requests_for(
         &admission,
         &manifest,
         &votes,
-        rule,
+        review_seat_count(group),
         &manifest_digest,
         &membership_digest,
         &roster_digest,
@@ -290,8 +283,7 @@ fn vote(
     let answer = outcome["answer"]
         .as_str()
         .ok_or("missing delivered source answer")?;
-    let (findings, holds, pass) =
-        attribution(admission, index, manifest, answer, &outcome["verdict"]);
+    let (findings, holds) = attribution(admission, index, part, answer, &outcome["verdict"]);
     let record_digest = sha256(&bytes);
     let delivery_digest = hash(&json!([
         scope["manifest_digest"],
@@ -306,7 +298,6 @@ fn vote(
         outcome,
         findings,
         holds,
-        pass,
         family: leg.family.into(),
         index,
         run,
@@ -318,9 +309,6 @@ fn vote(
 
 #[path = "review_part_credit_attribution.rs"]
 mod attribution;
-#[cfg(test)]
-#[path = "review_part_reader_tests.rs"]
-mod reader_tests;
 use attribution::{attribution, is_integration, owners, requests_for};
 
 /// Hash a compact serialization of an ordered record.

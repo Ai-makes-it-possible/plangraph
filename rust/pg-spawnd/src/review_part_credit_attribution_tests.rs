@@ -1,13 +1,4 @@
 use super::*;
-use pg_worker_core::review_finding::read_line;
-
-/// Read the citation of one line as the reader does.
-fn cited(line: &str) -> Option<pg_worker_core::review_finding::Finding> {
-    match read_line(line)? {
-        Reported::Cited(finding) => Some(finding),
-        Reported::Uncited(_) => None,
-    }
-}
 
 #[test]
 fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
@@ -17,7 +8,7 @@ fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
         "  - __HIGH:__ `src/lib.rs:8` caller still uses the old contract",
         "2. HIGH src/lib.rs:8 caller still uses the old contract",
     ] {
-        let parsed = cited(line).unwrap_or_else(|| panic!("{line}"));
+        let parsed = finding(line, |_| false).unwrap_or_else(|| panic!("{line}"));
         assert_eq!(parsed.path, "src/lib.rs");
         assert_eq!(parsed.line, 8);
         assert_eq!(parsed.description, "caller still uses the old contract");
@@ -28,23 +19,21 @@ fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
         "MED: no issues",
         "- **HIGH:** none",
         "- __MED:__ no issues",
-    ] {
-        assert!(read_line(line).is_none(), "{line}");
-    }
-    // A line that only points at a place still names a severity and a line number.
-    for line in [
         "HIGH priority note: see line:8 here",
         "HIGH priority note: see src/lib.rs:8 here",
     ] {
-        assert!(read_line(line).is_some_and(|read| read.blocks()), "{line}");
+        assert!(finding(line, |_| false).is_none(), "{line}");
+        assert!(!malformed_blocking(line), "{line}");
     }
     for path in ["_build/x.rs", "a dir/lib.rs", "*literal.rs"] {
         let line = format!("FINDING: **HIGH:** {path}:8 - retains the literal path");
-        assert_eq!(cited(&line).unwrap().path, path);
+        assert_eq!(finding(&line, |_| false).unwrap().path, path);
         let line = format!("FINDING: HIGH:{path}:8 description");
-        assert_eq!(cited(&line).unwrap().path, path);
+        assert_eq!(finding(&line, |_| false).unwrap().path, path);
     }
-    let spaced = cited("HIGH a dir/lib.rs:8 description");
+    let spaced = finding("HIGH a dir/lib.rs:8 description", |path| {
+        path == "a dir/lib.rs"
+    });
     assert_eq!(spaced.unwrap().path, "a dir/lib.rs");
 }
 
@@ -131,7 +120,8 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         ),
         ("FINDING: HIGH a.rs - missing line", "PASS", vec!["demo:A"]),
     ] {
-        let (findings, holds, _) = attribution(&admission, 2, &manifest, answer, &json!(verdict));
+        let (findings, holds) =
+            attribution(&admission, 2, &manifest.parts[2], answer, &json!(verdict));
         assert!(findings.is_empty(), "{answer}");
         assert_eq!(
             holds,
@@ -139,32 +129,22 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
             "{answer}"
         );
     }
-    // A finding outside its part is never dropped: it holds the item of the part that reported it.
-    let (findings, holds, passed) = attribution(
+    let (findings, holds) = attribution(
         &admission,
         1,
-        &manifest,
+        &manifest.parts[1],
         "HIGH reader notes/caller.rs:19 - reader from another part",
         &json!("PASS"),
     );
-    assert!(findings.is_empty() && !passed);
-    assert_eq!(holds, ["demo:B".to_owned()].into());
-    let (findings, holds, _) = attribution(
+    assert!(findings.is_empty() && holds.is_empty());
+    let (findings, holds) = attribution(
         &admission,
         2,
-        &manifest,
-        "HIGH: none\nMED: no issues\n- **HIGH:** none",
+        &manifest.parts[2],
+        "HIGH: none\nMED: no issues\n- **HIGH:** none\nHIGH priority note: see line:8 here",
         &json!("PASS"),
     );
     assert!(findings.is_empty() && holds.is_empty());
-    let (findings, holds, passed) = attribution(
-        &admission,
-        2,
-        &manifest,
-        "HIGH priority note: see line:8 here",
-        &json!("PASS"),
-    );
-    assert!(findings.is_empty() && !holds.is_empty() && !passed);
     let mut votes: Vec<_> = [
         (0, "anthropic", "PASS", ""),
         (0, "muse", "PASS", ""),
@@ -181,10 +161,14 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
     .into_iter()
     .enumerate()
     .map(|(n, (index, family, verdict, answer))| {
-        let (findings, holds, pass) =
-            attribution(&admission, index, &manifest, answer, &json!(verdict));
+        let (findings, holds) = attribution(
+            &admission,
+            index,
+            &manifest.parts[index],
+            answer,
+            &json!(verdict),
+        );
         Vote {
-            pass,
             outcome: json!({"verdict":verdict}),
             findings,
             holds,
@@ -201,7 +185,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
-        (2, false),
+        2,
         "manifest",
         "membership",
         "roster",
@@ -209,9 +193,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
     .unwrap();
     assert!(holds.is_empty(), "{holds:?}");
     assert_eq!(requests[0]["key"], "demo:A");
-    // A block names only the families that block, so a later pass cannot change it.
-    assert_eq!(requests[0]["families"].as_array().unwrap().len(), 1);
-    assert_eq!(requests[0]["families"][0]["verdict"], "REQUEST_CHANGES");
+    assert_eq!(requests[0]["families"][1]["verdict"], "REQUEST_CHANGES");
     assert_eq!(requests[1]["key"], "demo:B");
     assert_eq!(requests[1]["families"][1]["family"], "deepseek");
     assert!(requests[1]["families"]
@@ -224,8 +206,6 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         path: "a.rs".into(),
         line: 1,
         description: "x".repeat(pg_worker_core::review_split::MAX_PART_FINDING_DESCRIPTION + 1),
-        end: 1,
-        also: Vec::new(),
     };
     let key = BTreeSet::from(["demo:A".into()]);
     votes[4].findings = vec![(large.clone(), key.clone())];
@@ -233,7 +213,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
-        (2, false),
+        2,
         "manifest",
         "membership",
         "roster",
@@ -254,7 +234,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
-        (2, false),
+        2,
         "manifest",
         "membership",
         "roster",
@@ -270,7 +250,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
-        (2, false),
+        2,
         "manifest",
         "membership",
         "roster",
@@ -282,10 +262,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
 }
 
 /// Publish one integration-bound item from the given family votes: index, family, answer.
-fn single_item(
-    rule: (usize, bool),
-    rows: &[(usize, &str, &str)],
-) -> (Vec<Value>, Vec<&'static str>) {
+fn single_item(required: usize, rows: &[(usize, &str, &str)]) -> (Vec<Value>, Vec<&'static str>) {
     let manifest = ReviewManifest {
         head: "b".repeat(40),
         base: "a".repeat(40),
@@ -330,10 +307,14 @@ fn single_item(
             } else {
                 "REQUEST_CHANGES"
             });
-            let (findings, holds, pass) =
-                attribution(&admission, *index, &manifest, answer, &verdict);
+            let (findings, holds) = attribution(
+                &admission,
+                *index,
+                &manifest.parts[*index],
+                answer,
+                &verdict,
+            );
             Vote {
-                pass,
                 outcome: json!({"verdict":verdict}),
                 findings,
                 holds,
@@ -350,7 +331,7 @@ fn single_item(
         &admission,
         &manifest,
         &votes,
-        rule,
+        required,
         "manifest",
         "membership",
         "roster",
@@ -363,55 +344,33 @@ fn single_item(
 #[test]
 fn recorded_seat_count_keeps_dissent_and_missing_scopes_held() {
     let one = [(0, "muse", ""), (1, "muse", "")];
-    let (single, pair) = ((1, false), (2, false));
+    assert_eq!(single_item(1, &one).0[0]["families"][0]["verdict"], "PASS");
+    assert_eq!(single_item(2, &one).1, ["insufficient_item_coverage"]);
     assert_eq!(
-        single_item(single, &one).0[0]["families"][0]["verdict"],
-        "PASS"
-    );
-    assert_eq!(single_item(pair, &one).1, ["insufficient_item_coverage"]);
-    assert_eq!(
-        single_item(single, &one[..1]).1,
+        single_item(1, &one[..1]).1,
         ["insufficient_item_coverage"],
         "a scope without a passing vote"
     );
     for severity in ["HIGH", "MED"] {
         let finding = format!("FINDING: {severity} a.rs:1 - dissent");
-        // A block is published even while another seat can still vote.
-        for rule in [single, (1, true)] {
-            let (requests, _) = single_item(rule, &[(0, "muse", &finding), (1, "muse", "")]);
-            let verdict = &requests[0]["families"][0]["verdict"];
-            assert_eq!(verdict, "REQUEST_CHANGES", "{severity} {rule:?}");
-        }
+        let (requests, _) = single_item(1, &[(0, "muse", &finding), (1, "muse", "")]);
+        assert_eq!(
+            requests[0]["families"][0]["verdict"], "REQUEST_CHANGES",
+            "{severity}"
+        );
     }
-    // A block names its blocking families only, so a spare that passes later changes nothing.
-    let one_blocks = [
-        (0, "muse", "FINDING: HIGH a.rs:1 - dissent"),
-        (1, "muse", ""),
-    ];
-    let mut later = one_blocks.to_vec();
-    later.extend([(0, "deepseek", ""), (1, "deepseek", "")]);
-    assert_eq!(
-        single_item(single, &one_blocks).0,
-        single_item(single, &later).0
-    );
-    // The family minimum counts for a PASS only: one family's block goes out.
-    let dissent = [(0, "muse", "FINDING: HIGH a.rs:1 - dissent")];
-    let (requests, _) = single_item(pair, &dissent);
-    assert_eq!(requests[0]["families"][0]["verdict"], "REQUEST_CHANGES");
     let booked_pair = [
         (0, "muse", ""),
         (1, "muse", ""),
         (0, "deepseek", ""),
         (1, "deepseek", ""),
     ];
+    assert_eq!(single_item(1, &booked_pair), single_item(2, &booked_pair));
     assert_eq!(
-        single_item(single, &booked_pair),
-        single_item(pair, &booked_pair)
+        single_item(1, &booked_pair).0[0]["families"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
     );
-    let families = &single_item(single, &booked_pair).0[0]["families"];
-    assert_eq!(families.as_array().unwrap().len(), 2);
-    for required in [1, 2] {
-        let held = single_item((required, true), &booked_pair).1;
-        assert_eq!(held, ["review_pending"], "{required}");
-    }
 }

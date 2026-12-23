@@ -17,10 +17,8 @@ pub(crate) fn publish_anchor(state: &Path, group: &Value) -> Result<(), ToolErro
         .filter_map(|seat| seat["run_id"].as_str())
         .collect();
     let mut record = crate::records::read_record(state, &json!(anchor))?;
-    let part = &record["review_group"]["patch_digest"];
-    let mut scopes = group["manifest"]["parts"].as_array().into_iter().flatten();
     if record["review_group"]["name"] != "integration"
-        || !scopes.any(|scope| scope["name"] == "integration" && scope["digest"] == *part)
+        || record["review_group"]["manifest_digest"] != group["manifest_digest"]
         || record["head_sha"] != group["manifest"]["head"]
         || record["run_id"] != anchor
     {

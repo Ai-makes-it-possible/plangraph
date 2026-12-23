@@ -185,7 +185,7 @@ pub use part_client::{
     checked_review, configured_review_parts, dispatch_prelaunch, dispatch_review_parts,
     dispatch_review_parts_typed, dispatch_review_seats, needs_review_parts, preview_limits,
     supervisor_review_route, take_result_handle, ReviewOwnership, ReviewPartsError,
-    ReviewPathOwnership, REVIEW_JOIN_PROTOCOL,
+    ReviewPathOwnership,
 };
 
 #[path = "review_part_integration.rs"]

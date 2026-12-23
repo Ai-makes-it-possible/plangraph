@@ -467,8 +467,8 @@ part-credit dry run.
 The routed part-credit test requires both native binaries. It starts the
 split route against a disposable checkout and reads both item receipts from
 Keeper after restarting the delivery client. It checks each family's exact
-contributing runs. A block names only the dissenting runs of the family that
-requests changes, and its receipt must include every one of them.
+contributing runs. A family that requests changes can include passing runs
+from other applicable parts, and its receipt must include every dissenting run.
 The retry admission test passes a registry of separate disposable Git roots
 through the real attempt transition. It covers scoped enrollment, a changed
 repository, and the persisted hold when neither checkout is registered.
@@ -476,12 +476,7 @@ The retry slot-retention test also checks that a retry on another provider
 without a review binding clears `review_read_only`. The routed part-credit
 fixture asks for its two families with `required_review_pair: true`, because
 one family is enough by default. `review_part_credit_families` runs the default
-and the pair booking, a spare that outlives the primary or that a later route
-leaves out, two dispatches at once, a killed lock holder, a client of the
-released version, and a resumed hold through the daemon and the installed
-outbox. A local stand-in records each
-reconciliation request, and `rust/test_support/review_gateway.rs` witnesses the
-spare's gateway calls. It needs the built `plangraph` binary beside it.
+and the pair booking through the daemon and the installed outbox with no Keeper.
 The routed review fixtures validate their disposable host registries before
 starting the daemon. The Keeper fixture inherits the repository's patch ignore
 rule from its base commit. Checked split verdict fixtures supply the exact

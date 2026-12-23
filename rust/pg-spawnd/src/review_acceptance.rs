@@ -214,16 +214,6 @@ fn joined_reviews<'a>(
                 let Some(records) = proof["seats"].as_array() else {
                     continue;
                 };
-                // The accepted runs are the voting seats. The receipt also lists attempts without a vote.
-                let records: Vec<_> = records
-                    .iter()
-                    .filter(|seat| {
-                        use pg_worker_core::{review_finding::seat_decision, review_text};
-                        let answer = review_text::record_answer(seat).unwrap_or_default();
-                        // A receipt keeps only the effective verdict line of each answer.
-                        seat_decision(seat, &answer).is_some()
-                    })
-                    .collect();
                 let ids: Vec<_> = records.iter().map(|seat| seat["run_id"].clone()).collect();
                 if row["verdict"] == "ACCEPT"
                     && row["head_acceptance"]["head"] == head
@@ -541,10 +531,6 @@ fn silence_alerts(
     }
     alerts
 }
-
-#[cfg(test)]
-#[path = "review_acceptance_joined_tests.rs"]
-mod joined_tests;
 
 #[cfg(test)]
 mod tests {

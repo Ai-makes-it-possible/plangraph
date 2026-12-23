@@ -1,9 +1,6 @@
 //! Attribute witnessed findings to measured item scopes.
 use super::*;
-use pg_worker_core::{
-    review_finding::{reported, Reported},
-    review_split::ReviewPart,
-};
+use pg_worker_core::{review_split::ReviewPart, review_text::finding_head};
 
 /// Enumerate every named possible owner of a measured change.
 pub(super) fn owners(ownership: &ReviewPathOwnership) -> Vec<&str> {
@@ -87,78 +84,129 @@ fn affected<'a>(admission: &'a Admission, index: usize, part: &ReviewPart) -> BT
     result
 }
 
-/// The readings of a cited path that name a measured file or a pinned reader, else the path itself.
-fn readings(admission: &Admission, part: &ReviewPart, finding: &Finding) -> Vec<String> {
-    let known: Vec<String> = std::iter::once(&finding.path)
-        .chain(&finding.also)
-        .filter(|path| {
-            admission.membership.contains_key(*path)
-                || part.paths.contains(*path)
-                || admission
-                    .integration
-                    .values()
-                    .flatten()
-                    .any(|edge| edge.reader.as_ref() == Some(*path))
-        })
-        .cloned()
-        .collect();
-    if known.is_empty() {
-        vec![finding.path.clone()]
-    } else {
-        known
+/// Normalize the severity header without stripping punctuation from its actual payload.
+fn finding_payload(line: &str) -> Option<(&str, &str, bool)> {
+    let (severity, payload) = finding_head(line)?;
+    if !matches!(severity, "HIGH" | "MED" | "LOW") {
+        return None;
     }
+    let before = &line[..line.len() - payload.len() - severity.len()];
+    let payload = payload.strip_prefix(':').unwrap_or(payload);
+    let payload = [
+        ("**", "**"),
+        ("__", "__"),
+        ("*", "*"),
+        ("_", "_"),
+        ("[", "]"),
+    ]
+    .into_iter()
+    .find(|(open, _)| before.ends_with(open))
+    .and_then(|(_, close)| payload.strip_prefix(close))
+    .unwrap_or(payload);
+    let payload = payload.strip_prefix(':').unwrap_or(payload).trim_start();
+    Some((severity, payload, before.contains("FINDING:")))
 }
 
-/// Cited findings that name their exact owners.
-type Dissent = Vec<(Finding, BTreeSet<String>)>;
+/// Recognize a path by its structure rather than ordinary prose punctuation.
+fn path_like(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    path.contains('/')
+        || name.rsplit_once('.').is_some_and(|(stem, extension)| {
+            !stem.is_empty()
+                && !extension.is_empty()
+                && extension
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+}
+
+/// Read an actual path/line citation. Ambiguous multiword prose needs a markup or scope cue.
+fn finding(line: &str, is_scoped_path: impl Fn(&str) -> bool) -> Option<Finding> {
+    let (severity, payload, explicit) = finding_payload(line)?;
+    let (path, line, description) = payload.match_indices(':').find_map(|(offset, _)| {
+        let (number, description) = payload[offset + 1..].split_once(char::is_whitespace)?;
+        let number: u64 = number.trim_end_matches('`').parse().ok()?;
+        let raw = &payload[..offset];
+        let path = raw.trim_matches('`');
+        if path.contains(char::is_whitespace)
+            && !explicit
+            && !raw.starts_with('`')
+            && !is_scoped_path(path)
+        {
+            return None;
+        }
+        Some((path, number, description))
+    })?;
+    let description = description
+        .trim()
+        .strip_prefix("- ")
+        .unwrap_or(description.trim());
+    (line > 0 && !description.is_empty() && pg_worker_core::review_split::valid_diff_path(path))
+        .then(|| Finding {
+            severity: severity.into(),
+            path: path.into(),
+            line,
+            description: description.into(),
+        })
+}
+
+/// Recognize malformed finding lines without treating ordinary severity prose as dissent.
+fn malformed_blocking(line: &str) -> bool {
+    let Some(("HIGH" | "MED", payload, explicit)) = finding_payload(line) else {
+        return false;
+    };
+    explicit
+        || payload.starts_with('`')
+        || payload
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| path_like(word.split(':').next().unwrap_or(word)))
+}
 
 /// Keep unresolvable dissent as a hold for its candidates and never derive a guessed negative.
-/// The last value is whether the answer still passes once its findings are counted.
 pub(super) fn attribution(
     admission: &Admission,
     index: usize,
-    manifest: &ReviewManifest,
+    part: &ReviewPart,
     answer: &str,
     verdict: &Value,
-) -> (Dissent, BTreeSet<String>, bool) {
-    let part = &manifest.parts[index];
+) -> (Vec<(Finding, BTreeSet<String>)>, BTreeSet<String>) {
     let mut findings = Vec::new();
     let mut holds = BTreeSet::new();
     let mut blocking = false;
-    for report in reported(answer) {
-        blocking |= report.blocks();
-        let Reported::Cited(mut finding) = report else {
-            holds.extend(
-                affected(admission, index, part)
-                    .into_iter()
-                    .map(str::to_owned),
-            );
+    for line in unquoted_lines(answer) {
+        let Some(finding) = finding(line, |path| {
+            part.paths.iter().any(|scope| scope == path)
+                || admission.membership.contains_key(path)
+                || reader_edges(admission, index, path).next().is_some()
+        }) else {
+            if malformed_blocking(line) {
+                blocking = true;
+                holds.extend(
+                    affected(admission, index, part)
+                        .into_iter()
+                        .map(str::to_owned),
+                );
+            }
             continue;
         };
-        // Every reading of the path that names a file of the range is possible; none is guessed.
-        let readings = readings(admission, part, &finding);
-        let mut targets = BTreeSet::new();
-        let (mut exact, mut in_scope) = (true, true);
-        for path in &readings {
-            let (mut owners, owned) = candidates(admission, index, path, Some(finding.line));
-            let inside = part.paths.contains(path);
-            if !inside || owners.is_empty() {
-                owners.extend(affected(admission, index, part));
-            }
-            targets.extend(owners.into_iter().map(str::to_owned));
-            exact &= owned;
-            in_scope &= inside;
+        let is_blocking = finding.severity != "LOW";
+        blocking |= is_blocking;
+        let (mut candidates, exact) =
+            candidates(admission, index, &finding.path, Some(finding.line));
+        let in_scope = part.paths.contains(&finding.path);
+        if !in_scope || candidates.is_empty() {
+            candidates.extend(affected(admission, index, part));
         }
-        finding.path.clone_from(&readings[0]);
-        if !in_scope || !exact || targets.len() != 1 {
-            if finding.severity != "LOW" {
+        let targets: BTreeSet<_> = candidates.into_iter().map(str::to_owned).collect();
+        if !in_scope || !exact || targets.len() != 1 || (is_blocking && verdict == "PASS") {
+            if is_blocking {
                 holds.extend(targets.iter().cloned());
             }
         } else {
             findings.push((finding, targets));
         }
     }
-    let passed = verdict == "PASS" && !blocking;
     if verdict != "PASS" && !blocking {
         holds.extend(
             affected(admission, index, part)
@@ -166,7 +214,7 @@ pub(super) fn attribution(
                 .map(str::to_owned),
         );
     }
-    (findings, holds, passed)
+    (findings, holds)
 }
 
 /// Compile each independently proven item request without dropping unrelated decisions.
@@ -174,17 +222,11 @@ pub(super) fn requests_for(
     admission: &Admission,
     manifest: &ReviewManifest,
     votes: &[Vote],
-    (required, open): (usize, bool),
+    required: usize,
     manifest_digest: &str,
     membership_digest: &str,
     roster_digest: &str,
 ) -> Result<(Vec<Value>, BTreeMap<String, &'static str>), String> {
-    // One result per family and part: an attempt that blocks outlasts the family's passes there.
-    let blocked: BTreeSet<_> = votes
-        .iter()
-        .filter(|vote| !vote.pass)
-        .map(|vote| (vote.family.as_str(), vote.index))
-        .collect();
     let mut requests = Vec::new();
     let mut holds: BTreeMap<_, _> = admission
         .unmatched
@@ -222,29 +264,18 @@ pub(super) fn requests_for(
             continue;
         }
         let negative = votes.iter().any(has_dissent);
-        if open && !negative {
-            holds.insert(binding.key.clone(), "review_pending");
-            continue;
-        }
         let mut by_family = BTreeMap::<&str, Vec<&Vote>>::new();
         let mut coverage = BTreeMap::<usize, BTreeSet<&str>>::new();
         for vote in votes.iter().filter(|vote| applicable.contains(&vote.index)) {
-            // A block names only the runs that block, so a later pass cannot change it. A PASS
-            // takes only runs that still pass with their findings counted.
-            let counts = if negative {
-                has_dissent(vote)
-            } else {
-                !blocked.contains(&(vote.family.as_str(), vote.index))
-            };
-            if counts {
+            // A dissent-only run for another item cannot be used as a PASS source.
+            if vote.outcome["verdict"] == "PASS" || has_dissent(vote) {
                 by_family.entry(&vote.family).or_default().push(vote);
                 coverage.entry(vote.index).or_default().insert(&vote.family);
             }
         }
-        // The minimum of families guards a PASS only: a block from any one of them goes out.
-        if !negative
-            && (by_family.len() < required
-                || !applicable.iter().all(|index| {
+        if by_family.len() < required
+            || (!negative
+                && !applicable.iter().all(|index| {
                     coverage
                         .get(index)
                         .is_some_and(|families| families.len() >= required)

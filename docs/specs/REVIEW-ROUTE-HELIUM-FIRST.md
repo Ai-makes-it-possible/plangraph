@@ -22,8 +22,6 @@ A local `plangraph review --seats` cuts a clean detached checkout of the request
 
 Use Rust for implementation and tests. D-7358 permits up to ten changed Python lines for the compatibility changes in slice 1. Record the line count and use `Part-Of: plangraph:REVIEW-ROUTE-HELIUM-FIRST` and `Decision: D-7358` in the initial slice commit.
 
-A saved review attempt is named by repository, base, head, parts and items, and every saved seat of the same head counts whichever dispatch made it: a saved dissent blocks that head for good, so a new head is the way out, a saved PASS of the same scope stays valid, and an excluded family's saved PASS does not count while its dissent does. A line marked `FINDING`, or starting `HIGH`, `MED` or `LOW`, that holds a path with a line number is a finding with the severity it names.
-
 ## Slice 2. Port the review route selector to Rust
 
 `PLACEMENT-R11-ROUTING-PORT` moves review ordering, family filtering and seat selection out of the Python planner and onto the Rust route shared by preview, launch and queued reroute. Reuse the admitted leg model and the existing sensitive eligibility, reservation, witness and refusal contracts. Switch the compatibility callers and delete the superseded Python once the Rust path is authoritative. This slice stays open after the urgent routing change. Move the legacy Keeper verdict threshold and offline compatibility defaults under the shared policy before closing the remaining work.

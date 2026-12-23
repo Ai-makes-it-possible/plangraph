@@ -100,21 +100,16 @@ fn scope_status(line: &str) -> bool {
     })
 }
 
-/// Whether the answer is no review at all: marked so, a diagnostic, or without the diff.
-pub(crate) fn supplies_no_vote(record: &Value, answer: &str) -> bool {
-    let marked = ["verdict", "review_status", "status"].iter().any(|field| {
+/// Classify the review answer after applying scope and execution guards.
+pub fn classify_answer(record: &Value, answer: &str) -> Option<AnswerDecision> {
+    let no_review = ["verdict", "review_status", "status"].iter().any(|field| {
         record[field].as_str().is_some_and(|marker| {
             ["no_verdict", "noreview"]
                 .iter()
                 .any(|value| marker.eq_ignore_ascii_case(value))
         })
     });
-    marked || is_diagnostic_review(answer) || missing_scope(answer)
-}
-
-/// Classify the review answer after applying scope and execution guards.
-pub fn classify_answer(record: &Value, answer: &str) -> Option<AnswerDecision> {
-    if supplies_no_vote(record, answer) {
+    if no_review || is_diagnostic_review(answer) || missing_scope(answer) {
         return None;
     }
     let recorded = record["verdict"]
@@ -133,6 +128,14 @@ pub fn classify_answer(record: &Value, answer: &str) -> Option<AnswerDecision> {
 /// Report the effective verdict of an answer without requiring a successful exit.
 pub fn answer_verdict(record: &Value, answer: &str) -> Option<SeatVerdict> {
     classify_answer(record, answer).map(AnswerDecision::verdict)
+}
+
+/// Only a successfully completed seat may contribute a scoped review decision.
+pub fn completed_seat_verdict(record: &Value, answer: &str) -> Option<AnswerDecision> {
+    if !completed_seat(record) {
+        return None;
+    }
+    classify_answer(record, answer)
 }
 
 /// Determine whether a seat exited successfully before looking up its answer.

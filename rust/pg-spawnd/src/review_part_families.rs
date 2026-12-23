@@ -2,7 +2,6 @@
 use crate::{
     errors::ToolError,
     placement::{parameter, Args},
-    review_part_executor::{excluded_families, list_saved, lock_review, refresh_seats},
     review_part_scope::ScopePlan,
     review_split::SeatVerdict,
     runs::Runs,
@@ -22,10 +21,6 @@ pub(crate) fn dispatch(
     route: &Value,
 ) -> Result<Value, ToolError> {
     use pg_worker_core::review_split as core;
-    let spoken = args.get("join_protocol").and_then(Value::as_u64);
-    if spoken.unwrap_or(1) < core::REVIEW_JOIN_PROTOCOL {
-        return Err(parameter("update plangraph on this computer"));
-    }
     let deadline = std::time::Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
     let count = review_seat_count(&args["card"]);
     let seat_plans = repository_seat_plans(route, count).map_err(|error| {
@@ -59,9 +54,6 @@ pub(crate) fn dispatch(
     {
         return Err(parameter("split review checkout does not match its head"));
     }
-    // Held until the result is published, so no other dispatch of this head admits a seat unseen.
-    let head = scopes.plan.manifest.head.clone();
-    let _review = lock_review(state, &head, dry, std::time::Duration::from_secs(60))?;
     let credit = (!dry).then(|| crate::review_part_credit::admit(args, cwd, &scopes.plan));
     if let Some(previous) = args["card"]["review_previous_head"]
         .as_str()
@@ -131,7 +123,14 @@ pub(crate) fn dispatch(
             })
             .collect::<Result<Vec<_>, _>>()
     })?;
-    let writers = excluded_families(args);
+    let writers: Vec<_> = args
+        .get("writer_families")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
     let spare_refusals = if fallback {
         fill_uncovered(
             state,
@@ -145,10 +144,21 @@ pub(crate) fn dispatch(
     } else {
         Vec::new()
     };
-    if !dry {
+    let verdict = if dry {
+        None
+    } else {
         refresh_seats(state, &mut groups);
-    }
-    let pinned = scopes.plan.manifest.clone();
+        let review = evaluate_groups(
+            &scopes.plan.manifest,
+            &groups,
+            &prior_manifest,
+            &writers,
+            count,
+        )
+        .map_err(parameter)?;
+        Some(review)
+    };
+    let head = scopes.plan.manifest.head.clone();
     drop(scopes);
     let manifest = groups[0]["manifest"].take();
     if !manifest.is_object()
@@ -171,35 +181,11 @@ pub(crate) fn dispatch(
             reused.append(&mut witnesses);
         }
     }
-    let verdict = if dry {
-        None
-    } else {
-        list_saved(state, &pinned.head, &mut seats, &writers)?;
-        let review = evaluate_review_join(
-            &pinned,
-            &pinned.head,
-            &writers,
-            &seats,
-            &reused,
-            &prior_manifest,
-            count,
-        )
-        .map_err(parameter)?;
-        Some(review)
-    };
-    let anchor = match &verdict {
-        Some(review) => json!(review.witness),
-        None => json!(seats
-            .iter()
-            .find(|seat| seat["review_group"]["name"] == "integration")
-            .map(|seat| &seat["run_id"])),
-    };
     let mut result = json!({
         "seat_group": groups[0]["seat_group"],
-        "join_protocol": pg_worker_core::review_split::REVIEW_JOIN_PROTOCOL,
         "required_review_pair":args["card"]["required_review_pair"] == true,
         "manifest_digest":groups[0]["manifest_digest"],
-        "receipt_run_id":anchor,
+        "receipt_run_id":seats.iter().find(|seat| seat["review_group"]["name"] == "integration").map(|seat| &seat["run_id"]),
         "status":"failed", "passed":false, "verdict":"FAIL",
         "reason":groups.iter().filter(|group| group["incomplete"] == true)
             .filter_map(|group| group["reason"].as_str())
@@ -221,7 +207,7 @@ pub(crate) fn dispatch(
         result["reason"] = Value::Null;
         return Ok(result);
     };
-    let verdict = review.answer();
+    let verdict = joined_verdict(&review);
     save_join_history(state, &mut result, &head, verdict)?;
     match credit {
         Some(Ok(Some(admission))) => {
@@ -289,7 +275,7 @@ fn fill_uncovered(
             .map_err(parameter)?;
         if matches!(
             review.verdict,
-            Some(SeatVerdict::Fail | SeatVerdict::RequestChanges)
+            SeatVerdict::Fail | SeatVerdict::RequestChanges
         ) {
             break;
         }
@@ -320,6 +306,28 @@ fn fill_uncovered(
     Ok(refused)
 }
 
+/// Refresh outstanding seats and keep each completed answer in the transport.
+fn refresh_seats(state: &Path, groups: &mut [Value]) {
+    for seat in groups
+        .iter_mut()
+        .filter_map(|group| group["seats"].as_array_mut())
+        .flatten()
+    {
+        if seat["status"]
+            .as_str()
+            .is_some_and(pg_worker_core::review_completion::live)
+        {
+            if let Some(record) = seat["run_id"]
+                .as_str()
+                .and_then(|id| crate::records::read_local_record(state, id).ok())
+            {
+                *seat = record;
+            }
+        }
+        crate::result_owner::hydrate_join(state, seat);
+    }
+}
+
 /// Evaluate the same bound votes before each spare and before publishing the joined receipt.
 fn evaluate_groups(
     manifest: &ReviewManifest,
@@ -343,6 +351,15 @@ fn evaluate_groups(
         prior,
         count,
     )
+}
+
+/// Distinguish an all-NOREVIEW result from an incomplete review with usable evidence.
+fn joined_verdict(review: &ReviewJoin) -> &'static str {
+    if review.has_review {
+        review.verdict.as_str()
+    } else {
+        "NOREVIEW"
+    }
 }
 
 /// Persist the final status of the joined review before publishing any approval.

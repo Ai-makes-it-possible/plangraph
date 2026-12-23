@@ -3,7 +3,7 @@ use crate::{
     oversight::checks::ready,
     review::{gate, part_report},
 };
-use pg_worker_core::{review_finding::seat_decision, review_split::SeatVerdict, review_text};
+use pg_worker_core::{review_split::SeatVerdict, review_text};
 use serde::de::{Deserializer as _, MapAccess, Visitor};
 use serde_json::Value;
 use std::{
@@ -141,7 +141,8 @@ impl Store<'_> {
                 continue;
             }
             let answer = review_text::record_answer(&record).unwrap_or_default();
-            let verdict = seat_decision(&record, &answer).map(|d| d.verdict());
+            let verdict =
+                review_text::completed_seat_verdict(&record, &answer).map(|d| d.verdict());
             if verdict != Some(SeatVerdict::RequestChanges) {
                 continue;
             }

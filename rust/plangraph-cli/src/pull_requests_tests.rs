@@ -3,8 +3,6 @@ use super::reviews::Reviews;
 use super::*;
 use std::process::Command;
 
-#[path = "../../test_support/finding_cases.rs"]
-mod finding_cases;
 #[path = "pull_requests_fixture_tests.rs"]
 mod fixture;
 use fixture::*;
@@ -92,24 +90,6 @@ fn a_review_asking_for_changes_is_an_open_finding_with_its_count() {
     // A later acceptance of the same head closes them.
     world.accept(HEAD);
     expect(&world, "decision_missing", Value::Null);
-}
-
-#[test]
-fn the_page_counts_the_lines_the_join_counts() {
-    for &(line, blocks) in finding_cases::CASES {
-        let world = World::new();
-        let answer = format!("{line}\nVERDICT: PASS");
-        world.record(
-            "run-review",
-            json!({"role":"review","head_sha":HEAD,"status":"completed","exit_code":0,
-                "rendered_review_answer":answer}),
-        );
-        let (code, detail) = world.waits();
-        assert_eq!(code == "finding_open", blocks, "{line}: {code}");
-        if blocks {
-            assert_eq!(detail, json!("1"), "{line}");
-        }
-    }
 }
 
 #[test]
