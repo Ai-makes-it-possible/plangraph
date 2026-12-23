@@ -393,9 +393,9 @@ The pull sends `POST changes/baseline` to the `plangraph` graph using Omnigraph 
 The response streams records at a single commit. The client requires a complete
 response ending with the commit ID before atomically replacing the 0600 copy
 under `$XDG_STATE_HOME/og-memory` (default `~/.local/state/og-memory`). A failed pull
-keeps the previous copy. The pull caps the copy at 64 MiB and uses the host disk alarm
-floor by default, from the same function as disk hygiene: below 64 GB the built-in
-5 GiB counts for at most a tenth of the volume. `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` sets a positive reserve in bytes.
+keeps the previous copy. The pull caps the copy at 64 MiB and leaves 5 GiB free, on a disk
+under 50 GiB a tenth of it; `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` sets another reserve in bytes.
+Below the reserve the unit fails with `DiskFloor` in its journal; the oversight check `timer.failed` reports the failed unit.
 Run `og-memory snapshot-pull --dry-run` to plan without network or file writes.
 
 `og-memory recall` tries central access first. During an outage, the CLI can
