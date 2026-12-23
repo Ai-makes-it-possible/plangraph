@@ -1843,7 +1843,7 @@ jobs:
     env:
       # The lock file names the Chromium of ui/, so the browser cache is keyed on it.
       PLAYWRIGHT_PIN: ui/package-lock.json
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
@@ -1899,10 +1899,10 @@ jobs:
       - *browser-chromium
       - *browser-cache-save
       - name: Interface tests
-        timeout-minutes: 16
+        timeout-minutes: 12
         uses: ./.github/actions/bounded-step
         with:
-          seconds: 900
+          seconds: 660
           command: '"$PLANGRAPH_UI_CHECK" ci ui-check test --shard ${{ matrix.shard }}/2'
 
   ci-gate:
