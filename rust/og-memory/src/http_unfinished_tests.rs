@@ -141,7 +141,7 @@ fn recall(memory: &mut Memory<Http>, history: &str) -> String {
 }
 
 #[test]
-fn released_facts_are_recalled_byte_for_byte_as_before() {
+fn released_facts_are_recalled_as_before() {
     let file = [
         "claude-auto-memory",
         "-srv-code-plangraph:test-first.md",
@@ -173,7 +173,8 @@ fn released_facts_are_recalled_byte_for_byte_as_before() {
         ..Graph::default()
     }));
     let mut memory = session(&graph);
-    // The bytes main answered for these rows before this change.
+    // What main answered for these rows before this change. Compared as values: the order of the
+    // keys follows the serde_json features of the crates built along with this one.
     let current = concat!(
         r#"{"graph_commit":"c0","retained_blocked":[],"saved":["#,
         r#"{"actor":"builder","content":"Use Rust for tools.","kind":"Decision","project":"plangraph","relations":[],"slug":"use-rust","source":{"hash":"h1","path":"notes.md","type":"file"},"version":1},"#,
@@ -181,8 +182,11 @@ fn released_facts_are_recalled_byte_for_byte_as_before() {
         r#"],"stale":false"#,
     );
     let history = r#","superseded":[{"actor":"builder","content":"Use shell.","kind":"Decision","project":"plangraph","relations":[],"slug":"use-rust-rev-abcdefgh","source":{"hash":"h1","path":"notes.md","type":"file"},"version":1}]"#;
-    assert_eq!(recall(&mut memory, "false"), format!("{current}}}"));
-    assert_eq!(recall(&mut memory, "true"), format!("{current}{history}}}"));
+    let value = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    let without = recall(&mut memory, "false");
+    assert_eq!(value(&without), value(&format!("{current}}}")));
+    let with = recall(&mut memory, "true");
+    assert_eq!(value(&with), value(&format!("{current}{history}}}")));
 }
 
 fn graph(records: Vec<Value>, states: Vec<Value>) -> Arc<Mutex<Graph>> {
