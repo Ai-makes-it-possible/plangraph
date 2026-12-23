@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest"
 import { readAgents } from "@/data/agents"
 import { readPlan } from "@/data/plan"
 import { indexItems } from "./details"
-import { hostCards, reasonWords, stateWords } from "./now"
+import { hostCards, meters, reasonWords, stateWords } from "./now"
 
 const index = indexItems(readPlan({ items: [{ project: "alpha", id: "A", key: "alpha:A", title: "First", state: "open" }] }).items)
 
@@ -76,7 +76,7 @@ describe("host cards", () => {
       invalid_response: "No usable answer from this computer was read.",
       no_route: "No way to reach this computer is set up.",
       ssh_failed: "Asking this computer for its agents failed.",
-      timeout: "Asking this computer for its agents gave no result in time.",
+      timeout: "No result came in time.",
       config_unreadable: "The configuration holds no usable list of computers.",
       scrub_words_unavailable: "The list of words to hold back could not be used, so nothing of it is published.",
       missing: "A file or folder of it was not found.",
@@ -85,6 +85,25 @@ describe("host cards", () => {
     }
     expect(Object.keys(sentences).sort()).toEqual([...new Set(written)].sort())
     for (const [code, sentence] of Object.entries(sentences)) expect(reasonWords(code), code).toBe(sentence)
+  })
+
+  test("a number whose measurement was cut off is not read, not unmeasured, and the runs stay complete", () => {
+    const nothing = { used: null, allowed: null, total: null }
+    const late = (...sources: string[]) => sources.map((source) => ({ source, reason: "timeout" }))
+    const host = (failed_sources: unknown[]) =>
+      hostCards(
+        readAgents({ hosts: [{ host: "amber", readable: true, agents: [], failed_sources, resources: { cores: nothing, memory_gb: nothing, disk_gb: nothing, places: nothing } }] }),
+        [],
+        index,
+      )[0]!
+    const cut = host(late("memory", "places"))
+    expect(meters(cut.resources!, cut.load, cut.failed).map((m) => m.text)).toEqual(["not measured", "not read", "not measured", "not read"])
+    expect(cut.failed).toEqual([
+      { source: "memory", reason: "No result came in time." },
+      { source: "places", reason: "No result came in time." },
+    ])
+    expect(cut.partial).toBe(false)
+    expect(host([...late("disk"), { source: "sessions", reason: "denied" }]).partial).toBe(true)
   })
 
   test("reasons and states are words, unknown ones stay readable", () => {

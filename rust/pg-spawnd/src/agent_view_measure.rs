@@ -82,7 +82,12 @@ fn measure(
         for (name, section) in SECTIONS {
             let (sender, from) = (sender.clone(), from.clone());
             thread::spawn(move || {
-                let _ = sender.send(json!({name: section(&from)}));
+                let found = section(&from);
+                // One whose programs were ended at their limit before it had a number is cut
+                // off like one that never answers.
+                if Instant::now() < from.until || !found["used"].is_null() {
+                    let _ = sender.send(json!({name: found}));
+                }
             });
         }
     });
@@ -160,9 +165,9 @@ pub(super) fn start(state: &Path) -> Measurement {
 }
 
 impl Measurement {
-    /// The numbers that arrived within the time limit, waiting only for what is left of it;
-    /// what is late is null.
-    pub(super) fn finish(self) -> Value {
+    /// The numbers that arrived within the time limit, waiting only for what is left of it,
+    /// and one failed source for each section that did not: what is late is null and named.
+    pub(super) fn finish(self) -> (Value, Vec<Value>) {
         let mut found = Map::new();
         while let Ok(line) = self
             .lines
@@ -172,7 +177,18 @@ impl Measurement {
                 found.extend(section);
             }
         }
-        super::agent_view_projection::resources(&Value::Object(found))
+        let why = match self.process {
+            Some(_) => "timeout",
+            None => "unreadable",
+        };
+        let late = SECTIONS
+            .iter()
+            .filter(|(name, _)| !found.contains_key(*name))
+            // The source is the section without its unit: `memory`, `disk`.
+            .map(|(name, _)| json!({"source":name.trim_end_matches("_gb"),"reason":why}))
+            .collect();
+        let found = Value::Object(found);
+        (super::agent_view_projection::resources(&found), late)
     }
 }
 

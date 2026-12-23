@@ -294,7 +294,11 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
                     .then(|| local_run_hosts(&config, &me))
             }
         });
-        hosts[0]["resources"] = measurement.finish();
+        let (resources, late) = measurement.finish();
+        hosts[0]["resources"] = resources;
+        if let Some(failed) = hosts[0]["failed_sources"].as_array_mut() {
+            failed.extend(late);
+        }
         hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
         others
             .join()

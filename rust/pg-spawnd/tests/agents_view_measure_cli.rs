@@ -19,6 +19,20 @@ fn hang(path: &std::path::Path) {
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
 }
 
+/// The failed sources of `host` that are sections of the measurement, each with its reason.
+fn cut_off(host: &Value) -> Vec<(&str, &str)> {
+    let sections = ["cores", "memory", "disk", "places"];
+    let mut found: Vec<_> = host["failed_sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["source"].as_str().unwrap(), f["reason"].as_str().unwrap()))
+        .filter(|(source, _)| sections.contains(source))
+        .collect();
+    found.sort_unstable();
+    found
+}
+
 #[test]
 fn a_hung_file_system_costs_no_agent_rows() {
     let home = tempfile::tempdir().unwrap();
@@ -35,6 +49,13 @@ fn a_hung_file_system_costs_no_agent_rows() {
     assert_eq!(resources["cores"], unknown, "{data}");
     assert_eq!(resources["disk_gb"], unknown, "{data}");
     assert_eq!(resources["places"], json!({"used":null,"allowed":null}));
+    // What was cut off is named, and only that: in the answer, the file and the publication.
+    let late = ["cores", "disk", "places"].map(|source| (source, "timeout"));
+    assert_eq!(cut_off(host), late, "{data}");
+    let written = view(path, "", &["--json", "--write", "--local"]);
+    assert_eq!(cut_off(&written["hosts"][0]), late, "{written}");
+    let published = view(path, "", &["--publish"]);
+    assert_eq!(cut_off(&published["hosts"][0]), late, "{published}");
     // What did not hang is measured.
     assert!(resources["memory_gb"]["total"].as_f64().unwrap() > 0.0);
     // The answer arrived when the time limit of the measurement ended.
@@ -83,6 +104,9 @@ fn places_are_unknown_without_a_registry_row_and_trusted_checkout() {
         put(path, ".config/plangraph/hosts.json", &registry);
         assert_eq!(places()["allowed"], Value::Null, "{registry}");
     }
+    // A number that merely cannot be looked up names no source.
+    let host = view(path, "", &["--json", "--local"])["hosts"][0].clone();
+    assert!(cut_off(&host).is_empty(), "{host}");
 }
 
 #[test]
@@ -176,6 +200,10 @@ fn no_process_of_the_measurement_survives_it() {
         let survivors: Vec<_> = pids.lines().filter(|pid| running(pid)).collect();
         assert!(survivors.is_empty(), "{name} {then}: {survivors:?}");
         assert_eq!(pids.lines().count(), 2, "{name} {then}: {pids}");
+        // The section whose program was ended at its limit is named.
+        if name == "mountpoint" && then.is_empty() {
+            assert_eq!(cut_off(&data["hosts"][0]), [("disk", "timeout")], "{data}");
+        }
         assert_eq!(data["hosts"][0]["readable"], true, "{data}");
     }
 }
