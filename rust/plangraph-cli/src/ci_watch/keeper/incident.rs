@@ -22,7 +22,9 @@ impl Http {
         if !status.is_success() {
             return Err(refusal_message(status.as_u16(), &answer));
         }
-        if answer["key"] != key || answer["text"] != text {
+        // A done item is not changed: the reply names its regression item and links back.
+        let target = answer["key"] == key || answer["regression_of"] == key;
+        if !target || answer["text"] != text {
             return Err("keeper incident reply did not confirm the key and note".into());
         }
         Ok(())

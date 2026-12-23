@@ -1,0 +1,1 @@
+- **KEEPER-STALE-PREMISE-PRECISION:** A decision that names an item only in `Orders-Item:`, `Defines-Item:` or `GO-KEYS [...]` no longer makes its claim outdated. Keeper alerts report how many claims were forced with `force_stale`.

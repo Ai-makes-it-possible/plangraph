@@ -1,0 +1,399 @@
+//! Apply the question rule where the Store defines and edits items, and keep `choices.refs`.
+use super::super::{batch::method, delivery::refused, MethodDef, Object, Python, Raw, Result};
+use crate::keeper_policy::question_rules::{self, parse_reference, Reference, KINDS};
+use pg_worker_core::host_command;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    process::Command,
+    time::Duration,
+};
+
+/// What the Keeper saw of references outside the graph, read before a batch takes the writer.
+pub(in super::super) type Observed = BTreeMap<Reference, bool>;
+
+const GIT_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_REFS: usize = 10;
+const MAX_REF_CHARS: usize = 200;
+/// The audit fields of a running batch belong to it even while the request lock is free.
+const AUDIT_FIELDS: [&str; 4] = [
+    "_oversight_meta_list",
+    "_oversight_ops",
+    "_oversight_fail",
+    "_oversight_denied_written",
+];
+
+/// Whether the rule covers an item of this kind.
+pub(in super::super) fn covers(row: &Value) -> bool {
+    row["kind"]
+        .as_str()
+        .is_some_and(|kind| KINDS.contains(&kind))
+}
+
+/// `choices` as sent or stored: an object, or the JSON text of one.
+fn choices_of(value: &Value) -> Value {
+    value
+        .as_str()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_else(|| value.clone())
+}
+
+/// Let other requests run while something outside the database is read.
+fn unlocked<'py, T>(
+    py: &'py Python,
+    store: &Object<'py>,
+    work: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    if store.attr_or_none("_batch")?.truth()? {
+        return work(); // The batch holds the writer; its references were read before.
+    }
+    let audit = AUDIT_FIELDS
+        .iter()
+        .map(|name| store.attr_or_none(name))
+        .collect::<Result<Vec<_>>>()?;
+    let timing = py.module("plangraph.keeper.timing")?;
+    let outside = timing.method("outside_request_lock", &[])?;
+    let result = py.with(&outside, |_| work());
+    for (name, value) in AUDIT_FIELDS.into_iter().zip(audit) {
+        store.set(name, &value)?;
+    }
+    result
+}
+
+/// The configured checkout and default ref of a project.
+fn repository<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    project: &str,
+) -> Result<Option<(String, String)>> {
+    let git = store.method("_adapter", &[&py.text("git")?])?;
+    if !git.truth()? {
+        return Ok(None);
+    }
+    let project = py.text(project)?;
+    let path = git.method("repo_path", &[&project])?;
+    if !path.truth()? {
+        return Ok(None);
+    }
+    let reference = git.method("repo_ref", &[&project])?;
+    Ok(Some((py.decode(&path)?, py.decode(&reference)?)))
+}
+
+/// Run one read-only git command; `None` when it fails or takes too long.
+fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0");
+    host_command::output(&mut command, GIT_TIMEOUT).ok()
+}
+
+/// A decision in the decisions log, a file on the default branch or a pull request of origin.
+fn opens_outside<'py>(py: &'py Python, store: &Object<'py>, reference: &Reference) -> Result<bool> {
+    match reference {
+        Reference::Item(_) => Ok(false),
+        Reference::Decision(id) => {
+            let adapter = store.method("_adapter", &[&py.text("decisions")?])?;
+            if !adapter.truth()? {
+                return Ok(false);
+            }
+            let id = py.text(id)?;
+            unlocked(py, store, || {
+                match adapter
+                    .attr("has")?
+                    .call_preserving_error(&[&id], || Ok(()))?
+                {
+                    Some(found) => found.truth(),
+                    None => {
+                        py.clear_exception(); // An unreadable log opens nothing.
+                        Ok(false)
+                    }
+                }
+            })
+        }
+        Reference::Document { repo, path } => {
+            let Some((checkout, branch)) = repository(py, store, repo)? else {
+                return Ok(false);
+            };
+            unlocked(py, store, || {
+                Ok(py.native(|| {
+                    [format!("refs/remotes/origin/{branch}"), branch.clone()]
+                        .iter()
+                        .any(|at| {
+                            git(&checkout, &["cat-file", "-t", &format!("{at}:{path}")])
+                                .is_some_and(|kind| kind.starts_with(b"blob"))
+                        })
+                }))
+            })
+        }
+        Reference::Pull { repo, number } => {
+            let Some((checkout, _)) = repository(py, store, repo)? else {
+                return Ok(false);
+            };
+            let head = format!("refs/pull/{number}/head");
+            unlocked(py, store, || {
+                Ok(py.native(|| {
+                    git(&checkout, &["ls-remote", "--exit-code", "origin", &head]).is_some()
+                }))
+            })
+        }
+    }
+}
+
+/// The parts `row` lacks. Items of the same create open each other, an item never itself.
+fn gaps<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    key: &str,
+    row: &Value,
+    peers: &BTreeSet<String>,
+    observed: &Observed,
+) -> Result<Vec<String>> {
+    question_rules::missing(
+        key.split(':').next().unwrap_or_default(),
+        row["description"].as_str().unwrap_or_default(),
+        &choices_of(&row["choices"]),
+        Some(chrono::Utc::now()),
+        |reference| match reference {
+            Reference::Item(name) => {
+                let target = super::super::spec_prerequisites::resolve(py, store, name)?;
+                if target == key {
+                    return Ok(false);
+                }
+                Ok(peers.contains(&target)
+                    || !super::super::spec_prerequisites::item(py, store, &target)?.is_null())
+            }
+            outside => match observed.get(outside) {
+                Some(found) => Ok(*found),
+                None => opens_outside(py, store, outside),
+            },
+        },
+    )
+}
+
+/// The full key a create row asks for.
+fn row_key(row: &Value) -> Option<String> {
+    Some(format!(
+        "{}:{}",
+        row["project"].as_str()?,
+        row["id"].as_str()?
+    ))
+}
+
+/// Refuse a create that holds a question without its parts. `false`: the refusal is pending.
+pub(in super::super) fn check_create<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    principal: &Object<'py>,
+    rows: &[Value],
+    observed: &Observed,
+) -> Result<bool> {
+    let peers: BTreeSet<String> = rows.iter().filter_map(row_key).collect();
+    let mut refusals = Vec::new();
+    for row in rows.iter().filter(|row| covers(row)) {
+        let Some(key) = row_key(row) else { continue };
+        let project = py.text(row["project"].as_str().unwrap_or_default())?;
+        if store
+            .attr("_may_manage")?
+            .call_preserving_error(&[principal, &project], || Ok(()))?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        let missing = gaps(py, store, &key, row, &peers, observed)?;
+        if !missing.is_empty() {
+            refusals.push(question_rules::refusal(&key, &missing));
+        }
+    }
+    if refusals.is_empty() {
+        return Ok(true);
+    }
+    refused(py, "validation", &refusals.join("\n"))?;
+    Ok(false)
+}
+
+/// Refuse an edit that changes the text of a question and leaves it without its parts.
+pub(in super::super) fn check_edit<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    key: &str,
+    row: &Value,
+    fields: &serde_json::Map<String, Value>,
+    observed: &Observed,
+) -> Result<bool> {
+    let mut merged = row.clone();
+    let mut touched = false;
+    for name in ["title", "description", "choices"] {
+        if let Some(value) = fields.get(name) {
+            touched |= choices_of(value) != choices_of(&row[name]);
+            merged[name] = value.clone();
+        }
+    }
+    if !touched {
+        return Ok(true);
+    }
+    let missing = gaps(py, store, key, &merged, &BTreeSet::new(), observed)?;
+    if missing.is_empty() {
+        return Ok(true);
+    }
+    refused(py, "validation", &question_rules::refusal(key, &missing))?;
+    Ok(false)
+}
+
+/// Read the references a batch names outside the graph before it takes the writer.
+pub(in super::super) fn observe<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    ops: &[Value],
+) -> Result<Observed> {
+    let mut wanted = BTreeSet::new();
+    let mut add = |key: &str, row: &Value| {
+        wanted.extend(question_rules::references(
+            key.split(':').next().unwrap_or_default(),
+            row["description"].as_str().unwrap_or_default(),
+            &choices_of(&row["choices"]),
+        ));
+    };
+    for op in ops {
+        match op["op"].as_str() {
+            Some("create") => {
+                let item = &op["item"];
+                let rows = item
+                    .as_array()
+                    .map_or(std::slice::from_ref(item), Vec::as_slice);
+                for row in rows.iter().filter(|row| covers(row)) {
+                    add(&row_key(row).unwrap_or_default(), row);
+                }
+            }
+            Some("edit") => {
+                let Some(key) = op["key"].as_str() else {
+                    continue;
+                };
+                let key = super::super::spec_prerequisites::resolve(py, store, key)?;
+                let row = super::super::spec_prerequisites::item(py, store, &key)?;
+                if covers(&row) {
+                    add(&key, &row);
+                    add(&key, &op["fields"]);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut observed = Observed::new();
+    for reference in wanted {
+        if !matches!(reference, Reference::Item(_)) {
+            let found = opens_outside(py, store, &reference)?;
+            observed.insert(reference, found);
+        }
+    }
+    Ok(observed)
+}
+
+static CHOICES: MethodDef = method(c"native_keeper_choices", choices);
+
+/// Store `choices.refs` beside the fields the Keeper already checks, and read the word `none`
+/// as "no default".
+unsafe extern "C" fn choices(original: Raw, args: Raw) -> Raw {
+    super::super::batch::invoke(original, args, |py, original, args| {
+        let value = args.tuple_at(0)?;
+        let kind = args.tuple_at(1)?;
+        let key = args.tuple_at(2)?;
+        let decoded = value.decode_json::<Value>().ok().map(|v| choices_of(&v));
+        let Some(Value::Object(mut fields)) = decoded else {
+            return original.call_preserving_error(&[&value, &kind, &key], || Ok(()));
+        };
+        let named_none = fields.get("default") == Some(&json!("none"))
+            && !fields["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|option| option["id"] == "none");
+        if !fields.contains_key("refs") && !named_none {
+            return original.call_preserving_error(&[&value, &kind, &key], || Ok(()));
+        }
+        let refs = fields.remove("refs").unwrap_or(Value::Null);
+        let refs = match checked_refs(py, &refs, &key)? {
+            Ok(refs) => refs,
+            Err(reason) => return refused(py, "validation", &reason),
+        };
+        if named_none {
+            fields.insert("default".into(), Value::Null);
+        }
+        let rest = py.json(&fields)?;
+        let Some(stored) = original.call_preserving_error(&[&rest, &kind, &key], || Ok(()))? else {
+            return Ok(None);
+        };
+        if refs.is_empty() {
+            return Ok(Some(stored));
+        }
+        let text: Option<String> = stored.decode_json()?;
+        let mut canonical: Value = match text {
+            Some(text) => serde_json::from_str(&text).map_err(|error| error.to_string())?,
+            None => json!({"options":[],"default":null,"deadline":null,"blocks":null}),
+        };
+        canonical["refs"] = json!(refs);
+        let compact = py.json(&json!([",", ":"]))?;
+        let yes = py.module("builtins")?.attr("True")?;
+        py.module("json")?
+            .attr("dumps")?
+            .call(
+                &[&py.json(&canonical)?],
+                &[("sort_keys", &yes), ("separators", &compact)],
+            )
+            .map(Some)
+    })
+}
+
+/// The references of `choices.refs`, each in a form the page can show.
+fn checked_refs<'py>(
+    py: &'py Python,
+    refs: &Value,
+    key: &Object<'py>,
+) -> Result<std::result::Result<Vec<String>, String>> {
+    let reason = format!(
+        "choices refs must be at most {MAX_REFS} references such as item:KEY, decision:D-n, \
+         doc:PATH or pr:NUMBER"
+    );
+    let list = match refs {
+        Value::Null => return Ok(Ok(Vec::new())),
+        Value::Array(list) if list.len() <= MAX_REFS => list,
+        _ => return Ok(Err(reason)),
+    };
+    let guard = py.module("plangraph.keeper.credential_guard")?;
+    let mut checked = Vec::new();
+    for entry in list {
+        let Some(text) = entry.as_str().filter(|text| {
+            text.chars().count() <= MAX_REF_CHARS && parse_reference(text, "project").is_some()
+        }) else {
+            return Ok(Err(reason));
+        };
+        if guard
+            .attr("guard")?
+            .call_preserving_error(
+                &[&py.text("choices refs")?, &py.text(text)?, key],
+                || Ok(()),
+            )?
+            .is_none()
+        {
+            py.clear_exception();
+            return Ok(Err("choices refs must not contain a credential".into()));
+        }
+        checked.push(text.to_owned());
+    }
+    Ok(Ok(checked))
+}
+
+/// Replace the choices check in both modules that imported it.
+pub(super) fn bind(py: &Python) -> Result<()> {
+    let input = py.module("plangraph.keeper.store_input")?;
+    let original = input.attr("check_choices")?;
+    if py.decode(&original.attr("__name__")?)? == "native_keeper_choices" {
+        return Ok(());
+    }
+    let wrapped = py.scoped_callable(&CHOICES, &original)?;
+    input.set("check_choices", &wrapped)?;
+    py.module("plangraph.keeper.store_create")?
+        .set("check_choices", &wrapped)
+}

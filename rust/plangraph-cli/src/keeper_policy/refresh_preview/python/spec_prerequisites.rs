@@ -5,7 +5,7 @@ mod readiness;
 mod transaction;
 
 use preflight::{prepare, prepare_before, Prepared, PREFLIGHT_BUDGET};
-use transaction::{scope, with_preflight};
+use transaction::{observed, scope, with_preflight};
 
 use super::{
     batch::invoke, delivery::refused as refuse, MethodCall, MethodDef, Object, Python, Raw, Result,
@@ -17,13 +17,23 @@ use std::{collections::BTreeSet, ffi::CStr};
 impl Python {
     /// Bind the complete Store policy once, leaving non-Store daemon adapters alone.
     pub(in super::super) fn bind_spec_prerequisites(&self, store: &Object<'_>) -> Result<()> {
+        let hooks = definitions::HOOKS.into_iter().chain(readiness::HOOKS);
+        let expected = definitions::HOOKS.len() + readiness::HOOKS.len();
+        self.bind_store_methods(store, hooks, expected)
+    }
+
+    /// Wrap the named Store methods once. A Store with only part of the set is refused.
+    pub(super) fn bind_store_methods(
+        &self,
+        store: &Object<'_>,
+        hooks: impl Iterator<Item = (&'static str, &'static MethodDef)>,
+        expected: usize,
+    ) -> Result<()> {
         let class = store.attr("__class__")?;
         let dictionary = class.attr("__dict__")?;
         let descriptor = self.module("functools")?.attr("partialmethod")?;
         let builtins = self.module("builtins")?;
         let inspect = self.module("inspect")?;
-        let hooks = definitions::HOOKS.into_iter().chain(readiness::HOOKS);
-        let expected = definitions::HOOKS.len() + readiness::HOOKS.len();
         let mut present = 0;
         let mut staged = Vec::new();
         for (name, callback) in hooks {
@@ -47,7 +57,7 @@ impl Python {
             staged.push((name, descriptor.call(&[&callable], &[])?));
         }
         if present != 0 && present != expected {
-            return Err("Keeper Store exposes an incomplete spec prerequisite hook set".into());
+            return Err("Keeper Store exposes an incomplete native hook set".into());
         }
         for (name, hook) in staged {
             class.set(name, &hook)?;
@@ -56,8 +66,14 @@ impl Python {
     }
 }
 
+/// Run the Store writes of one native rule without a spec preflight inside its transaction:
+/// a preflight would release the request lock there.
+pub(super) fn without_preflight<T>(work: impl FnOnce() -> T) -> T {
+    transaction::scoped(Prepared::default(), work)
+}
+
 /// Describe a native Store method that accepts the original keyword arguments.
-const fn kw_method(
+pub(super) const fn kw_method(
     name: &'static CStr,
     call: unsafe extern "C" fn(Raw, Raw, Raw) -> Raw,
 ) -> MethodDef {
@@ -69,8 +85,8 @@ const fn kw_method(
     }
 }
 
-struct Bound<'py> {
-    py: &'py Python,
+pub(super) struct Bound<'py> {
+    pub(super) py: &'py Python,
     original: Object<'py>,
     bound: Object<'py>,
     values: Object<'py>,
@@ -78,7 +94,7 @@ struct Bound<'py> {
 
 impl<'py> Bound<'py> {
     /// Pick up a named argument after the original signature binds the call.
-    fn get(&self, key: &str) -> Result<Object<'py>> {
+    pub(super) fn get(&self, key: &str) -> Result<Object<'py>> {
         self.values.method("__getitem__", &[&self.py.text(key)?])
     }
 
@@ -90,14 +106,14 @@ impl<'py> Bound<'py> {
     }
 
     /// Call the original implementation and allow its typed refusal to propagate.
-    fn forward(&self) -> Result<Option<Object<'py>>> {
+    pub(super) fn forward(&self) -> Result<Option<Object<'py>>> {
         self.original
             .forward_keywords(&self.bound.attr("args")?, self.bound.attr("kwargs")?.value)
     }
 }
 
 /// Bind real Store arguments before inspecting or replacing a field.
-fn callback<F>(payload: Raw, args: Raw, kwargs: Raw, work: F) -> Raw
+pub(super) fn callback<F>(payload: Raw, args: Raw, kwargs: Raw, work: F) -> Raw
 where
     F: for<'py> FnOnce(Bound<'py>) -> Result<Option<Object<'py>>>,
 {
@@ -127,12 +143,12 @@ fn lookup<'py>(py: &'py Python, map: &Object<'py>, key: &str) -> Result<Object<'
 }
 
 /// Read the current graph item, using Keeper's own alias resolution entry point.
-fn item<'py>(py: &'py Python, store: &Object<'py>, key: &str) -> Result<Value> {
+pub(super) fn item<'py>(py: &'py Python, store: &Object<'py>, key: &str) -> Result<Value> {
     store.method("_item", &[&py.text(key)?])?.decode_json()
 }
 
 /// Preserve Keeper's canonical dependency identity and alias behavior.
-fn resolve<'py>(py: &'py Python, store: &Object<'py>, key: &str) -> Result<String> {
+pub(super) fn resolve<'py>(py: &'py Python, store: &Object<'py>, key: &str) -> Result<String> {
     py.decode(&store.method("resolve_key", &[&py.text(key)?])?)
 }
 
@@ -188,7 +204,10 @@ unsafe extern "C" fn prelock(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             store.set(name, &value)?;
         }
         let prepared = prepared?;
+        let ops: Vec<Value> = call.get("ops")?.decode_json()?;
+        let observed = super::keeper_rules::question::observe(call.py, &store, &ops)?;
         scope.borrow_mut().prepared = prepared;
+        scope.borrow_mut().observed = observed;
         Ok(Some(result))
     })
 }

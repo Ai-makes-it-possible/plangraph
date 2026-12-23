@@ -17,6 +17,14 @@ emits one `request_timing` record with `verb=messages` and the authenticated pri
 The owner's saves from the web page are keeper messages of the principal `owner-web`. Read them with
 `plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md).
 
+## Keeper rules in Rust
+
+`plangraph keeper-policy serve-merge-refresh` installs these rules on the Keeper it starts:
+[what a question must carry](keeper/question-parts.md),
+[incidents on done items](keeper/regression-items.md) and
+[decisions that define or order an item](keeper/premise-relations.md).
+`plangraph keeper-policy question-report` lists the open questions that lack a part.
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line

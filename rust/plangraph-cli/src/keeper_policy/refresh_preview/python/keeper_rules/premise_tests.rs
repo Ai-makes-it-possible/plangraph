@@ -1,0 +1,162 @@
+//! A claim is outdated when a later decision changes the item, not when it orders it.
+use super::fixture::Fixture;
+use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+use serde_json::{json, Value};
+use std::io::Write;
+
+/// Lanes defined while D-1 was the newest decision any item cited.
+fn with_lanes(fixture: &Fixture<'_>, ids: &[&str]) {
+    let cited = json!([{"project":"demo","id":"CITED","under":"GOAL","title":"Red lamps",
+        "done_criteria":"The lamps stay red.","description":"Why: D-1.\nHow: paint them."}]);
+    fixture.call("create_items", "router", &[cited]).unwrap();
+    for id in ids {
+        let lane = json!([{"project":"demo","id":id,"under":"GOAL","title":format!("Work {id}"),
+            "done_criteria":"It works.","description":"Why: ordered.\nHow: build it."}]);
+        fixture.call("create_items", "router", &[lane]).unwrap();
+    }
+}
+
+fn decide(fixture: &Fixture<'_>, id: &str, text: &str) {
+    let mut log = std::fs::OpenOptions::new()
+        .append(true)
+        .open(fixture.root.path().join("DECISIONS.md"))
+        .unwrap();
+    writeln!(log, "| {id} | demo | {text} | operator | as ordered |").unwrap();
+}
+
+fn claim(fixture: &Fixture<'_>, id: &str) -> Result<Value, String> {
+    fixture.call("claim", "lead", &[json!(format!("demo:{id}"))])
+}
+
+const CASES: [&str; 4] = [
+    "PROD-FROM-MAIN-ONLY",
+    "SPAWNER-DEFAULT-EFFORT-MEDIUM",
+    "PHASE-LINE-GREEN-1",
+    "LE-LESSON-ONE",
+];
+
+#[test]
+fn a_decision_that_orders_an_item_lets_it_be_claimed() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "a_decision_that_orders_an_item_lets_it_be_claimed",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    with_lanes(&fixture, &CASES);
+    decide(
+        &fixture,
+        "D-5862",
+        "Orders-Item: demo:PROD-FROM-MAIN-ONLY. Production runs from main.",
+    );
+    decide(
+        &fixture,
+        "D-5858",
+        "Defines-Item: demo:SPAWNER-DEFAULT-EFFORT-MEDIUM; medium effort.",
+    );
+    decide(
+        &fixture,
+        "D-5837",
+        "Orders-Item: demo:PHASE-LINE-GREEN-1, demo:LE-LESSON-ONE",
+    );
+    decide(
+        &fixture,
+        "D-5842",
+        "GO #1 merged. GO-KEYS [demo:PHASE-LINE-GREEN-1] done.",
+    );
+    decide(&fixture, "D-5853", "Defines-Item: demo:LE-LESSON-ONE.");
+    for id in &CASES[..2] {
+        claim(&fixture, id).unwrap();
+    }
+    let keys: Vec<String> = CASES[2..].iter().map(|id| format!("demo:{id}")).collect();
+    let batch = fixture.call("claim_batch", "lead", &[json!(keys)]).unwrap();
+    for (row, key) in batch["results"].as_array().unwrap().iter().zip(&keys) {
+        assert_eq!(row["key"], key.as_str(), "{batch}");
+        assert!(row.get("error").is_none(), "{batch}");
+    }
+    let shown = fixture.show("demo:PHASE-LINE-GREEN-1");
+    assert_eq!(shown["linked_decisions"], json!(["D-5837", "D-5842"]));
+    assert_eq!(shown["newer_decisions"], json!([]));
+}
+
+#[test]
+fn a_later_change_of_scope_still_needs_a_reconfirm() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "a_later_change_of_scope_still_needs_a_reconfirm",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    with_lanes(&fixture, &["LAMP-POSTS", "LAMP-OIL-STORE"]);
+    decide(
+        &fixture,
+        "D-2",
+        "Orders-Item: demo:LAMP-POSTS. demo:LAMP-OIL-STORE moves indoors.",
+    );
+    decide(
+        &fixture,
+        "D-3",
+        "Orders-Item: demo:LAMP-POSTS now without paint.",
+    );
+    let refused = claim(&fixture, "LAMP-POSTS").unwrap_err();
+    assert!(refused.contains("premise outdated: D-3 "), "{refused}");
+    let other = claim(&fixture, "LAMP-OIL-STORE").unwrap_err();
+    assert!(other.contains("premise outdated: D-2 "), "{other}");
+
+    let args = [json!("demo:LAMP-POSTS"), json!("D-3")];
+    let denied = fixture.call("reconfirm", "lead", &args).unwrap_err();
+    assert!(denied.starts_with("forbidden"), "{denied}");
+    assert!(claim(&fixture, "LAMP-POSTS").is_err());
+    fixture.call("reconfirm", "router", &args).unwrap();
+    let audited = fixture.text_of(
+        "SELECT actor FROM events WHERE type='premise_reconfirmed' AND key='demo:LAMP-POSTS'",
+    );
+    assert_eq!(audited, "router");
+    claim(&fixture, "LAMP-POSTS").unwrap();
+    decide(&fixture, "D-4", "demo:LAMP-POSTS become taller.");
+    let shown = fixture.show("demo:LAMP-POSTS");
+    assert_eq!(shown["newer_decisions"], json!(["D-4"]));
+}
+
+#[test]
+fn keeper_alerts_count_the_claims_that_were_forced() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "keeper_alerts_count_the_claims_that_were_forced",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    with_lanes(&fixture, &["LAMP-POSTS", "LAMP-OIL-STORE"]);
+    let none = fixture.call("alerts", "router", &[]).unwrap();
+    assert_eq!(none["force_stale_claims"], 0);
+    decide(&fixture, "D-2", "demo:LAMP-POSTS become taller.");
+    fixture
+        .call(
+            "claim",
+            "lead",
+            &[
+                json!("demo:LAMP-POSTS"),
+                Value::Null,
+                json!("read it, unchanged"),
+            ],
+        )
+        .unwrap();
+    claim(&fixture, "LAMP-OIL-STORE").unwrap();
+    let alerts = fixture.call("alerts", "router", &[]).unwrap();
+    assert_eq!(alerts["force_stale_claims"], 1);
+    let finding = alerts["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["code"] == "force_stale_claims")
+        .unwrap();
+    assert!(
+        finding["msg"].as_str().unwrap().starts_with("1 claim"),
+        "{alerts}"
+    );
+    let elsewhere = fixture.call("alerts", "router", &[json!("else")]).unwrap();
+    assert_eq!(elsewhere["force_stale_claims"], 0);
+}
