@@ -29,7 +29,7 @@ pub(crate) fn known(reason: &str) -> bool {
 /// Providers and clients spell the same end of an answer in different ways.
 fn meaning(reason: &str) -> &str {
     match reason {
-        "end_turn" | "stop_sequence" => "stop",
+        "end_turn" => "stop",
         "max_tokens" => "length",
         "tool_calls" => "tool-calls",
         other => other,
@@ -122,6 +122,11 @@ mod tests {
         let conflict = with(&named, vec![step("length")]);
         assert!(conflict["finish_reason"].is_null());
         assert_eq!(conflict["refused"], CONFLICT);
+        named["finishReason"] = json!("stop");
+        assert_eq!(
+            with(&named, vec![step("stop_sequence")])["refused"],
+            CONFLICT
+        );
         let mut failed = row.clone();
         failed["status"] = json!(429);
         assert!(with(&failed, vec![step("stop")])["finish_reason"].is_null());

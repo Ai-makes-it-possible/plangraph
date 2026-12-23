@@ -175,7 +175,7 @@ impl Transport<'_> {
     /// Bind the decision to its admission, then post it under the queued receipt id.
     fn send_seat(&self, entry: &Entry) -> io::Result<Value> {
         let (status, reply) = self.seat_post("bind_seat_verdict", &entry.body)?;
-        if matches!(status, 400 | 401 | 403 | 409) {
+        if matches!(status, 400 | 401 | 403 | 409) && !super::busy(&reply) {
             if let Some(code) = reply["error"].as_str() {
                 return Ok(json!({"id":entry.id,"result":code,"msg":reply["msg"]}));
             }

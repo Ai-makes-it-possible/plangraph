@@ -13,6 +13,11 @@ fn bare(url: &Url) -> Result<Value, &'static str> {
 
 /// Save one completed review whose closed event log ends with the given step frames.
 fn reviewed(fetch: Fetch, steps: &[Value]) -> (Value, Value) {
+    reviewed_after(fetch, steps, json!([]))
+}
+
+/// The same review on a run that already holds these capture events.
+fn reviewed_after(fetch: Fetch, steps: &[Value], events: Value) -> (Value, Value) {
     let state = tempfile::tempdir().unwrap();
     let run = format!("run-{:032x}", 7);
     let leg =
@@ -26,7 +31,7 @@ fn reviewed(fetch: Fetch, steps: &[Value]) -> (Value, Value) {
         &run,
         "fixture",
         json!({"role":"review","attempts":[{"leg":leg}],"job_id":JOB,"head_sha":HEAD,
-            "exit_code":0,"test_gaming":false,"verdict":"PASS","stdout_tail":""}),
+            "exit_code":0,"test_gaming":false,"verdict":"PASS","stdout_tail":"","events":events}),
         Status::Running,
     )
     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
@@ -105,6 +110,15 @@ fn row_and_step_event_that_differ_are_refused() {
         assert!(row["finish_reason"].is_null());
     }
     assert_eq!(evidence["verdict"], "HALT");
+}
+
+/// A log that lost an append may end on an earlier step, so it names no reason.
+#[test]
+fn a_cut_live_log_names_no_client_reason() {
+    let lost = json!([{"event":"live_log_error","error":"StorageFull"}]);
+    let (record, evidence) = reviewed_after(bare, &[step("stop")], lost);
+    assert!(record["finish_reason"].is_null(), "{record}");
+    assert_eq!(evidence["verdict"], "HALT", "{evidence}");
 }
 
 /// A row that agrees with the client stays the named source.

@@ -167,7 +167,7 @@ impl<'a> Transport<'a> {
         }
         if !entry.legacy && matches!(status, 400 | 401 | 403 | 409) {
             let refusal: Value = response.body_mut().read_json().map_err(http_error)?;
-            if let Some(code) = refusal["error"].as_str() {
+            if let Some(code) = refusal["error"].as_str().filter(|_| !busy(&refusal)) {
                 return Ok(json!({"id": entry.id, "result": code, "msg": refusal["msg"]}));
             }
         }
@@ -253,8 +253,15 @@ fn part_refusal(status: u16, refusal: &Value) -> Option<&str> {
         return (code == "not_found" && message.is_some_and(|msg| msg.starts_with("no item ")))
             .then_some(code);
     }
-    (code != "unavailable" && !message.is_some_and(|msg| msg.starts_with("protected ")))
-        .then_some(code)
+    (code != "unavailable"
+        && !busy(refusal)
+        && !message.is_some_and(|msg| msg.starts_with("protected ")))
+    .then_some(code)
+}
+
+/// The Keeper answers a held database lock as a conflict; the same request succeeds later.
+fn busy(refusal: &Value) -> bool {
+    refusal["msg"] == "keeper database is busy"
 }
 
 fn http_error(error: ureq::Error) -> io::Error {
@@ -299,6 +306,13 @@ mod part_refusal_tests {
         assert_eq!(
             part_refusal(409, &json!({"error":"conflict"})),
             Some("conflict")
+        );
+        assert_eq!(
+            part_refusal(
+                409,
+                &json!({"error":"conflict","msg":"keeper database is busy"})
+            ),
+            None
         );
         assert_eq!(
             part_refusal(403, &json!({"error":"forbidden","msg":false})),

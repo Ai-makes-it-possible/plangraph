@@ -19,8 +19,9 @@ pub fn last_step_reason(log: &str) -> Option<String> {
             .as_ref()
             .map(|frame| (frame["type"].as_str(), &frame["part"]))
         {
-            Some((Some("step_start"), part)) if part.is_object() => reason = None,
-            Some((Some("step_finish"), part)) if part.is_object() => {
+            // A step frame without a readable part still ends what came before it.
+            Some((Some("step_start"), _)) => reason = None,
+            Some((Some("step_finish"), part)) => {
                 reason = part["reason"].as_str().map(str::to_owned);
             }
             None if line.starts_with(r#"{"type":"step_"#) || line == WITHHELD => reason = None,

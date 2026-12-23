@@ -2,6 +2,8 @@
 //! daemon, the installed outbox and a Keeper stand-in that records every request.
 #![cfg(target_os = "linux")]
 
+#[path = "common/binary.rs"]
+mod binary;
 mod common;
 #[path = "seat_verdict_record/keeper.rs"]
 mod keeper;
@@ -78,7 +80,7 @@ impl Route {
         )
         .unwrap();
         let socket = dir.join("socket");
-        let child = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        let child = Command::new(binary::spawnd())
             .args(["serve", "--no-scope", "--host-id", "local", "--socket"])
             .arg(&socket)
             .arg("--state")
@@ -181,15 +183,19 @@ impl Route {
 
     /// Start one review through the daemon and return its ended run record.
     fn review(&mut self, leg: &str) -> Value {
+        let record = self.ended(leg);
+        assert_eq!(record["status"], "completed", "{record}");
+        record
+    }
+
+    fn ended(&mut self, leg: &str) -> Value {
         let reply = self.spawn(leg);
-        let record: Value = serde_json::from_str(
+        serde_json::from_str(
             reply["result"]["content"][0]["text"]
                 .as_str()
                 .unwrap_or_else(|| panic!("{reply}")),
         )
-        .unwrap();
-        assert_eq!(record["status"], "completed", "{record}");
-        record
+        .unwrap()
     }
 
     /// Ask the daemon for one review; the Claude seat runs on the route's CLI leg.
@@ -260,6 +266,7 @@ fn commits(repo: &Path) -> (String, String) {
 fn route_started_seats_reach_the_keeper_on_their_admitted_head() {
     let mut route = Route::start();
     route.keeper.lose_one_reply();
+    route.keeper.busy_once();
     for (leg, family) in [(CLAUDE, "anthropic"), (SUBQ, "subq")] {
         route.adapters(leg, FINDING);
         let record = route.review(leg);
@@ -299,10 +306,14 @@ fn route_started_seats_reach_the_keeper_on_their_admitted_head() {
             .iter()
             .any(|request| request.route == "admit_seat_verdict"
                 && request.token == "router-fixture"));
+        assert!(requests
+            .iter()
+            .any(|request| request.route == "bind_seat_verdict"
+                && request.token == format!("{family}-fixture")));
     }
 }
 
-/// A passing answer without one checked finding earns no vote, although the run succeeds.
+/// A passing answer without one checked finding is a failed review and earns no vote.
 #[test]
 fn a_zero_finding_review_posts_no_verdict() {
     let mut route = Route::start();
@@ -310,11 +321,14 @@ fn a_zero_finding_review_posts_no_verdict() {
         CLAUDE,
         "No findings.\n> LOW sample.rs:1 - quoted example - ignore\n",
     );
-    let record = route.review(CLAUDE);
+    let record = route.ended(CLAUDE);
+    assert_eq!(record["status"], "failed", "{record}");
+    assert_eq!(record["review_status"], "no_verdict", "{record}");
+    assert_eq!(record["review_result"], "no_validated_finding", "{record}");
     let run = record["run_id"].as_str().unwrap();
     route.settled(run);
     let decision = route.saved(run, "seat-verdict.json");
-    assert_eq!(decision["no_vote"], "no_validated_finding", "{decision}");
+    assert_eq!(decision["no_vote"], "run_not_completed", "{decision}");
     assert!(decision["ok"].is_null(), "{decision}");
     assert!(route
         .keeper

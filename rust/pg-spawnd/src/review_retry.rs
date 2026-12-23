@@ -68,6 +68,8 @@ pub(crate) fn hook_with_group(
             args.get("card").unwrap_or(&Value::Null),
             gateway.as_ref(),
         );
+        let state = state_of(record).to_owned();
+        crate::seat_verdict_record::reject_unfounded(&state, record, status);
         let transport = quota.is_none()
             && is_review
             && record.get("review_result") != Some(&json!("verdict"))

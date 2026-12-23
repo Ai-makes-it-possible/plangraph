@@ -174,4 +174,9 @@ fn last_step_reason_needs_a_whole_final_step() {
         None
     );
     assert_eq!(text(&[r#"{"type":"step_finish","part":{}}"#]), None);
+    assert_eq!(text(&[stop, r#"{"type":"step_start"}"#]), None);
+    assert_eq!(
+        text(&[stop, r#"{"type":"step_finish","part":"cut"}"#]),
+        None
+    );
 }

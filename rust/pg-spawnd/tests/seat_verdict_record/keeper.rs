@@ -23,6 +23,7 @@ struct Shared {
     requests: Mutex<Vec<Request>>,
     refuse_admission: AtomicBool,
     lose_reply: AtomicBool,
+    busy_bind: AtomicBool,
     closed: AtomicBool,
     done: AtomicBool,
 }
@@ -103,6 +104,11 @@ impl Keeper {
         self.shared.lose_reply.store(true, Ordering::Release);
     }
 
+    /// Answer the next bind as the Keeper does while its database is locked.
+    pub(crate) fn busy_once(&self) {
+        self.shared.busy_bind.store(true, Ordering::Release);
+    }
+
     /// Show the item as closed, so no verdict can count for it.
     pub(crate) fn close_item(&self) {
         self.shared.closed.store(true, Ordering::Release);
@@ -149,6 +155,10 @@ fn answer(shared: &Shared, route: &str, body: &Value) -> (&'static str, Value) {
             json!({"error":"conflict","msg":"seat admission head is no longer current"}),
         ),
         "admit_seat_verdict" => ("200 OK", body.clone()),
+        "bind_seat_verdict" if shared.busy_bind.swap(false, Ordering::AcqRel) => (
+            "409 Conflict",
+            json!({"error":"conflict","msg":"keeper database is busy"}),
+        ),
         "bind_seat_verdict" => ("200 OK", json!({"binding":body["binding"]})),
         "write_receipt" if shared.lose_reply.swap(false, Ordering::AcqRel) => (
             "503 Service Unavailable",

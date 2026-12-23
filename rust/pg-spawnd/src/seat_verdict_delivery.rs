@@ -1,10 +1,16 @@
 //! Settle each admitted seat in the background of the daemon: save the decision, send it,
 //! and keep the marker until the Keeper has answered.
 use super::{decision, outbox, Keeper, DECISION, MARKERS};
-use crate::checked_run_result::sealed_bytes;
-use pg_worker_core::run::{
-    record::{run_dir, valid_run_id},
-    record_io::atomic_write_private_in_existing_dir,
+use crate::{
+    checked_run_result::{sealed_bytes, REFERENCE},
+    result_access::Attempt,
+};
+use pg_worker_core::{
+    lockfile::lock_private,
+    run::{
+        record::{run_dir, valid_run_id},
+        record_io::atomic_write_private_in_existing_dir,
+    },
 };
 use serde_json::{json, Value};
 use std::{
@@ -20,10 +26,30 @@ const LONGEST_WAIT: Duration = Duration::from_secs(300);
 /// A marker whose run record never appeared is dropped after this age.
 const ORPHAN_AGE: Duration = Duration::from_secs(3600);
 
+/// The answer of the sealed checked result, when the run has one. A read that fails is a
+/// reason to try again: it decides nothing.
+fn sealed_answer(state: &Path, record: &Value) -> Result<Option<String>, String> {
+    let Some(attempt) = record[REFERENCE]["attempt"]
+        .as_u64()
+        .filter(|_| record["status"] == "completed")
+    else {
+        return Ok(None);
+    };
+    let bytes = crate::result_owner::load(state, record, Attempt::AttemptId(attempt))?;
+    let result: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    Ok(result["answer"].as_str().map(str::to_owned))
+}
+
 /// Take one admitted run as far as it can go now; `true` when nothing is left to do.
-fn settle(state: &Path, run_id: &str, keeper: &Keeper) -> Result<bool, String> {
+pub(super) fn settle(state: &Path, run_id: &str, keeper: &Keeper) -> Result<bool, String> {
     let dir = run_dir(state, run_id).map_err(|_| "bad run id".to_owned())?;
     let Ok(record) = crate::records::read_local_record(state, run_id) else {
+        // Only a record that is confirmed missing makes its marker an orphan.
+        if !matches!(fs::symlink_metadata(dir.join("record.json")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err("the run record is not readable".to_owned());
+        }
         let age = fs::metadata(state.join(MARKERS).join(run_id))
             .and_then(|marker| marker.modified())
             .ok()
@@ -36,7 +62,10 @@ fn settle(state: &Path, run_id: &str, keeper: &Keeper) -> Result<bool, String> {
     if !record["request"]["verdict_binding"].is_object() {
         return Ok(true);
     }
-    let answer = crate::review_artifacts::review_text(state, &record).ok();
+    // Two daemons on one state folder take turns, so a saved decision is never replaced.
+    let _lock = lock_private(&dir.join("seat-verdict.lock"), Duration::from_secs(1))
+        .map_err(|error| format!("the seat verdict lock is not free: {error}"))?;
+    let answer = sealed_answer(state, &record)?;
     let decision = decision(&record, answer.as_deref());
     let save = |name: &str, value: &Value| {
         atomic_write_private_in_existing_dir(&dir.join(name), value.to_string().as_bytes())

@@ -108,7 +108,7 @@ pub(crate) fn finish_checkout(hook: FinishHook, checkout: Option<Disposable>) ->
     })
 }
 
-pub(super) fn verify_completion(
+pub(crate) fn verify_completion(
     cwd: &Path,
     checkout: Option<&Path>,
     head: &str,

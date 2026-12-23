@@ -4,10 +4,16 @@
 //! It is on for a daemon that has `PG_URL`, `PG_TOKEN_FILE` and `PG_REVIEWER_TOKEN_DIR`.
 //! The decision is saved in the run directory before any request, and the installed
 //! `plangraph keeper-outbox` command sends it until the Keeper answers.
-use crate::checked_run_result::{requires_checked, serving_witness, verified_answer, REFERENCE};
+use crate::{
+    checked_run_result::{serving_witness, verified_answer, REFERENCE},
+    review_part_credit::Finding,
+};
 
+#[path = "seat_verdict_attempt.rs"]
+mod attempt;
 #[path = "seat_verdict_delivery.rs"]
 mod delivery;
+pub(crate) use attempt::{enroll, reject_unfounded};
 pub(crate) use delivery::start;
 use pg_worker_core::{
     lane_delete::valid_sha,
@@ -98,6 +104,9 @@ pub(crate) fn admit(
         .ok_or("the review head is not a commit of this checkout")?;
     let base = named(["base_sha", "base"]).and_then(|rev| resolve_commit_sha(repository, rev));
     let paths = crate::review_citation::diff_paths(repository, base.as_deref(), &head);
+    // The diff that a seat without its own checkout dispatch is later checked against.
+    let dispatch = crate::cli_review::Dispatch::new(repository, head.clone(), diff).ok();
+    let bound = dispatch.and_then(|dispatch| dispatch.binding);
     // The marker comes first, so a daemon that stops right after the ack still finds the run.
     atomic_write_private(&state.join(MARKERS).join(run_id), b"")
         .map_err(|error| format!("the seat marker could not be saved: {error}"))?;
@@ -110,7 +119,7 @@ pub(crate) fn admit(
         return Ok(());
     }
     record["request"]["verdict_binding"] = binding;
-    record[SCOPE] = json!({"base":base,"paths":paths});
+    record[SCOPE] = json!({"base":base,"paths":paths,"binding":bound});
     Ok(())
 }
 
@@ -170,6 +179,70 @@ fn independent(record: &Value, serving: &str) -> Result<(String, Vec<String>), &
     Ok((family, covered))
 }
 
+/// The changed paths that the admission saved.
+fn scope_paths(record: &Value) -> Vec<String> {
+    record[SCOPE]["paths"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|path| path.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// A markdown code block by indentation; an indented list item is not one.
+fn indented_code(line: &str) -> bool {
+    let text = line.trim_start();
+    let numbered = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    (line.starts_with("    ") || line.starts_with('\t'))
+        && !["- ", "* ", "+ "].iter().any(|mark| text.starts_with(mark))
+        && !(numbered.len() < text.len() && numbered.starts_with(['.', ')']))
+}
+
+/// A cited line that only reports that nothing was found.
+fn states_nothing(description: &str) -> bool {
+    let words = description
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .to_ascii_lowercase();
+    [
+        "no findings",
+        "no finding",
+        "no issues",
+        "no problems",
+        "no defects",
+        "no concerns",
+        "none",
+        "nothing",
+        "n/a",
+    ]
+    .into_iter()
+    .filter_map(|phrase| words.strip_prefix(phrase))
+    .any(|tail| {
+        let tail = tail.trim_start();
+        !tail.starts_with(char::is_alphanumeric)
+            || ["found", "noted", "here", "in this"]
+                .iter()
+                .any(|word| tail.starts_with(word))
+    })
+}
+
+/// Every cited finding that says something; an example or a "no findings" line is none.
+fn cited(answer: &str, paths: &[String]) -> Vec<Finding> {
+    let scoped = |path: &str| paths.iter().any(|scope| scope == path);
+    unquoted_lines(answer)
+        .filter(|line| !indented_code(line))
+        .filter_map(|line| crate::review_part_credit::cited_finding(line, scoped))
+        .filter(|finding| !states_nothing(&finding.description))
+        .collect()
+}
+
+/// Whether the answer holds one finding on a changed path.
+fn validated(record: &Value, answer: &str) -> bool {
+    let paths = scope_paths(record);
+    cited(answer, &paths)
+        .iter()
+        .any(|finding| paths.contains(&finding.path))
+}
+
 struct Vote {
     family: String,
     ok: bool,
@@ -197,7 +270,7 @@ fn vote(record: &Value, answer: Option<&str>) -> Result<Vote, &'static str> {
     if record["head_sha"].as_str().is_some_and(|seen| seen != head) {
         return Err("head_differs");
     }
-    if requires_checked(record) && !record[REFERENCE].is_object() {
+    if !record[REFERENCE].is_object() {
         return Err("checked_result_refused");
     }
     let answer = answer.ok_or("no_answer")?;
@@ -208,27 +281,26 @@ fn vote(record: &Value, answer: Option<&str>) -> Result<Vote, &'static str> {
         SeatVerdict::RequestChanges | SeatVerdict::Fail => false,
         SeatVerdict::Pending => return Err("no_checked_verdict"),
     };
-    let witness = record["attempts"]
+    let attempt = record["attempts"]
         .as_array()
         .and_then(|attempts| attempts.last())
-        .and_then(serving_witness)
         .ok_or("no_serving_witness")?;
+    let witness = serving_witness(attempt).ok_or("no_serving_witness")?;
     let (family, covered) = independent(record, witness["family"].as_str().unwrap_or_default())?;
-    let paths: Vec<String> = record[SCOPE]["paths"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|path| path.as_str().map(str::to_owned))
-        .collect();
-    let scoped = |path: &str| paths.iter().any(|scope| scope == path);
-    let findings: Vec<_> = unquoted_lines(answer)
-        .filter_map(|line| crate::review_part_credit::cited_finding(line, scoped))
-        .filter(|finding| scoped(&finding.path))
-        .collect();
-    if findings.is_empty() {
+    let paths = scope_paths(record);
+    if !validated(record, answer) {
         return Err("no_validated_finding");
     }
+    // The reason also names a blocking finding outside the change, as it decided the vote.
+    let mut findings = cited(answer, &paths);
+    findings.retain(|finding| {
+        paths.contains(&finding.path) || matches!(finding.severity.as_str(), "HIGH" | "MED")
+    });
     if ok {
+        let leg = &attempt["leg"];
+        if crate::prompt::is_inline_only(leg) || leg["tool_mode"] == "prompt-only" {
+            return Err("inline_only_pass");
+        }
         if !crate::review_artifacts::has_repository_evidence(answer, &paths) {
             return Err("no_repository_read");
         }

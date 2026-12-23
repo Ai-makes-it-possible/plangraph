@@ -774,6 +774,7 @@ pub(crate) fn finish_with_allowlist(
             record.set("evidence_unclassified_attempts", json!(skipped));
         }
         if value["role"] == "review" {
+            crate::seat_verdict_record::enroll(&state, record, card, status);
             crate::review_artifacts::publish(&state, record, status, allow_shas);
         }
         let role = value["role"].as_str().unwrap_or("");
