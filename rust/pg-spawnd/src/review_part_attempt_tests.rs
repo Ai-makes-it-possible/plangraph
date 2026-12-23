@@ -50,7 +50,6 @@ fn fixround_missing_part_verdict_advances_to_the_next_eligible_leg() {
         reused: vec![],
         covered: Default::default(),
         spare: false,
-        rounds: Value::Null,
     };
     let first = json!({"id":"mimo-v2.6-pro"});
     let next = json!({"id":"next"});
@@ -112,28 +111,9 @@ fn seat_policy_bounds_unlisted_pinned_legs_and_disables_queue_wait() {
     );
 }
 
-/// What changes the identity of a saved review, and what an excluded family's saved seat still does.
+/// What names a saved review, and what a saved seat of an excluded family still does.
 #[test]
-fn a_saved_attempt_belongs_to_its_round_instructions_and_families() {
-    let key = |prompt: &str, epoch: u64, round: u64| {
-        let args = json!({"card":{"item_key":"demo:A"},"prompt":prompt});
-        review_identity(
-            args.as_object().unwrap(),
-            Path::new("/nonexistent"),
-            "manifest",
-            &json!({"demo:A":[epoch, round]}),
-        )
-    };
-    let same = key("review", 1, 1);
-    for (other, equal) in [
-        (key("review", 1, 1), true),
-        (key("review", 2, 1), false),
-        (key("review", 1, 2), false),
-        (key("review harder", 1, 1), false),
-    ] {
-        assert_eq!(other == same, equal);
-    }
-
+fn a_head_counts_every_saved_seat_and_an_excluded_dissent_blocks() {
     let head = "b".repeat(40);
     let manifest = ReviewManifest {
         criteria_digest: String::new(),
@@ -153,6 +133,28 @@ fn a_saved_attempt_belongs_to_its_round_instructions_and_families() {
             })
             .collect(),
     };
+    let key = |checkout: &str, prompt: &str, item: &str, manifest: &ReviewManifest| {
+        let args = json!({"card":{"item_key":item,"review_checkout":checkout},"prompt":prompt});
+        review_identity(
+            args.as_object().unwrap(),
+            Path::new("/nonexistent"),
+            manifest,
+        )
+    };
+    let mut next_head = manifest.clone();
+    next_head.head = "c".repeat(40);
+    let mut other_parts = manifest.clone();
+    other_parts.parts[0].digest = "patch-other".into();
+    let same = key("/one", "review", "demo:A", &manifest);
+    for (other, equal) in [
+        (key("/two", "review harder", "demo:A", &manifest), true),
+        (key("/one", "review", "demo:B", &manifest), false),
+        (key("/one", "review", "demo:A", &next_head), false),
+        (key("/one", "review", "demo:A", &other_parts), false),
+    ] {
+        assert_eq!(other == same, equal);
+    }
+
     let muse = ("opencode-go-muse-ember", "muse");
     let deepseek = ("opencode-go-deepseek-v4-flash", "deepseek");
     let dissent = "FINDING: HIGH src/0.rs:1 - fixture\nVERDICT: PASS";
@@ -184,7 +186,7 @@ fn a_saved_attempt_belongs_to_its_round_instructions_and_families() {
             }
         };
         let slot = |(leg, _): (&str, &str), attempts: Vec<Vec<Attempt>>| {
-            let path = format!("{}.json", slot_key("review", &json!(leg), false));
+            let path = format!("{}.json", slot_key("any dispatch", &json!(leg), false));
             let saved = Saved { attempts };
             let path = state.path().join("review-parts").join(path);
             assert!(saved.save(&path).is_ok());
@@ -198,7 +200,7 @@ fn a_saved_attempt_belongs_to_its_round_instructions_and_families() {
         let others = [0, 1].map(|index| vec![seat(2 + index, index, deepseek, "VERDICT: PASS")]);
         slot(deepseek, others.to_vec());
         let mut seats = Vec::new();
-        assert!(list_saved(state.path(), "review", &manifest, &mut seats, &excluded).is_ok());
+        assert!(list_saved(state.path(), &head, &mut seats, &excluded).is_ok());
         assert_eq!(seats.len(), 2 + usize::from(muse_read));
         let join = evaluate_review_join(&manifest, &head, &excluded, &seats, &[], &Value::Null, 1)
             .unwrap();

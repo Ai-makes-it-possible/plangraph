@@ -670,6 +670,14 @@ The split supervisor uses the configured `PG_PART_REVIEW_PROOF_ROOT`,
 Provision the same protected proof directory for the supervisor and the
 service before enabling delivery.
 
+A saved review attempt is named by repository, base, head, parts and items,
+and every saved seat of the same head counts whichever dispatch made it:
+a saved dissent blocks that head for good, so a new head is the way out,
+a saved PASS of the same scope stays valid, and an excluded family's saved
+PASS does not count while its dissent does. A line marked `FINDING`, or
+starting `HIGH`, `MED` or `LOW`, that holds a path with a line number is
+a finding with the severity it names.
+
 Use `plangraph keeper-outbox part-credit URL BUNDLE_DIR --dry-run` to validate
 request structure. Live delivery requires the matching full and compact
 generation files. Retrying the same bundle preserves its per-item delivery

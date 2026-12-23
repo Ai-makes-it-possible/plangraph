@@ -51,8 +51,8 @@ fn finding_payload(line: &str) -> Option<(&'static str, &str, bool)> {
     let (mut word, mut payload) = finding_head(line)?;
     let mut text = &line[line.len() - payload.len() - word.len()..];
     let mut marked = line[..line.len() - text.len()].contains("FINDING");
-    if word == "FINDING" {
-        // `finding_head` takes `FINDING:` itself; other markers end here.
+    if word == "FINDING" || (marked && word.is_empty()) {
+        // `finding_head` takes `FINDING:` itself; the separators after either form end here.
         text = payload.trim_start_matches(|c: char| {
             c.is_whitespace() || ":*_])".contains(c) || DASHES.contains(&c)
         });
@@ -88,33 +88,16 @@ fn finding_payload(line: &str) -> Option<(&'static str, &str, bool)> {
     Some((severity, payload, marked))
 }
 
-/// Where a text first names a line, as `path:8`, `#L8` or `line 8`: the offsets of the marker and
-/// of the number.
-fn line_reference(text: &str) -> Option<(usize, usize)> {
+/// Whether a text names a line, as `path:8`, `#L8` or `line 8`.
+fn names_line(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
-    [":", "#l", "line ", "lines "]
-        .into_iter()
-        .filter_map(|marker| {
-            text.match_indices(marker).find_map(|(at, _)| {
-                let number = at + marker.len();
-                let inside_word = marker.starts_with("line")
-                    && text[..at].ends_with(|c: char| c.is_alphanumeric());
-                (!inside_word && text[number..].starts_with(|c: char| c.is_ascii_digit()))
-                    .then_some((at, number))
-            })
+    [":", "#l", "line ", "lines "].into_iter().any(|marker| {
+        text.match_indices(marker).any(|(at, _)| {
+            let inside_word =
+                marker.starts_with("line") && text[..at].ends_with(|c: char| c.is_alphanumeric());
+            !inside_word && text[at + marker.len()..].starts_with(|c: char| c.is_ascii_digit())
         })
-        .min()
-}
-
-/// A note that only points at a place, as `priority note: see a.rs:8`: a label of several words,
-/// then `see`.
-fn prose(payload: &str, at: usize) -> bool {
-    payload[..at]
-        .rsplit_once(": ")
-        .is_some_and(|(label, words)| {
-            label.trim().contains(char::is_whitespace)
-                && words.trim_start().to_ascii_lowercase().starts_with("see ")
-        })
+    })
 }
 
 /// The first and last line of a citation, from `8`, `8-12` or `8:5`.
@@ -172,7 +155,7 @@ pub fn read_line(line: &str) -> Option<Reported> {
     if ["", "-", "none", "n/a", "no issues", "no findings"].contains(&nothing.as_str()) {
         return None;
     }
-    if !marked && line_reference(payload).is_none_or(|(at, _)| prose(payload, at)) {
+    if !marked && !names_line(payload) {
         return None;
     }
     if let Some(finding) = citation(severity, payload) {

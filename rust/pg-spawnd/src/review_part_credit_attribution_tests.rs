@@ -28,10 +28,15 @@ fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
         "MED: no issues",
         "- **HIGH:** none",
         "- __MED:__ no issues",
+    ] {
+        assert!(read_line(line).is_none(), "{line}");
+    }
+    // A line that only points at a place still names a severity and a line number.
+    for line in [
         "HIGH priority note: see line:8 here",
         "HIGH priority note: see src/lib.rs:8 here",
     ] {
-        assert!(read_line(line).is_none(), "{line}");
+        assert!(read_line(line).is_some_and(|read| read.blocks()), "{line}");
     }
     for path in ["_build/x.rs", "a dir/lib.rs", "*literal.rs"] {
         let line = format!("FINDING: **HIGH:** {path}:8 - retains the literal path");
@@ -148,10 +153,18 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         2,
         &manifest,
-        "HIGH: none\nMED: no issues\n- **HIGH:** none\nHIGH priority note: see line:8 here",
+        "HIGH: none\nMED: no issues\n- **HIGH:** none",
         &json!("PASS"),
     );
     assert!(findings.is_empty() && holds.is_empty());
+    let (findings, holds, passed) = attribution(
+        &admission,
+        2,
+        &manifest,
+        "HIGH priority note: see line:8 here",
+        &json!("PASS"),
+    );
+    assert!(findings.is_empty() && !holds.is_empty() && !passed);
     let mut votes: Vec<_> = [
         (0, "anthropic", "PASS", ""),
         (0, "muse", "PASS", ""),

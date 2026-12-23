@@ -2,9 +2,7 @@
 use crate::{
     errors::ToolError,
     placement::{parameter, Args},
-    review_part_executor::{
-        excluded_families, list_saved, lock_review, refresh_seats, review_identity, review_rounds,
-    },
+    review_part_executor::{excluded_families, list_saved, lock_review, refresh_seats},
     review_part_scope::ScopePlan,
     review_split::SeatVerdict,
     runs::Runs,
@@ -61,19 +59,10 @@ pub(crate) fn dispatch(
     {
         return Err(parameter("split review checkout does not match its head"));
     }
-    let manifest_digest = scopes.plan.manifest.digest();
+    // Held until the result is published, so no other dispatch of this head admits a seat unseen.
+    let head = scopes.plan.manifest.head.clone();
+    let _review = lock_review(state, &head, dry, std::time::Duration::from_secs(60))?;
     let credit = (!dry).then(|| crate::review_part_credit::admit(args, cwd, &scopes.plan));
-    if !dry {
-        let bound = match &credit {
-            Some(Ok(Some(admission))) => Some(admission.rounds()),
-            _ => None,
-        };
-        let unbound = review_identity(args, cwd, &manifest_digest, &Value::Null);
-        scopes.rounds = review_rounds(state, &unbound, bound)?;
-    }
-    let review = review_identity(args, cwd, &manifest_digest, &scopes.rounds);
-    // Held until the result is published, so no other call admits a seat this one does not see.
-    let _review = lock_review(state, &review, dry, std::time::Duration::from_secs(60))?;
     if let Some(previous) = args["card"]["review_previous_head"]
         .as_str()
         .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
@@ -160,7 +149,6 @@ pub(crate) fn dispatch(
         refresh_seats(state, &mut groups);
     }
     let pinned = scopes.plan.manifest.clone();
-    let head = scopes.plan.manifest.head.clone();
     drop(scopes);
     let manifest = groups[0]["manifest"].take();
     if !manifest.is_object()
@@ -186,7 +174,7 @@ pub(crate) fn dispatch(
     let verdict = if dry {
         None
     } else {
-        list_saved(state, &review, &pinned, &mut seats, &writers)?;
+        list_saved(state, &pinned.head, &mut seats, &writers)?;
         let review = evaluate_review_join(
             &pinned,
             &pinned.head,

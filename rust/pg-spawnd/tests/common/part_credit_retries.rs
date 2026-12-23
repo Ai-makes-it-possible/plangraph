@@ -1,8 +1,8 @@
-//! Repeats of one split review from other checkouts.
+//! Repeats of one split review from other checkouts and after an upgrade.
 use super::fixture::{Review, ITEMS, PRIMARY};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
-    thread,
+    fs, thread,
     time::{Duration, Instant},
 };
 
@@ -48,4 +48,37 @@ fn a_repeat_from_another_checkout_joins_the_same_review() {
     assert_eq!(third["verdict"], "REQUEST_CHANGES", "{third}");
     assert_eq!(sorted_attempts(&review), slots, "{third}");
     assert_eq!(blocked_item(&review).len(), 1, "{:?}", review.requests());
+}
+
+/// Main named a slot file after the whole card of one call, which no later call can recompute.
+#[test]
+fn a_dissent_saved_before_the_upgrade_blocks_fresh_passes() {
+    let mut review = Review::start();
+    let head = review.head().to_owned();
+    let run = format!("run-{}", "a".repeat(32));
+    let record = json!({"run_id":run,"role":"review","status":"completed","exit_code":0,
+        "head_sha":head,"served_family":"deepseek","served_model":"fixture",
+        "witness_kind":"response-side-gateway-call-log",
+        "chosen_leg":{"id":"opencode-go-deepseek-v4-flash","family":"deepseek"},
+        "review_group":{"index":1,"head":head,"manifest_digest":"b".repeat(64),
+            "patch_digest":"c".repeat(64),"paths":["one.rs"]},
+        "stdout_tail":format!("HEAD: {head}\nFILES READ: one.rs\nTEST-GAMING: no\n\
+            FINDING: HIGH one.rs:1 - fixture\nVERDICT: REQUEST_CHANGES\n")});
+    let state = review.path().join("state");
+    let directory = state.join("runs").join(&run);
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("record.json"), record.to_string()).unwrap();
+    let saved = json!({"attempts":[[{"id":run,"dispatched":0}],[],[]]});
+    fs::create_dir_all(state.join("review-parts")).unwrap();
+    let slot = state
+        .join("review-parts")
+        .join(format!("{}.json", "d".repeat(64)));
+    fs::write(slot, saved.to_string()).unwrap();
+
+    review.release(PRIMARY, "pass");
+    let joined = review.dispatch(false, 60);
+    assert_eq!(joined["verdict"], "REQUEST_CHANGES", "{joined}");
+    let seats = joined["seats"].as_array().unwrap();
+    assert_eq!(seats.len(), 4, "{joined}");
+    assert!(seats.iter().any(|seat| seat["run_id"] == run.as_str()));
 }

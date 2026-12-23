@@ -195,30 +195,31 @@ Counted split review requires one serving family outside the writer families on
 each exact manifest scope. A card with `required_review_pair: true` requires two.
 The join and the per-item Keeper credit apply the same count, recorded on the
 joined run as `required_review_pair`. One dispatch of a review runs at a time:
-the supervisor holds a kernel lock on the review until the result is published,
+the supervisor holds a kernel lock on the head until the result is published,
 and a second call that waited 60 seconds ends with `another dispatch of this
 review is running`. The supervisor returns one list of seats: the present
-route's and every saved attempt of the review. One function reads that list: a
+route's and every saved seat of the head. One function reads that list: a
 HIGH or MED finding of any ended seat blocks; otherwise the join is `PENDING` while a
 seat can still vote, `PASS` when every scope is covered, and `NOREVIEW` if not.
 While a seat can vote no item gets positive credit; run the review again to
 collect it. A block is published at once, also from one family of a pair, and
 names only the blocking families.
 
-The lock and the saved attempts belong to the review, not to a checkout: its
-registered repository, base, head, items, parts and criteria, `review_of`, the
-items' review epoch and round, and the instructions. When the Keeper gives no
-binding, as after a block, the last epoch and round bound for this review count.
-A finished seat of an excluded family is left out unless it requests changes.
+A saved review attempt is named by the registered repository, base, head, parts
+and items, and every saved seat of the same head counts whichever dispatch made
+it: a saved dissent blocks that head for good, so a new head is the way out, a
+saved PASS of the same scope stays valid, and an excluded family's saved PASS
+does not count while its dissent does.
 
 One reader takes findings from an answer for the join, the stored receipt, the
-Keeper credit and the pull request page: a line that starts with `FINDING`, or a
-severity followed by a line number. A path counts as written, also when it has
+Keeper credit and the pull request page: a line marked `FINDING`, or starting
+`HIGH`, `MED` or `LOW`, that holds a path with a line number is a finding with the
+severity it names. A path counts as written, also when it has
 blanks, a colon or the manifest does not list it. When a `: ` in front of the
 path may end a label or belong to the path, the finding goes to the items of
 every reading that names a file of the range. A HIGH or MED finding makes the
-verdict `REQUEST_CHANGES` whatever the last line says. `HIGH: none`, `MED: N/A`
-and a note such as `HIGH priority note: see a.rs:8` are no finding. A family that
+verdict `REQUEST_CHANGES` whatever the last line says. `HIGH: none` and `MED: N/A`
+are no finding. A family that
 dissented on a scope carries no pass for it into a later round.
 
 The request and the answer carry `join_protocol` 2. The supervisor refuses an

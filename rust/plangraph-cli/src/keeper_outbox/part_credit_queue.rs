@@ -1,5 +1,5 @@
 //! Maintain independent per-item deliveries and settled replies.
-use super::{Family, Queue, Request, VERB};
+use super::{Queue, Request, VERB};
 use crate::keeper_outbox::Entry;
 use serde_json::Value;
 use std::io;
@@ -82,24 +82,9 @@ impl Queue {
 
 /// The same findings and source runs keep the queued request and its receipt, also when a later
 /// coverage rule or another item's vote gave the publication other membership and roster digests.
-/// A queued block also stays when a spare that ended later only added blocking families or runs.
 fn same_content(queued: &Value, next: &Request) -> bool {
     serde_json::from_value::<Request>(queued.clone()).is_ok_and(|queued| {
-        let grown = |row: &Family| {
-            next.families.iter().any(|later| {
-                *later == *row
-                    || (later.family == row.family
-                        && later.source_run_ids.len() > row.source_run_ids.len()
-                        && row
-                            .source_run_ids
-                            .iter()
-                            .all(|run| later.source_run_ids.contains(run))
-                        && row.findings.iter().all(|f| later.findings.contains(f)))
-            })
-        };
-        queued.manifest_digest == next.manifest_digest
-            && (queued.families == next.families
-                || (queued.negative() && next.negative() && queued.families.iter().all(grown)))
+        queued.manifest_digest == next.manifest_digest && queued.families == next.families
     })
 }
 
@@ -146,7 +131,7 @@ mod tests {
     /// The same content keeps its receipt; other findings or source runs are a named conflict.
     #[test]
     fn part_credit_queue_refuses_other_evidence_under_a_settled_identity() {
-        use crate::keeper_outbox::part_credit::Verdict;
+        use crate::keeper_outbox::part_credit::{Family, Verdict};
         let family = |run: &str, digest: &str| Family {
             family: "muse".into(),
             verdict: Verdict::RequestChanges,
@@ -172,7 +157,7 @@ mod tests {
         let again = queue.deliver_part(&ids[0], |_| panic!("settled item redelivered"));
         assert_eq!(again.unwrap(), receipt);
 
-        // A spare that ends later adds a blocking family or a run. The queued block stays.
+        // A spare that ends later adds a blocking family or a run: that is other evidence.
         let mut grown = block.clone();
         let mut other_family = family("run-spare", "e");
         other_family.family = "subq".into();
@@ -180,7 +165,7 @@ mod tests {
             .source_run_ids
             .push("run-spare-hedge".into());
         grown.families.push(other_family);
-        assert_eq!(queue.enqueue_parts(vec![grown]).unwrap(), ids);
+        assert!(queue.enqueue_parts(vec![grown]).is_err());
 
         for other in [family("run-later", "e"), family("run-first", "9")] {
             let mut changed = block.clone();

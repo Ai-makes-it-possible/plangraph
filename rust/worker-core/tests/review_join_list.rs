@@ -126,3 +126,32 @@ fn the_integration_witness_is_a_valid_passing_vote() {
         evaluate_review_join(&manifest, &manifest.head, &[], &seats, &[], &Value::Null, 1).unwrap();
     assert_eq!(join.witness, Some(format!("run-{:032x}", 3)));
 }
+
+/// A later dispatch can cut the same head differently. Its pass counts only for the same scope,
+/// and its dissent always counts.
+#[test]
+fn a_seat_of_another_dispatch_of_the_same_head_counts() {
+    let other = |index, answer, patch: &str| {
+        let mut seat = seat(9, index, answer);
+        seat["review_group"]["manifest_digest"] = json!("other");
+        seat["review_group"]["patch_digest"] = json!(patch);
+        seat
+    };
+    for (answer, patch, expected) in [
+        ("VERDICT: PASS", "patch-0", SeatVerdict::Pass),
+        ("VERDICT: PASS", "patch-other", SeatVerdict::Pending),
+        (
+            "VERDICT: REQUEST_CHANGES",
+            "patch-0",
+            SeatVerdict::RequestChanges,
+        ),
+        (
+            "VERDICT: REQUEST_CHANGES",
+            "patch-other",
+            SeatVerdict::RequestChanges,
+        ),
+    ] {
+        let seats = vec![other(0, answer, patch), seat(2, 1, "VERDICT: PASS")];
+        assert_eq!(verdict(seats), expected, "{answer} {patch}");
+    }
+}

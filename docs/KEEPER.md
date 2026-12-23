@@ -1003,5 +1003,4 @@ still vote. A publication that differs from the final two-family rule records it
 as `coverage` in its membership, which gives it its own history and proof files.
 A block names only the blocking families and their dissenting runs. Under one
 queued identity the same findings and source runs keep the earlier request and
-receipt, and a queued block stays when a later spare only adds to it. Other
-findings or source runs are refused as a conflict.
+receipt. Other findings or source runs are refused as a conflict.

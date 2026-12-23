@@ -209,13 +209,11 @@ pub fn evaluate_review_join<'a>(
     prior: &Value,
     count: usize,
 ) -> Result<ReviewJoin, String> {
-    if !manifest
+    let anchor = manifest
         .parts
         .iter()
-        .any(|part| part.name.as_deref() == Some("integration"))
-    {
-        return Err("split review manifest has no integration scope".into());
-    }
+        .position(|part| part.name.as_deref() == Some("integration"))
+        .ok_or("split review manifest has no integration scope")?;
     let digest = manifest.digest();
     let shared_prior = prior_manifest(prior)?;
     let proofs: BTreeMap<_, _> = reused
@@ -239,7 +237,9 @@ pub fn evaluate_review_join<'a>(
         if decision == AnswerDecision::GuardFailure {
             let scope = PartVote::from_record(record, "", verdict)
                 .ok_or("split review scope binding missing")?;
-            if record["head_sha"] != head || !scope_matches(manifest, &digest, &scope) {
+            if record["head_sha"] != head
+                || (scope.manifest_digest == digest && !scope_matches(manifest, &digest, &scope))
+            {
                 return Err(
                     "split review guard rejection does not match its manifest scope".into(),
                 );
@@ -302,11 +302,30 @@ pub fn evaluate_review_join<'a>(
             return Err("split review scope and witness heads differ".into());
         }
         if seen != head || vote.manifest_digest != digest {
-            let proof = proofs
-                .get(vote.run)
-                .ok_or("split review is missing its prior witness provenance")?;
-            vote.index = receipt::reused_index(manifest, &vote, proof, shared_prior.as_ref())?;
-            vote.head = head;
+            match proofs.get(vote.run) {
+                // Another dispatch of this head counts too. Where it cut the scopes differently,
+                // its pass covers none of these and its dissent holds the integration scope.
+                None if seen == head => {
+                    let same = manifest
+                        .parts
+                        .get(vote.index)
+                        .is_some_and(|part| part.digest == vote.patch_digest);
+                    if !same {
+                        if verdict == SeatVerdict::Pass {
+                            continue;
+                        }
+                        vote.index = anchor;
+                        vote.patch_digest = &manifest.parts[anchor].digest;
+                    }
+                }
+                proof => {
+                    let proof =
+                        proof.ok_or("split review is missing its prior witness provenance")?;
+                    vote.index =
+                        receipt::reused_index(manifest, &vote, proof, shared_prior.as_ref())?;
+                    vote.head = head;
+                }
+            }
             vote.manifest_digest = &digest;
         }
         if verdict == SeatVerdict::Pass {
@@ -318,18 +337,14 @@ pub fn evaluate_review_join<'a>(
         .iter()
         .map(|vote| (vote.run.to_owned(), vote.index))
         .collect();
-    let anchor = manifest
-        .parts
-        .iter()
-        .position(|part| part.name.as_deref() == Some("integration"));
     let passes: Vec<_> = votes
         .iter()
-        .filter(|vote| vote.verdict == SeatVerdict::Pass && Some(vote.index) == anchor)
+        .filter(|vote| vote.verdict == SeatVerdict::Pass && vote.index == anchor)
         .map(|vote| (vote.family, vote.run.to_owned()))
         .collect();
     let joined = join_votes(manifest, head, count, votes, |_| true)?;
     let witness = passes.into_iter().find_map(|(family, run)| {
-        (joined.results.get(&(family, anchor?)) == Some(&SeatVerdict::Pass)).then_some(run)
+        (joined.results.get(&(family, anchor)) == Some(&SeatVerdict::Pass)).then_some(run)
     });
     let verdict = joined
         .block

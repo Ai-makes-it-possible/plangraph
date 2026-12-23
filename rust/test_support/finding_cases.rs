@@ -25,8 +25,13 @@ pub const CASES: &[(&str, bool)] = &[
     ("HIGH: none", false),
     ("MED: see client/server handling", false),
     ("HIGH and/or nothing here", false),
-    ("HIGH priority note: see src/lib.rs:8 here", false),
-    ("HIGH priority note: see src/lib.rs:8", false),
+    ("HIGH priority note: see src/lib.rs:8 here", true),
+    ("HIGH priority note: see src/lib.rs:8", true),
+    (
+        "HIGH Correctness issue: see src/lib.rs:8 - the retry can lose a write",
+        true,
+    ),
+    ("FINDING: — LOW src/lib.rs:8 - text", false),
     (
         "HIGH Correctness: reader notes/caller.rs:19 stale caller",
         true,

@@ -148,6 +148,10 @@ impl Review {
         self.root.path()
     }
 
+    pub(crate) fn head(&self) -> &str {
+        &self.head
+    }
+
     /// Let every seat of one family answer: `pass`, `finding` or `fail`.
     pub(crate) fn release(&self, leg: &str, answer: &str) {
         let family = family(leg);

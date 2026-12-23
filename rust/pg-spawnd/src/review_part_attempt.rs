@@ -8,23 +8,15 @@ use crate::{
 use pg_worker_core::{
     lockfile::{lock_private, LockError, LockGuard},
     review_finding::seat_decision,
-    review_split::{digest, required_review_leg, ReviewLimits, ReviewManifest, REQUIRED_LEGS},
+    review_split::{digest, required_review_leg, ReviewLimits, ReviewManifest},
     review_text::AnswerDecision,
-    run::record_io::atomic_write_private,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 
-/// Name a review by what it reads and how it is asked: the registered repository, the manifest
-/// (base, head, parts and criteria), the items, `review_of`, the items' review rounds and the
-/// instructions. No checkout path is part of it, so a repeat from a fresh checkout meets the same
-/// lock and the same saved attempts.
-pub(crate) fn review_identity(
-    args: &Args,
-    checkout: &Path,
-    manifest: &str,
-    rounds: &Value,
-) -> String {
+/// Name a review by what it reads: the registered repository, base, head, parts and items. No
+/// checkout path is part of it, so a repeat from a fresh checkout meets the same attempt slots.
+pub(super) fn review_identity(args: &Args, checkout: &Path, manifest: &ReviewManifest) -> String {
     let card = &args["card"];
     let items: BTreeSet<&str> = card["item_keys"]
         .as_array()
@@ -35,38 +27,15 @@ pub(crate) fn review_identity(
         .collect();
     digest(
         &serde_json::to_vec(&json!([
-            "review-v2",
+            "review",
             crate::checked_run_result::repository(card, checkout),
-            manifest,
-            items,
-            args.get("review_of"),
-            rounds,
-            args.get("prompt"),
-            card["review_criteria_digest"]
+            manifest.base,
+            manifest.head,
+            manifest.parts,
+            items
         ]))
         .expect("review identity serializes"),
     )
-}
-
-/// The item rounds a dispatch reviews. A blocked item gives no binding any more, so the rounds
-/// last bound for the same review are kept: its saved dissent stays in reach.
-pub(crate) fn review_rounds(
-    state: &Path,
-    unbound: &str,
-    bound: Option<Value>,
-) -> Result<Value, ToolError> {
-    let directory = state.join("review-parts");
-    let path = directory.join(format!("rounds-{unbound}.json"));
-    let Some(rounds) = bound else {
-        return Ok(std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or(Value::Null));
-    };
-    let unavailable = || parameter("review part state directory unavailable");
-    std::fs::create_dir_all(&directory).map_err(|_| unavailable())?;
-    atomic_write_private(&path, rounds.to_string().as_bytes()).map_err(|_| unavailable())?;
-    Ok(rounds)
 }
 
 /// The families this call excludes: the writers' and any the caller names.
@@ -147,25 +116,42 @@ pub(crate) fn lock_review(
     })
 }
 
-/// Complete the route's seats with every saved attempt of this review, in whichever family slot it
-/// sits. The review lock keeps other calls from admitting seats while the list is read.
+/// Complete the route's seats with every saved seat of this head, whichever dispatch made it:
+/// another checkout, instruction, items or family slot. The head lock keeps other calls from
+/// admitting seats while the list is read.
 pub(crate) fn list_saved(
     state: &Path,
-    review: &str,
-    manifest: &ReviewManifest,
+    head: &str,
     seats: &mut Vec<Value>,
     excluded: &[String],
 ) -> Result<(), ToolError> {
-    let directory = state.join("review-parts");
-    for leg in REQUIRED_LEGS {
-        let key = slot_key(review, &json!(leg.id), false);
-        let saved = Saved::load(&directory.join(format!("{key}.json")), manifest.parts.len())?;
-        for record in saved
-            .attempts
-            .iter()
-            .flatten()
-            .filter_map(|attempt| listed(state, &attempt.id))
-        {
+    let unavailable = || parameter("review part state is unavailable");
+    let mut slots = std::fs::read_dir(state.join("review-parts"))
+        .map_err(|_| unavailable())?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| unavailable())?;
+    slots.retain(|path| {
+        path.extension()
+            .is_some_and(|extension| extension == "json")
+            && path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|key| key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()))
+    });
+    slots.sort();
+    for path in slots {
+        let bytes = std::fs::read(path).map_err(|_| unavailable())?;
+        let saved: Saved = serde_json::from_slice(&bytes)
+            .map_err(|_| parameter("review part state is unreadable"))?;
+        for attempt in saved.attempts.iter().flatten() {
+            let of_this_head =
+                crate::records::read_local_record(state, &attempt.id).is_ok_and(|record| {
+                    record["review_group"]["head"] == head && record["dry_run"] != true
+                });
+            let Some(record) = of_this_head.then(|| listed(state, &attempt.id)).flatten() else {
+                continue;
+            };
             match seats
                 .iter_mut()
                 .find(|seat| seat["run_id"] == record["run_id"])

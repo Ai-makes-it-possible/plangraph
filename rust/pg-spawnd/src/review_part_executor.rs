@@ -25,9 +25,7 @@ const HEDGE_SECONDS: u64 = 25 * 60;
 const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
-pub(crate) use attempt::{
-    excluded_families, list_saved, lock_review, refresh_seats, review_identity, review_rounds,
-};
+pub(crate) use attempt::{excluded_families, list_saved, lock_review, refresh_seats};
 use attempt::{inspect, needs_attempt};
 #[path = "review_part_state.rs"]
 mod state_file;
@@ -80,7 +78,7 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
 ) -> Result<Value, ToolError> {
     let manifest = &scopes.plan.manifest;
     let manifest_digest = manifest.digest();
-    let review = review_identity(args, cwd, &manifest_digest, &scopes.rounds);
+    let review = attempt::review_identity(args, cwd, manifest);
     let excluded = excluded_families(args);
     let key = attempt::slot_key(&review, &leg["id"], dry);
     let group = format!("seats-{}", &key[..32]);
