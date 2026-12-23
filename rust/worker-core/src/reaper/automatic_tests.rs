@@ -3,6 +3,8 @@ use super::*;
 use crate::{git_test_support, shared_target::CACHEDIR_SIGNATURE, sweep_facts::Pull};
 #[path = "automatic_git_tests.rs"]
 mod git_cases;
+#[path = "hand_writer_idle_tests.rs"]
+mod idle_cases;
 
 struct Fixture {
     tmp: tempfile::TempDir,
@@ -93,6 +95,7 @@ impl Fixture {
             config: Some(&self.config),
             apply: true,
             allow_local_origins: true,
+            now: aged(),
         }
         .inspect(&self.roots, mode, report);
     }
@@ -126,6 +129,11 @@ impl Fixture {
         );
         report
     }
+}
+
+/// A time at which every fixture file is older than each age limit.
+fn aged() -> std::time::SystemTime {
+    std::time::SystemTime::now() + Duration::from_secs(72 * 3600)
 }
 
 /// Put Cargo's marker and a measurable artifact in an ignored target.
@@ -176,7 +184,11 @@ fn hand_writer_reaps_finished_clones_and_preserves_source_with_work() {
         !merged.exists() && !closed.exists() && !pull_only.exists(),
         "{report:?}"
     );
-    assert!(targets[1].exists() && targets[4].exists(), "{report:?}");
+    assert!(targets[4].exists(), "{report:?}");
+    assert!(
+        !targets[1].exists() && open.join("source").exists(),
+        "{report:?}"
+    );
     assert!(targets[2].exists() && targets[3].exists(), "{report:?}");
     assert!(
         dirty.exists() && unpushed.exists() && stale.exists(),
@@ -248,6 +260,7 @@ fn hand_writer_report_only_preserves_authorized_paths() {
         config: Some(&fixture.config),
         apply: false,
         allow_local_origins: true,
+        now: aged(),
     }
     .inspect(&fixture.roots, Mode::ClonesAndTargets, &mut report);
     assert_eq!(report.actions.len(), 2, "{report:?}");

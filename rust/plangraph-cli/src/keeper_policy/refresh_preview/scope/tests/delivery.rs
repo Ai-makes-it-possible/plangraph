@@ -1,7 +1,10 @@
 //! Exercise spec and code landings through Keeper's frozen automatic close pass.
 use super::{json, Object, Python};
 use serde_json::Value;
+mod harness;
+mod plain_until;
 mod trailers;
+use harness::Harness;
 use trailers::{batch_landings, landings, plain_landing, Incident};
 
 /// Refuse a spec PR on the initial pass and on a later pass after an item reopens.
@@ -15,7 +18,7 @@ pub(in crate::keeper_policy::refresh_preview) fn exercise_watched_landings(py: &
 }
 
 /// Evaluate fixture Git history from the authenticated handler in each close mode.
-fn exercise<'py>(py: &'py Python, incident: Option<(&str, Incident)>, watched: bool) {
+fn exercise(py: &Python, incident: Option<(&str, Incident)>, watched: bool) {
     let repo = tempfile::tempdir().unwrap();
     landings(repo.path());
     let (mut spec_keys, code_keys) = batch_landings(repo.path());
@@ -23,27 +26,22 @@ fn exercise<'py>(py: &'py Python, incident: Option<(&str, Incident)>, watched: b
     if let Some((key, incident)) = incident {
         trailers::land_incident(repo.path(), key, incident);
     }
-    let repos = json!({"demo": repo.path(), "peer": repo.path(), "plangraph": repo.path()});
-    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
-    let stub = |value: &Object<'py>| mock.call(&[], &[("return_value", value)]).unwrap();
-    let builtins = py.module("builtins").unwrap();
-    let none = builtins.attr("None").unwrap();
-    let no = builtins.attr("False").unwrap();
-    let git = py
-        .module("plangraph.keeper.evidence_git")
-        .unwrap()
-        .method("GitAdapter", &[&py.json(&repos).unwrap()])
-        .unwrap();
-    let ctx = py.dict().unwrap();
-    ctx.method("__setitem__", &[&py.text("git").unwrap(), &git])
-        .unwrap();
-    let store = py
-        .module("plangraph.keeper.store")
-        .unwrap()
-        .attr("Store")
-        .unwrap()
-        .call(&[&mock.call(&[], &[]).unwrap()], &[("ctx", &ctx)])
-        .unwrap();
+    let repos = json!({
+        "demo": {"path":repo.path(), "allow_plain_merge_landing":true},
+        "peer": {"path":repo.path()},
+        "plangraph": {"path":repo.path(), "allow_plain_merge_landing":true}
+    });
+    let harness = Harness::new(py, repo.path(), &repos, watched);
+    let pass = |items: &[Value], apply| harness.pass(items, apply);
+    let Harness {
+        store,
+        server,
+        handler,
+        fresh,
+        closed,
+        none,
+        ..
+    } = &harness;
     let item = |name: &str, state, epoch| {
         json!({
             "key":format!("demo:{name}"), "project":"demo", "state":state, "epoch":epoch,
@@ -57,154 +55,8 @@ fn exercise<'py>(py: &'py Python, incident: Option<(&str, Incident)>, watched: b
         item("REOPENED", "done", 1),
         spec,
     ];
-    let candidates = mock.call(&[], &[]).unwrap();
-    let fresh = mock.call(&[], &[]).unwrap();
-    store.set("_auto_merge_candidates", &candidates).unwrap();
-    store.set("_get_or_refuse", &fresh).unwrap();
-    let closed = stub(&py.json(&json!({"state":"done"})).unwrap());
-    for (name, value) in [
-        ("_check_principal", stub(&none)),
-        ("_assert_unlocked", stub(&none)),
-        ("_audit", stub(&none)),
-        ("_card_requires_non_anthropic_seats", stub(&no)),
-        ("_close_pending_reasons", builtins.attr("dict").unwrap()),
-        ("_warm_landings", stub(&none)),
-        ("_evidence", stub(&py.json(&json!([])).unwrap())),
-        ("_landing_floor", stub(&none)),
-        ("_deploy_pending_result", stub(&none)),
-        ("_deploy_pending", stub(&py.json(&json!([])).unwrap())),
-        (
-            "_landing_evidence",
-            stub(&py.json(&json!({"flags":{}})).unwrap()),
-        ),
-        ("_land_merged", closed.owned()),
-    ] {
-        store.set(name, &value).unwrap();
-    }
-    let server = py
-        .module("types")
-        .unwrap()
-        .attr("SimpleNamespace")
-        .unwrap()
-        .call(&[], &[("store", &store)])
-        .unwrap();
-    let config = py
-        .module("plangraph.keeper.config")
-        .unwrap()
-        .method(
-            "Config",
-            &[
-                &py.json(&json!({"repos":{
-                    "demo": {"path":repo.path(), "allow_plain_merge_landing":true},
-                    "peer": {"path":repo.path()},
-                    "plangraph": {"path":repo.path(), "allow_plain_merge_landing":true}
-                }}))
-                .unwrap(),
-                &py.text(repo.path().to_str().unwrap()).unwrap(),
-            ],
-        )
-        .unwrap();
-    server.set("config", &config).unwrap();
-    let refresh = py
-        .module("plangraph.keeper.api_routes")
-        .unwrap()
-        .method("MergeRefresh", &[&server])
-        .unwrap();
-    server.set("merge_refresh", &refresh).unwrap();
-    py.daemon_ready(&py.dict().unwrap())
-        .unwrap()
-        .call(&[&server], &[])
-        .unwrap();
-    let class = py
-        .module("plangraph.keeper.api")
-        .unwrap()
-        .attr("KeeperHandler")
-        .unwrap();
-    let handler = builtins
-        .attr("object")
-        .unwrap()
-        .method("__new__", &[&class])
-        .unwrap();
-    handler.set("server", &server).unwrap();
-    let principal = py
-        .module("plangraph.keeper.auth")
-        .unwrap()
-        .method(
-            "Principal",
-            &[
-                &py.text("system").unwrap(),
-                &py.text("system").unwrap(),
-                &py.json(&json!([])).unwrap(),
-                &none,
-            ],
-        )
-        .unwrap();
-    let pass = |items: &[Value], apply| -> Value {
-        let project = py.text(items[0]["project"].as_str().unwrap()).unwrap();
-        let live = items
-            .iter()
-            .filter(|item| item["state"] == "open")
-            .collect::<Vec<_>>();
-        candidates
-            .set("return_value", &py.json(&live).unwrap())
-            .unwrap();
-        let rows = items
-            .iter()
-            .map(|item| (item["key"].as_str().unwrap(), item))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        fresh
-            .set(
-                "side_effect",
-                &py.json(&rows).unwrap().attr("__getitem__").unwrap(),
-            )
-            .unwrap();
-        store
-            .set("_deploy_inputs", &py.json(&rows).unwrap())
-            .unwrap();
-        let active = live
-            .iter()
-            .map(|item| [&item["key"], &item["project"]])
-            .collect::<Vec<_>>();
-        let index = py
-            .module("plangraph.keeper.context_sources")
-            .unwrap()
-            .method("work_index", &[&git, &project])
-            .unwrap();
-        let warmed = py.dict().unwrap();
-        warmed.method("__setitem__", &[&project, &index]).unwrap();
-        store.set("_warmed", &warmed).unwrap();
-        for field in ["_deploy_warm", "_lanes"] {
-            store.set(field, &py.dict().unwrap()).unwrap();
-        }
-        super::super::super::observations::warm(
-            py,
-            &store,
-            &git,
-            &project,
-            &index,
-            &py.json(&active).unwrap(),
-            &py.dict().unwrap(),
-        )
-        .unwrap();
-        refresh.set("state", &py.text("ready").unwrap()).unwrap();
-        refresh
-            .set("expires_at", &py.int(i64::MAX).unwrap())
-            .unwrap();
-        handler
-            .method(
-                "_write",
-                &[
-                    &py.text("close_merged_auto").unwrap(),
-                    &py.json(&json!({"apply":apply,"watch":watched})).unwrap(),
-                    &principal,
-                ],
-            )
-            .unwrap()
-            .decode_json()
-            .unwrap()
-    };
     if watched {
-        configure_watch(py, &server, &store, &none);
+        configure_watch(py, server, store, none);
         let report = pass(&items, false);
         assert_eq!(
             report["would_close"].as_array().unwrap().len(),
@@ -315,7 +167,7 @@ fn exercise<'py>(py: &'py Python, incident: Option<(&str, Incident)>, watched: b
             );
         }
     }
-    trailers::exercise_manual(py, repo.path(), &store, &handler, &fresh, &closed, &preview);
+    trailers::exercise_manual(py, repo.path(), store, handler, fresh, closed, &preview);
 }
 
 /// Give the watcher a committed view while retaining real frozen close evaluation.

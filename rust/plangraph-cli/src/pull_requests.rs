@@ -19,6 +19,7 @@ use std::{
 
 #[path = "pull_requests_github.rs"]
 mod listing;
+pub(crate) use listing::merge_queue_commits;
 #[path = "pull_requests_reviews.rs"]
 mod reviews;
 use listing::Pull;
