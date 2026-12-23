@@ -215,6 +215,10 @@ fn the_hygiene_pass_stores_the_size_of_every_shared_cache() {
     }
     let pass = |room: &dyn Fn() -> bool| {
         let mut report = crate::disk_hygiene::HygieneReport::new(Duration::ZERO, false);
+        let id = std::os::unix::fs::MetadataExt::dev(&target.metadata().unwrap());
+        let limits = crate::disk_hygiene::Thresholds::default();
+        let device = crate::disk_hygiene::Device::new(id, target.clone(), Some(u64::MAX), limits);
+        report.devices.insert(id, device);
         crate::disk_watermark::record_configured(
             &state,
             [],
