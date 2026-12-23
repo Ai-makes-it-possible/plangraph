@@ -136,13 +136,18 @@ It prints `handoff`, `card`, `ready_marker_sha256` and, when there are notes, `l
 exits 1 when the pair does not hold. The watchdog's service sets `PLANGRAPH_READY_VERIFY_BIN` to
 the installed `pg-spawnd`; a watchdog appends the arguments above.
 
-The successor step of `ready` checks the handoff alone before it calls the launcher. The launcher's
-restart then applies the pair check above, to the marker of the session in the role's launch record.
+The successor step of `ready` applies the same check to the marker it was started with, again under
+the role lock, and starts nothing when the marker was replaced meanwhile. It calls the launcher with
+`--ready-marker <sha256 of the marker's bytes>`: the launcher then starts from the pair of that
+marker or not at all, whatever session the launch record names. A watchdog passes the
+`ready_marker_sha256` of `ready-verify` the same way. A restart without the flag takes the marker of
+the session in the role's launch record.
 
-When the session changed its handoff or card after `ready`, the restart and `ready-verify` write
-the changed lines to `<stem>.late-notes.md` next to the original handoff (`+` new, `-` gone,
-secret-shaped text withheld) and remove that file when nothing changed. A write that fails is a
-warning, not a refusal. The first line of the file is
+When the session changed its handoff or card after `ready`, the successor step, the restart and
+`ready-verify` write the changed lines to `<stem>.late-notes.md` next to the original handoff (`+`
+new, `-` gone, secret-shaped text withheld) and remove that file when nothing changed. When they
+cannot be written, the successor step starts nothing and the predecessor stays, and `ready-verify`
+exits 1; a restart only warns. The first line of the file is
 `ready_marker_sha256: <hash of the marker's bytes>`. `plangraph resume-digest --role <role>` shows
 it under `== Late notes after ready` (at most 40 lines) only while a marker with that hash exists
 and its pair still verifies, so notes of an earlier `ready` are not shown.
@@ -181,8 +186,10 @@ A restarted session gets one restart line, `Restart from handoff <path>. Run
 `plangraph resume-digest --role <role>` first.`, a blank line and the body of the source prompt.
 Every leading blank line, earlier restart line and generated `Model:`/`Effort:`/`Caps:` preamble
 behind such a line is removed; from the first other line on, the text is kept. The launcher and the
-successor, boot and stalled-session starts share this renderer. Those starts use an empty body when
-the source prompt cannot be read.
+successor, boot and stalled-session starts share this renderer. Those starts fail when the launch
+record names a source prompt that is missing, unreadable or not UTF-8, and keep the previous restart
+prompt; the role stays down, with an alert, until the file is readable. The new prompt replaces the
+old one in one step.
 
 ```
 pg-spawnd session-lifecycle restart-prompt --role ROLE --handoff PATH [--original PATH | --minimal] --output PATH

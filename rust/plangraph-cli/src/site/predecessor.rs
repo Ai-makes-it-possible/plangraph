@@ -20,7 +20,7 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 /// A card's header line: `# <role> card · <session-name> · <YYYY-MM-DDTHH:MMZ>`.
 static HEADER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^# [^<>·]+? card · [^<>·]+? · (?P<ts>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z)$",
+        r"^# [^<>·]*?[^<>·\s][^<>·]*? card · [^<>·]*?[^<>·\s][^<>·]*? · (?P<ts>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z)$",
     )
     .expect("static pattern")
 });

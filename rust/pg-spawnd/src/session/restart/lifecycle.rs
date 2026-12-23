@@ -3,11 +3,11 @@
 //! The successor step of `ready` and the boot resume both start a role through `start_role`.
 
 use crate::session::role_of;
+use pg_worker_core::run::record_io::atomic_write_private_in_existing_dir;
 pub use pg_worker_core::session_live::row_is_live;
 pub(super) use pg_worker_core::session_live::worker_is_live;
 use regex::Regex;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -138,16 +138,6 @@ pub fn row_role(row: &Value) -> &str {
     role_of(row["name"].as_str().unwrap_or_default())
 }
 
-pub fn sha256_of(path: &Path) -> Option<String> {
-    let bytes = fs::read(path).ok()?;
-    Some(
-        Sha256::digest(bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
-    )
-}
-
 pub fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
@@ -243,17 +233,6 @@ pub fn release_stamp(state: &Path, role: &str) {
     let _ = fs::remove_file(state.join("role-locks").join(format!("{role}.last.json")));
 }
 
-/// The prompt a restart starts from: the launch spec's prompt file without an earlier
-/// restart line, behind a fresh one naming `handoff`.
-fn restart_prompt(role: &str, spec: &Value, handoff: &Path, minimal: bool) -> String {
-    let original = spec["prompt_file"]
-        .as_str()
-        .filter(|_| !minimal)
-        .and_then(|p| fs::read_to_string(p).ok())
-        .unwrap_or_default();
-    super::prompt::render(role, handoff, &original)
-}
-
 /// Stops a session: `claude stop` takes the short job id, the first eight characters.
 pub fn stop(host: &dyn Host, session_id: &str) {
     let short: String = session_id.chars().take(8).collect();
@@ -318,8 +297,10 @@ pub fn launch(
     minimal: bool,
 ) -> Result<String, String> {
     let restart = ctx.state.join("launch").join(format!("{role}.restart.md"));
+    // A prompt that cannot be rendered or written leaves the previous one as it was.
+    let prompt = super::prompt::for_launch(role, spec, handoff, minimal)?;
     let write = fs::create_dir_all(restart.parent().unwrap())
-        .and_then(|()| fs::write(&restart, restart_prompt(role, spec, handoff, minimal)));
+        .and_then(|()| atomic_write_private_in_existing_dir(&restart, prompt.as_bytes()));
     write.map_err(|e| format!("restart record unwritable: {e}"))?;
     let cwd = spec["cwd"].as_str().unwrap_or("/");
     let mut argv = ctx.launcher.clone();
@@ -333,7 +314,11 @@ pub fn launch(
         "--handoff".to_owned(),
         handoff.display().to_string(),
     ]);
-    for (flag, key) in [("--host", "host"), ("--mcp", "mcp")] {
+    for (flag, key) in [
+        ("--host", "host"),
+        ("--mcp", "mcp"),
+        ("--ready-marker", "ready_marker"),
+    ] {
         if let Some(value) = spec[key].as_str().filter(|v| !v.is_empty()) {
             argv.extend([flag.to_owned(), value.to_owned()]);
         }

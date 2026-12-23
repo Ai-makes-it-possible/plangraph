@@ -1,5 +1,6 @@
 use super::handoff_paths;
 use crate::session::{
+    arguments::Arguments,
     paths::{read_text, resolve, Paths},
     role_of, Request,
 };
@@ -22,6 +23,16 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
     let args = &request.args;
     let cwd = Path::new(&args.cwd);
     let absolute = |s: &str| absolute(cwd, &paths.home, s);
+    // The successor step names the marker it checked: its pair alone, or nothing.
+    if let Some(sha) = args.option("ready-marker") {
+        let marker = Marker::find(&guard_dir(&paths.home), sha).ok_or_else(|| {
+            format!(
+                "ready pair of {} refused: no ready marker has the hash {sha}",
+                args.role
+            )
+        })?;
+        return pair_card(&marker, args).map(Some);
+    }
     let marker = ready_marker(&request.spec, paths);
     let ready = marker
         .as_ref()
@@ -100,17 +111,7 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
             .as_ref()
             .map(|(date, _, path, ..)| (*date, path.as_path()));
         if decides(&marker.doc, current) {
-            let pair = verify(&marker.doc)
-                .map_err(|why| format!("ready pair of {} refused: {why}", args.role))?;
-            if !args.dry {
-                if let Err(error) = write_late_notes(marker, &pair) {
-                    eprintln!("fleet-launch: warning: late notes not written: {error}");
-                }
-            }
-            return Ok(Some(Card {
-                path: resolve(pair.card.as_deref().unwrap_or(&pair.handoff)),
-                handoff: resolve(&pair.handoff),
-            }));
+            return pair_card(marker, args).map(Some);
         }
     }
     let Some((_, _, path, associated, text)) = selected else {
@@ -141,6 +142,21 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
         .filter(|p| p.is_file())
         .ok_or_else(|| format!("card {} has no readable handoff", path.display()))?;
     Ok(Some(Card { path, handoff }))
+}
+
+/// The restart from the verified pair of `marker`, with what changed since noted beside it.
+fn pair_card(marker: &Marker, args: &Arguments) -> Result<Card, String> {
+    let pair =
+        verify(&marker.doc).map_err(|why| format!("ready pair of {} refused: {why}", args.role))?;
+    if !args.dry {
+        if let Err(error) = write_late_notes(marker, &pair) {
+            eprintln!("fleet-launch: warning: late notes not written: {error}");
+        }
+    }
+    Ok(Card {
+        path: resolve(pair.card.as_deref().unwrap_or(&pair.handoff)),
+        handoff: resolve(&pair.handoff),
+    })
 }
 
 fn card_header(card: &str) -> Option<(&str, &str)> {

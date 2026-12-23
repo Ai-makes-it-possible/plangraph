@@ -3,11 +3,11 @@
 //! alerts once when it cannot. The watchdog stays the safety net behind it.
 
 use super::lifecycle::{
-    claim_stamp, launch_spec, lock_role, other_live, own_role, read_json, role_stopped, session_id,
-    sha256_of, start_role, stop_verified, Ctx, Host, LockError,
+    claim_stamp, launch_spec, lock_role, other_live, own_role, role_stopped, session_id,
+    start_role, stop_verified, Ctx, Host, LockError,
 };
-use serde_json::Value;
-use std::path::{Path, PathBuf};
+use pg_worker_core::ready_pair::{verify, write_late_notes, Marker};
+use std::path::Path;
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Outcome {
@@ -19,44 +19,11 @@ pub enum Outcome {
     Failed(String),
 }
 
-fn resolved(base: &Path, value: &Value) -> Option<PathBuf> {
-    let path = Path::new(value.as_str().filter(|s| !s.is_empty())?);
-    Some(if path.is_absolute() {
-        path.to_owned()
-    } else {
-        base.join(path)
-    })
-}
-
-/// The handoff to start from once its bytes match the hash the marker recorded at ready:
-/// the snapshot, else the original while it still has that hash. Err names why neither does.
-pub fn verified_handoff(marker: &Value) -> Result<PathBuf, String> {
-    let base = resolved(Path::new("/"), &marker["cwd"]).unwrap_or_else(|| PathBuf::from("/"));
-    let expected = marker["handoff_sha256"].as_str();
-    let mut problems = Vec::new();
-    for key in ["handoff_snapshot", "handoff"] {
-        let Some(path) = resolved(&base, &marker[key]) else {
-            continue;
-        };
-        match (sha256_of(&path), expected) {
-            (None, _) => problems.push(format!("{key} {} unreadable", path.display())),
-            (Some(_), None) if key == "handoff" => return Ok(path), // a marker with no hash: unverified original
-            (Some(_), None) => problems.push(format!("{key} has no handoff_sha256")),
-            (Some(found), Some(want)) if found == want => return Ok(path),
-            (Some(_), Some(_)) => problems.push(format!(
-                "{key} {} does not match handoff_sha256",
-                path.display()
-            )),
-        }
-    }
-    Err(problems.join("; "))
-}
-
 pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
-    let Some(marker) = read_json(marker_path) else {
+    let Ok(marker) = Marker::read(marker_path) else {
         return Outcome::Skipped("ready marker unreadable".to_owned());
     };
-    let Some(sid) = marker["session_id"].as_str() else {
+    let Some(sid) = marker.doc["session_id"].as_str() else {
         return Outcome::Skipped("ready marker names no session".to_owned());
     };
     let rows = match host.roster() {
@@ -71,8 +38,8 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     if let Some(other) = other_live(host, &rows, &ctx.state, &role, sid) {
         return Outcome::Skipped(format!("live session {} of {role}", session_id(other)));
     }
-    let handoff = match verified_handoff(&marker) {
-        Ok(path) => path,
+    let handoff = match verify(&marker.doc) {
+        Ok(pair) => pair.handoff,
         Err(why) => {
             return fail(
                 host,
@@ -81,7 +48,7 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
             )
         }
     };
-    let Some(spec) = launch_spec(&ctx.state, &role) else {
+    let Some(mut spec) = launch_spec(&ctx.state, &role) else {
         return fail(
             host,
             &role,
@@ -114,9 +81,35 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     if let Err(reason) = host.handoff_check() {
         return fail(host, &role, reason);
     }
+    // The pair is checked again under the lock, from the marker as it was first read.
+    if Marker::read(marker_path).map_or(true, |now| now.sha256 != marker.sha256) {
+        return Outcome::Skipped("ready marker changed; its own successor step acts".to_owned());
+    }
+    let pair = match verify(&marker.doc) {
+        Ok(pair) => pair,
+        Err(why) => {
+            return fail(
+                host,
+                &role,
+                format!("no verified handoff, no launch: {why}"),
+            )
+        }
+    };
+    // Without the late notes the successor would not see the edits, so the predecessor
+    // stays and the restart tries again.
+    if let Err(error) = write_late_notes(&marker, &pair) {
+        return fail(
+            host,
+            &role,
+            format!("late notes not written, no launch: {error}"),
+        );
+    }
+    let handoff = pair.handoff;
     if let Err(reason) = claim_stamp(&ctx.state, &role, &handoff, host.now()) {
         return Outcome::Skipped(reason);
     }
+    // The launcher starts from this marker's pair, whatever session the launch record names.
+    spec["ready_marker"] = marker.sha256.clone().into();
     match start_role(host, ctx, &role, &spec, &handoff) {
         Ok(id) => {
             // The ready session has handed the role over; the watchdog stops it too, but a
