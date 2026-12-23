@@ -178,15 +178,19 @@ pub(crate) fn record_sampled<'a>(
             measured.insert(path.clone(), (device, bytes));
         }
     }
-    // The cheap capacity probe is independent of the optional directory scan.
+    // A sample taken past the budget still reports a crossing, but nothing is stored after it.
+    let late = std::cell::Cell::new(false);
     let capacity = |path: &Path| {
         let within_budget = room();
         let measurement = sample(path)?;
-        if within_budget && !room() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "capacity sample exceeded the disk measurement budget",
-            ));
+        if !room() {
+            late.set(true);
+            if within_budget {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "capacity sample exceeded the disk measurement budget",
+                ));
+            }
         }
         Ok(measurement)
     };
@@ -197,10 +201,12 @@ pub(crate) fn record_sampled<'a>(
             None
         }
     });
+    let storable = || !late.get() && room();
     let updated = serde_json::to_vec(&active)?;
     if stored
         .as_deref()
         .map_or(!active.is_empty(), |old| old != updated)
+        && storable()
     {
         crate::run::record_io::atomic_write_private(&file, &updated)?;
     }
@@ -211,7 +217,7 @@ pub(crate) fn record_sampled<'a>(
             serde_json::to_string(&active[&device])?
         ));
     }
-    if complete && !measured.is_empty() && measured.len() == roots.len() {
+    if complete && !measured.is_empty() && measured.len() == roots.len() && storable() {
         match crate::disk_growth::record(&state.join("disk-growth.json"), now, measured) {
             Ok(mut growth) => events.append(&mut growth),
             Err(error) => events.push(format!("disk growth unavailable: {error}")),
@@ -257,6 +263,10 @@ pub fn record_configured(
             .summary
             .skipped
             .push(format!("disk watermark unavailable: {error}")),
+    }
+    if !room() {
+        let late = "disk samples past the measurement budget are not stored";
+        report.summary.skipped.push(late.into());
     }
     // Spawn admission reads these sizes instead of walking the shared caches itself. They come
     // last, so that a large cache does not spend the budget of the samples above.

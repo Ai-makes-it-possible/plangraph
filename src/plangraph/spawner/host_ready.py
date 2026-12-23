@@ -406,7 +406,7 @@ def _clean_single_cache(target, service, cap=None):
                     return True  # A competing cleanup already made room.
                 shutil.rmtree(target)
                 return True
-    except OSError:
+    except () if str(sys.exc_info()[1]).startswith('disk_low:') else OSError:
         return False
     return False
 

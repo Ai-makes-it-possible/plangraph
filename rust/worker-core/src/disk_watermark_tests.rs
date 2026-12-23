@@ -326,3 +326,50 @@ fn round_two_watermark_survives_optional_measurement_failures() {
             .any(|event| event.starts_with("disk watermark")));
     }
 }
+
+/// A pass over one hot root whose budget reads as `answer(None)` before the capacity probe and
+/// as `answer(Some(n))` for the n-th read after it: whether the watermark and the growth sample
+/// were stored, and the number of events.
+fn pass_around_probe(answer: impl Fn(Option<u32>) -> bool) -> (bool, bool, usize) {
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path().join("state");
+    let root = fixture.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    let reads = std::cell::Cell::new(None::<u32>);
+    let sample = |_: &Path| {
+        reads.set(Some(0));
+        Ok((10, 100))
+    };
+    let room = || {
+        let read = reads.get();
+        reads.set(read.map(|read| read + 1));
+        answer(read)
+    };
+    let events = record_sampled(&state, [root.as_path()], 1, sample, &room, &[]).unwrap();
+    (
+        state.join("disk-watermarks.json").exists(),
+        state.join("disk-growth.json").exists(),
+        events.len(),
+    )
+}
+
+#[test]
+fn a_capacity_probe_that_ends_past_the_budget_stores_nothing() {
+    // Only the read after the probe is late.
+    let late = pass_around_probe(|read| read != Some(0));
+    assert_eq!(late, (false, false, 0));
+    // Late before the probe already: the crossing is still reported.
+    assert_eq!(pass_around_probe(|_| false), (false, false, 1));
+}
+
+#[test]
+fn a_budget_that_ends_before_the_watermark_write_stores_nothing() {
+    let late = pass_around_probe(|read| matches!(read, None | Some(0)));
+    assert_eq!(late, (false, false, 1));
+}
+
+#[test]
+fn a_budget_that_ends_before_the_growth_write_stores_only_the_watermark() {
+    let late = pass_around_probe(|read| matches!(read, None | Some(0 | 1)));
+    assert_eq!(late, (true, false, 1));
+}

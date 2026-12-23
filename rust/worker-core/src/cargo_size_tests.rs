@@ -244,6 +244,10 @@ fn the_hygiene_pass_stores_the_size_of_every_shared_cache() {
         !state.join("disk-growth.json").exists()
     });
     assert!(skipped.contains("cargo sizes not stored"), "{skipped}");
+    assert!(
+        skipped.contains("measurement budget are not stored"),
+        "{skipped}"
+    );
     assert!(!state.join("cargo-size").exists());
 
     pass(&|| {

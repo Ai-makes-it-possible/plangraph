@@ -204,6 +204,7 @@ fn update(
     };
     let mut row = load(state, target).unwrap_or_default();
     change(&mut row);
+    // No write starts after the deadline; a sync that ends just past it publishes a right size.
     in_time(room)?;
     crate::run::record_io::atomic_write_private(&file, &serde_json::to_vec(&row)?)
 }

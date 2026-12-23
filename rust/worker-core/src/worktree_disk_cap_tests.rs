@@ -108,15 +108,41 @@ fn a_failed_reclaim_walk_refuses_disk_low_with_its_reason() {
     measured_cache(root.path(), "target");
     let closed = root.path().join("target/closed");
     fs::create_dir(&closed).unwrap();
+    let open = fs::metadata(&closed).unwrap().permissions();
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
 
     let result = admit_over_cap(root.path(), "timed_out");
 
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&closed, open).unwrap();
     let refusal = result["refusal"].as_str().unwrap();
     assert!(
         refusal.starts_with("disk_low: ") && refusal.contains("nothing is deleted"),
         "{refusal}"
     );
     assert!(root.path().join("target/artifact").exists());
+}
+
+/// An over-cap extra cache whose reset is refused does not let the admission pass.
+#[cfg(unix)]
+#[test]
+fn a_refused_reset_of_an_extra_cache_refuses_disk_low() {
+    let root = tempfile::tempdir().unwrap();
+    measured_cache(root.path(), "target-pool/slot-1");
+    let record = fs::read_dir(root.path().join("state/cargo-size"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|kind| kind == "json"))
+        .unwrap();
+    let _held = crate::cargo_cache::try_exclusive_lease(&record)
+        .unwrap()
+        .unwrap();
+
+    let result = admit_over_cap(root.path(), "timed_out");
+
+    let refusal = result["refusal"].as_str().unwrap_or_default();
+    assert!(
+        refusal.starts_with("disk_low: ") && refusal.contains("not reset"),
+        "{result}"
+    );
+    assert!(root.path().join("target-pool/slot-1/artifact").exists());
 }
