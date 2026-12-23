@@ -7,7 +7,7 @@
 
 - E1 the page Questions has the parts "Open" and "History" (`#/questions/history`).
 - E2 History lists, newest first: every item with the mark `operator` or of kind `question` or `operator_task` that is done or cancelled, rules excluded; every item with an `answer` that no longer waits for the owner; and every answer saved on the page, also of a key that the plan does not hold.
-- E3 a row has the title, the project in its colour, whether it is a task or a question, the options as the plan has them, what was answered, when, and the state of the item.
+- E3 a row has the title, the project in its colour, whether it is a task or a question, the options as the plan has them, what was answered, when, and the state of the item; "Done" and its day are said once.
 - E4 what was answered is, in this order: the words of the answer saved on the page; else `answer.text` of the item with its decision number; and the `note` of the item, named as a note. With none of them the row says "The plan does not hold what was answered."
 - E5 when is the time of the saved answer, else `done_at`, named "Done", else `updated_at`, named "Last changed".
 - E6 filters by project and by time (all, 7, 30 and 90 days) and a search over title, key, answer and note. Rows are shown 50 at a time with "Show more".

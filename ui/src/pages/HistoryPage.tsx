@@ -96,6 +96,10 @@ export function HistoryPage({ items, groups, owner, now, view: [view, setView], 
 
 function Row({ past, name }: { past: Past; name: string }) {
   const options = past.item?.choices?.options ?? []
+  const state = past.state ? STATE[past.state].label : "Not in the plan"
+  const when = past.when && (day(past.when.at) ?? past.when.at)
+  // "Done" and the day it was done are one statement.
+  const once = past.when?.label === state
   return (
     <li data-testid="past" data-key={past.key}>
       <a
@@ -112,11 +116,12 @@ function Row({ past, name }: { past: Past; name: string }) {
           {past.item && <span>{past.task ? "Task" : "Question"}</span>}
           <span className="flex items-center gap-1.5">
             {past.state && <span aria-hidden className={`size-2 rounded-full ${STATE[past.state].dot}`} />}
-            {past.state ? STATE[past.state].label : "Not in the plan"}
+            {state}
+            {once && ` ${when}`}
           </span>
-          {past.when && (
+          {past.when && !once && (
             <span>
-              {past.when.label} {day(past.when.at) ?? past.when.at}
+              {past.when.label} {when}
             </span>
           )}
         </span>
