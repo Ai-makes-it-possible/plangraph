@@ -148,6 +148,7 @@ pub mod sandbox_env;
 mod sandbox_push;
 pub mod scope;
 pub mod seat_pool;
+pub mod session_live;
 pub mod shadow_follow;
 pub mod shadow_seed;
 pub mod slots;
