@@ -244,9 +244,15 @@ pub(super) fn holds(expression: &str, values: &BTreeMap<String, String>) -> bool
             u8::from((value == &found[4]) == (&found[3] == "==")).to_string()
         })
         .replace(' ', "");
+    // Every operand is read, so an empty one is refused also where the others decide.
+    let operand = |value: &str| match value {
+        "0" | "1" => value == "1",
+        _ => panic!("unread operand {value:?}: {expression}"),
+    };
     let flat = |text: &str| {
-        text.split("||")
-            .any(|all| all.split("&&").all(|value| value == "1"))
+        text.split("||").fold(false, |any, all| {
+            any | all.split("&&").fold(true, |every, v| every & operand(v))
+        })
     };
     let group = Regex::new(r"\(([01&|]+)\)").unwrap();
     while group.is_match(&text) {
@@ -309,6 +315,14 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
 fn a_condition_over_a_job_that_does_not_exist_is_refused() {
     let condition = "${{ !cancelled() && needs.helpers.result == 'success' }}";
     holds(condition, &BTreeMap::new());
+}
+
+#[test]
+#[should_panic(expected = "unread operand")]
+fn a_condition_with_a_dangling_operator_is_refused() {
+    let succeeded = ("helper.result".to_owned(), "success".to_owned());
+    let condition = "${{ !cancelled() && (needs.helper.result == 'success' ||) }}";
+    holds(condition, &BTreeMap::from([succeeded]));
 }
 
 #[test]
