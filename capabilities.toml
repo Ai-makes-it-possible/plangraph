@@ -10,9 +10,6 @@ documentation = "docs/ci-gate.md#docs-only-workflow-selection"
 ["plangraph ci repository-guards"]
 documentation = "docs/ci-gate.md#pr-repository-guards"
 
-["plangraph ci writer-gates"]
-documentation = "docs/ci-gate.md#writer-gates"
-
 ["CI spec skill links"]
 documentation = "docs/ci-gate.md#pr-repository-guards"
 
