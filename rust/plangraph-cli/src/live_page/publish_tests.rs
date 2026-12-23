@@ -187,36 +187,179 @@ fn publish_refuses_symlinked_library_directory_asset_and_page() {
     }
 }
 
-/// The nginx example asks for the login in every location that is not a bare redirect.
-#[test]
-fn every_served_plan_location_requires_a_login() {
-    let config: String = include_str!("../../../../deploy/nginx/plan-page.conf.example")
+/// Ask a real nginx for every location of the example.
+#[cfg(unix)]
+#[path = "deploy_nginx_tests.rs"]
+mod deploy_nginx;
+
+/// Check the shipped render units, their examples and the deploy guide.
+#[path = "deploy_units_tests.rs"]
+mod deploy_units;
+
+const PLAN_NGINX: &str = include_str!("../../../../deploy/nginx/plan-page.conf.example");
+const LOGIN: &str = r#"auth_basic "plangraph";"#;
+const QUOTES: [char; 2] = ['"', '\''];
+
+/// One `location`: its header, its own directives and whether it opens a block inside.
+#[derive(Default)]
+struct Location {
+    header: String,
+    own: Vec<String>,
+    nested: bool,
+}
+
+impl Location {
+    /// Whether the location does nothing but send the visitor elsewhere.
+    fn only_redirects(&self) -> bool {
+        let redirect = |directive: &String| directive.starts_with("return 301 ");
+        !self.nested
+            && self.own.iter().any(redirect)
+            && (self.own.iter()).all(|d| redirect(d) || d == "absolute_redirect off")
+    }
+}
+
+/// The configuration without its comment lines.
+fn nginx_code(config: &str) -> String {
+    config
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
         .map(|line| format!("{line}\n"))
-        .collect();
-    let blocks = config
-        .split("location ")
-        .skip(1)
-        .map(|block| block.split('}').next().unwrap());
-    let mut protected = 0;
-    for block in blocks {
-        if block
-            .lines()
-            .any(|line| line.trim_start().starts_with("return 301 "))
-        {
-            continue;
+        .collect()
+}
+
+/// Cut the code at `;`, `{` and `}`: each statement with the character that ends it.
+fn statements(code: &str) -> impl Iterator<Item = (&str, char)> {
+    code.split_inclusive([';', '{', '}']).filter_map(|piece| {
+        let end = piece.chars().last().filter(|c| ";{}".contains(*c))?;
+        Some((piece[..piece.len() - 1].trim(), end))
+    })
+}
+
+/// Every `location` of the configuration, in file order.
+fn plan_locations(config: &str) -> Vec<Location> {
+    let code = nginx_code(config);
+    let mut found: Vec<Location> = Vec::new();
+    let mut open: Vec<Option<usize>> = Vec::new();
+    for (text, end) in statements(&code) {
+        match end {
+            '{' => {
+                if let Some(outer) = open.iter().rev().find_map(|block| *block) {
+                    found[outer].nested = true;
+                }
+                let header = text.split_once(char::is_whitespace);
+                open.push(
+                    header
+                        .filter(|(name, _)| *name == "location")
+                        .map(|(_, rest)| {
+                            found.push(Location {
+                                header: rest.trim().into(),
+                                ..Location::default()
+                            });
+                            found.len() - 1
+                        }),
+                );
+            }
+            ';' => {
+                if let Some(Some(index)) = open.last() {
+                    found[*index].own.push(text.into());
+                }
+            }
+            _ => {
+                open.pop();
+            }
         }
-        assert!(block
-            .lines()
-            .any(|line| line.trim_start().starts_with("auth_basic \"")));
-        assert!(block
-            .lines()
-            .any(|line| line.trim_start().starts_with("auth_basic_user_file /")));
-        for open in ["satisfy any", "auth_basic off", "allow all"] {
-            assert!(!block.contains(open), "{open}: {block}");
-        }
-        protected += 1;
     }
-    assert_eq!(protected, 4);
+    found
+}
+
+/// Everything in `config` that could serve a file without the login.
+fn login_faults(config: &str) -> Vec<String> {
+    let code = nginx_code(config);
+    let mut faults = Vec::new();
+    for line in code.lines() {
+        let names_it = line
+            .split([' ', '\t', ';', '{', '}'])
+            .any(|word| word.trim_matches(QUOTES) == "auth_basic");
+        if names_it && line.trim() != LOGIN {
+            faults.push(format!("not `{LOGIN}`: {}", line.trim()));
+        }
+    }
+    for (text, _) in statements(&code) {
+        let words: Vec<_> = text
+            .split_whitespace()
+            .map(|word| word.trim_matches(QUOTES))
+            .collect();
+        match words.as_slice() {
+            ["satisfy", "all"] => {}
+            ["satisfy" | "allow" | "include", ..] | ["auth_request", "off"] => {
+                faults.push(format!("opens the login: {text}"));
+            }
+            _ => {}
+        }
+    }
+    for location in plan_locations(config) {
+        let own = |want: &str| {
+            location
+                .own
+                .iter()
+                .any(|d| format!("{d};").starts_with(want))
+        };
+        if !location.only_redirects() && !(own(LOGIN) && own("auth_basic_user_file /")) {
+            faults.push(format!("no login in `location {}`", location.header));
+        }
+    }
+    faults
+}
+
+/// The nginx example asks for the login in every location that is not a bare redirect.
+#[test]
+fn every_served_plan_location_requires_a_login() {
+    assert_eq!(login_faults(PLAN_NGINX), Vec::<String>::new());
+    let served = plan_locations(PLAN_NGINX)
+        .iter()
+        .filter(|location| !location.only_redirects())
+        .count();
+    assert_eq!(served, 4);
+}
+
+/// Each edit that switches, widens or drops the login is refused.
+#[test]
+fn the_login_check_refuses_every_way_round_the_login() {
+    let added = |line: &str| {
+        assert!(PLAN_NGINX.contains("location / {"));
+        PLAN_NGINX.replacen("location / {", &format!("location / {{\n    {line}"), 1)
+    };
+    let mut edits: Vec<String> = [
+        "auth_basic off;",
+        r#"auth_basic "off";"#,
+        "auth_basic 'off';",
+        r#"auth_basic "other";"#,
+        "auth_basic $realm;",
+        "auth_basic\n    off;",
+        "limit_except GET { auth_basic off; }",
+        "auth_request off;",
+        "satisfy any;",
+        "satisfy\n    any;",
+        "allow all;",
+        "allow 127.0.0.1;",
+        "include open.conf;",
+    ]
+    .map(added)
+    .into();
+    let logins: Vec<_> = PLAN_NGINX.match_indices(LOGIN).map(|(at, _)| at).collect();
+    assert_eq!(logins.len(), 4);
+    for at in logins {
+        let mut without = PLAN_NGINX.to_string();
+        without.replace_range(at..at + LOGIN.len(), "");
+        edits.push(without);
+    }
+    for location in [
+        "location /open/ { alias /srv/plan/; }",
+        "location /open/ { return 301 /; if ($arg_x) { root /srv; } }",
+    ] {
+        edits.push(format!("{PLAN_NGINX}\n{location}\n"));
+    }
+    for edit in edits {
+        assert!(!login_faults(&edit).is_empty(), "accepted:\n{edit}");
+    }
 }
