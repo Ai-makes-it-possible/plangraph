@@ -6,6 +6,8 @@ mod binary;
 mod common;
 #[path = "common/part_credit.rs"]
 mod fixture;
+#[path = "common/part_credit_retries.rs"]
+mod retries;
 #[path = "../../test_support/review_gateway.rs"]
 mod review_gateway;
 #[path = "../../test_support/review_registry.rs"]

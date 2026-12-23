@@ -25,12 +25,17 @@ struct Head {
 }
 
 pub(crate) fn findings(record: &Value) -> Vec<(String, String)> {
+    use pg_worker_core::review_finding::{read_line, Reported};
     let text = pg_worker_core::review_text::record_answer(record).unwrap_or_default();
     pg_worker_core::review_split::unquoted_lines(&text)
         .filter_map(|line| {
-            let (level, tail) = pg_worker_core::review_text::finding_head(line)?;
-            matches!(level, "HIGH" | "MED" | "LOW")
-                .then(|| (level.into(), format!("{level}{}", tail.trim_end())))
+            let report = read_line(line)?;
+            let level = report.severity().to_owned();
+            let text = match report {
+                Reported::Cited(f) => format!("{level} {}:{} {}", f.path, f.line, f.description),
+                Reported::Uncited(_) => line.trim().to_owned(),
+            };
+            Some((level, text))
         })
         .collect()
 }

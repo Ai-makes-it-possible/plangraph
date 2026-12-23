@@ -26,7 +26,7 @@ const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
 use attempt::{inspect, needs_attempt};
-pub(crate) use attempt::{list_saved, lock_review, refresh_seats};
+pub(crate) use attempt::{list_saved, lock_review, refresh_seats, review_identity};
 #[path = "review_part_state.rs"]
 mod state_file;
 use state_file::Saved;
@@ -78,7 +78,8 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
 ) -> Result<Value, ToolError> {
     let manifest = &scopes.plan.manifest;
     let manifest_digest = manifest.digest();
-    let key = attempt::slot_key(&manifest_digest, &leg["id"], args, dry);
+    let review = review_identity(args, cwd, &manifest_digest);
+    let key = attempt::slot_key(&review, &leg["id"], dry);
     let group = format!("seats-{}", &key[..32]);
     let directory = state.join("review-parts");
     let path = directory.join(format!("{key}.json"));

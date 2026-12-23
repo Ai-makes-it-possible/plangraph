@@ -7,7 +7,7 @@ use super::{
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
-use crate::keeper_outbox::part_credit::{Request, VERB};
+use crate::keeper_outbox::part_credit::{receipt_id, Request, VERB};
 use serde_json::Value;
 use std::{
     fs,
@@ -203,11 +203,22 @@ unsafe extern "C" fn context(config: Raw, args: Raw) -> Raw {
             return refused(py, "conflict", "part review context has no verified head");
         };
         if item["state"] != "in_review" {
-            return refused(
-                py,
-                "conflict",
-                "part review context is outside a review round",
-            );
+            // A block ends the round for the item, not for the seats still reviewing it.
+            let (Some(epoch), Some(round)) = (item["epoch"].as_u64(), item["round"].as_u64())
+            else {
+                return refused(py, "conflict", "part review context has no round");
+            };
+            let id = receipt_id(key, epoch, round, head);
+            let Some(blocked) = store::blocked(py, &store, &id)? else {
+                return Ok(None);
+            };
+            if !blocked {
+                return refused(
+                    py,
+                    "conflict",
+                    "part review context is outside a review round",
+                );
+            }
         }
         py.json(
             &serde_json::json!({"key":key,"head":head,"epoch":item["epoch"],"round":item["round"]}),

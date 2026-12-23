@@ -10,21 +10,37 @@ use pg_worker_core::{
     review_split::{digest, ReviewLimits, ReviewManifest, REQUIRED_LEGS},
 };
 use serde_json::{json, Value};
-use std::{path::Path, time::Duration};
+use std::{collections::BTreeSet, path::Path, time::Duration};
 
-/// Name the attempt state one family slot keeps for a manifest and request.
-pub(super) fn slot_key(manifest: &str, leg: &Value, args: &Args, dry: bool) -> String {
+/// Name a review by what it reads: the registered repository, the manifest (base, head, parts and
+/// criteria), the items and `review_of`. No checkout path is part of it, so a repeat from a fresh
+/// checkout meets the same lock and the same saved attempts.
+pub(crate) fn review_identity(args: &Args, checkout: &Path, manifest: &str) -> String {
+    let card = &args["card"];
+    let items: BTreeSet<&str> = card["item_keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain([&card["item_key"], &card["item"]])
+        .filter_map(Value::as_str)
+        .collect();
     digest(
         &serde_json::to_vec(&json!([
-            "pinned-part-v2",
+            "review-v1",
+            crate::checked_run_result::repository(card, checkout),
             manifest,
-            leg,
-            args["card"],
-            args["prompt"],
-            args.get("review_of"),
-            dry
+            items,
+            args.get("review_of")
         ]))
-        .expect("review dispatch identity serializes"),
+        .expect("review identity serializes"),
+    )
+}
+
+/// Name the attempt state one family slot keeps for a review.
+pub(super) fn slot_key(review: &str, leg: &Value, dry: bool) -> String {
+    digest(
+        &serde_json::to_vec(&json!(["pinned-part-v3", review, leg, dry]))
+            .expect("review slot identity serializes"),
     )
 }
 
@@ -47,22 +63,15 @@ fn listed(state: &Path, id: &str) -> Option<Value> {
 /// The kernel lock ends with the process that holds it.
 pub(crate) fn lock_review(
     state: &Path,
-    args: &Args,
+    review: &str,
+    dry: bool,
     budget: Duration,
 ) -> Result<LockGuard, ToolError> {
-    let review = digest(
-        &serde_json::to_vec(&json!([
-            args.get("card"),
-            args.get("prompt"),
-            args.get("review_of"),
-            args.get("dry_run")
-        ]))
-        .expect("review identity serializes"),
-    );
+    let kind = if dry { "review-dry" } else { "review" };
     let directory = state.join("review-parts");
     std::fs::create_dir_all(&directory)
         .map_err(|_| parameter("review part state directory unavailable"))?;
-    lock_private(&directory.join(format!("review-{review}.lock")), budget).map_err(|error| {
+    lock_private(&directory.join(format!("{kind}-{review}.lock")), budget).map_err(|error| {
         parameter(match error {
             LockError::Timeout => "another dispatch of this review is running",
             LockError::Io(_) => "review lock is unavailable",
@@ -74,13 +83,13 @@ pub(crate) fn lock_review(
 /// sits. The review lock keeps other calls from admitting seats while the list is read.
 pub(crate) fn list_saved(
     state: &Path,
-    args: &Args,
+    review: &str,
     manifest: &ReviewManifest,
     seats: &mut Vec<Value>,
 ) -> Result<(), ToolError> {
     let directory = state.join("review-parts");
     for leg in REQUIRED_LEGS {
-        let key = slot_key(&manifest.digest(), &json!(leg.id), args, false);
+        let key = slot_key(review, &json!(leg.id), false);
         let saved = Saved::load(&directory.join(format!("{key}.json")), manifest.parts.len())?;
         for record in saved
             .attempts
@@ -237,13 +246,7 @@ mod tests {
     #[test]
     fn a_held_review_refuses_a_second_dispatch_and_frees_on_drop() {
         let state = tempfile::tempdir().unwrap();
-        let args = |prompt: &str| {
-            json!({"card":{},"prompt":prompt})
-                .as_object()
-                .unwrap()
-                .clone()
-        };
-        let lock = |prompt| lock_review(state.path(), &args(prompt), Duration::from_millis(50));
+        let lock = |review| lock_review(state.path(), review, false, Duration::from_millis(50));
         let held = lock("one").unwrap_or_else(|_| panic!("free review"));
         let Err(refused) = lock("one") else {
             panic!("a held review was locked twice");

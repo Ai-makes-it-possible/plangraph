@@ -1,11 +1,11 @@
 use super::*;
 use pg_worker_core::review_finding::read_line;
 
-/// Read one line as the reader does, with no path known beyond the given one.
-fn cited(line: &str, known: &str) -> Option<pg_worker_core::review_finding::Finding> {
-    match read_line(line, &|path: &str| path == known)? {
+/// Read the citation of one line as the reader does.
+fn cited(line: &str) -> Option<pg_worker_core::review_finding::Finding> {
+    match read_line(line)? {
         Reported::Cited(finding) => Some(finding),
-        Reported::Uncited => None,
+        Reported::Uncited(_) => None,
     }
 }
 
@@ -17,7 +17,7 @@ fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
         "  - __HIGH:__ `src/lib.rs:8` caller still uses the old contract",
         "2. HIGH src/lib.rs:8 caller still uses the old contract",
     ] {
-        let parsed = cited(line, "").unwrap_or_else(|| panic!("{line}"));
+        let parsed = cited(line).unwrap_or_else(|| panic!("{line}"));
         assert_eq!(parsed.path, "src/lib.rs");
         assert_eq!(parsed.line, 8);
         assert_eq!(parsed.description, "caller still uses the old contract");
@@ -31,15 +31,15 @@ fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
         "HIGH priority note: see line:8 here",
         "HIGH priority note: see src/lib.rs:8 here",
     ] {
-        assert!(read_line(line, &|_: &str| false).is_none(), "{line}");
+        assert!(read_line(line).is_none(), "{line}");
     }
     for path in ["_build/x.rs", "a dir/lib.rs", "*literal.rs"] {
         let line = format!("FINDING: **HIGH:** {path}:8 - retains the literal path");
-        assert_eq!(cited(&line, "").unwrap().path, path);
+        assert_eq!(cited(&line).unwrap().path, path);
         let line = format!("FINDING: HIGH:{path}:8 description");
-        assert_eq!(cited(&line, "").unwrap().path, path);
+        assert_eq!(cited(&line).unwrap().path, path);
     }
-    let spaced = cited("HIGH a dir/lib.rs:8 description", "a dir/lib.rs");
+    let spaced = cited("HIGH a dir/lib.rs:8 description");
     assert_eq!(spaced.unwrap().path, "a dir/lib.rs");
 }
 
@@ -134,14 +134,16 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
             "{answer}"
         );
     }
-    let (findings, holds, _) = attribution(
+    // A finding outside its part is never dropped: it holds the item of the part that reported it.
+    let (findings, holds, passed) = attribution(
         &admission,
         1,
         &manifest,
         "HIGH reader notes/caller.rs:19 - reader from another part",
         &json!("PASS"),
     );
-    assert!(findings.is_empty() && holds.is_empty());
+    assert!(findings.is_empty() && !passed);
+    assert_eq!(holds, ["demo:B".to_owned()].into());
     let (findings, holds, _) = attribution(
         &admission,
         2,

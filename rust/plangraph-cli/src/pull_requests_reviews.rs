@@ -141,7 +141,7 @@ impl Store<'_> {
                 continue;
             }
             let answer = review_text::record_answer(&record).unwrap_or_default();
-            let verdict = seat_decision(&record, &answer, &|_: &str| true).map(|d| d.verdict());
+            let verdict = seat_decision(&record, &answer).map(|d| d.verdict());
             if verdict != Some(SeatVerdict::RequestChanges) {
                 continue;
             }

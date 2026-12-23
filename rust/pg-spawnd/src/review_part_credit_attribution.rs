@@ -1,7 +1,7 @@
 //! Attribute witnessed findings to measured item scopes.
 use super::*;
 use pg_worker_core::{
-    review_finding::{listed_path, reported, Reported},
+    review_finding::{reported, Reported},
     review_split::ReviewPart,
 };
 
@@ -100,15 +100,10 @@ pub(super) fn attribution(
     verdict: &Value,
 ) -> (Dissent, BTreeSet<String>, bool) {
     let part = &manifest.parts[index];
-    let scoped = |path: &str| {
-        listed_path(manifest, path)
-            || admission.membership.contains_key(path)
-            || reader_edges(admission, index, path).next().is_some()
-    };
     let mut findings = Vec::new();
     let mut holds = BTreeSet::new();
     let mut blocking = false;
-    for report in reported(answer, &scoped) {
+    for report in reported(answer) {
         blocking |= report.blocks();
         let Reported::Cited(finding) = report else {
             holds.extend(

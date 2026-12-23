@@ -121,7 +121,10 @@ fn window_rows(py: &Python, store: &Object<'_>, window: &Window) -> Result<Optio
         };
         if request.validate().is_err()
             || request.check_receipt(&saved["receipt"]).is_err()
-            || record["entry_id"] != request.receipt_id()
+            || (record["entry_id"] != request.receipt_id()
+                && !request
+                    .addition_id()
+                    .is_ok_and(|id| record["entry_id"] == id.as_str()))
         {
             complete = false;
             continue;

@@ -203,14 +203,19 @@ HIGH or MED finding of any ended seat blocks; otherwise the join is `PENDING` wh
 seat can still vote, `PASS` when every scope is covered, and `NOREVIEW` if not.
 While a seat can vote no item gets positive credit; run the review again to
 collect it. A block is published at once, also from one family of a pair, and
-names only the blocking families.
+names only the blocking families. A later dissent with a further run is stored by
+Keeper as an addition beside that block, which stays unchanged.
 
-One reader takes findings from an answer for the join, the stored receipt and
-the Keeper credit: a finding names a file and line, or is a `FINDING:` line of
-HIGH or MED severity. A HIGH or MED finding makes the verdict
-`REQUEST_CHANGES` whatever the last line says. `HIGH: none`, `MED: N/A` and
-prose with a slash are no finding. A family that dissented on a scope carries
-no pass for it into a later round.
+The lock and the saved attempts belong to the review, not to a checkout: its
+registered repository, base, head, items, parts and criteria, and `review_of`.
+
+One reader takes findings from an answer for the join, the stored receipt, the
+Keeper credit and the pull request page: a line that starts with `FINDING`, or a
+severity followed by a line number. A path counts as written, also when it has
+blanks or the manifest does not list it. A HIGH or MED finding makes the verdict
+`REQUEST_CHANGES` whatever the last line says. `HIGH: none`, `MED: N/A` and a
+sentence such as `HIGH priority note: see a.rs:8 here` are no finding. A family
+that dissented on a scope carries no pass for it into a later round.
 
 The request and the answer carry `join_protocol` 2. The supervisor refuses an
 older client before any seat starts (`update plangraph on this computer`), and

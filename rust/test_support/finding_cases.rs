@@ -1,0 +1,30 @@
+/// Answer lines and whether they request changes. Every caller of the finding parser reads these.
+pub const CASES: &[(&str, bool)] = &[
+    ("HIGH a dir/lib.rs:8 description", true),
+    ("HIGH reader notes/caller.rs:19 - incompatible reader", true),
+    (
+        "HIGH src/reader notes/caller.rs:19 - incompatible caller",
+        true,
+    ),
+    ("MED src/lib.rs:8-12 - a line range", true),
+    ("MED src/lib.rs:8", true),
+    ("HIGH - src/lib.rs:8 - a dash after the severity", true),
+    ("HIGH Correctness: src/lib.rs:8 stale caller", true),
+    ("MED the caller at line 8 is stale", true),
+    ("FINDING: HIGH src/lib.rs:8 - stale caller", true),
+    ("FINDING: MED src/lib.rs - no line given", true),
+    (
+        "**FINDING**: HIGH src/lib.rs:8 - an emphasised marker",
+        true,
+    ),
+    ("FINDING - HIGH the caller is stale", true),
+    ("FINDING: src/lib.rs:8 - no severity", true),
+    ("FINDING: NEW-REQ src/lib.rs:8 - a later item", false),
+    ("FINDING: HIGH none", false),
+    ("MED: N/A", false),
+    ("HIGH: none", false),
+    ("MED: see client/server handling", false),
+    ("HIGH and/or nothing here", false),
+    ("HIGH priority note: see src/lib.rs:8 here", false),
+    ("LOW src/lib.rs:8 - wording", false),
+];

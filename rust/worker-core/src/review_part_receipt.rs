@@ -1,7 +1,7 @@
 use super::matrix::family_parts;
 use super::required_review_leg;
 use super::{validate_review_join, PartVote, ReviewManifest, SeatVerdict};
-use crate::review_finding::{answer_decision, listed_path, seat_decision};
+use crate::review_finding::{answer_decision, seat_decision};
 use crate::review_split::{self, ReviewPart, CODEX_REVIEW_MODEL};
 use crate::review_text::{record_answer, AnswerDecision};
 use serde::Deserialize;
@@ -9,11 +9,9 @@ use serde_json::Value;
 
 /// Keep the full manifest and witnessed seat identities alongside succinct verdict evidence.
 pub fn compact_receipt(group: &Value) -> Value {
-    let manifest = ReviewManifest::deserialize(&group["manifest"]).ok();
-    let scoped = |path: &str| manifest.as_ref().is_some_and(|m| listed_path(m, path));
     let seats: Vec<_> = group["seats"].as_array().into_iter().flatten().map(|seat| {
         let text = record_answer(seat).unwrap_or_default();
-        let answer_verdict = match answer_decision(seat, &text, &scoped) {
+        let answer_verdict = match answer_decision(seat, &text) {
             Some(AnswerDecision::Review(verdict)) => verdict.as_str(),
             // Preserve the original apparent pass so the stored guard still explains the FAIL.
             Some(AnswerDecision::GuardFailure) => "PASS",
@@ -217,14 +215,13 @@ pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Va
         return Vec::new();
     }
     let digest = previous.digest();
-    let scoped = |path: &str| listed_path(&previous, path);
     let mut decided = Vec::new();
     for record in prior["seats"].as_array().into_iter().flatten() {
         if record["review_group"]["manifest_digest"] != digest {
             continue;
         }
         let text = record_answer(record).unwrap_or_default();
-        let Some(decision) = seat_decision(record, &text, &scoped) else {
+        let Some(decision) = seat_decision(record, &text) else {
             continue;
         };
         let Some(index) = record["review_group"]["index"]

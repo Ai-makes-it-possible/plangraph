@@ -209,6 +209,40 @@ fn part_credit_replay_is_atomic_and_bound_to_original_evidence() {
             .0,
         409
     );
+    // A seat still reviewing the blocked round can read the binding it has to publish under.
+    assert_eq!(
+        keeper.post(
+            "part_review_context",
+            &keeper.dispatcher,
+            &json!({"key":"demo:REVIEW"})
+        ),
+        (
+            200,
+            json!({"key":"demo:REVIEW","epoch":2,"round":3,"head":keeper.head})
+        )
+    );
+    let mut later = request.clone();
+    let further = br#"[{"severity":"HIGH","path":"sample.rs","line":1,"description":"Fixture dissent"},{"severity":"HIGH","path":"sample.rs","line":2,"description":"Later dissent"}]"#;
+    let row = &mut later["families"][0];
+    row["findings"] = serde_json::from_slice(further).unwrap();
+    row["findings_digest"] = json!(format!("{:x}", Sha256::digest(further)));
+    row["source_run_ids"] = json!(["run-first", "run-third"]);
+    let mut proof_row = row["source_proofs"][0].clone();
+    proof_row["run_id"] = json!("run-third");
+    row["source_proofs"].as_array_mut().unwrap().push(proof_row);
+    later["roster_digest"] = json!("9".repeat(64));
+    keeper.protect(&later);
+    let (status, added) = keeper.post("part_review_reconcile", &keeper.dispatcher, &later);
+    assert_eq!(status, 200, "{added}");
+    assert_eq!(
+        added["families"][0]["source_run_ids"],
+        json!(["run-first", "run-third"])
+    );
+    assert_eq!(
+        keeper.post("part_review_reconcile", &keeper.dispatcher, &later),
+        (200, added)
+    );
+    assert_eq!(keeper.deliver(&bundle), outcome);
     let row = keeper.db.query_one(
         "SELECT state,(SELECT count(*) FROM events WHERE key='demo:REVIEW' AND type='changes_requested')
          FROM items WHERE key='demo:REVIEW'", &[],
@@ -226,6 +260,7 @@ fn part_credit_replay_is_atomic_and_bound_to_original_evidence() {
     );
     assert_eq!(status, 200);
     assert_eq!(projection["window"]["records"][0]["receipt"], receipt);
+    assert_eq!(projection["window"]["record_count"], 2);
     let (_, empty) = keeper.post(
         "part_review_receipts",
         &keeper.router,

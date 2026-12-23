@@ -221,7 +221,7 @@ fn joined_reviews<'a>(
                         use pg_worker_core::{review_finding::seat_decision, review_text};
                         let answer = review_text::record_answer(seat).unwrap_or_default();
                         // A receipt keeps only the effective verdict line of each answer.
-                        seat_decision(seat, &answer, &|_: &str| false).is_some()
+                        seat_decision(seat, &answer).is_some()
                     })
                     .collect();
                 let ids: Vec<_> = records.iter().map(|seat| seat["run_id"].clone()).collect();

@@ -2,7 +2,7 @@
 use crate::{
     errors::ToolError,
     placement::{parameter, Args},
-    review_part_executor::{list_saved, lock_review, refresh_seats},
+    review_part_executor::{list_saved, lock_review, refresh_seats, review_identity},
     review_part_scope::ScopePlan,
     review_split::SeatVerdict,
     runs::Runs,
@@ -26,8 +26,6 @@ pub(crate) fn dispatch(
     if spoken.unwrap_or(1) < core::REVIEW_JOIN_PROTOCOL {
         return Err(parameter("update plangraph on this computer"));
     }
-    // Held until the result is published, so no other call admits a seat this one does not see.
-    let _review = lock_review(state, args, std::time::Duration::from_secs(60))?;
     let deadline = std::time::Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
     let count = review_seat_count(&args["card"]);
     let seat_plans = repository_seat_plans(route, count).map_err(|error| {
@@ -61,6 +59,9 @@ pub(crate) fn dispatch(
     {
         return Err(parameter("split review checkout does not match its head"));
     }
+    let review = review_identity(args, cwd, &scopes.plan.manifest.digest());
+    // Held until the result is published, so no other call admits a seat this one does not see.
+    let _review = lock_review(state, &review, dry, std::time::Duration::from_secs(60))?;
     let credit = (!dry).then(|| crate::review_part_credit::admit(args, cwd, &scopes.plan));
     if let Some(previous) = args["card"]["review_previous_head"]
         .as_str()
@@ -181,7 +182,7 @@ pub(crate) fn dispatch(
     let verdict = if dry {
         None
     } else {
-        list_saved(state, args, &pinned, &mut seats)?;
+        list_saved(state, &review, &pinned, &mut seats)?;
         let review = evaluate_review_join(
             &pinned,
             &pinned.head,

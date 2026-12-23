@@ -1,6 +1,6 @@
 //! Require independently served verdicts for every pinned manifest scope.
 use super::{ReviewManifest, SeatVerdict, CODEX_REVIEW_LEG};
-use crate::review_finding::{listed_path, seat_decision};
+use crate::review_finding::seat_decision;
 use crate::review_text::{record_answer, AnswerDecision};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -232,8 +232,7 @@ pub fn evaluate_review_join<'a>(
             continue;
         }
         let text = record_answer(record).unwrap_or_default();
-        let scoped = |path: &str| listed_path(manifest, path);
-        let Some(decision) = seat_decision(record, &text, &scoped) else {
+        let Some(decision) = seat_decision(record, &text) else {
             continue;
         };
         let verdict = decision.verdict();

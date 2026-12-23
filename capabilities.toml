@@ -319,9 +319,6 @@ documentation = "docs/BATCH.md"
 ["plangraph go-statement --document"]
 documentation = "docs/landing-train.md"
 
-["pg-spawnd review-probe"]
-documentation = "docs/SPAWNER.md"
-
 ["pg-spawnd review-route"]
 documentation = "docs/SPAWNER.md"
 

@@ -92,6 +92,7 @@ pub(crate) struct Review {
     root: TempDir,
     base: String,
     head: String,
+    checkout: std::path::PathBuf,
 }
 
 impl Review {
@@ -130,11 +131,13 @@ impl Review {
         )
         .unwrap();
         let (daemon, client) = serve(dir, &gateway.url, &keeper.url);
+        let checkout = root.path().join("repo");
         Self {
             client,
             daemon,
             gateway,
             keeper,
+            checkout,
             root,
             base,
             head,
@@ -162,7 +165,7 @@ impl Review {
 
     /// The request the released client sends for the one review of this fixture.
     pub(crate) fn request(&self, pair: bool, wait_seconds: u64) -> Value {
-        let repo = self.path().join("repo");
+        let repo = &self.checkout;
         json!({
             "role":"review","prompt":"review","wait_seconds":wait_seconds,
             "writer_families":["openai"],"verbose":true,
@@ -170,6 +173,22 @@ impl Review {
                 "estimate_tokens":1000,"review_parts":true,"required_review_pair":pair,
                 "review_read_only":true,"review_checkout":repo,"cwd":repo,
                 "diff_ref":{"repo":repo,"base":self.base,"head":self.head}}})
+    }
+
+    /// Ask for the review from a new worktree of the same head from now on.
+    pub(crate) fn fresh_checkout(&mut self) {
+        let next = self.path().join(format!(
+            "{}-again",
+            self.checkout.file_name().unwrap().to_string_lossy()
+        ));
+        let output = pg_worker_core::git_test_support::command(&self.path().join("repo"))
+            .args(["worktree", "add", "--detach", "-q"])
+            .arg(&next)
+            .arg(&self.head)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        self.checkout = next;
     }
 
     /// Start or resume the one review of this fixture.

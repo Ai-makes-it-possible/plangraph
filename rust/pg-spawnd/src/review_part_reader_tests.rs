@@ -4,21 +4,9 @@ use pg_worker_core::review_split::{
     compact_receipt, validate_review_join, ReviewPart, SeatVerdict,
 };
 
-/// The answer line, whether it is a finding, and whether it names a file and line.
-const CASES: [(&str, bool); 12] = [
-    ("HIGH a dir/lib.rs:8 description", true),
-    ("HIGH reader notes/caller.rs:19 - incompatible reader", true),
-    ("MED src/lib.rs:8-12 - a line range", true),
-    ("FINDING: HIGH src/lib.rs:8 - stale caller", true),
-    ("FINDING: MED src/lib.rs - no line given", true),
-    ("MED: N/A", false),
-    ("HIGH: none", false),
-    ("FINDING: HIGH none", false),
-    ("MED: see client/server handling", false),
-    ("HIGH and/or nothing here", false),
-    ("HIGH priority note: see src/lib.rs:8 here", false),
-    ("LOW src/lib.rs:8 - wording", false),
-];
+#[path = "../../test_support/finding_cases.rs"]
+mod finding_cases;
+use finding_cases::CASES;
 
 const PATHS: [&str; 3] = ["a dir/lib.rs", "reader notes/caller.rs", "src/lib.rs"];
 
@@ -76,7 +64,7 @@ fn join_receipt_and_attribution_read_one_answer_the_same_way() {
             .into(),
         integration: Default::default(),
     };
-    for (line, blocks) in CASES {
+    for &(line, blocks) in CASES {
         let group = group(line);
         let joined = validate_review_join(&group, &manifest.head, &[]).unwrap();
         let expected = if blocks {

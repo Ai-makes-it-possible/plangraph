@@ -82,6 +82,14 @@ pub(crate) struct Source {
 
 pub(crate) use pg_worker_core::review_split::digest;
 
+/// The receipt identity of one item's review round and head.
+pub(crate) fn receipt_id(key: &str, epoch: u64, round: u64, head: &str) -> String {
+    format!(
+        "part-review:{}",
+        part_delivery_id(key, epoch, round, head, "")
+    )
+}
+
 /// Validate a lowercase SHA-256 identifier used as a delivery identity.
 pub(crate) fn valid_digest(value: &str) -> bool {
     value.len() == 64
@@ -151,7 +159,7 @@ impl Request {
 
     /// Return the per-item receipt identity shared by all required families.
     pub(crate) fn receipt_id(&self) -> String {
-        format!("part-review:{}", self.delivery_id(""))
+        receipt_id(&self.key, self.epoch, self.round, &self.head)
     }
 
     /// Reconcile a proved change request before considering any passing rows.
