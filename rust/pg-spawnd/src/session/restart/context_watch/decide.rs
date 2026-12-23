@@ -1,17 +1,11 @@
 //! What the pass does with one session: the decision table of the context watchdog. It
 //! reads files only; nothing here launches, stops or writes.
 
-use super::{
-    ready::{check_pair, router_card, Marker},
-    Watch, WatchHost,
-};
+use super::{Watch, WatchHost};
 use crate::session::{
-    paths::{basename, resolve},
+    paths::basename,
     policy,
-    restart::{
-        lifecycle::{read_json, role_stopped, session_id},
-        successor::Checked,
-    },
+    restart::lifecycle::{read_json, role_stopped, session_id},
     role_of,
 };
 use serde_json::Value;
@@ -21,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The role that relaunches like every other one but has its own card and kind rules.
+/// The role that has its own kind and launch record rules.
 const ROUTER: &str = "routing";
 /// A session idle this long after a hard-cap warning of this age is reported.
 const IDLE_MIN: u64 = 30;
@@ -31,7 +25,6 @@ pub(super) enum Action {
     Nothing,
     Skip,
     Alert,
-    Recycle,
 }
 
 /// One decision: what to do, the words for people and a code that picks the alert hint.
@@ -39,18 +32,13 @@ pub(super) enum Action {
 pub(super) struct Decision {
     pub action: Action,
     pub why: String,
-    pub handoff: Option<PathBuf>,
-    /// Hash of the ready marker this decision read, if the session has one.
-    pub marker: Option<String>,
-    /// For a recycle: the marker and pair exactly as they were judged.
-    pub checked: Option<Checked>,
     pub reason: &'static str,
     /// The cap this context fill reached: "hard", "handoff" or "".
     pub level: &'static str,
 }
 
 impl Decision {
-    /// A decision without a handoff.
+    /// A decision with its words and codes.
     fn new(
         action: Action,
         why: impl Into<String>,
@@ -60,9 +48,6 @@ impl Decision {
         Self {
             action,
             why: why.into(),
-            handoff: None,
-            marker: None,
-            checked: None,
             reason,
             level,
         }
@@ -77,8 +62,8 @@ pub(super) fn name_of(row: &Value) -> &str {
         .unwrap_or("?")
 }
 
-/// A launch record that can start a session again.
-pub(super) fn complete(spec: &Value) -> bool {
+/// A launch record that names everything a launch needs.
+fn complete(spec: &Value) -> bool {
     ["model", "effort", "prompt_file"]
         .iter()
         .all(|key| spec[*key].as_str().is_some_and(|s| !s.is_empty()))
@@ -86,7 +71,7 @@ pub(super) fn complete(spec: &Value) -> bool {
 
 /// The role and launch record of a row: by the role of its name, else by the session id a
 /// record names (a session renamed after launch keeps its record).
-pub(super) fn spec_for(state: &Path, row: &Value) -> (String, Option<Value>) {
+fn spec_for(state: &Path, row: &Value) -> (String, Option<Value>) {
     let role = role_of(row["name"].as_str().unwrap_or_default()).to_owned();
     let dir = state.join("launch");
     let spec = policy::load_newest(&dir.join(format!("{role}.json"))).filter(Value::is_object);
@@ -131,63 +116,30 @@ fn own_record(state: &Path, spec: Option<&Value>, row: &Value) -> Option<Value> 
         .filter(|record| record["session_id"] == sid)
 }
 
-/// When the session was launched, as the later of its record and its roster start.
-fn launched_at(spec: Option<&Value>, row: &Value) -> Option<f64> {
-    [
-        spec.and_then(|s| s["ts"].as_f64()),
-        row["startedAt"].as_f64().map(|ms| ms / 1000.0),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|t| t.is_finite())
-    .reduce(f64::max)
-}
-
-/// The handoff a recycle starts from: the snapshot when the marker names one.
-fn ready_handoff(ready: &Value) -> Option<PathBuf> {
-    ["handoff_snapshot", "handoff"]
-        .iter()
-        .find_map(|key| ready[*key].as_str().filter(|s| !s.is_empty()))
-        .map(|path| resolve(&Path::new(ready["cwd"].as_str().unwrap_or("/")).join(path)))
-}
-
 /// Decide one session of this computer. `live_roles` are the roles with a session anywhere.
 pub(super) fn decide(
     host: &dyn WatchHost,
-    watch: &Watch<'_>,
+    watch: &Watch,
     row: &Value,
     live_roles: &BTreeSet<String>,
 ) -> Decision {
-    let marker = Marker::read(&watch.guard, session_id(row));
-    let mut decision = table(host, watch, row, live_roles, marker.as_ref());
-    decision.marker = marker.map(|m| m.sha256);
-    decision
-}
-
-/// The decision table behind `decide`, on the marker as read once.
-fn table(
-    host: &dyn WatchHost,
-    watch: &Watch<'_>,
-    row: &Value,
-    live_roles: &BTreeSet<String>,
-    marker: Option<&Marker>,
-) -> Decision {
-    use Action::{Alert, Nothing, Recycle, Skip};
+    use Action::{Alert, Nothing, Skip};
     let sid = session_id(row);
     let name_role = role_of(row["name"].as_str().unwrap_or_default());
-    let (role, spec) = spec_for(&watch.ctx.state, row);
-    let own = own_record(&watch.ctx.state, spec.as_ref(), row);
+    let (role, spec) = spec_for(&watch.state, row);
+    let own = own_record(&watch.state, spec.as_ref(), row);
     // The caps the session was launched with bind it, whatever the policy says now.
     let launched_caps = own.as_ref().and_then(|s| s.get("launched_caps"));
     let caps = policy::select_caps(watch.policy.as_ref(), name_role, launched_caps);
     let (handoff_at, hard) = (caps.caps.handoff, caps.caps.hard);
     let tokens = host.context_tokens(sid);
-    let ready = marker.map(|m| &m.doc);
+    let marker = read_json(&watch.guard.join(format!("{sid}.ready.json")));
+    let ready = marker.as_ref().filter(|doc| doc.is_object());
     let attended = ready.is_none()
         && crate::session::is_attended_for_stop(
             &watch.guard.join(format!("{sid}.attended.json")),
             caps.window,
-            host.now(),
+            host.unix_time(),
         );
     if ready.is_none() && tokens.is_none_or(|n| n < handoff_at.min(hard)) {
         return Decision::new(Nothing, "", "", "");
@@ -209,7 +161,7 @@ fn table(
         let why = format!("not a local background session ({kind}) at ctx {k}k");
         return Decision::new(Skip, why, "", level);
     }
-    if role_stopped(&watch.ctx.state, &role) {
+    if role_stopped(&watch.state, &role) {
         return Decision::new(Skip, "deliberate stop-role record", "", level);
     }
     let router = role_of(&role) == ROUTER;
@@ -233,27 +185,9 @@ fn table(
         let why = format!("live children {}", children.join(","));
         return Decision::new(Skip, why, "", level);
     }
-    let named = |m: &&Marker| m.doc["handoff"].as_str().is_some_and(|s| !s.is_empty());
-    if let Some(marker) = marker.filter(named) {
-        let handoff = ready_handoff(&marker.doc);
-        let standing = router.then(|| router_card(watch, ROUTER));
-        let checked = match check_pair(host, marker, standing, launched_at(own.as_ref(), row)) {
-            Ok(checked) => checked,
-            Err(problem) => {
-                let reason = if router {
-                    "router-pair-problem"
-                } else {
-                    "pair-problem"
-                };
-                return Decision::new(Alert, problem, reason, level);
-            }
-        };
-        let who = if router { "router " } else { "" };
-        let why = format!("{who}ctx {k}k, ready marker + fresh handoff/card");
-        let mut decision = Decision::new(Recycle, why, "", level);
-        decision.handoff = handoff;
-        decision.checked = Some(checked);
-        return decision;
+    // A session whose handoff is ready is left to the step that recycles it.
+    if ready.is_some_and(|doc| doc["handoff"].as_str().is_some_and(|s| !s.is_empty())) {
+        return Decision::new(Nothing, "", "", level);
     }
     if router {
         let why = format!("router ctx {k}k, waiting for its handoff");
@@ -274,7 +208,7 @@ fn table(
     if let (Some(doc), Some(idle)) = (read_json(&warning), idle) {
         if doc["level"] == "hard"
             && idle >= IDLE_MIN
-            && age_min(host.now(), &warning, &doc) >= IDLE_MIN
+            && age_min(host.unix_time(), &warning, &doc) >= IDLE_MIN
         {
             let why = format!(
                 "ctx {k}k, idle {idle}m after HARD-CAP, no fresh handoff (ready marker missing)"

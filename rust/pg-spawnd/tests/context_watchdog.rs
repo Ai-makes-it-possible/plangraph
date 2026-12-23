@@ -18,24 +18,15 @@ fn script(dir: &Path, name: &str, body: &str) {
     );
 }
 
-/// A made-up computer: one ready session at the hard cap and one other host.
+/// A made-up computer: one session at the hard cap without a launch record, one other host.
 fn site(root: &Path) {
-    for dir in [
-        "bin",
-        "ops",
-        "state/launch",
-        "guard",
-        "claude/daemon",
-        "claude/projects/p",
-    ] {
+    for dir in ["bin", "ops", "claude/daemon", "claude/projects/p"] {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     let bin = root.join("bin");
     script(&bin, "claude", r#"[ "$1" = agents ] && cat "$AGENTS""#);
     script(&bin, "ssh", "exit 255");
-    script(&bin, "handoff-check", "exit 0");
     let write = |path: &str, text: String| fs::write(root.join(path), text).unwrap();
-    write("ops/required-roles.json", "[]".into());
     let hosts =
         json!({"hosts": [{"name": "box-a", "ssh": "box-a"}, {"name": "box-b", "ssh": "box-b"}]});
     write("ops/fleet-launch-policy.json", hosts.to_string());
@@ -49,13 +40,6 @@ fn site(root: &Path) {
         &format!("claude/projects/p/{SID}.jsonl"),
         format!("{turn}\n"),
     );
-    let spec = json!({"model": "sonnet", "effort": "high", "prompt_file": "brief.md", "cwd": root});
-    write("state/launch/build.json", spec.to_string());
-    write("handoff.md", "# handoff\n".into());
-    write("handoff.card.md", "# card\n".into());
-    let marker =
-        json!({"session_id": SID, "handoff": root.join("handoff.md"), "cwd": root, "ts": 2000.0});
-    write(&format!("guard/{SID}.ready.json"), marker.to_string());
 }
 
 /// Run the installed command on the made-up computer.
@@ -93,21 +77,24 @@ fn an_unreachable_host_leaves_the_pass_at_exit_0_and_a_local_fault_fails_it() {
         text.contains("hosts unknown") && text.contains("box-b"),
         "{text}"
     );
-    assert!(text.contains("build-0001: RECYCLE (ctx 310k"), "{text}");
+    assert!(
+        text.contains("build-0001: ALERT (ctx 310k, no launch spec) [dry-run]"),
+        "{text}"
+    );
     assert!(!root.join("state/inbox/L0.md").exists());
 
-    // Without the marker nothing is launched: the applied passes show the outage alone.
-    fs::remove_file(root.join(format!("guard/{SID}.ready.json"))).unwrap();
     for _ in 0..2 {
         let applied = watchdog(root, &["--apply"]);
         assert_eq!(applied.status.code(), Some(0), "{applied:?}");
     }
     let inbox = fs::read_to_string(root.join("state/inbox/L0.md")).unwrap();
-    assert_eq!(
-        inbox.lines().filter(|l| l.contains("box-b")).count(),
-        1,
-        "{inbox}"
-    );
+    for told in ["host box-b", "build-0001:"] {
+        assert_eq!(
+            inbox.lines().filter(|l| l.contains(told)).count(),
+            1,
+            "{inbox}"
+        );
+    }
 
     // A daemon roster that is no roster is a local fault, not a fleet of dead sessions.
     let roster = root.join("claude/daemon/roster.json");
@@ -122,16 +109,11 @@ fn an_unreachable_host_leaves_the_pass_at_exit_0_and_a_local_fault_fails_it() {
 
 /// The answer of the other computer, as the installed command reads it.
 #[test]
-fn a_role_live_on_the_other_computer_is_not_respawned_and_a_bad_answer_is_unknown() {
+fn a_bad_answer_of_another_computer_is_unknown_and_a_missing_ops_directory_fails() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();
     site(root);
     let write = |path: &str, text: String| fs::write(root.join(path), text).unwrap();
-    write("ops/required-roles.json", json!(["helper"]).to_string());
-    let spec = json!({"model": "sonnet", "effort": "high", "prompt_file": "brief.md",
-        "cwd": root, "handoff": root.join("handoff.md")});
-    write("state/launch/helper.json", spec.to_string());
-    write("state/launch/helper.restart.md", "Brief.\n".into());
     let answer = |rows: &str| {
         script(&root.join("bin"), "ssh", &format!("echo '{rows}'"));
         let out = watchdog(root, &[]);
@@ -139,13 +121,8 @@ fn a_role_live_on_the_other_computer_is_not_respawned_and_a_bad_answer_is_unknow
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
 
-    let live = r#"[{"sessionId":"s","name":"helper-0001","state":"working"}]"#;
-    let text = answer(live);
-    assert!(!text.contains("helper: RESPAWN"), "{text}");
-    assert!(!text.contains("hosts unknown"), "{text}");
     let text = answer("[]");
-    assert!(text.contains("helper: RESPAWN"), "{text}");
-    // No session list: unknown, so a role last seen there would stay unstarted.
+    assert!(!text.contains("hosts unknown"), "{text}");
     let text = answer("[null]");
     assert!(text.contains("hosts unknown"), "{text}");
     let hosts = json!({"hosts": [{"name": "box-a", "ssh": "box-a"}, {"name": "box-b"}]});
@@ -153,8 +130,11 @@ fn a_role_live_on_the_other_computer_is_not_respawned_and_a_bad_answer_is_unknow
     let text = answer("[]");
     assert!(text.contains("hosts unknown"), "{text}");
 
-    // A dry run tells nobody, even about an unusable role list.
-    write("ops/required-roles.json", "{".into());
+    // Without the ops directory no host would be read; a dry run tells nobody.
+    fs::remove_dir_all(root.join("ops")).unwrap();
     assert_eq!(watchdog(root, &[]).status.code(), Some(1));
     assert!(!root.join("state/inbox/L0.md").exists());
+    assert_eq!(watchdog(root, &["--apply"]).status.code(), Some(1));
+    let inbox = fs::read_to_string(root.join("state/inbox/L0.md")).unwrap();
+    assert!(inbox.contains("fleet ops directory"), "{inbox}");
 }

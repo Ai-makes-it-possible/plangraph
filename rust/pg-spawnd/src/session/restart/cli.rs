@@ -1,11 +1,8 @@
 //! `pg-spawnd session-lifecycle successor <ready marker>|pre-shutdown|boot-resume|retire`.
 
 use super::{
-    context_watch::{
-        self,
-        machine::{check_daemon_roster, session_rows},
-    },
-    lifecycle::{row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
+    context_watch,
+    lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
     retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
     stalled,
@@ -14,7 +11,6 @@ use super::{
 use crate::session::{agent_roster, paths::var, process};
 use serde_json::Value;
 use std::{
-    cell::RefCell,
     fs,
     io::{self, BufRead},
     path::{Path, PathBuf},
@@ -26,7 +22,7 @@ const USAGE: &str =
     "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled | context-watchdog [--apply]";
 
 /// Field 22 of /proc/<pid>/stat, the process start time the daemon roster records.
-fn process_start(pid: i64) -> Option<String> {
+pub(super) fn process_start(pid: i64) -> Option<String> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let (_, after_name) = stat.rsplit_once(')')?;
     after_name.split_whitespace().nth(19).map(str::to_owned)
@@ -35,38 +31,28 @@ fn process_start(pid: i64) -> Option<String> {
 pub(super) struct Machine {
     pub(super) config: PathBuf,
     state: PathBuf,
-    /// The router's ops directory: the fleet policy and its hosts.
-    pub(super) ops: PathBuf,
-    /// This computer's fleet host name.
-    pub(super) local: String,
-    /// The daemon's workers as of the latest roster read.
-    workers: RefCell<Value>,
 }
 
 impl Machine {
     /// The file of the daemon's current session-to-worker mapping.
-    fn daemon_roster(&self) -> PathBuf {
+    pub(super) fn daemon_roster(&self) -> PathBuf {
         var("CLAUDE_DAEMON_ROSTER")
             .map_or_else(|| self.config.join("daemon/roster.json"), PathBuf::from)
+    }
+
+    /// The daemon's current session-to-worker mapping.
+    fn workers(&self) -> Value {
+        read_json(&self.daemon_roster()).map_or(Value::Null, |mut row| row["workers"].take())
     }
 }
 
 impl Host for Machine {
-    /// The sessions of this computer. A daemon roster that is there but cannot be read fails
-    /// the call: every background session would otherwise look dead.
     fn roster(&self) -> io::Result<Vec<Value>> {
-        let rows = agent_roster()?;
-        if !session_rows(&rows) {
-            return Err(io::Error::other("agents roster holds no session rows"));
-        }
-        // Read after the rows, so a worker started meanwhile is not missed, and kept: `live`
-        // judges the rows against this one checked copy.
-        *self.workers.borrow_mut() = check_daemon_roster(&self.daemon_roster())?;
-        Ok(rows)
+        agent_roster()
     }
 
     fn live(&self, row: &Value) -> bool {
-        row_is_live(row, &self.workers.borrow(), &process_start)
+        row_is_live(row, &self.workers(), &process_start)
     }
 
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)> {
@@ -138,14 +124,12 @@ impl Host for Machine {
         self.stored_alert(line);
     }
 
-    /// Unix seconds by the system clock.
     fn now(&self) -> f64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64())
     }
 
-    /// Sleep for `seconds`.
     fn wait(&self, seconds: f64) {
         std::thread::sleep(Duration::from_secs_f64(seconds));
     }
@@ -246,19 +230,13 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
         .map_or_else(|_| "pg-spawnd".to_owned(), |p| p.display().to_string());
     let local = var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname);
     let ctx = Ctx {
-        host: local.clone(),
+        host: local,
         state: state.clone(),
         launcher: vec![exe, "session".to_owned()],
         confirm_s: CONFIRM_S,
         step_s: 5.0,
     };
-    let host = Machine {
-        config,
-        state,
-        ops: ops.to_owned(),
-        local,
-        workers: RefCell::default(),
-    };
+    let host = Machine { config, state };
     match args.first().map(String::as_str) {
         Some("watch-stalled") => {
             let watchdog_ops = match args {
@@ -273,8 +251,7 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
                 }
             };
             let result = required_roles(watchdog_ops.as_deref().unwrap_or(ops)).and_then(|roles| {
-                let workers =
-                    check_daemon_roster(&host.daemon_roster()).map_err(|e| e.to_string())?;
+                let workers = host.workers();
                 stalled::check(&host, &ctx, &host.config, &roles, |row| {
                     worker_is_live(row, &workers, &process_start)
                 })
@@ -288,9 +265,7 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
                 }
             }
         }
-        Some("context-watchdog") => {
-            context_watch::machine::main(&host, &ctx, &args[1..], required_roles(ops))
-        }
+        Some("context-watchdog") => context_watch::machine::main(&host, &ctx, &args[1..], ops),
         Some("successor") if args.len() == 2 => {
             match successor::run(&host, &ctx, Path::new(&args[1])) {
                 Outcome::Started(id) => {
@@ -301,7 +276,7 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
                     println!("session-lifecycle: skipped: {why}");
                     0
                 }
-                Outcome::Failed(why) | Outcome::Fault(why) => {
+                Outcome::Failed(why) => {
                     eprintln!("session-lifecycle: failed: {why}");
                     1
                 }
@@ -350,14 +325,7 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
                 }
             };
             let mut failed = false;
-            let retired = match retire::retire_older(&host, &ctx, &roles) {
-                Ok(retired) => retired,
-                Err(error) => {
-                    host.alert(&format!("retire: agents roster unreadable: {error}"));
-                    return 1;
-                }
-            };
-            for r in retired {
+            for r in retire::retire_older(&host, &ctx, &roles) {
                 println!(
                     "session-lifecycle: {}: retired {}",
                     r.role,

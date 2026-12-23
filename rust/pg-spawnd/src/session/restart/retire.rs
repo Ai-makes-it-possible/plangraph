@@ -6,7 +6,6 @@ use super::lifecycle::{
     counter_of, in_role, launch_spec, session_id, started_at, stop_verified, Ctx, Host,
 };
 use serde_json::Value;
-use std::io;
 
 /// The attended window used when a role's launch record names none (seconds).
 const DEFAULT_WINDOW_S: u64 = 1800;
@@ -29,8 +28,10 @@ fn known_start(row: &Value) -> bool {
 /// assistant turn, a role's only live session, a session the owner typed into within its
 /// attended window, an interactive session or a role outside `roles`. A role is skipped, with
 /// a log line, unless every live row has a known start time that agrees with its name counter.
-pub fn retire_older(host: &dyn Host, ctx: &Ctx, roles: &[String]) -> io::Result<Vec<Retirement>> {
-    let rows = host.roster()?;
+pub fn retire_older(host: &dyn Host, ctx: &Ctx, roles: &[String]) -> Vec<Retirement> {
+    let Ok(rows) = host.roster() else {
+        return Vec::new();
+    };
     let mut done = Vec::new();
     for role in roles {
         let spec = launch_spec(&ctx.state, role);
@@ -92,5 +93,5 @@ pub fn retire_older(host: &dyn Host, ctx: &Ctx, roles: &[String]) -> io::Result<
             done.push(result);
         }
     }
-    Ok(done)
+    done
 }

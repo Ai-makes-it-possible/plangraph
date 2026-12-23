@@ -41,8 +41,7 @@ impl Arguments {
                 _ => {
                     let key = arg.strip_prefix("--").filter(|key| {
                         METADATA.contains(key)
-                            || ["mcp", "parent", "ctx-guard", "session", "checked-pair"]
-                                .contains(key)
+                            || ["mcp", "parent", "ctx-guard", "session"].contains(key)
                     });
                     match (key, iter.peek()) {
                         (Some(key), Some(_)) => {
@@ -90,7 +89,6 @@ impl Arguments {
 pub(super) const USAGE: &str = r#"fleet-launch — the standard background Claude launch, plus a launch spec for the recycle watchdog (P1.1).
 
     fleet-launch <role> <cwd> <model> <effort> <prompt-file> [--mcp <cfg>] [--handoff <path>] [--parent <role>] [--oom-protect] [--ctx-guard N,M] [--respawn] [--dry-run]
-    With --respawn, --checked-pair <card-sha256>,<handoff-sha256> restarts from exactly --card and --handoff while both still hold the bytes the watchdog checked.
 
 Runs `claude --bg` in <cwd> with the fixed fleet flags (strict MCP config, remote-control name, bypassPermissions,
 terse style, lean profile ops/fleet-settings.json, unused tools disallowed; AskUserQuestion only for the router) and

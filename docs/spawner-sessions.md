@@ -145,8 +145,6 @@ session-lifecycle inbox and owner notification path. The alert names the tool.
 The same transcript position alerts once.
 An unreadable transcript leaves other required roles eligible for stall checks.
 Boot recovery checks the deliberate stop marker again after taking the role lock.
-A role already resumed in this boot is resumed again only after a later `pre-shutdown` has
-collected it ([session lifecycle](SESSION-LIFECYCLE.md)).
 
 The numbered-session resume checks the command's permission mode, model,
 effort, MCP config, settings path and context caps against its launch record.

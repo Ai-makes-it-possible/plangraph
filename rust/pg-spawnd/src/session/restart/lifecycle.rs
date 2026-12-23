@@ -186,15 +186,13 @@ pub fn row_role(row: &Value) -> &str {
 }
 
 pub fn sha256_of(path: &Path) -> Option<String> {
-    fs::read(path).ok().map(|bytes| sha256_hex(&bytes))
-}
-
-/// The lowercase SHA-256 of bytes already read.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    let bytes = fs::read(path).ok()?;
+    Some(
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
 }
 
 pub fn read_json(path: &Path) -> Option<Value> {
@@ -272,28 +270,20 @@ pub fn lock_role(state: &Path, role: &str) -> Result<RoleLock, LockError> {
     Ok(RoleLock(file))
 }
 
-/// Claims the role's launch stamp (the watchdog's `<role>.last.json`). `Ok(None)` once the
-/// stamp is written, `Ok(Some(why))` when this handoff was launched from a moment ago, and Err
-/// when the stamp cannot be written: a fault to report, not a launch that happened.
-pub fn claim_stamp(
-    state: &Path,
-    role: &str,
-    handoff: &Path,
-    now: f64,
-) -> Result<Option<String>, String> {
+/// Claims the role's launch stamp (the watchdog's `<role>.last.json`): None when this
+/// handoff was launched from a moment ago, else the stamp is written.
+pub fn claim_stamp(state: &Path, role: &str, handoff: &Path, now: f64) -> Result<(), String> {
     let path = state.join("role-locks").join(format!("{role}.last.json"));
     if let Some(last) = read_json(&path) {
         let age = now - last["ts"].as_f64().unwrap_or(f64::NEG_INFINITY);
         if last["handoff"].as_str() == handoff.to_str() && (0.0..QUIET_S).contains(&age) {
-            return Ok(Some(format!(
+            return Err(format!(
                 "role launched from this handoff {age:.0} s ago; no second launch"
-            )));
+            ));
         }
     }
     let doc = json!({"handoff": handoff, "ts": now, "name": role});
-    write_json(&path, &doc)
-        .map(|()| None)
-        .map_err(|e| format!("role launch stamp unwritable: {e}; no launch"))
+    write_json(&path, &doc).map_err(|e| format!("role launch stamp unwritable: {e}; no launch"))
 }
 
 pub fn release_stamp(state: &Path, role: &str) {
@@ -400,16 +390,6 @@ pub fn launch(
         "--handoff".to_owned(),
         handoff.display().to_string(),
     ]);
-    // The caller judged this card with the handoff: the launcher takes the two and no other.
-    if let Some(card) = spec["checked_card"].as_str() {
-        let digests = spec["checked_digests"].as_str().unwrap_or_default();
-        argv.extend([
-            "--card".into(),
-            card.to_owned(),
-            "--checked-pair".to_owned(),
-            digests.to_owned(),
-        ]);
-    }
     for (flag, key) in [("--host", "host"), ("--mcp", "mcp")] {
         if let Some(value) = spec[key].as_str().filter(|v| !v.is_empty()) {
             argv.extend([flag.to_owned(), value.to_owned()]);
@@ -474,16 +454,13 @@ fn promote_pending(state: &Path, role: &str, id: &str) {
 }
 
 /// Starts the role and proves it ran; a start that is not proven in time is stopped
-/// and retried once. Returns the proven session id, or why none was. `seen` is the roster the
-/// caller has just read to prove the role free: a session it does not list is a start of this
-/// call, so no launch ever stands on a roster that was not read.
+/// and retried once. Returns the proven session id, or why none was.
 pub fn start_role(
     host: &dyn Host,
     ctx: &Ctx,
     role: &str,
     spec: &Value,
     handoff: &Path,
-    seen: &[Value],
 ) -> Result<String, String> {
     let mut last = String::new();
     // Sessions of the role live before the first launch; any other id that shows up later
@@ -497,7 +474,10 @@ pub fn start_role(
             .map(|r| session_id(r).to_owned())
             .collect()
     };
-    let before = live_ids(seen, record(ctx).as_deref());
+    let before = match host.roster() {
+        Ok(rows) => live_ids(&rows, record(ctx).as_deref()),
+        Err(_) => Vec::new(),
+    };
     // A launcher refusal is deterministic: the retry starts from the handoff alone.
     let mut minimal = false;
     for attempt in 0..2 {
